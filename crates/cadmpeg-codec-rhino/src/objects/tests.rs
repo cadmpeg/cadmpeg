@@ -907,19 +907,34 @@ fn active_space_is_normalized_across_v1_and_v2_attributes() {
     let v1_bytes = fixed_attributes(6, 0, None);
     let v1_with_page = parse_whole(&v1_bytes, ArchiveVersion::V4, None).expect("v1 page");
     assert!(!v1_with_page.model_space);
+    assert_eq!(v1_with_page.active_space, 2);
+
+    // V1 (archive V4) minor 6 with wire byte 0 means model_space (canonical 1).
+    let mut v1_model_bytes = v1_bytes.clone();
+    let pos = v1_model_bytes.len() - 5;
+    assert_eq!(v1_model_bytes[pos], 1);
+    v1_model_bytes[pos] = 0;
+    let v1_model = parse_whole(&v1_model_bytes, ArchiveVersion::V4, None).expect("v1 model");
+    assert!(v1_model.model_space);
+    assert_eq!(v1_model.active_space, 1);
 
     // V2 (archive V5) omitted tag 19 defaults to model_space (canonical 1).
     let v2_default = tagged_attributes(&[], 0);
     let v2_default_attrs = parse_whole(&v2_default, ArchiveVersion::V5, None).expect("v2 default");
     assert!(v2_default_attrs.model_space);
+    assert_eq!(v2_default_attrs.active_space, 1);
 
     // V2 (archive V5) explicit tag 19 = 1 means model_space (canonical 1).
     let v2_model = tagged_attributes(&[(19, vec![1])], 0);
     let v2_model_attrs = parse_whole(&v2_model, ArchiveVersion::V5, None).expect("v2 model");
     assert!(v2_model_attrs.model_space);
+    assert_eq!(v2_model_attrs.active_space, 1);
 
-    assert_ne!(v1_with_page.active_space, v2_model_attrs.active_space);
-    assert_eq!(v2_default_attrs.active_space, v2_model_attrs.active_space);
+    // V2 (archive V5) explicit tag 19 = 2 means page_space (canonical 2).
+    let v2_page = tagged_attributes(&[(19, vec![2])], 0);
+    let v2_page_attrs = parse_whole(&v2_page, ArchiveVersion::V5, None).expect("v2 page");
+    assert!(!v2_page_attrs.model_space);
+    assert_eq!(v2_page_attrs.active_space, 2);
 }
 
 #[test]

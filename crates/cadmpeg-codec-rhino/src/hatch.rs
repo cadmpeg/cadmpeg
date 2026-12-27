@@ -283,10 +283,13 @@ pub(crate) fn apply_userdata(
             Err(error) => errors.push(error),
         }
     }
-    if let Some(extra) = userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .find(|value| value.class_uuid == GRADIENT_COLOR_DATA)
+    if let Some(extra) = userdata_records(
+        userdata,
+        GRADIENT_COLOR_DATA,
+        GRADIENT_COLOR_DATA,
+        UserdataSource::Any,
+    )
+    .next()
     {
         match parse_gradient_userdata(data, extra, scale, archive) {
             Ok(gradient) => {
@@ -1071,6 +1074,81 @@ pub(crate) mod tests {
         let result = crate::decode::decode_for_test(&scan);
         assert!(
             result.report().losses.iter().any(|loss| {
+                loss.code == crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()
+            }),
+            "{:?}",
+            result.report().losses
+        );
+    }
+
+    #[test]
+    fn gradient_userdata_requires_matching_item_uuid() {
+        let archive = ArchiveVersion::V8;
+        let payload = gradient_userdata_payload(1, &[]);
+        let wrong_item =
+            crate::test_support::test_dump::class_userdata_v2_with_class_and_item_direct_payload(
+                archive,
+                GRADIENT_COLOR_DATA.to_wire(),
+                [0x55; 16],
+                GRADIENT_COLOR_DATA.to_wire(),
+                80,
+                0,
+                &payload,
+            );
+        let matching = crate::test_support::test_dump::class_userdata_v2_with_direct_payload(
+            archive,
+            GRADIENT_COLOR_DATA.to_wire(),
+            GRADIENT_COLOR_DATA.to_wire(),
+            80,
+            0,
+            &payload,
+        );
+
+        let hatch_payload = version_two_hatch_payload();
+        let wrong_desc = UserdataDescriptor::Known(ClassUserdata {
+            range: 0..payload.len(),
+            version: (2, 2),
+            class_uuid: GRADIENT_COLOR_DATA,
+            item_uuid: Uuid::from_wire([0x55; 16]),
+            copy_count: 1,
+            transform_range: 0..0,
+            application_uuid: None,
+            save_context: None,
+            payload_range: 0..payload.len(),
+        });
+        crate::decode::with_expand_bytes(&hatch_payload, |expand| {
+            let mut hatch = decode(
+                expand,
+                0..hatch_payload.len(),
+                MillimeterScale::IDENTITY,
+                archive,
+            )
+            .expect("hatch");
+            apply_userdata(
+                &payload,
+                &[wrong_desc],
+                MillimeterScale::IDENTITY,
+                archive,
+                &mut hatch,
+            )
+            .expect("mismatched item UUID ignored");
+            assert!(hatch.gradient.is_none());
+        });
+
+        let mut userdata = wrong_item;
+        userdata.extend(matching);
+        let record = crate::test_support::test_dump::object_record_with_class_userdata(
+            archive,
+            1,
+            super::CLASS.to_wire(),
+            &hatch_payload,
+            &userdata,
+        );
+        let mut scan = crate::test_support::test_dump::scan_with_objects(&[record]);
+        crate::test_support::test_dump::set_test_units(&mut scan, 1.0);
+        let result = crate::decode::decode_for_test(&scan);
+        assert!(
+            !result.report().losses.iter().any(|loss| {
                 loss.code == crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()
             }),
             "{:?}",

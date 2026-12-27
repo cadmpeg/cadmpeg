@@ -12,7 +12,7 @@ use serde::Serialize;
 use std::ops::Range;
 
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
-use crate::class_wrapper::{parse_userdata, UserdataDescriptor};
+use crate::class_wrapper::{parse_userdata, require_long, require_short_zero, UserdataDescriptor};
 use crate::container::{NativeInstall, Scan};
 use crate::records::{OpaqueRecord, Record};
 use crate::settings::{scaled_coordinate, utf16_retained, MillimeterScale, UnitBinding};
@@ -503,24 +503,14 @@ fn render_userdata(
         let chunk = chunk_at(data, offset, record.body().end, archive, false)?;
         match chunk.typecode {
             CLASS_USERDATA => {
-                if chunk.short() {
-                    return Err(FramingError::structural(
-                        chunk.header_start,
-                        "render userdata item must be a long chunk",
-                    ));
-                }
+                require_long(&chunk, CLASS_USERDATA)?;
 
                 let item = parse_userdata(data, &chunk, archive, checksum_warnings)?;
                 items.push(item);
                 offset = chunk.next_offset();
             }
             CLASS_END => {
-                if !chunk.short() || chunk.value()? != 0 {
-                    return Err(FramingError::structural(
-                        chunk.header_start,
-                        "render userdata class end must be a short zero chunk",
-                    ));
-                }
+                require_short_zero(&chunk, CLASS_END)?;
                 return Ok(RenderUserdataDescriptor {
                     source: record.range.clone(),
                     items,

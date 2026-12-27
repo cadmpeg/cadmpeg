@@ -2307,6 +2307,82 @@ fn legacy_mesh(
     .map_err(|err| CodecError::Malformed(err.to_string()))
 }
 
+fn push_composite_wire_curve(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    annotations: &mut cadmpeg_ir::Annotations,
+    key: &str,
+    segments: Vec<NurbsCurve>,
+    ends: &[[FinitePoint3; 2]],
+    contiguous: &[bool],
+) -> Result<(), CodecError> {
+    use cadmpeg_ir::geometry::{
+        CompositeCurveSegment, CompositeCurveSegments, CompositeCurveTransition,
+    };
+
+    ctx.charge_entities(
+        cadmpeg_core::decode::u64_from_index(segments.len() + 9),
+        "Rhino V1 composite curve topology",
+    )?;
+    let count_u32 = u32::try_from(segments.len())
+        .map_err(|_| CodecError::Malformed("V1 composite curve count overflow".to_string()))?;
+    let end_param = FiniteReal::new(f64::from(count_u32))
+        .ok_or_else(|| CodecError::Malformed("V1 composite curve domain overflow".to_string()))?;
+    let parameter_range =
+        cadmpeg_ir::topology::IncreasingParameterInterval::between(FiniteReal::ZERO, end_param);
+    let body = legacy_identity_key(format!("curve-{key}"))?;
+    let curve_key = legacy_identity_key(key)?;
+    let mut composite_segments = Vec::new();
+    for (index, segment) in segments.into_iter().enumerate() {
+        let child_key = legacy_identity_key(format!("{key}.component-{index}"))?;
+        let child_id = cadmpeg_ir::ids::CurveId::compose(
+            &cadmpeg_ir::identity_namespace!("rhino", "object", "curve"),
+            child_key,
+        );
+        ir.geometry.curves.push(Curve::new(
+            child_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(segment)),
+        ));
+        let transition = if index > 0 && contiguous.get(index - 1) == Some(&true) {
+            CompositeCurveTransition::Continuous
+        } else {
+            CompositeCurveTransition::Discontinuous
+        };
+        composite_segments.push(CompositeCurveSegment {
+            curve: child_id,
+            same_sense: true,
+            transition,
+        });
+    }
+    let segments = CompositeCurveSegments::try_from(composite_segments)
+        .map_err(|error| CodecError::Malformed(error.to_string()))?;
+    let id = cadmpeg_ir::ids::CurveId::compose(
+        &cadmpeg_ir::identity_namespace!("rhino", "object", "curve"),
+        curve_key.clone(),
+    );
+    ir.geometry.curves.push(Curve {
+        parameter_range,
+        ..Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+                segments,
+                self_intersect: None,
+            }),
+        )
+    });
+    let wire_ends = [ends[0][0], ends[ends.len() - 1][1]];
+    let wire = Wire {
+        curve: id,
+        ends: wire_ends,
+        key: &curve_key,
+        ids: object_body_ids(&body),
+        association: None,
+        display: ObjectDisplay::default(),
+    };
+    push_wire_body(ir, annotations, wire)?;
+    Ok(())
+}
+
 fn push_wire_curve(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
@@ -2441,6 +2517,7 @@ pub(crate) fn decode_v1(
     let mut has_unit_record = false;
     let mut unit_losses = Vec::new();
     let mut brep_losses = Vec::new();
+    let mut curve_losses = Vec::new();
     let mut direct_losses = Vec::new();
     let mut direct_geometry = false;
     let mut annotations = cadmpeg_ir::Annotations::default();
@@ -2601,38 +2678,78 @@ pub(crate) fn decode_v1(
                 Err(error) => records.refuse(&chunk, "direct record", error)?,
             }
         } else if chunk.typecode == TCODE_LEGACY_CRV && !chunk.short() {
-            let wire = legacy_curve_segments(data, chunk.body().clone(), scale).and_then(
-                |mut segments| {
-                    let (curve, warnings) = match (segments.pop(), segments.is_empty()) {
-                        (Some(curve), true) => (curve, Diagnostics::new()),
-                        (Some(last), false) => {
-                            segments.push(last);
-                            let joined = crate::nurbs_join::join_nurbs_segments(
-                                &segments,
-                                chunk.header_start,
+            let decoded_curve =
+                legacy_curve_segments(data, chunk.body().clone(), scale).and_then(|segments| {
+                    let ends = segments
+                        .iter()
+                        .map(|segment| curve_ends(ctx, segment))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok((segments, ends))
+                });
+            match decoded_curve {
+                Ok((mut segments, ends)) => {
+                    let key = format!("legacy-{decoded_curves:06}");
+                    if segments.len() == 1 {
+                        if let Some(curve) = segments.pop() {
+                            push_wire_curve(
+                                ctx,
+                                &mut ir,
+                                &mut annotations,
+                                &key,
+                                (curve, ends[0]),
+                            )?;
+                        }
+                    } else {
+                        let file_unit = |point: FinitePoint3| {
+                            let point = point.get();
+                            Point3::new(
+                                point.x / scale.value(),
+                                point.y / scale.value(),
+                                point.z / scale.value(),
                             )
-                            .map_err(geometry_error)?;
-                            (joined.curve, joined.warnings)
+                        };
+                        let contiguous = ends
+                            .windows(2)
+                            .map(|pair| {
+                                crate::curves::points_coincident(
+                                    file_unit(pair[0][1]),
+                                    file_unit(pair[1][0]),
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        let can_join = segments.iter().all(|segment| !segment.periodic())
+                            && contiguous.iter().all(|meeting| *meeting);
+                        let joined = if can_join {
+                            match legacy_curve(data, chunk.body().clone(), scale) {
+                                Ok(joined) => Some(joined),
+                                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                                Err(_) => None,
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some(joined) = joined {
+                            curve_losses.extend(diagnostic_losses(&joined.warnings));
+                            let ends = curve_ends(ctx, &joined.curve)?;
+                            push_wire_curve(
+                                ctx,
+                                &mut ir,
+                                &mut annotations,
+                                &key,
+                                (joined.curve, ends),
+                            )?;
+                        } else {
+                            push_composite_wire_curve(
+                                ctx,
+                                &mut ir,
+                                &mut annotations,
+                                &key,
+                                segments,
+                                &ends,
+                                &contiguous,
+                            )?;
                         }
-                        (None, _) => {
-                            return Err(CodecError::Malformed("empty V1 curve".to_string()));
-                        }
-                    };
-                    curve_ends(ctx, &curve).map(|ends| (curve, ends, warnings))
-                },
-            );
-            match wire {
-                Ok((curve, ends, warnings)) => {
-                    for warning in warnings {
-                        records.diagnostics.push(warning.message);
                     }
-                    push_wire_curve(
-                        ctx,
-                        &mut ir,
-                        &mut annotations,
-                        &format!("legacy-{decoded_curves:06}"),
-                        (curve, ends),
-                    )?;
                     decoded_curves += 1;
                     records.keep_typed(&chunk)?;
                 }
@@ -2759,9 +2876,10 @@ pub(crate) fn decode_v1(
     }
     losses.append(&mut unit_losses);
     losses.append(&mut brep_losses);
+    losses.append(&mut curve_losses);
     losses.append(&mut direct_losses);
     let mut notes = Vec::new();
-    notes.push(format!("decoded {decoded} V1 point records, {decoded_curves} curve segments, {decoded_meshes} meshes, and {decoded_breps} Breps"));
+    notes.push(format!("decoded {decoded} V1 point records, {decoded_curves} curves, {decoded_meshes} meshes, and {decoded_breps} Breps"));
     if !direct_records.is_empty() {
         notes.push(format!("typed {decoded_annotations} V1 annotations, {decoded_nurbs_curves} pre-class NURBS curves, {decoded_nurbs_surfaces} pre-class NURBS surfaces, {decoded_nurbs_breps} pre-class NURBS Breps, and {decoded_document_records} document records"));
     }
@@ -2776,7 +2894,7 @@ pub(crate) fn decode_v1(
     let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
     for (key, count) in [
         (crate::coverage::LEGACY_V1_POINTS, decoded),
-        (crate::coverage::LEGACY_V1_CURVE_SEGMENTS, decoded_curves),
+        (crate::coverage::LEGACY_V1_CURVES, decoded_curves),
         (crate::coverage::LEGACY_V1_MESHES, decoded_meshes),
         (crate::coverage::LEGACY_V1_BREPS, decoded_breps),
         (crate::coverage::LEGACY_V1_ANNOTATIONS, decoded_annotations),

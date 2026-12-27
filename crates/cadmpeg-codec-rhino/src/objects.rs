@@ -904,7 +904,7 @@ pub(crate) fn parse_attribute_userdata(
             }
             break;
         }
-        if item.typecode != CLASS_USERDATA || item.short() {
+        if require_long(&item, CLASS_USERDATA).is_err() {
             warnings.push(format_args!(
                 "unknown attribute userdata chunk {:#x} at {}",
                 item.typecode, item.header_start

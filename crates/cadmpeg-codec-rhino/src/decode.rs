@@ -949,9 +949,6 @@ impl<'a> DecodeContext<'a> {
             self.archive(),
             &mut hatch,
         ) {
-            let class = self.scan.objects[source_order]
-                .class_uuid()
-                .unwrap_or_else(crate::wire::Uuid::nil);
             for error in errors {
                 if let crate::geometry_error::GeometryError::Codec(
                     error @ CodecError::ResourceLimit(_),
@@ -959,9 +956,10 @@ impl<'a> DecodeContext<'a> {
                 {
                     return Err(error);
                 }
-                self.report.phase_warnings.push_coded(
-                    RhinoLossCode::ObjectDecodeDiagnostic,
-                    format_args!("{class}: hatch userdata extension failed: {error}"),
+                self.scan_coded_warning(
+                    source_order,
+                    Some(RhinoLossCode::ObjectDecodeDiagnostic),
+                    format_args!("hatch userdata extension failed: {error}"),
                 );
             }
         }
