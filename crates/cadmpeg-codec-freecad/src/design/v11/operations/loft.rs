@@ -22,14 +22,7 @@ pub(super) fn state(
         if partial {
             stating.note(&["loft profile"], losses);
         }
-        sections.push(Section {
-            form: SectionForm::Profile(selection),
-            flip: None,
-            seam: None,
-            condition: None,
-            trim_support: None,
-            spine_point: None,
-        });
+        sections.push(Section::new(SectionForm::Profile(selection)));
     }
     let mut source_settings = BTreeMap::new();
     if let Some(linearize) = read.curve.linearize {
@@ -46,36 +39,28 @@ pub(super) fn state(
         );
     }
     let operation = FeatureOperation::Loft(Box::new(Loft {
-        start: None,
         sections,
-        end: None,
-        cross: Vec::new(),
-        spine: None,
-        guides: Vec::new(),
-        correspondence: None,
-        shape: LoftShape {
-            style: None,
-            max_degree: read
-                .max_degree
-                .map(|degree| stating.dimension("MaxDegree", degree, f64::from(degree.get()))),
-            rebuild: None,
-            ruled: Some(stating.flag("Ruled", read.curve.ruled)),
-            closed: Some(stating.flag("Closed", read.curve.closed)),
-            relimit: None,
-            merge_tangent_faces: None,
-            smoothing: None,
-            section_law: None,
-        },
-        output: SolidOutput {
-            body: Some(if read.solid {
-                BodyForm::Solid
-            } else {
-                BodyForm::Sheet
-            }),
-            boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
-        },
         native_options,
         source_settings,
+        ..Loft::new(
+            LoftShape {
+                max_degree: read
+                    .max_degree
+                    .map(|degree| stating.dimension("MaxDegree", degree, f64::from(degree.get()))),
+                ruled: Some(stating.flag("Ruled", read.curve.ruled)),
+                closed: Some(stating.flag("Closed", read.curve.closed)),
+                ..LoftShape::new()
+            },
+            SolidOutput {
+                body: Some(if read.solid {
+                    BodyForm::Solid
+                } else {
+                    BodyForm::Sheet
+                }),
+                boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
+                ..SolidOutput::new()
+            },
+        )
     }));
     (operation, false)
 }

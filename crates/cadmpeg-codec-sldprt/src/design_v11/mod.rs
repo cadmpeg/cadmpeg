@@ -1386,12 +1386,7 @@ fn root(
 ) -> ProductDefinition {
     let mut root = ProductDefinition::root(definition, ExternalDocument::default());
     root.kind = Some(ProductDefinitionKind::Part);
-    root.units = length.map(|length| UnitSystem {
-        length,
-        angle: None,
-        mass: None,
-        time: None,
-    });
+    root.units = length.map(UnitSystem::new);
     root.bodies = bodies;
     root
 }
@@ -1470,15 +1465,15 @@ fn container_id(key: impl Into<cadmpeg_ir::ids::IdentityKey>) -> ContainerId {
 
 fn current_state(at: Position, bodies: Vec<BodyId>, stale: bool) -> CurrentState {
     CurrentState {
-        at,
         bodies,
-        poses: BTreeMap::new(),
-        status: if stale {
-            EvaluationStatus::Stale
-        } else {
-            EvaluationStatus::Current
-        },
-        native_ref: None,
+        ..CurrentState::new(
+            at,
+            if stale {
+                EvaluationStatus::Stale
+            } else {
+                EvaluationStatus::Current
+            },
+        )
     }
 }
 

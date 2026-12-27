@@ -8,7 +8,7 @@ use cadmpeg_ir::topology::BodyKind;
 
 use super::measure_edge;
 use crate::budget::{PassAllowance, WorkProfile};
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::context::{Eval, Work};
 use crate::owners::Owners;
 use crate::reason::UnavailableReason;

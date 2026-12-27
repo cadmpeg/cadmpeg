@@ -1680,8 +1680,8 @@ mod tests {
     fn polynomial_flux_matches_adaptive_integration_across_trimmed_spans() {
         use super::{density, orientation_density, polynomial_inner, FLUX};
         use crate::budget::{PassAllowance, WorkProfile};
+        use crate::cached_values::Placement;
         use crate::canonical::column::Column;
-        use crate::canonical::placement::Placement;
         use crate::canonical::surface::{Chart, NurbsChart};
         use crate::context::Eval;
         use crate::quadrature::{integrate_point, RuleSpec, Target, GK15};
@@ -1795,8 +1795,8 @@ mod tests {
             eval_gk15_orientation_panel, gk7_first_inner_orientation, orientation_inner_scales,
         };
         use crate::budget::{PassAllowance, WorkProfile};
+        use crate::cached_values::Placement;
         use crate::canonical::column::Column;
-        use crate::canonical::placement::Placement;
         use crate::canonical::surface::{Chart, NurbsChart};
         use crate::context::Eval;
         use crate::quadrature::{integrate_panels, RuleSpec, Target, GK15};

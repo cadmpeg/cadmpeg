@@ -47,7 +47,7 @@ use super::{face_weight, faces_by_inverted_boundary, placement_in, MeasureSessio
 use crate::body::{body_shells_closed, BodyInput};
 use crate::boundary::EdgeGeometry;
 use crate::budget::{ItemKind, PassAllowance};
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::context::{Eval, Work};
 use crate::edges::measure_edge;
 use crate::face::{FaceInput, FaceNeeds, FaceResult, Verdict};
@@ -74,12 +74,9 @@ fn warning(
     message: String,
 ) -> Finding {
     Finding {
-        check,
-        rule,
-        severity: Severity::Warning,
-        message,
         entity: Some(entity.to_owned()),
         related,
+        ..Finding::new(check, rule, Severity::Warning, message)
     }
 }
 
@@ -170,21 +167,19 @@ impl<'ir> MeasureSession<'_, 'ir> {
             }
         }
         if !unchecked.is_empty() || unchecked_bodies > 0 {
-            findings.push(Finding {
-                rule: cadmpeg_ir::rule_name!(
+            findings.push(Finding::new(
+                Check::MeasurementIncomplete,
+                cadmpeg_ir::rule_name!(
                     "measure/findings.measurement-checks-skipped-findings-allowance-ran"
                 ),
-                check: Check::MeasurementIncomplete,
-                severity: Severity::Info,
-                message: format!(
+                Severity::Info,
+                format!(
                     "measurement checks were skipped: the findings allowance ran out before {} \
                      and {} were checked",
                     counted(unchecked.len(), "face", "faces"),
                     counted(unchecked_bodies, "body", "bodies")
                 ),
-                entity: None,
-                related: Vec::new(),
-            });
+            ));
         }
         Ok((findings, rows))
     }
@@ -792,7 +787,7 @@ mod tests {
     use cadmpeg_ir::topology::Sense;
 
     use crate::budget::{ItemBudget, ItemKind, PassAllowance};
-    use crate::canonical::placement::Placement;
+    use crate::cached_values::Placement;
     use crate::context::{Eval, Work};
     use crate::edges::measure_edge;
     use crate::face::FaceInput;
@@ -895,11 +890,10 @@ mod tests {
         .expect("prism");
         let support = SurfaceId::mint("test:model:surface#prism").unwrap();
         let construction = ProceduralSurfaceId::mint("test:model:construction#bounded").unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: support.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(prism)),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            support.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(prism)),
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction.clone(),
             ProceduralSurfaceDefinition::CurveBounded {
@@ -1384,7 +1378,7 @@ mod tests {
             edges: &edges,
             fidelity: None,
             body: owners.face_body(face),
-            placement: Ok(crate::canonical::placement::Placement::identity()),
+            placement: Ok(crate::cached_values::Placement::identity()),
             flux_origin: Some(Point3::new(0.0, 0.0, 0.0)),
         };
         let eval_cf = Eval {

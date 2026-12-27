@@ -23,14 +23,13 @@ fn push_surface(ir: &mut CadIr, name: &str, definition: ProceduralSurfaceDefinit
     let id = SurfaceId::mint(format!("test:nx:surface#{name}")).expect("identity grammar");
     let construction =
         ProceduralSurfaceId::mint(format!("test:nx:procedural#{name}")).expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: id.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        id.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry
         .procedural_surfaces
         .push(ProceduralSurface::new(construction, definition, None));
@@ -40,12 +39,9 @@ fn push_surface(ir: &mut CadIr, name: &str, definition: ProceduralSurfaceDefinit
 fn sweep_model(directrix: SolvedCurveGeometry) -> (CadIr, SurfaceId, SurfaceId) {
     let curve = CurveId::mint("test:nx:curve#directrix").expect("identity grammar");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(directrix),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(curve.clone(), CurveGeometry::Solved(directrix)));
     let sweep = push_surface(
         &mut ir,
         "sweep",
@@ -204,12 +200,9 @@ fn an_offset_sweep_past_its_center_of_curvature_is_rejected() {
     );
     let curve = CurveId::mint("test:nx:curve#circle-directrix").expect("identity grammar");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(circle),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(curve.clone(), CurveGeometry::Solved(circle)));
     let sweep = push_surface(
         &mut ir,
         "circle-sweep",

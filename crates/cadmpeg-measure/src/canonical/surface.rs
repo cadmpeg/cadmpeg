@@ -18,7 +18,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::column::{span_basis_table, SpanBasis};
-use super::placement::Placement;
+use crate::cached_values::Placement;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::geom::{combine, offset, Aabb};
@@ -530,10 +530,10 @@ impl<'ir> NurbsChart<'ir> {
             };
             Ok::<_, MeasureFailure>(FinitePoint3::new(partials.point).map(|point| {
                 FootJet {
-                    point,
                     partials: FiniteVector3::new(partials.du)
                         .zip(FiniteVector3::new(partials.dv))
                         .map(|(du, dv)| [du, dv]),
+                    ..FootJet::new(point)
                 }
             }))
         })?;
@@ -1812,7 +1812,7 @@ mod tests {
     #[test]
     fn a_point_beyond_a_domain_edge_settles_on_it() {
         use crate::budget::{PassAllowance, WorkProfile};
-        use crate::canonical::placement::Placement;
+        use crate::cached_values::Placement;
         use crate::context::Eval;
         use crate::test_support::builders::{service_context, Builder};
         use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -1867,7 +1867,7 @@ mod tests {
         use cadmpeg_ir::topology::{BodyKind, Sense};
 
         use crate::budget::PassAllowance;
-        use crate::canonical::placement::Placement;
+        use crate::cached_values::Placement;
         use crate::context::Eval;
         use crate::failure::MeasureFailure;
         use crate::reason::UnavailableReason;

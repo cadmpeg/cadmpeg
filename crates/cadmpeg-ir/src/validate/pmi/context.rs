@@ -16,14 +16,12 @@ use std::collections::HashMap;
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::document::CadIr;
 use crate::identity_hash::FastBuildHasher;
-use crate::ids::BodyId;
 use crate::pmi::{PmiAnnotation, PmiDimension, PmiDimensionKind, PmiTarget};
 use crate::products::ProductDefinition;
 use crate::queries::design::{DesignRecords, MemberKey};
 use crate::references::InstanceTarget;
 use crate::tessellation::Meshed;
-use crate::topology::owners::loop_bodies;
-use crate::topology::{LoopBoundary, ShellMember};
+use crate::topology::owners::EntityOwners;
 
 pub(super) enum Agreement<'a> {
     None,
@@ -36,9 +34,7 @@ type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 pub(super) struct Context<'a> {
     ir: &'a CadIr,
     body_definition: FastMap<&'a str, Option<&'a str>>,
-    face_body: FastMap<&'a str, Option<&'a str>>,
-    edge_body: FastMap<&'a str, Option<&'a str>>,
-    vertex_body: FastMap<&'a str, Option<&'a str>>,
+    owners: OnceCell<EntityOwners<'a>>,
     point_vertices: FastMap<&'a str, Vec<&'a str>>,
     curve_edges: FastMap<&'a str, Vec<&'a str>>,
     occurrence_definition: FastMap<&'a str, Option<&'a str>>,
@@ -64,88 +60,6 @@ impl<'a> Context<'a> {
                     occurrence.as_str(),
                     definition.id.as_str(),
                 );
-            }
-        }
-
-        let owners = geometry.body_owners();
-        let faces = owners.of_faces(&geometry.faces);
-        let loops = loop_bodies(&faces, &geometry.loops);
-        let loop_body = |ring: &crate::topology::Loop| loops.get(&ring.id).map(|id| id.as_str());
-        let face_body: FastMap<&str, Option<&str>> = faces
-            .into_iter()
-            .map(|(face, body)| (face.as_str(), Some(body.as_str())))
-            .collect();
-        let coedges: FastMap<&str, &crate::topology::Coedge> = geometry
-            .coedges
-            .iter()
-            .map(|coedge| (coedge.id.as_str(), coedge))
-            .collect();
-        let mut edge_body = FastMap::default();
-        for loop_ in &geometry.loops {
-            let body = loop_body(loop_);
-            for coedge in loop_.coedges() {
-                let Some(coedge) = coedges.get(coedge.as_str()) else {
-                    continue;
-                };
-                match body {
-                    Some(body) => insert_consistent(&mut edge_body, coedge.edge.as_str(), body),
-                    None => poison(&mut edge_body, coedge.edge.as_str()),
-                }
-            }
-        }
-        for shell in &geometry.shells {
-            let body = owners.of_shell(&shell.id).map(BodyId::as_str);
-            for member in &shell.members {
-                let ShellMember::WireEdge { id } = member else {
-                    continue;
-                };
-                match body {
-                    Some(body) => insert_consistent(&mut edge_body, id.as_str(), body),
-                    None => poison(&mut edge_body, id.as_str()),
-                }
-            }
-        }
-
-        let mut vertex_body = FastMap::default();
-        for edge in &geometry.edges {
-            let Some(ends) = &edge.ends else {
-                continue;
-            };
-            for vertex in [ends.start.as_str(), ends.end.as_str()] {
-                inherit(&mut vertex_body, &edge_body, vertex, edge.id.as_str());
-            }
-        }
-        for loop_ in &geometry.loops {
-            let body = loop_body(loop_);
-            match &loop_.boundary {
-                LoopBoundary::Vertex { vertex, .. } => match body {
-                    Some(body) => insert_consistent(&mut vertex_body, vertex.as_str(), body),
-                    None => poison(&mut vertex_body, vertex.as_str()),
-                },
-                LoopBoundary::Ring(ring) => {
-                    for vertex_use in ring.vertex_uses() {
-                        match body {
-                            Some(body) => insert_consistent(
-                                &mut vertex_body,
-                                vertex_use.vertex.as_str(),
-                                body,
-                            ),
-                            None => poison(&mut vertex_body, vertex_use.vertex.as_str()),
-                        }
-                    }
-                }
-            }
-        }
-        for shell in &geometry.shells {
-            let body = owners.of_shell(&shell.id).map(BodyId::as_str);
-            for member in &shell.members {
-                let ShellMember::FreeVertex { id } = member else {
-                    continue;
-                };
-                match body {
-                    Some(body) => insert_consistent(&mut vertex_body, id.as_str(), body),
-                    None => poison(&mut vertex_body, id.as_str()),
-                }
             }
         }
 
@@ -177,9 +91,7 @@ impl<'a> Context<'a> {
         Self {
             ir,
             body_definition,
-            face_body,
-            edge_body,
-            vertex_body,
+            owners: OnceCell::new(),
             point_vertices,
             curve_edges,
             occurrence_definition,
@@ -267,29 +179,22 @@ impl<'a> Context<'a> {
     fn entity_definition(&self, entity: &PmiTarget) -> Option<&'a str> {
         match entity {
             PmiTarget::Body { body } => self.definition_of_body(body.as_str()),
-            PmiTarget::Face { face } => self
-                .face_body
-                .get(face.as_str())
-                .copied()
-                .flatten()
-                .and_then(|body| self.definition_of_body(body)),
-            PmiTarget::Edge { edge } => self
-                .edge_body
-                .get(edge.as_str())
-                .copied()
-                .flatten()
-                .and_then(|body| self.definition_of_body(body)),
-            PmiTarget::Vertex { vertex } => self
-                .vertex_body
-                .get(vertex.as_str())
-                .copied()
-                .flatten()
-                .and_then(|body| self.definition_of_body(body)),
+            PmiTarget::Face { face } => {
+                self.definition_of_holder(&self.owners().of_face(face.as_str()))
+            }
+            PmiTarget::Edge { edge } => {
+                self.definition_of_holder(&self.owners().of_edge(edge.as_str()))
+            }
+            PmiTarget::Vertex { vertex } => {
+                self.definition_of_holder(&self.owners().of_vertex(vertex.as_str()))
+            }
             PmiTarget::Point { point } => {
-                self.agreed(self.point_vertices.get(point.as_str())?, &self.vertex_body)
+                let vertices = self.point_vertices.get(point.as_str())?;
+                self.agreed(vertices, |vertex| self.owners().of_vertex(vertex))
             }
             PmiTarget::Curve { curve } => {
-                self.agreed(self.curve_edges.get(curve.as_str())?, &self.edge_body)
+                let edges = self.curve_edges.get(curve.as_str())?;
+                self.agreed(edges, |edge| self.owners().of_edge(edge))
             }
             PmiTarget::Product { product } => self
                 .definitions
@@ -322,17 +227,13 @@ impl<'a> Context<'a> {
         }
     }
 
-    fn agreed(
-        &self,
-        ids: &[&'a str],
-        bodies: &FastMap<&'a str, Option<&'a str>>,
-    ) -> Option<&'a str> {
+    fn agreed(&self, ids: &[&'a str], bodies: impl Fn(&str) -> Vec<&'a str>) -> Option<&'a str> {
         if ids.is_empty() {
             return None;
         }
         let mut found = None;
         for id in ids {
-            let definition = self.definition_of_body(bodies.get(id).copied().flatten()?)?;
+            let definition = self.definition_of_holder(&bodies(id))?;
             match found {
                 None => found = Some(definition),
                 Some(current) if current == definition => {}
@@ -340,6 +241,15 @@ impl<'a> Context<'a> {
             }
         }
         found
+    }
+
+    fn owners(&self) -> &EntityOwners<'a> {
+        (self.owners).get_or_init(|| EntityOwners::from_topologies(&[&self.ir.geometry]))
+    }
+
+    fn definition_of_holder(&self, bodies: &[&str]) -> Option<&'a str> {
+        let [body] = bodies else { return None };
+        self.definition_of_body(body)
     }
 
     fn definition_of_body(&self, body: &str) -> Option<&'a str> {
@@ -394,22 +304,5 @@ impl<'a> PmiContexts<'a> {
             Agreement::One(definition) => Some(definition),
             Agreement::None | Agreement::Several => None,
         }
-    }
-}
-
-fn poison<'a>(map: &mut FastMap<&'a str, Option<&'a str>>, key: &'a str) {
-    map.insert(key, None);
-}
-
-fn inherit<'a>(
-    vertices: &mut FastMap<&'a str, Option<&'a str>>,
-    edges: &FastMap<&'a str, Option<&'a str>>,
-    vertex: &'a str,
-    edge: &str,
-) {
-    match edges.get(edge).copied() {
-        Some(Some(body)) => insert_consistent(vertices, vertex, body),
-        Some(None) => poison(vertices, vertex),
-        None => {}
     }
 }
