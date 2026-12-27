@@ -117,6 +117,10 @@ fn face_transition_requires_one_changed_surface_geometry() {
         resolve_draft_face_by_surface_transition(&operand, &preceding, &result, &[]),
         Some(10)
     );
+    assert_eq!(
+        resolve_draft_face_by_surface_transition(&operand, &preceding, &result, &[10]),
+        None
+    );
 
     let mut ambiguous = result.clone();
     ambiguous.surface_planes[1] = plane(201, Vector3::new(0.0, 0.1, 0.995));

@@ -179,7 +179,7 @@ pub(super) fn resolve_draft_face_by_surface_transition(
             return None;
         }
     }
-    changed
+    changed.filter(|face| !withdrawn.contains(face))
 }
 
 pub(super) fn resolve_pattern_face_by_surface_radius(
