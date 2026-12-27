@@ -52,7 +52,7 @@ pub(crate) fn vector(row: &Value, factor: f64) -> Mapping<[f64; 3]> {
     }
 }
 
-fn dot3(u: [f64; 3], v: [f64; 3]) -> f64 {
+fn dot(u: [f64; 3], v: [f64; 3]) -> f64 {
     u[0] * v[0] + u[1] * v[1] + u[2] * v[2]
 }
 
@@ -66,7 +66,7 @@ fn conic_forward(
 ) -> Mapping<bool> {
     let scale = super::intersection::extent([start, mid, end, center].into_iter().flatten());
     let gap = sub(end, start);
-    let closed = dot3(gap, gap).sqrt() <= ELLIPSE_CLOSED_RELATIVE * scale;
+    let closed = dot(gap, gap).sqrt() <= ELLIPSE_CLOSED_RELATIVE * scale;
     if closed {
         let Some(stated) = geometry.get("startVector") else {
             return if require_start_vector {
@@ -79,7 +79,7 @@ fn conic_forward(
         };
         let stated = unit(vector(stated, 1.0)?)?;
         let derivative = start_derivative()?;
-        let alignment = dot3(stated, derivative);
+        let alignment = dot(stated, derivative);
         if alignment.abs() < 1.0 - ELLIPSE_TANGENT_ALIGNMENT_TOLERANCE {
             return Err(format!(
                 "closed {kind} startVector is not tangent to its carrier"
@@ -1347,7 +1347,7 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
                     let v = cross(axis, u);
                     let angle = |point: [f64; 3]| {
                         let offset = sub(point, center);
-                        dot3(offset, v).atan2(dot3(offset, u))
+                        dot(offset, v).atan2(dot(offset, u))
                     };
                     Ok((0.0, angle(mid), angle(end)))
                 },
@@ -1384,7 +1384,7 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
             let minor = cross(normal, major);
             let local = |point: [f64; 3]| {
                 let offset = sub(point, center);
-                (dot3(offset, major), dot3(offset, minor))
+                (dot(offset, major), dot(offset, minor))
             };
             let (x, y) = local(mid);
             let forward = conic_forward(
@@ -1552,13 +1552,7 @@ impl State {
                     .map(|(_, t)| *t)
                     .ok_or(reason)?;
                 for (other, other_tangent) in neighbours {
-                    let dot = tangent
-                        .iter()
-                        .zip(other_tangent)
-                        .map(|(a, b)| a * b)
-                        .sum::<f64>()
-                        .abs();
-                    if dot >= 1.0 - PROFILE_NORMAL_PARALLEL_TOLERANCE
+                    if dot(tangent, *other_tangent).abs() >= 1.0 - PROFILE_NORMAL_PARALLEL_TOLERANCE
                         && selected.insert((*other).to_owned())
                     {
                         pending.push((*other).to_owned());
