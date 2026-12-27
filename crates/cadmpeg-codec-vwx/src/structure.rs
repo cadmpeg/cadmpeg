@@ -2532,12 +2532,8 @@ pub(crate) fn collect_record_formats(
             else {
                 break;
             };
-            let name = ctx.utf16le_lossy_text(
-                name_buf,
-                name_buf.len() / 2,
-                true,
-                "vwx.format-field-name",
-            )?;
+            let name =
+                cadmpeg_core::decode::utf16le_lossy_text(name_buf, name_buf.len() / 2, true)?;
             field_name_bytes = field_name_bytes
                 .checked_add(u64::try_from(name.len()).unwrap_or(0))
                 .unwrap_or(field_name_bytes);
