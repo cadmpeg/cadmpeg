@@ -179,7 +179,7 @@ fn decode_transfers_each_valid_model_view_jpeg_as_a_named_asset() {
         .losses
         .iter()
         .any(|loss| loss.message.contains("model_views")));
-    let findings = cadmpeg_ir::validate::validate_neutral(result.ir())
+    let findings = cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validation")
         .findings
         .into_iter()

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::assets::{Asset, AssetContent, AssetData};
-use crate::document::{CadIr, Model, Topology};
+use crate::document::CadIr;
 use crate::math::Point3;
-use crate::native::{Native, NativeRecord};
+use crate::native::NativeRecord;
 use crate::topology::Point;
 
 fn staged_document() -> CadIr {
@@ -75,31 +75,6 @@ fn rejected_append_restores_neutral_and_native_state() {
         Ok(Err::<(), _>("independent rejection"))
     });
     assert_eq!(result.unwrap(), Err("independent rejection"));
-    assert_eq!(ir, before);
-}
-
-#[test]
-fn actual_admission_rejects_duplicate_identity_without_changing_the_document() {
-    let mut ir = crate::examples::unit_cube().unwrap();
-    let before = ir.clone();
-    let geometry = Topology {
-        points: vec![ir.geometry.points[0].clone()],
-        ..Topology::default()
-    };
-    let result = ir.try_append(geometry, Model::default(), Native::default(), |combined| {
-        let report = crate::admit(
-            &cadmpeg_core::decode::test_support::service_decode_context(),
-            combined,
-            crate::DRAFT_CORE,
-        )
-        .expect("admit the model");
-        if report.is_ok() {
-            Ok(Ok(()))
-        } else {
-            Ok(Err(report))
-        }
-    });
-    assert!(result.unwrap().is_err());
     assert_eq!(ir, before);
 }
 

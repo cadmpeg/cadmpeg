@@ -13,7 +13,7 @@ fn path_pattern(bytes: &[u8], placed: bool) -> serde_json::Value {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let losses = &result.report().losses;
     let charged = |code: F3dLossCode| losses.iter().any(|loss| loss.code == code.kind());

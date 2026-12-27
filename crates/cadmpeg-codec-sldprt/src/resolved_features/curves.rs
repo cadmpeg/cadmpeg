@@ -23,7 +23,7 @@ use crate::design_read::sketches::{
 };
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
-use crate::sole::sole;
+use crate::sole::{same_ends, sole};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
@@ -863,14 +863,10 @@ fn closed_cycle_marker_arc_geometry(
                                 ) else {
                                     return false;
                                 };
-                                (same_dimension_length(start.u, first.u)
-                                    && same_dimension_length(start.v, first.v)
-                                    && same_dimension_length(end.u, second.u)
-                                    && same_dimension_length(end.v, second.v))
-                                    || (same_dimension_length(start.u, second.u)
-                                        && same_dimension_length(start.v, second.v)
-                                        && same_dimension_length(end.u, first.u)
-                                        && same_dimension_length(end.v, first.v))
+                                same_ends([start, end], [first, second], |a, b| {
+                                    same_dimension_length(a.u, b.u)
+                                        && same_dimension_length(a.v, b.v)
+                                })
                             }
                             _ => false,
                         }

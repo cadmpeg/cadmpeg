@@ -21,7 +21,7 @@ fn a_fusion_sketch_starts_at_the_origin_that_fusion_reads_back() {
             &DecodeOptions::default(),
         )
         .expect("decode the corpus file");
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let design = &result.ir().design;
     for (name, expected) in [

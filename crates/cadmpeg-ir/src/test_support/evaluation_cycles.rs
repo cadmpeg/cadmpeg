@@ -17,7 +17,7 @@ use crate::CadIr;
 
 const EPS_INTERSECTION_FIXTURE: f64 = 1.0e-9;
 
-pub(crate) fn cyclic_model() -> (CadIr, CurveId, SurfaceId) {
+pub fn cyclic_model() -> (CadIr, CurveId, SurfaceId) {
     let support = SurfaceId::mint("test:model:surface#first").expect("valid identity");
     let other = SurfaceId::mint("test:model:surface#second").expect("valid identity");
     let curve = CurveId::mint("test:model:curve#intersection").expect("valid identity");

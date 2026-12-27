@@ -9,7 +9,8 @@ use crate::document::{ArenaHome, CadIr, Topology};
 use crate::identity_hash::FastBuildHasher;
 use crate::native::NativeRecord;
 
-pub(crate) fn deltas(ir: &CadIr) -> impl Iterator<Item = (&str, &Topology)> {
+#[doc(hidden)]
+pub fn deltas(ir: &CadIr) -> impl Iterator<Item = (&str, &Topology)> {
     crate::give_up::stored(ir).map(|(id, delta)| (id, &delta.records))
 }
 
@@ -24,7 +25,8 @@ pub(crate) fn delta_records(ir: &CadIr) -> BTreeSet<(&str, &str)> {
         .collect()
 }
 
-pub(crate) fn delta_records_map(
+#[doc(hidden)]
+pub fn delta_records_map(
     ir: &CadIr,
 ) -> HashMap<&str, HashSet<&str, FastBuildHasher>, FastBuildHasher> {
     let mut map: HashMap<&str, HashSet<&str, FastBuildHasher>, FastBuildHasher> =
@@ -39,7 +41,8 @@ pub(crate) fn delta_records_map(
     map
 }
 
-pub(crate) fn design_and_process_records_set(ir: &CadIr) -> HashSet<&str, FastBuildHasher> {
+#[doc(hidden)]
+pub fn design_and_process_records_set(ir: &CadIr) -> HashSet<&str, FastBuildHasher> {
     ir.arenas()
         .record_ids()
         .into_iter()
@@ -78,8 +81,9 @@ impl<'ir> Named<'ir> {
     }
 }
 
+#[doc(hidden)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Removed {
+pub struct Removed {
     entities: BTreeSet<String>,
     deltas: BTreeSet<(String, String)>,
     stood_in: BTreeSet<String>,

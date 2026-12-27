@@ -140,7 +140,7 @@ fn source_shaped_plane_brep_stages_complete_scaled_valid_ir() {
     append_record_links(&mut candidate, &unknown, &links);
     cadmpeg_ir::examples::add_document_root(&mut candidate);
     let report =
-        cadmpeg_ir::validate::validate_neutral(&candidate).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(&candidate).expect("validate the neutral model");
     assert!(report.is_ok(), "{report:?}");
 }
 
@@ -279,7 +279,8 @@ fn plane_brep_variant(face_reversed: bool, proxy_reversed: bool) -> CadIr {
         .unwrap()
         .expect("commit staged plane Brep");
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).expect("validate the neutral model");
+    let report =
+        cadmpeg_check::validate::validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.is_ok(), "{report:?}");
     ir
 }
@@ -454,7 +455,7 @@ fn isolated_brep_vertices_are_owned_by_the_only_shell() {
         .expect("commit Brep with an isolated vertex");
     cadmpeg_ir::examples::add_document_root(&mut candidate);
     let report =
-        cadmpeg_ir::validate::validate_neutral(&candidate).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(&candidate).expect("validate the neutral model");
     assert!(report.is_ok(), "{report:?}");
 }
 
