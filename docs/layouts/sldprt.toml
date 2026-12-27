@@ -15002,7 +15002,7 @@ anchor = "| +20 | u16 | comment_len |"
 
 [[record]]
 name = "mfc_new_class_header"
-parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/declaration.rs"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/declaration.rs"
 kind = "byte"
 section = "8"
 anchor = "An MFC new-class declaration starts with"

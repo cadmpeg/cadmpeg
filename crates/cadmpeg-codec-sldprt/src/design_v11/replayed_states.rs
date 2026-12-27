@@ -34,7 +34,7 @@ pub(crate) enum WrittenState {
     Reframe,
 }
 
-pub(crate) fn decode_written_state(
+pub(super) fn decode_written_state(
     ctx: &DecodeContext<'_>,
     section: Section<'_>,
     qualifier: Option<&str>,
@@ -61,7 +61,7 @@ fn finish_decoded_state(
     if let Some(site) = qualifier {
         brep.qualify_ids(ctx, site)?;
     }
-    super::bind_opaque_geometry(&mut brep, &section.native_id());
+    crate::brep::site::bind_opaque_geometry(&mut brep, &section.native_id());
     Ok(state_records(brep))
 }
 
@@ -77,7 +77,7 @@ fn state_records(mut brep: Brep) -> Result<DecodedState, String> {
     }
     let mut losses = brep.take_losses();
     losses.extend(brep.given_up.iter().map(GivenUpPart::loss));
-    super::append_topology_record_losses(&brep.stats, &mut losses);
+    crate::brep::site::append_topology_record_losses(&brep.stats, &mut losses);
     for loss in &mut losses {
         loss.provenance = None;
     }

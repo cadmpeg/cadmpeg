@@ -13,9 +13,9 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::View;
 
 use super::lane_objects::{from_object, scalar};
-use super::sheet_classes::{BODY_CLASS, GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
 use super::stream_votes::StreamVotes;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sheet_classes::{BODY_CLASS, GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
 
 const RADIUS_NAME: &str = "D1";
 const BODY_THICKNESS_NAME: &str = "D7";

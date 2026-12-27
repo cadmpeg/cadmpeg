@@ -1,6 +1,6 @@
 //! Native lane validation findings.
 
-use super::assembly::is_supplemental_config_lane;
+use crate::resolved_features::assembly::is_supplemental_config_lane;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeToken;
@@ -33,7 +33,7 @@ pub(crate) fn validate_native(
     };
     let mut findings = Vec::new();
     for history in &native.feature_histories {
-        if let Err(error) = crate::writer::validate_feature_graph(&history.features) {
+        if let Err(error) = crate::history::validate_feature_graph(&history.features) {
             findings.push(Finding {
                 related: Vec::new(),
                 check: Check::NativeLinks,
