@@ -719,15 +719,12 @@ pub(crate) fn parse_records(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
     table_typecode: u32,
-) -> Result<HistoryScan, CodecError> {
+) -> Result<HistoryScan, FramingError> {
     let mut result = HistoryScan::default();
     for record in records {
         let parsed = parse_record(ctx, bytes, record, archive, warnings);
         let label = format!("history record at {} degraded", record.range.start);
-        match warnings
-            .optional(parsed, None, label)
-            .map_err(framing_error)?
-        {
+        match warnings.optional(parsed, None, label)? {
             Some(value) => result.records.push(value),
             None => result.opaque_records.push(OpaqueRecord {
                 table_typecode,

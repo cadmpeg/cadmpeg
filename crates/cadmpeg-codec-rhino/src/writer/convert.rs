@@ -1065,9 +1065,9 @@ fn close_loop_by_periods(
     loop_meets(&splines, periods).then_some(splines)
 }
 
-fn spline_points<'a>(
-    splines: impl IntoIterator<Item = &'a HomogeneousSpline>,
-) -> impl Iterator<Item = [f64; 2]> {
+fn spline_points<'a, S: IntoIterator<Item = &'a HomogeneousSpline>>(
+    splines: S,
+) -> impl Iterator<Item = [f64; 2]> + use<'a, S> {
     let points = splines.into_iter().flat_map(HomogeneousSpline::points);
     points.map(|point| [point.x, point.y])
 }

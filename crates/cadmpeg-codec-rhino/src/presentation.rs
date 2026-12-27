@@ -4394,7 +4394,7 @@ pub(crate) fn install(
                         ));
                     }
                     let physically_based = if let Some(value) = userdata_records(
-                        userdata,
+                        &userdata,
                         PHYSICALLY_BASED_MATERIAL_USERDATA,
                         PHYSICALLY_BASED_MATERIAL_USERDATA,
                         UserdataSource::StatedOrNone(OPENNURBS6_APPLICATION),
@@ -4595,7 +4595,7 @@ pub(crate) fn install(
                         class_data_with_userdata(scan.data, record, scan.archive, V5_DIMSTYLE),
                     )? {
                         let extra = userdata_records(
-                            userdata,
+                            &userdata,
                             DIMSTYLE_EXTRA,
                             DIMSTYLE_EXTRA,
                             UserdataSource::Any,

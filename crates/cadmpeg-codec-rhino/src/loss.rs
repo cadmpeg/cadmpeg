@@ -84,6 +84,12 @@ pub(crate) trait PartError: std::fmt::Display {
     fn is_limit(&self) -> bool;
 }
 
+impl PartError for cadmpeg_core::CodecError {
+    fn is_limit(&self) -> bool {
+        matches!(self, Self::ResourceLimit(_))
+    }
+}
+
 impl Diagnostics {
     /// The part that `parsed` holds, or nothing and the warning
     /// `label: error`. A decode limit ends the read.

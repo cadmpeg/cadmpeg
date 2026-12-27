@@ -1143,7 +1143,8 @@ fn scan_with_record_limit<'a>(
                 archive,
                 &mut warnings,
                 chunk.typecode,
-            )?;
+            )
+            .map_err(framing_error)?;
             history = parsed.records;
 
             opaque_records.extend(parsed.opaque_records);

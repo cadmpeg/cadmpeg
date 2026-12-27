@@ -18,8 +18,7 @@ use crate::chunks::{
     BoundedReader, FramingError,
 };
 use crate::class_wrapper::{
-    parse_class_wrapper_with_userdata, userdata_records, ClassUserdata, UserdataDescriptor,
-    UserdataSource,
+    parse_class_wrapper_with_userdata, userdata_records, ClassUserdata, UserdataSource,
 };
 use crate::records::{OpaqueRecord, Record, Table};
 use crate::wire::{finite, read_finite, read_uuid_list, uuid, DecoderBound, Uuid};
@@ -2306,7 +2305,7 @@ fn parse_layer(
     };
     let mut source_requires_opaque = serialized_id.is_some_and(super::wire::Uuid::is_nil);
     if let Some(descriptor) = userdata_records(
-        userdata,
+        &userdata,
         LAYER_EXTENSIONS,
         LAYER_EXTENSIONS,
         UserdataSource::Any,
