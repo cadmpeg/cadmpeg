@@ -119,8 +119,8 @@ fn a_cavity_belongs_to_the_smallest_shell_around_it() {
     ];
     let (solids, assumed) = stated_roles(&region_of(&nested)).expect("separated shells");
     assert_eq!(solids, vec![vec![1, 2], vec![3, 0]]);
-    let assumed = assumed.expect("two boxes hold the first cavity");
-    assert!(assumed.contains("in the boxes of 2 shells"), "{assumed}");
+    let assumed = assumed.expect("two shells enclose the first cavity");
+    assert!(assumed.contains("is enclosed by 2 shells"), "{assumed}");
 }
 
 #[test]
@@ -216,7 +216,19 @@ fn one_uncertain_shell_around_every_cavity_is_the_outer_shell() {
     };
     let decided = |shells: Vec<Result<MeasuredShell, UncertainShell>>| {
         let stated = &ids[..shells.len()];
-        super::roles(stated, &stated.iter().zip(shells).collect())
+        let ir = CadIr::empty();
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let ctx = cadmpeg_core::decode::DecodeContext::for_loaded_input(
+            &arena,
+            &cadmpeg_core::decode::DecodePolicy::service(),
+            0,
+        )
+        .expect("service context");
+        let mut meshes = super::ShellMeshes::new(&ir, &ctx);
+        let result = super::roles(stated, &stated.iter().zip(shells).collect(), &mut meshes);
+        drop(meshes);
+        ctx.finish_session().expect("session");
+        result
     };
     let around = Some([0.0, 10.0]);
     assert_eq!(
@@ -284,4 +296,201 @@ fn the_registered_writer_applies_the_measured_roles() {
     let (text, assumed) = written(encoder.as_ref(), &undecided);
     assert_eq!(assumed, 1);
     assert_eq!(text, written(&StepCodec::default(), &undecided).0);
+}
+
+fn l_prism_and_boxes(boxes: &[([f64; 3], [f64; 3], bool)]) -> CadIr {
+    use cadmpeg_ir::ids::{BodyId, RegionId, ShellId};
+    use cadmpeg_ir::topology::{Body, Region, Shell};
+    use cadmpeg_test_support::polyhedron::{box_faces, polyhedron};
+
+    // Concave L-shape covering x<=3 or y<=3 inside [0,10]^3.
+    let mut corners = Vec::new();
+    let l_xy = [
+        [0.0, 0.0],
+        [10.0, 0.0],
+        [10.0, 3.0],
+        [3.0, 3.0],
+        [3.0, 10.0],
+        [0.0, 10.0],
+    ];
+    for z in [0.0, 10.0] {
+        for [x, y] in l_xy {
+            corners.push([x, y, z]);
+        }
+    }
+    let mut rings: Vec<Vec<usize>> = Vec::new();
+    let mut ring_shells: Vec<usize> = Vec::new();
+    // Bottom (normal -Z), top (normal +Z), and 6 side walls.
+    rings.push(vec![0, 5, 4, 3, 2, 1]);
+    ring_shells.push(0);
+    rings.push(vec![6, 7, 8, 9, 10, 11]);
+    ring_shells.push(0);
+    for i in 0..6 {
+        let j = (i + 1) % 6;
+        rings.push(vec![i, j, 6 + j, 6 + i]);
+        ring_shells.push(0);
+    }
+    for (idx, &(min, max, cavity)) in boxes.iter().enumerate() {
+        let first = corners.len();
+        for z in [min[2], max[2]] {
+            corners.push([min[0], min[1], z]);
+            corners.push([max[0], min[1], z]);
+            corners.push([max[0], max[1], z]);
+            corners.push([min[0], max[1], z]);
+        }
+        for mut ring in box_faces(std::array::from_fn(|corner| first + corner)) {
+            if cavity {
+                ring.reverse();
+            }
+            rings.push(ring.to_vec());
+            ring_shells.push(idx + 1);
+        }
+    }
+    let face_refs: Vec<&[usize]> = rings.iter().map(Vec::as_slice).collect();
+    let mut ir = polyhedron(&corners, &face_refs).expect("polyhedron");
+    let region_id = RegionId::mint("synthetic:polyhedron:region#0").unwrap();
+    let body_id = BodyId::mint("synthetic:polyhedron:body#0").unwrap();
+    let shell_count = boxes.len() + 1;
+    let shell_ids: Vec<ShellId> = (0..shell_count)
+        .map(|s| ShellId::mint(format!("synthetic:polyhedron:shell#{s}")).unwrap())
+        .collect();
+    for (face_idx, &shell_idx) in ring_shells.iter().enumerate() {
+        let id =
+            cadmpeg_ir::ids::FaceId::mint(format!("synthetic:polyhedron:face#{face_idx}")).unwrap();
+        ir.geometry
+            .faces
+            .iter_mut()
+            .find(|face| face.id == id)
+            .expect("polyhedron face")
+            .shell = shell_ids[shell_idx].clone();
+    }
+    let template = ir.geometry.bodies.remove(0);
+    ir.geometry.regions.clear();
+    ir.geometry.shells.clear();
+    for shell in &shell_ids {
+        ir.geometry
+            .shells
+            .push(Shell::new(shell.clone(), region_id.clone()));
+    }
+    ir.geometry
+        .regions
+        .push(Region::new(region_id, body_id.clone(), shell_ids));
+    ir.geometry.bodies.push(Body {
+        id: body_id,
+        ..template
+    });
+    ir.finalize();
+    ir
+}
+
+#[test]
+fn a_cavity_in_a_concave_shells_box_goes_to_its_enclosing_solid() {
+    // Shell 0: concave L-shape, AABB [0,10]^3 (box_volume 1000).
+    // Shell 1: disjoint outer box [4,4,0]..=[15,15,10] (box_volume 1210 > 1000).
+    // Shell 2: cavity [5,5,2]..=[8,8,8] inside shell 1 AND inside shell 0's empty concave corner.
+    let ir = l_prism_and_boxes(&[
+        ([4.0, 4.0, 0.0], [15.0, 15.0, 10.0], false),
+        ([5.0, 5.0, 2.0], [8.0, 8.0, 8.0], true),
+    ]);
+    assert_eq!(roles(&ir), Ok(vec![vec![0], vec![1, 2]]));
+}
+
+#[test]
+fn a_disjoint_solid_in_a_concave_shells_box_is_a_separate_solid() {
+    // Shell 0: concave L-shape, AABB [0,10]^3.
+    // Shell 1: disjoint outer box [5,5,2]..=[8,8,8] lying in shell 0's empty concave corner.
+    let ir = l_prism_and_boxes(&[([5.0, 5.0, 2.0], [8.0, 8.0, 8.0], false)]);
+    assert_eq!(roles(&ir), Ok(vec![vec![0], vec![1]]));
+}
+
+#[test]
+fn a_tiny_shell_scales_chord_without_one_millimeter_floor() {
+    let scale = 1e-4;
+    let mut ir = l_prism_and_boxes(&[([5.0, 5.0, 2.0], [8.0, 8.0, 8.0], false)]);
+    for point in &mut ir.geometry.points {
+        let p = point.position().get();
+        let scaled = Point3::new(p.x * scale, p.y * scale, p.z * scale);
+        point.set_position(cadmpeg_ir::units::FinitePoint3::new(scaled).unwrap());
+    }
+    for surface in &mut ir.geometry.surfaces {
+        if let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = &surface.geometry {
+            let origin = plane.origin().get();
+            let scaled = Point3::new(origin.x * scale, origin.y * scale, origin.z * scale);
+            surface.geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                    scaled,
+                    *plane.frame().axis().as_raw(),
+                    *plane.frame().reference().as_raw(),
+                )
+                .unwrap(),
+            ));
+        }
+    }
+    for curve in &mut ir.geometry.curves {
+        if let cadmpeg_ir::geometry::CurveGeometry::Solved(
+            cadmpeg_ir::geometry::SolvedCurveGeometry::Line(line),
+        ) = &curve.geometry
+        {
+            let origin = line.origin().get();
+            let scaled = Point3::new(origin.x * scale, origin.y * scale, origin.z * scale);
+            curve.geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(
+                cadmpeg_ir::geometry::SolvedCurveGeometry::Line(
+                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                        scaled,
+                        cadmpeg_ir::math::Vector3::from(line.direction()),
+                    )
+                    .unwrap(),
+                ),
+            );
+        }
+    }
+    for edge in &mut ir.geometry.edges {
+        if let Some(range) = edge.param_range() {
+            let [lo, hi] = range.get();
+            let curve = edge.curve().cloned().unwrap();
+            edge.carrier =
+                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve), Some([lo * scale, hi * scale]))
+                    .unwrap();
+        }
+    }
+    ir.finalize();
+    assert_eq!(roles(&ir), Ok(vec![vec![0], vec![1]]));
+}
+
+#[test]
+fn a_spent_decode_budget_leaves_shell_roles_undecided() {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_ir::topology::shell_volume::ShellContainment;
+
+    let ir = l_prism_and_boxes(&[([5.0, 5.0, 2.0], [8.0, 8.0, 8.0], false)]);
+    let shells: Vec<_> = ir.geometry.regions[0].stated_shells().cloned().collect();
+    let arena = DecodeArena::new();
+    let mut policy = DecodePolicy::service();
+    policy.limits.max_entities = 0;
+    let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).expect("context");
+    ctx.charge_entities(1, "budget spent")
+        .expect_err("a budget of no entities is spent at once");
+    let mut meshes = super::ShellMeshes::new(&ir, &ctx);
+    let box0 = MeasuredShell {
+        positive: true,
+        min: Point3::new(0.0, 0.0, 0.0),
+        max: Point3::new(10.0, 10.0, 10.0),
+    };
+    let box1 = MeasuredShell {
+        positive: true,
+        min: Point3::new(5.0, 5.0, 2.0),
+        max: Point3::new(8.0, 8.0, 8.0),
+    };
+    let err = meshes
+        .encloses(&shells[0], &box0, &shells[1], &box1)
+        .expect_err("spent budget must not fall back to AABB");
+    assert_ne!(
+        err,
+        format!("{:?}", ShellContainment::Outside),
+        "must return resource limit error"
+    );
+    assert!(
+        err.contains("resource limit"),
+        "expected resource limit reason, got: {err}"
+    );
 }

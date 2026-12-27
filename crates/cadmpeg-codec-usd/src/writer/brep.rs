@@ -111,6 +111,8 @@ pub(super) type FaceTriangles = (FaceId, std::ops::Range<usize>);
 pub(super) struct FaceFaults {
     pub(super) unmeshed: Vec<String>,
     pub(super) coarse: Vec<String>,
+    pub(super) fallback_normals: Vec<String>,
+    pub(super) sense_reversed: Vec<String>,
 }
 
 pub(super) fn mesh(
@@ -150,6 +152,12 @@ pub(super) fn mesh(
         };
         if mesh.refinement_exhausted {
             faults.coarse.push(face.to_string());
+        }
+        if mesh.fallback_normals {
+            faults.fallback_normals.push(face.to_string());
+        }
+        if mesh.sense_reversed {
+            faults.sense_reversed.push(face.to_string());
         }
         let first = triangles.len();
         renumbered.clear();
