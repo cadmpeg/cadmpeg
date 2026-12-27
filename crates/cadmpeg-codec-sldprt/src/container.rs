@@ -11,6 +11,7 @@ use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::parasolid::WRAPPED_PAYLOAD_MAGIC;
 use crate::sole::sole;
 use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, VerbatimLabel};
+use cadmpeg_core::error::readable;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -1243,14 +1244,13 @@ fn try_block(
     let Some(payload_view) = root.child(abs_start, abs_end) else {
         return Ok(None);
     };
-    let inflated = match inflate_deflate_owned(
+    let Some(inflated) = readable(inflate_deflate_owned(
         ctx,
         payload_view,
         ExpandSpec::Exact(u64::from(frame.uncomp_sz)),
-    ) {
-        Ok(view) => view,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    ))?
+    else {
+        return Ok(None);
     };
     block_from_inflated(ctx, bytes, off, &frame, inflated, given_up)
 }
@@ -1904,10 +1904,8 @@ fn scan_solidworks_envelopes<'a>(
         let Some(text) = xml_text(payload) else {
             continue;
         };
-        let document = match ctx.parse_xml(&text, operation) {
-            Ok(tree) => tree,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => continue,
+        let Some(document) = readable(ctx.parse_xml(&text, operation))? else {
+            continue;
         };
         let root = document.root_element();
         if is_features_manifest_name(section) && root.tag_name().name() == "swSolidWorks" {

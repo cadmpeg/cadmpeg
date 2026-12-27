@@ -327,12 +327,7 @@ pub(super) fn feature(
         "hasSecondDirection",
         "hasSecondDirectionDraft",
     ]);
-    let boolean = match features::operation(source)? {
-        "new_body" => None,
-        "join" => Some(BooleanOp::Join),
-        "cut" => Some(BooleanOp::Cut),
-        _ => Some(BooleanOp::Intersect),
-    };
+    let boolean = features::operation(source)?;
     Ok(Thin {
         curves: entities,
         reversed,

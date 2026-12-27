@@ -1436,12 +1436,12 @@ pub(super) fn resolve_symmetric_measures(
     ir: &mut cadmpeg_ir::CadIr,
     records: &super::records::Records,
     projected_scope: Option<&cadmpeg_ir::ids::ProductDefinitionId>,
+    limits: &cadmpeg_core::decode::ResourceLimits,
     marks: &mut Vec<super::exactness::Mark>,
     losses: &mut Vec<LossNote>,
 ) {
     use std::collections::{HashMap, HashSet};
 
-    use cadmpeg_core::decode::ResourceLimits;
     use cadmpeg_ir::design::container::Container;
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::Span;
@@ -1450,7 +1450,6 @@ pub(super) fn resolve_symmetric_measures(
     use cadmpeg_ir::identity_hash::FastBuildHasher;
     use cadmpeg_ir::Exactness;
 
-    let limits = ResourceLimits::desktop();
     let empty_start_features: std::collections::BTreeSet<_> = records
         .design_parameter_scopes
         .iter()
@@ -1518,7 +1517,7 @@ pub(super) fn resolve_symmetric_measures(
         return;
     }
 
-    let resolved = ir.resolve_symmetric_extrude_measures_with_policy(&requests, &limits);
+    let resolved = ir.resolve_symmetric_extrude_measures_with_policy(&requests, limits);
     let mut updates = Vec::new();
     for ((feature_idx, fid), measured) in candidates.into_iter().zip(resolved) {
         if let Some(measured) = measured {
