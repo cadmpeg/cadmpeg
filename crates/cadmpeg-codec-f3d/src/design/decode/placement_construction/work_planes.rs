@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use crate::loss::named_records::NamedRecords;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
 use cadmpeg_f3d_native::ids::{document_prefix, native_stream};
 use cadmpeg_f3d_native::records::feature::scope::{
@@ -319,6 +320,7 @@ struct ConstructedPlaneEntity {
 
 fn decode_constructed_plane_entities(
     scan: &crate::container::ContainerScan,
+    unread: &mut NamedRecords,
 ) -> Result<Vec<ConstructedPlaneEntity>, cadmpeg_core::CodecError> {
     use crate::design::decode::meta::{metadata_for_bulk_stream, scan_typed_primary_frames};
     use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_GEOMETRY;
@@ -343,13 +345,13 @@ fn decode_constructed_plane_entities(
             if frame.design_type.module != DESIGN_MODULE_GEOMETRY
                 || !frame
                     .design_type
-                    .base_type_guid
-                    .value()
-                    .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
-                    .is_some_and(|base| {
-                        base.eq_ignore_ascii_case(WORK_PLANE_FEATURE_NAME_BASE_TYPE_GUID)
-                    })
+                    .has_base(WORK_PLANE_FEATURE_NAME_BASE_TYPE_GUID)
+                || !matches!(
+                    frame.design_type.version,
+                    PLANE_ENTITY_VERSION_WITHOUT_ID | WORK_PLANE_FEATURE_NAME_VERSION
+                )
             {
+                unread.push(&format!("record {} of {}", frame.entity_id, entry.name));
                 continue;
             }
 
@@ -448,7 +450,8 @@ pub(crate) fn bind_constructed_planes(
     scopes: &mut [DesignParameterScope],
     types: &[cadmpeg_f3d_native::records::entity_header::SegmentType],
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let entities = match decode_constructed_plane_entities(scan) {
+    let mut unread = NamedRecords::default();
+    let entities = match decode_constructed_plane_entities(scan, &mut unread) {
         Ok(entities) => entities,
         Err(error) => {
             return vec![
@@ -461,6 +464,12 @@ pub(crate) fn bind_constructed_planes(
     bind_plane_entities(&entities, scopes, types);
     let decoded = feature_names(&entities);
     let mut losses = Vec::new();
+    if !unread.is_empty() {
+        losses.push(crate::loss::F3dLossCode::WorkPlaneDisplayNameUndecoded.note_records(
+            &unread,
+            "constructed plane(s) have a type registration that the decoder does not read; the display names of their work planes are not known.",
+        ));
+    }
     for scope in scopes {
         if scope.kind() != DesignFeatureKind::WorkPlane {
             continue;

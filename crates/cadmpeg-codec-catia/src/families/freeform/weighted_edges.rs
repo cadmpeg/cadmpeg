@@ -1871,7 +1871,7 @@ pub(in crate::families) fn attach_with_journal(
         };
         procedure.replace_definition(ProceduralCurveDefinition::Intersection {
             context,
-            asm: *asm,
+            asm: asm.clone(),
             cache: *cache,
         });
         annotations.derived(&procedure.id, "definition")?;
@@ -2150,11 +2150,13 @@ mod tests {
         let coedge_id = CoedgeId::mint("catia:test:coedge#0").expect("ceid");
 
         ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: Some(
                 crate::assemble::cgm_source_key("carrier", format_args!("{:06x}", 5)).expect("key"),
             ),
+            ..Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            )
         });
         let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
         let mut refusal = crate::nurbs::LaneRefusals::new();
@@ -2190,28 +2192,17 @@ mod tests {
             cadmpeg_ir::units::FinitePoint3::new(end_pt).expect("finite p1"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: v0_id.clone(),
-            point: p0_id,
-            tolerance: None,
-        });
-        ir.geometry.vertices.push(Vertex {
-            id: v1_id.clone(),
-            point: p1_id,
-            tolerance: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: face_id.clone(),
-            shell: ShellId::mint("catia:test:shell#0").expect("shid"),
-            surface: surface_id.clone(),
-            sense: Sense::Forward,
-            loops: FaceLoops::Unspecified {
+        ir.geometry.vertices.push(Vertex::new(v0_id.clone(), p0_id));
+        ir.geometry.vertices.push(Vertex::new(v1_id.clone(), p1_id));
+        ir.geometry.faces.push(Face::new(
+            face_id.clone(),
+            ShellId::mint("catia:test:shell#0").expect("shid"),
+            surface_id.clone(),
+            Sense::Forward,
+            FaceLoops::Unspecified {
                 loops: vec![loop_id.clone()],
             },
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ));
         ir.geometry.loops.push(Loop {
             id: loop_id.clone(),
             face: face_id,
@@ -2223,7 +2214,7 @@ mod tests {
                 context: IntcurveSupportContext::without_discontinuities(
                     std::array::from_fn(|_| IntcurveSupportSide {
                         surface: Some(surface_id.clone()),
-                        pcurve: None,
+                        ..IntcurveSupportSide::new()
                     }),
                     [0.0, 1.0],
                 )
@@ -2232,30 +2223,27 @@ mod tests {
                 cache: None,
             },
         ));
-        ir.geometry.curves.push(Curve {
-            id: curve_id,
-            geometry: CurveGeometry::Procedural {
+        ir.geometry.curves.push(Curve::new(
+            curve_id,
+            CurveGeometry::Procedural {
                 construction: proc_id,
                 cache: None,
             },
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         ir.geometry.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier: EdgeCarrier::unbounded(Some(ir.geometry.curves[0].id.clone())),
             ends: Some(EdgeEnds::new(v0_id.clone(), v1_id.clone())),
-            tolerance: None,
+            ..Edge::new(
+                edge_id.clone(),
+                EdgeCarrier::unbounded(Some(ir.geometry.curves[0].id.clone())),
+            )
         });
-        ir.geometry.coedges.push(Coedge {
-            id: coedge_id.clone(),
-            owner_loop: loop_id,
-            edge: edge_id.clone(),
-            radial_next: coedge_id,
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ir.geometry.coedges.push(Coedge::new(
+            coedge_id.clone(),
+            loop_id,
+            edge_id.clone(),
+            coedge_id,
+            Sense::Forward,
+        ));
 
         let rev_map = super::super::standard_carriers::resolve_b2_revolutions(
             &ctx,

@@ -7,7 +7,8 @@ use super::{
     PlaneFrame, PARALLEL_CAP,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
-use crate::design::geometry::{atomic_sketch_regions, atomic_sketch_regions_cached};
+use crate::design::geometry::atomic_sketch_regions;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::sketches::{Sketch, SketchGeometry};
@@ -928,7 +929,7 @@ pub(in crate::design::profile_select) fn candidate(
     let Some(initial_sampled) = sample_regions(&initial, tolerance, &work) else {
         return Ok(None);
     };
-    let Some(regions) = atomic_sketch_regions_cached(
+    let Some(regions) = atomic_sketch_regions(
         sketch,
         resolution.entities,
         tolerance,
@@ -941,7 +942,7 @@ pub(in crate::design::profile_select) fn candidate(
     let Some(sampled) = sample_regions(&regions, tolerance, &work) else {
         return Ok(None);
     };
-    if work.assumed_flags().into_iter().any(|flag| flag) {
+    if work.assumed() != ProfileNotes::NONE {
         return Ok(None);
     }
     let mut found = None;

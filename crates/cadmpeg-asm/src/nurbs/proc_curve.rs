@@ -2,31 +2,32 @@
 //! Procedural curve embedded types, decoders, resolving-ref walkers, and the token positions of the fields that an edit writes.
 
 use crate::analytic;
-use crate::nurbs::blend::{optional_rolling_ball_surface, surface_ranges};
 use crate::nurbs::core::{
     curve_block, located_early_close_projection, owned_curve_cache_resolving_refs,
-    owned_surface_cache_resolving_refs, solved_curve_and_next, surface_block,
+    owned_surface_cache_resolving_refs, solved_curve_and_next,
 };
 use crate::nurbs::pcurve::pcurve_block_with_end;
 use crate::nurbs::proc_surface::{
-    ellipse_over, ellipse_to_nurbs, law_formula, nullable_embedded_pcurve,
-    DecodedProceduralSurface, DecodedProceduralSurfaceDefinition, EmbeddedLawFormula,
+    ellipse_over, law_formula, nullable_embedded_pcurve, DecodedProceduralSurface,
+    DecodedProceduralSurfaceDefinition, EmbeddedLawFormula,
 };
 use crate::nurbs::reader::{normalized, Nullable};
 use crate::nurbs::support_chart::SupportChart;
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
 use crate::sab::Token;
-use crate::units::LEN_TO_MM;
+use crate::units::{millimetres, LEN_TO_MM};
 use cadmpeg_ir::eval::nurbs_domain_knots;
 use cadmpeg_ir::geometry::helix::HelixSurfaceConstruction;
 use cadmpeg_ir::geometry::isoline::Isoline;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
+use cadmpeg_ir::geometry::procedural_curves::IntersectionAsm;
+use cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm;
 use cadmpeg_ir::geometry::{
     pcurve::PcurveNurbs, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveI64;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveI64};
 use std::ops::Range;
 
 const EPS_PARAMETER_AGREEMENT: f64 = 1.0e-12;
@@ -174,23 +175,20 @@ impl EmbeddedSurfaceCurve {
     }
 }
 
-struct RequiredSupportPair {
-    surfaces: [SurfaceGeometry; 2],
-    pcurves: [PcurveNurbs; 2],
+struct SupportPair<S, P> {
+    surfaces: [S; 2],
+    pcurves: [P; 2],
 }
 
-fn required_support_pair(cur: &mut Cur<'_>) -> Option<RequiredSupportPair> {
+fn required_support_pair(cur: &mut Cur<'_>) -> Option<SupportPair<SurfaceGeometry, PcurveNurbs>> {
     let first = embedded_support(cur)?;
     let second = embedded_support(cur)?;
-    let (mut first_pcurve, first_end) = pcurve_block_with_end(cur.toks(), cur.pos())?;
-    cur.set_pos(first_end);
-    let (mut second_pcurve, second_end) = pcurve_block_with_end(cur.toks(), cur.pos())?;
-    cur.set_pos(second_end);
-    first.chart.normalize(&mut first_pcurve)?;
-    second.chart.normalize(&mut second_pcurve)?;
-    Some(RequiredSupportPair {
+    Some(SupportPair {
+        pcurves: [
+            take_support_pcurve(cur, Some(first.chart))?.value()?,
+            take_support_pcurve(cur, Some(second.chart))?.value()?,
+        ],
         surfaces: [first.surface, second.surface],
-        pcurves: [first_pcurve, second_pcurve],
     })
 }
 
@@ -520,7 +518,7 @@ pub enum ProceduralCurveConstruction {
     /// Two-sided offset support context.
     TwoSidedOffset(EmbeddedTwoSidedOffset),
     /// Intersection support context and discontinuity flag.
-    Intersection(EmbeddedIntersection, bool),
+    Intersection(EmbeddedIntersection, Option<IntersectionAsm>),
     /// Three ordered surface-intersection supports.
     ThreeSurface(EmbeddedThreeSurfaceIntersection),
     /// A surface-constrained curve family.
@@ -558,7 +556,15 @@ pub fn procedural_curve_resolving_refs(
     toks: &[Token],
     table: &SubtypeTable,
 ) -> Option<Result<DecodedProceduralCurve, cadmpeg_core::CodecError>> {
-    procedural_curve_recursive(ctx, toks, table, &mut toks::SmallSeen::default())
+    toks::first_through_refs(
+        (toks, table),
+        || ctx.enter_nested("resolve ASM procedural curve reference"),
+        |toks| {
+            Ok(solved_procedural_curve(ctx, toks, table)
+                .transpose()?
+                .into())
+        },
+    )
 }
 
 /// Resolve the signed pcurve slot carried by an `intcurve` reference.
@@ -606,31 +612,6 @@ pub(crate) fn pcurve_for_selector_with_construction(
 type DecodeConstruction<'a> =
     dyn Fn() -> Option<Result<DecodedProceduralCurve, cadmpeg_core::CodecError>> + 'a;
 
-fn first_through_refs<T>(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    (toks, table): (&[Token], &SubtypeTable),
-    seen: &mut toks::SmallSeen,
-    operation: &'static str,
-    direct: &impl Fn(&[Token]) -> Option<Result<T, cadmpeg_core::CodecError>>,
-) -> Option<Result<T, cadmpeg_core::CodecError>> {
-    let _depth = propagate_resource!(ctx.enter_nested(operation));
-    if let Some(found) = direct(toks) {
-        return Some(found);
-    }
-    for index in toks::owned_subtype_refs(toks) {
-        if !seen.insert(index) {
-            continue;
-        }
-        let target = table.span(index)?;
-        if let Some(found) =
-            first_through_refs(ctx, (target.tokens(), table), seen, operation, direct)
-        {
-            return Some(found);
-        }
-    }
-    None
-}
-
 fn pcurve_for_selector_recursive(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
@@ -657,160 +638,101 @@ fn pcurve_for_selector_recursive(
             }
         }
     }
-    if let Some(context) = par_int_cur_supports(ctx, toks, Some(table), true) {
-        let context = propagate_resource!(context);
-        if matches!(
-            context.supports.get(slot),
-            Some(Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-                _
-            ))))
-        ) {
-            if let Some(pcurve) = context.pcurves.get(slot)?.as_ref() {
-                return Some(Ok((pcurve.clone(), true)));
+    if let Some(stated) = par_int_cur_supports(ctx, toks, Some(table)) {
+        if let (StatedCache::Summary(_), supports) = propagate_resource!(stated) {
+            let on_spline = matches!(
+                supports.surfaces.get(slot)?,
+                SupportSlot::Surface(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)))
+            );
+            if let Some(pcurve) = supports
+                .pcurves
+                .into_iter()
+                .nth(slot)?
+                .filter(|_| on_spline)
+            {
+                return Some(Ok((pcurve, true)));
             }
         }
     }
-    let has_typed_construction = toks::owned_construction_subtype(toks).is_some();
-    if let Some(decoded) = construction() {
-        let decoded = match decoded {
-            Ok(decoded) => decoded,
-            Err(error) => return Some(Err(error)),
-        };
-        if let Some(pcurve) = selected_pcurve(&decoded, slot) {
-            let pcurve = pcurve.clone();
-            return Some(Ok((pcurve, false)));
-        }
-        if !matches!(&decoded.construction, ProceduralCurveConstruction::Unknown(kind) if kind == "intcurve")
-        {
-            if let Some(marker) = toks::find_owned_intcurve_subtype(toks, "exact_int_cur") {
-                let mut cur = Cur::at(toks, marker + 2);
-                if let Some(context) = cache_first_curve_context(ctx, &mut cur, table) {
-                    let context = match context {
-                        Ok(context) => context,
-                        Err(error) => return Some(Err(error)),
-                    };
-                    if let Some(pcurve) =
-                        selected_support_pcurve(&context.surfaces, &context.pcurves, slot)
-                    {
-                        let pcurve = pcurve.clone();
-                        return Some(Ok((pcurve, false)));
-                    }
-                }
-            }
-            if let Some(result) = unstamped_cache_first_supports(ctx, toks, table) {
-                let UnstampedCacheFirstSupports { supports, .. } = propagate_resource!(result);
-                if !matches!(
-                    supports.surfaces.get(slot),
-                    Some(SupportSlot::Absent) | None
-                ) {
-                    if let Some(pcurve) = supports.pcurves.get(slot)?.as_ref() {
-                        return Some(Ok((pcurve.clone(), false)));
-                    }
-                }
-            }
-            return spring_spline_support_pcurve(toks, slot, table)
-                .map(|pcurve| Ok((pcurve, false)));
-        }
+    let decoded = propagate_resource!(construction().transpose());
+    if let Some(pcurve) = decoded
+        .as_ref()
+        .and_then(|decoded| selected_pcurve(decoded, slot))
+    {
+        return Some(Ok((pcurve.clone(), false)));
     }
-    if has_typed_construction {
-        if let Some(result) = unstamped_cache_first_supports(ctx, toks, table) {
-            let UnstampedCacheFirstSupports { supports, .. } = propagate_resource!(result);
-            if !matches!(
-                supports.surfaces.get(slot),
-                Some(SupportSlot::Absent) | None
-            ) {
-                if let Some(pcurve) = supports.pcurves.get(slot)?.as_ref() {
-                    return Some(Ok((pcurve.clone(), false)));
-                }
-            }
-        }
-        return spring_spline_support_pcurve(toks, slot, table).map(|pcurve| Ok((pcurve, false)));
+    let typed = match decoded.map(|decoded| decoded.construction) {
+        Some(ProceduralCurveConstruction::Unknown(kind)) => kind != "intcurve",
+        Some(_) => true,
+        None => toks::owned_construction_subtype(toks).is_some(),
+    };
+    if !typed {
+        return (slot == 1)
+            .then(|| direct_pcurve_after_curve(toks))?
+            .map(|pcurve| Ok((pcurve, true)));
     }
-    (slot == 1)
-        .then(|| direct_pcurve_after_curve(toks))?
-        .map(|pcurve| Ok((pcurve, true)))
+    let supports = propagate_resource!(declared_supports(ctx, toks, table)?);
+    if matches!(supports.surfaces.get(slot)?, SupportSlot::Absent) {
+        return None;
+    }
+    supports
+        .pcurves
+        .into_iter()
+        .nth(slot)?
+        .map(|pcurve| Ok((pcurve, false)))
 }
 
-fn spring_spline_support_pcurve(
+/// The supports of a cache-first record whose construction is not decoded.
+fn declared_supports(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
-    slot: usize,
     table: &SubtypeTable,
-) -> Option<PcurveNurbs> {
-    let marker = toks::find_owned_intcurve_subtype(toks, "spring_int_cur")?;
+) -> Option<Result<CacheFirstSupports, cadmpeg_core::CodecError>> {
+    let (marker, _) = toks::find_owned_subtype_marker(
+        toks,
+        &[
+            "int_int_cur",
+            "surf_surf_int_cur",
+            "surfintcur",
+            "par_int_cur",
+            "parcur",
+            "surf_int_cur",
+            "surfcur",
+            "blend_int_cur",
+            "bldcur",
+            "proj_int_cur",
+            "projcur",
+            "off_int_cur",
+            "offintcur",
+            "exact_int_cur",
+            "exactcur",
+            "spring_int_cur",
+            "blndsprngcur",
+        ],
+    )?;
     let mut cur = Cur::at(toks, marker + 2);
-    PositiveI64::new(cur.take_long()?)?;
-    if cur.take_enum()? != 0 {
-        return None;
-    }
-    let (_, end) = curve_block(toks, cur.pos())?;
-    cur.set_pos(end);
-    cur.take_f64()?;
-    let mut spline_supports = [false; 2];
-    for spline in &mut spline_supports {
-        match cur.take_ident()? {
-            "null_surface" => {}
-            "spline" => {
-                cur.take_bool()?;
-                let scope = toks::subtype_span(toks, cur.pos())?;
-                let [Token::Ident(name), Token::Long(index)] = scope.interior() else {
-                    return None;
-                };
-                if name != "ref" {
-                    return None;
-                }
-                table.span(usize::try_from(*index).ok()?)?;
-                cur.set_pos(cur.pos() + scope.tokens().len());
-                for _ in 0..4 {
-                    cur.take_optional_range_value()?;
-                }
-                *spline = true;
-            }
-            _ => return None,
-        }
-    }
-    let pcurves = [
-        nullable_embedded_pcurve(&mut cur)?.value(),
-        nullable_embedded_pcurve(&mut cur)?.value(),
-    ];
-    spline_supports.get(slot)?.then_some(())?;
-    pcurves.into_iter().nth(slot)?
+    stated_cache(&mut cur)?;
+    stored_supports(&mut cur)?.resolve(ctx, table)
 }
 
+/// The definition that `toks` names in its one top-level subtype scope.
 fn direct_subtype_reference(toks: &[Token]) -> Option<usize> {
-    if toks::owned_construction_subtype(toks).is_some() {
-        return None;
-    }
-    let mut depth = 0usize;
-    let mut candidate = None;
-    for (position, token) in toks.iter().enumerate() {
-        match token {
+    let mut position = 0;
+    let mut alias = None;
+    while let Some(token) = toks.get(position) {
+        position += match token {
             Token::SubtypeOpen => {
-                if depth == 0 {
-                    let scope = toks::subtype_span(toks, position)?.tokens();
-                    let index = match scope {
-                        [Token::SubtypeOpen, Token::Long(index), Token::SubtypeClose]
-                            if *index >= 0 =>
-                        {
-                            usize::try_from(*index).ok()
-                        }
-                        [Token::SubtypeOpen, Token::Ident(name), Token::Long(index), Token::SubtypeClose]
-                            if name == "ref" && *index >= 0 =>
-                        {
-                            usize::try_from(*index).ok()
-                        }
-                        _ => None,
-                    }?;
-                    if candidate.replace(index).is_some() {
-                        return None;
-                    }
+                let scope = toks::subtype_span(toks, position)?;
+                if alias.replace(scope.alias()?).is_some() {
+                    return None;
                 }
-                depth += 1;
+                scope.tokens().len()
             }
-            Token::SubtypeClose => depth = depth.checked_sub(1)?,
-            _ => {}
-        }
+            Token::SubtypeClose => return None,
+            _ => 1,
+        };
     }
-    candidate
+    alias
 }
 
 fn selected_support_pcurve<'a>(
@@ -906,20 +828,17 @@ pub fn cacheless_procedural_curve_resolving_refs(
     toks: &[Token],
     table: &SubtypeTable,
 ) -> Option<Result<HelixDefinition, cadmpeg_core::CodecError>> {
-    first_through_refs(
-        ctx,
+    toks::first_through_refs(
         (toks, table),
-        &mut toks::SmallSeen::default(),
-        "resolve ASM cacheless curve reference",
-        &|toks| helix_definition(toks).map(|(helix, _)| Ok(helix)),
+        || ctx.enter_nested("resolve ASM cacheless curve reference"),
+        |toks| Ok(helix_definition(toks).map(|(helix, _)| helix).into()),
     )
 }
 
-fn procedural_curve_recursive(
+fn solved_procedural_curve(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
     table: &SubtypeTable,
-    seen: &mut toks::SmallSeen,
 ) -> Option<Result<DecodedProceduralCurve, cadmpeg_core::CodecError>> {
     const B_VEC_OFFSET: u32 = 1 << 0;
     const B_SUBSET: u32 = 1 << 1;
@@ -936,7 +855,6 @@ fn procedural_curve_recursive(
     const B_LAW: u32 = 1 << 12;
     const B_HELIX: u32 = 1 << 13;
 
-    let _depth = propagate_resource!(ctx.enter_nested("resolve ASM procedural curve reference"));
     let owned = toks::OwnedDefs::collect(toks)?;
     let mut present = 0_u32;
     for def in owned.as_slice() {
@@ -975,140 +893,126 @@ fn procedural_curve_recursive(
         .then(|| located_early_close_projection(toks))
         .flatten();
     let place = projection.or_else(|| toks::cache_scope_from_owned(toks, &owned))?;
-    if let Some((curve, next)) = solved_curve_and_next(toks, place) {
-        let cache_fit_tolerance = match next {
-            Some(Token::Double(value)) => Some(*value * LEN_TO_MM),
-            _ => None,
-        };
-        let construction = vector_offset
-            .map(ProceduralCurveConstruction::VectorOffset)
-            .map(Ok)
-            .or_else(|| subset.map(ProceduralCurveConstruction::Subset).map(Ok))
-            .or_else(|| {
-                (present & B_TWO_SIDED_OFF != 0)
-                    .then(|| {
-                        embedded_two_sided_offset(toks).map(|(construction, _)| {
-                            Ok(ProceduralCurveConstruction::TwoSidedOffset(construction))
+    let (curve, next) = solved_curve_and_next(toks, place)?;
+    let cache_fit_tolerance = match next {
+        Some(Token::Double(value)) => Some(*value * LEN_TO_MM),
+        _ => None,
+    };
+    let construction = vector_offset
+        .map(ProceduralCurveConstruction::VectorOffset)
+        .map(Ok)
+        .or_else(|| subset.map(ProceduralCurveConstruction::Subset).map(Ok))
+        .or_else(|| {
+            (present & B_TWO_SIDED_OFF != 0)
+                .then(|| {
+                    embedded_two_sided_offset(toks).map(|(construction, _)| {
+                        Ok(ProceduralCurveConstruction::TwoSidedOffset(construction))
+                    })
+                })
+                .flatten()
+        })
+        .or_else(|| {
+            (present & B_INTERSECTION != 0)
+                .then(|| {
+                    embedded_intersection(ctx, toks, &curve, table).map(|result| {
+                        result.map(|(context, asm)| {
+                            ProceduralCurveConstruction::Intersection(context, asm)
                         })
                     })
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_INTERSECTION != 0)
-                    .then(|| {
-                        embedded_intersection(ctx, toks, &curve, table).map(|result| {
-                            result.map(|(context, flag)| {
-                                ProceduralCurveConstruction::Intersection(context, flag)
-                            })
-                        })
+                })
+                .flatten()
+        })
+        .or_else(|| {
+            (present & B_THREE_SURF != 0)
+                .then(|| {
+                    embedded_three_surface_intersection(toks).map(|(construction, _)| {
+                        Ok(ProceduralCurveConstruction::ThreeSurface(construction))
                     })
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_THREE_SURF != 0)
-                    .then(|| {
-                        embedded_three_surface_intersection(toks).map(|(construction, _)| {
-                            Ok(ProceduralCurveConstruction::ThreeSurface(construction))
-                        })
+                })
+                .flatten()
+        })
+        .or_else(|| {
+            (present & B_SURF_CURVE != 0)
+                .then(|| {
+                    embedded_surface_curve(ctx, toks, table)
+                        .map(|result| result.map(ProceduralCurveConstruction::SurfaceCurve))
+                })
+                .flatten()
+        })
+        .or_else(|| {
+            (present & B_SILHOUETTE != 0)
+                .then(|| {
+                    embedded_silhouette(toks).map(|(construction, _)| {
+                        Ok(ProceduralCurveConstruction::Silhouette(construction))
                     })
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_SURF_CURVE != 0)
-                    .then(|| {
-                        embedded_surface_curve(ctx, toks, table)
-                            .map(|result| result.map(ProceduralCurveConstruction::SurfaceCurve))
+                })
+                .flatten()
+        })
+        .or_else(|| {
+            (present & B_SURF_OFFSET != 0)
+                .then(|| {
+                    embedded_surface_offset(ctx, toks, table)
+                        .map(|result| result.map(ProceduralCurveConstruction::SurfaceOffset))
+                })
+                .flatten()
+        })
+        .or_else(|| {
+            (present & B_SPRING != 0)
+                .then(|| {
+                    embedded_spring(ctx, toks, table)
+                        .map(|result| result.map(ProceduralCurveConstruction::Spring))
+                })
+                .flatten()
+        })
+        .or_else(|| {
+            (present & B_DEFORMABLE != 0)
+                .then(|| {
+                    embedded_deformable(ctx, toks, table)
+                        .map(|result| result.map(ProceduralCurveConstruction::Deformable))
+                })
+                .flatten()
+        })
+        .or_else(|| {
+            (present & B_PROJECTION != 0)
+                .then(|| {
+                    embedded_projection(toks).map(|(construction, _)| {
+                        Ok(ProceduralCurveConstruction::Projection(construction))
                     })
+                })
+                .flatten()
+        })
+        .or_else(|| {
+            (present & B_LAW != 0)
+                .then(|| {
+                    embedded_law_curve(ctx, toks)
+                        .map(|result| result.map(ProceduralCurveConstruction::Law))
+                })
+                .flatten()
+        })
+        .or_else(|| compound.map(ProceduralCurveConstruction::Compound).map(Ok))
+        .unwrap_or_else(|| {
+            let native_kind = owned
+                .construction_subtype()
+                .unwrap_or_else(|| "intcurve".to_string());
+            if native_kind == "exact_int_cur" {
+                Ok(ProceduralCurveConstruction::Exact)
+            } else {
+                Ok((present & B_HELIX != 0)
+                    .then(|| helix_definition(toks))
                     .flatten()
-            })
-            .or_else(|| {
-                (present & B_SILHOUETTE != 0)
-                    .then(|| {
-                        embedded_silhouette(toks).map(|(construction, _)| {
-                            Ok(ProceduralCurveConstruction::Silhouette(construction))
-                        })
-                    })
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_SURF_OFFSET != 0)
-                    .then(|| {
-                        embedded_surface_offset(ctx, toks, table)
-                            .map(|result| result.map(ProceduralCurveConstruction::SurfaceOffset))
-                    })
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_SPRING != 0)
-                    .then(|| {
-                        embedded_spring(ctx, toks, table)
-                            .map(|result| result.map(ProceduralCurveConstruction::Spring))
-                    })
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_DEFORMABLE != 0)
-                    .then(|| {
-                        embedded_deformable(ctx, toks, table)
-                            .map(|result| result.map(ProceduralCurveConstruction::Deformable))
-                    })
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_PROJECTION != 0)
-                    .then(|| {
-                        embedded_projection(toks).map(|(construction, _)| {
-                            Ok(ProceduralCurveConstruction::Projection(construction))
-                        })
-                    })
-                    .flatten()
-            })
-            .or_else(|| {
-                (present & B_LAW != 0)
-                    .then(|| {
-                        embedded_law_curve(ctx, toks)
-                            .map(|result| result.map(ProceduralCurveConstruction::Law))
-                    })
-                    .flatten()
-            })
-            .or_else(|| compound.map(ProceduralCurveConstruction::Compound).map(Ok))
-            .unwrap_or_else(|| {
-                let native_kind = owned
-                    .construction_subtype()
-                    .unwrap_or_else(|| "intcurve".to_string());
-                if native_kind == "exact_int_cur" {
-                    Ok(ProceduralCurveConstruction::Exact)
-                } else {
-                    Ok((present & B_HELIX != 0)
-                        .then(|| helix_definition(toks))
-                        .flatten()
-                        .map(|(helix, _)| ProceduralCurveConstruction::Helix(helix))
-                        .unwrap_or(ProceduralCurveConstruction::Unknown(native_kind)))
-                }
-            });
-        let construction = match construction {
-            Ok(construction) => construction,
-            Err(error) => return Some(Err(error)),
-        };
-        return Some(Ok(DecodedProceduralCurve {
-            curve,
-            construction,
-            cache_fit_tolerance,
-        }));
-    }
-    if projection.is_some() {
-        return None;
-    }
-    for index in toks::owned_subtype_refs(toks) {
-        if !seen.insert(index) {
-            continue;
-        }
-        let target = table.span(index)?;
-        if let Some(decoded) = procedural_curve_recursive(ctx, target.tokens(), table, seen) {
-            return Some(decoded);
-        }
-    }
-    None
+                    .map(|(helix, _)| ProceduralCurveConstruction::Helix(helix))
+                    .unwrap_or(ProceduralCurveConstruction::Unknown(native_kind)))
+            }
+        });
+    let construction = match construction {
+        Ok(construction) => construction,
+        Err(error) => return Some(Err(error)),
+    };
+    Some(Ok(DecodedProceduralCurve {
+        curve,
+        construction,
+        cache_fit_tolerance,
+    }))
 }
 
 fn embedded_deformable(
@@ -1118,35 +1022,24 @@ fn embedded_deformable(
 ) -> Option<Result<EmbeddedDeformable, cadmpeg_core::CodecError>> {
     let (marker, _) = toks::find_owned_subtype_marker(toks, &["defm_int_cur"])?;
     let mut cur = Cur::at(toks, marker + 2);
-    let context = match cache_first_curve_context(ctx, &mut cur, table)? {
-        Ok(context) => context,
-        Err(error) => return Some(Err(error)),
+    let context = propagate_resource!(cache_first_curve_context(ctx, &mut cur, table)?);
+    let (source, source_parameter_range) = take_bounded_base_curve(&mut cur)?;
+    let unresolved = match &source {
+        BaseCurve::Scope { scope, reversed } => match scope.interior() {
+            [Token::Ident(name), Token::Long(index)] if name == "ref" => {
+                Some(EmbeddedDeformableSource::NativeReference {
+                    flag: *reversed,
+                    index: *index,
+                })
+            }
+            _ => None,
+        },
+        _ => None,
     };
-    let source_start = cur.pos();
-    let source = if let Some(curve) = embedded_base_curve_resolving_refs(&mut cur, table) {
-        EmbeddedDeformableSource::Curve(curve)
-    } else {
-        cur.set_pos(source_start);
-        (cur.take_ident()? == "intcurve").then_some(())?;
-        let flag = cur.take_bool()?;
-        let reference = cur.pos();
-        matches!(toks.get(reference), Some(Token::SubtypeOpen)).then_some(())?;
-        matches!(toks.get(reference + 1), Some(Token::Ident(name)) if name == "ref")
-            .then_some(())?;
-        let Some(Token::Long(index)) = toks.get(reference + 2) else {
-            return None;
-        };
-        let reference_span = toks::subtype_span(toks, reference)?.tokens();
-        cur.set_pos(reference + reference_span.len());
-        EmbeddedDeformableSource::NativeReference {
-            flag,
-            index: *index,
-        }
-    };
-    let source_parameter_range = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
+    let source = source
+        .nurbs(source_parameter_range, table)
+        .map(EmbeddedDeformableSource::Curve)
+        .or(unresolved)?;
     let mode = cur.take_long()?;
     let data = match mode {
         8 => {
@@ -1258,23 +1151,9 @@ fn embedded_law_curve(
     if stamp.is_none() {
         cur.set_pos(stamp_start);
     }
-    let (_, solved_end) = curve_block(toks, cur.pos())?;
-    cur.set_pos(solved_end);
+    cur.take_curve_block()?;
     cur.take_f64()?;
-    let supports = [
-        optional_embedded_surface(&mut cur)?.value(),
-        optional_embedded_surface(&mut cur)?.value(),
-    ];
-    let mut pcurves = [
-        nullable_embedded_pcurve(&mut cur)?.value(),
-        nullable_embedded_pcurve(&mut cur)?.value(),
-    ];
-    for (pcurve, support) in pcurves.iter_mut().zip(&supports) {
-        if let (Some(pcurve), Some(support)) = (pcurve, support) {
-            support.chart.normalize(pcurve)?;
-        }
-    }
-    let surfaces = supports.map(|support| support.map(|support| support.surface));
+    let SupportPair { surfaces, pcurves } = optional_supports(&mut cur)?;
     let layout = if let Some((stamp, post_enum)) = stamp {
         EmbeddedLawCurveLayout::Version {
             stamp,
@@ -1285,13 +1164,9 @@ fn embedded_law_curve(
             ],
         }
     } else {
-        EmbeddedLawCurveLayout::Legacy([cur.take_range_value()?, cur.take_range_value()?])
+        EmbeddedLawCurveLayout::Legacy(cur.take_range()?.0)
     };
-    let discontinuities = [
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-    ];
+    let discontinuities = cur.take_float_arrays()?;
     let extension = cur.take_long()?;
     let primary = propagate_resource!(law_formula(ctx, &mut cur)?);
     let count = usize::try_from(cur.take_long()?).ok()?;
@@ -1320,75 +1195,90 @@ fn embedded_spring(
 ) -> Option<Result<EmbeddedSpring, cadmpeg_core::CodecError>> {
     let marker = toks::find_owned_intcurve_subtype(toks, "spring_int_cur")?;
     let mut cur = Cur::at(toks, marker + 2);
-    if matches!(cur.peek(), Some(Token::Long(_))) {
-        let context = match cache_first_curve_context(ctx, &mut cur, table)? {
-            Ok(context) => context,
-            Err(error) => return Some(Err(error)),
-        };
-        let direction = cur.take_enum()?;
-        return Some(Ok(EmbeddedSpring {
-            layout: EmbeddedSpringLayout::CacheFirst {
-                context: Box::new(context),
-            },
-            direction,
-        }));
+    if !cur.at_integer() {
+        return context_first_spring(&mut cur).map(|(spring, _)| Ok(spring));
     }
-    context_first_spring(&mut cur).map(|(spring, _)| Ok(spring))
+    let (context, fields) = stored_context(&mut cur)?;
+    let direction = cur.take_enum()?;
+    Some(
+        context
+            .resolve(ctx, fields, table)?
+            .map(|context| EmbeddedSpring {
+                layout: EmbeddedSpringLayout::CacheFirst {
+                    context: Box::new(context),
+                },
+                direction,
+            }),
+    )
 }
 
 pub(crate) struct SpringFields {
     pub(crate) context: ContextFields,
-    pub(crate) discontinuity_flag: usize,
     pub(crate) direction: usize,
 }
 
 pub(crate) fn spring_fields(toks: &[Token]) -> Option<SpringFields> {
     let marker = toks::find_owned_intcurve_subtype(toks, "spring_int_cur")?;
-    context_first_spring(&mut Cur::at(toks, marker + 2)).map(|(_, fields)| fields)
+    let mut cur = Cur::at(toks, marker + 2);
+    if !cur.at_integer() {
+        return context_first_spring(&mut cur).map(|(_, fields)| fields);
+    }
+    let (_, context) = stored_context(&mut cur)?;
+    let direction = cur.pos();
+    cur.take_enum()?;
+    Some(SpringFields { context, direction })
 }
 
-fn context_first_spring(cur: &mut Cur<'_>) -> Option<(EmbeddedSpring, SpringFields)> {
+struct SpringSupports {
+    supports: [EmbeddedSpringSupport; 2],
+    first_pcurve: EmbeddedSpringPcurve,
+    second_pcurve: Option<PcurveNurbs>,
+}
+
+fn spring_supports(cur: &mut Cur<'_>) -> Option<SpringSupports> {
     let mut take_support = || {
-        let saved = cur.pos();
-        if cur.take_ident() == Some("null_surface") {
+        if cur.take_word("null_surface") {
             let ranges = [cur.take_range()?.0, cur.take_range()?.0];
             return Some((
                 EmbeddedSpringSupport::Ranges(ranges),
                 SupportChart::Canonical,
             ));
         }
-        cur.set_pos(saved);
-        let EmbeddedSupport { surface, chart, .. } = embedded_support(cur)?;
+        let EmbeddedSupport { surface, chart } = embedded_support(cur)?;
         Some((EmbeddedSpringSupport::Surface(surface), chart))
     };
-    let [(first_support, first_chart), (second_support, second_chart)] =
-        [take_support()?, take_support()?];
-    let first_pcurve = match nullable_embedded_pcurve(cur)? {
+    let [(first, first_chart), (second, second_chart)] = [take_support()?, take_support()?];
+    let first_pcurve = match take_support_pcurve(cur, Some(first_chart))? {
         Nullable::Null => EmbeddedSpringPcurve::Range(cur.take_range()?.0),
-        Nullable::Value(mut pcurve) => {
-            first_chart.normalize(&mut pcurve)?;
-            EmbeddedSpringPcurve::Pcurve(pcurve)
-        }
+        Nullable::Value(pcurve) => EmbeddedSpringPcurve::Pcurve(pcurve),
     };
-    let mut second_pcurve = nullable_embedded_pcurve(cur)?.value();
-    if let Some(pcurve) = &mut second_pcurve {
-        second_chart.normalize(pcurve)?;
-    }
+    Some(SpringSupports {
+        supports: [first, second],
+        first_pcurve,
+        second_pcurve: take_support_pcurve(cur, Some(second_chart))?.value(),
+    })
+}
+
+fn context_first_spring(cur: &mut Cur<'_>) -> Option<(EmbeddedSpring, SpringFields)> {
+    let SpringSupports {
+        supports,
+        first_pcurve,
+        second_pcurve,
+    } = spring_supports(cur)?;
     let ContextTail {
         parameter_range,
         discontinuities,
         fields: context,
     } = context_tail(cur)?;
+    let (discontinuity_flag, context) = context.take_flag(cur)?;
     let fields = SpringFields {
         context,
-        discontinuity_flag: cur.pos(),
-        direction: cur.pos() + 1,
+        direction: cur.pos(),
     };
-    let discontinuity_flag = cur.take_bool()?;
     let direction = cur.take_enum()?;
     let spring = EmbeddedSpring {
         layout: EmbeddedSpringLayout::ContextFirst {
-            supports: Box::new([first_support, second_support]),
+            supports: Box::new(supports),
             first_pcurve: Box::new(first_pcurve),
             second_pcurve,
             parameter_range,
@@ -1400,9 +1290,29 @@ fn context_first_spring(cur: &mut Cur<'_>) -> Option<(EmbeddedSpring, SpringFiel
     Some((spring, fields))
 }
 
+/// Token positions of the numbers that a support context states.
+#[derive(Default)]
 pub(crate) struct ContextFields {
-    pub(crate) parameter_range: [usize; 2],
+    /// The interval ends. An unstated end is that of `solved_domain`.
+    pub(crate) parameter_range: [Option<usize>; 2],
+    pub(crate) solved_domain: Option<[f64; 2]>,
     pub(crate) discontinuities: [Range<usize>; 3],
+    /// The boolean after the arrays, where the layout stores one.
+    pub(crate) discontinuity_flag: Option<usize>,
+    /// The cache-first fields around the context and the position of the
+    /// extension integer.
+    pub(crate) cache_first: Option<(CacheFirstCurveForm, usize)>,
+}
+
+impl ContextFields {
+    fn take_flag(self, cur: &mut Cur<'_>) -> Option<(bool, Self)> {
+        let discontinuity_flag = Some(cur.pos());
+        let fields = Self {
+            discontinuity_flag,
+            ..self
+        };
+        Some((cur.take_bool()?, fields))
+    }
 }
 
 struct ContextTail {
@@ -1411,66 +1321,201 @@ struct ContextTail {
     fields: ContextFields,
 }
 
-fn context_tail(cur: &mut Cur<'_>) -> Option<ContextTail> {
-    let (parameter_range, range_fields) = cur.take_range()?;
-    let mut discontinuities = [const { Vec::new() }; 3];
-    let mut array_fields = [const { 0..0 }; 3];
-    for (values, fields) in discontinuities.iter_mut().zip(&mut array_fields) {
+type DiscontinuityArrays = ([Vec<f64>; 3], [Range<usize>; 3]);
+
+fn discontinuity_arrays(cur: &mut Cur<'_>) -> Option<DiscontinuityArrays> {
+    let mut arrays = [const { Vec::new() }; 3];
+    let mut fields = [const { 0..0 }; 3];
+    for (values, fields) in arrays.iter_mut().zip(&mut fields) {
         *values = cur.take_float_array()?;
         *fields = cur.pos() - values.len()..cur.pos();
     }
+    Some((arrays, fields))
+}
+
+fn context_tail(cur: &mut Cur<'_>) -> Option<ContextTail> {
+    let (parameter_range, range_fields) = cur.take_range()?;
+    let (discontinuities, array_fields) = discontinuity_arrays(cur)?;
     Some(ContextTail {
         parameter_range,
         discontinuities,
         fields: ContextFields {
-            parameter_range: range_fields,
+            parameter_range: range_fields.map(Some),
             discontinuities: array_fields,
+            ..ContextFields::default()
         },
     })
 }
 
-pub(super) fn bounded_base_curve(
+/// The stored fields of a construction operand curve, before its parameter
+/// bounds select the solved shape.
+pub(super) enum BaseCurve<'a> {
+    Block(NurbsCurve),
+    Scope {
+        scope: toks::SubtypeScope<'a>,
+        reversed: bool,
+    },
+    Line(StoredLine),
+    Conic(StoredConic),
+    Point([f64; 3]),
+}
+
+/// The line `origin + t * direction`, with the explicit parameter scale of the
+/// record applied to `direction`.
+pub(super) struct StoredLine {
+    pub(super) origin: [f64; 3],
+    pub(super) direction: [f64; 3],
+}
+
+impl StoredLine {
+    pub(super) fn over(&self, [low, high]: [f64; 2]) -> Option<NurbsCurve> {
+        let [start, unit] = [self.origin, self.direction].map(millimetres);
+        let at = |t: f64| {
+            Point3::new(
+                start.x + unit.x * t,
+                start.y + unit.y * t,
+                start.z + unit.z * t,
+            )
+        };
+        exact_line_nurbs(at(low), at(high), [low, high])
+    }
+}
+
+pub(super) struct StoredConic {
+    center: [f64; 3],
+    normal: [f64; 3],
+    major: [f64; 3],
+    ratio: f64,
+}
+
+impl StoredConic {
+    /// The conic over its angular parameter. A negative ratio turns the minor
+    /// axis, which an analytic carrier states as the opposite normal.
+    pub(super) fn geometry(&self, bounds: [Option<f64>; 2]) -> Option<CurveGeometry> {
+        let axis = if self.ratio < 0.0 {
+            self.normal.map(|component| -component)
+        } else {
+            self.normal
+        };
+        analytic::ellipse(self.center, axis, self.major, self.ratio)
+            .or_else(|| self.nurbs(bounds).map(SolvedCurveGeometry::Nurbs))
+            .map(CurveGeometry::Solved)
+    }
+
+    pub(super) fn nurbs(&self, bounds: [Option<f64>; 2]) -> Option<NurbsCurve> {
+        let range = conic_range(bounds);
+        ellipse_over(
+            self.center,
+            self.normal,
+            self.major,
+            self.ratio,
+            [range, range],
+        )
+    }
+}
+
+/// Whether the next token names the kind of an operand curve.
+pub(super) fn at_named_base_curve(cur: &Cur<'_>) -> bool {
+    matches!(cur.peek(), Some(Token::Ident(kind))
+        if matches!(kind.as_str(), "straight" | "ellipse" | "intcurve" | "degenerate_curve"))
+}
+
+/// Consume one operand curve ([spec §6.3](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/asm.md#63-analytic-curve-byte-layouts)).
+/// Some revision-gated owners omit the `intcurve` identifier before the sense.
+pub(super) fn take_base_curve<'a>(cur: &mut Cur<'a>) -> Option<BaseCurve<'a>> {
+    if toks::marker_at(cur.toks(), cur.pos()).is_some() {
+        return cur.take_curve_block().map(BaseCurve::Block);
+    }
+    let kind = if matches!(cur.peek(), Some(Token::True | Token::False)) {
+        "intcurve"
+    } else {
+        cur.take_ident()?
+    };
+    Some(match kind {
+        "intcurve" => {
+            let reversed = cur.take_bool()?;
+            let scope = toks::subtype_span(cur.toks(), cur.pos())?;
+            cur.set_pos(cur.pos() + scope.tokens().len());
+            BaseCurve::Scope { scope, reversed }
+        }
+        "straight" => {
+            let origin = cur.take_position()?;
+            let direction = cur.take_vector3()?;
+            // A present bound starts with a boolean, so a number is the scale.
+            let scale = cur.take_f64().unwrap_or(1.0);
+            (scale.is_finite() && scale > 0.0).then_some(())?;
+            BaseCurve::Line(StoredLine {
+                origin,
+                direction: direction.map(|component| component * scale),
+            })
+        }
+        "ellipse" => BaseCurve::Conic(StoredConic {
+            center: cur.take_position()?,
+            normal: cur.take_vector3()?,
+            major: cur.take_vector3()?,
+            ratio: cur.take_f64()?,
+        }),
+        "degenerate_curve" => BaseCurve::Point(cur.take_position()?),
+        _ => return None,
+    })
+}
+
+impl BaseCurve<'_> {
+    /// The solved shape over the parameter that `bounds` states. A reversed
+    /// construction runs over the negated parameter of its cache.
+    pub(super) fn nurbs(
+        self,
+        bounds: [Option<f64>; 2],
+        table: &SubtypeTable,
+    ) -> Option<NurbsCurve> {
+        match self {
+            Self::Block(curve) => Some(curve),
+            Self::Scope { scope, reversed } => {
+                let mut curve = owned_curve_cache_resolving_refs(scope, table)?;
+                if reversed {
+                    curve.reverse_parameterization();
+                }
+                Some(curve)
+            }
+            Self::Line(line) => line.over(match bounds {
+                [Some(low), Some(high)] if low < high => [low, high],
+                _ => [0.0, 1.0],
+            }),
+            Self::Conic(conic) => conic.nurbs(bounds),
+            Self::Point(point) => {
+                let at = millimetres(point);
+                exact_line_nurbs(at, at, [0.0, 1.0])
+            }
+        }
+    }
+
+    /// The solved shape, with a conic as its analytic carrier.
+    pub(super) fn geometry(
+        self,
+        bounds: [Option<f64>; 2],
+        table: &SubtypeTable,
+    ) -> Option<CurveGeometry> {
+        match self {
+            Self::Conic(conic) => conic.geometry(bounds),
+            other => other
+                .nurbs(bounds, table)
+                .map(|curve| CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve))),
+        }
+    }
+}
+
+pub(super) fn take_bounded_base_curve<'a>(
+    cur: &mut Cur<'a>,
+) -> Option<(BaseCurve<'a>, [Option<f64>; 2])> {
+    Some((take_base_curve(cur)?, cur.take_optional_range()?))
+}
+
+pub(super) fn bounded_base_nurbs(
     cur: &mut Cur<'_>,
     table: &SubtypeTable,
-) -> Option<(CurveGeometry, [Option<f64>; 2])> {
-    let take_bounds = |cur: &mut Cur<'_>| {
-        Some([
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ])
-    };
-    let starts_with = |kind: &str| matches!(cur.peek(), Some(Token::Ident(name)) if name == kind);
-    let (conic, straight) = (starts_with("ellipse"), starts_with("straight"));
-    if conic {
-        cur.bump();
-        let center = cur.take_position()?;
-        let normal = cur.take_vector3()?;
-        let major = cur.take_vector3()?;
-        let ratio = cur.take_f64()?;
-        let bounds = take_bounds(cur)?;
-        let axis = if ratio < 0.0 {
-            normal.map(|component| -component)
-        } else {
-            normal
-        };
-        let curve = analytic::ellipse(center, axis, major, ratio).or_else(|| {
-            let range = conic_range(bounds);
-            ellipse_over(center, normal, major, ratio, [range, range])
-                .map(SolvedCurveGeometry::Nurbs)
-        })?;
-        return Some((CurveGeometry::Solved(curve), bounds));
-    }
-    let curve = embedded_base_curve_resolving_refs(cur, table)?;
-    let bounds = take_bounds(cur)?;
-    let restated = match bounds {
-        [Some(low), Some(high)] if straight => line_over(&curve, [low, high]),
-        _ => None,
-    };
-    let curve = restated.unwrap_or(curve);
-    Some((
-        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-        bounds,
-    ))
+) -> Option<(NurbsCurve, [Option<f64>; 2])> {
+    let (curve, bounds) = take_bounded_base_curve(cur)?;
+    Some((curve.nurbs(bounds, table)?, bounds))
 }
 
 pub(crate) fn conic_range(bounds: [Option<f64>; 2]) -> [f64; 2] {
@@ -1483,145 +1528,63 @@ pub(crate) fn conic_range(bounds: [Option<f64>; 2]) -> [f64; 2] {
     }
 }
 
-pub(super) fn bounded_sensed_base_curve(
-    cur: &mut Cur<'_>,
-    table: &SubtypeTable,
-) -> Option<(CurveGeometry, [Option<f64>; 2], bool)> {
-    let start = cur.pos();
-    let straight = matches!(cur.peek(), Some(Token::Ident(name)) if name == "straight");
-    let reversed_intcurve = matches!(cur.peek(), Some(Token::Ident(name)) if name == "intcurve")
-        && matches!(cur.toks().get(start + 1), Some(Token::True));
-    let (mut curve, bounds) = bounded_base_curve(cur, table)?;
-    if reversed_intcurve {
-        if let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(ref mut nurbs)) = curve {
-            nurbs.reverse_parameterization();
-        }
-    }
-    Some((curve, bounds, straight))
+/// The fields of an `off_surf_int_cur` as the record stores them.
+struct StoredSurfaceOffset<'a> {
+    context: StoredOffsetContext<'a>,
+    base_u_range: [f64; 2],
+    base_v_range: [f64; 2],
+    base: BaseCurve<'a>,
+    base_endpoints: [Option<f64>; 2],
+    base_range: [f64; 2],
+    scalars: [f64; 3],
 }
 
-pub(super) fn line_over(unit: &NurbsCurve, domain: [f64; 2]) -> Option<NurbsCurve> {
-    let poles = unit.control_points();
-    let [start, end] = [poles.first()?.get(), poles.last()?.get()];
-    let direction = end.vector_from(start);
-    let [low, high] = domain;
-    NurbsCurve::new(
-        1,
-        vec![low, low, high, high],
-        cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial {
-            points: domain
-                .map(|parameter| start + direction.scale(parameter))
-                .to_vec(),
-        },
-        false,
-    )
-    .ok()
+enum StoredOffsetContext<'a> {
+    ContextFirst(EmbeddedIntersection, bool),
+    CacheFirst(StoredContext<'a>),
 }
 
-pub(super) fn embedded_base_curve_resolving_refs(
-    cur: &mut Cur<'_>,
-    table: &SubtypeTable,
-) -> Option<NurbsCurve> {
-    let toks = cur.toks();
-    if let Some(decoded) = curve_block(toks, cur.pos()) {
-        let (curve, end) = decoded;
-        cur.set_pos(end);
-        return Some(curve);
-    }
-    let saved = cur.pos();
-    // Some revision-gated owners omit the redundant `intcurve` identifier and
-    // store only its sense followed by the compact subtype-table reference.
-    if matches!(cur.peek(), Some(Token::True | Token::False)) {
-        cur.take_bool()?;
-        let reference = cur.pos();
-        if matches!(toks.get(reference), Some(Token::SubtypeOpen)) {
-            let scope = toks::subtype_span(toks, reference)?;
-            if let Some(curve) = owned_curve_cache_resolving_refs(scope, table) {
-                cur.set_pos(reference + scope.tokens().len());
-                return Some(curve);
-            }
-        }
-        cur.set_pos(saved);
-    }
-    match cur.take_ident()? {
-        "straight" => {
-            let origin = cur.take_position()?;
-            let direction = cur.take_vector3()?;
-            let start = Point3::new(
-                origin[0] * LEN_TO_MM,
-                origin[1] * LEN_TO_MM,
-                origin[2] * LEN_TO_MM,
-            );
-            let end = Point3::new(
-                (origin[0] + direction[0]) * LEN_TO_MM,
-                (origin[1] + direction[1]) * LEN_TO_MM,
-                (origin[2] + direction[2]) * LEN_TO_MM,
-            );
-            NurbsCurve::new(
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-                cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial {
-                    points: vec![start, end],
-                },
-                false,
-            )
-            .ok()
-        }
-        "ellipse" => {
-            let center = cur.take_position()?;
-            let normal = cur.take_vector3()?;
-            let major = cur.take_vector3()?;
-            let ratio = cur.take_f64()?;
-            ellipse_to_nurbs(center, normal, major, ratio)
-        }
-        "degenerate_curve" => {
-            let point = cur.take_position()?;
-            let at = Point3::new(
-                point[0] * LEN_TO_MM,
-                point[1] * LEN_TO_MM,
-                point[2] * LEN_TO_MM,
-            );
-            NurbsCurve::new(
-                1,
-                vec![0.0, 0.0, 1.0, 1.0],
-                cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial {
-                    points: vec![at, at],
-                },
-                false,
-            )
-            .ok()
-        }
-        "intcurve" => {
-            cur.take_bool()?;
-            let reference = cur.pos();
-            let compact_ref = matches!(toks.get(reference), Some(Token::SubtypeOpen))
-                && matches!(toks.get(reference + 1), Some(Token::Ident(name)) if name == "ref")
-                && matches!(toks.get(reference + 2), Some(Token::Long(_)));
-            if !compact_ref {
-                if matches!(toks.get(reference), Some(Token::SubtypeOpen)) {
-                    let scope = toks::subtype_span(toks, reference)?;
-                    let curve = owned_curve_cache_resolving_refs(scope, table)?;
-                    cur.set_pos(reference + scope.tokens().len());
-                    return Some(curve);
-                }
-                cur.set_pos(saved);
-                return None;
-            }
-            let Some(Token::Long(index)) = toks.get(reference + 2) else {
-                return None;
-            };
-            let index = usize::try_from(*index).ok()?;
-            let reference_span = toks::subtype_span(toks, reference)?.tokens();
-            cur.set_pos(reference + reference_span.len());
-            table
-                .span(index)
-                .and_then(|target| owned_curve_cache_resolving_refs(target, table))
-        }
-        _ => {
-            cur.set_pos(saved);
-            None
-        }
-    }
+fn stored_surface_offset(toks: &[Token]) -> Option<(StoredSurfaceOffset<'_>, SurfaceOffsetFields)> {
+    let marker = toks::find_owned_intcurve_subtype(toks, "off_surf_int_cur")?;
+    let cur = &mut Cur::at(toks, marker + 2);
+    let cache_first = cur.at_integer();
+    let (context, context_fields) = if cache_first {
+        let (context, fields) = stored_context(cur)?;
+        (StoredOffsetContext::CacheFirst(context), fields)
+    } else {
+        let (context, fields) = context_first_context(cur)?;
+        let (flag, fields) = fields.take_flag(cur)?;
+        (StoredOffsetContext::ContextFirst(context, flag), fields)
+    };
+    let (base_u_range, u_fields) = cur.take_range()?;
+    let (base_v_range, v_fields) = cur.take_range()?;
+    let (base, (base_endpoints, endpoint_fields)) = if cache_first {
+        (take_base_curve(cur)?, cur.take_optional_range_fields()?)
+    } else {
+        (
+            BaseCurve::Block(cur.take_curve_block()?),
+            Default::default(),
+        )
+    };
+    let (base_range, base_fields) = cur.take_range()?;
+    let fields = SurfaceOffsetFields {
+        context: context_fields,
+        base_u_range: u_fields,
+        base_v_range: v_fields,
+        base_endpoints: endpoint_fields,
+        base_range: base_fields,
+        scalars: cur.pos()..cur.pos() + 3,
+    };
+    let offset = StoredSurfaceOffset {
+        context,
+        base_u_range,
+        base_v_range,
+        base,
+        base_endpoints,
+        base_range,
+        scalars: [cur.take_f64()?, cur.take_f64()?, cur.take_f64()?],
+    };
+    Some((offset, fields))
 }
 
 fn embedded_surface_offset(
@@ -1629,97 +1592,49 @@ fn embedded_surface_offset(
     toks: &[Token],
     table: &SubtypeTable,
 ) -> Option<Result<EmbeddedSurfaceOffset, cadmpeg_core::CodecError>> {
-    let marker = toks::find_owned_intcurve_subtype(toks, "off_surf_int_cur")?;
-    let mut cur = Cur::at(toks, marker + 2);
-    if matches!(cur.peek(), Some(Token::Long(_))) {
-        let context = match cache_first_curve_context(ctx, &mut cur, table)? {
-            Ok(context) => context,
-            Err(error) => return Some(Err(error)),
-        };
-        let base_u_range = [
-            cur.take_optional_range_value()?.value()?,
-            cur.take_optional_range_value()?.value()?,
-        ];
-        let base_v_range = [
-            cur.take_optional_range_value()?.value()?,
-            cur.take_optional_range_value()?.value()?,
-        ];
-        let base = embedded_base_curve_resolving_refs(&mut cur, table)?;
-        let base_endpoints = [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ];
-        let base_range = [
-            cur.take_optional_range_value()?.value()?,
-            cur.take_optional_range_value()?.value()?,
-        ];
-        return Some(Ok(EmbeddedSurfaceOffset {
-            layout: EmbeddedSurfaceOffsetLayout::CacheFirst {
+    let (stored, fields) = stored_surface_offset(toks)?;
+    let layout = match stored.context {
+        StoredOffsetContext::ContextFirst(context, discontinuity_flag) => {
+            EmbeddedSurfaceOffsetLayout::ContextFirst {
                 context: Box::new(context),
-                base_endpoints,
-            },
-            base_u_range,
-            base_v_range,
-            base,
-            base_range,
-            distance: cur.take_f64()? * LEN_TO_MM,
-            shift: cur.take_f64()?,
-            scale: cur.take_f64()?,
-        }));
-    }
-    context_first_surface_offset(&mut cur).map(|(offset, _)| Ok(offset))
+                discontinuity_flag,
+            }
+        }
+        StoredOffsetContext::CacheFirst(context) => EmbeddedSurfaceOffsetLayout::CacheFirst {
+            context: Box::new(propagate_resource!(context.resolve(
+                ctx,
+                fields.context,
+                table
+            )?)),
+            base_endpoints: stored.base_endpoints,
+        },
+    };
+    let [distance, shift, scale] = stored.scalars;
+    Some(Ok(EmbeddedSurfaceOffset {
+        layout,
+        base_u_range: stored.base_u_range,
+        base_v_range: stored.base_v_range,
+        base: stored.base.nurbs(stored.base_endpoints, table)?,
+        base_range: stored.base_range,
+        distance: distance * LEN_TO_MM,
+        shift,
+        scale,
+    }))
 }
 
+/// Token positions of the numbers of an `off_surf_int_cur`.
 pub(crate) struct SurfaceOffsetFields {
     pub(crate) context: ContextFields,
-    pub(crate) discontinuity_flag: usize,
     pub(crate) base_u_range: [usize; 2],
     pub(crate) base_v_range: [usize; 2],
+    pub(crate) base_endpoints: [Option<usize>; 2],
     pub(crate) base_range: [usize; 2],
     pub(crate) scalars: Range<usize>,
 }
 
 pub(crate) fn surface_offset_fields(toks: &[Token]) -> Option<SurfaceOffsetFields> {
-    let marker = toks::find_owned_intcurve_subtype(toks, "off_surf_int_cur")?;
-    context_first_surface_offset(&mut Cur::at(toks, marker + 2)).map(|(_, fields)| fields)
+    stored_surface_offset(toks).map(|(_, fields)| fields)
 }
-
-fn context_first_surface_offset(
-    cur: &mut Cur<'_>,
-) -> Option<(EmbeddedSurfaceOffset, SurfaceOffsetFields)> {
-    let (context, context_fields) = context_first_context(cur)?;
-    let flag_field = cur.pos();
-    let discontinuity_flag = cur.take_bool()?;
-    let (base_u_range, u_fields) = cur.take_range()?;
-    let (base_v_range, v_fields) = cur.take_range()?;
-    let (base, base_end) = curve_block(cur.toks(), cur.pos())?;
-    cur.set_pos(base_end);
-    let (base_range, base_fields) = cur.take_range()?;
-    let fields = SurfaceOffsetFields {
-        context: context_fields,
-        discontinuity_flag: flag_field,
-        base_u_range: u_fields,
-        base_v_range: v_fields,
-        base_range: base_fields,
-        scalars: cur.pos()..cur.pos() + 3,
-    };
-    let offset = EmbeddedSurfaceOffset {
-        layout: EmbeddedSurfaceOffsetLayout::ContextFirst {
-            context: Box::new(context),
-            discontinuity_flag,
-        },
-        base_u_range,
-        base_v_range,
-        base,
-        base_range,
-        distance: cur.take_f64()? * LEN_TO_MM,
-        shift: cur.take_f64()?,
-        scale: cur.take_f64()?,
-    };
-    Some((offset, fields))
-}
-
-const ZERO_DRAFT_FACTOR: cadmpeg_ir::scalar::FiniteReal = cadmpeg_ir::scalar::FiniteReal::ZERO;
 
 pub(crate) struct SilhouetteFields {
     pub(crate) light_direction: usize,
@@ -1737,7 +1652,7 @@ pub(crate) fn embedded_silhouette(
         (
             "taper_silh_int_cur",
             SilhouetteKind::Taper {
-                draft_factor: ZERO_DRAFT_FACTOR,
+                draft_factor: FiniteReal::ZERO,
             },
         ),
     ];
@@ -1747,7 +1662,7 @@ pub(crate) fn embedded_silhouette(
         .iter()
         .find_map(|(candidate, silhouette)| (*candidate == name).then(|| silhouette.clone()))?;
     let mut cur = Cur::at(toks, marker + 2);
-    let RequiredSupportPair { surfaces, pcurves } = required_support_pair(&mut cur)?;
+    let SupportPair { surfaces, pcurves } = required_support_pair(&mut cur)?;
     let ContextTail {
         parameter_range,
         discontinuities,
@@ -1763,7 +1678,7 @@ pub(crate) fn embedded_silhouette(
     if matches!(silhouette, SilhouetteKind::Taper { .. }) {
         fields.draft_factor = Some(cur.pos());
         silhouette = SilhouetteKind::Taper {
-            draft_factor: cadmpeg_ir::scalar::FiniteReal::new(cur.take_f64()?)?,
+            draft_factor: FiniteReal::new(cur.take_f64()?)?,
         };
     }
     let silhouette = EmbeddedSilhouette {
@@ -1809,15 +1724,16 @@ fn embedded_surface_curve(
     table: &SubtypeTable,
 ) -> Option<Result<EmbeddedSurfaceCurve, cadmpeg_core::CodecError>> {
     let (position, family) = surface_curve_start(toks)?;
-    context_first_context(&mut Cur::at(toks, position))
-        .and_then(|(context, _)| {
-            embedded_surface_curve_from_parts(
-                family,
-                EmbeddedSurfaceCurveLayout::ContextFirst(context),
-            )
-        })
-        .map(Ok)
-        .or_else(|| cache_first_surface_curve(ctx, toks, position, family, table))
+    let mut cur = Cur::at(toks, position);
+    if !cur.at_integer() {
+        let (context, _) = context_first_context(&mut cur)?;
+        let layout = EmbeddedSurfaceCurveLayout::ContextFirst(context);
+        return embedded_surface_curve_from_parts(family, layout).map(Ok);
+    }
+    let context = propagate_resource!(cache_first_curve_context(ctx, &mut cur, table)?);
+    let flags = (cur.take_bool()?, cur.take_bool());
+    let layout = EmbeddedSurfaceCurveLayout::CacheFirst { context, flags };
+    embedded_surface_curve_from_parts(family, layout).map(Ok)
 }
 
 pub(crate) fn surface_curve_fields(
@@ -1827,7 +1743,12 @@ pub(crate) fn surface_curve_fields(
     ContextFields,
 )> {
     let (position, family) = surface_curve_start(toks)?;
-    let (_, fields) = context_first_context(&mut Cur::at(toks, position))?;
+    let mut cur = Cur::at(toks, position);
+    let fields = if cur.at_integer() {
+        stored_context(&mut cur)?.1
+    } else {
+        context_first_context(&mut cur)?.1
+    };
     Some((family, fields))
 }
 
@@ -1836,16 +1757,16 @@ pub(crate) fn par_int_cur_isoline(
     scope: &[Token],
     reference_context: Option<&SubtypeTable>,
 ) -> Option<Result<NurbsCurve, cadmpeg_core::CodecError>> {
-    let ParametricCurveSupports { supports, pcurves } =
-        propagate_resource!(par_int_cur_supports(ctx, scope, reference_context, false)?);
+    let (_, supports) = propagate_resource!(par_int_cur_supports(ctx, scope, reference_context)?);
+    let SupportPair { surfaces, pcurves } = supports;
     let occupied: Vec<usize> = (0..2)
-        .filter(|slot| supports[*slot].is_some() || pcurves[*slot].is_some())
+        .filter(|slot| !matches!(surfaces[*slot], SupportSlot::Absent) || pcurves[*slot].is_some())
         .collect();
     let [slot] = occupied.as_slice() else {
         return None;
     };
-    let (Some(SurfaceGeometry::Solved(support)), Some(pcurve)) =
-        (&supports[*slot], &pcurves[*slot])
+    let (SupportSlot::Surface(SurfaceGeometry::Solved(support)), Some(pcurve)) =
+        (&surfaces[*slot], &pcurves[*slot])
     else {
         return None;
     };
@@ -1869,12 +1790,14 @@ pub(crate) fn cacheless_curve_supports_resolving_refs(
     toks: &[Token],
     table: &SubtypeTable,
 ) -> Option<Result<CachelessCurveSupports, cadmpeg_core::CodecError>> {
-    first_through_refs(
-        ctx,
+    toks::first_through_refs(
         (toks, table),
-        &mut toks::SmallSeen::default(),
-        "resolve ASM cacheless curve supports",
-        &|toks| cacheless_curve_supports(ctx, toks, table),
+        || ctx.enter_nested("resolve ASM cacheless curve supports"),
+        |toks| {
+            Ok(cacheless_curve_supports(ctx, toks, table)
+                .transpose()?
+                .into())
+        },
     )
 }
 
@@ -1918,119 +1841,52 @@ fn cacheless_curve_supports(
         ],
     )?;
     let mut cur = Cur::at(toks, marker + 2);
-    // A cache-first form starts with a positive revision integer.
-    if matches!(cur.peek(), Some(Token::Long(revision)) if *revision > 0) {
-        use cadmpeg_ir::geometry::revision_forms::RevisionCacheForm;
-        let cache_interval = match cache_first_form(&mut cur)?.1 {
-            CurveCacheForm::Summary([low, high]) => {
-                (low.is_finite() && high.is_finite()).then_some([low, high])
-            }
-            CurveCacheForm::Revision(RevisionCacheForm::Parameterization(form)) => {
-                let [low, high] = form.interval;
-                low.zip(high).map(|(low, high)| [low, high])
-            }
-            CurveCacheForm::Revision(RevisionCacheForm::SolvedCache { .. }) => return None,
+    if matches!(cur.peek(), Some(Token::Long(1..) | Token::Enum(1))) {
+        let interval = match stated_cache(&mut cur)? {
+            StatedCache::Solved { .. } => return None,
+            StatedCache::Summary(interval) | StatedCache::Parameterized(interval) => interval,
         };
-        let CacheFirstSupports {
-            surfaces,
-            pcurves,
-            solved_range: [start, end],
-            ..
-        } = propagate_resource!(cache_first_supports(ctx, &mut cur, table)?);
+        let SupportPair { surfaces, pcurves } =
+            propagate_resource!(stored_supports(&mut cur)?.resolve(ctx, table)?);
+        let [start, end] = cur.take_optional_range()?;
         return Some(Ok(CachelessCurveSupports {
             surfaces: surfaces.map(SupportSlot::into_surface),
             pcurves,
-            parameter_range: start
-                .zip(end)
-                .map(|(start, end)| [start, end])
-                .or(cache_interval),
-        }));
-    }
-    if matches!(cur.peek(), Some(Token::Enum(1))) {
-        let UnstampedCacheFirstSupports {
-            supports,
-            summary_interval,
-        } = propagate_resource!(unstamped_cache_first_supports_at(ctx, &mut cur, table)?);
-        let [start, end] = supports.solved_range;
-        return Some(Ok(CachelessCurveSupports {
-            surfaces: supports.surfaces.map(SupportSlot::into_surface),
-            pcurves: supports.pcurves,
-            parameter_range: start
-                .zip(end)
-                .map(|(start, end)| [start, end])
-                .or(summary_interval),
+            parameter_range: start.zip(end).map(<[f64; 2]>::from).or(interval),
         }));
     }
     match name {
         "off_int_cur" | "offintcur" => {
-            let supports = [
-                optional_embedded_surface(&mut cur)?.value(),
-                optional_embedded_surface(&mut cur)?.value(),
-            ];
-            let mut pcurves = [
-                nullable_embedded_pcurve(&mut cur)?.value(),
-                nullable_embedded_pcurve(&mut cur)?.value(),
-            ];
-            for (pcurve, support) in pcurves.iter_mut().zip(&supports) {
-                if let (Some(pcurve), Some(support)) = (pcurve, support) {
-                    support.chart.normalize(pcurve)?;
-                }
-            }
-            let parameter_range = Some([cur.take_range_value()?, cur.take_range_value()?]);
+            let SupportPair { surfaces, pcurves } = optional_supports(&mut cur)?;
             Some(Ok(CachelessCurveSupports {
-                surfaces: supports.map(|s| s.map(|s| s.surface)),
+                surfaces,
                 pcurves,
-                parameter_range,
+                parameter_range: Some(cur.take_range()?.0),
             }))
         }
         "spring_int_cur" | "blndsprngcur" => {
-            let mut take_support = || -> Option<(Option<SurfaceGeometry>, SupportChart)> {
-                let saved = cur.pos();
-                if cur.take_ident() == Some("null_surface") {
-                    for _ in 0..4 {
-                        cur.take_range_value()?;
-                    }
-                    Some((None, SupportChart::Canonical))
-                } else {
-                    cur.set_pos(saved);
-                    let EmbeddedSupport { surface, chart, .. } = embedded_support(&mut cur)?;
-                    Some((Some(surface), chart))
-                }
+            let SpringSupports {
+                supports,
+                first_pcurve,
+                second_pcurve,
+            } = spring_supports(&mut cur)?;
+            let first_pcurve = match first_pcurve {
+                EmbeddedSpringPcurve::Pcurve(pcurve) => Some(pcurve),
+                EmbeddedSpringPcurve::Range(_) => None,
             };
-            let [(s0, c0), (s1, c1)] = [take_support()?, take_support()?];
-            let saved = cur.pos();
-            let p0 = if cur.take_ident() == Some("nullbs") {
-                cur.take_range_value()?;
-                cur.take_range_value()?;
-                None
-            } else {
-                cur.set_pos(saved);
-                let (mut p, end) = pcurve_block_with_end(toks, cur.pos())?;
-                cur.set_pos(end);
-                c0.normalize(&mut p)?;
-                Some(p)
-            };
-            let saved = cur.pos();
-            let p1 = if cur.take_ident() == Some("nullbs") {
-                None
-            } else {
-                cur.set_pos(saved);
-                let (mut p, end) = pcurve_block_with_end(toks, cur.pos())?;
-                cur.set_pos(end);
-                c1.normalize(&mut p)?;
-                Some(p)
-            };
-            let parameter_range = Some([cur.take_range_value()?, cur.take_range_value()?]);
             Some(Ok(CachelessCurveSupports {
-                surfaces: [s0, s1],
-                pcurves: [p0, p1],
-                parameter_range,
+                surfaces: supports.map(|support| match support {
+                    EmbeddedSpringSupport::Surface(surface) => Some(surface),
+                    EmbeddedSpringSupport::Ranges(_) => None,
+                }),
+                pcurves: [first_pcurve, second_pcurve],
+                parameter_range: Some(cur.take_range()?.0),
             }))
         }
         "law_int_cur" | "lawintcur" | "exact_int_cur" | "exactcur" | "defm_int_cur" => None,
         _ => {
-            let RequiredSupportPair { surfaces, pcurves } = required_support_pair(&mut cur)?;
-            let parameter_range = Some([cur.take_range_value()?, cur.take_range_value()?]);
+            let SupportPair { surfaces, pcurves } = required_support_pair(&mut cur)?;
+            let parameter_range = Some(cur.take_range()?.0);
             Some(Ok(CachelessCurveSupports {
                 surfaces: surfaces.map(Some),
                 pcurves: pcurves.map(Some),
@@ -2069,6 +1925,9 @@ pub(crate) fn analytic_surface_isoline_along(
     support: &SolvedSurfaceGeometry,
     pcurve: &PcurveNurbs,
 ) -> Option<NurbsCurve> {
+    if let SolvedSurfaceGeometry::Plane(plane) = support {
+        return pcurve.lift(|uv| plane.point(uv)).ok();
+    }
     let poles = pcurve.pole_rows();
     if pcurve.degree() != 1 || poles.count() != 2 || poles.weight_at(0).is_some() {
         return None;
@@ -2076,9 +1935,6 @@ pub(crate) fn analytic_surface_isoline_along(
     let start = poles.point_at(0)?.get();
     let end = poles.point_at(1)?.get();
     let domain = [*pcurve.knots().first()?, *pcurve.knots().last()?];
-    if let SolvedSurfaceGeometry::Plane(plane) = support {
-        return exact_line_nurbs(plane.point(start), plane.point(end), domain);
-    }
     let v_scale = match support {
         SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => {
             start.v.abs().max(end.v.abs()).max(1.0)
@@ -2111,53 +1967,22 @@ pub(crate) fn analytic_surface_isoline_along(
     }
 }
 
-struct ParametricCurveSupports {
-    supports: [Option<SurfaceGeometry>; 2],
-    pcurves: [Option<PcurveNurbs>; 2],
-}
-
+/// The supports of a parametric curve without a solved shape.
 fn par_int_cur_supports(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scope: &[Token],
     reference_context: Option<&SubtypeTable>,
-    summary_only: bool,
-) -> Option<Result<ParametricCurveSupports, cadmpeg_core::CodecError>> {
-    use cadmpeg_ir::geometry::revision_forms::RevisionCacheForm;
+) -> Option<Result<(StatedCache, CacheFirstSupports), cadmpeg_core::CodecError>> {
     let (start, _) = toks::find_owned_subtype_marker(scope, &["par_int_cur", "parcur"])?;
     let mut cur = Cur::at(scope, start + 2);
-    if matches!(cur.peek(), Some(Token::Enum(1))) {
-        cur.take_enum()?;
-        let _samples = cur.take_float_array()?;
-        cur.take_f64()?;
-        cur.take_enum()?;
-    } else {
-        match cache_first_form(&mut cur)?.1 {
-            CurveCacheForm::Summary(_) => {}
-            CurveCacheForm::Revision(RevisionCacheForm::Parameterization(_)) if !summary_only => {}
-            CurveCacheForm::Revision(_) => return None,
-        }
+    let cache = stated_cache(&mut cur)?;
+    if matches!(cache, StatedCache::Solved { .. }) {
+        return None;
     }
-    let supports = [
-        propagate_resource!(optional_rolling_ball_surface(
-            ctx,
-            &mut cur,
-            reference_context
-        )?)
-        .value()
-        .map(|(support, _)| support.surface),
-        propagate_resource!(optional_rolling_ball_surface(
-            ctx,
-            &mut cur,
-            reference_context
-        )?)
-        .value()
-        .map(|(support, _)| support.surface),
-    ];
-    let pcurves = [
-        nullable_embedded_pcurve(&mut cur)?.value(),
-        nullable_embedded_pcurve(&mut cur)?.value(),
-    ];
-    Some(Ok(ParametricCurveSupports { supports, pcurves }))
+    let empty = SubtypeTable::from_definitions(Vec::new());
+    let table = reference_context.unwrap_or(&empty);
+    let supports = propagate_resource!(stored_supports(&mut cur)?.resolve(ctx, table)?);
+    Some(Ok((cache, supports)))
 }
 
 fn surface_isoline_along(
@@ -2165,7 +1990,7 @@ fn surface_isoline_along(
     support: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     pcurve: &PcurveNurbs,
 ) -> Result<Option<NurbsCurve>, cadmpeg_core::decode::ResourceLimit> {
-    let Some((fixed, at)) = (|| {
+    let Some((fixed, at, domain, backward)) = (|| {
         let poles = pcurve.pole_rows();
         (pcurve.degree() == 1 && poles.count() == 2 && poles.weight_at(0).is_none())
             .then_some(())?;
@@ -2181,17 +2006,24 @@ fn surface_isoline_along(
         } else {
             return None;
         };
-        let scale = width(free_domain);
-        (agree(travel[0], domain[0], scale)
-            && agree(travel[1], domain[1], scale)
-            && agree(free_domain[0], domain[0], scale)
-            && agree(free_domain[1], domain[1], scale))
-        .then_some(())?;
-        Some((fixed, at))
+        let spans = |range: [f64; 2]| {
+            let scale = width(free_domain);
+            agree(range[0], domain[0], scale) && agree(range[1], domain[1], scale)
+        };
+        let backward = spans([travel[1], travel[0]]);
+        (spans(free_domain) && (backward || spans(travel))).then_some(())?;
+        let domain = [FiniteReal::new(domain[0])?, FiniteReal::new(domain[1])?];
+        Some((fixed, at, domain, backward))
     })() else {
         return Ok(None);
     };
-    cadmpeg_ir::eval::nurbs_surface_isocurve(admission, support, fixed, at)
+    let isocurve = cadmpeg_ir::eval::nurbs_surface_isocurve(admission, support, fixed, at)?;
+    Ok(isocurve.and_then(|mut curve| {
+        if backward {
+            curve.reverse_parameterization_in_range(domain[0], domain[1])?;
+        }
+        Some(curve)
+    }))
 }
 
 fn width(domain: [f64; 2]) -> f64 {
@@ -2206,7 +2038,7 @@ fn agree(left: f64, right: f64, scale: f64) -> bool {
 /// solved-interval endpoints, three discontinuity arrays, and one extension.
 #[derive(Clone)]
 pub struct CacheFirstCurveContext {
-    pub(super) form: cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm,
+    pub(super) form: CacheFirstCurveForm,
     pub(super) surfaces: [SupportSlot; 2],
     pub(super) pcurves: [Option<PcurveNurbs>; 2],
     discontinuities: [Vec<f64>; 3],
@@ -2216,10 +2048,7 @@ impl CacheFirstCurveContext {
     pub(crate) fn into_intersection(
         self,
         domain: [f64; 2],
-    ) -> (
-        EmbeddedIntersection,
-        cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm,
-    ) {
+    ) -> (EmbeddedIntersection, CacheFirstCurveForm) {
         let parameter_range =
             std::array::from_fn(|index| self.form.solved_range[index].unwrap_or(domain[index]));
         (
@@ -2235,11 +2064,12 @@ impl CacheFirstCurveContext {
 }
 
 enum CurveCacheForm {
-    Revision(
-        cadmpeg_ir::geometry::revision_forms::RevisionCacheForm<
+    Revision {
+        cache: cadmpeg_ir::geometry::revision_forms::RevisionCacheForm<
             cadmpeg_ir::geometry::surface_curves::CacheFirstCurveParameterization,
         >,
-    ),
+        solved_domain: Option<[f64; 2]>,
+    },
     Summary([f64; 2]),
 }
 
@@ -2247,16 +2077,15 @@ fn cache_first_form(cur: &mut Cur<'_>) -> Option<(PositiveI64, CurveCacheForm)> 
     use cadmpeg_ir::geometry::revision_forms::RevisionCacheForm;
     let revision = PositiveI64::new(cur.take_long()?)?;
     let form = match cur.take_enum()? {
-        0 => {
-            let (_, end) = curve_block(cur.toks(), cur.pos())?;
-            cur.set_pos(end);
-            CurveCacheForm::Revision(RevisionCacheForm::SolvedCache {
+        0 => CurveCacheForm::Revision {
+            solved_domain: nurbs_curve_parameter_domain(&cur.take_curve_block()?),
+            cache: RevisionCacheForm::SolvedCache {
                 fit_tolerance: cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(
                     cur.take_f64()? * LEN_TO_MM,
                 )
                 .ok()?,
-            })
-        }
+            },
+        },
         1 => {
             cur.take_long()?;
             cur.take_long()?;
@@ -2265,131 +2094,176 @@ fn cache_first_form(cur: &mut Cur<'_>) -> Option<(PositiveI64, CurveCacheForm)> 
             cur.take_enum()?;
             CurveCacheForm::Summary(interval)
         }
-        2 => CurveCacheForm::Revision(RevisionCacheForm::Parameterization(
-            cadmpeg_ir::geometry::surface_curves::CacheFirstCurveParameterization {
-                interval: [
-                    cur.take_optional_range_value()?.value(),
-                    cur.take_optional_range_value()?.value(),
-                ],
-                closed_form: cur.take_enum()?,
-            },
-        )),
+        2 => CurveCacheForm::Revision {
+            solved_domain: None,
+            cache: RevisionCacheForm::Parameterization(
+                cadmpeg_ir::geometry::surface_curves::CacheFirstCurveParameterization {
+                    interval: cur.take_optional_range()?,
+                    closed_form: cur.take_enum()?,
+                },
+            ),
+        },
         _ => return None,
     };
     Some((revision, form))
 }
 
-struct CacheFirstSupports {
-    surfaces: [SupportSlot; 2],
-    bounds: [[Option<f64>; 4]; 2],
-    pcurves: [Option<PcurveNurbs>; 2],
-    solved_range: [Option<f64>; 2],
+/// What a cache-first record states about its solved shape, with the parameter
+/// interval of a record that has none.
+enum StatedCache {
+    Solved { domain: Option<[f64; 2]> },
+    Summary(Option<[f64; 2]>),
+    Parameterized(Option<[f64; 2]>),
 }
 
-struct UnstampedCacheFirstSupports {
-    supports: CacheFirstSupports,
-    summary_interval: Option<[f64; 2]>,
-}
-
-fn unstamped_cache_first_supports(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    toks: &[Token],
-    table: &SubtypeTable,
-) -> Option<Result<UnstampedCacheFirstSupports, cadmpeg_core::CodecError>> {
-    let (marker, _) = toks::find_owned_subtype_marker(
-        toks,
-        &[
-            "int_int_cur",
-            "surf_surf_int_cur",
-            "surfintcur",
-            "par_int_cur",
-            "parcur",
-            "surf_int_cur",
-            "surfcur",
-            "blend_int_cur",
-            "bldcur",
-            "proj_int_cur",
-            "projcur",
-            "off_int_cur",
-            "offintcur",
-        ],
-    )?;
-    let mut cur = Cur::at(toks, marker + 2);
-    if matches!(cur.peek(), Some(Token::Long(_))) {
-        return None;
+/// Consume the fields of a cache-first record before its supports, in the
+/// revision-gated layout or in the layout without a revision integer.
+fn stated_cache(cur: &mut Cur<'_>) -> Option<StatedCache> {
+    use cadmpeg_ir::geometry::revision_forms::RevisionCacheForm;
+    let finite = |[low, high]: [f64; 2]| low.is_finite() && high.is_finite();
+    if cur.at_integer() {
+        return Some(match cache_first_form(cur)?.1 {
+            CurveCacheForm::Summary(interval) => {
+                StatedCache::Summary(Some(interval).filter(|&interval| finite(interval)))
+            }
+            CurveCacheForm::Revision {
+                cache: RevisionCacheForm::Parameterization(form),
+                ..
+            } => {
+                let [low, high] = form.interval;
+                StatedCache::Parameterized(low.zip(high).map(<[f64; 2]>::from))
+            }
+            CurveCacheForm::Revision {
+                cache: RevisionCacheForm::SolvedCache { .. },
+                solved_domain: domain,
+            } => StatedCache::Solved { domain },
+        });
     }
-    unstamped_cache_first_supports_at(ctx, &mut cur, table)
+    if matches!(cur.peek(), Some(Token::Enum(1))) {
+        cur.take_enum()?;
+        let samples = cur.take_float_array()?;
+        cur.take_f64()?;
+        cur.take_enum()?;
+        let interval = samples.first().copied().zip(samples.last().copied());
+        return Some(StatedCache::Summary(
+            interval
+                .map(<[f64; 2]>::from)
+                .filter(|&[low, high]| finite([low, high]) && low < high),
+        ));
+    }
+    if let Some(form) = cur.take_enum() {
+        (form == 0).then_some(())?;
+    }
+    let domain = nurbs_curve_parameter_domain(&cur.take_curve_block()?);
+    cur.take_f64()?;
+    Some(StatedCache::Solved { domain })
 }
 
-fn unstamped_cache_first_supports_at(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    cur: &mut Cur<'_>,
-    table: &SubtypeTable,
-) -> Option<Result<UnstampedCacheFirstSupports, cadmpeg_core::CodecError>> {
-    let summary_interval = match cur.peek()? {
-        Token::Enum(0) => {
-            cur.take_enum()?;
-            let (_, end) = curve_block(cur.toks(), cur.pos())?;
-            cur.set_pos(end);
-            cur.take_f64()?;
-            None
-        }
-        Token::Enum(1) => {
-            cur.take_enum()?;
-            let samples = cur.take_float_array()?;
-            cur.take_f64()?;
-            cur.take_enum()?;
-            match (samples.first(), samples.last()) {
-                (Some(&low), Some(&high)) if low.is_finite() && high.is_finite() && low < high => {
-                    Some([low, high])
-                }
-                _ => None,
+type CacheFirstSupports = SupportPair<SupportSlot, Option<PcurveNurbs>>;
+
+/// Two nullable bounded supports and their nullable pcurves as a cache-first
+/// record stores them.
+struct StoredSupports<'a> {
+    supports: [(StoredSupport<'a>, [Option<f64>; 4]); 2],
+    pcurves: [Option<PcurveNurbs>; 2],
+}
+
+fn stored_supports<'a>(cur: &mut Cur<'a>) -> Option<StoredSupports<'a>> {
+    Some(StoredSupports {
+        supports: [take_bounded_support(cur)?, take_bounded_support(cur)?],
+        pcurves: [
+            nullable_embedded_pcurve(cur)?.value(),
+            nullable_embedded_pcurve(cur)?.value(),
+        ],
+    })
+}
+
+impl StoredSupports<'_> {
+    fn resolve(
+        self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        table: &SubtypeTable,
+    ) -> Option<Result<CacheFirstSupports, cadmpeg_core::CodecError>> {
+        let [first, second] = self.supports;
+        let first = propagate_resource!(resolve_support(ctx, first, table)?);
+        let second = propagate_resource!(resolve_support(ctx, second, table)?);
+        let mut pcurves = self.pcurves;
+        // A pcurve without a chart stays in the parameter of its construction,
+        // and its support keeps no surface.
+        for (support, pcurve) in [&first, &second].into_iter().zip(&mut pcurves) {
+            if let (Some(chart), Some(pcurve)) = (support.chart, pcurve) {
+                chart.normalize(pcurve)?;
             }
         }
-        Token::Ident(name) if matches!(name.as_str(), "nubs" | "nurbs") => {
-            let (_, end) = curve_block(cur.toks(), cur.pos())?;
-            cur.set_pos(end);
-            cur.take_f64()?;
-            None
-        }
-        _ => return None,
-    };
-    let supports = propagate_resource!(cache_first_supports(ctx, cur, table)?);
-    Some(Ok(UnstampedCacheFirstSupports {
-        supports,
-        summary_interval,
-    }))
+        Some(Ok(SupportPair {
+            surfaces: [
+                first.into_curve_support(pcurves[0].is_some()),
+                second.into_curve_support(pcurves[1].is_some()),
+            ],
+            pcurves,
+        }))
+    }
 }
 
-fn cache_first_supports(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    cur: &mut Cur<'_>,
-    table: &SubtypeTable,
-) -> Option<Result<CacheFirstSupports, cadmpeg_core::CodecError>> {
-    let first = propagate_resource!(optional_embedded_surface_with_bounds(ctx, cur, table)?);
-    let second = propagate_resource!(optional_embedded_surface_with_bounds(ctx, cur, table)?);
-    let mut pcurves = [
-        nullable_embedded_pcurve(cur)?.value(),
-        nullable_embedded_pcurve(cur)?.value(),
-    ];
-    for (pcurve, chart) in pcurves.iter_mut().zip([first.chart, second.chart]) {
-        if let Some(pcurve) = pcurve {
-            chart.normalize(pcurve)?;
-        }
-    }
-    let solved_range = [
-        cur.take_optional_range_value()?.value(),
-        cur.take_optional_range_value()?.value(),
-    ];
-    Some(Ok(CacheFirstSupports {
-        bounds: [first.bounds, second.bounds],
-        surfaces: [
-            first.into_curve_support(pcurves[0].is_some()),
-            second.into_curve_support(pcurves[1].is_some()),
-        ],
-        pcurves,
+/// The context of a cache-first record as the record stores it.
+struct StoredContext<'a> {
+    supports: StoredSupports<'a>,
+    discontinuities: [Vec<f64>; 3],
+}
+
+fn stored_context<'a>(cur: &mut Cur<'a>) -> Option<(StoredContext<'a>, ContextFields)> {
+    let (
+        revision,
+        CurveCacheForm::Revision {
+            cache,
+            solved_domain,
+        },
+    ) = cache_first_form(cur)?
+    else {
+        return None;
+    };
+    let supports = stored_supports(cur)?;
+    let (solved_range, parameter_range) = cur.take_optional_range_fields()?;
+    let (arrays, discontinuities) = discontinuity_arrays(cur)?;
+    let extension_field = cur.pos();
+    let form = CacheFirstCurveForm {
+        revision,
+        cache,
+        support_bounds: supports.supports.each_ref().map(|(_, bounds)| *bounds),
         solved_range,
-    }))
+        extension: cur.take_long()?,
+    };
+    let context = StoredContext {
+        supports,
+        discontinuities: arrays,
+    };
+    let fields = ContextFields {
+        parameter_range,
+        solved_domain,
+        discontinuities,
+        discontinuity_flag: None,
+        cache_first: Some((form, extension_field)),
+    };
+    Some((context, fields))
+}
+
+impl StoredContext<'_> {
+    fn resolve(
+        self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        fields: ContextFields,
+        table: &SubtypeTable,
+    ) -> Option<Result<CacheFirstCurveContext, cadmpeg_core::CodecError>> {
+        let (form, _) = fields.cache_first?;
+        let SupportPair { surfaces, pcurves } =
+            propagate_resource!(self.supports.resolve(ctx, table)?);
+        Some(Ok(CacheFirstCurveContext {
+            form,
+            surfaces,
+            pcurves,
+            discontinuities: self.discontinuities,
+        }))
+    }
 }
 
 fn cache_first_curve_context(
@@ -2397,59 +2271,8 @@ fn cache_first_curve_context(
     cur: &mut Cur<'_>,
     table: &SubtypeTable,
 ) -> Option<Result<CacheFirstCurveContext, cadmpeg_core::CodecError>> {
-    let (revision, CurveCacheForm::Revision(cache)) = cache_first_form(cur)? else {
-        return None;
-    };
-    let CacheFirstSupports {
-        surfaces,
-        bounds,
-        pcurves,
-        solved_range,
-    } = propagate_resource!(cache_first_supports(ctx, cur, table)?);
-    let discontinuities = [
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-        cur.take_float_array()?,
-    ];
-    let extension = cur.take_long()?;
-    Some(Ok(CacheFirstCurveContext {
-        form: cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm {
-            revision,
-            cache,
-            support_bounds: bounds,
-            solved_range,
-            extension,
-        },
-        surfaces,
-        pcurves,
-        discontinuities,
-    }))
-}
-
-fn cache_first_surface_curve(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    toks: &[Token],
-    position: usize,
-    family: cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamilyKind,
-    table: &SubtypeTable,
-) -> Option<Result<EmbeddedSurfaceCurve, cadmpeg_core::CodecError>> {
-    let mut cur = Cur::at(toks, position);
-    let context = match cache_first_curve_context(ctx, &mut cur, table)? {
-        Ok(context) => context,
-        Err(error) => return Some(Err(error)),
-    };
-    let flag = cur.take_bool()?;
-    let second_flag = matches!(cur.peek(), Some(Token::True | Token::False))
-        .then(|| cur.take_bool())
-        .flatten();
-    embedded_surface_curve_from_parts(
-        family,
-        EmbeddedSurfaceCurveLayout::CacheFirst {
-            context,
-            flags: (flag, second_flag),
-        },
-    )
-    .map(Ok)
+    let (context, fields) = stored_context(cur)?;
+    context.resolve(ctx, fields, table)
 }
 
 fn embedded_surface_curve_from_parts(
@@ -2484,7 +2307,7 @@ pub(crate) fn embedded_three_surface_intersection(
 ) -> Option<(EmbeddedThreeSurfaceIntersection, ThreeSurfaceFields)> {
     let (marker, _) = toks::find_owned_subtype_marker(toks, &["sss_int_cur"])?;
     let mut cur = Cur::at(toks, marker + 2);
-    let RequiredSupportPair {
+    let SupportPair {
         surfaces: [first, second],
         pcurves: [first_pcurve, second_pcurve],
     } = required_support_pair(&mut cur)?;
@@ -2499,8 +2322,7 @@ pub(crate) fn embedded_three_surface_intersection(
     };
     let selector = cur.take_long()?;
     let third = embedded_support(&mut cur)?;
-    let (mut third_pcurve, _) = pcurve_block_with_end(toks, cur.pos())?;
-    third.chart.normalize(&mut third_pcurve)?;
+    let third_pcurve = take_support_pcurve(&mut cur, Some(third.chart))?.value()?;
     let intersection = EmbeddedThreeSurfaceIntersection {
         surfaces: [first, second, third.surface],
         pcurves: [first_pcurve, second_pcurve, third_pcurve],
@@ -2524,7 +2346,6 @@ pub(crate) enum ProjectionTailFields {
 
 pub(crate) struct ProjectionFields {
     pub(crate) context: ContextFields,
-    pub(crate) discontinuity_flag: usize,
     pub(crate) tail: ProjectionTailFields,
 }
 
@@ -2534,16 +2355,14 @@ pub(crate) fn embedded_projection(
     use cadmpeg_ir::geometry::surface_curves::{ProjectionRole, ProjectionTail};
     let marker = toks::find_owned_intcurve_subtype(toks, "proj_int_cur")?;
     let mut cur = Cur::at(toks, marker + 2);
-    let RequiredSupportPair { surfaces, pcurves } = required_support_pair(&mut cur)?;
+    let SupportPair { surfaces, pcurves } = required_support_pair(&mut cur)?;
     let ContextTail {
         parameter_range,
         discontinuities,
         fields: context,
     } = context_tail(&mut cur)?;
-    let flag_field = cur.pos();
-    let discontinuity_flag = cur.take_bool()?;
-    let (source, source_end) = curve_block(toks, cur.pos())?;
-    cur.set_pos(source_end);
+    let (discontinuity_flag, context) = context.take_flag(&mut cur)?;
+    let source = cur.take_curve_block()?;
     let tail_field = cur.pos();
     let flag = cur.take_bool()?;
     let (tail, tail_fields) = if matches!(cur.peek(), Some(Token::SubtypeClose)) {
@@ -2578,7 +2397,6 @@ pub(crate) fn embedded_projection(
     };
     let fields = ProjectionFields {
         context,
-        discontinuity_flag: flag_field,
         tail: tail_fields,
     };
     Some((projection, fields))
@@ -2594,89 +2412,68 @@ fn embedded_intersection(
     toks: &[Token],
     solved: &NurbsCurve,
     table: &SubtypeTable,
-) -> Option<Result<(EmbeddedIntersection, bool), cadmpeg_core::CodecError>> {
-    let position = intersection_start(toks)?;
-    context_first_intersection(&mut Cur::at(toks, position))
-        .map(|(context, flag, _)| Ok((context, flag)))
-        .or_else(|| cache_first_intersection(ctx, toks, position, solved, table))
-        .or_else(|| unstamped_intersection(ctx, toks, position, solved, table))
+) -> Option<Result<(EmbeddedIntersection, Option<IntersectionAsm>), cadmpeg_core::CodecError>> {
+    let mut cur = Cur::at(toks, intersection_start(toks)?);
+    if cur.at_integer() {
+        let context = propagate_resource!(cache_first_curve_context(ctx, &mut cur, table)?);
+        let (context, form) = context.into_intersection(nurbs_curve_parameter_domain(solved)?);
+        return Some(Ok((context, IntersectionAsm::cache_first(form))));
+    }
+    if let Some((context, discontinuity_flag, _)) = context_first_intersection(&mut cur.clone()) {
+        let asm = IntersectionAsm::DiscontinuityFlag(discontinuity_flag);
+        return Some(Ok((context, Some(asm))));
+    }
+    let (context, solved_range, _) = unstamped_intersection(&mut cur)?;
+    let SupportPair { surfaces, pcurves } =
+        propagate_resource!(context.supports.resolve(ctx, table)?);
+    let domain = nurbs_curve_parameter_domain(solved)?;
+    let context = EmbeddedIntersection {
+        surfaces,
+        pcurves,
+        parameter_range: std::array::from_fn(|end| solved_range[end].unwrap_or(domain[end])),
+        discontinuities: context.discontinuities,
+    };
+    Some(Ok((context, None)))
 }
 
-fn unstamped_intersection(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    toks: &[Token],
-    position: usize,
-    solved: &NurbsCurve,
-    table: &SubtypeTable,
-) -> Option<Result<(EmbeddedIntersection, bool), cadmpeg_core::CodecError>> {
-    let mut cur = Cur::at(toks, position);
-    let has_discontinuities = match cur.peek()? {
-        Token::Enum(0) => {
-            cur.take_enum()?;
-            let (_, end) = curve_block(cur.toks(), cur.pos())?;
-            cur.set_pos(end);
-            cur.take_f64()?;
-            true
-        }
-        Token::Ident(name) if matches!(name.as_str(), "nubs" | "nurbs") => {
-            let (_, end) = curve_block(cur.toks(), cur.pos())?;
-            cur.set_pos(end);
-            cur.take_f64()?;
-            false
-        }
-        _ => return None,
+/// A cache-first intersection without a revision integer. It ends after the
+/// supports, after the solved range, or after the discontinuity arrays.
+fn unstamped_intersection<'a>(
+    cur: &mut Cur<'a>,
+) -> Option<(StoredContext<'a>, [Option<f64>; 2], ContextFields)> {
+    let has_discontinuities = matches!(cur.peek(), Some(Token::Enum(_)));
+    let solved_domain = match stated_cache(cur)? {
+        StatedCache::Solved { domain } => domain,
+        StatedCache::Summary(_) | StatedCache::Parameterized(_) => None,
     };
-    let first = propagate_resource!(optional_embedded_surface_with_bounds(ctx, &mut cur, table)?);
-    let second = propagate_resource!(optional_embedded_surface_with_bounds(ctx, &mut cur, table)?);
-    let mut pcurves = [
-        nullable_embedded_pcurve(&mut cur)?.value(),
-        nullable_embedded_pcurve(&mut cur)?.value(),
-    ];
-    for (pcurve, chart) in pcurves.iter_mut().zip([first.chart, second.chart]) {
-        if let Some(pcurve) = pcurve {
-            chart.normalize(pcurve)?;
-        }
-    }
-    let solved_range = if has_discontinuities || !cur.at_scope_end() {
-        [
-            cur.take_optional_range_value()?.value(),
-            cur.take_optional_range_value()?.value(),
-        ]
+    let supports = stored_supports(cur)?;
+    let closed = |cur: &Cur<'_>| matches!(cur.peek(), Some(Token::SubtypeClose));
+    let (solved_range, parameter_range) = if closed(cur) {
+        Default::default()
     } else {
-        [None, None]
+        cur.take_optional_range_fields()?
     };
-    let discontinuities = if has_discontinuities {
-        [
-            cur.take_float_array()?,
-            cur.take_float_array()?,
-            cur.take_float_array()?,
-        ]
+    let (arrays, discontinuities) = if has_discontinuities {
+        discontinuity_arrays(cur)?
     } else {
-        [Vec::new(), Vec::new(), Vec::new()]
+        Default::default()
     };
-    matches!(cur.peek(), Some(Token::SubtypeClose)).then_some(())?;
-    let domain = nurbs_curve_parameter_domain(solved)?;
-    let parameter_range = [
-        solved_range[0].unwrap_or(domain[0]),
-        solved_range[1].unwrap_or(domain[1]),
-    ];
-    let surfaces = [
-        first.into_curve_support(pcurves[0].is_some()),
-        second.into_curve_support(pcurves[1].is_some()),
-    ];
-    Some(Ok((
-        EmbeddedIntersection {
-            surfaces,
-            pcurves,
-            parameter_range,
-            discontinuities,
-        },
-        false,
-    )))
+    closed(cur).then_some(())?;
+    let context = StoredContext {
+        supports,
+        discontinuities: arrays,
+    };
+    let fields = ContextFields {
+        parameter_range,
+        solved_domain,
+        discontinuities,
+        ..ContextFields::default()
+    };
+    Some((context, solved_range, fields))
 }
 
 fn context_first_context(cur: &mut Cur<'_>) -> Option<(EmbeddedIntersection, ContextFields)> {
-    let RequiredSupportPair { surfaces, pcurves } = required_support_pair(cur)?;
+    let SupportPair { surfaces, pcurves } = required_support_pair(cur)?;
     let ContextTail {
         parameter_range,
         discontinuities,
@@ -2691,46 +2488,26 @@ fn context_first_context(cur: &mut Cur<'_>) -> Option<(EmbeddedIntersection, Con
     Some((context, fields))
 }
 
-pub(crate) struct IntersectionFields {
-    pub(crate) context: ContextFields,
-    pub(crate) discontinuity_flag: usize,
-}
-
-pub(crate) fn intersection_fields(toks: &[Token]) -> Option<IntersectionFields> {
-    let position = intersection_start(toks)?;
-    context_first_intersection(&mut Cur::at(toks, position)).map(|(_, _, fields)| fields)
+pub(crate) fn intersection_fields(toks: &[Token]) -> Option<ContextFields> {
+    let mut cur = Cur::at(toks, intersection_start(toks)?);
+    if cur.at_integer() {
+        return stored_context(&mut cur).map(|(_, fields)| fields);
+    }
+    context_first_intersection(&mut cur.clone())
+        .map(|(_, _, fields)| fields)
+        .or_else(|| unstamped_intersection(&mut cur).map(|(_, _, fields)| fields))
 }
 
 fn context_first_intersection(
     cur: &mut Cur<'_>,
-) -> Option<(EmbeddedIntersection, bool, IntersectionFields)> {
-    let (context, context_fields) = context_first_context(cur)?;
-    let fields = IntersectionFields {
-        context: context_fields,
-        discontinuity_flag: cur.pos(),
-    };
-    Some((context, cur.take_bool()?, fields))
-}
-
-fn cache_first_intersection(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    toks: &[Token],
-    position: usize,
-    solved: &NurbsCurve,
-    table: &SubtypeTable,
-) -> Option<Result<(EmbeddedIntersection, bool), cadmpeg_core::CodecError>> {
-    let context = propagate_resource!(cache_first_curve_context(
-        ctx,
-        &mut Cur::at(toks, position),
-        table
-    )?);
-    let (intersection, form) = context.into_intersection(nurbs_curve_parameter_domain(solved)?);
-    Some(Ok((intersection, form.extension != 0)))
+) -> Option<(EmbeddedIntersection, bool, ContextFields)> {
+    let (context, fields) = context_first_context(cur)?;
+    let (discontinuity_flag, fields) = fields.take_flag(cur)?;
+    Some((context, discontinuity_flag, fields))
 }
 
 pub(crate) struct TwoSidedOffsetFields {
     pub(crate) context: ContextFields,
-    pub(crate) discontinuity_flag: usize,
     pub(crate) offsets: [usize; 2],
 }
 
@@ -2739,26 +2516,13 @@ pub(crate) fn embedded_two_sided_offset(
 ) -> Option<(EmbeddedTwoSidedOffset, TwoSidedOffsetFields)> {
     let marker = toks::find_owned_intcurve_subtype(toks, "off_int_cur")?;
     let mut cur = Cur::at(toks, marker + 2);
-    let supports = [
-        optional_embedded_surface(&mut cur)?.value(),
-        optional_embedded_surface(&mut cur)?.value(),
-    ];
-    let first_pcurve = nullable_embedded_pcurve(&mut cur)?.value();
-    let second_pcurve = nullable_embedded_pcurve(&mut cur)?.value();
-    let mut pcurves = [first_pcurve, second_pcurve];
-    for (pcurve, support) in pcurves.iter_mut().zip(&supports) {
-        if let (Some(pcurve), Some(support)) = (pcurve, support) {
-            support.chart.normalize(pcurve)?;
-        }
-    }
-    let surfaces = supports.map(|support| support.map(|support| support.surface));
+    let SupportPair { surfaces, pcurves } = optional_supports(&mut cur)?;
     let ContextTail {
         parameter_range,
         discontinuities,
         fields: context,
     } = context_tail(&mut cur)?;
-    let flag_field = cur.pos();
-    let discontinuity_flag = cur.take_bool()?;
+    let (discontinuity_flag, context) = context.take_flag(&mut cur)?;
     let (offsets, offset_fields) = cur.take_range()?;
     let offset = EmbeddedTwoSidedOffset {
         surfaces,
@@ -2770,38 +2534,148 @@ pub(crate) fn embedded_two_sided_offset(
     };
     let fields = TwoSidedOffsetFields {
         context,
-        discontinuity_flag: flag_field,
         offsets: offset_fields,
     };
     Some((offset, fields))
 }
 
-fn optional_embedded_surface(cur: &mut Cur<'_>) -> Option<Nullable<EmbeddedSupport>> {
-    let start = cur.pos();
-    if cur.take_ident()? == "null_surface" {
-        return Some(Nullable::Null);
-    }
-    cur.set_pos(start);
-    embedded_support(cur).map(Nullable::Value)
-}
-
 pub(super) fn embedded_surface(cur: &mut Cur<'_>) -> Option<SurfaceGeometry> {
-    embedded_surface_fields(cur, false).map(|value| value.surface)
+    embedded_support(cur).map(|support| support.surface)
 }
 
 #[derive(Clone)]
 pub(super) struct EmbeddedSupport {
     pub(super) surface: SurfaceGeometry,
     pub(super) chart: SupportChart,
-    pub(super) ranges: [[Option<f64>; 2]; 2],
 }
 
+/// Consume a support surface of a layout without parameter bounds. A curved
+/// analytic support still stores its four absent bounds there.
 pub(super) fn embedded_support(cur: &mut Cur<'_>) -> Option<EmbeddedSupport> {
-    embedded_surface_fields(cur, false)
+    let flat = matches!(cur.peek(), Some(Token::Ident(kind))
+        if matches!(kind.as_str(), "plane" | "spline"));
+    let support = support_carrier(cur)?;
+    if !flat {
+        for _ in 0..4 {
+            cur.take_bool()?;
+        }
+    }
+    Some(support)
 }
 
-pub(super) fn embedded_surface_with_ranges(cur: &mut Cur<'_>) -> Option<EmbeddedSupport> {
-    embedded_surface_fields(cur, true)
+fn support_carrier(cur: &mut Cur<'_>) -> Option<EmbeddedSupport> {
+    let kind = cur.take_ident()?;
+    let (surface, chart) = if kind == "spline" {
+        let surface = SolvedSurfaceGeometry::Nurbs(cur.take_surface_block()?);
+        (SurfaceGeometry::Solved(surface), SupportChart::Canonical)
+    } else {
+        analytic_support(kind, cur)?
+    };
+    Some(EmbeddedSupport { surface, chart })
+}
+
+/// Consume two nullable supports without parameter bounds and their nullable
+/// pcurves.
+fn optional_supports(
+    cur: &mut Cur<'_>,
+) -> Option<SupportPair<Option<SurfaceGeometry>, Option<PcurveNurbs>>> {
+    let mut take_support = || {
+        if cur.take_word("null_surface") {
+            return Some((None, SupportChart::Canonical));
+        }
+        let support = embedded_support(cur)?;
+        Some((Some(support.surface), support.chart))
+    };
+    let [(first, first_chart), (second, second_chart)] = [take_support()?, take_support()?];
+    let pcurves = [
+        take_support_pcurve(cur, Some(first_chart))?.value(),
+        take_support_pcurve(cur, Some(second_chart))?.value(),
+    ];
+    Some(SupportPair {
+        surfaces: [first, second],
+        pcurves,
+    })
+}
+
+/// Consume a nullable pcurve on a support and restate it in the chart of the
+/// decoded surface. Without a chart, the decoded surface has another parameter
+/// than the pcurve, and the pcurve is dropped.
+pub(super) fn take_support_pcurve(
+    cur: &mut Cur<'_>,
+    chart: Option<SupportChart>,
+) -> Option<Nullable<PcurveNurbs>> {
+    let Nullable::Value(mut pcurve) = nullable_embedded_pcurve(cur)? else {
+        return Some(Nullable::Null);
+    };
+    let Some(chart) = chart else {
+        cur.drop_pcurve();
+        return Some(Nullable::Null);
+    };
+    chart.normalize(&mut pcurve)?;
+    Some(Nullable::Value(pcurve))
+}
+
+/// A support surface slot as a record stores it.
+pub(super) enum StoredSupport<'a> {
+    Absent,
+    Scope(toks::SubtypeScope<'a>),
+    Carrier(EmbeddedSupport),
+}
+
+/// Consume a nullable support surface and the four optional U/V bounds of a
+/// present one.
+pub(super) fn take_bounded_support<'a>(
+    cur: &mut Cur<'a>,
+) -> Option<(StoredSupport<'a>, [Option<f64>; 4])> {
+    let start = cur.pos();
+    let kind = cur.take_ident()?;
+    let support = if kind == "null_surface" {
+        return Some((StoredSupport::Absent, [None; 4]));
+    } else if kind == "spline" && toks::marker_at(cur.toks(), cur.pos()).is_none() {
+        cur.take_bool();
+        let scope = toks::subtype_span(cur.toks(), cur.pos())?;
+        cur.set_pos(cur.pos() + scope.tokens().len());
+        StoredSupport::Scope(scope)
+    } else {
+        cur.set_pos(start);
+        StoredSupport::Carrier(support_carrier(cur)?)
+    };
+    Some((support, cur.take_optional_bounds()?))
+}
+
+/// The construction that a subtype scope states or names.
+fn named_construction<'a>(
+    scope: toks::SubtypeScope<'a>,
+    table: Option<&'a SubtypeTable>,
+) -> Option<toks::SubtypeScope<'a>> {
+    match scope.alias() {
+        Some(index) => table?.span(index),
+        None => Some(scope),
+    }
+}
+
+/// The chart of the pcurves on a spline support against its solved cache. The
+/// cache of a revolved surface and of an extruded ellipse has another parameter
+/// than the construction that the pcurves use.
+pub(super) fn cache_chart(
+    scope: toks::SubtypeScope<'_>,
+    table: Option<&SubtypeTable>,
+) -> Option<SupportChart> {
+    let interior = named_construction(scope, table).map_or(&[][..], |scope| scope.interior());
+    let reparameterized = match interior {
+        [Token::Ident(name) | Token::SubIdent(name), ..]
+            if matches!(name.as_str(), "rot_spl_sur" | "rotsur") =>
+        {
+            true
+        }
+        [Token::Ident(name) | Token::SubIdent(name), Token::Long(revision), Token::Ident(profile) | Token::SubIdent(profile), ..] => {
+            matches!(name.as_str(), "cyl_spl_sur" | "cylsur")
+                && *revision > 0
+                && profile == "ellipse"
+        }
+        _ => false,
+    };
+    (!reparameterized).then_some(SupportChart::Canonical)
 }
 
 fn skip_cone_bound(cur: &mut Cur<'_>) -> Option<()> {
@@ -2868,52 +2742,16 @@ pub(crate) fn analytic_support(
     Some((SurfaceGeometry::Solved(surface), chart))
 }
 
-fn embedded_surface_fields(cur: &mut Cur<'_>, preserve_ranges: bool) -> Option<EmbeddedSupport> {
-    let no_ranges = [[None, None], [None, None]];
-    let kind = cur.take_ident()?;
-    if kind == "spline" {
-        let (decoded, end) = surface_block(cur.toks(), cur.pos())?;
-        cur.set_pos(end);
-        let ranges = if preserve_ranges {
-            surface_ranges(cur)?
-        } else {
-            no_ranges
-        };
-        return Some(EmbeddedSupport {
-            surface: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(decoded)),
-            chart: SupportChart::Canonical,
-            ranges,
-        });
-    }
-    let (surface, chart) = analytic_support(kind, cur)?;
-    let ranges = if preserve_ranges {
-        surface_ranges(cur)?
-    } else {
-        if kind != "plane" {
-            for _ in 0..4 {
-                cur.take_bool()?;
-            }
-        }
-        no_ranges
-    };
-    Some(EmbeddedSupport {
-        surface,
-        chart,
-        ranges,
-    })
-}
-
 #[derive(Clone)]
 pub(super) struct EmbeddedSurfaceWithBounds {
     pub(super) surface: SupportSlot,
-    pub(super) chart: SupportChart,
+    pub(super) chart: Option<SupportChart>,
     pub(super) bounds: [Option<f64>; 4],
-    cache_chart_matches_construction: bool,
 }
 
 impl EmbeddedSurfaceWithBounds {
     fn into_curve_support(self, has_pcurve: bool) -> SupportSlot {
-        if has_pcurve && !self.cache_chart_matches_construction {
+        if has_pcurve && self.chart.is_none() {
             SupportSlot::DeclaredOnly
         } else {
             self.surface
@@ -2937,92 +2775,55 @@ pub(super) fn optional_embedded_surface_with_bounds(
     cur: &mut Cur<'_>,
     table: &SubtypeTable,
 ) -> Option<Result<EmbeddedSurfaceWithBounds, cadmpeg_core::CodecError>> {
-    let toks = cur.toks();
-    let saved = cur.pos();
-    let kind = cur.take_ident();
-    if kind == Some("null_surface") {
-        return Some(Ok(EmbeddedSurfaceWithBounds {
-            surface: SupportSlot::Absent,
-            chart: SupportChart::Canonical,
-            bounds: [None; 4],
-            cache_chart_matches_construction: true,
-        }));
-    }
-    if kind == Some("spline") {
-        if matches!(cur.peek(), Some(Token::True | Token::False)) {
-            cur.take_bool()?;
+    resolve_support(ctx, take_bounded_support(cur)?, table)
+}
+
+fn resolve_support(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    (support, bounds): (StoredSupport<'_>, [Option<f64>; 4]),
+    table: &SubtypeTable,
+) -> Option<Result<EmbeddedSurfaceWithBounds, cadmpeg_core::CodecError>> {
+    let (surface, chart) = match support {
+        StoredSupport::Absent => (SupportSlot::Absent, Some(SupportChart::Canonical)),
+        StoredSupport::Carrier(EmbeddedSupport { surface, chart }) => {
+            (SupportSlot::Surface(surface), Some(chart))
         }
-        if let Some(scope) = toks::subtype_span(toks, cur.pos()) {
-            let reference = match scope.interior() {
-                [Token::Ident(name), Token::Long(index)] if name == "ref" => {
-                    Some(usize::try_from(*index).ok()?)
+        StoredSupport::Scope(scope) => {
+            let surface = match named_construction(scope, Some(table)) {
+                None => SupportSlot::Absent,
+                Some(target) => {
+                    let slot = propagate_resource!(spline_support(ctx, target, table).transpose());
+                    // A named construction without a solved shape is declared.
+                    let declared = scope.alias().map(|_| SupportSlot::DeclaredOnly);
+                    slot.or(declared)?
                 }
-                [Token::Long(index)] => Some(usize::try_from(*index).ok()?),
-                _ => None,
             };
-            let target = match reference {
-                Some(index) => table.span(index),
-                None => Some(scope),
-            };
-            let cache_chart_matches_construction = target.as_ref().is_none_or(|target| {
-                !matches!(target.interior().first(), Some(Token::Ident(name) | Token::SubIdent(name))
-                    if matches!(name.as_str(), "rot_spl_sur" | "rotsur"))
-                    && !matches!(target.interior(),
-                        [Token::Ident(name) | Token::SubIdent(name), Token::Long(revision), Token::Ident(profile) | Token::SubIdent(profile), ..]
-                        if matches!(name.as_str(), "cyl_spl_sur" | "cylsur")
-                            && *revision > 0 && profile == "ellipse")
-            });
-            let surface = if let Some(target) = target {
-                if let Some(surface) = owned_surface_cache_resolving_refs(ctx, target, table) {
-                    SupportSlot::Surface(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-                        propagate_resource!(surface),
-                    )))
-                } else if let Some(decoded) = propagate_resource!(
-                    crate::nurbs::proc_surface::procedural_surface_resolving_refs(
-                        ctx,
-                        target.tokens(),
-                        table,
-                    )
-                    .transpose()
-                ) {
-                    cacheless_support(decoded)
-                } else if reference.is_some() {
-                    SupportSlot::Absent
-                } else {
-                    return None;
-                }
-            } else {
-                SupportSlot::Absent
-            };
-            cur.set_pos(cur.pos() + scope.tokens().len());
-            let mut bounds = [None; 4];
-            for bound in &mut bounds {
-                *bound = cur.take_optional_range_value()?.value();
-            }
-            return Some(Ok(EmbeddedSurfaceWithBounds {
-                surface,
-                chart: SupportChart::Canonical,
-                bounds,
-                cache_chart_matches_construction,
-            }));
+            (surface, cache_chart(scope, Some(table)))
         }
-    }
-    cur.set_pos(saved);
-    let EmbeddedSupport { surface, chart, .. } = embedded_support(cur)?;
-    let mut bounds = [None; 4];
-    if kind == Some("plane") || kind == Some("spline") {
-        for bound in &mut bounds {
-            *bound = cur.take_optional_range_value()?.value();
-        }
-    }
+    };
     Some(Ok(EmbeddedSurfaceWithBounds {
-        surface: SupportSlot::Surface(surface),
+        surface,
         chart,
         bounds,
-        cache_chart_matches_construction: true,
     }))
 }
 
+fn spline_support(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    construction: toks::SubtypeScope<'_>,
+    table: &SubtypeTable,
+) -> Option<Result<SupportSlot, cadmpeg_core::CodecError>> {
+    if let Some(surface) = owned_surface_cache_resolving_refs(ctx, construction, table) {
+        return Some(surface.map(|surface| {
+            SupportSlot::Surface(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+                surface,
+            )))
+        }));
+    }
+    let tokens = construction.tokens();
+    crate::nurbs::proc_surface::procedural_surface_resolving_refs(ctx, tokens, table)
+        .map(|decoded| decoded.map(cacheless_support))
+}
 pub(crate) struct CompoundFields {
     pub(crate) parameters: Range<usize>,
     pub(crate) component_parameters: Range<usize>,
@@ -3051,12 +2852,10 @@ pub(crate) fn compound_definition(toks: &[Token]) -> Option<(CompoundDefinition,
     cur.bump();
     let mut components = Vec::new();
     for parameter in component_parameters {
-        let (curve, end) = curve_block(toks, cur.pos())?;
         components.push(cadmpeg_ir::geometry::procedural_curves::CompoundComponent {
             parameter,
-            component: curve,
+            component: cur.take_curve_block()?,
         });
-        cur.set_pos(end);
     }
     let definition = CompoundDefinition {
         parameters,
@@ -3068,8 +2867,7 @@ pub(crate) fn compound_definition(toks: &[Token]) -> Option<(CompoundDefinition,
 pub(crate) fn subset_definition(toks: &[Token]) -> Option<(SubsetDefinition, [usize; 2])> {
     let marker = toks::find_owned_intcurve_subtype(toks, "subset_int_cur")?;
     let mut cur = Cur::at(toks, marker + 2);
-    let (source, source_end) = curve_block(toks, cur.pos())?;
-    cur.set_pos(source_end);
+    let source = cur.take_curve_block()?;
     let (range, fields) = cur.take_range()?;
     Some(((source, range), fields))
 }
@@ -3085,8 +2883,7 @@ pub(crate) fn vector_offset_definition(
     let marker = toks::find_owned_intcurve_subtype(toks, "offset_int_cur")?;
     let mut cur = Cur::at(toks, marker + 2);
     cur.take_bool()?;
-    let (source, source_end) = curve_block(toks, cur.pos())?;
-    cur.set_pos(source_end);
+    let source = cur.take_curve_block()?;
     let fields = VectorOffsetFields {
         parameter_range: [cur.pos(), cur.pos() + 1],
         offset: cur.pos() + 2,
@@ -3133,17 +2930,10 @@ pub(super) fn embedded_cacheless_helix(
     table: &SubtypeTable,
 ) -> Option<HelixDefinition> {
     (cur.take_ident()? == "intcurve" && !cur.take_bool()?).then_some(())?;
-    let mut scope = toks::subtype_span(cur.toks(), cur.pos())?.tokens();
-    cur.set_pos(cur.pos() + scope.len());
-    match scope {
-        [Token::SubtypeOpen, Token::Ident(name), Token::Long(index), Token::SubtypeClose]
-            if name == "ref" =>
-        {
-            scope = table.span(usize::try_from(*index).ok()?)?.tokens();
-        }
-        _ => {}
-    }
-    let mut fields = Cur::at(scope, 1);
+    let scope = toks::subtype_span(cur.toks(), cur.pos())?;
+    cur.set_pos(cur.pos() + scope.tokens().len());
+    let scope = named_construction(scope, Some(table))?;
+    let mut fields = Cur::at(scope.tokens(), 1);
     (fields.take_ident()? == "helix_int_cur").then_some(())?;
     let (definition, _) = helix_fields(&mut fields)?;
     if !matches!(fields.peek(), Some(Token::SubtypeClose)) {
@@ -3245,10 +3035,7 @@ pub fn record_trailing_surface_bounds(toks: &[Token]) -> Option<[Option<f64>; 4]
         return None;
     }
     let mut cur = Cur::at(toks, position);
-    let mut bounds = [None; 4];
-    for bound in &mut bounds {
-        *bound = cur.take_optional_range_value()?.value();
-    }
+    let bounds = cur.take_optional_bounds()?;
     Some(bounds)
 }
 
@@ -3430,3 +3217,6 @@ mod cache_form_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

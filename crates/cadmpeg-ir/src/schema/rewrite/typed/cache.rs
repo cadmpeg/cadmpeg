@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
 
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 
 /// Borrowed replacements require unique keys in byte order.
 #[derive(Debug, Default)]

@@ -17,8 +17,6 @@ use cadmpeg_ir::codec::write::{
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension as Value;
-use cadmpeg_ir::design::edit::state_view::CurrentResult;
-use cadmpeg_ir::design::edit::{ConfiguredFeature, EditError};
 use cadmpeg_ir::design::expr::{Expression, Node};
 use cadmpeg_ir::design::feature::{
     BesideOperation, Feature as DesignFeature, FeatureDefinition, FeatureOperation, FuzzyTolerance,
@@ -37,6 +35,9 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
 use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::edit::ConfiguredFeature;
+use cadmpeg_ir::queries::state_view::CurrentResult;
+use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::ArenaRecord;
@@ -48,7 +49,7 @@ use super::extrude::{Extrusion, DEPTH_NAME};
 use super::Feature;
 use crate::design_v11::profile_check;
 use crate::loss::SldprtLossCode;
-use crate::resolved_features::write_prepare::GENERATED_NAME;
+use crate::writer::write_prepare::GENERATED_NAME;
 
 mod sketch;
 #[cfg(test)]

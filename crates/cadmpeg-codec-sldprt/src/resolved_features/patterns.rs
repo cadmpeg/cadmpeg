@@ -2,6 +2,8 @@
 
 mod sketch;
 
+use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -24,12 +26,13 @@ use super::is_class_token;
 use super::reference_geometry::explicit_reference_plane_frame;
 use super::scalars::FeatureObjects;
 use super::selections::generated_surface_identities;
-use crate::carchive::declaration::declaration_at;
 use crate::carchive::reader::WalkedLine;
-use crate::classification::{classify, native_object_class, FeatureClass, NativeClassKind};
+use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
+use crate::declaration::declaration_at;
 use crate::design_read::nodes::Node;
 use crate::history::literals::parse_positive_dimension_length_mm;
 use crate::layout::linear_pattern_reverse_flags as reverse_flags;
+use crate::records::classify;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputGeneratedSurfaceIdentity, FeatureInputLane,
 };
@@ -155,11 +158,11 @@ pub(crate) fn pattern_operands<'a>(
                     _ => compact.or(embedded),
                 };
                 if let Some(source) = source {
-                    let mut matching = records.iter().copied().filter(|candidate| {
+                    let matching = records.iter().copied().filter(|candidate| {
                         candidate.source_value() == Some(source)
                             && classify(candidate) == Some(FeatureClass::ReferencePlane)
                     });
-                    if let Some(plane) = matching.next().filter(|_| matching.next().is_none()) {
+                    if let Some(plane) = sole(matching) {
                         extend(&mut pattern.plane_sources, Some(plane));
                     }
                 }
@@ -401,11 +404,11 @@ impl<'a> Object<'a> {
             {
                 continue;
             }
-            let mut named = records.iter().filter(|record| {
+            let named = records.iter().filter(|record| {
                 record.parent == self.record.parent
                     && record.source_value() == Some(identity.feature_source_id.value())
             });
-            let seed = named.next().filter(|_| named.next().is_none());
+            let seed = sole(named);
             extend(&mut seeds, seed.copied());
         }
         seeds.retain(|seed| seed.id != self.record.id);
@@ -449,10 +452,10 @@ impl<'a> Object<'a> {
             })
         };
         let preceding = |candidate: u32| {
-            let mut named = records
+            let named = records
                 .iter()
                 .filter(|record| record.source_value() == Some(candidate));
-            let record = named.next().filter(|_| named.next().is_none())?;
+            let record = sole(named)?;
             (record.parent == self.record.parent
                 && order(record).is_some_and(|at| at < pattern_order))
             .then_some(*record)
@@ -500,12 +503,12 @@ impl<'a> Object<'a> {
                 .checked_sub(reverse_flags::LEN)?;
             return flag_word(payload, word);
         }
-        let mut heads = (self.start..block)
-            .rev()
-            .take(WINDOW - 1)
-            .filter_map(|word| reference_head(payload, word, block));
-        let flags = heads.next()?;
-        heads.next().is_none().then_some(flags)
+        sole(
+            (self.start..block)
+                .rev()
+                .take(WINDOW - 1)
+                .filter_map(|word| reference_head(payload, word, block)),
+        )
     }
 
     fn directions(&self) -> Vec<PatternDirection> {
@@ -528,7 +531,7 @@ impl<'a> Object<'a> {
         let stated = if blocks.is_empty() {
             let spacing = |name: &str| {
                 let text = self.record.parameters.get(name)?;
-                parse_positive_dimension_length_mm(text).map(|value| value.get() / 1000.0)
+                parse_positive_dimension_length_mm(text).map(|value| value.get() / NATIVE_TO_IR)
             };
             linear_pattern_display_directions(
                 payload,

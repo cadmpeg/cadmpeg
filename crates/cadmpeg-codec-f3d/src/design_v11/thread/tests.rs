@@ -201,20 +201,11 @@ fn a_thread_that_its_hole_states_is_no_scope_without_a_feature() {
         ];
         let mut design = cadmpeg_ir::document::Design::default();
         design.features.push(Feature {
-            id: entries[0].id.clone(),
-            name: None,
-            suppressed: None,
-            definition: cadmpeg_ir::design::feature::FeatureDefinition {
-                operation: operation.clone(),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
             native_ref: cadmpeg_ir::native::native_record_id(hole.id.clone()),
+            ..Feature::new(
+                entries[0].id.clone(),
+                cadmpeg_ir::design::feature::FeatureDefinition::new(operation.clone()),
+            )
         });
         let mut losses = Vec::new();
         crate::design_v11::gaps::report(

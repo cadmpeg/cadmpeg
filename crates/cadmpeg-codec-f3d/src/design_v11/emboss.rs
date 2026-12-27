@@ -4,7 +4,7 @@
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::dressup::{Emboss, EmbossEffect};
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets};
+use cadmpeg_ir::design::options::{NativeOption, Targets};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
 use cadmpeg_ir::design::selection::Anchor;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -209,14 +209,10 @@ pub(super) fn emboss(
     source.unstated("the mapping");
     source.unread.push("the target bodies");
     FeatureOperation::Emboss(Box::new(Emboss {
-        profile,
-        effect,
         face: Some(face),
-        mapping: None,
-        direction: None,
         targets: Some(Targets::unread(Anchor::Input)),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Emboss::new(profile, effect)
     }))
 }
 

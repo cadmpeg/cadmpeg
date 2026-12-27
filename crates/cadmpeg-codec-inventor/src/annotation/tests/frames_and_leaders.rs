@@ -104,10 +104,7 @@ fn angularity_parallelism_zone_and_datum_modifiers_transfer() {
         .expect("geometric tolerance");
     assert_eq!(
         zones,
-        vec![ToleranceZone {
-            form: ToleranceZoneForm::CylindricalOrCircular,
-            projections: Vec::new(),
-        }]
+        vec![ToleranceZone::new(ToleranceZoneForm::CylindricalOrCircular)]
     );
     assert_eq!(modifiers.len(), 2);
     assert_eq!(modifiers[0], ToleranceModifier::MaximumMaterialRequirement);
@@ -157,10 +154,7 @@ fn angularity_parallelism_zone_and_datum_modifiers_transfer() {
         .expect("spherical tolerance");
     assert_eq!(
         zones,
-        vec![ToleranceZone {
-            form: ToleranceZoneForm::Spherical,
-            projections: Vec::new(),
-        }]
+        vec![ToleranceZone::new(ToleranceZoneForm::Spherical)]
     );
     assert_eq!(
         modifiers,

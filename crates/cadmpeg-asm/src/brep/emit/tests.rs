@@ -526,7 +526,7 @@ fn reversed_intcurve_context_uses_the_parsed_cache_domain() {
         };
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         assert!(
-            cadmpeg_ir::validate::geometry_consistency::cache_support_endpoint_failures(
+            cadmpeg_ir::eval::carrier_ends::cache_support_endpoint_failures(
                 &asm_decode_ctx,
                 &index,
                 &ir.geometry.curves[0],
@@ -1197,7 +1197,7 @@ fn a_reversed_intcurve_cache_reverses_its_support_pcurves() {
                         parameter_range: [0.0, 2.0],
                         discontinuities: std::array::from_fn(|_| Vec::new()),
                     },
-                    false,
+                    None,
                 )),
                 cache_fit_tolerance: None,
                 parsed_domain: Some([0.0, 2.0]),

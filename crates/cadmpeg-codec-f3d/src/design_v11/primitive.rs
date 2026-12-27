@@ -95,11 +95,13 @@ pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
         .then(|| Construction::new(inputs, resolved));
     let targets = super::extrude::targets(stored.operation, source);
     Some(FeatureOperation::Primitive(Box::new(Primitive {
-        shape,
         placement,
-        output: output(stored.operation, Some(BodyForm::Solid), targets),
         native_options,
         source_settings,
+        ..Primitive::new(
+            shape,
+            output(stored.operation, Some(BodyForm::Solid), targets),
+        )
     })))
 }
 

@@ -122,14 +122,33 @@ def records(root=ROOT):
     return found
 
 
-def is_pattern(text, end):
-    """Whether the braces that end before `end` take a value apart."""
+def patterns(text):
+    """The ranges of blanked `text` that `let` and `matches!` take values apart with."""
+    found = []
+    for match in re.finditer(r"\blet\b", text):
+        at = match.end()
+        while at < len(text) and text[at] not in "=;})]":
+            at = closing(text, at) + 1 if text[at] in "{([" else at + 1
+        found.append((match.end(), at))
+    for match in re.finditer(r"\bmatches!\s*\(", text):
+        end = closing(text, match.end() - 1)
+        value = parts(text, match.end(), end)[0]
+        guard = re.search(r"\bif\b", text[value[1]:end])
+        found.append((value[1], value[1] + guard.start() if guard else end))
+    return found
+
+
+def is_arm(text, end):
+    """Whether the braces that end before `end` belong to a match arm or a loop."""
     rest = text[end:].lstrip(" \n)]|,")
-    return bool(re.match(r"=(?!=)|if\b|in\b|:(?!:)", rest))
+    return bool(
+        re.match(r"=(?!=)|if\b|in\b|:(?!:)|\.\.\s*\}", rest) or re.match(r"=(?!=)", rest.lstrip(" \n)]}|,"))
+    )
 
 
 def literals(text, known):
     """The full literals of the records `known` in blanked `text`."""
+    taken = patterns(text)
     for match in OPENED.finditer(text):
         candidates = known.get(match[1])
         if not candidates:
@@ -151,7 +170,13 @@ def literals(text, known):
         else:
             names = [field[0] for field in fields]
             record = next((held for held in candidates if held.fields == set(names)), None)
-            if record and len(names) == len(set(names)) and not is_pattern(text, end + 1):
+            if (
+                record
+                and len(names) == len(set(names))
+                and not is_arm(text, end + 1)
+                and not (before.endswith("|") and text[end + 1:].lstrip().startswith("|"))
+                and not any(start <= begin < stop for start, stop in taken)
+            ):
                 path = text[begin:match.end() - 1].rstrip()
                 yield Literal(record, path, begin, end + 1, tuple(fields))
 
@@ -175,10 +200,21 @@ def rewritten(source, text, literal):
     tail = source[literal.parts[-1][2]:literal.end]
     if comments or "//" in tail:
         return None
-    arguments = ", ".join(
+    arguments = [
         source[fields[name][0]:fields[name][1]].strip() for name in literal.record.arguments
-    )
-    built = f"{literal.path}::new({arguments})"
+    ]
+    # The arguments follow the optional fields and each other. A value that is
+    # moved before it is cloned is cloned first and moved last instead.
+    values = [held.split(":", 1)[-1].strip() for held in kept] + arguments
+    for at, value in enumerate(values):
+        clones = [later for later in range(at + 1, len(values)) if values[later] == f"{value}.clone()"]
+        if re.fullmatch(r"[a-z_]\w*", value) and clones:
+            values[at], values[clones[-1]] = f"{value}.clone()", value
+    for at, field in enumerate(kept):
+        name = field.split(":", 1)[0]
+        if values[at] != field.split(":", 1)[-1].strip():
+            kept[at] = f"{name}: {values[at]}"
+    built = f"{literal.path}::new({', '.join(values[len(kept):])})"
     return f"{literal.path} {{ {', '.join(kept)}, ..{built} }}" if kept else built
 
 

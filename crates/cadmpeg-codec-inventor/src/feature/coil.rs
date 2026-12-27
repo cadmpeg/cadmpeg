@@ -252,10 +252,8 @@ pub(super) fn project(
         Operation::Coil {
             profile: boundary.resolve(index),
             helix: Box::new(Helix {
-                placement,
-                start: None,
-                shape,
                 hand: Some(Dimension::Literal(hand(boolean(4)?))),
+                ..Helix::new(placement, shape)
             }),
             op,
             options,

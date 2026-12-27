@@ -38,7 +38,7 @@ fn a_region_pick_is_written_where_it_is_the_region_of_the_sketch() {
                     .iter()
                     .map(|line| BoundaryUse::whole(entity_id("profile", line)))
                     .collect(),
-                holes: Vec::new(),
+                ..SketchRegion::new()
             },
         };
         extrude.profile.picks = Picks::Named(Members::new(vec![pick]).expect("one pick"));

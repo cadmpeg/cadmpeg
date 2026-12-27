@@ -105,12 +105,7 @@ pub(super) fn project(
                 node.id
             )));
         }
-        let mut definition = FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        };
+        let mut definition = FeatureDefinition::new(operation);
         if let Some(record) = records.get(&node.record).and_then(Option::as_ref) {
             let named = |reference: crate::pmdc::PmDcReference| {
                 let ordinal = reference.record_ordinal()?;

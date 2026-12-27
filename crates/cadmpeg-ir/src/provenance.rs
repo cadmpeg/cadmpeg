@@ -22,6 +22,7 @@ use std::fmt;
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum SourceGeometryRole {
     /// Geometry independently present in the source document.
     Independent,
@@ -48,6 +49,7 @@ pub enum SourceGeometryRole {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SourceObjectAssociation {
     /// The codec of the source format.
     pub format: CodecId,
@@ -561,7 +563,5 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_tag, String, "tag");
 cadmpeg_core::named_optional_field!(deserialize_offset, u64, "offset");
 cadmpeg_core::named_optional_field!(deserialize_stream, StreamName, "stream");
-
-mod identity_rewrite;
 
 mod serialization;

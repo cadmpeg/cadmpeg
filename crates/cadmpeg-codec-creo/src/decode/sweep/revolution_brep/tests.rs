@@ -95,6 +95,20 @@ fn axis_endpoint_with_offset_neighbor_reports_boundary_rejection() {
 }
 
 #[test]
+fn a_section_that_does_not_close_reports_the_body_that_is_not_made() {
+    let (scan, mut ir, mut carriers) = revolved_outline(&[
+        ([1.0, 0.0], [2.0, 0.0]),
+        ([2.0, 0.0], [2.0, 1.0]),
+        ([2.0, 1.0], [1.0, 0.5]),
+    ]);
+    let mut losses = Vec::new();
+    let count = transfer_breps(&scan, &mut ir, &mut losses, &mut carriers).expect("transfer");
+    assert_eq!(count, 0);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.contains("closed chain"));
+}
+
+#[test]
 fn a_section_with_a_hole_reports_the_body_that_is_not_made() {
     let square = |low: f64, high: f64| {
         let corners = [[low, low], [high, low], [high, high], [low, high]];

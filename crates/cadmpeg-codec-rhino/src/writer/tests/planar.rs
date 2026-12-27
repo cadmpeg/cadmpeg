@@ -410,7 +410,7 @@ fn planar_solid_orientation_is_translation_and_scale_invariant() {
         let mut model = WritableModel::try_new(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &ir,
-            &std::collections::BTreeSet::new(),
+            &crate::writer::model::TrimChecks::default(),
             true,
         )
         .unwrap();
@@ -426,6 +426,29 @@ fn planar_solid_orientation_is_translation_and_scale_invariant() {
             loop_.coedges.reverse();
         }
         assert_eq!(planar_solid_orientation(&model), 2);
+    }
+}
+
+/// The two sides of one tilted polygon enclose nothing, whichever vertex each
+/// ring starts at.
+#[test]
+fn a_flat_solid_has_no_orientation() {
+    use crate::writer::{model::WritableModel, planar_solid_orientation};
+    let ir = planar_tetrahedron();
+    let flat = [[0.1, 0.2], [0.7, 0.3], [0.9, 0.8], [0.3, 0.6]]
+        .map(|[x, y]| Point3::new(x, y, 0.3 * x + 0.7 * y + 0.1));
+    for start in 0..4 {
+        let mut model = WritableModel::try_new(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &ir,
+            &crate::writer::model::TrimChecks::default(),
+            true,
+        )
+        .unwrap();
+        for (index, vertex) in model.vertices.iter_mut().enumerate() {
+            vertex.point = flat[(index + start) % 4];
+        }
+        assert_eq!(planar_solid_orientation(&model), 0, "from vertex {start}");
     }
 }
 

@@ -96,7 +96,8 @@ fn sweep_candidate_pairs_matches_brute_force_overlapping_order() {
         Some([Point2::new(-10.0, 4.0), Point2::new(10.0, 4.5)]),
     ];
     let tol = 1.0e-5;
-    let swept = super::super::sweep_candidate_pairs(&boxes, tol);
+    let swept = super::super::sweep_candidate_pairs(&boxes, tol, usize::MAX).unwrap();
+    assert_eq!(super::super::sweep_candidate_pairs(&boxes, tol, 2), None);
     let mut expected = Vec::new();
     for i in 0..boxes.len() {
         for j in (i + 1)..boxes.len() {
@@ -131,25 +132,15 @@ fn cached_atomic_regions_charge_one_build() {
         let mut second_consumed = 0;
         let (first_len, second_len) =
             work_cached.sharing_arrangements(std::slice::from_ref(&sketch), &entities, || {
-                let first = super::super::atomic_sketch_regions_cached(
-                    &sketch,
-                    &entities,
-                    tol,
-                    &work_cached,
-                    ctx,
-                )
-                .unwrap()
-                .expect("first cached build");
+                let first =
+                    super::super::atomic_sketch_regions(&sketch, &entities, tol, &work_cached, ctx)
+                        .unwrap()
+                        .expect("first cached build");
                 first_consumed = work_cached.arrangement.consumed();
-                let second = super::super::atomic_sketch_regions_cached(
-                    &sketch,
-                    &entities,
-                    tol,
-                    &work_cached,
-                    ctx,
-                )
-                .unwrap()
-                .expect("second cached build");
+                let second =
+                    super::super::atomic_sketch_regions(&sketch, &entities, tol, &work_cached, ctx)
+                        .unwrap()
+                        .expect("second cached build");
                 second_consumed = work_cached.arrangement.consumed() - first_consumed;
                 assert_eq!(first.len(), second.len());
                 (first.len(), second.len())

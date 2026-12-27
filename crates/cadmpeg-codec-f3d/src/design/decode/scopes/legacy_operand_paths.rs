@@ -411,14 +411,22 @@ fn exact_legacy_class_383_operand_path(
                 return None;
             }
         }
+        let guids = |at| {
+            identity_guid_pair(
+                bytes,
+                at,
+                class_383_identity::OCCURRENCE_GUID,
+                class_383_identity::IDENTITY_GUID,
+            )
+            .transpose()
+        };
         let (
             leading_occurrence_guid,
             leading_identity_guid,
             occurrence_guid_offset,
             identity_guid_offset,
-        ) = match exact_legacy_class_383_identity_guids(bytes, leading_identity_at) {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
+        ) = match guids(leading_identity_at)? {
+            Ok(value) => value,
             Err(error) => return Some(Err(error)),
         };
         for identity_at in [
@@ -426,12 +434,10 @@ fn exact_legacy_class_383_operand_path(
             first_face_identity_at,
             second_face_identity_at,
         ] {
-            let (occurrence_guid, identity_guid, _, _) =
-                match exact_legacy_class_383_identity_guids(bytes, identity_at) {
-                    Ok(Some(value)) => value,
-                    Ok(None) => return None,
-                    Err(error) => return Some(Err(error)),
-                };
+            let (occurrence_guid, identity_guid, _, _) = match guids(identity_at)? {
+                Ok(value) => value,
+                Err(error) => return Some(Err(error)),
+            };
             if occurrence_guid != leading_occurrence_guid || identity_guid != leading_identity_guid
             {
                 return None;
@@ -485,26 +491,6 @@ fn exact_legacy_class_383_operand_path(
         .map(Ok)
     })()
     .transpose()
-}
-
-fn exact_legacy_class_383_identity_guids(
-    bytes: &[u8],
-    start: usize,
-) -> Result<
-    Option<(
-        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
-        cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText,
-        u64,
-        u64,
-    )>,
-    CodecError,
-> {
-    identity_guid_pair(
-        bytes,
-        start,
-        class_383_identity::OCCURRENCE_GUID,
-        class_383_identity::IDENTITY_GUID,
-    )
 }
 
 struct LegacyClass412Path {

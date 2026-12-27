@@ -18,7 +18,8 @@ use super::bend_wall::{self, holds, StoredShapes, EPS_PERPENDICULAR, EPS_VERTEX_
 use super::body::ReadBody;
 use super::feature::ReadFeature;
 use super::operand::{Links, ReadSelection, ReadTarget};
-use super::{property, ObjectRecord, PropertyRecord};
+use super::{ObjectRecord, PropertyRecord};
+use crate::native::property;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadUnfold {

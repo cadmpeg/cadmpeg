@@ -68,7 +68,7 @@ fn fixed_and_counted_fem_boundaries_stop_before_pointer_groups() {
             &directory,
             crate::global::GlobalTable::V5Later,
         )
-        .groups()
+        .pointer_groups()
         .unwrap_or_else(|| panic!("FEM trailing pointer groups case {case_index}"));
         assert_eq!(groups.token_start, expected_end);
         assert_eq!(groups.associations().copied().collect::<Vec<_>>(), vec![1]);
@@ -90,6 +90,6 @@ fn element_results_boundary_rejects_an_incomplete_variable_item() {
         &directory,
         crate::global::GlobalTable::V5Later,
     )
-    .groups()
+    .pointer_groups()
     .is_none());
 }

@@ -64,15 +64,16 @@ impl<'a> Archived<'a> {
     /// as the source archive's DEFLATE stream.
     pub(crate) fn split(
         entries: Vec<EntryRecord<'_>>,
-        scan: &crate::container::Scan<'a>,
+        data: &std::collections::BTreeMap<String, cadmpeg_core::decode::View<'a>>,
+        deflated: &std::collections::HashMap<String, &'a [u8]>,
         native: bool,
     ) -> (Vec<EntryRecord<'a>>, Vec<Self>) {
         let mut live = Vec::new();
         let mut archived = Vec::new();
         for entry in entries {
             let byte_len = entry.byte_len();
-            let bytes = scan.data.get(entry.name()).map(|view| view.window());
-            let stream = scan.deflated.get(entry.name()).copied();
+            let bytes = data.get(entry.name()).map(|view| view.window());
+            let stream = deflated.get(entry.name()).copied();
             let record = EntryRecord {
                 id: entry.id,
                 name: entry.name,

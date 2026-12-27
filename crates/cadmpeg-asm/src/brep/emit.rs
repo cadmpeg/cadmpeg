@@ -3308,7 +3308,7 @@ pub(super) fn emit_carrier_curve_dense(
                             .map_err(|_| "two-sided offset fields are not finite and ordered")?,
                         )
                     }
-                    ProceduralCurveConstruction::Intersection(embedded, discontinuity_flag) => {
+                    ProceduralCurveConstruction::Intersection(embedded, asm) => {
                         let surfaces =
                             emit_curve_support_slots(out, i, format, embedded.surfaces);
                         let pcurves = embedded
@@ -3320,9 +3320,7 @@ pub(super) fn emit_carrier_curve_dense(
                                 embedded.parameter_range,
                                 embedded.discontinuities,
                             )?,
-                            asm: Some(cadmpeg_ir::geometry::procedural_curves::IntersectionAsm {
-                                discontinuity_flag,
-                            }),
+                            asm,
                             cache: None,
                         }
                     }

@@ -50,8 +50,7 @@ fn fusion_cube() -> CadIr {
                 container: None,
             },
         ))),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     }];
     let plan = cadmpeg_codec_f3d::F3dCodec
         .plan(EncodeInput::new(&ir, None))

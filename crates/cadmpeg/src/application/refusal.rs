@@ -430,7 +430,7 @@ pub(crate) struct RefusalReport<'a> {
 #[derive(Debug)]
 pub(crate) struct RefusalEvidence<'a> {
     code: RefusalCode,
-    pub(super) message: Cow<'a, str>,
+    pub(crate) message: Cow<'a, str>,
     detail: Option<RefusalDetail<'a>>,
     pub(crate) reports: RefusalReports<'a>,
 }

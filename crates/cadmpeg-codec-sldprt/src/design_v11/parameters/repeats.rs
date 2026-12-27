@@ -17,6 +17,7 @@ use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::resolved_features::edge_flanges::EdgeFlange;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::scalars::FeatureObjects;
+use crate::sole::sole;
 
 const SKETCH_TAG: &str = "Sketch";
 
@@ -236,15 +237,13 @@ fn one_equal<'a>(
     earlier: &[&'a Feature],
     named: impl Fn(&Feature) -> bool,
 ) -> Option<&'a Feature> {
-    let mut sketches = earlier.iter().copied().filter(|other| {
+    sole(earlier.iter().copied().filter(|other| {
         other.xml_tag == SKETCH_TAG
             && !other.parameters.is_empty()
             && other.parameters == record.parameters
             && other.content == record.content
             && named(other)
-    });
-    let sketch = sketches.next()?;
-    sketches.next().is_none().then_some(sketch)
+    }))
 }
 
 fn aliased<'a>(
@@ -254,13 +253,13 @@ fn aliased<'a>(
     if record.xml_tag != SKETCH_TAG {
         return None;
     }
-    let mut bases = sketches
-        .get(sketch_alias_base_name(&record.name)?)?
-        .iter()
-        .copied()
-        .filter(|base| repeats_sketch_record(record, base));
-    let base = bases.next()?;
-    bases.next().is_none().then_some(base)
+    sole(
+        sketches
+            .get(sketch_alias_base_name(&record.name)?)?
+            .iter()
+            .copied()
+            .filter(|base| repeats_sketch_record(record, base)),
+    )
 }
 
 fn shows_sketch(consumer: &Feature, sketch: &Feature) -> bool {

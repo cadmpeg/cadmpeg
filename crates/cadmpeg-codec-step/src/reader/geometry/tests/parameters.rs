@@ -26,30 +26,28 @@ fn parameter_inference_ir() -> CadIr {
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("finite point"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: VertexId::from(crate::ids::data(crate::ids::kind!("vertex"), number)),
-            point: PointId::from(crate::ids::data(crate::ids::kind!("point"), number)),
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(
+            VertexId::from(crate::ids::data(crate::ids::kind!("vertex"), number)),
+            PointId::from(crate::ids::data(crate::ids::kind!("point"), number)),
+        ));
     }
     let curve = CurveId::from(crate::ids::data(crate::ids::kind!("curve"), 3));
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
                 .expect("finite line"),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry.edges.push(Edge {
-        id: EdgeId::from(crate::ids::data(crate::ids::kind!("edge"), 4)),
-        carrier: EdgeCarrier::unbounded(Some(curve)),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             VertexId::from(crate::ids::data(crate::ids::kind!("vertex"), 1)),
             VertexId::from(crate::ids::data(crate::ids::kind!("vertex"), 2)),
         )),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::from(crate::ids::data(crate::ids::kind!("edge"), 4)),
+            EdgeCarrier::unbounded(Some(curve)),
+        )
     });
     ir
 }
@@ -403,17 +401,15 @@ fn off_carrier_edge_ir(axial: f64) -> CadIr {
     let mut ir = CadIr::empty();
     ir.tolerances.linear =
         cadmpeg_ir::scalar::PositiveLength::new(1.0e-5).expect("positive tolerance");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("step:test:curve#c0").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(solved_circle(
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("step:test:curve#c0").expect("identity grammar"),
+        CurveGeometry::Solved(solved_circle(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
             1.5,
         )),
-        source_object: None,
-    });
+    ));
     for (id, position) in [
         ("p0", Point3::new(1.5, 0.0, 0.0)),
         ("p1", Point3::new(0.0, 1.5, axial)),
@@ -425,22 +421,22 @@ fn off_carrier_edge_ir(axial: f64) -> CadIr {
         ));
     }
     for (v, p) in [("v0", "p0"), ("v1", "p1")] {
-        ir.geometry.vertices.push(Vertex {
-            id: VertexId::mint(format!("step:test:vertex#{v}")).expect("identity grammar"),
-            point: PointId::mint(format!("step:test:point#{p}")).expect("identity grammar"),
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(
+            VertexId::mint(format!("step:test:vertex#{v}")).expect("identity grammar"),
+            PointId::mint(format!("step:test:point#{p}")).expect("identity grammar"),
+        ));
     }
     ir.geometry.edges.push(Edge {
-        id: EdgeId::mint("step:test:edge#e0").expect("identity grammar"),
-        carrier: EdgeCarrier::unbounded(Some(
-            CurveId::mint("step:test:curve#c0").expect("identity grammar"),
-        )),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             VertexId::mint("step:test:vertex#v0").expect("identity grammar"),
             VertexId::mint("step:test:vertex#v1").expect("identity grammar"),
         )),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("step:test:edge#e0").expect("identity grammar"),
+            EdgeCarrier::unbounded(Some(
+                CurveId::mint("step:test:curve#c0").expect("identity grammar"),
+            )),
+        )
     });
     ir
 }

@@ -10,15 +10,15 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::selection::{MemberOrder, Picked, Picks, Selection, Witness};
 use cadmpeg_ir::design::walk::{Visit, VisitMut, Walk, WalkMut};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 
 use super::chamfer_side::EdgeUses;
 use super::feature::ReadFeature;
 use super::operand::{ReadEdges, Resolvable};
 use super::PropertyRecord;
-use crate::topology_transfer::TopologyOccurrence;
+use crate::brep::topology_transfer::TopologyOccurrence;
 
 /// Resolves the face, edge, and path selections of `read` into the current
 /// model. A selection resolves only into the current model: the records of an
@@ -331,7 +331,7 @@ impl<'a> Resolver<'a> {
 }
 
 pub(super) fn index_occurrences(
-    occurrences: &[crate::topology_transfer::TopologyOccurrence],
+    occurrences: &[crate::brep::topology_transfer::TopologyOccurrence],
 ) -> HashMap<(&str, &str, usize), Option<&str>> {
     occurrences_by_key(occurrences)
 }
