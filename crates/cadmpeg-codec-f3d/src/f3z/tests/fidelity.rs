@@ -344,7 +344,9 @@ fn a_member_scope_keeps_evaluations_when_an_owned_body_has_no_stored_state() {
     assert!(losses
         .iter()
         .any(|loss| loss.code == crate::loss::F3dLossCode::HistoryStatesUnread.kind()));
-    let findings = cadmpeg_ir::validate_neutral(&ir).unwrap().findings;
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
+        .unwrap()
+        .findings;
     assert!(!findings.iter().any(|finding| finding.rule.as_str() == "design.body-definition-scope-spans-belongs-no"), "{findings:#?}");
 }
 

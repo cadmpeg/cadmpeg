@@ -759,10 +759,13 @@ fn synthesis_writes_the_active_row_selected_through_the_editor() {
         .unwrap()
         .definition
         .clone();
-    ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
-        .unwrap()
-        .set_active_configuration(&scope, &b)
-        .unwrap();
+    cadmpeg_check::edit::Editor::new(
+        &mut ir,
+        &cadmpeg_ir::report::strictness::Strictness::default(),
+    )
+    .unwrap()
+    .set_active_configuration(&scope, &b)
+    .unwrap();
     let (_, bytes) = written_on(&ir, Some(decoded.source_fidelity()), &["synthesized"]);
     let round_trip = decode(&bytes);
     assert_eq!(

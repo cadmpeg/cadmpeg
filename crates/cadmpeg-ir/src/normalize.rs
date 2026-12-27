@@ -30,7 +30,7 @@
 mod constructions;
 mod process;
 mod selections;
-pub(crate) mod states;
+pub mod states;
 
 #[cfg(test)]
 mod tests;
@@ -46,7 +46,7 @@ use crate::design::walk::{VisitMut, WalkMut};
 use crate::document::CadIr;
 use crate::schema::ArenaRecord;
 
-pub(crate) fn normalize(ir: &mut CadIr, policy: &DecodePolicy) -> Result<Vec<String>, CodecError> {
+pub fn normalize(ir: &mut CadIr, policy: &DecodePolicy) -> Result<Vec<String>, CodecError> {
     if ir.design.is_empty() && ir.process.is_empty() {
         return Ok(Vec::new());
     }

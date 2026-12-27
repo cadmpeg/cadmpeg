@@ -116,6 +116,7 @@ pub(crate) enum SldprtLossCode {
     SketchPlaneBindingAssumed,
     SketchReuseContoursAssumed,
     SketchPointRecordIndexBasisAssumed,
+    SketchPointSolverWorkCapped,
     SketchArcRecordOffChord,
     SketchProfileRejected,
     /// A closed compact line profile whose stored coordinates cross is kept as
@@ -169,6 +170,9 @@ pub(crate) enum SldprtLossCode {
     FeatureNetBlendInputsUnresolved,
     FeatureClasslessRoleUnresolved,
     FeatureSceneRoleAssumed,
+    /// A record takes its native class from other records of its kind or from
+    /// the form of its dimensions.
+    FeatureClassAssumed,
     SplitBodyOperandsUnread,
     SplitBodyHeadUnread,
     SplitBodyHeadInferred,
@@ -182,6 +186,9 @@ pub(crate) enum SldprtLossCode {
     /// the part remains in its native feature-input section (open item DI-129).
     FeatureInputSupportFaceRetained,
     FeatureInputArchiveWalkStopped,
+    /// The archive walk reads a length, angle, scaler or integer parameter
+    /// that the scan of the named scalars does not take.
+    FeatureInputParameterWithoutScalar,
     FeatureInputClassMapUnreconciled,
     FeatureInputMapCountUnstated,
     /// The file states no `swVersion` that selects the object layouts of a
@@ -694,6 +701,7 @@ impl SldprtLossCode {
             Self::SketchPlaneBindingAssumed => "sketch.plane-binding-assumed",
             Self::SketchReuseContoursAssumed => "sketch.reuse-contours-assumed",
             Self::SketchPointRecordIndexBasisAssumed => "sketch.point-record-index-basis-assumed",
+            Self::SketchPointSolverWorkCapped => "sketch.point-solver-work-capped",
             Self::SketchArcRecordOffChord => "sketch.arc-record-off-chord",
             Self::SketchRelationUnprojected => "sketch.relation-unprojected",
             Self::SketchRelationMultiplyProjected => "sketch.relation-multiply-projected",
@@ -723,6 +731,7 @@ impl SldprtLossCode {
             }
             Self::FeatureNetBlendInputsUnresolved => "feature.net-blend-inputs-unresolved",
             Self::FeatureSceneRoleAssumed => "feature.scene-role-assumed",
+            Self::FeatureClassAssumed => "feature.class-assumed",
             Self::FeatureClasslessRoleUnresolved => "feature.classless-role-unresolved",
             Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
             Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
@@ -744,6 +753,7 @@ impl SldprtLossCode {
             Self::FeatureScaleConfigUnread => "feature.scale-config-unread",
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
+            Self::FeatureInputParameterWithoutScalar => "feature.input-parameter-without-scalar",
             Self::FeatureInputClassMapUnreconciled => "feature.input-class-map-unreconciled",
             Self::FeatureInputMapCountUnstated => "feature.input-map-count-unstated",
             Self::FeatureInputArchiveVersionUnstated => "feature.input-archive-version-unstated",
@@ -1199,6 +1209,7 @@ impl SldprtLossCode {
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
             | Self::SketchRelationLineUnplaced
+            | Self::SketchPointSolverWorkCapped
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchReuseContoursAssumed
@@ -1236,6 +1247,7 @@ impl SldprtLossCode {
             | Self::FeatureImportedSurfaceNativeRetained
             | Self::FeatureNetBlendInputsUnresolved
             | Self::FeatureSceneRoleAssumed
+            | Self::FeatureClassAssumed
             | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
@@ -1257,6 +1269,7 @@ impl SldprtLossCode {
             | Self::FeatureScaleConfigUnread
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
+            | Self::FeatureInputParameterWithoutScalar
             | Self::FeatureInputClassMapUnreconciled
             | Self::FeatureInputMapCountUnstated
             | Self::FeatureInputArchiveVersionUnstated
@@ -1868,6 +1881,7 @@ impl SldprtLossCode {
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
             | Self::SketchRelationLineUnplaced
+            | Self::SketchPointSolverWorkCapped
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchReuseContoursAssumed
@@ -1906,6 +1920,7 @@ impl SldprtLossCode {
             | Self::FeatureImportedSurfaceNativeRetained
             | Self::FeatureNetBlendInputsUnresolved
             | Self::FeatureSceneRoleAssumed
+            | Self::FeatureClassAssumed
             | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
@@ -1927,6 +1942,7 @@ impl SldprtLossCode {
             | Self::FeatureScaleConfigUnread
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
+            | Self::FeatureInputParameterWithoutScalar
             | Self::FeatureInputClassMapUnreconciled
             | Self::FeatureInputMapCountUnstated
             | Self::FeatureInputArchiveVersionUnstated
@@ -2100,6 +2116,7 @@ mod tests {
                 "sketch.plane-binding-assumed",
                 "sketch.reuse-contours-assumed",
                 "sketch.point-record-index-basis-assumed",
+                "sketch.point-solver-work-capped",
                 "sketch.arc-record-off-chord",
                 "sketch.profile-rejected",
                 "sketch.profile-crossing-kept",
@@ -2136,6 +2153,7 @@ mod tests {
                 "feature.net-blend-inputs-unresolved",
                 "feature.classless-role-unresolved",
                 "feature.scene-role-assumed",
+                "feature.class-assumed",
                 "feature.split-body-operands-unread",
                 "feature.split-body-head-unread",
                 "feature.split-body-head-inferred",
@@ -2147,6 +2165,7 @@ mod tests {
                 "feature.input-solid-body-retained",
                 "feature.input-support-face-retained",
                 "feature.input-archive-walk-stopped",
+                "feature.input-parameter-without-scalar",
                 "feature.input-class-map-unreconciled",
                 "feature.input-map-count-unstated",
                 "feature.input-archive-version-unstated",

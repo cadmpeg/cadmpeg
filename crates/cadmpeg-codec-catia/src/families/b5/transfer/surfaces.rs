@@ -162,7 +162,7 @@ pub(super) fn neutral_surface(
         } => {
             procedure = Some(SurfaceProcedure::RollingBall {
                 carrier_object_id,
-                definition: Box::new(copy_rolling_ball_definition(definition)?),
+                definition: Box::new(definition.clone()),
             });
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                 record: Some(payload.clone()),
@@ -212,21 +212,6 @@ pub(super) fn neutral_surface(
         geometry,
         procedure,
     })
-}
-
-pub(in crate::families) fn copy_rolling_ball_definition(
-    definition: &ProceduralSurfaceDefinition,
-) -> Result<ProceduralSurfaceDefinition, CodecError> {
-    let ProceduralSurfaceDefinition::RollingBallJet(jet) = definition else {
-        return Err(CodecError::malformed(
-            "B5 rolling-ball carrier requires a jet definition",
-        ));
-    };
-    let stations = jet.stations().to_vec();
-    Ok(ProceduralSurfaceDefinition::RollingBallJet(
-        cadmpeg_ir::geometry::blends::RollingBallJetStations::from_parts(jet.degree(), stations)
-            .map_err(CodecError::malformed)?,
-    ))
 }
 
 pub(super) fn revolution_surface(
@@ -285,7 +270,10 @@ pub(super) fn profile_nurbs(
                 interval
                     .into_iter()
                     .map(|parameter| {
-                        point3(add(coordinates(*point), scale(direction.get(), parameter)))
+                        point3(add(
+                            coordinates(*point),
+                            scale(direction.get().into(), parameter),
+                        ))
                     })
                     .collect::<Vec<_>>(),
                 None,
@@ -310,20 +298,6 @@ pub(super) fn profile_nurbs(
                 refusal,
             )
         }
-        B5Profile::Arc {
-            center,
-            direction_x,
-            direction_y,
-            radius,
-            ..
-        } => rational_arc(
-            coordinates(*center),
-            (direction_x.get(), direction_y.get()),
-            radius.get(),
-            interval,
-            record,
-            refusal,
-        ),
     }
 }
 
@@ -362,7 +336,6 @@ fn profile_arc(profile: &B5Profile, interval: [f64; 2]) -> Option<RationalArc> {
     match profile {
         B5Profile::Line { .. } => None,
         B5Profile::Conic { scale, .. } => native_arc(interval, scale.get()),
-        B5Profile::Arc { radius, .. } => native_arc(interval, radius.get()),
     }
 }
 
@@ -375,6 +348,7 @@ pub(super) fn emit_surfaces(
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     graph: &B5Graph,
     plan: &mut TransferPlan,
+    refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut crate::admission::FamilyEntityAdmission<'_, '_>,
 ) -> Result<HashMap<u32, SurfaceId>, cadmpeg_core::CodecError> {
     let surface_plan: BTreeMap<u32, SurfacePlan> = std::mem::take(&mut plan.surface_plan);
@@ -505,15 +479,9 @@ pub(super) fn emit_surfaces(
         }
     }
     for &object_id in &planned {
-        let Some(construction_id) = graph.canonical_surface_id(object_id) else {
+        let Some((_, offset)) = super::transferred_offset(graph, object_id, refusal) else {
             continue;
         };
-        let Some(offset) = graph.offset_surfaces.get(&construction_id) else {
-            continue;
-        };
-        if offset.carrier_kind == super::super::graph::B5OffsetCarrierKind::Cone {
-            continue;
-        }
         let (Some(surface), Some(support)) = (
             surface_ids.get(&object_id),
             surface_ids.get(&offset.source_surface),

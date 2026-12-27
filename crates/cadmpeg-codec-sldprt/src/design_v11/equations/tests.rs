@@ -530,7 +530,7 @@ fn messages(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
 }
 
 fn design_findings(ir: &CadIr) -> Vec<Finding> {
-    cadmpeg_ir::validate_neutral(ir)
+    cadmpeg_check::validate::validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()
@@ -566,7 +566,9 @@ fn demand_keeps_globals_declared_only_in_the_equation_manager() {
             )
             .unwrap();
         let ir = result.ir();
-        assert!(cadmpeg_ir::validate_neutral(ir).unwrap().is_ok());
+        assert!(cadmpeg_check::validate::validate_neutral(ir)
+            .unwrap()
+            .is_ok());
         [
             parameter(ir, "thickness").clone(),
             parameter(ir, "wall").clone(),
