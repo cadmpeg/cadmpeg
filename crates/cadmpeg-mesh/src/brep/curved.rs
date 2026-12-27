@@ -323,19 +323,35 @@ impl<'a> Curved<'a> {
     /// first, because a wider tolerance also takes triangles of the next
     /// surface, and the shape follows them.
     fn grown(&self, start: usize, shape: Shape) -> Option<Patch> {
-        self.grown_within(start, shape, EXACT_NOISE * self.noise)
+        self.reached(start, shape, EXACT_NOISE * self.noise, &mut BTreeSet::new())
             .or_else(|| {
                 let misses = self.misses.get(start)?;
                 (misses.get() < MAX_MISSES)
-                    .then(|| self.grown_within(start, shape, FIT_TOLERANCE_MM))
+                    .then(|| {
+                        let mut reached = BTreeSet::new();
+                        let patch = self.reached(start, shape, FIT_TOLERANCE_MM, &mut reached);
+                        if patch.is_none() && reached.len() >= LARGE_PATCH {
+                            for misses in reached.iter().filter_map(|&f| self.misses.get(f)) {
+                                misses.set(misses.get().saturating_add(1));
+                            }
+                        }
+                        patch
+                    })
                     .flatten()
             })
     }
 
-    fn grown_within(&self, start: usize, shape: Shape, allowed: f64) -> Option<Patch> {
+    /// The patch of `shape` around `start` with points within `allowed`, and
+    /// the facets that the growth met in `members`.
+    fn reached(
+        &self,
+        start: usize,
+        shape: Shape,
+        allowed: f64,
+        members: &mut BTreeSet<usize>,
+    ) -> Option<Patch> {
         let side = self.side(&shape, start)?;
         let mut shape = shape;
-        let mut members = BTreeSet::new();
         for _ in 0..GROWTH_ROUNDS {
             let mut found = BTreeSet::from([start]);
             let mut pending = vec![start];
@@ -350,13 +366,13 @@ impl<'a> Curved<'a> {
                     }
                 }
             }
-            if found == members {
+            if found == *members {
                 break;
             }
             if found.len() < members.len() {
                 return None;
             }
-            members = found;
+            *members = found;
             let points = self.points(members.iter());
             let stride = points.len().div_ceil(FIT_SAMPLES);
             let samples: Vec<V3> = points.into_iter().step_by(stride.max(1)).collect();
@@ -365,22 +381,20 @@ impl<'a> Curved<'a> {
         if members.len() < MIN_PATCH {
             return None;
         }
+        self.checked(start, shape, members.clone())
+    }
+
+    /// The patch of `members`, where `shape` is their surface.
+    fn checked(&self, start: usize, shape: Shape, members: BTreeSet<usize>) -> Option<Patch> {
+        let side = self.side(&shape, start)?;
         let points = self.points(members.iter());
-        shape = shape.rounded(&points, self.noise);
-        let good = self.determined(&shape, &members, points.len())
+        let shape = shape.rounded(&points, self.noise);
+        (self.determined(&shape, &members, points.len())
             && self.tight(&shape, &members, &points)
             && members
                 .iter()
-                .all(|&facet| self.holds(&shape, facet, side, FIT_TOLERANCE_MM));
-        if !good {
-            if allowed == FIT_TOLERANCE_MM && members.len() >= LARGE_PATCH {
-                for misses in members.iter().filter_map(|&facet| self.misses.get(facet)) {
-                    misses.set(misses.get().saturating_add(1));
-                }
-            }
-            return None;
-        }
-        Some(Patch {
+                .all(|&facet| self.holds(&shape, facet, side, FIT_TOLERANCE_MM)))
+        .then(|| Patch {
             shape,
             exact: shape.worst(&points) <= EXACT_NOISE * self.noise,
             members,
@@ -551,7 +565,7 @@ impl<'a> Curved<'a> {
                 }
             }
         }
-        patches
+        self.settle(patches)
     }
 
     fn triangles(&self, patch: &Patch) -> Vec<u32> {
@@ -793,5 +807,6 @@ fn bucket_of(angle: f64) -> i64 {
     cadmpeg_core::convert::truncate_f64_to_i64(bucket).unwrap_or(0) % 62_832
 }
 
+mod settle;
 #[cfg(test)]
 mod tests;
