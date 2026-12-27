@@ -174,15 +174,14 @@ fn intersection_edge_uses_two_stored_cylinders_and_its_start_tangent() {
         "axis":topology::point([0.0,0.0,1.0]),"radius":0.002},
         "loops":[{"coedges":[{"edgeId":"e"}]}]})
     };
-    let mut faces = std::collections::BTreeMap::from([
-        ("first".to_owned(), face(0.0)),
-        ("second".to_owned(), face(0.002)),
-    ]);
-    let sample = topology::intersection_sample(&edge, &faces).unwrap();
+    let faces = [face(0.0), face(0.002)];
+    let sample =
+        topology::intersection_sample_with_adjacent(&edge, &[&faces[0], &faces[1]]).unwrap();
     assert_close(sample.tangent, [0.0, 0.0, 1.0]);
     assert_close(sample.interior, [1.0, 3.0_f64.sqrt(), 1.0]);
-    faces.get_mut("second").unwrap()["surface"]["type"] = json!("OTHER");
-    assert!(topology::intersection_sample(&edge, &faces).is_none());
+    let mut other = faces[1].clone();
+    other["surface"]["type"] = json!("OTHER");
+    assert!(topology::intersection_sample_with_adjacent(&edge, &[&faces[0], &other]).is_none());
 }
 
 #[test]

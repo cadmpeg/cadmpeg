@@ -39,6 +39,7 @@ fn a_mirrored_sketch_line_is_a_revolve_axis_whether_or_not_it_is_construction() 
         id: SketchEntityId::mint(id("entity", &format!("axis/{name}"))).unwrap(),
         construction,
         endpoint_refs: Vec::new(),
+        conic: None,
         geometry: SolvedGeometry::Line {
             start: Point2 { u: 0.0, v: 0.0 },
             end: Point2 {

@@ -272,7 +272,13 @@ impl Outline {
 
     fn covers(&self, profile: &Ring) -> Mapping<bool> {
         let tolerance = self.outer.tolerance().max(profile.tolerance());
-        let extent = |normal: Point, offset: f64| ring_extent(profile, normal, offset);
+        let extent = |axis: Point, offset: f64| {
+            Affine {
+                constant: -offset,
+                axis,
+            }
+            .range(profile)
+        };
         match self.convex_cover(tolerance, extent) {
             Some(false) => return Ok(false),
             Some(true) => {}
@@ -306,10 +312,13 @@ impl Outline {
 
     fn covers_disk(&self, center: Point, radius: f64) -> bool {
         let tolerance = self.outer.tolerance().max(disk_tolerance(center, radius));
-        let extent = |normal: Point, offset: f64| {
-            let side = dot2(center, normal) - offset;
-            let spread = radius * normal[0].hypot(normal[1]);
-            [side - spread, side + spread]
+        let disk = Shape::Disk { center, radius };
+        let extent = |axis: Point, offset: f64| {
+            Affine {
+                constant: -offset,
+                axis,
+            }
+            .range_over(&disk)
         };
         let clear = |ring: &Ring| {
             ring.edges()
@@ -328,15 +337,6 @@ impl Outline {
             .iter()
             .all(|hole| clear(hole) && !hole.contains(center))
     }
-}
-
-fn ring_extent(ring: &Ring, normal: Point, offset: f64) -> [f64; 2] {
-    ring.0
-        .iter()
-        .map(|point| dot2(*point, normal) - offset)
-        .fold([f64::INFINITY, f64::NEG_INFINITY], |[l, h], v| {
-            [l.min(v), h.max(v)]
-        })
 }
 
 fn disk_tolerance([x, y]: Point, radius: f64) -> f64 {

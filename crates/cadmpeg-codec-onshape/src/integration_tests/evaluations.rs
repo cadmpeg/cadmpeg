@@ -320,7 +320,7 @@ fn rollback_evaluation_resolves_fillet_edge_picks() {
     let result = decode(&fixture("plate-fillet"));
     let op = crate::test_support::review::design_operation(result.ir(), "Corner round");
     assert_eq!(
-        op["value"]["edges"]["picks"]["value"][0]["resolved"],
+        op["value"]["sets"][0]["edges"]["picks"]["value"][0]["resolved"],
         json!([{"kind": "edge", "value": "onshape:model:edge#upright"}]),
         "{op}"
     );

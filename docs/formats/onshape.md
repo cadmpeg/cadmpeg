@@ -244,7 +244,9 @@ A body-details rollback index that the decoder cannot read charges
 `record.malformed`; features that need rollback topology keep the final STEP
 geometry. The decoder samples `LINE`, `CIRCLE` and `ELLIPSE` edges. A line takes its
 stored direction as the tangent. A circle takes the tangent from its axis and
-the edge midpoint. An ellipse needs `origin`, `normal`, `majorAxis`,
+the edge midpoint, oriented along the stored edge traversal (`startPoint`,
+`midPoint`, `endPoint` for an open arc, or `geometry.startVector` when present
+for a closed circle). An ellipse needs `origin`, `normal`, `majorAxis`,
 `majorRadius` and `minorRadius`, with positive radii. In the frame of
 `majorAxis` and `normal × majorAxis`, the tangent at the midpoint `(x, y)` is
 `-a·y/b` along the major axis plus `b·x/a` along the other axis, times the

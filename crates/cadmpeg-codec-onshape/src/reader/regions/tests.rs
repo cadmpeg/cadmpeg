@@ -5,10 +5,9 @@ use cadmpeg_core::json;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 fn edge(name: &str, geometry: Value) -> Edge {
-    let record = serde_json::Map::from_iter([("geometry".into(), geometry)]);
     let id = SketchEntityId::mint(name)
         .or_else(|_| SketchEntityId::mint(format!("synthetic:model:sketch-entity#{name}")));
-    Edge::new(id.unwrap(), &Value::Object(record)).unwrap()
+    Edge::from_geometry(id.unwrap(), &geometry_from_json(&geometry), None).unwrap()
 }
 
 fn half_ring(ellipse: bool, from: f64, to: f64, reverse: bool) -> Ring {
@@ -171,7 +170,7 @@ fn stored_frame_sketches(clockwise: bool) -> Vec<super::super::sketch::SolvedSke
         .collect();
     geometries.push(json!({"kind":"circle","center":{"u":-3.25,"v":0.0},"radius":0.25}));
     let half = half_ring(false, 0.0, PI, false);
-    geometries.extend(half.edges.into_iter().map(|(e, _)| e.geometry));
+    geometries.extend(half.edges.into_iter().map(|(e, _)| e.geometry_json()));
     let entities: Vec<_> = geometries
         .into_iter()
         .enumerate()
@@ -179,6 +178,7 @@ fn stored_frame_sketches(clockwise: bool) -> Vec<super::super::sketch::SolvedSke
             id: SketchEntityId::mint(format!("synthetic:model:sketch-entity#{i}")).unwrap(),
             construction: false,
             endpoint_refs: Vec::new(),
+            conic: None,
             geometry: geometry_from_json(&g),
         })
         .collect();
@@ -585,6 +585,7 @@ fn trim_sketch(curves: &[(&str, Value)]) -> super::super::sketch::SolvedSketch {
                 id: SketchEntityId::mint(id("entity", &format!("{NATIVE}/{name}"))).unwrap(),
                 construction: false,
                 endpoint_refs: Vec::new(),
+                conic: None,
                 geometry: geometry_from_json(geometry),
             })
             .collect(),
@@ -791,7 +792,7 @@ fn walk_case(sketch: &[(&str, Value)]) -> (Mapping<bool>, Vec<Edge>) {
         .iter()
         .find(|entity| entity.id.as_str() == id("entity", &format!("{NATIVE}/T")))
         .unwrap();
-    let mut edges = vec![Edge::new(source.id.clone(), &source.wire(&solved.id)).unwrap()];
+    let mut edges = vec![Edge::from_solved(source, None).unwrap()];
     let result = walk_boundary(
         &mut edges,
         &solved,
