@@ -95,7 +95,6 @@ pub(crate) struct Read {
     tables: Topology,
     located: Topology,
     tessellations: Vec<Tessellation>,
-    error: Option<CodecError>,
 }
 
 impl Read {
@@ -134,12 +133,8 @@ impl Read {
         self.losses.append(&mut item.losses);
     }
 
-    pub(crate) fn install_tables(&mut self, ir: &mut CadIr) -> Result<(), CodecError> {
-        if let Some(error) = self.error.take() {
-            return Err(error);
-        }
+    pub(crate) fn install_tables(&mut self, ir: &mut CadIr) {
         ir.geometry = std::mem::take(&mut self.tables);
-        Ok(())
     }
 
     pub(crate) fn install_topology(
@@ -193,12 +188,12 @@ pub(crate) fn read<'p>(
         tables: Topology::default(),
         located: Topology::default(),
         tessellations: Vec::new(),
-        error: None,
     };
     for (property, error) in &jobs.refused {
         let record = crate::native::native_child_id("shape-payload", &property.id, "carrier");
         output.losses.push(shape_given_up(record, property, error)?);
     }
+    const WINDOW_BYTES: usize = 128 * 1024 * 1024;
     let workers = parallelism().min(jobs.jobs.len());
     let checkpoint = ctx.checkpoint();
     let run = |worker: &DecodeContext<'_>, job: &PayloadJob<'_, '_>| {
@@ -212,16 +207,17 @@ pub(crate) fn read<'p>(
         workers,
         Window {
             items: workers * 2,
-            weight: usize::MAX,
+            weight: WINDOW_BYTES,
         },
         |index| {
+            let job = &jobs.jobs[index];
             let arena = DecodeArena::new();
             let worker = checkpoint.resume(&arena);
-            let result = run(&worker, &jobs.jobs[index]);
-            (result, worker.take_trace())
+            let result = run(&worker, job);
+            (job.entry.data().len(), result, worker.take_trace())
         },
-        |_| 0,
-        |index, (result, trace)| {
+        |item| item.0,
+        |index, (_, result, trace)| {
             let job = &jobs.jobs[index];
             let result = if ctx.accept_trace(&trace) {
                 result
@@ -232,14 +228,7 @@ pub(crate) fn read<'p>(
             let failed = match result {
                 Ok((meta, Ok(item))) => {
                     output.shapes.push(meta);
-                    if output.error.is_none() {
-                        output.merge(item);
-                    }
-                    return true;
-                }
-                Ok((meta, Err(error))) if !costs_one_shape(&error) => {
-                    output.shapes.push(meta);
-                    output.error.get_or_insert(error);
+                    output.merge(item);
                     return true;
                 }
                 Ok((_, Err(error))) | Err(error) => error,
