@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use cadmpeg_container::ArchiveSnapshot;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::report::loss::LossNote;
 use serde_json::Value;
@@ -195,15 +196,6 @@ impl Marker {
             Self::Other(text) => Some(text),
             Self::Unreadable | Self::Absent => None,
         }
-    }
-}
-
-/// The value that `read` gives. `None` where the source is damaged.
-fn readable<T>(read: Result<T, CodecError>) -> Result<Option<T>, CodecError> {
-    match read {
-        Ok(value) => Ok(Some(value)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(None),
     }
 }
 

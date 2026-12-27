@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic SLDPRT writer for analytic B-reps.
 
+use cadmpeg_core::error::readable;
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
@@ -2187,10 +2188,9 @@ fn patch_active_configuration_xml(
     let Some(text) = crate::container::xml_text(payload) else {
         return Ok(Ok(None));
     };
-    let document = match ctx.parse_xml(&text, "SLDPRT active configuration patch") {
-        Ok(document) => document,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Ok(None)),
+    let Some(document) = readable(ctx.parse_xml(&text, "SLDPRT active configuration patch"))?
+    else {
+        return Ok(Ok(None));
     };
     Ok(active_configuration_patched(&document, &text, name)
         .map(|patched| patched.map(|text| crate::container::xml_bytes(payload, &text))))

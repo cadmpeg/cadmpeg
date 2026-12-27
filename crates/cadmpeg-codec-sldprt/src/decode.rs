@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, DecodeDepth, Product, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
@@ -2022,10 +2023,9 @@ fn merge_virtual_component_bodies(
             continue;
         }
         let _depth = ctx.enter_nested("decode SolidWorks virtual component document")?;
-        let nested = match container::scan(ctx, View::over_retained(section.payload())) {
-            Ok(nested) => nested,
-            Err(limit @ CodecError::ResourceLimit(_)) => return Err(limit),
-            Err(_) => continue,
+        let Some(nested) = readable(container::scan(ctx, View::over_retained(section.payload())))?
+        else {
+            continue;
         };
         for part in &nested.given_up {
             given_up.push(part.clone().nested_in(ctx, section.source_stream())?);
@@ -2063,14 +2063,10 @@ fn merge_virtual_component_bodies(
                 .with_mesh_file(stream.mesh_file())
             })
             .collect::<Vec<_>>();
-        match decode_bodies(ctx, &bodies, section.source_stream()) {
-            Ok(mut brep) => {
-                brep.qualify_ids(ctx, &section.site_key())?;
-                bind_opaque_geometry(&mut brep, &section.native_id());
-                merge_brep(decoded, brep)?;
-            }
-            Err(limit @ CodecError::ResourceLimit(_)) => return Err(limit),
-            Err(_) => {}
+        if let Some(mut brep) = readable(decode_bodies(ctx, &bodies, section.source_stream()))? {
+            brep.qualify_ids(ctx, &section.site_key())?;
+            bind_opaque_geometry(&mut brep, &section.native_id());
+            merge_brep(decoded, brep)?;
         }
     }
     Ok(())

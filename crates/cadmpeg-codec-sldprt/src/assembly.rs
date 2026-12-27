@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, Product};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::decimal_number;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
@@ -301,10 +302,9 @@ fn listed_mirrors(
     let Some(text) = keywords.and_then(xml_text) else {
         return Ok(Vec::new());
     };
-    let document = match ctx.parse_xml(&text, "parse SolidWorks mirror feature list") {
-        Ok(document) => document,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Vec::new()),
+    let Some(document) = readable(ctx.parse_xml(&text, "parse SolidWorks mirror feature list"))?
+    else {
+        return Ok(Vec::new());
     };
     let mut mirrors = BTreeMap::new();
     for node in document.root_element().descendants() {

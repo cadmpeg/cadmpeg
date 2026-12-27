@@ -2,6 +2,7 @@
 //! SLDPRT target resolution, write dispatch, and the row each write is.
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::target::{ResolvedWrite, WrittenRow};
 use cadmpeg_ir::codec::write::{edit_dropped_note, EncodeInput, ExportBody, WritePath};
@@ -138,11 +139,9 @@ fn stored_losses(
     let source = image
         .baseline(ctx, token)
         .and_then(|source| source.comparison(ctx));
-    let losses = match source {
-        Ok(source) => dropped_records("SLDPRT", &reason, source.ir(), ir),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => Vec::new(),
-    };
+    let losses = readable(source)?.map_or_else(Vec::new, |source| {
+        dropped_records("SLDPRT", &reason, source.ir(), ir)
+    });
     if !losses.is_empty() {
         return Ok(losses);
     }

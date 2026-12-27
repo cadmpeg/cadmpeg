@@ -10,6 +10,7 @@ use cadmpeg_asm::brep::{decode_with_header, AsmBrep, DecodePurpose};
 use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_asm::sab;
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
@@ -146,11 +147,8 @@ pub(crate) fn decode_part_with_facts<'a>(
         },
         None => None,
     };
-    let own_version = match container.stream(ctx, VERSION_STREAM) {
-        Ok(stream) => crate::references::version(stream),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => None,
-    };
+    let own_version =
+        readable(container.stream(ctx, VERSION_STREAM))?.and_then(crate::references::version);
     let expected_version_kind = if history
         .as_ref()
         .is_some_and(|h| h.parameters.iter().any(|p| p.name == "AD_Thickness"))
