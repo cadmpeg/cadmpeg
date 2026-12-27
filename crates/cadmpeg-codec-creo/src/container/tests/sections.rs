@@ -117,19 +117,21 @@ fn complete_legacy_directory_admits_more_than_4096_entries() {
 #[test]
 fn toc_directory_row_with_bad_header_reports_loss() {
     let mut data = b"#UGC:2 PART 1\n#-END_OF_UGC_HEADER\n".to_vec();
-    let toc_header = b"#UGC_TOC 2 2 2 32\n";
-    let body_start = data.len() + toc_header.len() + 64;
+    let header_base = data.len();
+    let toc_header = b"#UGC_TOC 2 2 32\n";
+    let valid_rel = toc_header.len() + 64;
+    let body_start = header_base + valid_rel;
     let valid_section = b"#BasicData\nabc";
     let bad_section = b"#WrongName\ndef";
     let valid_row = format!(
         "{:<31}\n",
-        format!("BasicData 0 {:x} 0", valid_section.len())
+        format!("BasicData {valid_rel:x} {:x} 0", valid_section.len())
     );
     let bad_row = format!(
         "{:<31}\n",
         format!(
             "Missing {:x} {:x} 0",
-            valid_section.len(),
+            valid_rel + valid_section.len(),
             bad_section.len()
         )
     );
@@ -140,6 +142,7 @@ fn toc_directory_row_with_bad_header_reports_loss() {
     data.extend_from_slice(valid_section);
     data.extend_from_slice(bad_section);
     let scan = super::super::scan_bytes_ok(data);
+    assert_eq!(scan.framing.sections.len(), 1);
     assert!(
         scan.framing
             .local_work_cap_losses
