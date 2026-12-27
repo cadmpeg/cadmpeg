@@ -25,11 +25,9 @@ fn picked(held: &[&str]) -> (Vec<Option<Vec<EntityRef>>>, Vec<LossNote>) {
     let reverse = feature(
         "f3d:model:feature#reverse",
         Some(&scope.id),
-        FeatureOperation::ReverseBodies(Box::new(cadmpeg_ir::design::ops::body::ReverseBodies {
-            bodies,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        })),
+        FeatureOperation::ReverseBodies(Box::new(
+            cadmpeg_ir::design::ops::body::ReverseBodies::new(bodies),
+        )),
     );
     let (mut ir, definition) = base_ir(vec![base, reverse], Some((&base_id, held_topology(held))));
     let scope_histories = HashMap::from([(scope.id.clone(), HISTORY.to_owned())]);
