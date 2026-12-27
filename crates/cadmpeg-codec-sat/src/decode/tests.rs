@@ -1152,6 +1152,10 @@ fn constructions_with_native_fields_have_sat_loss_codes() {
         .stats
         .other_record_kinds
         .insert("procedural-surface-fields-unprojected".into(), 2);
+    graph
+        .stats
+        .other_record_kinds
+        .insert("procedural-surface-support-pcurve-dropped".into(), 3);
     for curve in unbound_support(false, true).geometry.procedural_curves {
         let owner = cadmpeg_ir::ids::CurveId::try_from("sat:brep:curve#7").unwrap();
         graph.curves.push(cadmpeg_ir::geometry::Curve {
@@ -1170,6 +1174,7 @@ fn constructions_with_native_fields_have_sat_loss_codes() {
             SatLossCode::GeometryProceduralSurfaceFieldsUnprojected,
             "2 ",
         ),
+        (SatLossCode::GeometrySupportChartUnresolved, "3 "),
         (
             SatLossCode::GeometrySupportChartUnresolved,
             "Curve test:model:construction#0 support side 0 ",
