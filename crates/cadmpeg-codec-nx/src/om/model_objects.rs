@@ -211,7 +211,7 @@ fn read_ext_link_row(bytes: &[u8], at: usize) -> Option<(ExtLink, usize)> {
 
 /// Reads an object number. The one-byte form is one more than the number, so
 /// `00` is none; the longer forms start at 127.
-fn read_state_object_id(bytes: &[u8], at: &mut usize) -> Option<u32> {
+pub(super) fn read_state_object_id(bytes: &[u8], at: &mut usize) -> Option<u32> {
     let b0 = *bytes.get(*at)?;
     match b0 {
         0x00 => None,
@@ -244,6 +244,15 @@ fn read_state_object_id(bytes: &[u8], at: &mut usize) -> Option<u32> {
         }
         _ => None,
     }
+}
+
+/// Reads the length of a list that is not empty. The one-byte form is one more
+/// than the length.
+pub(super) fn read_list_len(bytes: &[u8], at: &mut usize) -> Option<usize> {
+    let one_byte = *bytes.get(*at)? < 0x80;
+    usize::from(read_compact_u15(bytes, at)?)
+        .checked_sub(usize::from(one_byte))
+        .filter(|len| *len != 0)
 }
 
 fn read_compact_u15(bytes: &[u8], at: &mut usize) -> Option<u16> {

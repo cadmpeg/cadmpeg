@@ -3945,6 +3945,65 @@ pub(super) fn feature_operation_labels(
     Ok(labels)
 }
 
+/// An edge that a feature operation picks, by the two faces beside it.
+pub(super) struct FeatureEdgePick {
+    /// The id of the label of the operation that made each face, and the label
+    /// of the face in that operation.
+    pub(super) faces: [(String, u32); 2],
+    /// The number of the edge among the edges of the same two faces.
+    pub(super) number: u32,
+}
+
+/// The edges that each feature operation picks, by the id of its label.
+pub(super) fn feature_operation_edge_picks(
+    container: &Container,
+) -> Result<BTreeMap<String, Vec<FeatureEdgePick>>, cadmpeg_core::CodecError> {
+    let sections = container.om_sections()?;
+    let mut picks = BTreeMap::new();
+    for history in feature_history_sections(container, &sections, None)? {
+        let (entry, section) = &sections[history.position];
+        let bytes = entry
+            .file_span()
+            .and_then(|(offset, _)| container.data.get(usize::try_from(offset).ok()?..))
+            .and_then(|entry| section.in_entry(entry));
+        let records = section.operation_records_with_label_ordinals();
+        let operations = records
+            .iter()
+            .map(|(_, record)| {
+                let header = record.label().header.end_offset();
+                Some((header.checked_sub(section.offset)?, record.payload_view()))
+            })
+            .collect::<Option<Vec<_>>>();
+        let (Some(bytes), Some(operations)) = (bytes, operations) else {
+            continue;
+        };
+        let section_key = format!("{:010}", history.ordinal);
+        let labels = records
+            .iter()
+            .map(|(ordinal, _)| {
+                format_feature_history_id("operation-label", &section_key, *ordinal, None)
+            })
+            .collect::<Vec<_>>();
+        let edges = crate::om::edge_picks::picked_edges(bytes, &operations);
+        for (label, edges) in labels.iter().zip(edges) {
+            let Some(edges) = edges else {
+                continue;
+            };
+            let edges = edges
+                .into_iter()
+                .map(|edge| FeatureEdgePick {
+                    faces: edge
+                        .faces
+                        .map(|face| (labels[face.operation].clone(), face.label)),
+                    number: u32::from(edge.number),
+                })
+                .collect();
+            picks.insert(label.clone(), edges);
+        }
+    }
+    Ok(picks)
+}
+
 pub(super) fn feature_boolean_operations(
     container: &Container,
 ) -> Result<Vec<FeatureBooleanOperation>, cadmpeg_core::CodecError> {

@@ -16,7 +16,7 @@ const OBJECT_BASE: usize = 12;
 const HEADER_MARKER: [u8; 5] = [0x80, 0xcd, 0x01, 0x04, 0x01];
 
 /// The object starts of a feature-history section, in ascending order.
-struct ObjectStarts<'a> {
+pub(super) struct ObjectStarts<'a> {
     section: &'a [u8],
     starts: Vec<usize>,
 }
@@ -24,7 +24,7 @@ struct ObjectStarts<'a> {
 impl<'a> ObjectStarts<'a> {
     /// Finds the longest table of ascending object offsets that its count and
     /// that many distinct object ids follow.
-    fn read(section: &'a [u8]) -> Option<Self> {
+    pub(super) fn read(section: &'a [u8]) -> Option<Self> {
         let mut best: Option<(usize, usize, usize)> = None;
         for alignment in 0..4 {
             let words: Vec<u32> = section
@@ -58,12 +58,12 @@ impl<'a> ObjectStarts<'a> {
         Some(Self { section, starts })
     }
 
-    fn object(&self, index: usize) -> Option<&'a [u8]> {
+    pub(super) fn object(&self, index: usize) -> Option<&'a [u8]> {
         self.section
             .get(*self.starts.get(index)?..*self.starts.get(index + 1)?)
     }
 
-    fn containing(&self, offset: usize) -> Option<usize> {
+    pub(super) fn containing(&self, offset: usize) -> Option<usize> {
         self.starts
             .partition_point(|start| *start <= offset)
             .checked_sub(1)

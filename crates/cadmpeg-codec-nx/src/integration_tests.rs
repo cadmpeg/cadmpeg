@@ -72,6 +72,7 @@ mod current_bodies;
 mod declared_bodies;
 mod deltas_source;
 mod dialect;
+mod edge_picks;
 mod enlarge;
 mod extract_face;
 mod extrude_spans;

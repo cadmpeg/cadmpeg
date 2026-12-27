@@ -1095,6 +1095,49 @@ a `DELETE` that names a body stands outside it, they order the labels by
 descending absolute source offset. Record areas are ordered by the ascending absolute
 source offset of their first label.
 
+**Edge names.** An object of the section can be the name record of an edge. The record
+ends with the name:
+
+```text
+number:u8  record_ref[2]  label[2]  (ff | payload_ref)  entity
+entity = (record_ref | ff)  node  93 8a    the edge exists
+       | 01 01 01                          the edge no longer exists
+```
+
+A `record_ref` has the form of the link of an operation, and is relative to the name
+record. `label` and `node` have the form of the object ids of the external-object link
+table, so a one-byte value is stored plus one. The two `record_ref` name the operations
+that made the two faces beside the edge, and the two `label`, in the same order, name
+the faces in these operations. `number` is `01..3f`. It counts the edges of the same two
+faces from 1. An edge record can name one operation twice with `00` as the second label;
+such an edge has no name here. The name record of a face ends with `01 record_ref label
+(ff | payload_ref) record_ref node 93 8c`, with the one operation that made the face.
+
+**Picked edges.** A `BLEND` and a `CHAMFER` list the name records of the edges that they
+change. A `length` is a compact index whose one-byte form is stored plus one. A
+`record_ref` is relative to the object of the operation.
+
+```text
+BLEND            01 00 00 00 (00|01) 00  tolerance:8  ff 01  length  item[length]  00 00 01 02
+item             class ff ff ff 01 01 01 00  tolerance:8  record_ref  00 ff ff ff ff 00 (00|01)
+
+CHAMFER          class 00 00 01 00  tolerance:8  01 02 payload_ref  01 02 class  size[3]
+                 01  length  chain[length]
+size             ff | payload_ref
+chain            class 01  length  record_ref[length]  01  length  (00|01)[length]
+                 (00|01) 00
+
+CHAMFER, older   class 00 00 01 00  tolerance:8  scalar[15]  payload_ref[3]  ff
+                 01  length  record_ref[length]  00  length  01
+```
+
+The decoder states each picked edge by the two faces: the feature that made the face, and
+the label as the index of the face in it. `number` is the index of the edge. The role of
+the `(00|01)` fields is not known. Where a list or a name does not read, or names a
+feature that is not earlier in the history, the edges of the operation are unread. The
+name records state no geometry; the decoder does not join them to the edges of a stored
+body.
+
 The feature-history state block follows the operation records. Its object-index
 token is one byte for `00..7f`, `80..8f` plus one low byte for
 `(prefix-80)*256+low`, `90` plus big-endian `u16`, `a0..af` plus big-endian
@@ -2144,11 +2187,12 @@ the label alone does not assign a body result.
 
 A `BLEND` operation with a body-write frame identifies a body-affecting
 edge-blend construction. A complete owned circular blend-carrier projection
-may supply a neutral fillet family and constant radius. Otherwise its edge
-selection, radius law, tangency, created-face relation, and Boolean result mode
-remain unresolved until the serialized construction roles establish a complete
-fillet operation. A record without the body-write frame remains native because
-the label alone does not assign a body result.
+may supply a neutral fillet family and constant radius. Its edge selection is
+the picked edges of §7.1. Otherwise its radius law, tangency, created-face
+relation, and Boolean result mode remain unresolved until the serialized
+construction roles establish a complete fillet operation. A record without the
+body-write frame remains native because the label alone does not assign a body
+result.
 
 A `FACE_BLEND` operation with a body-write frame identifies a body-affecting
 face-blend construction. A complete owned circular blend-carrier projection
