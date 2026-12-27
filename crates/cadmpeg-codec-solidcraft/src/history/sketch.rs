@@ -26,6 +26,7 @@ use serde_json::Value;
 
 use super::expr::{Kind, Scope};
 use super::make;
+use super::POINT_ROLE_AGREEMENT_MM;
 
 pub(super) type V3 = [f64; 3];
 
@@ -327,6 +328,9 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
         "arc" => {
             let (centre, start, end) = (at("c")?, at("a")?, at("b")?);
             let radius = PositiveLength::new(distance(centre, start))?;
+            if (distance(centre, end) - radius.get()).abs() > POINT_ROLE_AGREEMENT_MM {
+                return None;
+            }
             let center = make::point2(centre)?;
             let [start, end] = ccw_range(
                 center.get(),
@@ -500,6 +504,20 @@ mod tests {
         assert_eq!(radius.get(), 2.0);
         let (start, end) = (start.get(), end.get());
         assert!((start - TAU / 4.0).abs() < 1e-12 && (end - TAU).abs() < 1e-12);
+    }
+
+    #[test]
+    fn an_arc_ends_on_its_circle() {
+        let arc = json!({"type": "arc", "c": 0, "a": 1, "b": 2});
+        for (end, reads) in [
+            ([0.0, 2.0], true),
+            ([0.0, 2.0 + POINT_ROLE_AGREEMENT_MM / 2.0], true),
+            ([0.0, 5.0], false),
+            ([0.0, 0.0], false),
+        ] {
+            let points = sketch_points(&[[0.0, 0.0], [2.0, 0.0], end]);
+            assert_eq!(curve_geometry(&arc, &points).is_some(), reads, "{end:?}");
+        }
     }
 
     #[test]

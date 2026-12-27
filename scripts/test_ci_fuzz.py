@@ -19,6 +19,13 @@ class FuzzGateTests(unittest.TestCase):
         self.assertNotIn('catia_b5', check)
         self.assertIn('--lib', check)
 
+    def test_selected_target_required_features_are_enabled(self):
+        check = command(['step'])
+        self.assertIn('onshape_codec', check)
+        features = check[check.index('--features') + 1].split(',')
+        self.assertIn('step', features)
+        self.assertIn('onshape', features)
+
     def test_shared_changes_keep_full_gate(self):
         self.assertIn('--all-targets', command([]))
         self.assertNotIn('--no-default-features', command([]))

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve};
@@ -14,8 +14,8 @@ use crate::topology::HalfEdgeId;
 
 use super::super::NativeCurveEvidence;
 use super::{
-    arcs_cross, group_planar_polygons, outer_region, partition, segment_arc_crosses,
-    simple_polygon, CircularArc,
+    arcs_cross, group_polygons, outer_region, partition, segment_arc_crosses, simple_polygon,
+    CircularArc, PolygonGroupMode,
 };
 
 #[test]
@@ -125,23 +125,25 @@ fn disjoint_planar_regions_keep_each_hole_with_its_outer_ring() {
         let policy = cadmpeg_core::decode::DecodePolicy::default();
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
             .expect("context");
-        let nonlinear = BTreeSet::from([5, 6, 11, 12]);
         let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
         let groups = partition(
             &ctx,
             &loops.iter().collect::<Vec<_>>(),
-            (1, &surface),
-            &map,
-            &vertices,
-            &NativePcurveCandidates::new(),
-            NativeCurveEvidence {
-                typed_nonlinear_curve_ids: &nonlinear,
-                model_curves: &curves,
-                curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
-                    curves.iter().map(|curve| curve.id.as_str()),
-                    "creo:visibgeom:curve#",
-                ),
-                source_carriers: &carriers,
+            &super::super::FaceBoundary {
+                face_id: 1,
+                surface: &surface,
+                incidence: &map,
+                vertices: &vertices,
+                native_pcurves: &NativePcurveCandidates::new(),
+                two_chart_pcurves: &[],
+                curves: NativeCurveEvidence {
+                    model_curves: &curves,
+                    curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
+                        curves.iter().map(|curve| curve.id.as_str()),
+                        "creo:visibgeom:curve#",
+                    ),
+                    source_carriers: &carriers,
+                },
             },
         )
         .expect("partition operation");
@@ -244,10 +246,9 @@ fn bounded_arc_must_bulge_outside_and_follow_its_source_interval() {
     let world: Vec<_> = (0..points.len())
         .map(|index| {
             [points[index], points[(index + 1) % points.len()]]
-                .map(|point| Point3::new(point[0], point[1], 0.0))
+                .map(|point| [point[0], point[1], 0.0])
         })
         .collect();
-    let nonlinear = BTreeSet::from([1]);
     let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     for valid in [true, false] {
         if !valid {
@@ -255,7 +256,6 @@ fn bounded_arc_must_bulge_outside_and_follow_its_source_interval() {
                 IncreasingParameterInterval::new([0.0, std::f64::consts::TAU]);
         }
         let evidence = NativeCurveEvidence {
-            typed_nonlinear_curve_ids: &nonlinear,
             model_curves: &curves,
             curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
                 curves.iter().map(|curve| curve.id.as_str()),
@@ -412,23 +412,25 @@ fn major_arc_outer_cycle_contains_a_hole_outside_its_chord_polygon() {
         let policy = cadmpeg_core::decode::DecodePolicy::default();
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
             .expect("context");
-        let nonlinear = BTreeSet::from([4, 5, 6]);
         let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
         let groups = partition(
             &ctx,
             &loops.iter().collect::<Vec<_>>(),
-            (1, &surface),
-            &incidence,
-            &vertices,
-            &NativePcurveCandidates::new(),
-            NativeCurveEvidence {
-                typed_nonlinear_curve_ids: &nonlinear,
-                model_curves: &curves,
-                curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
-                    curves.iter().map(|curve| curve.id.as_str()),
-                    "creo:visibgeom:curve#",
-                ),
-                source_carriers: &carriers,
+            &super::super::FaceBoundary {
+                face_id: 1,
+                surface: &surface,
+                incidence: &incidence,
+                vertices: &vertices,
+                native_pcurves: &NativePcurveCandidates::new(),
+                two_chart_pcurves: &[],
+                curves: NativeCurveEvidence {
+                    model_curves: &curves,
+                    curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
+                        curves.iter().map(|curve| curve.id.as_str()),
+                        "creo:visibgeom:curve#",
+                    ),
+                    source_carriers: &carriers,
+                },
             },
         )
         .expect("partition operation");
@@ -551,23 +553,25 @@ fn disjoint_arc_regions_use_arc_bounds_not_full_circle_bounds() {
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
         .expect("context");
-    let nonlinear = BTreeSet::from([1, 5]);
     let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     let groups = partition(
         &ctx,
         &loops.iter().collect::<Vec<_>>(),
-        (1, &surface),
-        &incidence,
-        &vertices_by_id,
-        &NativePcurveCandidates::new(),
-        NativeCurveEvidence {
-            typed_nonlinear_curve_ids: &nonlinear,
-            model_curves: &curves,
-            curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
-                curves.iter().map(|curve| curve.id.as_str()),
-                "creo:visibgeom:curve#",
-            ),
-            source_carriers: &carriers,
+        &super::super::FaceBoundary {
+            face_id: 1,
+            surface: &surface,
+            incidence: &incidence,
+            vertices: &vertices_by_id,
+            native_pcurves: &NativePcurveCandidates::new(),
+            two_chart_pcurves: &[],
+            curves: NativeCurveEvidence {
+                model_curves: &curves,
+                curve_positions: &crate::uniqueness::NumberedIdentityPositions::new(
+                    curves.iter().map(|curve| curve.id.as_str()),
+                    "creo:visibgeom:curve#",
+                ),
+                source_carriers: &carriers,
+            },
         },
     )
     .expect("partition operation")
@@ -590,28 +594,40 @@ fn nested_same_winding_planar_loop_becomes_its_own_region() {
     let hole = square(3.0, 7.0, false);
     let island = square(4.0, 6.0, true);
     let nested = vec![outer.clone(), hole.clone(), island];
-    assert!(group_planar_polygons(&nested, false).is_none());
+    assert!(group_polygons(&nested, PolygonGroupMode::DisjointOnly).is_none());
     assert_eq!(
-        group_planar_polygons(&nested, true),
+        group_polygons(&nested, PolygonGroupMode::NestedOnly),
         Some(vec![vec![0, 1], vec![2]])
     );
-    assert!(group_planar_polygons(&[outer.clone(), hole], true).is_none());
-    assert!(group_planar_polygons(&[outer.clone(), square(3.0, 7.0, true)], true).is_none());
+    assert!(group_polygons(&[outer.clone(), hole], PolygonGroupMode::NestedOnly).is_none());
+    assert!(group_polygons(
+        &[outer.clone(), square(3.0, 7.0, true)],
+        PolygonGroupMode::NestedOnly
+    )
+    .is_none());
     let touching_hole = vec![[0.0, 0.0], [2.0, 4.0], [4.0, 2.0]];
-    assert!(group_planar_polygons(&[outer.clone(), touching_hole.clone()], false).is_none());
-    assert!(group_planar_polygons(&[outer.clone(), touching_hole], true).is_none());
+    assert!(group_polygons(
+        &[outer.clone(), touching_hole.clone()],
+        PolygonGroupMode::DisjointOnly
+    )
+    .is_none());
+    assert!(group_polygons(
+        &[outer.clone(), touching_hole],
+        PolygonGroupMode::NestedOnly
+    )
+    .is_none());
     let disjoint = vec![outer.clone(), square(20.0, 30.0, true)];
     assert_eq!(
-        group_planar_polygons(&disjoint, false),
+        group_polygons(&disjoint, PolygonGroupMode::DisjointOnly),
         Some(vec![vec![0], vec![1]])
     );
-    assert!(group_planar_polygons(&disjoint, true).is_none());
+    assert!(group_polygons(&disjoint, PolygonGroupMode::NestedOnly).is_none());
     let touching = vec![outer, square(10.0, 20.0, true)];
     assert_eq!(
-        group_planar_polygons(&touching, false),
+        group_polygons(&touching, PolygonGroupMode::DisjointOnly),
         Some(vec![vec![0], vec![1]])
     );
-    assert!(group_planar_polygons(&touching, true).is_none());
+    assert!(group_polygons(&touching, PolygonGroupMode::NestedOnly).is_none());
 }
 
 #[test]
@@ -628,15 +644,18 @@ fn group_parameter_polygons_splits_disjoint_outer_regions_with_holes() {
     let hole_1 = rect(0.5, 1.2, 6.0, 9.0, false);
     let hole_2 = rect(1.8, 2.5, 6.0, 9.0, false);
     assert_eq!(
-        super::group_parameter_polygons(&[
-            band_a.clone(),
-            band_b.clone(),
-            hole_1.clone(),
-            hole_2.clone()
-        ]),
+        group_polygons(
+            &[
+                band_a.clone(),
+                band_b.clone(),
+                hole_1.clone(),
+                hole_2.clone()
+            ],
+            PolygonGroupMode::MultiRegion
+        ),
         Some(vec![vec![0], vec![1, 2, 3]])
     );
-    assert!(super::group_parameter_polygons(&[band_b, hole_1]).is_none());
+    assert!(group_polygons(&[band_b, hole_1], PolygonGroupMode::MultiRegion).is_none());
 }
 
 #[test]

@@ -175,12 +175,7 @@ fn cylinder_groups(
     ir: &CadIr,
 ) -> Result<Vec<PhysicalCylinder>, CodecError> {
     let index = ModelIndex::new_model_only(ir);
-    let shells = ir
-        .geometry
-        .shells
-        .iter()
-        .map(|shell| (&shell.id, shell))
-        .collect::<std::collections::BTreeMap<_, _>>();
+    let owners = cadmpeg_ir::topology::owners::BodyOwners::strict(&ir.geometry);
     let mut groups: Vec<PhysicalCylinder> = Vec::new();
     for face in &ir.geometry.faces {
         let Some(surface) = index.surfaces(face.surface.as_str(), cadmpeg_ir::index::StandardIndex)
@@ -190,17 +185,9 @@ fn cylinder_groups(
         let Some(SolvedSurfaceGeometry::Cylinder(cylinder)) = surface.geometry.solved() else {
             continue;
         };
-        let Some(shell) = shells.get(&face.shell) else {
-            continue;
-        };
-        let Some(region) = index.regions(shell.region.as_str(), cadmpeg_ir::index::StandardIndex)
-        else {
-            continue;
-        };
-        if region.stated_shells().filter(|id| **id == shell.id).count() != 1 {
-            continue;
-        }
-        let Some(body) = index.bodies(region.body.as_str(), cadmpeg_ir::index::StandardIndex)
+        let Some(body) = owners
+            .of_face(face)
+            .and_then(|id| index.bodies(id.as_str(), cadmpeg_ir::index::StandardIndex))
         else {
             continue;
         };
@@ -227,7 +214,7 @@ fn cylinder_groups(
         }
         let radius = cylinder.radius().get();
         let mut matches = groups.iter_mut().filter(|group| {
-            group.shell == shell.id
+            group.shell == face.shell
                 && distance(group.axis, axis) <= EPS_AXIS_DIRECTION
                 && distance(group.foot, foot) <= EPS_AXIS_DISTANCE_MM
                 && (group.radius - radius).abs() <= EPS_NOMINAL_RADIUS_MM
@@ -246,7 +233,7 @@ fn cylinder_groups(
         } else {
             let faces = vec![face.id.clone()];
             groups.push(PhysicalCylinder {
-                shell: shell.id.clone(),
+                shell: face.shell.clone(),
                 axis,
                 foot,
                 radius,

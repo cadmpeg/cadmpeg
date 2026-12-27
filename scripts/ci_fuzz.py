@@ -53,6 +53,7 @@ def command(codecs: list[str]) -> list[str]:
     patterns = [re.compile(r'\b' + re.escape(ident) + r'\b')
                 for codec in codecs
                 for ident in ci_codec_families.crate_identifiers(codec)]
+    features = list(codecs)
     targets = []
     for target in manifest['bin']:
         try:
@@ -61,7 +62,10 @@ def command(codecs: list[str]) -> list[str]:
             return command([])
         if any(pattern.search(source) for pattern in patterns):
             targets.extend(['--bin', target['name']])
-    return base + ['--no-default-features', '--features', ','.join(codecs), '--lib', *targets]
+            for feature in target.get('required-features', ()):
+                if feature not in features:
+                    features.append(feature)
+    return base + ['--no-default-features', '--features', ','.join(features), '--lib', *targets]
 
 
 def main() -> int:

@@ -45,7 +45,7 @@ pub use context::{DecodeContext, ExpandSpec, ExpandWriter};
 pub use demand::{DecodeDemand, NativeDemand, Omissions, Omitted, Product};
 pub use depth::DecodeDepth;
 pub use error::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit, SourceLocation};
-pub use fork::{ForkOptions, Forked};
+pub use fork::{wave_ranges, ForkOptions, Forked};
 pub use policy::{DecodePolicy, InspectOptions, ResourceLimits};
 pub use probe::{ParseError, ParseErrorKind};
 pub use scope::{ArenaClass, ArenaClasses, ContentScope, ScopeDependency};
