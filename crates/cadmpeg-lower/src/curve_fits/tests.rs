@@ -57,7 +57,7 @@ fn edge_on_an_ellipse_offset(parameters: [f64; 2]) -> (CadIr, CurveId, [Point3; 
         let row = ir.geometry.points.iter_mut().find(|row| row.id == point);
         *row.expect("the point of the vertex") = Point::new(point, place, None);
     }
-    (ir, curve, places.map(|place| place.get()))
+    (ir, curve, places.map(cadmpeg_ir::units::FinitePoint3::get))
 }
 
 #[test]

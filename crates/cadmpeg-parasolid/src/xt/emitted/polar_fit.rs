@@ -53,7 +53,7 @@ pub(crate) fn polar_fit_departure(fitted: &PcurveGeometry, radius: f64) -> f64 {
     let reach = nurbs
         .control_points()
         .into_iter()
-        .map(|point| point.get())
+        .map(FinitePoint2::get)
         .fold([1.0_f64; 2], |[u, v], point| {
             [u.max(point.u.abs()), v.max(point.v.abs())]
         });
