@@ -513,7 +513,7 @@ impl Change {
 
 struct OtherDirection;
 
-type UseKey<'a> = (&'a SketchEntityId, u64, u64);
+type UseKey<'a> = (&'a SketchEntityId, [u64; 2]);
 
 /// The boundary of one region with its holes.
 struct Outline<'a> {
@@ -530,9 +530,8 @@ fn outlines<'a>(
         let mut pieces = Vec::new();
         for ring in std::iter::once(index).chain(region.nested.iter().copied()) {
             for use_ in &sampled[ring].region.boundary {
-                let [a, b] = use_.parameter_range.endpoints();
                 pieces.push((
-                    (&use_.entity, a.min(b).to_bits(), a.max(b).to_bits()),
+                    use_.sorted_interval_key(),
                     boundary_use_carrier(use_, entities, Some(work))?,
                 ));
             }
