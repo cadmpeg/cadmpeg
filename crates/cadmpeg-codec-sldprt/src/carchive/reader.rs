@@ -1258,6 +1258,14 @@ impl Default for TablePatternSkipped {
     }
 }
 
+/// The reference that places a table-driven pattern.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TableReference {
+    Centroid,
+    SketchPoint { sketch: u32, slot: u16 },
+    Unread,
+}
+
 /// The walked fields of a table-driven pattern (`moTablePattern_c`, sldprt.md §2.3).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TablePatternData {
@@ -1267,8 +1275,7 @@ pub(crate) struct TablePatternData {
     pub(crate) coordinate_system: Option<u32>,
     /// The world-space reference point in metres from the trailing triple.
     pub(crate) reference_point: [f64; 3],
-    /// Whether a non-null selected reference point object (`moPointRef_w`) was present.
-    pub(crate) has_selected_reference_point: bool,
+    pub(crate) reference: TableReference,
     /// Skipped one-based table row indices, or `Unread` when the skip array could not be decoded.
     pub(crate) skipped_instances: TablePatternSkipped,
 }
