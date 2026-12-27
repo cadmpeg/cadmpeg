@@ -279,6 +279,7 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) primitives: PrimitiveScan,
     pub(crate) references: ReferenceScan,
     pub(crate) assembly: Option<assembly::Components>,
+    pub(crate) drawing: Option<crate::drawing::DrawingScan>,
     pub(crate) surfaces: SurfaceScan,
     pub(crate) planes: PlaneScan,
     pub(crate) curves: CurveScan,
@@ -548,13 +549,29 @@ fn classify(name: &str) -> SectionRole {
         "VisibGeom" | "NovisGeom" | "ActDatums" => SectionRole::PsbGeometry,
         "AllFeatur" | "FeatDefs" | "FeatDefsIndex" | "FeatDefsDtm" | "Geomlists" | "GeomDepen"
         | "Model_L05_PX" | "Model_L05P" | "BasicData" | "BasBasData" | "BasFullData"
-        | "FullMData" => SectionRole::ModelData,
+        | "FullMData" | "Dwg_Drawing" => SectionRole::ModelData,
         "THMB_IMG_MAIN" => SectionRole::Thumbnail,
-        "NeuPrtSld" | "NeuAsmSld" | "SolidPersistTable" | "SolidPrimdata" | "DEPDB_DATA"
-        | "UnitSystemDef_L03" | "PDMTrail_L03" | "ActEntity" | "MdlStatus" | "MdlRefInfo"
-        | "DispCntrl" | "ColorSchemeInfo" | "LargeText" | "BasicText" | "IdsGenInfoDb" => {
-            SectionRole::Metadata
-        }
+        "NeuPrtSld"
+        | "NeuAsmSld"
+        | "SolidPersistTable"
+        | "SolidPrimdata"
+        | "DEPDB_DATA"
+        | "UnitSystemDef_L03"
+        | "PDMTrail_L03"
+        | "ActEntity"
+        | "MdlStatus"
+        | "MdlRefInfo"
+        | "DispCntrl"
+        | "ColorSchemeInfo"
+        | "LargeText"
+        | "BasicText"
+        | "IdsGenInfoDb"
+        | "Dwg_Models"
+        | "Dwg_Objects"
+        | "Dwg_MasterRep"
+        | "DwgData"
+        | "DrawingPersistTable"
+        | "SldIntPrtMap" => SectionRole::Metadata,
         _ => SectionRole::Opaque,
     }
 }
@@ -2624,6 +2641,33 @@ fn reference_scan(
     })
 }
 
+fn drawing_scan(
+    sections: &[ScannedSection<'_>],
+    expanded: &[ExpandedSection],
+) -> Option<crate::drawing::DrawingScan> {
+    crate::drawing::scan(sections.iter().map(|scanned| {
+        let name = scanned.section.name();
+        let base = scanned.section.offset();
+        let payload = expanded
+            .iter()
+            .find(|item| {
+                item.name == name
+                    && scanned.section.contains(item.source_offset)
+                    && item.source_offset != base
+            })
+            .map_or_else(
+                || {
+                    let header = scanned.section.raw_name.len().checked_add(2);
+                    header
+                        .and_then(|start| scanned.region.get(start..))
+                        .unwrap_or(scanned.region)
+                },
+                |item| item.data.as_slice(),
+            );
+        (name, base, payload)
+    }))
+}
+
 fn assembly_scan(
     sections: &[ScannedSection<'_>],
     legacy_ascii: Option<&LegacyAsciiFraming>,
@@ -2781,6 +2825,7 @@ pub(crate) fn scan_bytes<'a>(
     let primitives = scan_primitives(ctx, &expanded_sections)?;
     let references = reference_scan(sections, &mut local_work_cap_losses)?;
     let assembly = assembly_scan(sections, legacy_ascii.as_ref());
+    let drawing = drawing_scan(sections, &expanded_sections);
     let layout = identify_layout(&data, &all_sections, legacy_ascii);
     if model_name.is_none() && !matches!(layout, Layout::LegacyAscii(_)) {
         if let Some((name, offset)) = native_model_name(sections) {
@@ -3397,6 +3442,7 @@ pub(crate) fn scan_bytes<'a>(
         primitives,
         references,
         assembly,
+        drawing,
         surfaces: SurfaceScan {
             withheld_cone_origin_surface_ids: BTreeSet::new(),
             withheld_cone_origin_curve_ids: BTreeSet::new(),
@@ -3719,6 +3765,20 @@ pub(crate) fn notes(scan: &ContainerScan) -> Vec<String> {
             format_args!(
                 "expanded {} Unix-compress section payload(s) with TOC-validated output lengths",
                 scan.framing.expanded_sections.len()
+            ),
+        );
+    }
+
+    if let Some(drawing) = &scan.drawing {
+        let views = drawing
+            .total_declared_views()
+            .map_or_else(|| "overflow".to_owned(), |count| count.to_string());
+        push_note(
+            &mut notes,
+            format_args!(
+                "drawing metadata: {} sheet(s), {views} declared view(s), {} referenced model(s)",
+                drawing.sheets.len(),
+                drawing.referenced_models.len(),
             ),
         );
     }

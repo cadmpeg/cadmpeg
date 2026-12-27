@@ -18,9 +18,9 @@ use crate::annotations::{V2AnnotationPayload, V2Text};
 use crate::chunks::{Chunk, FramingError};
 use crate::dimensions::{self, V2Annotation, V2Family};
 use crate::loss::RhinoLossCode;
-use crate::settings::{CoordinateLane, MillimeterScale, Plane};
+use crate::settings::{scaled_coordinate, CoordinateLane, MillimeterScale, Plane};
 use crate::views::layouts::{Layouts, Space};
-use crate::wire::{scaled_coordinate, Uuid};
+use crate::wire::Uuid;
 
 const LARGEST_PLANE_COORDINATE: f64 = 1.0e10;
 

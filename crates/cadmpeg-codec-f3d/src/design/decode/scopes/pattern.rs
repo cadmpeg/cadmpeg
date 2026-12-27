@@ -1267,6 +1267,8 @@ fn exact_rigid_transform_candidates(
     end: usize,
 ) -> Option<Vec<TransformCandidate>> {
     const ONE_F64_LE: [u8; 8] = [0, 0, 0, 0, 0, 0, 0xF0, 0x3F];
+    static ONE_F64_LE_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+        std::sync::LazyLock::new(|| memchr::memmem::Finder::new(&ONE_F64_LE));
     let last_exclusive = end.checked_sub(127)?;
     if start >= last_exclusive || end > bytes.len() {
         return None;
@@ -1276,7 +1278,7 @@ fn exact_rigid_transform_candidates(
     // either sign at lanes twelve to fourteen. Locate the fixed `1.0` image
     // (it cannot overlap itself, so every occurrence surfaces) and read the
     // full sixteen-lane frame only at surviving offsets.
-    for hit in memchr::memmem::find_iter(&bytes[start + 120..end], &ONE_F64_LE) {
+    for hit in ONE_F64_LE_FINDER.find_iter(&bytes[start + 120..end]) {
         let offset = start + hit;
         let zero_lanes_valid = (0..3).all(|lane| {
             let at = offset + 96 + lane * 8;

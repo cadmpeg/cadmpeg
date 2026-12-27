@@ -1377,7 +1377,7 @@ fn normalize_extended_base(records: &mut [Record]) -> ExtendedBaseRemoval {
 
 struct NameTable<'a> {
     enabled: bool,
-    entries: crate::brep::FastMap<u32, &'a str>,
+    entries: crate::fast_hash::FastMap<u32, &'a str>,
 }
 
 impl<'a> NameTable<'a> {
@@ -2675,7 +2675,7 @@ fn frame_impl_wide<const WIDE: bool>(
     let mut index = 0usize;
     let mut names = NameTable {
         enabled: intern_names,
-        entries: crate::brep::FastMap::default(),
+        entries: crate::fast_hash::FastMap::default(),
     };
 
     let mut name_parts: Vec<&str> = Vec::with_capacity(8);

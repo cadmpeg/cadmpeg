@@ -1023,9 +1023,14 @@ fn occurrence_records<'a>(
     } else {
         (None, Vec::new(), Vec::new(), HashSet::new())
     };
-    let (placements, mut failures) =
-        occurrence_placements_with_failures(bytes, &headers, serializer_magic, None, Some(&posed))
-            .map_err(in_stream)?;
+    let (placements, mut failures) = occurrence_placements_with_failures(
+        bytes,
+        &headers,
+        serializer_magic,
+        None::<&HashSet<usize>>,
+        Some(&posed),
+    )
+    .map_err(in_stream)?;
     let posed_placements = carriers
         .iter()
         .filter_map(|record| bytes.get(record.offset..record.end))
@@ -1315,17 +1320,23 @@ fn occurrence_placements_filtered(
     serializer_magic: Option<u32>,
     typed_offsets: Option<&HashSet<usize>>,
 ) -> Vec<OccurrencePlacement> {
-    occurrence_placements_with_failures(bytes, records, serializer_magic, typed_offsets, None)
-        .expect("test placement parse")
-        .0
+    occurrence_placements_with_failures(
+        bytes,
+        records,
+        serializer_magic,
+        typed_offsets,
+        None::<&HashSet<u64>>,
+    )
+    .expect("test placement parse")
+    .0
 }
 
-fn occurrence_placements_with_failures(
+fn occurrence_placements_with_failures<S1: std::hash::BuildHasher, S2: std::hash::BuildHasher>(
     bytes: &[u8],
     records: &[IndexedRecord],
     serializer_magic: Option<u32>,
-    typed_offsets: Option<&HashSet<usize>>,
-    posed: Option<&HashSet<u64>>,
+    typed_offsets: Option<&HashSet<usize, S1>>,
+    posed: Option<&HashSet<u64, S2>>,
 ) -> Result<(Vec<OccurrencePlacement>, Vec<OccurrencePlacementFailure>), CodecError> {
     let mut placements = Vec::new();
     let mut failures = Vec::new();

@@ -167,7 +167,6 @@ pub(crate) fn project(
                     None => None,
                 });
             }
-            confirm_whole_part(part, &mut verified, &result);
             let swept: HashMap<u32, (usize, usize)> = part
                 .shapes
                 .iter()
@@ -184,6 +183,7 @@ pub(crate) fn project(
                     verified[at] = verify(ctx, part, [at, source], (record, records), &result)?;
                 }
             }
+            confirm_whole_part(part, &mut verified, &result);
             histories.push(PartHistory {
                 part,
                 bodies,
@@ -215,10 +215,9 @@ fn confirm_whole_part(
     let Some(first) = verified.first_mut() else {
         return;
     };
-    let removes = part
-        .shapes
-        .first()
-        .and_then(swept)
+    let removes = first
+        .as_ref()
+        .and_then(|first| swept(&part.shapes[first.source]))
         .is_some_and(|swept| swept.removes);
     let complete = first
         .as_ref()
@@ -600,9 +599,17 @@ fn sketch(
         &cadmpeg_ir::identity_namespace!("ironcad", "design", "sketch"),
         key(part, shape),
     );
-    let frame = placement
+    let mut frame = placement
         .compose(swept.profile.frame)
         .map_err(CodecError::malformed)?;
+    let mirrored = !frame.is_proper_rigid();
+    if mirrored {
+        let mut rows = frame.affine_rows();
+        for row in &mut rows {
+            row[0] = -row[0];
+        }
+        frame = Transform::affine(rows).ok_or_else(|| unstated("profile frame"))?;
+    }
     let frame = FrameValue::from_transform(&frame).ok_or_else(|| unstated("profile frame"))?;
     ir.design.sketches.push(Sketch {
         loops: Vec::new(),
@@ -634,7 +641,7 @@ fn sketch(
                 construction,
             } => entities.push((
                 PlanarCurve::Circle {
-                    center: point(*center)?,
+                    center: point(maybe_mirror(*center, mirrored))?,
                     radius: positive(*radius)?,
                 },
                 *construction,
@@ -643,15 +650,18 @@ fn sketch(
                 points: [through, to],
             } => entities.push((
                 PlanarCurve::InfiniteLine {
-                    through: point(*through)?,
-                    direction: direction(*through, *to)
-                        .ok_or_else(|| unstated("construction line direction"))?,
+                    through: point(maybe_mirror(*through, mirrored))?,
+                    direction: direction(
+                        maybe_mirror(*through, mirrored),
+                        maybe_mirror(*to, mirrored),
+                    )
+                    .ok_or_else(|| unstated("construction line direction"))?,
                 },
                 true,
             )),
             Curve::Chain(chain) => {
                 for segment in &chain.segments {
-                    entities.push((segment_curve(segment)?, !chain.is_closed()));
+                    entities.push((segment_curve(segment, mirrored)?, !chain.is_closed()));
                 }
             }
         }
@@ -691,17 +701,31 @@ fn positive(value: f64) -> Result<PositiveLength, CodecError> {
     PositiveLength::new(value).ok_or_else(|| unstated("positive radius"))
 }
 
-fn segment_curve(segment: &Segment) -> Result<PlanarCurve, CodecError> {
+fn maybe_mirror([u, v]: [f64; 2], mirrored: bool) -> [f64; 2] {
+    if mirrored {
+        [-u, v]
+    } else {
+        [u, v]
+    }
+}
+
+fn segment_curve(segment: &Segment, mirrored: bool) -> Result<PlanarCurve, CodecError> {
     let Some(arc) = segment.arc() else {
         return Ok(PlanarCurve::Line {
-            start: point(segment.start)?,
-            end: point(segment.end)?,
+            start: point(maybe_mirror(segment.start, mirrored))?,
+            end: point(maybe_mirror(segment.end, mirrored))?,
         });
     };
-    let [start, end] = arc.counterclockwise().map(Angle::new);
+    let [start, end] = arc.counterclockwise();
+    let [start, end] = if mirrored {
+        [std::f64::consts::PI - end, std::f64::consts::PI - start]
+    } else {
+        [start, end]
+    };
+    let [start, end] = [start, end].map(Angle::new);
     let angle = |angle: Option<Angle>| angle.ok_or_else(|| unstated("finite arc angle"));
     Ok(PlanarCurve::Arc {
-        center: point(arc.center)?,
+        center: point(maybe_mirror(arc.center, mirrored))?,
         radius: positive(arc.radius)?,
         start: angle(start)?,
         end: angle(end)?,
@@ -773,6 +797,12 @@ fn operation(
             let (origin, direction): (FinitePoint3, UnitVector3) = origin
                 .zip(direction)
                 .ok_or_else(|| unstated("axis of revolution"))?;
+            let mirrored = !frame.is_proper_rigid();
+            let direction = if mirrored {
+                direction.negated()
+            } else {
+                direction
+            };
             let turn = Angle::new(turn).ok_or_else(|| unstated("finite angle"))?;
             FeatureOperation::Revolve(Box::new(Revolve {
                 profile,
