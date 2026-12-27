@@ -819,7 +819,7 @@ impl Lazy {
         let mut stated = self.stated_now.borrow_mut();
         let stated = stated.get_or_insert_with(|| {
             let mut named_ids = BTreeSet::new();
-            for (_, delta) in stored(ir) {
+            for (_, _, delta) in stored(ir) {
                 if let Ok(delta) = crate::hash::finite_json::to_json_value(delta) {
                     named(&delta, &mut named_ids);
                 }
@@ -1770,8 +1770,8 @@ fn withdrawn(
         return Ok(plan);
     }
     let others: Vec<&StateDelta> = stored(ir)
-        .filter(|(state, _)| *state != holder)
-        .map(|(_, delta)| delta)
+        .filter(|(_, state, _)| *state != holder)
+        .map(|(_, _, delta)| delta)
         .collect();
     let mut outside = ids(&ir.geometry);
     for other in &others {
@@ -1855,7 +1855,7 @@ fn mentions<T: Serialize + ?Sized>(value: &T, gone: &BTreeSet<String>) -> bool {
 
 fn states_naming(ir: &CadIr) -> HashMap<String, BTreeSet<String>> {
     let mut naming: HashMap<String, BTreeSet<String>> = HashMap::new();
-    for (state, delta) in stored(ir) {
+    for (_, state, delta) in stored(ir) {
         let Ok(delta) = crate::hash::finite_json::to_json_value(delta) else {
             continue;
         };

@@ -13,14 +13,13 @@ use super::revision_forms::{
 };
 use super::skin_surfaces::RevisionSkinConstruction;
 use super::tsplines::TSplineSurfaceConstruction;
-use super::OffsetAsm;
 use crate::ids::{CurveId, PcurveId, SurfaceId, UnknownId};
 use crate::math::Vector3;
 use crate::scalar::FiniteReal;
 use crate::transform::Transform;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 /// Mutually exclusive legacy and revision-gated exact-spline layouts.
 #[derive(

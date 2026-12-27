@@ -28,7 +28,7 @@ impl SpringCurvePayload {
                 ..
             } => {
                 let reversed = self.context.reversed_about_zero()?;
-                let new_range = *reversed.parameter_range();
+                let new_range = reversed.parameter_range();
                 let new_disc = reversed.discontinuities()?.clone();
                 if let SpringPcurve::Pcurve(pcurve) = first_pcurve.as_mut() {
                     if let Some(rev) = &reversed.sides()[0].pcurve {

@@ -154,6 +154,31 @@ struct TaperSurfaceConstructionWire {
     cache: Option<CacheContract<RevisionSurfaceForm>>,
 }
 
+macro_rules! impl_revision_cache_access {
+    ($ty:ty, |$self:ident| $access:expr, |$self_mut:ident| $access_mut:expr) => {
+        impl $ty {
+            pub(super) fn revision_cache(
+                &$self,
+            ) -> Option<
+                &super::revision_forms::RevisionCacheForm<
+                    super::revision_forms::RevisionSurfaceParameterization<FiniteReal>,
+                >,
+            > {
+                $access
+            }
+            pub(super) fn revision_cache_mut(
+                &mut $self_mut,
+            ) -> Option<
+                &mut super::revision_forms::RevisionCacheForm<
+                    super::revision_forms::RevisionSurfaceParameterization<FiniteReal>,
+                >,
+            > {
+                $access_mut
+            }
+        }
+    };
+}
+
 impl_revision_cache_access!(
     TaperSurfaceConstruction,
     |self| self
@@ -2471,31 +2496,6 @@ impl TryFrom<BlendSurfacePayloadWire> for BlendSurfacePayload {
             wire.cache,
         )
     }
-}
-
-macro_rules! impl_revision_cache_access {
-    ($ty:ty, |$self:ident| $access:expr, |$self_mut:ident| $access_mut:expr) => {
-        impl $ty {
-            pub(super) fn revision_cache(
-                &$self,
-            ) -> Option<
-                &super::revision_forms::RevisionCacheForm<
-                    super::revision_forms::RevisionSurfaceParameterization<FiniteReal>,
-                >,
-            > {
-                $access
-            }
-            pub(super) fn revision_cache_mut(
-                &mut $self_mut,
-            ) -> Option<
-                &mut super::revision_forms::RevisionCacheForm<
-                    super::revision_forms::RevisionSurfaceParameterization<FiniteReal>,
-                >,
-            > {
-                $access_mut
-            }
-        }
-    };
 }
 
 impl_revision_cache_access!(

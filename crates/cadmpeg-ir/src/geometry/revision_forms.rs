@@ -18,7 +18,7 @@ use std::num::NonZeroI64;
 macro_rules! define_revision_surface_form {
     (
         $(#[$meta:meta])*
-        pub struct $name:ident $(: $schema:ident)? {
+        pub struct $name:ident : $schema:ident {
             $($(#[$field_meta:meta])* pub $field:ident : $ty:ty),* $(,)?
         }
     ) => {
@@ -33,20 +33,18 @@ macro_rules! define_revision_surface_form {
             $($(#[$field_meta])* pub $field: $ty,)*
         }
 
-        $(
-            #[cfg(feature = "schema")]
-            #[doc(hidden)]
-            $(#[$meta])*
-            #[derive(JsonSchema)]
-            #[serde(deny_unknown_fields)]
-            #[serde(bound(
-                deserialize = "F: ::serde::de::DeserializeOwned + Default, R: ::serde::de::DeserializeOwned"
-            ))]
-            #[schemars(bound = "F: JsonSchema + Default, R: JsonSchema + Serialize")]
-            pub struct $schema<F: Default = Vec<bool>, R = f64> {
-                $($(#[$field_meta])* pub $field: $ty,)*
-            }
-        )?
+        #[cfg(feature = "schema")]
+        #[doc(hidden)]
+        $(#[$meta])*
+        #[derive(JsonSchema)]
+        #[serde(deny_unknown_fields)]
+        #[serde(bound(
+            deserialize = "F: ::serde::de::DeserializeOwned + Default, R: ::serde::de::DeserializeOwned"
+        ))]
+        #[schemars(bound = "F: JsonSchema + Default, R: JsonSchema + Serialize")]
+        pub struct $schema<F: Default = Vec<bool>, R = f64> {
+            $($(#[$field_meta])* pub $field: $ty,)*
+        }
     };
 }
 
