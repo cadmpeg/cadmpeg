@@ -3154,6 +3154,10 @@ fn spine_turn(spine: &cadmpeg_ir::geometry::CurveGeometry) -> Option<f64> {
     }
 }
 
+/// The part of one spine turn by which a parameter may round past the interval of
+/// a cache.
+const TURN_ROUNDING_RATIO: f64 = 1.0e-12;
+
 /// `pcurve` moved by the whole turns that bring it into the spine interval of
 /// `cache`. `None` where it lies there as it is, or in no turn.
 fn in_cache_turn(
@@ -3169,7 +3173,7 @@ fn in_cache_turn(
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), point| {
             (low.min(point.u), high.max(point.u))
         });
-    let rounding = turn * 1.0e-12;
+    let rounding = turn * TURN_ROUNDING_RATIO;
     let inside = |shift: f64| low + shift >= first - rounding && high + shift <= last + rounding;
     if inside(0.0) {
         return None;
