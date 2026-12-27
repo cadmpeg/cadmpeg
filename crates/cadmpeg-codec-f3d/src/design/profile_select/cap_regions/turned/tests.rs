@@ -291,7 +291,9 @@ fn with<T>(
     })
 }
 
-type Shown = Option<BTreeSet<Vec<String>>>;
+type Regions = BTreeSet<Vec<String>>;
+
+type Shown = Option<Regions>;
 
 fn shown_between(
     states: [AsmHistoricalTopology; 2],
@@ -338,9 +340,9 @@ fn shown(faces: &[Turned], curves: Vec<(&str, SketchGeometry)>) -> Shown {
     shown_between([bodies(&[]), bodies(&[faces])], curves, (0.0, 0.0))
 }
 
-fn regions(regions: &[&[&str]]) -> Shown {
+fn regions(regions: &[&[&str]]) -> Regions {
     let names = |region: &&[&str]| region.iter().map(|name| (*name).to_owned()).collect();
-    Some(regions.iter().map(names).collect())
+    regions.iter().map(names).collect()
 }
 
 /// A cup with a slanted rim, with a line that divides its wall from its floor,
@@ -379,8 +381,8 @@ const WALL: &[&str] = &["divider", "inner", "outer", "rim"];
 
 #[test]
 fn the_faces_of_a_full_turn_show_the_regions_that_sweep_them() {
-    assert_eq!(shown(&CUP, cup()), regions(&[FLOOR, WALL]));
-    assert_eq!(shown(&DISC, cup()), regions(&[FLOOR]));
+    assert_eq!(shown(&CUP, cup()), Some(regions(&[FLOOR, WALL])));
+    assert_eq!(shown(&DISC, cup()), Some(regions(&[FLOOR])));
 }
 
 #[test]
@@ -396,7 +398,7 @@ fn a_new_body_beside_another_shows_its_regions() {
             cup(),
             (0.0, 0.0)
         ),
-        regions(&[FLOOR])
+        Some(regions(&[FLOOR]))
     );
 }
 
@@ -472,7 +474,7 @@ fn regions_on_both_sides_of_the_axis_that_sweep_the_same_body_stay_open() {
         line("back-below", (0.0, -4.0), (0.0, 0.0)),
     ]);
     assert_eq!(shown(&DISC, curves.clone()), None);
-    assert_eq!(shown(&CUP, curves), regions(&[FLOOR, WALL]));
+    assert_eq!(shown(&CUP, curves), Some(regions(&[FLOOR, WALL])));
 }
 
 /// A bar with a circle whose center lies on its upper side.
@@ -510,7 +512,10 @@ fn the_sense_of_a_torus_tells_a_bead_from_a_groove() {
     assert_eq!(shown(&faces(true), bar(true)).expect("a groove").len(), 1);
     assert_eq!(
         shown(&faces(false), bar(false)),
-        regions(&[&["axis", "left", "right", "upper"], &["round", "upper"]])
+        Some(regions(&[
+            &["axis", "left", "right", "upper"],
+            &["round", "upper"]
+        ]))
     );
     assert_eq!(
         shown(&faces(true), bar(false)),
@@ -551,7 +556,10 @@ fn an_arc_about_a_center_across_the_axis_sweeps_an_inner_sheet() {
     let faces = |reversed| bar_faces(Face::Torus((3.0, 1.0), radius, reversed));
     assert_eq!(
         shown(&faces(true), curves.clone()),
-        regions(&[&["axis", "left", "right", "upper"], &["round", "upper"]])
+        Some(regions(&[
+            &["axis", "left", "right", "upper"],
+            &["round", "upper"]
+        ]))
     );
     assert_eq!(shown(&faces(false), curves), None);
 }
@@ -572,8 +580,8 @@ fn a_sphere_shows_the_arc_about_its_center() {
     ];
     let whole: &[&[&str]] = &[&["axis", "left", "round", "upper"]];
     for (radius, reversed, expected) in [
-        (2.0, false, regions(whole)),
-        (-2.0, true, regions(whole)),
+        (2.0, false, Some(regions(whole))),
+        (-2.0, true, Some(regions(whole))),
         (2.0, true, None),
         (-2.0, false, None),
         (2.5, false, None),
@@ -607,7 +615,7 @@ fn the_sense_of_a_plane_tells_the_halves_of_a_ball() {
         (Face::Sphere(4.0, 2.0, false), [(4.0, 2.0), (2.0, 0.0)]),
     ];
     for (reversed, expected) in [
-        (false, regions(&[&["axis", "flat", "round"]])),
+        (false, Some(regions(&[&["axis", "flat", "round"]]))),
         (true, None),
     ] {
         let mut after = bodies(&[&half]);
@@ -640,7 +648,7 @@ fn a_cone_whose_seam_starts_at_the_apex_has_material_toward_the_axis() {
         (Face::Plane, [(0.0, 2.0), (0.0, 0.0)]),
     ];
     for (reversed, expected) in [
-        (false, regions(&[&["axis", "left", "slope"]])),
+        (false, Some(regions(&[&["axis", "left", "slope"]]))),
         (true, None),
     ] {
         let mut after = bodies(&[&faces]);
