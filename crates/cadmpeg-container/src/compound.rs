@@ -3254,6 +3254,26 @@ mod tests {
     }
 
     #[test]
+    fn rejects_unowned_sector_when_another_stream_is_unterminated_or_broken() {
+        let mut regular = fixture();
+        put_u32(sector_mut(&mut regular, 11), 9 * 4, 0xdead_beef);
+        regular.resize(regular.len() + SECTOR_SIZE, 0);
+        put_u32(sector_mut(&mut regular, 11), 12 * 4, END_OF_CHAIN);
+        assert_snapshot_malformed(&regular);
+
+        let mut mini = fixture();
+        put_u32(sector_mut(&mut mini, 10), 0, 0x0bad_f00d);
+        put_u32(sector_mut(&mut mini, 10), 4, END_OF_CHAIN);
+        assert_snapshot_malformed(&mini);
+
+        let mut cross_table = fixture();
+        sector_mut(&mut cross_table, 0)[3 * 128 + 120..4 * 128]
+            .copy_from_slice(&4608_u64.to_le_bytes());
+        put_u32(sector_mut(&mut cross_table, 10), 4, END_OF_CHAIN);
+        assert_snapshot_malformed(&cross_table);
+    }
+
+    #[test]
     fn locates_the_v4_range_lock_sector_only_above_two_gibibytes() {
         assert_eq!(
             range_lock_sector(CompoundVersion::V4, RANGE_LOCK_END + 4096),

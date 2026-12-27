@@ -257,3 +257,60 @@ fn scan_zip_lists_a_directory_whose_size_leaves_out_its_signature() {
     assert_eq!(zip.open(1).expect("listing"), b"feature rows");
     assert!(budget.bytes_read() < 1024);
 }
+
+#[test]
+fn scan_zip_lists_a_prefixed_directory_whose_size_leaves_out_its_signature() {
+    use crate::layout::end_record;
+    let mut inner = fixture();
+    let end = inner.len() - end_record::LEN;
+    inner.splice(end..end, *b"PK\x05\x05\x03\x00abc");
+    let mut source = b"embedded ZIP prefix".to_vec();
+    source.extend(inner);
+    let clock = ManualClock::default();
+    let budget = ScanBudget::new(ScanLimits::default(), &clock);
+    let mut zip = ScanZip::new(View::over_retained(&source), &budget, true)
+        .expect("prefixed signed directory");
+    assert_eq!(zip.open(1).expect("listing"), b"feature rows");
+}
+
+#[test]
+fn scan_zip_rejects_trailing_bytes_inside_declared_directory_size() {
+    use crate::layout::end_record;
+    use cadmpeg_test_support::bytes::put_u32;
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+    let mut source = archive(&[RawEntry::stored("listing", b"feature rows")]);
+    let end = source.len() - end_record::LEN;
+    source.splice(end..end, [0_u8; 16]);
+    let new_end = end + 16;
+    let size = View::u32_le_at(&source, new_end + end_record::DIRECTORY_SIZE).expect("size");
+    put_u32(&mut source, new_end + end_record::DIRECTORY_SIZE, size + 16);
+    let clock = ManualClock::default();
+    let budget = ScanBudget::new(ScanLimits::default(), &clock);
+    assert!(matches!(
+        ScanZip::new(View::over_retained(&source), &budget, true),
+        Err(StopReason::Malformed(_))
+    ));
+}
+
+#[test]
+fn scan_zip_ignores_a_fake_end_record_inside_a_comment() {
+    use crate::layout::end_record;
+    use cadmpeg_test_support::bytes::{put_u16, put_u32};
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+    let mut source = archive(&[RawEntry::stored("listing", b"feature rows")]);
+    let end = source.len() - end_record::LEN;
+    put_u16(
+        &mut source,
+        end + end_record::COMMENT_LENGTH,
+        u16::try_from(end_record::LEN).expect("comment len"),
+    );
+    let mut fake = vec![0_u8; end_record::LEN];
+    fake[..4].copy_from_slice(b"PK\x05\x06");
+    put_u32(&mut fake, end_record::DIRECTORY_SIZE, 1024 * 1024);
+    source.extend_from_slice(&fake);
+    let clock = ManualClock::default();
+    let budget = ScanBudget::new(ScanLimits::default(), &clock);
+    let mut zip =
+        ScanZip::new(View::over_retained(&source), &budget, true).expect("commented directory");
+    assert_eq!(zip.open(0).expect("listing"), b"feature rows");
+}
