@@ -921,6 +921,43 @@ fn decodes_legacy_typed_curves_and_construction_geometry() {
 }
 
 #[test]
+fn a_legacy_spline_whose_data_is_no_text_is_reported() {
+    let decoded = decode_tables(&[
+        TableData {
+            name: "SketchControllers",
+            sql: CTRL_SQL,
+            without_rowid: false,
+            rows: vec![controller_row(1, Field::Blob(b"sk1"), "Legacy", 0, 0.0)],
+        },
+        TableData {
+            name: "SketchCurves",
+            sql:
+                "CREATE TABLE SketchCurves(CurveID BLOB PRIMARY KEY, SketchID BLOB, CurveType INT)",
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![Field::Blob(b"s1"), Field::Blob(b"sk1"), Field::Int(3)],
+            )],
+        },
+        TableData {
+            name: "SketchSplines",
+            sql: "CREATE TABLE SketchSplines(SplineID BLOB PRIMARY KEY, SplineData BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"s1"), Field::Int(7)])],
+        },
+    ]);
+    let losses = &decoded.report().losses;
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| Shapr3dLossCode::SketchCurveUnsupported.matches(loss))
+            .count(),
+        1,
+        "{losses:?}"
+    );
+}
+
+#[test]
 fn decodes_newly_typed_json_constraints_and_keeps_sparse_types_native() {
     let l1 = r#"{"type":0,"start":{"id":1,"x":0.0,"y":0.0},"end":{"id":2,"x":0.01,"y":0.0}}"#;
     let l2 = r#"{"type":0,"start":{"id":3,"x":0.01,"y":0.0},"end":{"id":4,"x":0.02,"y":0.01}}"#;

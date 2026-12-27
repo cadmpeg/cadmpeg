@@ -944,7 +944,8 @@ fn decode_legacy_curves(
                 );
                 return Ok(());
             };
-            let has_data = !row.get("SplineData").is_null();
+            let states_data = !row.get("SplineData").is_null();
+            let has_text = row.get_text("SplineData").is_some();
             let data = row_json(
                 ctx,
                 &row,
@@ -953,7 +954,7 @@ fn decode_legacy_curves(
                 &format!("SketchSplines row {cid}"),
                 legacy.losses,
             )?;
-            if has_data && data.is_none() {
+            if has_text && data.is_none() {
                 return Ok(());
             }
             if let Some(obj) = data.as_ref().and_then(Value::as_object) {
@@ -1002,15 +1003,13 @@ fn decode_legacy_curves(
                     }
                 }
             }
-            if let Some(mut pts) = spline_pts.remove(&cid) {
-                pts.sort_by_key(|(idx, _, _)| *idx);
-                if pts.len() >= 2 {
-                    legacy
-                        .losses
-                        .push(Shapr3dLossCode::SketchCurveUnsupported.note(format!(
-                            "legacy SketchSplines row {cid} has no SplineData NURBS payload"
-                        )));
-                }
+            let points = spline_pts.remove(&cid).map_or(0, |points| points.len());
+            if states_data || points >= 2 {
+                legacy
+                    .losses
+                    .push(Shapr3dLossCode::SketchCurveUnsupported.note(format!(
+                        "legacy SketchSplines row {cid} has no SplineData NURBS payload"
+                    )));
             }
             Ok(())
         })?;
