@@ -44,7 +44,7 @@ mod lower;
 mod planes;
 mod references;
 mod revolve;
-mod semantic;
+pub(crate) mod semantic;
 mod sketch;
 mod split;
 mod stored;
@@ -154,7 +154,7 @@ pub(crate) fn plan(
         KeptSource::Edited(image) => image,
     };
     let in_catalog = target.entry().is_some();
-    let patch = match semantic::patch(ctx, input.ir, image) {
+    let patch = match semantic::patch(ctx, input.ir, input.fidelity, image) {
         Ok(patch) => patch,
         Err(error) if in_catalog && !matches!(error, CodecError::ResourceLimit(_)) => {
             return generate(Consumption::Degraded {

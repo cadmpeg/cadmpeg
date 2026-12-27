@@ -195,10 +195,9 @@ fn fillet_edge_radii_are_decoded_per_edge() {
         "edge_radii": ["2 mm", "5 mm"]
     })]);
     let op = &operations[2];
-    if op["kind"] == "fillet" {
-        let sets = op["value"]["sets"].as_array().unwrap();
-        assert_eq!(sets.len(), 2, "edge_radii collapsed into one set: {op}");
-    }
+    assert_eq!(op["kind"], "fillet", "{op}");
+    let sets = op["value"]["sets"].as_array().unwrap();
+    assert_eq!(sets.len(), 2, "edge_radii collapsed into one set: {op}");
 }
 
 #[test]
@@ -263,8 +262,69 @@ fn sided_curves_profile_decodes_as_typed_or_reports_loss() {
         ["kind"]
         .as_str()
         .unwrap();
-    assert!(
-        kind != "native" || unread_selections(&codes) > 0,
-        "sided_curves decoded as native with zero selection.unread losses: {codes:?}"
+    assert_eq!(
+        kind, "sketch_region",
+        "sided_curves should decode as sketch_region: {ops:?}"
     );
+    assert_eq!(unread_selections(&codes), 0, "{codes:?}");
+}
+
+#[test]
+fn cylinder_fillet_regenerates_after_stripping_source() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    let document = json!({"format": "solidcraft/87", "name": "CylFillet", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Cyl1", "type": "cylinder", "base": [0.0, 0.0, 0.0],
+         "axis": [0.0, 0.0, 1.0], "radius": "5 mm", "height": "10 mm",
+         "operation": "new_body"},
+        {"id": 2, "name": "Fillet", "type": "fillet", "edges": [[5.0, 0.0, 10.0]],
+         "edge_names": ["F1:side|F1:top"], "radius": "1 mm"}
+    ]});
+    let ir = crate::test_support::design_ir(&document);
+    let plan = crate::test_support::encoder()
+        .plan(
+            EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit("solidcraft:json-v87")),
+        )
+        .expect("cylinder + fillet should regenerate without source fidelity");
+    let mut out = Vec::new();
+    plan.write_to(&mut out).unwrap();
+    let written: Value = cadmpeg_core::serde_erase::json::from_slice(&out).unwrap();
+    assert_eq!(written["features"][1]["type"], "fillet");
+    assert_eq!(written["features"][1]["edge_names"][0], "F1:side|F1:top");
+}
+
+#[test]
+fn curves_profile_decodes_as_entity_and_unreadable_sweep_counts_unread() {
+    let document = json!({"format": "solidcraft/87", "name": "Curves", "units": "mm",
+    "params": [], "features": [
+        {"id": 1, "name": "Sketch1", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XY"},
+         "sketch": {"points": [
+             {"id": "p1", "pos": [0.0, 0.0]},
+             {"id": "p2", "pos": [4.0, 0.0]}],
+          "curves": [
+             {"id": "c1", "type": "ellipse", "c": 0, "m": 1, "r": 2.0}]}},
+        {"id": 2, "name": "Extrude1", "suppressed": false, "type": "extrude", "sketch": 1,
+         "profiles": {"type": "curves", "loops": [["c1"]]},
+         "extent": {"type": "distance", "distance": "5 mm", "direction": "positive"},
+         "operation": "new_body"},
+        {"id": 3, "name": "Path", "suppressed": false, "type": "sketch",
+         "plane": {"type": "origin", "name": "XZ"},
+         "sketch": {"points": [
+             {"id": "p1", "pos": [0.0, 0.0]},
+             {"id": "p2", "pos": [0.0, 10.0]}],
+          "curves": [{"id": "c1", "type": "line", "a": 0, "b": 1}]}},
+        {"id": 4, "name": "Sweep1", "type": "sweep", "sketch": 1,
+         "profiles": {"type": "sided_curves", "loops": [[{"curve": "missing", "side": "left"}]]},
+         "path_sketch": 3, "path": ["c1"], "operation": "new_body"}
+    ]});
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let ops = features(&bytes);
+    let codes = loss_codes(&bytes);
+    let ext_kind = ops[1]["definition"]["operation"]["value"]["profile"]["picks"]["value"][0]
+        ["target"]["kind"]
+        .as_str()
+        .unwrap();
+    assert_eq!(ext_kind, "sketch_entity", "{ops:?}");
+    assert_eq!(unread_selections(&codes), 1, "{codes:?}");
 }

@@ -1178,6 +1178,7 @@ fn constraint(
     map: &SketchEntityMap,
     origin: usize,
     relation: &SketchRelation<Planar>,
+    native_options: &cadmpeg_ir::design::options::NativeOptions,
 ) -> Result<Option<Value>, CodecError> {
     let point = |o| {
         map.point(o, origin)
@@ -1336,21 +1337,94 @@ fn constraint(
             kind,
             operands,
             values,
-        } if kind.as_str() == "solidcraft:arc_length" => {
-            let ([operand], [cadmpeg_ir::design::construction::ScalarDimension::Length(length)]) =
-                (operands.as_slice(), values.as_slice())
+        } if matches!(
+            kind.as_str(),
+            "solidcraft:arc_length"
+                | "solidcraft:angle"
+                | "solidcraft:equal"
+                | "solidcraft:length"
+                | "solidcraft:midpoint"
+        ) =>
+        {
+            use cadmpeg_ir::design::construction::ScalarDimension;
+            use cadmpeg_ir::design::options::NativeOption;
+            let op_type = &kind.as_str()["solidcraft:".len()..];
+            let fields_key = cadmpeg_ir::codec_name!("solidcraft:operand_fields");
+            let Some(NativeOption::Text(Dimension::Literal(field_list))) =
+                native_options.get(&fields_key)
             else {
-                return Err(refuse("arc_length has unsupported operands or values"));
+                return Err(refuse(&format!(
+                    "{op_type} is missing solidcraft:operand_fields"
+                )));
             };
-            let (number, binding) = scalar(
-                source,
-                lineage,
-                length,
-                cadmpeg_ir::scalar::Length::get,
-                " mm",
-            )?;
-            param = binding;
-            json!({"type": "arc_length", "c": curve(operand)?, "value": number})
+            let fields: Vec<_> = field_list.as_str().split(',').collect();
+            if fields.len() != operands.len() {
+                return Err(refuse(&format!(
+                    "{op_type} operand field count does not match operands"
+                )));
+            }
+            let mut out = serde_json::Map::new();
+            out.insert("type".to_owned(), json!(op_type));
+            for (field, operand) in fields.into_iter().zip(operands) {
+                let index = if matches!(field, "p" | "q" | "center") {
+                    point(operand)?
+                } else {
+                    curve(operand)?
+                };
+                out.insert(field.to_owned(), json!(index));
+            }
+            match values.as_slice() {
+                [] => {}
+                [ScalarDimension::Length(length)] => {
+                    let (number, binding) = scalar(
+                        source,
+                        lineage,
+                        length,
+                        cadmpeg_ir::scalar::Length::get,
+                        " mm",
+                    )?;
+                    param = binding;
+                    out.insert("value".to_owned(), json!(number));
+                }
+                [ScalarDimension::Angle(angle)] => {
+                    let (number, binding) = scalar(
+                        source,
+                        lineage,
+                        angle,
+                        cadmpeg_ir::scalar::Angle::get,
+                        " rad",
+                    )?;
+                    param = binding;
+                    out.insert("value".to_owned(), json!(number));
+                }
+                _ => {
+                    return Err(refuse(&format!(
+                        "{op_type} has unsupported values: {values:?}"
+                    )));
+                }
+            }
+            for (opt_key, opt_val) in native_options {
+                if opt_key == &fields_key {
+                    continue;
+                }
+                let Some(key) = opt_key.as_str().strip_prefix("solidcraft:") else {
+                    continue;
+                };
+                let json_val = match opt_val {
+                    NativeOption::Bool(Dimension::Literal(flag)) => json!(flag),
+                    NativeOption::Integer(Dimension::Literal(n)) => json!(n),
+                    NativeOption::Real(Dimension::Literal(n)) => json!(n.get()),
+                    NativeOption::Text(Dimension::Literal(text)) => json!(text.as_str()),
+                    NativeOption::Blank(blank) => json!(blank.as_str()),
+                    _ => {
+                        return Err(refuse(&format!(
+                            "{op_type} option {key} cannot be serialized"
+                        )));
+                    }
+                };
+                out.insert(key.to_owned(), json_val);
+            }
+            Value::Object(out)
         }
         _ => {
             return Err(refuse(&format!(
@@ -1398,6 +1472,7 @@ fn relation_records(
     origin: usize,
     sketch: &SketchId,
     relation: &SketchRelation<Planar>,
+    native_options: &cadmpeg_ir::design::options::NativeOptions,
     constraints: &mut Vec<Value>,
 ) -> Result<(), CodecError> {
     if let SketchRelation::Equal { members } = relation {
@@ -1472,7 +1547,7 @@ fn relation_records(
         }
         return Ok(());
     }
-    if let Some(value) = constraint(source, lineage, map, origin, relation)? {
+    if let Some(value) = constraint(source, lineage, map, origin, relation, native_options)? {
         push_named(constraints, value);
     }
     Ok(())
@@ -2120,6 +2195,7 @@ pub(super) fn record(
             origin_index,
             id,
             relation,
+            &entry.native_options,
             &mut constraints,
         ) {
             Err(CodecError::NotImplemented(reason)) if names_an_axis(relation) => {

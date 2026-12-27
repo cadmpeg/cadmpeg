@@ -74,6 +74,18 @@ pub(super) fn record(
         .as_ref()
         .and_then(Span::one_sided)
         .is_some_and(|(_, against)| against);
+    let check_positive = |label: &str, amount: &Dimension<Length>| -> Result<(), CodecError> {
+        let depth = ir.dimension_value(amount).ok().flatten().map(Length::get);
+        if let Some(depth) = depth {
+            if depth == 0.0 {
+                return Err(refuse(&format!("has a zero {label} depth")));
+            }
+            if depth < 0.0 {
+                return Err(refuse(&format!("has a negative {label} depth")));
+            }
+        }
+        Ok(())
+    };
     match &extrude.span {
         Some(Span::Between { start, end }) => match (start.as_ref(), end.as_ref()) {
             (Limit::AtOrigin, Limit::Amount(amount)) | (Limit::Amount(amount), Limit::AtOrigin) => {
@@ -91,17 +103,8 @@ pub(super) fn record(
                 extent["direction"] = json!(side(reversed ^ against ^ turned));
             }
             (Limit::Amount(second), Limit::Amount(first)) => {
-                for (label, amount) in [("first", first), ("second", second)] {
-                    let depth = ir.dimension_value(amount).ok().flatten().map(Length::get);
-                    if let Some(depth) = depth {
-                        if depth == 0.0 {
-                            return Err(refuse(&format!("has a zero {label} depth")));
-                        }
-                        if depth < 0.0 {
-                            return Err(refuse(&format!("has a negative {label} depth")));
-                        }
-                    }
-                }
+                check_positive("first", first)?;
+                check_positive("second", second)?;
                 extent["distance"] = json!(dim(first)?);
                 extent["distance2"] = json!(dim(second)?);
             }
@@ -113,17 +116,13 @@ pub(super) fn record(
                 }
             }
             (Limit::Amount(second), Limit::ThroughAll) => {
-                let depth = ir.dimension_value(second).ok().flatten().map(Length::get);
-                if let Some(depth) = depth {
-                    if depth <= 0.0 {
-                        return Err(refuse("has a non-positive second depth"));
-                    }
-                }
+                check_positive("second", second)?;
                 extent["distance"] = json!("1 mm");
                 extent["through_all"] = json!(true);
                 extent["distance2"] = json!(dim(second)?);
             }
             (Limit::ThroughAll, Limit::Amount(first)) => {
+                check_positive("first", first)?;
                 extent["distance"] = json!(dim(first)?);
                 extent["through_all2"] = json!(true);
             }
@@ -455,23 +454,8 @@ fn profile_selection(
                 EntityDefinition::Free(curve) => Some(curve),
                 EntityDefinition::Defined { solved, .. } => solved.as_ref(),
             };
-            let side = match geometry {
-                Some(PlanarCurve::Line { .. }) => {
-                    if usage.reversed {
-                        "right"
-                    } else {
-                        "left"
-                    }
-                }
-                Some(PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. }) => {
-                    if usage.reversed {
-                        "outside"
-                    } else {
-                        "inside"
-                    }
-                }
-                _ => return Err(refuse("has an unsupported region curve")),
-            };
+            let side = crate::history::curve_side(geometry, usage.reversed)
+                .ok_or_else(|| refuse("has an unsupported region curve"))?;
             sides
                 .entry(curve)
                 .and_modify(|existing| {
@@ -700,6 +684,16 @@ mod tests {
             assert!(
                 res.is_err(),
                 "two-sided extrude accepted start={bad}: {res:?}"
+            );
+            let mut rev = ext.clone();
+            rev.span = Some(Span::Between {
+                start: Box::new(Limit::ThroughAll),
+                end: Box::new(Limit::Amount(Dimension::Literal(Length::new(bad).unwrap()))),
+            });
+            let res = record(&ir, &lowered.lineage, item, None, &rev, &limits);
+            assert!(
+                res.is_err(),
+                "through-all + amount extrude accepted end={bad}: {res:?}"
             );
         }
     }

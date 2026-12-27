@@ -224,6 +224,29 @@ fn live_plane(
         } else if alignment < 1.0 - FRAME_AGREEMENT {
             return Err(refuse("resolved normal does not match the emitted plane"));
         }
+        if !resolved_frame.agrees(&frame, FRAME_AGREEMENT) {
+            let x_differs = resolved_frame
+                .x_axis
+                .iter()
+                .zip(frame.x_axis)
+                .any(|(left, right)| (left - right).abs() > FRAME_AGREEMENT);
+            let origin_differs = resolved_frame
+                .origin
+                .iter()
+                .zip(frame.origin)
+                .any(|(left, right)| (left - right).abs() > FRAME_AGREEMENT);
+            let what = match (x_differs, origin_differs) {
+                (true, true) => "x_axis and in-plane origin",
+                (true, false) => "x_axis",
+                (false, true) => "in-plane origin",
+                (false, false) => "frame",
+            };
+            lineage.losses.borrow_mut().push(
+                crate::loss::SolidcraftLossCode::WriterDatumFrameAdjusted.note(format!(
+                    "datum plane keeps its emitted SolidCraft frame; its resolved {what} differed"
+                )),
+            );
+        }
     }
     Ok(LoweredPlane {
         plane: json_plane,

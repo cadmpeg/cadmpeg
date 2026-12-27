@@ -910,7 +910,16 @@ impl Inputs<'_> {
     fn section(&self, record: &Value) -> Option<Selection<Ordered>> {
         let sketch = record.get("sketch")?.as_u64()?;
         self.sketches.contains_key(&sketch).then_some(())?;
-        profile(record, sketch)
+        let selection = profile(record, sketch)?;
+        if let Picks::Named(picks) = &selection.picks {
+            let count = picks
+                .as_slice()
+                .iter()
+                .filter(|pick| matches!(pick.target, PickTarget::Native { .. }))
+                .count();
+            self.unread.set(self.unread.get() + count);
+        }
+        Some(selection)
     }
 
     fn sweep(&self, record: &Value) -> Option<FeatureOperation> {

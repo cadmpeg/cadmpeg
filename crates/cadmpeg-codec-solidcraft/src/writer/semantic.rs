@@ -36,6 +36,34 @@ use crate::package::{Package, DOCUMENT_MEMBER, MARKER_MEMBER};
 
 const CACHE_PREFIX: &str = "cache/";
 const PARAMETERS: &str = "parameters";
+pub(crate) const NON_DESIGN_DIGEST: &str = "solidcraft_non_design_local_sha256";
+
+pub(crate) fn non_design_digest_mut(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+) -> Result<cadmpeg_ir::hash::digest::Sha256Digest, CodecError> {
+    let original = std::mem::replace(&mut ir.design, CadIr::empty().design);
+    let result = cadmpeg_ir::hash::document_local_sha256(
+        ctx,
+        ir,
+        ir.source.as_ref(),
+        FORMAT,
+        source_image_id().as_str(),
+    );
+    ir.design = original;
+    let hex = result?;
+    cadmpeg_ir::hash::digest::Sha256Digest::try_from(hex).map_err(|_| {
+        CodecError::Malformed("the SolidCraft non-design digest is no SHA-256 digest".into())
+    })
+}
+
+fn non_design_digest(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+) -> Result<cadmpeg_ir::hash::digest::Sha256Digest, CodecError> {
+    let mut blank = ir.clone();
+    non_design_digest_mut(ctx, &mut blank)
+}
 
 fn refuse(reason: impl Into<String>) -> CodecError {
     CodecError::NotImplemented(reason.into())
@@ -194,26 +222,58 @@ fn json_error(error: &serde_json::Error) -> CodecError {
 pub(super) fn patch(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    fidelity: Option<&cadmpeg_ir::SourceFidelity>,
     image: &[u8],
 ) -> Result<Patch, CodecError> {
     let arena = DecodeArena::new();
     ctx.with_arena(&arena, |ctx| {
         let root = ctx.open_input(image, "SolidCraft retained source image")?;
         let source = Source::open(ctx, root)?;
-        let baseline = admitted(
-            ctx,
-            crate::decode::decode(ctx, root)?,
-            <crate::SolidcraftCodec as CodecBackend>::FORMAT,
-        )?;
-        let records = source.document["params"].as_array();
-        let records = records
+        let expected = fidelity.and_then(|f| f.codec_digests.get(NON_DESIGN_DIGEST));
+        let non_design_unchanged = match expected {
+            Some(expected) => non_design_digest(ctx, ir)? == *expected,
+            None => false,
+        };
+        let records = source.document["params"]
+            .as_array()
             .into_iter()
             .flatten()
             .filter_map(|record| record.get("name").and_then(Value::as_str))
             .collect::<Vec<_>>();
-        let (edits, dropped) = edits(ir, baseline.ir(), &records)?;
-        let mut dropped = dropped_edits(LABEL, &dropped);
-        dropped.extend(edited_elsewhere(ctx, ir, baseline.ir())?);
+        let (edits, mut dropped) = if let (true, Some(object), Some((_, version))) = (
+            non_design_unchanged,
+            source.document.as_object(),
+            source
+                .document
+                .get("format")
+                .and_then(Value::as_str)
+                .and_then(crate::document::design_version),
+        ) {
+            let mut baseline = CadIr::empty();
+            baseline.source = ir.source.clone();
+            let _ = crate::history::decode(
+                ctx,
+                object,
+                version,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &mut baseline,
+                &mut Vec::new(),
+            )?;
+            let (edits, dropped) = edits(ir, &baseline, &records)?;
+            (edits, dropped_edits(LABEL, &dropped))
+        } else {
+            let baseline = admitted(
+                ctx,
+                crate::decode::decode(ctx, root)?,
+                <crate::SolidcraftCodec as CodecBackend>::FORMAT,
+            )?;
+            let (edits, dropped) = edits(ir, baseline.ir(), &records)?;
+            let mut dropped = dropped_edits(LABEL, &dropped);
+            dropped.extend(edited_elsewhere(ctx, ir, baseline.ir())?);
+            (edits, dropped)
+        };
+        let _ = &mut dropped;
         let mut losses = Vec::new();
         let written = if edits.is_empty() {
             None
@@ -300,7 +360,7 @@ impl<'a> Source<'a> {
             )));
         }
         if !provenance.is_empty() {
-            losses.push(SolidcraftLossCode::EntryRetained.note(format!(
+            losses.push(SolidcraftLossCode::ProvenanceStale.note(format!(
                 "{} provenance log member(s) were dropped because the patched document no longer \
                  matches the signed save log",
                 provenance.len()
@@ -556,7 +616,7 @@ mod tests {
         assert!(
             losses
                 .iter()
-                .any(|loss| loss.message.contains("provenance")),
+                .any(|loss| loss.code == crate::loss::SolidcraftLossCode::ProvenanceStale.kind()),
             "{losses:?}"
         );
         let mut out = Vec::new();
@@ -567,6 +627,80 @@ mod tests {
                 .iter()
                 .all(|(name, _)| name != "provenance/log.cbor"),
             "stale provenance/log.cbor was kept"
+        );
+    }
+
+    #[test]
+    fn codec_digests_skips_full_redecode_and_still_catches_non_parameter_edits() {
+        let source = crate::test_support::container(&rectangle(), &[("notes.txt", b"sentinel\n")]);
+        let (mut ir, _, fidelity) = crate::SolidcraftCodec
+            .decode(&mut Cursor::new(&source), &design_options())
+            .unwrap()
+            .into_parts();
+        assert!(
+            fidelity
+                .codec_digests
+                .contains_key(super::NON_DESIGN_DIGEST),
+            "missing {}: {:?}",
+            super::NON_DESIGN_DIGEST,
+            fidelity.codec_digests
+        );
+        let width = ir
+            .design
+            .parameters
+            .iter()
+            .find(|p| p.name.as_ref().is_some_and(|n| n.as_str() == "w"))
+            .unwrap()
+            .id
+            .clone();
+        ir.edit(&Strictness::default())
+            .unwrap()
+            .set_dimension(
+                &width,
+                Literal::Number {
+                    value: FiniteReal::new(35.0).unwrap(),
+                    unit: Unit::from(UnitSymbol::Mm),
+                },
+            )
+            .unwrap();
+        let clean = crate::test_support::encoder()
+            .plan(EncodeInput::new(&ir, Some(&fidelity)).with_target(TargetRequest::Inherit))
+            .unwrap();
+        let mut out = Vec::new();
+        clean.write_to(&mut out).unwrap();
+        assert!(
+            clean
+                .report()
+                .losses
+                .iter()
+                .all(|l| l.code.to_string() != "export/edit.dropped"),
+            "unexpected dropped edit: {:?}",
+            clean.report().losses
+        );
+
+        let mut edited = ir.clone();
+        edited
+            .geometry
+            .points
+            .push(cadmpeg_ir::topology::Point::new(
+                "test:model:point#extra".try_into().unwrap(),
+                cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
+                    .unwrap(),
+                None,
+            ));
+        let dirty = crate::test_support::encoder()
+            .plan(EncodeInput::new(&edited, Some(&fidelity)).with_target(TargetRequest::Inherit))
+            .unwrap();
+        assert!(
+            dirty
+                .report()
+                .losses
+                .iter()
+                .any(|l| l.code.to_string().contains("edit.dropped")
+                    || l.message.contains("outside its records")
+                    || l.message.contains("keeps these records")),
+            "non-parameter edit was missed: {:?}",
+            dirty.report().losses
         );
     }
 }
