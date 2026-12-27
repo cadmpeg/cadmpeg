@@ -3294,7 +3294,6 @@ mod tests {
     fn distance_operands_outside_the_native_constraints_stay_refused() {
         use cadmpeg_ir::design::dimension::Dimension;
         use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Operand, SketchRelation};
-        use cadmpeg_ir::design::selection::PrincipalEntity;
         use cadmpeg_ir::scalar::Length;
         use cadmpeg_test_support::design;
 

@@ -227,6 +227,7 @@ fn a_construction_axis_does_not_cost_the_design() {
             element: DatumElement::Axis(axis),
             link: None,
             native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
         };
         design::push_feature(ir, "Axis", FeatureOperation::Datum(Box::new(datum)));
     };
