@@ -58,5 +58,15 @@ fn a_pair_without_an_answer_stops_the_search() {
 fn no_loops_have_no_regions() {
     let nesting = Nesting::new(0, |_, _| true);
     assert_eq!(nesting.deepest(), 0);
+    assert_eq!(nesting.outermost(), None);
     assert_eq!(regions(&nesting), []);
+}
+
+#[test]
+fn the_outermost_loop_is_the_only_one_that_no_loop_holds() {
+    let holes = [(-2.0, 1.0), (2.0, 1.0)];
+    let within = |outer: (f64, f64)| circles(&[holes[0], outer, holes[1]]).outermost();
+    assert_eq!(within((0.0, 5.0)), Some(1));
+    assert_eq!(within((-2.0, 2.0)), None);
+    assert_eq!(Nesting::new(2, |_, _| true).outermost(), None);
 }

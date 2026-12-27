@@ -14,7 +14,7 @@ use cadmpeg_f3d_native::records::configuration::table::{
     ColumnTarget, ConfigurationRow, ConfigurationTable, ConfiguredValue,
 };
 use cadmpeg_f3d_native::records::configuration::{DesignConfiguration, DesignConfigurationKind};
-use cadmpeg_ir::design::edit::Value;
+use cadmpeg_ir::design::expr_eval::Value;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};

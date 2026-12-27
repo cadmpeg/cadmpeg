@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scoped lookup of borrowed identity text.
 
-use std::collections::{hash_map::Entry, HashMap};
+use std::collections::{hash_map::Entry, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 /// Fast deterministic hasher for bounded internal document identity tables.
@@ -309,6 +309,18 @@ impl<T> IdentitySet for BorrowedIdentities<'_, T> {
 impl IdentitySet for super::ModelIndex<'_> {
     fn contains(&self, id: &str) -> bool {
         super::ModelIndex::contains(self, id, super::StandardIndex)
+    }
+}
+
+impl IdentitySet for BTreeSet<&str> {
+    fn contains(&self, id: &str) -> bool {
+        self.contains(id)
+    }
+}
+
+impl IdentitySet for HashSet<&str, FastBuildHasher> {
+    fn contains(&self, id: &str) -> bool {
+        self.contains(id)
     }
 }
 

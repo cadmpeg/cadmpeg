@@ -85,29 +85,64 @@ fn is_keyword(word: &str) -> bool {
 
 pub(crate) const STORED: char = '\u{3}';
 
-pub(crate) fn parse_layer(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Layer, CodecError> {
-    parse_written_layer(ctx, bytes, Vec::new())
+/// The syntax error that ends the reading of a layer, and the offset of the
+/// first byte that no prim of the layer holds.
+pub(crate) struct Cut {
+    pub(crate) offset: usize,
+    pub(crate) error: CodecError,
 }
 
+fn encoding_error(error: std::str::Utf8Error) -> CodecError {
+    CodecError::malformed(format_args!(
+        "usda: byte {} is not valid UTF-8",
+        error.valid_up_to()
+    ))
+}
+
+/// Reads a layer up to its first syntax error. An error before the end of
+/// the first prim refuses the layer.
+pub(crate) fn read_layer(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+) -> Result<(Layer, Option<Cut>), CodecError> {
+    let (text, encoding) = match std::str::from_utf8(bytes) {
+        Ok(text) => (text, None),
+        Err(error) => {
+            let valid = bytes.get(..error.valid_up_to()).unwrap_or_default();
+            let text = std::str::from_utf8(valid).unwrap_or_default();
+            (text, Some(encoding_error(error)))
+        }
+    };
+    let mut parser = Parser::new(ctx, text, Vec::new());
+    let read = parser.layer();
+    let (mut layer, cut) = match (encoding.filter(|_| parser.at_end()), read) {
+        (None, read) => (read?, parser.cut),
+        (Some(error), Ok(layer)) if !layer.prims.is_empty() => {
+            let offset = parser.cut.map_or(text.len(), |cut| cut.offset);
+            (layer, Some(Cut { offset, error }))
+        }
+        (Some(error), Ok(_) | Err(CodecError::Malformed(_))) | (_, Err(error)) => {
+            return Err(error)
+        }
+    };
+    layer.cut = cut.is_some();
+    Ok((layer, cut))
+}
+
+/// Reads a layer that this crate wrote, whose `stored` values stand outside
+/// the text.
 pub(crate) fn parse_written_layer(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     stored: Vec<Value>,
 ) -> Result<Layer, CodecError> {
-    let text = std::str::from_utf8(bytes).map_err(|error| {
-        CodecError::malformed(format_args!(
-            "usda: byte {} is not valid UTF-8",
-            error.valid_up_to()
-        ))
-    })?;
-    let mut parser = Parser {
-        ctx,
-        text,
-        bytes: text.as_bytes(),
-        pos: 0,
-        stored: stored.into_iter().map(Some).collect(),
-    };
-    parser.layer()
+    let text = std::str::from_utf8(bytes).map_err(encoding_error)?;
+    let mut parser = Parser::new(ctx, text, stored);
+    let layer = parser.layer()?;
+    match parser.cut {
+        Some(cut) => Err(cut.error),
+        None => Ok(layer),
+    }
 }
 
 struct Parser<'c, 'a, 't> {
@@ -116,11 +151,33 @@ struct Parser<'c, 'a, 't> {
     bytes: &'t [u8],
     pos: usize,
     stored: Vec<Option<Value>>,
+    cut: Option<Cut>,
 }
 
 type Parsed<T> = Result<T, CodecError>;
 
-impl<'t> Parser<'_, '_, 't> {
+impl<'c, 'a, 't> Parser<'c, 'a, 't> {
+    fn new(ctx: &'c DecodeContext<'a>, text: &'t str, stored: Vec<Value>) -> Self {
+        Self {
+            ctx,
+            text,
+            bytes: text.as_bytes(),
+            pos: 0,
+            stored: stored.into_iter().map(Some).collect(),
+            cut: None,
+        }
+    }
+
+    /// Ends the layer at a syntax error in the bytes from `offset`, where
+    /// complete prims before it are `kept`.
+    fn end_at(&mut self, offset: usize, error: CodecError, kept: bool) -> Parsed<()> {
+        if !kept || !matches!(error, CodecError::Malformed(_)) {
+            return Err(error);
+        }
+        self.cut = Some(Cut { offset, error });
+        Ok(())
+    }
+
     fn fail<T>(&self, expected: &str) -> Parsed<T> {
         Err(self.error_at(self.pos, expected))
     }
@@ -1201,28 +1258,45 @@ impl<'t> Parser<'_, '_, 't> {
         if self.peek() == Some(b'(') {
             layer.metadata = self.metadata_block(Self::layer_meta_item)?;
         }
-        loop {
-            self.skip_multiline()?;
-            if self.at_end() {
-                return Ok(layer);
-            }
-            if self.eat_keyword("reorder") {
-                self.token_separator()?;
-                self.require_keyword("rootPrims")?;
-                self.assignment()?;
-                layer.root_order = Some(self.name_list()?);
-                self.skip_single_line()?;
-                if !self.at_end() && !matches!(self.peek(), Some(b'\n' | b'\r' | b';')) {
-                    return self.fail("a line end after `reorder rootPrims`");
-                }
-                continue;
-            }
-            layer.prims.push(self.prim_spec()?);
-            self.skip_single_line()?;
-            if !self.at_end() && !self.peek().is_some_and(Self::is_line_end) {
-                return self.fail("a line end after a root prim");
+        while self.cut.is_none() {
+            let mut start = self.pos;
+            match self.root_statement(&mut layer, &mut start) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(error) => self.end_at(start, error, !layer.prims.is_empty())?,
             }
         }
+        Ok(layer)
+    }
+
+    /// Reads one statement of the layer, or returns false at its end. A prim
+    /// that is read moves `start` to its end.
+    fn root_statement(&mut self, layer: &mut Layer, start: &mut usize) -> Parsed<bool> {
+        self.skip_multiline()?;
+        if self.at_end() {
+            return Ok(false);
+        }
+        if self.eat_keyword("reorder") {
+            self.token_separator()?;
+            self.require_keyword("rootPrims")?;
+            self.assignment()?;
+            layer.root_order = Some(self.name_list()?);
+            self.skip_single_line()?;
+            if !self.at_end() && !matches!(self.peek(), Some(b'\n' | b'\r' | b';')) {
+                return self.fail("a line end after `reorder rootPrims`");
+            }
+            return Ok(true);
+        }
+        layer.prims.push(self.prim_spec()?);
+        if self.cut.is_some() {
+            return Ok(true);
+        }
+        *start = self.pos;
+        self.skip_single_line()?;
+        if !self.at_end() && !self.peek().is_some_and(Self::is_line_end) {
+            return self.fail("a line end after a root prim");
+        }
+        Ok(true)
     }
 
     fn at_prim_spec(&self) -> bool {
@@ -1277,7 +1351,6 @@ impl<'t> Parser<'_, '_, 't> {
         };
         self.require(b'{', "`{` to open the prim body")?;
         let body = self.prim_body()?;
-        self.require(b'}', "`}` to close the prim body")?;
         Ok(PrimSpec {
             specifier,
             type_name,
@@ -1288,31 +1361,52 @@ impl<'t> Parser<'_, '_, 't> {
         })
     }
 
+    /// The statements of a prim body and its `}`. A body that a syntax error
+    /// ends keeps its complete children.
     fn prim_body(&mut self) -> Parsed<PrimBody> {
         let mut body = PrimBody::default();
-        loop {
-            self.skip_multiline()?;
-            if self.peek() == Some(b'}') || self.at_end() {
-                return Ok(body);
+        while self.cut.is_none() {
+            let mut start = self.pos;
+            match self.body_statement(&mut body, &mut start) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(error) => self.end_at(start, error, !body.children.is_empty())?,
             }
-            if self.at_prim_spec() {
-                body.children.push(self.prim_spec()?);
+        }
+        Ok(body)
+    }
+
+    /// Reads one statement of a prim body, or its `}` and returns false. A
+    /// child that is read moves `start` to its end.
+    fn body_statement(&mut self, body: &mut PrimBody, start: &mut usize) -> Parsed<bool> {
+        self.skip_multiline()?;
+        if self.eat(b'}') {
+            return Ok(false);
+        }
+        if self.at_end() {
+            return self.fail("`}` to close the prim body");
+        }
+        if self.at_prim_spec() {
+            body.children.push(self.prim_spec()?);
+            if self.cut.is_none() {
+                *start = self.pos;
                 self.end_line_statement()?;
-                continue;
             }
-            if self.at_keyword("variantSet") {
-                body.variant_sets.push(self.variant_set()?);
+            return Ok(true);
+        }
+        if self.at_keyword("variantSet") {
+            body.variant_sets.push(self.variant_set()?);
+            if self.cut.is_none() {
                 self.end_line_statement()?;
-                continue;
             }
-            if self.at_keyword("reorder") && self.order_statement(&mut body)? {
-                self.end_statement()?;
-                continue;
-            }
+            return Ok(true);
+        }
+        if !(self.at_keyword("reorder") && self.order_statement(body)?) {
             self.ctx.charge_entities(1, "usda_property")?;
             body.properties.push(self.property_spec()?);
-            self.end_statement()?;
         }
+        self.end_statement()?;
+        Ok(true)
     }
 
     /// The end of a prim or variant-set statement: a line end (§5.2).
@@ -1385,12 +1479,14 @@ impl<'t> Parser<'_, '_, 't> {
             };
             self.require(b'{', "`{` to open the variant")?;
             let body = self.prim_body()?;
-            self.require(b'}', "`}` to close the variant")?;
             variants.push(Variant {
                 name: variant_name,
                 metadata,
                 body,
             });
+            if self.cut.is_some() {
+                return Ok(VariantSet { name, variants });
+            }
         }
     }
 

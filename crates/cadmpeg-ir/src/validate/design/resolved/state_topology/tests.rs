@@ -5,6 +5,7 @@ use crate::document::{CadIr, Topology};
 use crate::geometry::analytic::CircleCurve;
 use crate::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use crate::math::{Point3, Vector3};
+use crate::queries::design::DesignRecords;
 use crate::report::check::Check;
 use crate::report::Severity;
 use crate::topology::{Edge, EdgeEnds, FaceLoops, Loop, Shell};
@@ -13,7 +14,6 @@ use crate::validate::design::fixture::{
     assert_finding, assert_no_design_finding, design_findings, document, family_findings, id,
     set_base,
 };
-use crate::validate::design::records::DesignRecords;
 
 fn delta(ir: &mut CadIr) -> &mut Topology {
     &mut ir.design.evaluations[0]

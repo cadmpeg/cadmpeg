@@ -11,11 +11,12 @@ use super::feature_states::{last_states, FeatureStates, StateIndex};
 use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::{endpoint_index, BoundaryEdges, EdgeEndpoints, TopologyQueryCache};
 use super::topology_rows::{plane_of_surface, surface_of_face};
-use super::vertex_recipes::{common_recipe_vertex, input_state, unique_historical_vertex_position};
+use super::vertex_recipes::{common_recipe_vertex, input_state};
 use crate::design::decode::operands::datum_inputs::{
     DatumInputName, DatumInputPick, DatumLocus, DatumRecipe,
 };
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::dimensions::reference_lanes;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
@@ -102,6 +103,7 @@ pub(super) fn visit_datum_input_group<'a>(
         return;
     };
     let mut queries = TopologyQueryCache::default();
+    let positions = VertexPositions::new(topology);
     let (limits, jobs): (Vec<&DatumInputJob<'_>>, Vec<&DatumInputJob<'_>>) = jobs
         .iter()
         .copied()
@@ -110,7 +112,7 @@ pub(super) fn visit_datum_input_group<'a>(
         let mut names = job.recipe.references.clone();
         match common_recipe_vertex(&mut names, topology, recipe_topologies, &mut queries) {
             Ok(vertex) => out.extend(vertex.and_then(|slot| {
-                let position = unique_historical_vertex_position(slot, topology)?;
+                let position = positions.position(slot)?;
                 Some(Ok(Found {
                     pick: job.pick,
                     history: history_index,
@@ -235,6 +237,7 @@ struct Surroundings<'a> {
     edge_faces: HashMap<i64, BTreeSet<i64>>,
     vertex_faces: HashMap<i64, BTreeSet<i64>>,
     ends: EdgeEndpoints,
+    vertices: VertexPositions,
 }
 
 impl<'a> Surroundings<'a> {
@@ -257,6 +260,7 @@ impl<'a> Surroundings<'a> {
             edge_faces,
             vertex_faces,
             ends,
+            vertices: VertexPositions::new(topology),
         }
     }
 
@@ -401,7 +405,7 @@ impl<'a> Surroundings<'a> {
             DesignDatumEntityKind::Edge => self.edge_agrees(slot, locus),
             DesignDatumEntityKind::Vertex => {
                 matches!(locus, DatumLocus::Point(point)
-                    if unique_historical_vertex_position(slot, self.topology)
+                    if self.vertices.position(slot)
                         .is_some_and(|vertex| vertex.distance(point) <= EPS_DATUM_INPUT_MM))
             }
         }
@@ -470,13 +474,7 @@ impl<'a> Surroundings<'a> {
     }
 
     fn straight_edge(&self, edge: i64) -> Option<(Point3, Vector3)> {
-        let [start, end] = self
-            .ends
-            .get(&edge)
-            .copied()
-            .flatten()?
-            .map(|vertex| unique_historical_vertex_position(vertex, self.topology));
-        let (start, end) = (start?, end?);
+        let [start, end] = self.vertices.edge_ends(edge)?;
         let direction = end.vector_from(start).unit()?;
         let interior = self
             .topology

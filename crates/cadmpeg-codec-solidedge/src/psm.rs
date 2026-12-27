@@ -265,14 +265,6 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
     }
     let mut found = None;
     for expected in 0..count {
-        let name_len = usize::try_from(View::u32_le_at(
-            bytes,
-            at.checked_add(cluster_table_entry::NAME_LEN)?,
-        )?)
-        .ok()?;
-        if name_len < 2 || name_len % 2 != 0 {
-            return None;
-        }
         if *bytes.get(at.checked_add(cluster_table_entry::FLAG)?)?
             != cluster_table_entry::FLAG_VALUE
         {
@@ -291,9 +283,14 @@ fn cluster_zero_ids(bytes: &[u8]) -> Option<Vec<u32>> {
             at.checked_add(cluster_table_entry::LEN)?,
             4,
         )?;
-        let name_end = name_at.checked_add(name_len)?;
-        let name_raw = bytes.get(name_at..name_end)?;
-        if name_raw.get(name_len - 2..) != Some(&[0, 0]) {
+        let (name_raw, name_end) = crate::counted_rows(
+            bytes,
+            at.checked_add(cluster_table_entry::NAME_LEN)?,
+            name_at,
+            1,
+        )?;
+        let name_len = name_raw.len();
+        if name_len % 2 != 0 || name_raw.get(name_len.checked_sub(2)?..) != Some(&[0, 0]) {
             return None;
         }
         let name = crate::utf16le(&name_raw[..name_len - 2])?;
