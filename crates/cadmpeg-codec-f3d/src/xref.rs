@@ -1005,11 +1005,7 @@ fn occurrence_records<'a>(
 ) -> Result<OccurrenceRecords<'a>, XrefFailure> {
     let in_stream = |error| XrefFailure::entry(entry, error);
     let bytes = scan.entry_bytes(entry).map_err(in_stream)?;
-    let meta_entry = entry.strip_suffix("BulkStream.dat").and_then(|prefix| {
-        scan.entries
-            .iter()
-            .find(|candidate| candidate.name.strip_prefix(prefix) == Some("MetaStream.dat"))
-    });
+    let meta_entry = scan.paired_meta(entry);
     let (serializer_magic, headers, carriers, posed) = if let Some(meta_entry) = meta_entry {
         let in_meta = |error| XrefFailure::entry(&meta_entry.name, error);
         let meta = scan.parsed_metastream(&meta_entry.name).map_err(in_meta)?;

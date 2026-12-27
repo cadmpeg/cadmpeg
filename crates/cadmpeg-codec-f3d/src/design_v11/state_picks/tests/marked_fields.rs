@@ -51,7 +51,14 @@ pub(super) fn resolve_with_head_consumed(
         inputs: *inputs,
         head_consumed,
     };
-    let cleared = super::super::resolve(ir, records, &request, marks, losses)?;
+    let cleared = super::super::resolve(
+        ir,
+        records,
+        &request,
+        &cadmpeg_core::decode::ResourceLimits::default(),
+        marks,
+        losses,
+    )?;
     assert_marks_name_fields(ir, marks);
     Ok(cleared)
 }

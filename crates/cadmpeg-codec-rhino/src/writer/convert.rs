@@ -1880,12 +1880,8 @@ pub(super) fn convert_scope(
         .map(|loop_| (loop_.id.as_str(), loop_))
         .collect::<HashMap<_, _>>();
 
-    let mut curve_users = HashMap::<&str, usize>::new();
-    for edge in &geometry.edges {
-        if let Some(curve) = edge.curve() {
-            *curve_users.entry(curve.as_str()).or_default() += 1;
-        }
-    }
+    let shared_curves =
+        cadmpeg_core::decode::repeated_keys(geometry.edges.iter().filter_map(|edge| edge.curve()));
     let mut edge_curves = BTreeMap::<&str, SolvedCurveGeometry>::new();
     let mut edge_failures = BTreeMap::<&str, String>::new();
     let mut rejoined = Vec::new();
@@ -1906,7 +1902,7 @@ pub(super) fn convert_scope(
         };
         match converted {
             Ok(None) => {}
-            Ok(Some(_)) if edge.curve().is_some_and(|id| curve_users[id.as_str()] > 1) => {
+            Ok(Some(_)) if edge.curve().is_some_and(|id| shared_curves.contains(id)) => {
                 edge_failures.insert(
                     edge.id.as_str(),
                     "its curve is shared by several edges and needs its own NURBS form".into(),
@@ -1926,12 +1922,13 @@ pub(super) fn convert_scope(
         }
     }
 
-    let mut pcurve_users = HashMap::<&str, usize>::new();
-    for coedge in &geometry.coedges {
-        for use_ in &coedge.pcurves {
-            *pcurve_users.entry(use_.pcurve.as_str()).or_default() += 1;
-        }
-    }
+    let shared_pcurves = cadmpeg_core::decode::repeated_keys(
+        geometry
+            .coedges
+            .iter()
+            .flat_map(|coedge| &coedge.pcurves)
+            .map(|use_| use_.pcurve.as_str()),
+    );
     let mut dropped = Vec::new();
     let mut plans = BTreeMap::<&str, FacePlan>::new();
     let mut assumed_bands = Vec::new();
@@ -2116,7 +2113,7 @@ pub(super) fn convert_scope(
                     }
                     Some(pcurve)
                         if !matches!(pcurve.form, PcurveForm::AsIs)
-                            && pcurve_users.get(pcurve.id.as_str()).copied().unwrap_or(0) > 1 =>
+                            && shared_pcurves.contains(pcurve.id.as_str()) =>
                     {
                         return Err(format!(
                             "pcurve {} is shared by several coedges and needs its own NURBS form",

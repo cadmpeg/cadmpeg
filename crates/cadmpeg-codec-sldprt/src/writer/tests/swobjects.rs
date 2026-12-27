@@ -238,28 +238,6 @@ fn semantic_writer_emits_face_records_deterministically() {
 }
 
 #[test]
-fn the_metadata_projection_cannot_hold_a_length_that_overflows_in_source_units() {
-    use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-
-    let attribute = SourceAttribute {
-        values: vec![
-            Some(AttributeValue::vector([1.0e10, 2.0, 3.0]).unwrap()),
-            Some(AttributeValue::vector([0.0, 0.0, 1.0, 1.0, 0.0, 0.0]).unwrap()),
-        ],
-        ..SourceAttribute::new(
-            mint::<cadmpeg_ir::ids::AttributeId>("sldprt:metadata:default_reference_plane#0"),
-            AttributeTarget::Document.into(),
-            "default_reference_plane".into(),
-        )
-    };
-    assert!(crate::writer::MetadataRecord::project(&attribute, 0.001, |_| Ok(())).is_ok());
-    assert!(matches!(
-        crate::writer::MetadataRecord::project(&attribute, 1.0e300, |_| Ok(())),
-        Err(Unwritten::Unrepresentable)
-    ));
-}
-
-#[test]
 fn retained_part_edits_require_root_ownership_and_preserve_scalar_form() {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
     for (payload, offset, values) in [
@@ -310,7 +288,6 @@ fn retained_part_edits_require_root_ownership_and_preserve_scalar_form() {
             &annotations,
             &owners,
             &mut sections,
-            1.0,
             &mut unwritten,
         );
         assert_eq!(unwritten.reason(id), Some(Unwritten::NoSerializer));
@@ -370,13 +347,13 @@ fn generated_metadata_skips_each_record_it_cannot_hold() {
             "default_reference_plane",
             4,
             vec![
-                AttributeValue::vector([1.0, 2.0, 3.0]).unwrap(),
+                AttributeValue::vector([1000.0, 2000.0, 3000.0]).unwrap(),
                 AttributeValue::vector([1.0, 0.0, 0.0, 0.0, 1.0, 0.0]).unwrap(),
             ],
         ),
     ]);
     let mut unwritten = UnwrittenAttributes::default();
-    let (objects, units) = crate::writer::metadata_payloads(&ir, 1.0, false, &mut unwritten);
+    let (objects, units) = crate::writer::metadata_payloads(&ir, false, &mut unwritten);
     assert_eq!(objects, reference_plane_record());
     assert_eq!(units, None);
     for (id, reason) in [
@@ -633,7 +610,7 @@ fn a_part_record_word_wider_than_32_bits_is_a_value_unwritable() {
         )
     };
     assert!(matches!(
-        crate::writer::MetadataRecord::project(&attribute, 1.0, |_| Ok(())),
+        crate::writer::MetadataRecord::project(&attribute, |_| Ok(())),
         Err(Unwritten::TooWide)
     ));
     let mut unwritten = UnwrittenAttributes::default();

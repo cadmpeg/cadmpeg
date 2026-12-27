@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The nodes of the model history, in the form their records state them.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -200,19 +200,17 @@ pub(crate) fn project_model_nodes(
     segments: &[BrepSegmentName],
     first_ordinal: u64,
 ) -> Result<Vec<Node>, CodecError> {
-    let mut document_roots = HashMap::<&str, usize>::new();
-    for root in roots {
-        if root_role(root, segments) == Some(BrepSegmentRole::Document) {
-            *document_roots
-                .entry(root.identity.segment_token.as_str())
-                .or_default() += 1;
-        }
-    }
+    let single_documents = cadmpeg_core::decode::unique_keys(
+        roots
+            .iter()
+            .filter(|root| root_role(root, segments) == Some(BrepSegmentRole::Document))
+            .map(|root| root.identity.segment_token.as_str()),
+    );
     let mut nodes = Vec::new();
     let mut ordinal = first_ordinal;
     for root in roots {
         if root_role(root, segments) != Some(BrepSegmentRole::FlatPattern)
-            || document_roots.get(root.identity.segment_token.as_str()) != Some(&1)
+            || !single_documents.contains(root.identity.segment_token.as_str())
         {
             continue;
         }
