@@ -513,24 +513,27 @@ fn blend_on_a_coarse_spine() -> CadIr {
         ),
         None,
     ));
-    geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-        NurbsCurve::from_lanes(
-            2,
-            vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0],
-            [
-                [RADIUS, 0.0],
-                [RADIUS - 0.4, 0.5],
-                [RADIUS, 1.0],
-                [RADIUS - 0.4, 1.5],
-                [RADIUS, 2.0],
-            ]
-            .map(|[y, z]| Point3::new(0.0, y, z))
-            .to_vec(),
-            None,
-            false,
-        )
-        .unwrap(),
-    ));
+    geometry.curves[0].geometry = CurveGeometry::Procedural {
+        construction: id!(ProceduralCurveId, "spine-construction"),
+        cache: Some(SolvedCurveGeometry::Nurbs(
+            NurbsCurve::from_lanes(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0],
+                [
+                    [RADIUS, 0.0],
+                    [RADIUS - 0.4, 0.5],
+                    [RADIUS, 1.0],
+                    [RADIUS - 0.4, 1.5],
+                    [RADIUS, 2.0],
+                ]
+                .map(|[y, z]| Point3::new(0.0, y, z))
+                .to_vec(),
+                None,
+                false,
+            )
+            .unwrap(),
+        )),
+    };
     geometry.procedural_curves[0].edit_definition(|definition| {
         let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
             panic!("the fixture's spine is an intersection");
