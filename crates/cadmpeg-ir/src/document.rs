@@ -2376,7 +2376,9 @@ fn add_procedural_slot<'text, C, P>(
     )
 }
 
-fn check_ir_version<E: serde::de::Error>(version: Option<&serde_json::Value>) -> Result<(), E> {
+pub(crate) fn check_ir_version<E: serde::de::Error>(
+    version: Option<&serde_json::Value>,
+) -> Result<(), E> {
     if version.and_then(serde_json::Value::as_str) != Some(IR_VERSION) {
         return Err(E::custom(legacy::unsupported_version(version)));
     }
