@@ -584,8 +584,8 @@ fn records_without_scope(
 
 /// The loss for the `records` of one feature type that have no admitted scope.
 /// `listed` holds the records that the timeline items of the stream perform; a
-/// record outside it belongs to another record, whose reader states it. A
-/// stream without a timeline that names items reports every record.
+/// record outside it is no step of its own. Without `listed` every record is
+/// reported.
 fn unread_records_loss(
     family: &str,
     records: &BTreeSet<u32>,

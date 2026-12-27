@@ -23,7 +23,9 @@ use crate::layout::current_extrude_operation_fields as operation_fields;
 use crate::layout::sketch_extrude_boolean_scope_frame as boolean_frame;
 use crate::loss::F3dLossCode;
 use crate::metastream::{primary_record_frames, MetaStream, PrimaryRecordFrame};
-use cadmpeg_f3d_native::bytes::{take_reference, TYPED_LOCAL_REFERENCE_LEN};
+use cadmpeg_f3d_native::bytes::{
+    lp_ascii_filtered_view, take_reference, TYPED_LOCAL_REFERENCE_LEN,
+};
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::feature::combine::DesignCombineBodyNode;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayloadMut};
@@ -406,18 +408,30 @@ pub(super) fn removals_of_listed_items(
         .collect())
 }
 
-/// The records that the timeline items of a stream perform: each item, and
-/// each scope of the type of the item that the linked-scope table links to it.
-/// `None` where no timeline record names an item.
+/// The records that the timeline items of a stream perform: each item, each
+/// scope of the type of the item that the linked-scope table links to it, and
+/// the `Base Feature` scope that a body-to-component item owns. `None` where
+/// the timeline names no item, or where one of its records does not read.
 pub(in crate::design::decode) fn listed_operations(
     bytes: &[u8],
     meta: &MetaStream,
 ) -> Result<Option<HashSet<u64>>, CodecError> {
-    let frames = primary_record_frames(meta, bytes.len())?
+    let frames: HashMap<u64, PrimaryRecordFrame> = primary_record_frames(meta, bytes.len())?
         .into_iter()
         .map(|frame| (frame.entity_id, frame))
         .collect();
-    let mut listed = timeline_records(bytes, meta, &frames);
+    let mut listed = HashSet::new();
+    for record in entities_of(meta, |guid| {
+        FEATURE_TIMELINE_TYPE_GUID.eq_ignore_ascii_case(guid)
+    }) {
+        let Some(items) = frames
+            .get(&record)
+            .and_then(|frame| timeline_items(bytes, *frame))
+        else {
+            return Ok(None);
+        };
+        listed.extend(items);
+    }
     if listed.is_empty() {
         return Ok(None);
     }
@@ -436,7 +450,39 @@ pub(in crate::design::decode) fn listed_operations(
             .eq_ignore_ascii_case(types.get(&item)?)
             .then_some(scope)
     }));
+    let base_features = entities_of(meta, |guid| {
+        BASE_FEATURE_TYPE_GUID.eq_ignore_ascii_case(guid)
+    });
+    let owned = entities_of(meta, |guid| {
+        BODY_TO_COMPONENT_TYPE_GUID.eq_ignore_ascii_case(guid)
+    })
+    .intersection(&listed)
+    .flat_map(|object| named_records(bytes, &frames, *object))
+    .filter(|record| base_features.contains(record))
+    .collect::<Vec<_>>();
+    listed.extend(owned);
     Ok(Some(listed))
+}
+
+/// The items of a timeline record: the references of its counted run, which
+/// follows the reference to the context of the timeline.
+fn timeline_items(bytes: &[u8], frame: PrimaryRecordFrame) -> Option<Vec<u64>> {
+    let bytes = bytes.get(..frame.member_end)?;
+    let (_, after_tag) = lp_ascii_filtered_view(bytes, frame.start, 3..=3, u8::is_ascii_digit)?;
+    let name_at = after_tag.checked_add(size_of::<u64>())?;
+    let (_, payload) = lp_ascii_filtered_view(bytes, name_at, 0..=2000, u8::is_ascii_graphic)?;
+    let mut at = payload.checked_add(2)?;
+    take_reference(bytes, &mut at)?.into_local()?;
+    let count = View::u32_le_at(bytes, at)?;
+    at = at.checked_add(size_of::<u32>())?;
+    let mut items = Vec::new();
+    for _ in 0..count {
+        let reference = take_reference(bytes, &mut at)?;
+        if reference.target().is_some() {
+            items.push(reference.into_local()?.0);
+        }
+    }
+    Some(items)
 }
 
 fn linking_items(
