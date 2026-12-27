@@ -73,6 +73,7 @@ pub(crate) enum CreoLossCode {
     AngularEndpointLiteralUnresolved,
     CylinderRotationEnvelopeUnresolved,
     CylinderPointOutlineAssumed,
+    PlaneOutlineAssumed,
     CylinderPositionAssumed,
     ActiveBoundaryPlaneUnresolved,
     RevolutionCarrierUnresolved,
@@ -275,6 +276,7 @@ impl CreoLossCode {
             Self::PlaneCarrierUnresolved => "geometry.plane-carrier-unresolved",
             Self::PrototypeLocalSystemUnresolved => "geometry.prototype-local-system-unresolved",
             Self::CylinderPointOutlineAssumed => "geometry.cylinder-point-outline-assumed",
+            Self::PlaneOutlineAssumed => "geometry.plane-outline-assumed",
             Self::CylinderPositionAssumed => "geometry.cylinder-position-assumed",
             Self::CylinderRotationFrameUnresolved => "geometry.cylinder-rotation-frame-unresolved",
             Self::TwoChartScalarFrameUnresolved => "geometry.two-chart-scalar-frame-unresolved",
@@ -480,6 +482,7 @@ impl CreoLossCode {
             | Self::AngularEndpointLiteralUnresolved
             | Self::CylinderRotationEnvelopeUnresolved
             | Self::CylinderPointOutlineAssumed
+            | Self::PlaneOutlineAssumed
             | Self::CylinderPositionAssumed
             | Self::ActiveBoundaryPlaneUnresolved
             | Self::RevolutionCarrierUnresolved
@@ -684,6 +687,7 @@ impl CreoLossCode {
             Self::CountFramedCurveCarrierUnverified
             | Self::PeriodicTwinCarrierAssumed
             | Self::CylinderPointOutlineAssumed
+            | Self::PlaneOutlineAssumed
             | Self::CylinderPositionAssumed
             | Self::SplineRowExtentsAssumed => LossTaxonomy::CarrierAxisInferred,
             Self::TopologyIncompleteComponents
