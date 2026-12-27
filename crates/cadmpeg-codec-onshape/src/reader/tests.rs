@@ -7,21 +7,23 @@ use serde_json::Value;
 use std::io::{Cursor, Read, Write};
 
 #[test]
-fn occurrence_counts_ignore_long_tokens_and_span_writes() {
-    let text = br#"["id:1","id:10","longer id:1","id:1"]"#;
-    for width in 1..=text.len() {
-        let key = b"id:1".as_slice();
-        let mut counter = super::OccurrenceCounts {
-            counts: [(key, 0)].into(),
-            longest: key.len(),
-            token: Vec::new(),
-            skipped: false,
-        };
-        for chunk in text.chunks(width) {
-            counter.write_all(chunk).unwrap();
-        }
-        assert_eq!(counter.counts[key], 2);
-    }
+fn part_studio_flattening_keeps_occurrences_referenced_in_design() {
+    let mut model = rooted_two_part_studio();
+    let child = model.ir.model.occurrences[0].id.clone();
+    let scope = cadmpeg_ir::design::scope::DesignScope {
+        occurrences: [(
+            child,
+            cadmpeg_ir::design::scope::OccurrenceDesign::grounded(),
+        )]
+        .into(),
+        ..cadmpeg_ir::design::scope::DesignScope::new(
+            model.ir.model.product_definitions[2].id.clone(),
+        )
+    };
+    model.ir.design.scopes.push(scope);
+    let before = model.ir.clone();
+    part_studio_bodies(&mut model);
+    assert_eq!(model.ir, before);
 }
 
 fn with_parts(states: &[(usize, &[(&str, &str)])]) -> Vec<u8> {

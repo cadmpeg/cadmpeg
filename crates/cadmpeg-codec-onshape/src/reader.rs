@@ -124,42 +124,6 @@ fn loss(report: &mut Report, subject: &str, reason: &str, has_step: bool, code: 
     );
 }
 
-struct OccurrenceCounts<'a> {
-    counts: std::collections::HashMap<&'a [u8], usize>,
-    longest: usize,
-    token: Vec<u8>,
-    skipped: bool,
-}
-
-impl std::io::Write for OccurrenceCounts<'_> {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        for chunk in bytes.split_inclusive(|byte| *byte == b'"') {
-            let part = chunk.strip_suffix(b"\"");
-            let fragment = part.unwrap_or(chunk);
-            if fragment.len() > self.longest - self.token.len() {
-                self.skipped = true;
-            }
-            if !self.skipped {
-                self.token.extend_from_slice(fragment);
-            }
-            if part.is_some() {
-                if !self.skipped {
-                    if let Some(count) = self.counts.get_mut(self.token.as_slice()) {
-                        *count += 1;
-                    }
-                }
-                self.token.clear();
-                self.skipped = false;
-            }
-        }
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 pub(super) fn part_studio_bodies(model: &mut Model) {
     use cadmpeg_ir::products::owner;
     let rows = &model.ir.model;
@@ -212,21 +176,35 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
     {
         return;
     }
-    let counts: std::collections::HashMap<_, _> = rows
-        .occurrences
-        .iter()
-        .map(|o| (o.id.as_str().as_bytes(), 0usize))
-        .collect();
-    let mut counter = OccurrenceCounts {
-        longest: counts.keys().map(|key| key.len()).max().unwrap_or_default(),
-        counts,
-        token: Vec::new(),
-        skipped: false,
-    };
-    if json::to_writer(&mut counter, &model.ir).is_err() {
+    if !model.ir.native.is_empty() {
         return;
     }
-    let named = |id: &str| counter.counts[id.as_bytes()];
+    let mut counts: std::collections::HashMap<String, usize> = rows
+        .occurrences
+        .iter()
+        .map(|o| (o.id.as_str().to_owned(), 0usize))
+        .collect();
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let Ok((ctx, _)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &[],
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::default(),
+    ) else {
+        return;
+    };
+    if model
+        .ir
+        .visit_identity_references(&ctx, &mut |id| {
+            if let Some(count) = counts.get_mut(id) {
+                *count += 1;
+            }
+            Ok(())
+        })
+        .is_err()
+    {
+        return;
+    }
+    let named = |id: &str| counts[id];
     if rows
         .occurrences
         .iter()
@@ -1000,7 +978,7 @@ fn studio_in(
         if dependencies.producers.is_empty() && dependencies.identities.is_empty() {
             let operation = match feature.get("featureType").and_then(Value::as_str) {
                 Some("sweep") if sweep::validate_record(feature).is_ok() => Some(Operation::Sweep),
-                Some("split" | "splitPart") => Some(Operation::Sweep),
+                Some("split" | "splitPart") => Some(Operation::Native),
                 _ => None,
             };
             if let Some(operation) = operation {

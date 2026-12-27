@@ -493,7 +493,16 @@ fn quantities(
             if switches.iter().any(|switch| switch.governs(&tokens)) {
                 continue;
             }
-            if value.is_boolean() && Switch::new(&name).is_some() {
+            if value.as_bool() == Some(true)
+                && matches!(
+                    name.as_str(),
+                    "limitsEnabled"
+                        | "offsetEnabled"
+                        | "mateOffsetEnabled"
+                        | "minimumLimitEnabled"
+                        | "maximumLimitEnabled"
+                )
+            {
                 continue;
             }
             if value.as_bool() == Some(false) {
@@ -618,6 +627,25 @@ impl Switch {
             .iter()
             .filter(|token| !is_family(token.as_str()))
             .collect();
+        if self.qualifiers.is_empty() {
+            return own.iter().all(|token| {
+                matches!(
+                    token.as_str(),
+                    "minimum"
+                        | "maximum"
+                        | "min"
+                        | "max"
+                        | "value"
+                        | "x"
+                        | "y"
+                        | "z"
+                        | "axial"
+                        | "euler"
+                        | "cone"
+                        | "angle"
+                )
+            });
+        }
         self.qualifiers.iter().all(|token| own.contains(&token))
             || (!own.is_empty() && own.iter().all(|token| self.qualifiers.contains(token)))
     }

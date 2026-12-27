@@ -557,3 +557,82 @@ fn stored_mate_limits_keep_bounds_and_source_parameters() {
         assert_eq!(limits.is_empty(), expected == 0, "{kind}");
     }
 }
+
+#[test]
+fn repeated_subassembly_instances_share_one_product_definition() {
+    let mut def = definition();
+    let sub_a = json!({"id":"subA","type":"Assembly","documentId":"document","elementId":"nested","configuration":"default"});
+    let sub_b = json!({"id":"subB","type":"Assembly","documentId":"document","elementId":"nested","configuration":"default"});
+    def["rootAssembly"]["instances"] = json!([sub_a, sub_b]);
+    def["rootAssembly"]["occurrences"] = json!([
+        {"path":["subA"],"transform":[1.,0.,0.,0.01,0.,1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.]},
+        {"path":["subA","child"],"transform":[1.,0.,0.,0.02,0.,1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.]},
+        {"path":["subB"],"transform":[1.,0.,0.,0.05,0.,1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.]},
+        {"path":["subB","child"],"transform":[1.,0.,0.,0.06,0.,1.,0.,0.,0.,0.,1.,0.,0.,0.,0.,1.]}
+    ]);
+    def["subAssemblies"] = json!([{
+        "documentId":"document","elementId":"nested","configuration":"default",
+        "instances":[part("child")]
+    }]);
+    let (model, _) = read(def);
+    let root = model
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|d| d.is_root())
+        .unwrap();
+    assert_eq!(root.occurrences.len(), 2);
+    let prototypes: Vec<_> = root
+        .occurrences
+        .iter()
+        .map(|oid| {
+            model
+                .ir
+                .model
+                .occurrences
+                .iter()
+                .find(|o| o.id == *oid)
+                .unwrap()
+                .prototype
+                .clone()
+        })
+        .collect();
+    assert_eq!(
+        prototypes[0], prototypes[1],
+        "equal subassembly instances must share one ProductDefinitionId"
+    );
+}
+
+#[test]
+fn enabled_unknown_switch_and_unrelated_parameter_report_unresolved_limits() {
+    for (parameters, expected) in [
+        (
+            json!([{"parameterId":"enableAngularOffset","value":true}]),
+            "enableAngularOffset",
+        ),
+        (
+            json!([{"parameterId":"limitsEnabled","value":false},{"parameterId":"customLimitStiffness","value":5.0}]),
+            "customLimitStiffness",
+        ),
+    ] {
+        let mut def = definition();
+        def["rootAssembly"]["features"] = json!([mate("nativeMate", "REVOLUTE")]);
+        let bytes = edited(def, |members| {
+            members["assemblies/assembly/features.json"]["features"] =
+                json!([{"featureId":"nativeMate","parameters":parameters}]);
+        });
+        let (_, report) = decode(&bytes);
+        assert_eq!(
+            count(
+                &report,
+                "onshape/assembly.mate-limits-unresolved",
+                expected,
+                Charge::Note
+            ),
+            1,
+            "{parameters}: {:?}",
+            report.losses()
+        );
+    }
+}

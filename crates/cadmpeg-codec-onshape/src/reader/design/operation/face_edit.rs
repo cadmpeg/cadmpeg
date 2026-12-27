@@ -2,8 +2,8 @@
 //! In-place face offsets and rigid face motion.
 
 use super::{
-    axis_construction, features, picks, signed, Angle, Construction, Context, FeatureOperation,
-    Length, Reading, Source,
+    axis_construction, features, picks, signed_angle, signed_length, Construction, Context,
+    FeatureOperation, Reading, Source,
 };
 use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep, Transformation};
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
@@ -34,11 +34,10 @@ pub(super) fn move_face(
         "oppositeOffsetDirection",
     ]);
     if mode == "OFFSET" {
-        let distance = signed(
+        let distance = signed_length(
             source,
             "offsetDistance",
             context.owned(source, "OffsetDistance"),
-            || source.quantity_value("offsetDistance", |v| Length::new(signed_value(v, reverse))),
             reverse,
         )?;
         source
@@ -69,11 +68,10 @@ pub(super) fn move_face(
         ]);
         TransformStep::Rotate {
             axis: axis_construction(&axis)?,
-            angle: Some(signed(
+            angle: Some(signed_angle(
                 source,
                 "angle",
                 context.owned(source, "Angle"),
-                || source.quantity_value("angle", |v| Angle::new(signed_value(v, reverse))),
                 reverse,
             )?),
         }
@@ -84,15 +82,10 @@ pub(super) fn move_face(
                 Vec::new(),
                 axis_construction(&axis)?.resolved.map(|a| a.direction),
             ),
-            distance: Some(signed(
+            distance: Some(signed_length(
                 source,
                 "translationDistance",
                 context.owned(source, "TranslationDistance"),
-                || {
-                    source.quantity_value("translationDistance", |v| {
-                        Length::new(signed_value(v, reverse))
-                    })
-                },
                 reverse,
             )?),
         }
@@ -108,12 +101,4 @@ pub(super) fn move_face(
             },
         )
     })))
-}
-
-fn signed_value(value: f64, reverse: bool) -> f64 {
-    if reverse {
-        -value
-    } else {
-        value
-    }
 }

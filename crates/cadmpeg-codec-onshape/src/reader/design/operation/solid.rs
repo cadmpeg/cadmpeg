@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Solid feature parameter forms.
 use super::{
-    axis_construction, boolean, bound, features, picks, signed, Angle, Cause, Construction,
+    axis_construction, boolean, bound, features, picks, signed_angle, Cause, Construction,
     ConstructionInput, Context, Dimension, FeatureOperation, Length, OnshapeLossCode, Reading,
     Refusal, Source,
 };
@@ -77,15 +77,10 @@ pub(super) fn transform(
                 .axis(source.record, "transformAxis")?;
             source.usage.account(&["transformAxis"]);
             let reverse = source.required_flag("oppositeDirection")?;
-            let angle = signed(
+            let angle = signed_angle(
                 source,
                 "angle",
                 context.owned(source, "AlongAngle"),
-                || {
-                    source.quantity_value("angle", |value| {
-                        Angle::new(if reverse { -value } else { value })
-                    })
-                },
                 reverse,
             )?;
             TransformStep::Rotate {

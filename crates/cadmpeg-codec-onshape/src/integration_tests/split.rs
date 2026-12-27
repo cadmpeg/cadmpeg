@@ -1261,3 +1261,39 @@ fn split_face_tracks_an_earlier_offset_plane_and_refuses_inactive_planes() {
         }
     }
 }
+
+#[test]
+fn split_part_datum_plane_preserves_dependency_with_inactive_path_control() {
+    let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+        if !path.ends_with("/features.json") {
+            return;
+        }
+        value["features"][2]["featureType"] = json!("split");
+        value["features"][2]["parameters"] = json!([
+            query("targets", "target"),
+            {"parameterId":"tool","queries":[{
+                "btType":"BTMIndividualQuery-138",
+                "queryString":"query=dummyQuery(id+\"split-datum.planeOp\",EntityType.FACE);",
+                "deterministicIds":["construction-face"]
+            }]},
+            {"parameterId":"splitType","value":"PART"},
+            {"parameterId":"path","value":false}
+        ]);
+        let plane = json!({
+            "btType":"BTMFeature-134","featureId":"split-datum","name":"Split datum",
+            "featureType":"cPlane","suppressed":false,"parameters":[
+                {"parameterId":"cplaneType","value":"OFFSET"},
+                {"parameterId":"entities","queries":[{
+                    "btType":"BTMIndividualCreatedByQuery-137","featureId":"Top"
+                }]},
+                {"parameterId":"offset","expression":"2 mm"},
+                {"parameterId":"oppositeDirection","value":false}
+            ]
+        });
+        value["features"].as_array_mut().unwrap().insert(2, plane);
+    });
+    let result = review::decode(&bytes);
+    let op = review::design_operation(result.ir(), "Corner round");
+    assert_eq!(op["kind"], "split", "{:?}", result.report().losses);
+    assert_eq!(op["value"]["mode"]["tools"]["kind"], "plane");
+}

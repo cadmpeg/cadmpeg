@@ -1180,3 +1180,88 @@ fn incomplete_namespace_does_not_enable_a_frozen_import() {
         assert!(has_unsupported(&report));
     }
 }
+
+#[test]
+fn derived_fallback_name_does_not_bind_second_body_to_sole_part() {
+    use crate::test_support::review::decode;
+    use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
+    use cadmpeg_ir::design::names::NativeNameValue;
+    use cadmpeg_ir::design::selection::Picks;
+    let ref_prefix =
+        "references/111111111111111111111111/222222222222222222222222/444444444444444444444444";
+    let step_path = format!("{ref_prefix}/partstudios/444444444444444444444444/export.step");
+    let bodydetails_final =
+        format!("{ref_prefix}/partstudios/444444444444444444444444/bodydetails/1.json");
+    let mut step_data = String::new();
+    let bytes = {
+        let base = fixture("derived");
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&base)).unwrap();
+        zip.by_name(&step_path)
+            .unwrap()
+            .read_to_string(&mut step_data)
+            .unwrap();
+        let renamed_step = step_data.replace("PRODUCT('", "PRODUCT('Part 1");
+        let mut out = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let opts = zip::write::SimpleFileOptions::default();
+        for i in 0..zip.len() {
+            let mut file = zip.by_index(i).unwrap();
+            let name = file.name().unwrap().into_owned();
+            let mut buf = Vec::new();
+            file.read_to_end(&mut buf).unwrap();
+            if name == bodydetails_final {
+                let mut val: Value = json::from_slice(&buf).unwrap();
+                val["bodies"] = json!([{
+                    "id":"JHD","type":"SOLID","properties":{"name":"DifferentName"},
+                    "edges":[],"faces":[],"vertices":[]
+                }]);
+                buf = json::to_vec(&val).unwrap();
+            } else if name
+                == format!("{ref_prefix}/partstudios/444444444444444444444444/features.json")
+            {
+                let mut val: Value = json::from_slice(&buf).unwrap();
+                val["features"] = json!([]);
+                val["rollbackIndex"] = json!(0);
+                buf = json::to_vec(&val).unwrap();
+            } else if name == step_path {
+                buf = renamed_step.as_bytes().to_vec();
+            }
+            out.start_file(name, opts).unwrap();
+            out.write_all(&buf).unwrap();
+        }
+        out.finish().unwrap().into_inner()
+    };
+    let result = decode(&bytes);
+    let derived = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .find(|f| f.name.as_deref() == Some("Derived"))
+        .expect("Derived feature present");
+    let FeatureOperation::Stored {
+        origin: StoredOrigin::Linked(link),
+        ..
+    } = &derived.definition.operation
+    else {
+        panic!(
+            "expected Stored::Linked, got {:?}",
+            derived.definition.operation
+        );
+    };
+    let source = link.source.as_ref().expect("linked source present");
+    let Picks::Named(members) = &source.picks else {
+        panic!("expected Named picks");
+    };
+    assert!(!members.as_slice().is_empty());
+    for pick in members.as_slice() {
+        let native = pick.native.as_ref().expect("native name present");
+        let NativeNameValue::Text(text) = &native.value else {
+            continue;
+        };
+        assert_ne!(
+            text.as_str(),
+            "JHD",
+            "part with conflicting name must not bind to JHD"
+        );
+    }
+}
