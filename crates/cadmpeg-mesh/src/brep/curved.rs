@@ -213,10 +213,12 @@ impl<'a> Curved<'a> {
     /// Whether the vertices of `members` lie on `shape` much more closely than
     /// their triangles.
     fn tight(&self, shape: &Shape, members: &BTreeSet<usize>, points: &[V3]) -> bool {
-        let sag = members
+        let mut sags: Vec<f64> = members
             .iter()
             .map(|&facet| shape.distance(self.facets[facet].middle).abs())
-            .fold(0.0, f64::max);
+            .collect();
+        sags.sort_by(f64::total_cmp);
+        let sag = sags[sags.len() / 2];
         shape.worst(points) <= (FIT_TO_SAG * sag).max(self.noise).min(FIT_TOLERANCE_MM)
             && sag > 2.0 * self.noise
             && self.follows(shape, members)
