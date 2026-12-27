@@ -463,7 +463,8 @@ fn the_second_end_of_a_slot_bows_away_from_the_first() {
         [0.0, 0.0],
         [4.0, 0.0],
     ];
-    for reversed in [false, true] {
+    for [mirror, reversed] in [[false, false], [false, true], [true, false], [true, true]] {
+        let points = points.map(|[u, v]| [u, if mirror { -v } else { v }]);
         let marker = |id: &str, offset: usize, kind| {
             SketchInputEntity::new(
                 id.to_owned(),

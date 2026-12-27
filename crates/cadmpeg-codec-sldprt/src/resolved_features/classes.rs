@@ -57,7 +57,8 @@ pub(crate) fn bind_history_classes<L: Borrow<FeatureInputLane>>(
     let features = histories.iter().flat_map(|history| &history.features);
     let assumed = features
         .zip(assumed)
-        .filter_map(|(feature, assumed)| assumed.then(|| feature.id.clone()))
+        .filter(|(_, assumed)| *assumed)
+        .map(|(feature, _)| feature.id.clone())
         .collect();
     let classes = classes
         .into_iter()

@@ -250,7 +250,7 @@ const FEATURE: &str = "sldprt:history:feature#1";
 const RECORD_AT: usize = 0;
 
 fn construction_record(radial_index: u16) -> Vec<u8> {
-    let mut record = marker_payload(LEGACY_SKETCH_MARKER, 120);
+    let mut record = marker_payload(LEGACY_SKETCH_MARKER, 121);
     record[5..13].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0x04, 0x00, 0xff, 0xff]);
     record[17..21].copy_from_slice(&7u32.to_le_bytes());
     record[23..31].copy_from_slice(&[0x04, 0x00, 0x02, 0x00, 0x02, 0x00, 0x00, 0x00]);
