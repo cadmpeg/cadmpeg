@@ -8,7 +8,7 @@
 //! face the plane through it with its outward normal, and a cylindrical face
 //! its axis.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::refs::EntityRef;

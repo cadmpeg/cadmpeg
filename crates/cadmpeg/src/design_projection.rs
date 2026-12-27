@@ -11,7 +11,7 @@
 //! twelve significant digits.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use cadmpeg_ir::attributes::SourceAttribute;
 use cadmpeg_ir::design::configuration::DesignConfiguration;

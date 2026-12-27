@@ -1921,7 +1921,7 @@ fn owners_of_compact<'t, P: ArenaRecord + Clone, R: ArenaRecord + Clone>(
     let mut out = Vec::new();
     for procedural in procedurals {
         let id = procedural.resolve(global_procedurals).record_identity();
-        if stated.get(id).copied().unwrap_or(false) {
+        if stated.contains_key(id) {
             continue;
         }
         let Some((key, owner)) = owners.get(id).copied().flatten() else {
