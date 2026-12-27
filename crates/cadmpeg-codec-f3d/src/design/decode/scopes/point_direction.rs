@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::parameter_scope::payload_prologue;
-use super::shared_frames::{exact_indexed_header_at, rigid_transform_at, zero_between};
+use super::prologue_fields::zeros_in;
+use super::shared_frames::{exact_indexed_header_at, rigid_transform_at};
 use crate::design::assembly::RigidGroupLocatorLayout;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::operands::entity_selections::sole_identity_selection;
@@ -202,7 +203,7 @@ fn locator_at(
     let end = next_indexed_record_offset(bytes, start.checked_add(1)?)?;
     let record = bytes.get(start..end)?;
     let layout = RigidGroupLocatorLayout::admit_assemble(Some(registered), record.len())?;
-    let zero = |from, to| zero_between(record, from, to);
+    let zero = |from, to| zeros_in(record, from..to);
     let prefix = if layout.wide {
         zero(wide_locator::ZERO_RUN_28, wide_locator::PREFIX_WORD)
             && matches!(

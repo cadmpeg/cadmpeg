@@ -4,10 +4,10 @@
 use cadmpeg_core::convert::{f64_from_index, truncate_f64_to_u32};
 use cadmpeg_core::decode::u64_from_index;
 
+use super::prologue_fields::zeros_in;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
-use super::shared_frames::zero_between;
 use crate::design::decode::operands::entity_selections::{
     parse_compact_three_record_entity_selection_frame, parse_entity_selection_frame,
 };
@@ -801,7 +801,7 @@ fn payload_prefix_links(
     use crate::layout::rectangular_pattern_payload_prefix as prefix;
 
     let at = |offset| start + form.prefix(offset);
-    let zero = |from, to| zero_between(bytes, from, to);
+    let zero = |from, to| zeros_in(bytes, from..to);
     let tail_holds = if form.older {
         zero(at(prefix::ZERO_TAIL), at(prefix::V_DIRECTION))
     } else {

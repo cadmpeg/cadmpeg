@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The seeds and the copies that the prologue of a component pattern lists.
 
-use super::shared_frames::zero_between;
+use super::prologue_fields::zeros_in;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
@@ -115,7 +115,7 @@ fn listing(bytes: &[u8], scope: &DesignParameterScope, types: &StreamTypes<'_>) 
 }
 
 fn steps_start(prologue: &[u8]) -> Option<usize> {
-    let zero = |from, to| zero_between(prologue, from, to);
+    let zero = |from, to| zeros_in(prologue, from..to);
     if !zero(header_layout::LEN, flagged_layout::EXTENSION_FLAG) {
         return None;
     }

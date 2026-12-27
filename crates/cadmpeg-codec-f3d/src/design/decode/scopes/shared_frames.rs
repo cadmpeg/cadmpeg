@@ -286,11 +286,6 @@ pub(in crate::design::decode) fn zero_run_end(
     Some(end)
 }
 
-/// Whether `bytes` hold only zeros from `from` to `to`.
-pub(super) fn zero_between(bytes: &[u8], from: usize, to: usize) -> bool {
-    bytes.get(from..to).and_then(all_zero).is_some()
-}
-
 fn all_zero(bytes: &[u8]) -> Option<()> {
     bytes.iter().all(|byte| *byte == 0).then_some(())
 }
