@@ -182,7 +182,7 @@ fn placement(
             let (other, source) = locator(source)?;
             (object == other).then_some(Placement::Between {
                 object,
-                equal: target == source,
+                equal: target.agrees_with(source),
             })
         }
         _ => None,

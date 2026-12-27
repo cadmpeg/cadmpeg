@@ -144,6 +144,16 @@ fn a_body_group_names_its_source_and_the_placements_of_two_occurrences() {
             equal(true),
         ),
         ((OBJECT, Some(0.0), end), (OBJECT, None, end), equal(true)),
+        (
+            (OBJECT, Some(3.0), end),
+            (OBJECT, Some(3.0 + 1.0e-12), end),
+            equal(true),
+        ),
+        (
+            (OBJECT, Some(3.0), end),
+            (OBJECT, Some(3.0 + 1.0e-6), end),
+            equal(false),
+        ),
         ((OBJECT, Some(3.0), end), (OBJECT, None, end), equal(false)),
         ((91, None, end), (OBJECT, None, end), Placement::Unread),
         (
