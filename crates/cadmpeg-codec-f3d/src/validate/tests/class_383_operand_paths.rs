@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validation of class-383/258 Assemble operand paths.
 
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_f3d_native::native::F3dNative;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::assembly::{
@@ -43,12 +44,12 @@ fn operand(
     let tag = |s: &str| DesignClassTag::try_from(s.to_owned()).unwrap();
     let frame = DesignAssemblyOperandFrame {
         reference_record_index: carrier_index,
-        reference_offset: scope_offset + ref_offset as u64 + 1,
+        reference_offset: scope_offset + u64_from_index(ref_offset) + 1,
         transform: SketchPlacementMatrix::IDENTITY,
-        transform_offset: scope_offset + matrix_offset as u64,
+        transform_offset: scope_offset + u64_from_index(matrix_offset),
     };
-    let occ_guid_offset = wrapper_offset + class_383_identity::OCCURRENCE_GUID as u64 + 4;
-    let id_guid_offset = wrapper_offset + class_383_identity::IDENTITY_GUID as u64 + 4;
+    let occ_guid_offset = wrapper_offset + u64_from_index(class_383_identity::OCCURRENCE_GUID) + 4;
+    let id_guid_offset = wrapper_offset + u64_from_index(class_383_identity::IDENTITY_GUID) + 4;
     let path = DesignAssemblyOperandPath::try_new(
         DesignAssemblyOperandPathLink {
             locator_reference_offset: frame.reference_offset,
@@ -56,7 +57,7 @@ fn operand(
             locator_class_tag: tag("378"),
             locator_byte_offset: carrier_offset,
             locator_scope_reference_offset: carrier_offset
-                + class_383_carrier::SCOPE_REFERENCE as u64
+                + u64_from_index(class_383_carrier::SCOPE_REFERENCE)
                 + 1,
             wrapper_record_index: wrapper_index,
             wrapper_reference_offset: wrapper_offset - 100,
@@ -94,7 +95,7 @@ fn class_383_assemble_scope_with_class_378_locators_is_valid() {
     let stream = "f3d:Design/BulkStream.dat";
     let scope_index = 100;
     let scope_offset = 10_000u64;
-    let frame_length = class_383_scope::LEN as u64;
+    let frame_length = u64_from_index(class_383_scope::LEN);
     let scope_id = format!("{stream}:design-parameter-scope#{scope_index}");
     let mut scope =
         DesignParameterScope::try_empty(&scope_id, DesignFeatureKind::Assemble, scope_index)
@@ -145,20 +146,22 @@ fn class_383_assemble_scope_with_class_378_locators_is_valid() {
         .iter()
         .enumerate()
         .map(|(ordinal, &ref_ordinal)| {
+            let ordinal_u64 = u64_from_index(ordinal);
+            let ordinal_u32 = u32::try_from(ordinal).unwrap();
             DesignParameterOwner::try_from(DesignParameterOwnerWire {
                 id: format!("{stream}:design-parameter-owner#{}", members[ref_ordinal]),
-                byte_offset: 100 + ordinal as u64 * 10,
+                byte_offset: 100 + ordinal_u64 * 10,
                 frame_length: 103,
                 class_tag: "284".to_owned().try_into().unwrap(),
                 record_index: members[ref_ordinal],
                 scope_record_index: scope_index,
-                local_ordinal: ordinal as u32,
+                local_ordinal: ordinal_u32,
                 evaluated_value: 0.0,
-                evaluated_value_offset: 140 + ordinal as u64 * 10,
-                parameter_record_index: 500 + ordinal as u32,
+                evaluated_value_offset: 140 + ordinal_u64 * 10,
+                parameter_record_index: 500 + ordinal_u32,
                 owned_ordinal: 0,
                 variant: None,
-                companion_record_index: 600 + ordinal as u32,
+                companion_record_index: 600 + ordinal_u32,
             })
             .unwrap()
         })
@@ -183,7 +186,7 @@ fn class_383_assemble_scope_with_class_378_locators_is_valid() {
                     .enumerate()
                     .map(|(i, &value)| Located {
                         value,
-                        offset: scope_offset + 500 + i as u64 * 11,
+                        offset: scope_offset + 500 + u64_from_index(i) * 11,
                     })
                     .collect();
                 let alignment = DesignAssemblyAlignment::try_new(

@@ -132,7 +132,7 @@ pub(super) fn add_missing_axes(
         }) else {
             continue;
         };
-        let Some([u, v, n]) = sketch.origin_plane().map(|plane| plane.axes()) else {
+        let Some([u, v, n]) = sketch.origin_plane().map(super::sketch::OriginPlane::axes) else {
             continue;
         };
         let origin = point(value.origin.get());

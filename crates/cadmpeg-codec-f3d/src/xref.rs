@@ -704,7 +704,7 @@ impl<'a> InsertReferenceMatch<'a> {
     }
 }
 
-fn single_match<'a>(matches: Vec<&'a XrefReference>) -> InsertReferenceMatch<'a> {
+fn single_match(matches: Vec<&XrefReference>) -> InsertReferenceMatch<'_> {
     match matches.len() {
         0 => InsertReferenceMatch::None,
         1 => InsertReferenceMatch::One(matches[0]),

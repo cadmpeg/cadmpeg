@@ -405,10 +405,10 @@ pub(super) fn cone_record_fields(
     )
 }
 
-pub(super) fn reversed_curve_ids<'a>(
-    edges: &'a [cadmpeg_ir::topology::Edge],
+pub(super) fn reversed_curve_ids(
+    edges: &[cadmpeg_ir::topology::Edge],
     edge_sense: impl Fn(&cadmpeg_ir::topology::Edge) -> cadmpeg_ir::topology::Sense,
-) -> std::collections::HashSet<&'a cadmpeg_ir::ids::CurveId> {
+) -> std::collections::HashSet<&cadmpeg_ir::ids::CurveId> {
     let mut reversed = std::collections::HashSet::new();
     let mut forward = std::collections::HashSet::new();
     for edge in edges {

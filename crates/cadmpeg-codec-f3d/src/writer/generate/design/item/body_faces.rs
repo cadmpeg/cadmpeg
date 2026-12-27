@@ -12,6 +12,8 @@ use cadmpeg_ir::topology::Face;
 
 use super::super::extrude::point;
 
+const MIN_ARC_RADIUS: f64 = 1e-12;
+
 pub(in super::super) struct BodyFaces<'a> {
     records: TopologyRecords<'a>,
     pub(in super::super) edges: HashMap<&'a EdgeId, Vec<(&'a CoedgeId, &'a FaceId)>>,
@@ -132,7 +134,6 @@ impl<'a> BodyFaces<'a> {
             return false;
         }
         let tau = std::f64::consts::TAU;
-        const MIN_ARC_RADIUS: f64 = 1e-12;
         let tol = linear / radius.max(MIN_ARC_RADIUS);
         let (lo, hi) = if lo <= hi { (lo, hi) } else { (hi, lo) };
         let mut theta = y.atan2(x);

@@ -306,7 +306,7 @@ impl<'a> Destination<'a> {
                             cadmpeg_ir::design::dimension::RefTarget::Parameter(ref_id) => {
                                 actual.get(ref_id).copied()
                             }
-                            _ => None,
+                            cadmpeg_ir::design::dimension::RefTarget::External { .. } => None,
                         })
                         .collect::<Vec<_>>(),
                     _ => Vec::new(),
