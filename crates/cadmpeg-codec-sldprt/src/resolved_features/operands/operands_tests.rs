@@ -8,6 +8,7 @@ use crate::records::{
     FeatureInputOperand, FeatureInputOperandKind, SketchInputEntity, SketchInputKind,
     SketchInputLink, SketchRelationKind,
 };
+use crate::resolved_features::relation_table::LaneHandles;
 use crate::test_support::sketch_records::marker_links;
 
 fn operand_marker(
@@ -72,7 +73,7 @@ fn point_operand_follows_relation_handle_graph_and_excludes_its_sibling() {
             entity_ref: None,
         },
     ];
-    let resolved = resolve_scalar_operand_markers(&markers, &operands);
+    let resolved = resolve_scalar_operand_markers(&markers, &operands, &LaneHandles::default());
     assert_eq!(
         resolved[0].map(crate::records::SketchInputEntity::id),
         Some("first")
@@ -92,7 +93,7 @@ fn point_operand_follows_relation_handle_graph_and_excludes_its_sibling() {
             entity_ref: None,
         },
     ];
-    let resolved = resolve_scalar_operand_markers(&markers, &duplicate);
+    let resolved = resolve_scalar_operand_markers(&markers, &duplicate, &LaneHandles::default());
     assert_eq!(
         resolved[0].map(crate::records::SketchInputEntity::id),
         Some("first")
