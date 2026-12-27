@@ -57,7 +57,7 @@ fn a_document_in_an_archive_states_the_placement_that_it_states_alone() {
             "root.f3d",
             &[("root.f3d", &root), (MEMBER, document)],
         ));
-        let validation = cadmpeg_ir::validate_neutral(archived.ir()).unwrap();
+        let validation = cadmpeg_check::validate::validate_neutral(archived.ir()).unwrap();
         assert!(validation.is_ok(), "{validation:#?}");
         let expected = placements(&alone);
         assert!(!expected.is_empty());
