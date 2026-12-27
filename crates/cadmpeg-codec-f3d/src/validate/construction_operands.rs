@@ -591,9 +591,7 @@ pub(super) fn validate_construction_operand_groups(ctx: &Ctx, findings: &mut Vec
                     .map(|member| &member.value)
                     .all(|member| {
                         scope
-                            .reference_members()
-                            .values()
-                            .any(|value| value == member)
+                            .names_record(*member)
                     })
         }) && header.is_some_and(|header| {
             header.byte_offset == group.byte_offset && header.class_tag == group.class_tag

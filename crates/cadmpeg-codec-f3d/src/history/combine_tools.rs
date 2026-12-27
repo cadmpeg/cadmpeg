@@ -3,17 +3,22 @@
 //! target.
 
 use super::body_recipe_operands::{
-    bind_body_recipe_operand_history_candidates, body_link_length_assumed, recipe_identity,
-    recipes_by_id, LastBodyLinks,
+    bind_body_recipe_operand_history_candidates, body_link_length_assumed, design_link,
+    recipe_identity, recipes_by_id, LastBodyLinks,
 };
-use super::brep_source::{historical_brep_source, is_history_of_blob};
+use super::brep_source::{entity_slot, historical_brep_source, is_history_of_blob};
 use super::linked_states::inferred_history_losses;
 use super::{finalized_documents, projection_was_finalized};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::AsmHistory;
 use cadmpeg_f3d_native::ids::document_prefix;
+use cadmpeg_f3d_native::records::bodies::by_entity::BodyRows;
+use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
+use cadmpeg_f3d_native::records::feature::combine::{
+    DesignCombineBodyNode, DesignCombineOperation,
+};
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::recipes::{ConstructionRecipe, DesignComponentNamingSpace};
@@ -24,11 +29,18 @@ use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::{BTreeSet, HashSet};
 
+/// The components of a design and the bodies that their body maps name.
+#[derive(Clone, Copy)]
+pub(crate) struct ComponentSources<'a> {
+    pub(crate) naming_spaces: &'a [DesignComponentNamingSpace],
+    pub(crate) bindings: &'a [DesignBodyBinding],
+}
+
 pub(crate) fn bind_body_operands(
     operands: &mut [DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],
     scopes: &[DesignParameterScope],
-    naming_spaces: &[DesignComponentNamingSpace],
+    components: ComponentSources<'_>,
     histories: &[AsmHistory],
 ) -> Vec<(usize, LossNote)> {
     let mut losses = inferred_history_losses(operands, recipes, scopes, histories);
@@ -39,7 +51,7 @@ pub(crate) fn bind_body_operands(
         operands,
         recipes,
         scopes,
-        naming_spaces,
+        components,
         histories,
         &mut losses,
     );
@@ -50,7 +62,10 @@ pub(crate) fn bind_combine_tools(
     operands: &mut [DesignBodyRecipeOperand],
     recipes: &[ConstructionRecipe],
     scopes: &[DesignParameterScope],
-    naming_spaces: &[DesignComponentNamingSpace],
+    ComponentSources {
+        naming_spaces,
+        bindings,
+    }: ComponentSources<'_>,
     histories: &[AsmHistory],
     losses: &mut Vec<(usize, LossNote)>,
 ) {
@@ -78,6 +93,7 @@ pub(crate) fn bind_combine_tools(
     }
     let recipes = recipes_by_id(recipes);
     let links = std::cell::OnceCell::new();
+    let rows = std::cell::OnceCell::new();
     let mut separated = Vec::new();
     let mut elsewhere = Vec::new();
     let mut charged = Vec::new();
@@ -100,6 +116,7 @@ pub(crate) fn bind_combine_tools(
             continue;
         };
         let target_component = component(target, naming_spaces);
+        let of_scope = separated.len();
         for tool in combine.tools.iter() {
             let Some((position, operand)) = find(tool.record_index) else {
                 continue;
@@ -112,22 +129,33 @@ pub(crate) fn bind_combine_tools(
                     .is_some_and(|target| target.record_index != tool.record_index)
             });
             if let Some(other) = other {
-                let body = other
-                    .history(document_prefix(&operand.id), histories)
-                    .and_then(|history| {
-                        let linked = links
-                            .get_or_init(|| LastBodyLinks::new(histories))
-                            .select_in(history, operand, &recipes)?;
-                        let brep_source =
-                            historical_brep_source(&histories[history].id)?.to_owned();
-                        if linked.length_assumed {
-                            charged.push((position, body_link_length_assumed(&operand.id)));
-                        }
-                        Some(DesignComponentBody {
-                            brep_source,
-                            slot: linked.body,
-                        })
-                    });
+                let history = other.history(document_prefix(&operand.id), histories);
+                let linked = history.and_then(|history| {
+                    let linked = links
+                        .get_or_init(|| LastBodyLinks::new(histories))
+                        .select_in(history, operand, &recipes)?;
+                    let brep_source = historical_brep_source(&histories[history].id)?.to_owned();
+                    if linked.length_assumed {
+                        charged.push((position, body_link_length_assumed(&operand.id)));
+                    }
+                    Some(DesignComponentBody {
+                        brep_source,
+                        slot: linked.body,
+                        named_by_node: false,
+                    })
+                });
+                let body = linked.or_else(|| {
+                    let node = tool.body_node?;
+                    let rows = rows.get_or_init(|| BodyRows::new(bindings));
+                    if names_shared_body(rows, stream?, combine, &node) {
+                        return None;
+                    }
+                    let history = &histories[history?];
+                    node_body(rows, stream?, &node, history).filter(|body| {
+                        design_link(operand, &recipes)
+                            .is_none_or(|link| !links_other_bodies(history, link, body.slot))
+                    })
+                });
                 separated.push((position, body));
                 elsewhere.push(position);
             } else if let Some(slot) = operand.resolved_body_slot {
@@ -147,6 +175,7 @@ pub(crate) fn bind_combine_tools(
                 }
             }
         }
+        release_shared_nodes(&mut separated[of_scope..]);
     }
     let copies = copies_of_tools(operands, &elsewhere, &recipes);
     separated.extend(copies.into_iter().map(|position| (position, None)));
@@ -166,6 +195,82 @@ pub(crate) fn bind_combine_tools(
         operand.disputed_body_slot = None;
         operand.resolved_body_face_slots.clear();
         operand.component_body = body;
+    }
+}
+
+/// The current body that the browser node of a body selection names, where
+/// `history` is that of its BREP blob.
+fn node_body(
+    rows: &BodyRows<'_>,
+    stream: &str,
+    node: &DesignCombineBodyNode,
+    history: &AsmHistory,
+) -> Option<DesignComponentBody> {
+    let row = rows.row(stream, u64::from(node.body_entity_suffix))?;
+    if !is_history_of_blob(&history.id, row.blob_name()) {
+        return None;
+    }
+    Some(DesignComponentBody {
+        brep_source: historical_brep_source(&history.id)?.to_owned(),
+        slot: entity_slot(row.body.as_ref()?.as_str())?,
+        named_by_node: true,
+    })
+}
+
+/// Whether states of `history` store the Design link for bodies other than
+/// `slot` alone.
+fn links_other_bodies(history: &AsmHistory, (design_id, selector): (&str, i64), slot: i64) -> bool {
+    let mut linked = history
+        .states()
+        .iter()
+        .filter_map(|state| state.transition.as_ref())
+        .flat_map(|transition| &transition.rows.body_design_links.set)
+        .filter(|link| link.design_id == design_id && link.design_reference == selector)
+        .map(|link| link.body)
+        .peekable();
+    linked.peek().is_some() && linked.all(|body| body != slot)
+}
+
+/// Whether `node` names the body that the node of the target or of a second tool
+/// names.
+fn names_shared_body(
+    rows: &BodyRows<'_>,
+    stream: &str,
+    combine: &DesignCombineOperation,
+    node: &DesignCombineBodyNode,
+) -> bool {
+    let body = |node: &DesignCombineBodyNode| {
+        rows.row(stream, u64::from(node.body_entity_suffix))
+            .map(DesignBodyBinding::brep_body)
+    };
+    let named = body(node);
+    combine
+        .target_body_node
+        .is_some_and(|target| body(&target) == named)
+        || combine
+            .tools
+            .iter()
+            .filter_map(|tool| tool.body_node.as_ref())
+            .filter(|tool| body(tool) == named)
+            .count()
+            > 1
+}
+
+/// Leaves a tool without a body where its node names the body that the recipe of
+/// another tool of the same `Combine` names.
+fn release_shared_nodes(tools: &mut [(usize, Option<DesignComponentBody>)]) {
+    let by_recipe = tools
+        .iter()
+        .filter_map(|(_, body)| body.as_ref())
+        .filter(|body| !body.named_by_node)
+        .map(|body| (body.brep_source.clone(), body.slot))
+        .collect::<HashSet<_>>();
+    for (_, body) in tools {
+        if body.as_ref().is_some_and(|body| {
+            body.named_by_node && by_recipe.contains(&(body.brep_source.clone(), body.slot))
+        }) {
+            *body = None;
+        }
     }
 }
 

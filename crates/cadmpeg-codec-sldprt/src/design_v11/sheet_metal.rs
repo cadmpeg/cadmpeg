@@ -57,20 +57,13 @@ pub(super) fn native_position(features: &[Feature], native_ref: &str) -> Option<
 }
 
 pub(super) fn restate_native(operation: &mut FeatureOperation, kind: SheetMetalKind) -> bool {
-    let FeatureOperation::Native {
-        native_options,
-        source_settings,
-        ..
-    } = operation
-    else {
-        return false;
-    };
-    *operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        native_options: std::mem::take(native_options),
-        source_settings: std::mem::take(source_settings),
-        ..SheetMetal::new(kind)
-    }));
-    true
+    super::replace_native(operation, |native_options, source_settings| {
+        FeatureOperation::SheetMetal(Box::new(SheetMetal {
+            native_options,
+            source_settings,
+            ..SheetMetal::new(kind)
+        }))
+    })
 }
 
 #[derive(Default)]

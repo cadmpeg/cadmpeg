@@ -437,12 +437,17 @@ members by Part 21 entity label (`#id`), `ANCHOR` name, or unique face name
 into the member's rescoped `FaceId` or `SurfaceId` (or `ProductDefinitionId`
 for part-level references). Unresolved, missing, unsafe, or ambiguous
 cross-file targets remain `PmiTarget::External` or `PmiTarget::Unresolved` and
-report `step/container.reference-unresolved` without guessing a face;
-unrecognized tolerance or size subtypes report
-`step/decode.opaque-record-preserved`, malformed or negative magnitudes report
-`step/pmi.tolerance-magnitude-unread`, unresolved datum systems report
-`step/pmi.datum-system-unresolved`, and unresolved unit references report
-`step/pmi.length-unit-unresolved`. The codec does not discover a same-stem XML
+report `step/container.reference-unresolved` without guessing a face; an
+explicit file qualifier that fails to resolve never falls back to searching
+other loaded members, and an ambiguous match in one member is never discarded
+when searching unqualified targets across members. Unrecognized tolerance or
+size subtypes report `step/decode.opaque-record-preserved`, malformed or
+negative magnitudes report `step/pmi.tolerance-magnitude-unread`, unresolved
+datum systems (including invalid explicit precedence ranks rather than falling
+back to document order) report `step/pmi.datum-system-unresolved`, and
+unresolved or non-length explicit unit references (without falling back to an
+enclosing unit or document default) report `step/pmi.length-unit-unresolved`.
+The codec does not discover a same-stem XML
 file or infer an association from `FILE_NAME`, filename suffix, XML prefix,
 `Uos`, XML `uid`, XML `Id`, text value, or serialization order. A caller that
 composes separate documents outside a package must provide the explicit
@@ -1671,7 +1676,8 @@ multiplicity `degree + 1` between two poles at one place, or between two such
 rows or columns of poles, as the first pole and the multiplicity `degree`. Poles
 are at one place within 0.01 mm, and within `1e-9` in a parameter plane. Two
 such poles with weights in one ratio scale the weights of all poles after the
-join by that ratio. Weights that depart from one ratio
+join by that ratio. At an end knot the writer leaves out the poles that belong to
+no span. Weights that depart from one ratio
 by a share count as a distance of twice that share of the extent of the poles. A
 curve, a surface or a pcurve with an interior join of poles further apart, or
 with a weight that is not positive, has no STEP record: the writer leaves the
@@ -3479,10 +3485,39 @@ owns the body. On one of them the display colour stands before a binding, and
 the first binding stands before the later ones. The `COLOUR_RGB` name is that of
 the appearance with this colour. A binding with another base colour or another
 name is not written, and `appearance.binding-target-conflict` names it with its
-target. A binding with a `path` or a `state` holds in one placed instance or one
-state only. The writer styles no single instance, so it does not write such a
-binding, and `appearance.binding-instance-omitted` names it. A styled item is
-hidden where any binding on its face or on the body hides it.
+target.
+
+On every target schema that defines presentation overrides (AP203 edition 2,
+AP214, and AP242 editions 1, 2, and 3), the writer emits a binding with an
+occurrence `path` and no `state` or step `configuration` as a
+`CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM` whose `style_context` is the
+root-to-leaf list of `REPRESENTATION_RELATIONSHIP` entities from the
+`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` records along the path, overriding the
+target's base `STYLED_ITEM` (or a `NULL_STYLE` base `STYLED_ITEM` when the
+target has no unscoped style). When a body has an occurrence-scoped override,
+the writer places the body's base `STYLED_ITEM` on the body item itself rather
+than copying it onto uncoloured faces, so face colours keep precedence on every
+occurrence and the override applies to the body in that occurrence alone. A
+conflicting second override on the same target and path reports
+`appearance.binding-target-conflict`. On AP203 edition 1, or when a binding
+has a `state` or step `configuration`, a dangling or discontinuous path, or a
+path whose final prototype does not own the targeted entity, the writer fails
+closed rather than styling the shared definition, and
+`appearance.binding-instance-omitted` names it. Configuration-specific styles
+remain separate from occurrence-specific overrides. A styled item is hidden
+where any binding on its face or on the body hides it.
+
+For presentation layers, when a layer item names an occurrence `path` and no
+`state` or step `configuration` on a schema that supports
+`CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM`, and the paths for that item do not
+cover every emitted direct occurrence of its owning definition, the writer
+emits a `NULL_STYLE` `CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM` scoped to
+that path and assigns it to `PRESENTATION_LAYER_ASSIGNMENT` so both layer
+membership and `INVISIBILITY` remain restricted to that occurrence without
+creating a colour binding. Where all direct occurrences of a definition share
+the item, where the target schema is AP203 edition 1, or where a path cannot
+be resolved strictly, the writer assigns the definition's item and reports
+`layer.item-instance-widened` naming the affected item and path.
 
 Visibility remains binding-level and does not change visibility on a shared
 geometry carrier. The writer emits binding-specific `INVISIBILITY` records for
@@ -3809,6 +3844,47 @@ empty, and each quantity occurs at most once for a model element. A repeated
 reference to one item is one set member. Item order does not select a value.
 A validation point belongs to the property; it is also model geometry only
 when another geometric record references it.
+
+Control counts use an `INTEGER_REPRESENTATION_ITEM` in the representation of a
+validation property. The item name selects the count. A nonnegative whole
+value can use an integer token or a real token with zero fractional part.
+Names are trimmed and compared without case sensitivity. The target is a
+product definition or its `PRODUCT_DEFINITION_SHAPE`.
+
+| Property name | Item name | Count scope |
+| --- | --- | --- |
+| `geometric validation property` or `assembly validation property` | `number of children` | Direct occurrences owned by the assembly definition |
+| `pmi validation property` | `number of annotations` | Presentation annotations of the part |
+| `pmi validation property` | `number of dimensional locations` | Semantic location dimensions of the part |
+| `pmi validation property` | `number of dimensional sizes` | Semantic size dimensions of the part |
+| `pmi validation property` | `number of geometric tolerances` | Semantic tolerance records, including composite segments |
+| `pmi validation property` | `number of composite tolerances` | Distinct upper segments with decoded lower segments |
+| `pmi validation property` | `number of datums` or `number of datum features` | Distinct datums established by datum features |
+| `pmi validation property` | `number of datum targets` | Semantic datum targets of the part |
+
+A datum established only by datum targets is not in the datum count; its
+targets are in the datum-target count. `number of semantic pmi elements` has
+no single scope: exporters differ in whether they include notes and in how they
+count a composite tolerance. It stays opaque and is not compared. Representation membership, annotation planes, representation maps,
+and the mechanical-design and draughting relationship associate presentation
+annotations with the part. A repeated reference to one item is one set member.
+Each stated count is a separate assertion, including contradictory assertions.
+
+Reader capability: after product structure and PMI decoding, each supported
+count is compared with the records decoded for its target definition. An equal
+count is consumed. A difference emits `assembly.child-count-differs` for children
+or `pmi.count-differs` for PMI, with warning severity, the definition, the count
+type, and both numbers. A difference permits decode to continue. An unresolved
+target or an unreadable, negative, or fractional count keeps the existing opaque
+record loss. Saved views remain outside this comparison: `number of views` and
+counts attached to saved-view records remain opaque. Counts add no CADIR member.
+
+Writer capability: schemas that support validation properties receive
+`number of children` for each emitted assembly definition, including an empty
+assembly. The writer counts the usage occurrences that it emits and writes a
+geometric validation property of the definition shape. AP203 edition 1 omits
+these properties, as it does geometric validation measures. PMI counts remain
+outside the writer capability.
 
 A material property is a `PROPERTY_DEFINITION` named `material property`
 whose definition is a product definition or a `PRODUCT_DEFINITION_SHAPE`.
@@ -4274,7 +4350,31 @@ system or the property of a note is a semantic link of the presentation of each 
 a `DATUM_FEATURE` is a link to the datum it establishes, and one with another
 shape aspect or with a product is a set of targets of it. An association with a
 record that states neither leaves the members of the presentation unstated and
-remains a named opaque record. A draughting model is annotated model space and
-no sheet or view, so neither it nor a callout is a drawing record.
+remains a named opaque record. A callout is no drawing record, and a draughting
+model is one only where it states a saved view.
 Unsupported drawing graphics retain their source entity and references without
 becoming geometric carriers.
+
+### Saved views
+
+A saved view is a named view of the model that no sheet lists. It transfers as a
+drawing record of the kind view with no scale. `MODEL_GEOMETRIC_VIEW(name,
+description, item, rep)` states one: `item` is its camera and `rep` is its
+`DRAUGHTING_MODEL`. A draughting model that no such record names, and that lists a
+camera that no `CAMERA_USAGE` names, states one too. The cameras of a
+`CAMERA_USAGE` belong to the views of sheets. A complex instance states the name
+and the description in its `CHARACTERIZED_OBJECT` partial and the item and the
+representation in its `CHARACTERIZED_ITEM_WITHIN_REPRESENTATION` partial.
+
+- **Name:** The name is that of the `MODEL_GEOMETRIC_VIEW`, else that of the camera, else that of the draughting model. A name of blanks is no name. CADIR decision: the camera name `origin assumed` is made up by the writer and names no view.
+- **Camera:** The camera states the direction, the horizontal axis, the origin, the perspective and the section as it does for a view on a sheet. The origin is the model point under the centre of the view window, because no image box moves it. A camera that the `MODEL_GEOMETRIC_VIEW` names is that of the view where the draughting model lists it or lists no camera; each further listed camera that is of no other view is named in `drawing.fact-unstated`. Where the two records name different cameras, or where the view has no camera or several and none is named, the view keeps its name and what it shows, states no projection, and `drawing.fact-unstated` names the cameras. An origin or an eye distance that is not finite is absent and named in the same loss.
+- **Section:** A camera clipped by one `PLANE` states the plane. A camera clipped by several states a section with no plane, because a CADIR section holds one plane; `drawing.fact-unstated` names each clipping record.
+- **Shown shape:** A `MAPPED_ITEM` of the draughting model that maps a shape representation onto itself shows its product. One that maps it elsewhere shows the one occurrence of that product with this placement. A representation of no product shows its bodies, and so does a body, or a `STYLED_ITEM` of a body, that is an item. Where the map origin is a camera, the target is the placement. Any other item is named in `drawing.fact-unstated`.
+- **Shown annotations:** The annotations of a view are the callouts and annotation occurrences that the draughting model lists, directly or as elements of an `ANNOTATION_PLANE`. An occurrence of a callout counts as the callout. A CADIR view names an annotation only where it is a dimension. A view thus names each dimension that a listed presentation depicts. An annotation that is not the one presentation of exactly one dimension is not named, and `drawing.view-annotations-unnamed` gives the number of them, once for each view.
+- **Default view:** A `DEFAULT_MODEL_GEOMETRIC_VIEW` states the default view. A CADIR view has no member for it: the source setting `step:default_view` holds it, and `drawing.default-view-unstated` reports it.
+- **Order:** The order of instances in the exchange structure has no meaning, and no record that this reader reads states an order of saved views. The views have no order.
+- **Visibility:** `INVISIBILITY` on the draughting model sets `visible=false` on the view.
+- **Number of views:** The validation property `number of views` is compared with the number of saved views. Properties of different definitions add up. `drawing.view-count-differs` reports a difference, or two different numbers for one definition.
+
+The draughting model and the camera stay opaque where no other rule reads them,
+as the camera of a view on a sheet does.

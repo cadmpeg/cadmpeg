@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "cadmpeg-check"
+description = "Validation of cadmpeg CAD models, the drafts that decoders build, and checked design edits."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+
+[dependencies]
+cadmpeg-core.workspace = true
+cadmpeg-derive.workspace = true
+cadmpeg-ir.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+cadmpeg-core = { workspace = true, features = ["test-support"] }
+cadmpeg-ir = { workspace = true, features = ["test-support"] }
+cadmpeg-test-features.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

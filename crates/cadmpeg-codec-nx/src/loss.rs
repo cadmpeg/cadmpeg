@@ -43,6 +43,8 @@ cadmpeg_ir::loss_codes! {
     EdgeIntervalReanchored => ("topology.edge-interval-reanchored", Warning, TopologyNotTransferred),
     EdgeIntervalOffChart => ("topology.edge-interval-off-chart", Warning, TopologyNotTransferred),
     EdgeIntervalDropped => ("topology.edge-interval-dropped", Warning, TopologyNotTransferred),
+    RingEdgeStartConflict => ("topology.ring-edge-start-conflict", Warning, TopologyNotTransferred),
+    PcurveIntervalDropped => ("topology.pcurve-interval-dropped", Warning, TopologyNotTransferred),
     CarrierBlendSubtypeAssumed => ("carrier.blend-subtype-assumed", Warning, ObjectRecordsUntransferred),
     CarrierBlendSectionOrderAssumed => ("carrier.blend-section-order-assumed", Warning, ObjectRecordsUntransferred),
     CarrierLinearPcurveExtensionAssumed => ("carrier.linear-pcurve-extension-assumed", Warning, ObjectRecordsUntransferred),
@@ -245,6 +247,8 @@ pub(crate) fn xt_loss(fact: &cadmpeg_parasolid::xt::issue::XtLoss) -> LossNote {
         XtLoss::EdgeIntervalReanchored { .. } => NxLossCode::EdgeIntervalReanchored,
         XtLoss::EdgeIntervalOffChart { .. } => NxLossCode::EdgeIntervalOffChart,
         XtLoss::EdgeIntervalDropped { .. } => NxLossCode::EdgeIntervalDropped,
+        XtLoss::RingEdgeStartConflict { .. } => NxLossCode::RingEdgeStartConflict,
+        XtLoss::PcurveIntervalDropped { .. } => NxLossCode::PcurveIntervalDropped,
         XtLoss::ChartParametersAssumed { .. } => NxLossCode::IntersectionChartParametersAssumed,
         XtLoss::ChartTrimBounded { .. } => NxLossCode::IntersectionChartTrimBoundAssumed,
         XtLoss::PcurveDomainExtended { .. } => NxLossCode::CarrierLinearPcurveExtensionAssumed,
@@ -316,6 +320,8 @@ mod tests {
                 "topology.edge-interval-reanchored",
                 "topology.edge-interval-off-chart",
                 "topology.edge-interval-dropped",
+                "topology.ring-edge-start-conflict",
+                "topology.pcurve-interval-dropped",
                 "carrier.blend-subtype-assumed",
                 "carrier.blend-section-order-assumed",
                 "carrier.linear-pcurve-extension-assumed",
@@ -461,6 +467,21 @@ mod tests {
                     gap: 0.5,
                 },
                 NxLossCode::EdgeIntervalOffChart,
+            ),
+            (
+                XtLoss::RingEdgeStartConflict {
+                    stream: 1,
+                    count: 2,
+                    gap: 0.5,
+                },
+                NxLossCode::RingEdgeStartConflict,
+            ),
+            (
+                XtLoss::PcurveIntervalDropped {
+                    stream: 1,
+                    count: 2,
+                },
+                NxLossCode::PcurveIntervalDropped,
             ),
             (
                 XtLoss::PcurveDomainExtended {

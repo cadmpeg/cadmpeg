@@ -370,6 +370,7 @@ fn the_recipe_of_an_operand_with_several_browser_nodes_names_no_sole_body() {
         operand.component_body = other_component.then(|| DesignComponentBody {
             brep_source: "a.smbh".to_owned(),
             slot: 5,
+            named_by_node: false,
         });
         records.design_body_recipe_operands.push(operand);
         let scope_histories = scopes

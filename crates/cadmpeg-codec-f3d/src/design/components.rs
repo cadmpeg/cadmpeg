@@ -59,11 +59,7 @@ pub(crate) fn root_occurrence_id(
 ) -> OccurrenceId {
     let repeated = components
         .values()
-        .filter_map(|components| {
-            components
-                .root_component
-                .and_then(|record| components.roots.get(&record))
-        })
+        .filter_map(|components| components.stated_root())
         .filter(|other| other.context_uuid == root.context_uuid)
         .take(2)
         .count()
@@ -150,7 +146,7 @@ pub(crate) fn project_local_components_with_types(
                     ComponentIdentity::CarrierGuid(&root.component_guid),
                     &root.occurrence_guid,
                     pose.unwrap_or_else(|| {
-                        pose_rows(root.transform().map(|frame| frame.value))
+                        root.pose().rows()
                     }),
                 );
                 if pose.is_some() {
@@ -632,7 +628,7 @@ impl<'a> Projector<'a> {
 
     fn root_contained_pose(&self, carrier: &DesignComponentOccurrence) -> Option<[[f64; 4]; 4]> {
         let (_, components) = self.stream_components(carrier)?;
-        let root = components.roots.get(&components.root_component?)?;
+        let root = components.stated_root()?;
         let rows = pose_rows(self.current_pose(carrier)?.transform);
         (root.root_entity == carrier.owner_entity).then_some(rows)
     }
@@ -800,8 +796,7 @@ impl<'a> Projector<'a> {
                 .stream_components(carrier)
                 .is_some_and(|(_, components)| {
                     components
-                        .root_component
-                        .and_then(|root| components.roots.get(&root))
+                        .stated_root()
                         .is_some_and(|root| root.root_entity != carrier.owner_entity)
                 })
             {
@@ -829,11 +824,10 @@ impl<'a> Projector<'a> {
             {
                 Some(Unplaced::RepeatedGuid)
             } else {
-                match self.stream_components(carrier).and_then(|(_, components)| {
-                    components
-                        .root_component
-                        .and_then(|root| components.roots.get(&root))
-                }) {
+                match self
+                    .stream_components(carrier)
+                    .and_then(|(_, components)| components.stated_root())
+                {
                     None => Some(Unplaced::NoRootComponent),
                     Some(_) if self.carrier_definition(carrier).is_none() => {
                         Some(Unplaced::DefinitionUnbound)
@@ -852,7 +846,7 @@ impl<'a> Projector<'a> {
                     self.current_poses.insert(&carrier.id);
                     pose_rows(pose.transform)
                 }
-                None => pose_rows(carrier.transform().map(|frame| frame.value)),
+                None => carrier.pose().rows(),
             };
             self.place(
                 cadmpeg_f3d_native::ids::native_stream(&carrier.id).unwrap_or_default(),
@@ -913,8 +907,7 @@ impl<'a> Projector<'a> {
                 .stream_components(carrier)
                 .is_some_and(|(_, components)| {
                     components
-                        .root_component
-                        .and_then(|record| components.roots.get(&record))
+                        .stated_root()
                         .is_some_and(|root| root.root_entity != carrier.owner_entity)
                 });
             if nested {
@@ -937,10 +930,7 @@ impl<'a> Projector<'a> {
             }
         }
         for (stream, components) in self.sources.components {
-            let Some(root) = components
-                .root_component
-                .and_then(|key| components.roots.get(&key))
-            else {
+            let Some(root) = components.stated_root() else {
                 continue;
             };
             let owners = cadmpeg_core::decode::unique_keys(
@@ -1079,7 +1069,7 @@ impl<'a> Projector<'a> {
                             .get(carrier.id.as_str())
                             .copied()
                             .or_else(|| {
-                                let rows = pose_rows(carrier.transform().map(|frame| frame.value));
+                                let rows = carrier.pose().rows();
                                 Some((neutral_affine(rows)?, None))
                             });
                         let Some((transform, suppressed)) = placed else {
@@ -1234,11 +1224,7 @@ impl<'a> Projector<'a> {
             }
             let root_contained = carriers.get(&(stream, *target)).is_some_and(|carrier| {
                 self.stream_components(carrier)
-                    .and_then(|(_, stream_components)| {
-                        stream_components
-                            .root_component
-                            .and_then(|record| stream_components.roots.get(&record))
-                    })
+                    .and_then(|(_, stream_components)| stream_components.stated_root())
                     .is_some_and(|root| root.root_entity == carrier.owner_entity)
             });
             let unresolved_chains = self
@@ -4066,9 +4052,9 @@ mod tests {
                 source_occurrence_guid: SOURCE.to_owned().try_into().expect("GUID"),
                 copied_occurrence_guid: COPY.to_owned().try_into().expect("GUID"),
                 source_transform: identity_matrix().try_into().unwrap(),
-                source_transform_offset: 0,
+                source_transform_offset: Some(0),
                 copied_transform: identity_matrix().try_into().unwrap(),
-                copied_transform_offset: 0,
+                copied_transform_offset: Some(0),
             });
         }
 

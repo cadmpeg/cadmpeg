@@ -6,12 +6,12 @@
 //! inherited STEP target, refuses error findings the output would carry, and
 //! then writes the plan.
 
+use cadmpeg_check::validate::validate_neutral_with_source_fidelity_for_decode;
 use cadmpeg_codec_step::StepCodec;
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::report::decode::DecodeReport;
-use cadmpeg_ir::validate::validate_neutral_with_source_fidelity_for_decode;
 use cadmpeg_ir::CadIr;
 
 use crate::F3dCodec;

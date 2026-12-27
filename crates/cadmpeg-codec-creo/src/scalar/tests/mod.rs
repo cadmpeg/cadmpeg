@@ -281,3 +281,37 @@ fn a_scalar_body_whose_values_start_past_the_payload_is_refused() {
         None
     );
 }
+
+#[test]
+fn curve_streams_read_one_quarter_with_replaced_low_bytes() {
+    use super::{
+        decode_stateful_scalar_run, sweep, two_chart_constant_literal, StatefulScalarKind,
+    };
+    let cache = ScalarCache::default();
+    let one = [0x00, 0x0d, 0x0e];
+    let expected = f64::from_bits(0x3fd0_0000_0000_000e);
+    for kind in [
+        StatefulScalarKind::CylinderRotation,
+        StatefulScalarKind::Pcurve,
+        StatefulScalarKind::LegacyTwoChart,
+    ] {
+        assert_eq!(
+            decode_stateful_scalar_run(&one, 0, None, &cache, kind),
+            Some((expected, 1, 3))
+        );
+        assert_eq!(
+            decode_stateful_scalar_run(&one[..2], 0, None, &cache, kind),
+            None
+        );
+    }
+    assert_eq!(sweep::run(&one, 0, None, &cache), Some((expected, 1, 3)));
+    assert_eq!(two_chart_constant_literal(&one, 0), Some((expected, 3)));
+
+    let two = [0x01, 0x0d, 0x12, 0x34];
+    let expected = f64::from_bits(0x3fd0_0000_0000_1234);
+    assert_eq!(
+        decode_stateful_scalar_run(&two, 0, None, &cache, StatefulScalarKind::Pcurve),
+        Some((expected, 1, 4))
+    );
+    assert_eq!(two_chart_constant_literal(&two, 0), Some((expected, 4)));
+}

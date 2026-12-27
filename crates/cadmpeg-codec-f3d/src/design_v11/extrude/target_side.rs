@@ -232,8 +232,13 @@ impl<'a, 'b> Heights<'a, 'b> {
 
     fn above_start(&self, group: &Group, offset: f64) -> Option<[f64; 2]> {
         let (at, facing) = match limit_point::read(group, self.source) {
-            Some(point) if offset == 0.0 && in_profile_frame(group, self.source) => {
-                (point.position.get(), self.normal)
+            Some(point) if in_profile_frame(group, self.source) => {
+                let side = match point.height {
+                    Some(height) => (height * offset).signum(),
+                    None if offset == 0.0 => 1.0,
+                    None => return None,
+                };
+                (point.position.get(), self.normal.scale(side))
             }
             Some(_) => return None,
             None => limit_plane(group, self.source)?,

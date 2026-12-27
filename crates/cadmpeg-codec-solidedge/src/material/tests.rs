@@ -91,7 +91,7 @@ fn material_losses(result: &DecodeResult) -> Vec<String> {
 }
 
 fn assert_valid(result: &DecodeResult) {
-    let errors: Vec<_> = cadmpeg_ir::validate::validate_neutral(result.ir())
+    let errors: Vec<_> = cadmpeg_check::validate::validate_neutral(result.ir())
         .unwrap()
         .findings
         .into_iter()

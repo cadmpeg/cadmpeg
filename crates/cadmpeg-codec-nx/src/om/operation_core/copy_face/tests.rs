@@ -35,4 +35,16 @@ fn face_copy_admits_signed_recipe_and_complete_wire() {
             "offset {offset}"
         );
     }
+    let mut alt = Vec::with_capacity(bytes.len());
+    let tol = bytes
+        .windows(8)
+        .position(|w| w == b"\x2f\x70\x62\x4d\xd2\xf1\xa9\xfc")
+        .unwrap();
+    alt.extend_from_slice(&bytes[..tol]);
+    alt.push(0); // zero tolerance instead of 0.004
+    alt.extend_from_slice(&bytes[tol + 8..tol + 13]);
+    alt.push(0x01); // 1-byte compact token instead of 0x81 0x01
+    alt.extend_from_slice(&[0x46, 0x85, 0x1a, 0x01, 0x8f, 0xff, 0x01, 0x01, 0x01]);
+    alt.extend_from_slice(&bytes[tol + 25..]);
+    assert_eq!(read(&alt), Some([1, 2, 3, 4, 5, 6, 7]));
 }

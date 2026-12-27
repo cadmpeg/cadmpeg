@@ -139,7 +139,8 @@ pub enum EntityKind {
 }
 
 impl EntityKind {
-    pub(crate) const fn index(self) -> usize {
+    #[doc(hidden)]
+    pub const fn index(self) -> usize {
         match self {
             Self::Body => 0,
             Self::Region => 1,
