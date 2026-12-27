@@ -77,6 +77,8 @@ pub(in crate::writer::generate) struct Values {
     pub(super) name: String,
     pub(super) up_axis: Option<UpAxis>,
     pub(super) boxes: Vec<Option<BodyBox>>,
+    /// The bodies whose box holds their vertices alone.
+    pub(super) boxed_by_vertices: Vec<String>,
 }
 
 impl Values {
@@ -104,6 +106,7 @@ impl Values {
                 Some(length.map_or(UnitFallback::Undeclared, UnitFallback::Unmodeled)),
             ),
         };
+        let (boxes, boxed_by_vertices) = body_boxes(target)?;
         Ok(Self {
             stamps: Timestamps::FIXED,
             seed: Sha256::digest(model)
@@ -115,7 +118,8 @@ impl Values {
             unit_system_fallback,
             name,
             up_axis: target.up_axis,
-            boxes: body_boxes(target)?,
+            boxes,
+            boxed_by_vertices,
         })
     }
 
@@ -139,26 +143,34 @@ fn unit_system(length: Option<UnitSymbol>) -> Option<u32> {
     })
 }
 
-fn body_boxes(target: &CadIr) -> Result<Vec<Option<BodyBox>>, CodecError> {
-    let boxes = cadmpeg_measure::body_boxes(target).map_err(|error| match error {
+/// The box of each body, and the bodies whose box holds their vertices alone.
+type BodyBoxes = (Vec<Option<BodyBox>>, Vec<String>);
+
+fn body_boxes(target: &CadIr) -> Result<BodyBoxes, CodecError> {
+    let bodies = cadmpeg_measure::body_boxes(target).map_err(|error| match error {
         MeasureError::Codec(error) => error,
         error => CodecError::Malformed(error.to_string()),
     })?;
-    Ok(boxes
+    let mut of_vertices = Vec::new();
+    let boxes = bodies
         .iter()
         .map(|body| {
-            let measured = body
-                .bbox()
-                .measured()
+            let whole = body.bbox().measured();
+            let measured = whole
                 .or_else(|| body.vertex_box().as_ref()?.measured())?
                 .value();
             let [min, max] = [measured.min, measured.max]
                 .map(|corner| [corner.x, corner.y, corner.z].map(|value| value / MM_PER_CM));
-            (0..3)
+            let found = (0..3)
                 .any(|axis| max[axis] > min[axis])
-                .then_some(BodyBox { min, max })
+                .then_some(BodyBox { min, max })?;
+            if whole.is_none() {
+                of_vertices.push(body.body().to_string());
+            }
+            Some(found)
         })
-        .collect())
+        .collect();
+    Ok((boxes, of_vertices))
 }
 
 #[cfg(test)]
@@ -174,7 +186,8 @@ mod tests {
     const EPS_BOX_CM: f64 = 1e-9;
 
     fn assert_box(ir: &cadmpeg_ir::CadIr, min: [f64; 3], max: [f64; 3]) {
-        let boxes = body_boxes(ir).expect("the box pass completes");
+        let (boxes, of_vertices) = body_boxes(ir).expect("the box pass completes");
+        assert!(of_vertices.is_empty(), "{of_vertices:?}");
         let [Some(found)] = boxes[..] else {
             panic!("one body with a box: {boxes:?}");
         };
@@ -219,6 +232,12 @@ mod tests {
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
         assert_box(&ir, [0.0; 3], [1.0; 3]);
         let geometry = &mut ir.geometry;
+        // The bottom face alone, whose plane holds the arc.
+        geometry.faces.truncate(1);
+        let bottom = geometry.faces[0].id.clone();
+        geometry.loops.retain(|row| row.face == bottom);
+        let ring = geometry.loops[0].id.clone();
+        geometry.coedges.retain(|row| row.owner_loop == ring);
         let id = geometry.edges[0].curve().cloned().expect("a curve");
         geometry
             .curves
@@ -236,6 +255,6 @@ mod tests {
         ));
         geometry.edges[0].carrier =
             EdgeCarrier::new(Some(id), Some([0.0, std::f64::consts::PI])).expect("half a turn");
-        assert_box(&ir, [0.0, -0.5, 0.0], [1.0, 1.0, 1.0]);
+        assert_box(&ir, [0.0, -0.5, 0.0], [1.0, 1.0, 0.0]);
     }
 }

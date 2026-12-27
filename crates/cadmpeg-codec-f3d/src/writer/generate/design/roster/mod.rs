@@ -1074,5 +1074,10 @@ fn losses(ctx: &Context<'_>) -> Vec<LossNote> {
             .filter(|(_, measured)| measured.is_none())
             .map(|(body, _)| body.id.to_string()),
     ));
+    notes.extend(record_residual_unavailable(
+        "F3D",
+        "stores the box of the vertices in the Scene records of these bodies, one of whose faces has no measured box",
+        ctx.values.boxed_by_vertices.iter().cloned(),
+    ));
     notes
 }
