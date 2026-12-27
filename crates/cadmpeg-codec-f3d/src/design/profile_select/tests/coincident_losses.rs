@@ -156,7 +156,7 @@ fn each_loft_that_reads_a_coincident_edge_has_one_loss_with_its_id() {
         .each_ref()
         .map(|scope| neutral_feature_id(scope).to_string());
     assert_eq!(named, features);
-    assert!(work.assumed() == ProfileNotes::NONE);
+    assert_eq!(work.assumed(), ProfileNotes::NONE);
 }
 
 #[test]
@@ -266,7 +266,7 @@ fn assert_direction_losses(
     let work = ProfileGeometryWork::new();
     let bound = bind(&work);
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
-    assert!(work.assumed() == ProfileNotes::NONE);
+    assert_eq!(work.assumed(), ProfileNotes::NONE);
 
     let work = ProfileGeometryWork::new();
     work.note(ProfileNotes::COINCIDENT);
@@ -285,7 +285,7 @@ fn assert_direction_losses(
         "{}",
         loss.message
     );
-    assert!(work.assumed() == ProfileNotes::NONE);
+    assert_eq!(work.assumed(), ProfileNotes::NONE);
 }
 
 /// Bind the profile group 9 of the Revolve scope 8, whose Sketch has

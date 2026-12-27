@@ -166,7 +166,7 @@ fn select_along(
             (2, 1),
             travel,
         );
-        assert!(work.assumed() == ProfileNotes::NONE);
+        assert_eq!(work.assumed(), ProfileNotes::NONE);
         result
     })
     .unwrap()
