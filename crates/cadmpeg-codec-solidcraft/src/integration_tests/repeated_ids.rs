@@ -116,3 +116,24 @@ fn a_repeated_occurrence_id_places_the_first_record_alone() {
     assert_eq!(losses.len(), 1, "{losses:?}");
     assert!(losses[0].starts_with("1 placements repeat"), "{losses:?}");
 }
+
+#[test]
+fn a_feature_is_in_the_component_that_its_record_names() {
+    let result = decoded(cached_design_editing(|document| {
+        document["components"] = json!([{"id": 1, "name": "Part", "parent": 0}]);
+        for feature in document["features"].as_array_mut().unwrap() {
+            feature["component"] = json!(1);
+        }
+    }));
+    let features = &result.ir().design.features;
+    assert!(!features.is_empty());
+    for feature in features {
+        let component = feature.component.as_ref().map(|part| part.as_str());
+        assert_eq!(
+            component,
+            Some("solidcraft:design:product#1"),
+            "{}",
+            feature.id
+        );
+    }
+}

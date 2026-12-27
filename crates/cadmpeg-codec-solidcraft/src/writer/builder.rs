@@ -2560,6 +2560,7 @@ pub(super) fn write(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::package::DOCUMENT_MEMBER;
     use crate::test_support::{run_eval, solidcraft_cli, with_expr, without_assumed_joints};
     use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateDelta};
     use cadmpeg_ir::design::ops::body::Combine;
@@ -2570,6 +2571,7 @@ mod tests {
     use cadmpeg_test_support::design::unread_offset;
     use cadmpeg_test_support::solidcraft::feature;
     use std::collections::BTreeMap;
+    use std::io::Cursor;
 
     use cadmpeg_ir::design::construction::{
         kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole, PlaneValue,
@@ -3773,6 +3775,7 @@ mod tests {
     }
 
     mod assembly_unlock;
+    mod live_history;
     mod lowering;
     mod native_unlock;
     mod profile_correctness;

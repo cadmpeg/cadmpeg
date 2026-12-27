@@ -80,7 +80,7 @@ fn ground_first(ir: &mut CadIr) {
     );
 }
 
-fn add_cube_features(
+pub(super) fn add_cube_features(
     ir: &mut CadIr,
     component: Option<cadmpeg_ir::ids::ProductDefinitionId>,
     side: f64,
@@ -127,7 +127,7 @@ fn assembly_with_appearance() -> (CadIr, cadmpeg_ir::ids::ProductDefinitionId) {
     (ir, part)
 }
 
-fn add_native(ir: &mut CadIr, name: &str, marker: impl Into<Option<TimelineMarker>>) {
+pub(super) fn add_native(ir: &mut CadIr, name: &str, marker: impl Into<Option<TimelineMarker>>) {
     design::push_feature(
         ir,
         name,
@@ -211,7 +211,7 @@ fn joint_from_source() -> cadmpeg_ir::design::ops::shared::Joint {
         .unwrap()
 }
 
-fn fallback_ir() -> (CadIr, cadmpeg_ir::design::ids::FeatureId) {
+pub(super) fn fallback_ir() -> (CadIr, cadmpeg_ir::design::ids::FeatureId) {
     let (mut ir, part) = assembly_with_appearance();
     add_native(&mut ir, "Unsupported", None);
     ir.design.features.last_mut().unwrap().component = Some(part);
@@ -896,7 +896,7 @@ fn assembly_step_fallback_requires_unambiguous_current_geometry() {
     refuses(&regions);
 }
 
-fn add_root_cube(ir: &mut CadIr) {
+pub(super) fn add_root_cube(ir: &mut CadIr) {
     let corners = [
         [0.0, 0.0, 0.0],
         [2.0, 0.0, 0.0],

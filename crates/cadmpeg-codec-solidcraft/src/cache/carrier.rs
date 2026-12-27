@@ -1019,6 +1019,64 @@ mod tests {
         assert!(carrier.agrees);
     }
 
+    /// A quarter of a revolved surface as a form that runs in the carrier's u and v.
+    fn revolved_form(meridian: [[f64; 2]; 2]) -> Surface {
+        let points = [[1.0, 0.0], [0.0, 1.0]].map(|[x, y]| {
+            meridian
+                .map(|[across, height]| [across * x, across * y, height])
+                .to_vec()
+        });
+        Surface::Spline {
+            u_knots: vec![0.0, 0.0, 1.0, 1.0],
+            v_knots: vec![0.0, 0.0, 1.0, 1.0],
+            points: points.to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_form_in_the_parameters_of_its_carrier_agrees_on_every_sheet() {
+        let frame = || Frame {
+            origin: [0.0; 3],
+            x_axis: [1.0, 0.0, 0.0],
+            y_axis: [0.0, 1.0, 0.0],
+        };
+        let torus = |major: f64, minor: f64, v: [f64; 2]| {
+            let form = v.map(|v| [major + minor * v.cos(), minor * v.sin()]);
+            let surface = Surface::Torus {
+                frame: frame(),
+                major_radius: major,
+                minor_radius: minor,
+                tube_start: 0.0,
+            };
+            (surface, form)
+        };
+        let cone = |half_angle: f64, v: [f64; 2]| {
+            let form = v.map(|v| [2.0 + v * half_angle.tan(), v]);
+            let surface = Surface::Cone {
+                frame: frame(),
+                radius_at_origin: 2.0,
+                half_angle,
+            };
+            (surface, form)
+        };
+        for (surface, form) in [
+            cone(1.2, [0.0, 1.0]),
+            cone(1.2, [-3.0, -2.0]),
+            cone(0.3, [-9.0, -8.0]),
+            torus(1.0, 2.0, [-0.4, 0.4]),
+            torus(1.0, 2.0, [2.9, 3.4]),
+            torus(3.0, 1.0, [2.9, 3.4]),
+        ] {
+            let face = Face {
+                surface,
+                nurbs: Some(revolved_form(form)),
+                domain: [[0.0, 1.0], [0.0, 1.0]],
+                loops: Vec::new(),
+            };
+            assert!(face_carrier(&face).unwrap().agrees, "{form:?}");
+        }
+    }
+
     #[test]
     fn analytic_pcurve_projects_rulings_and_coaxial_circles_on_cylinders_and_cones() {
         let cylinder = SolvedSurfaceGeometry::Cylinder(

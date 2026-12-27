@@ -2156,6 +2156,97 @@ mod tests {
         .0)
     }
 
+    fn lowered(
+        ir: &CadIr,
+        lineage: &super::super::lower::Lineage,
+    ) -> Result<(Value, SketchEntityMap), CodecError> {
+        let id = cadmpeg_test_support::design::sketch_id("Sketch");
+        record(
+            &SketchSource::new(ir),
+            &id,
+            1,
+            "Sketch",
+            false,
+            false,
+            lineage,
+        )
+    }
+
+    #[test]
+    fn curve_ends_that_the_region_search_joins_are_tied() {
+        use cadmpeg_test_support::design::line;
+        for (gap, ties) in [(1.0e-9, 1), (1.0e-5, 1), (1.0e-3, 0)] {
+            let ir = line_sketch(vec![
+                line([0.0, 0.0], [1.0, 0.0]),
+                line([1.0, gap], [1.0, 1.0]),
+            ]);
+            let lineage = super::super::lower::Lineage::default();
+            let (written, _) = lowered(&ir, &lineage).unwrap();
+            let constraints = written["sketch"]["constraints"].as_array().unwrap();
+            assert_eq!(constraints.len(), ties, "{gap}");
+            assert_eq!(lineage.losses.borrow().len(), ties, "{gap}");
+        }
+    }
+
+    #[test]
+    fn a_distance_of_almost_parallel_lines_is_any_value_between_their_gaps() {
+        use cadmpeg_test_support::design;
+        let slope = 9.0e-7;
+        for (value, written) in [
+            (10.0, true),
+            (10.0005, true),
+            (10.0009, true),
+            (10.01, false),
+        ] {
+            let mut ir = line_sketch(vec![
+                design::line([0.0, 0.0], [1000.0, 0.0]),
+                design::line([0.0, 10.0], [1000.0, 10.0 + 1000.0 * slope]),
+            ]);
+            let of = |key| Operand::Entity(design::entity_id(key));
+            design::push_constraint(
+                &mut ir,
+                "Sketch",
+                "gap",
+                SketchRelation::Distance {
+                    a: of("Sketch-0"),
+                    b: of("Sketch-1"),
+                    along: None,
+                    doubled: None,
+                    value: Dimension::Literal(cadmpeg_ir::scalar::Length::new(value).unwrap()),
+                },
+            );
+            assert_eq!(write_sketch(&ir, "Sketch").is_ok(), written, "{value}");
+        }
+    }
+
+    #[test]
+    fn a_turned_frame_on_an_origin_plane_costs_the_link_and_a_loss() {
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+        let mut ir = line_sketch(vec![design::line([0.0, 0.0], [1.0, 0.0])]);
+        let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
+            panic!("placed sketch");
+        };
+        let frame = plane.resolved.as_mut().unwrap();
+        frame.y_axis = UnitVector3::new(frame.x_axis.as_raw().scale(-1.0)).unwrap();
+        frame.x_axis = UnitVector3::Y_AXIS;
+        plane.inputs = vec![ConstructionInput::coincident(design::picked(
+            PickTarget::Principal {
+                entity: PrincipalEntity::XyPlane,
+                container: None,
+            },
+        ))];
+        let lineage = super::super::lower::Lineage::default();
+        let (written, _) = lowered(&ir, &lineage).unwrap();
+        assert_eq!(written["plane"]["type"], "custom");
+        let losses = lineage.losses.borrow();
+        let baked = crate::loss::SolidcraftLossCode::WriterSketchPlaneBaked.kind();
+        assert_eq!(
+            cadmpeg_test_support::losses::charged_kind(&losses, &baked).len(),
+            1
+        );
+    }
+
     #[test]
     fn a_principal_plane_without_a_resolved_frame_is_an_origin_plane() {
         use cadmpeg_ir::design::construction::{
@@ -2968,7 +3059,7 @@ mod tests {
     }
 
     #[test]
-    fn offsets_refuse_cycle_and_oversized_distance() {
+    fn an_offset_cycle_loses_one_offset_and_an_oversized_distance_is_refused() {
         use cadmpeg_ir::design::ops::sketch::SketchOffset;
         use cadmpeg_ir::scalar::Length;
         use cadmpeg_test_support::design;
@@ -2985,7 +3076,10 @@ mod tests {
                 distance: Dimension::Literal(Length::new(-1.0).unwrap()),
             }),
         );
-        refused(&cycle);
+        let lineage = super::super::lower::Lineage::default();
+        let (written, _) = lowered(&cycle, &lineage).unwrap();
+        assert_eq!(written["sketch"]["offsets"].as_array().unwrap().len(), 1);
+        assert_eq!(lineage.losses.borrow().len(), 1);
 
         let mut oversized = offset_sketch(vec![
             design::circle([0.0, 0.0], 1.0e9 + 1.0),
