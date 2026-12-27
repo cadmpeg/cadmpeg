@@ -19,10 +19,11 @@ use cadmpeg_ir::units::{FiniteVector, UnitVector3};
 
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, Chunk};
 use crate::class_wrapper::{userdata_records, UserdataDescriptor, UserdataSource};
-use crate::curves::{
-    decode_embedded_curve_2d, error, exact_nurbs, points_coincident, DecodedCurve,
-};
+use crate::curves::{decode_embedded_curve_2d, points_coincident};
+use crate::decoded_curve::DecodedCurve;
+use crate::geometry_error::error;
 use crate::geometry_error::GeometryError;
+use crate::nurbs_join::exact_nurbs;
 use crate::settings::{interval, point, vector, MillimeterScale};
 use crate::wire::Uuid;
 
@@ -980,8 +981,8 @@ pub(crate) mod tests {
     };
     use crate::chunks::ArchiveVersion;
     use crate::class_wrapper::UserdataDescriptor;
-    use crate::curves::DecodedCurve;
     use crate::curves::COINCIDENCE_ABSOLUTE_TOLERANCE;
+    use crate::decoded_curve::DecodedCurve;
     use crate::geometry_error::GeometryError;
     use crate::layout::anonymous_version_prefix as anon_ver;
     use crate::layout::long_chunk_header_wide as long_wide;
@@ -1469,7 +1470,7 @@ pub(crate) mod tests {
         curve: &DecodedCurve,
         offset: usize,
     ) -> Result<i8, crate::geometry_error::GeometryError> {
-        let curve = crate::curves::exact_nurbs(curve, offset)?.curve;
+        let curve = crate::nurbs_join::exact_nurbs(curve, offset)?.curve;
         exact_orientation(ctx, &curve, offset)
     }
 
@@ -1504,7 +1505,7 @@ pub(crate) mod tests {
             -1
         );
         let mut off_plane = decoded_polygon(false, true);
-        let crate::curves::DecodedCurve::Leaf {
+        let crate::decoded_curve::DecodedCurve::Leaf {
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
             ..
         } = &mut off_plane

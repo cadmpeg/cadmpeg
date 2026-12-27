@@ -59,7 +59,7 @@ fn trim_membership_removes_the_carrier_peak_from_the_box() {
     use cadmpeg_ir::math::Point3;
 
     use crate::budget::{PassAllowance, WorkProfile};
-    use crate::canonical::placement::Placement;
+    use crate::cached_values::Placement;
     use crate::canonical::surface::{Chart, NurbsChart};
     use crate::context::Eval;
     use crate::geom::Aabb;

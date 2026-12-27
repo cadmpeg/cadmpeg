@@ -53,10 +53,10 @@ use crate::assemble::{
     annotate, give_up_faces, link_payload_carriers, ordered_range, preserve_raw_payload,
     quintic_jet_pcurve, try_topology,
 };
-use crate::container::ContainerScan;
 use crate::face_groups::face_groups;
 use crate::families::e5::graph::{E5Face, E5LoopMember, E5Topology};
 use crate::families::e5::records::E5Surface;
+use crate::families::scan::FamilyScan;
 use crate::families::{FamilyEntityAdmission, FamilyOutput};
 use crate::loss::CatiaLossCode;
 
@@ -92,7 +92,8 @@ fn e5_constant_parameter(direction: Point2) -> Option<SurfaceParameterAxis> {
 
 pub(in crate::families) fn try_decode_e5(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
+    scan: &FamilyScan,
+    stored_node_positions: crate::families::StoredNodePositions,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<FamilyOutput>, cadmpeg_core::CodecError> {
     let Some(records) = scan.e5_records.as_ref() else {
@@ -124,7 +125,14 @@ pub(in crate::families) fn try_decode_e5(
         unread_results,
         unstored_body,
         mut unread_faces,
-    } = super::select::select(ctx, stream, &scan.data, &carriers, refusal)?;
+    } = super::select::select(
+        ctx,
+        stream,
+        &scan.data,
+        &carriers,
+        stored_node_positions,
+        refusal,
+    )?;
     let mut seat = match topology {
         Some(topology) => {
             carriers.name_planes(&topology);
@@ -220,6 +228,7 @@ pub(in crate::families) fn try_decode_e5(
             &mut unknowns,
             &mut annotations,
             scan,
+            scan.variant,
             admitted!(cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#e5".to_owned()).map_err(cadmpeg_core::CodecError::malformed)),
         ) {
             Ok(index) => index,
@@ -546,7 +555,7 @@ pub(in crate::families) fn try_decode_e5(
                 ));
             }
         } else if ir.geometry.surfaces.is_empty()
-            && crate::container::stores_no_boundary_representation(scan)
+            && crate::families::scan::stores_no_boundary_representation(scan)
         {
             losses.extend(crate::assemble::absent_boundary_note(scan));
         } else {

@@ -10,7 +10,8 @@ use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader
 use crate::class_wrapper::{
     parse_class_wrapper, userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource,
 };
-use crate::curves::{DecodedCurve, DecodedGeometry};
+use crate::curves::DecodedGeometry;
+use crate::decoded_curve::DecodedCurve;
 use crate::geometry_error::GeometryError;
 use crate::settings::{scaled_coordinate, MillimeterScale, Plane};
 use crate::wire::Uuid;

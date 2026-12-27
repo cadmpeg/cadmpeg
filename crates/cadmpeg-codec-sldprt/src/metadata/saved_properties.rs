@@ -179,10 +179,8 @@ pub(super) fn attribute(
         Exactness::ByteExact,
     )?;
     Ok(SourceAttribute {
-        id,
-        target: AttributeTarget::Document.into(),
-        name: statement.name,
         values: statement.values.into_iter().map(Some).collect(),
+        ..SourceAttribute::new(id, AttributeTarget::Document.into(), statement.name)
     })
 }
 

@@ -504,10 +504,10 @@ impl Splitter<'_> {
     fn clone_metadata(&mut self, id_map: &HashMap<String, String>, tag: &str, key: SimilarityKey) {
         // Appearance bindings (unqualified by path/state).
         for binding in self.orig_appearances {
-            if binding.target.path.is_some() || binding.target.state.is_some() {
+            let Some(entity) = binding.target.current() else {
                 continue;
-            }
-            let Some(new_entity) = remap_appearance_target(&binding.target.entity, id_map) else {
+            };
+            let Some(new_entity) = remap_appearance_target(entity, id_map) else {
                 continue;
             };
             let suffix = format!("{tag}-{}", self.next_meta);
@@ -541,10 +541,10 @@ impl Splitter<'_> {
 
         // Source attributes (unqualified by path/state).
         for attr in self.orig_attributes {
-            if attr.target.path.is_some() || attr.target.state.is_some() {
+            let Some(entity) = attr.target.current() else {
                 continue;
-            }
-            let Some(new_entity) = remap_attribute_target(&attr.target.entity, id_map) else {
+            };
+            let Some(new_entity) = remap_attribute_target(entity, id_map) else {
                 continue;
             };
             let suffix = format!("{tag}-{}", self.next_meta);

@@ -213,8 +213,10 @@ fn write_seekable(
     ];
     Ok(WriteOutcome {
         census: cadmpeg_ir::report::export::EntityCensus {
-            basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
             counts: resolution.ir().census(),
+            ..cadmpeg_ir::report::export::EntityCensus::new(
+                cadmpeg_ir::report::export::CensusBasis::IrArenas,
+            )
         },
         losses,
         omitted,

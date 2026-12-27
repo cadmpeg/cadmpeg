@@ -25,7 +25,7 @@ use crate::chunks::{
     chunk_at, verify_checksum, ArchiveVersion, BoundedReader, ChecksumStatus, FramingError,
 };
 use crate::class_wrapper::{userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource};
-use crate::curves::error;
+use crate::geometry_error::error;
 use crate::geometry_error::GeometryError;
 use crate::settings::MillimeterScale;
 use crate::subd::MeshProxyFingerprint;

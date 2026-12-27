@@ -11,10 +11,6 @@
 # entry that no longer closes a cycle. Do not add one. To list the references:
 #     python3 scripts/module_layers.py CRATE
 
-[cadmpeg-codec-catia.backward]
-container = ["families"]
-families = ["compact_mesh"]
-
 [cadmpeg-codec-f3d]
 order = [
     ["archive_pool", "clock", "dialect", "layout", "loss", "manifest", "metastream", "paramesh", "record_ids", "zip_write"],
@@ -26,21 +22,6 @@ order = [
     ["f3z"],
     ["writer"],
 ]
-
-[cadmpeg-codec-freecad.backward]
-annotation = ["drawing", "drawing_content"]
-attachment = ["design"]
-brep = ["topology_transfer"]
-container = ["gui"]
-facts = ["annotation"]
-gui = ["design"]
-native = ["attachment", "container"]
-persistence = ["container"]
-product = ["design"]
-
-[cadmpeg-codec-rhino.backward]
-curves = ["curve_on_surface"]
-surfaces = ["curves"]
 
 [cadmpeg-codec-sldprt.backward]
 records = ["resolved_features"]
@@ -84,9 +65,6 @@ topology = ["document", "geometry", "index"]
 units = ["geometry", "schema", "topology", "transform"]
 unknown = ["codec", "document", "source_fidelity"]
 validate = ["draft"]
-
-[cadmpeg-measure.backward]
-context = ["budget"]
 
 [cadmpeg-parasolid.backward]
 records = ["deltas", "xt"]

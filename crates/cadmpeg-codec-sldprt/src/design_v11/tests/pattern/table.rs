@@ -745,18 +745,8 @@ fn a_table_pattern_emits_configuration_override_when_xy_row_differs() {
     .unwrap();
 
     let scope_def = ir.design.scopes[0].definition.clone();
-    let make_config = |id: &ConfigurationId| DesignConfiguration {
-        id: id.clone(),
-        scope: scope_def.clone(),
-        name: None,
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: std::collections::BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+    let make_config = |id: &ConfigurationId| {
+        DesignConfiguration::new(id.clone(), scope_def.clone(), Overrides::default())
     };
     let mut configurations = Configurations {
         records: vec![make_config(&default_id), make_config(&shifted_id)],
@@ -1287,17 +1277,8 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
 
     let scope_def = ir.design.scopes[0].definition.clone();
     let make_config = |id: &ConfigurationId, parent: Option<ConfigurationId>| DesignConfiguration {
-        id: id.clone(),
-        scope: scope_def.clone(),
-        name: None,
-        position: None,
         parent,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: std::collections::BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(id.clone(), scope_def.clone(), Overrides::default())
     };
     let mut configurations = Configurations {
         records: vec![
@@ -1616,9 +1597,9 @@ fn multi_configuration_circular_pattern_unstated_axis_does_not_report_axis_unrea
         let turn = std::f64::consts::TAU * f64::from(instance) / 4.0;
         let surface = SurfaceId::mint(format!("sldprt:test:surface#cir{instance}")).unwrap();
         let face = FaceId::mint(format!("sldprt:test:face#cir{instance}")).unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 CylinderSurface::try_new(
                     Point3::new(
                         centre[0] + 10.0 * turn.cos(),
@@ -1631,18 +1612,14 @@ fn multi_configuration_circular_pattern_unstated_axis_does_not_report_axis_unrea
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: face.clone(),
-            shell: ShellId::mint("sldprt:test:shell#0").unwrap(),
+        ));
+        ir.geometry.faces.push(Face::new(
+            face.clone(),
+            ShellId::mint("sldprt:test:shell#0").unwrap(),
             surface,
-            sense: Sense::Reversed,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            Sense::Reversed,
+            FaceLoops::unspecified(Vec::new()),
+        ));
         let mut values = Vec::new();
         if instance > 0 {
             values.extend([52, 30, 200, 0, instance]);

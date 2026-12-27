@@ -74,10 +74,9 @@ fn a_part_of_a_circle_keeps_its_ends_when_the_circle_becomes_a_spline() {
         let before = ModelCheckpoint::capture(context.session.document());
         let curve: cadmpeg_ir::ids::CurveId = "rhino:object:curve#circle".try_into().expect("id");
         let geometry = &mut context.ir_mut().geometry;
-        geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                 cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -86,8 +85,7 @@ fn a_part_of_a_circle_keeps_its_ends_when_the_circle_becomes_a_spline() {
                 )
                 .expect("circle"),
             )),
-            source_object: None,
-        });
+        ));
         geometry.edges.push(Edge::new(
             "rhino:object:edge#part".try_into().expect("id"),
             EdgeCarrier::Bounded(

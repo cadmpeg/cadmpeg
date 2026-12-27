@@ -240,7 +240,7 @@ fn a_part_with_an_early_stream_takes_the_e5_route() {
     let source = stream(Form::Wide, true, &Writer::new(Form::Wide, true).model());
     let (file, starts) = fragmented_catpart(&[&source[..40], &source[40..]]);
     let scan = crate::test_support::with_service_context(|ctx| {
-        crate::container::scan_bytes(ctx, file.clone())
+        crate::families::scan::FamilyScan::read(ctx, file.clone())
     })
     .expect("scan the container");
     assert_eq!(scan.variant, Variant::E5Stream);
@@ -272,7 +272,7 @@ fn aliases_of_an_early_stream_are_read_once_and_charged() {
         file.extend(directory);
         let limit = u64::try_from(4 * source.len()).expect("fixture length fits u64");
         crate::test_support::with_retained_limit(limit, |ctx| {
-            crate::container::scan_bytes(ctx, file).map(|scan| scan.variant)
+            crate::families::scan::FamilyScan::read(ctx, file).map(|scan| scan.variant)
         })
     };
     let whole = source.len();

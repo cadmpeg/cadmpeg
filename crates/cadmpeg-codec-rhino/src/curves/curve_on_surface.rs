@@ -7,7 +7,8 @@ use std::ops::Range;
 
 use crate::chunks::{ArchiveVersion, BoundedReader};
 use crate::class_wrapper::next_class_wrapper;
-use crate::curves::{DecodedCurve, DecodedGeometry};
+use crate::curves::DecodedGeometry;
+use crate::decoded_curve::DecodedCurve;
 use crate::geometry_error::GeometryError;
 use crate::settings::MillimeterScale;
 use crate::surfaces::DecodedSurface;
@@ -100,13 +101,15 @@ pub(crate) fn decode(
         ));
     }
     let (surface, mut surface_warnings) = crate::surfaces::decode(
-        ctx,
         data,
         support.class_uuid,
         support.class_data_range,
         scale,
         archive,
         depth,
+        &|reader, depth| {
+            crate::curves::decode_embedded_curve(ctx, data, reader, scale, archive, depth)
+        },
     )?;
     warnings.append(&mut surface_warnings);
     reader.skip_remaining()?;
@@ -224,7 +227,7 @@ mod tests {
         )
         .expect("required invariant");
         assert!(decoded.model_curve.is_some());
-        let crate::curves::DecodedCurve::Leaf {
+        let crate::decoded_curve::DecodedCurve::Leaf {
             geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(c2)),
             ..
         } = decoded.parameter_curve
@@ -232,7 +235,7 @@ mod tests {
             panic!("expected NURBS parameter curve");
         };
         assert_eq!(c2.control_points()[1].x, 1.0);
-        let Some(crate::curves::DecodedCurve::Leaf {
+        let Some(crate::decoded_curve::DecodedCurve::Leaf {
             geometry:
                 cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(model_curve)),
             ..

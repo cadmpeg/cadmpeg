@@ -818,15 +818,13 @@ fn historical_points_on_profile_boundaries_are_ambiguous() {
     let point = Point3::new(11.0, 20.0, 9.0);
     let profile_work = ProfileGeometryWork::new();
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| region_containing_points(
+        region_containing_points(
             &sketch,
             std::slice::from_ref(&entity),
             &[point],
             1.0e-6,
-            &profile_work,
-            decode_ctx
-        ))
-        .unwrap(),
+            &profile_work
+        ),
         None
     );
     assert_eq!(
@@ -891,15 +889,13 @@ fn historical_points_on_profile_boundaries_are_ambiguous() {
 
     sketch.profiles.push(sketch.profiles[0].clone());
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| region_containing_points(
+        region_containing_points(
             &sketch,
             std::slice::from_ref(&entity),
             &[point],
             1.0e-6,
-            &profile_work,
-            decode_ctx
-        ))
-        .unwrap(),
+            &profile_work
+        ),
         None
     );
     assert_eq!(

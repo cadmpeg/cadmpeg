@@ -32,52 +32,41 @@ fn three_circles_and_one_bare_edge(corners: [Point3; 4]) -> ProjectedBrep {
     let face = FaceId::mint("test:pole:face#1").unwrap();
     let owner_loop = LoopId::mint("test:pole:loop#1").unwrap();
     let mut out = ProjectedBrep::default();
-    out.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+    out.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
             SphereSurface::try_new(origin, up, across, 2.0).unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let vertex = |index: usize| VertexId::mint(format!("test:pole:vertex#{index}")).unwrap();
     let coedge = |index: usize| CoedgeId::mint(format!("test:pole:coedge#{index}")).unwrap();
     for (index, corner) in corners.into_iter().enumerate() {
         let point = PointId::mint(format!("test:pole:point#{index}")).unwrap();
         let position = FinitePoint3::new(corner).unwrap();
         out.points.push(Point::new(point.clone(), position, None));
-        out.vertices.push(Vertex {
-            id: vertex(index),
-            point,
-            tolerance: None,
-        });
+        out.vertices.push(Vertex::new(vertex(index), point));
         let edge = EdgeId::mint(format!("test:pole:edge#{index}")).unwrap();
         let curve = (index < 3).then(|| {
             let curve = CurveId::mint(format!("test:pole:curve#{index}")).unwrap();
-            out.curves.push(Curve {
-                parameter_range: None,
-                id: curve.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            out.curves.push(Curve::new(
+                curve.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                     CircleCurve::try_new(origin, up, across, 2.0).unwrap(),
                 )),
-                source_object: None,
-            });
+            ));
             curve
         });
         out.edges.push(Edge {
-            id: edge.clone(),
-            carrier: EdgeCarrier::unbounded(curve),
             ends: Some(EdgeEnds::new(vertex(index), vertex((index + 1) % 4))),
-            tolerance: None,
+            ..Edge::new(edge.clone(), EdgeCarrier::unbounded(curve))
         });
-        out.coedges.push(Coedge {
-            id: coedge(index),
-            owner_loop: owner_loop.clone(),
+        out.coedges.push(Coedge::new(
+            coedge(index),
+            owner_loop.clone(),
             edge,
-            radial_next: coedge(index),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+            coedge(index),
+            Sense::Forward,
+        ));
     }
     out.loops.push(Loop {
         id: owner_loop.clone(),
@@ -86,18 +75,15 @@ fn three_circles_and_one_bare_edge(corners: [Point3; 4]) -> ProjectedBrep {
             LoopRing::new((0..4).map(coedge).collect(), Vec::new()).unwrap(),
         ),
     });
-    out.faces.push(Face {
-        id: face,
-        shell: ShellId::mint("test:pole:shell#1").unwrap(),
+    out.faces.push(Face::new(
+        face,
+        ShellId::mint("test:pole:shell#1").unwrap(),
         surface,
-        sense: Sense::Forward,
-        loops: FaceLoops::Unspecified {
+        Sense::Forward,
+        FaceLoops::Unspecified {
             loops: vec![owner_loop],
         },
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ));
     out
 }
 

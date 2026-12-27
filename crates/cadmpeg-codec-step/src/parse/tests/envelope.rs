@@ -12,7 +12,7 @@ use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
 use super::{
     assert_exchange_refused, assert_recovered_diagnostic, assert_refused, parse_exchange, parse_p21,
 };
-use crate::test_support::p21_exchange;
+use crate::test_support::{p21_exchange, DETACHED_CMS};
 use crate::StepCodec;
 
 fn assert_unsupported_dialect(
@@ -376,10 +376,10 @@ fn parser_enforces_legacy_implementation_level_restrictions() {
         ("3;1", "3;1 forbids SIGNATURE sections"),
     ] {
         let source = format!(
-            "{}SIGNATURE;YWJjZA==ENDSEC;",
+            "{}SIGNATURE;{DETACHED_CMS} ENDSEC;",
             p21_exchange(level, "DATA;#1=ITEM();ENDSEC;")
         );
-        assert_refused(&source, message);
+        assert_recovered_diagnostic(&source, message);
     }
     for (level, message) in [
         ("2;1", "2;1 forbids ANCHOR and REFERENCE sections"),
@@ -419,9 +419,9 @@ fn parser_enforces_edition_three_conformance_classes() {
         &p21_exchange("4;1", "ANCHOR;<item>=#1;ENDSEC;DATA;#1=ITEM();ENDSEC;"),
         "4;1 forbids ANCHOR and REFERENCE sections",
     );
-    assert_refused(
+    assert_recovered_diagnostic(
         &format!(
-            "{}SIGNATURE;YWJjZA==ENDSEC;",
+            "{}SIGNATURE;{DETACHED_CMS} ENDSEC;",
             p21_exchange("4;1", "DATA;#1=ITEM();ENDSEC;")
         ),
         "4;1 forbids SIGNATURE sections",
@@ -437,13 +437,8 @@ fn parser_enforces_edition_three_conformance_classes() {
             "DATA;#1=ITEM(#PI);ENDSEC;",
             "this implementation level forbids value instances and EXPRESS constants",
         ),
-        (
-            "3;1",
-            "DATA;#1=ITEM(<external>);ENDSEC;",
-            "resource values are only valid in edition-3 anchor items",
-        ),
     ] {
-        assert_exchange_refused(level, body, message);
+        assert_recovered_diagnostic(&p21_exchange(level, body), message);
     }
 
     parse_exchange(
@@ -626,11 +621,6 @@ fn codec_refuses_out_of_envelope_encodings_by_name() {
             "step:part28-xml",
             "STEP Part 28 XML encoding",
         ),
-        (
-            include_bytes!("data/bm01_ap242_bo_model_ed2.stpx").as_slice(),
-            "step:ap242-bo-model-xml",
-            "AP242 BO-Model XML sidecar",
-        ),
     ];
     for &(bytes, dialect, reason) in cases {
         let error = codec
@@ -705,6 +695,22 @@ fn codec_refuses_out_of_envelope_encodings_by_name() {
         cadmpeg_test_support::detection::confidence(&codec, canonical),
         Confidence::Medium
     );
+    let decoded = codec
+        .decode(&mut Cursor::new(canonical), &DecodeOptions::default())
+        .expect("BO-Model XML decodes");
+    assert_eq!(
+        decoded
+            .ir()
+            .source
+            .as_ref()
+            .expect("source meta")
+            .dialects()
+            .expect("dialects")
+            .primary()
+            .dialect()
+            .as_str(),
+        "step:ap242-bo-model-xml"
+    );
 
     let lookalike = include_bytes!("data/bm01_ap242_bo_model_wrong_namespace.stpx");
     assert_eq!(
@@ -751,7 +757,7 @@ fn bo_model_detection_requires_root_namespace_binding() {
 }
 
 #[test]
-fn a_domain_model_document_of_each_published_edition_is_refused_by_name() {
+fn a_domain_model_document_of_each_published_edition_decodes_and_classifies() {
     let codec = StepCodec::default();
     for namespace in [
         "http://standards.iso.org/iso/ts/10303/-4442/-ed-1/tech/xml-schema/domain_model",
@@ -767,13 +773,17 @@ fn a_domain_model_document_of_each_published_edition_is_refused_by_name() {
                 cadmpeg_test_support::detection::confidence(&codec, document.as_bytes()),
                 Confidence::Medium
             );
-            let error = codec
+            let decoded = codec
                 .decode(&mut Cursor::new(document), &DecodeOptions::default())
-                .expect_err("Domain Model XML refusal");
-            assert_unsupported_dialect(
-                error,
-                "step:ap242-domain-model-xml",
-                "AP242 Domain Model XML encoding",
+                .expect("Domain Model XML decodes");
+            let source = decoded.ir().source.as_ref().expect("source meta");
+            assert_eq!(
+                source.dialects().expect("dialects").primary().dialect().as_str(),
+                "step:ap242-domain-model-xml"
+            );
+            assert_eq!(
+                source.attributes.get("xml_root_namespace").map(String::as_str),
+                Some(namespace)
             );
         }
         for lookalike in [
@@ -894,13 +904,38 @@ fn bo_model_does_not_compose_with_explicit_part21_file_reference() {
         assert!(xml
             .windows(value.len())
             .any(|window| window == value.as_bytes()));
-        let error = codec
+        let decoded = codec
             .decode(&mut Cursor::new(xml), &DecodeOptions::default())
-            .expect_err("BO-Model refusal");
-        assert_unsupported_dialect(
-            error,
-            "step:ap242-bo-model-xml",
-            "AP242 BO-Model XML sidecar",
+            .expect("BO-Model XML decodes independently");
+        assert_eq!(
+            decoded
+                .ir()
+                .source
+                .as_ref()
+                .expect("source meta")
+                .dialects()
+                .expect("dialects")
+                .primary()
+                .dialect()
+                .as_str(),
+            "step:ap242-bo-model-xml"
+        );
+        assert_eq!(
+            decoded.ir().model.product_definitions.len(),
+            1,
+            "BO-Model XML with no PartView keeps its Part metadata"
+        );
+        assert_eq!(
+            decoded.ir().model.product_definitions[0]
+                .part_number
+                .as_deref(),
+            Some("P21_PRODUCT")
+        );
+        assert_eq!(
+            decoded.ir().model.product_definitions[0]
+                .source_name
+                .as_deref(),
+            Some(value)
         );
     }
 }
