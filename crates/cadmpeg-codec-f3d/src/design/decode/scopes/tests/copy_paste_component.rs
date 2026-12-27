@@ -135,7 +135,16 @@ fn the_source_is_the_occurrence_at_the_stored_source_placement() {
             vec![base.clone(), source.clone(), copy.clone()],
             MOVED_SOURCE,
         ),
-        (identity, vec![base, source, copy], BASE_SOURCE),
+        (
+            identity,
+            vec![base.clone(), source.clone(), copy.clone()],
+            BASE_SOURCE,
+        ),
+        (
+            translation(0.0, 3.6, 0.0),
+            vec![base, source, copy],
+            BASE_SOURCE,
+        ),
     ] {
         assert_eq!(
             operands(stored, copied, &occurrences),

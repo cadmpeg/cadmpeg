@@ -1406,18 +1406,23 @@ pub(super) fn exact_copy_paste_component_operation(
                     .transform()
                     .is_some_and(|frame| frame.value.agrees_with(copied_transform))
         }))?;
-        let source = sole(occurrences.iter().filter(|occurrence| {
-            native_stream(&occurrence.id) == Some(stream)
-                && occurrence.byte_offset() < copied.byte_offset()
-                && occurrence
-                    .component_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(copied.component_guid.as_str())
-                && occurrence
-                    .transform()
-                    .map_or(SketchPlacementMatrix::IDENTITY, |frame| frame.value)
-                    .agrees_with(source_transform)
-        }))?;
+        let older = || {
+            occurrences.iter().filter(|occurrence| {
+                native_stream(&occurrence.id) == Some(stream)
+                    && occurrence.byte_offset() < copied.byte_offset()
+                    && occurrence
+                        .component_guid
+                        .as_str()
+                        .eq_ignore_ascii_case(copied.component_guid.as_str())
+            })
+        };
+        let source = sole(older().filter(|occurrence| {
+            occurrence
+                .transform()
+                .map_or(SketchPlacementMatrix::IDENTITY, |frame| frame.value)
+                .agrees_with(source_transform)
+        }))
+        .or_else(|| sole(older().filter(|occurrence| occurrence.transform().is_none())))?;
         Some(Ok(DesignCopyPasteComponentOperation {
             relation_record_index,
             source_occurrence_record_index: source.record_index,
