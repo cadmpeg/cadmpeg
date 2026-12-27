@@ -528,6 +528,11 @@ fn type_scalars_from_archive(
     losses.extend(fillet_zero_block_losses(std::mem::take(
         &mut walk.fillet_zero_blocks,
     )));
+    losses.extend(std::mem::take(&mut walk.bend_tables).iter().map(|path| {
+        SldprtLossCode::FeatureBendTableNative.note(format!(
+            "a flange of {config_name} takes its bend radius from the bend table {path:?}, whose axes and values stay in the native stream"
+        ))
+    }));
     let tails = ArchiveTails {
         cabinets: std::mem::take(&mut walk.cabinet_tails),
         scales: std::mem::take(&mut walk.scale_tails),

@@ -274,11 +274,11 @@ pub(crate) fn foldsketchxform(r: &mut Reader<'_>) -> Res<V> {
             )));
         };
         if isclass(r, next, &["moFoldUpDownFeatXformData_c"])? {
-            r.p = next;
+            r.jump(next)?;
             break;
         }
         let values = r.slice(r.p, next - r.p).to_vec();
-        r.p = next;
+        r.jump(next)?;
         objects.push(V::map([
             ("values", V::Bytes(values)),
             ("object", V::from(r.ptr(None)?)),
@@ -464,10 +464,7 @@ const FLANGE_EDGE_GEOM_GAP: usize = 66;
 pub(crate) fn flangeperedge(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(None)?;
     let edge = r.ptr(None)?;
-    let mut z = 0;
-    while z < FLANGE_EDGE_ZERO_REACH && r.zeros(r.p + z, 1) {
-        z += 1;
-    }
+    let z = r.zero_run(r.p, FLANGE_EDGE_ZERO_REACH);
     if z > FLANGE_EDGE_GEOM_GAP + 2 && !objat(r, r.p + z) {
         // A null geometry pointer after the gap; the zero bytes that follow belong to the owner.
         r.skip(FLANGE_EDGE_GEOM_GAP);

@@ -4,6 +4,7 @@
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::axis::axistail;
 use super::feature::{f64s, isver, objat, ptrs, u32s, M12345};
+use super::refs::handle_run;
 
 const DELETE_FACES: u16 = 4096;
 
@@ -52,8 +53,6 @@ const DELETE_FACE_EDGES: u16 = 256;
 
 /// The zero bytes after a face selection's version with two i32 `-12345`.
 const FACE_SELECTION_GAP: usize = 8;
-/// The zero bytes after a face selection's version with three i32 `-12345`.
-const FACE_SELECTION_LONG_GAP: usize = 12;
 const FACE_SELECTION_BLOCK_REACH: usize = 64;
 const FACE_SELECTION_BLOCK_ZEROS: usize = 16;
 const FACE_SELECTION_WORDS_MAX: u32 = 8;
@@ -133,23 +132,13 @@ pub(crate) fn face_selection_tail(r: &mut Reader<'_>) -> Res<V> {
         r.expect_bytes(&[0xff; 4], "face selection -1")?;
     }
     r.expect_zeros(4, "face selection u32 0")?;
-    let three = r.eq(r.p, &M12345);
-    if three {
-        r.skip(M12345.len());
+    if r.eq(r.p, &M12345) {
+        handle_run(r)?;
     } else {
         r.expect_bytes(&M12345[..8], "face selection -12345")?;
-    }
-    r.expect_zeros(4, "face selection u32 0")?;
-    r.u32()?;
-    let gap = if three {
-        FACE_SELECTION_LONG_GAP
-    } else {
-        FACE_SELECTION_GAP
-    };
-    r.expect_zeros(gap, "face selection version zero bytes")?;
-    if three && r.ffs(r.p, 4) && r.pf64(r.p + 4).is_ok_and(f64::is_finite) {
-        // An i32 `-1` before the box.
-        r.skip(4);
+        r.expect_zeros(4, "face selection u32 0")?;
+        r.u32()?;
+        r.expect_zeros(FACE_SELECTION_GAP, "face selection version zero bytes")?;
     }
     let range = f64s(r, 4)?;
     r.expect_zeros(4, "face selection range u32 0")?;
@@ -291,10 +280,7 @@ pub(crate) fn curvecontactdata(r: &mut Reader<'_>) -> Res<V> {
     let curve = r.ptr(None)?;
     let mut axis = V::None;
     if curve.obj_class() == Some("moLineRef_w") {
-        let mut z = 0;
-        while z < CURVE_CONTACT_AXIS_LEAD && r.zeros(r.p + z, 1) {
-            z += 1;
-        }
+        let z = r.zero_run(r.p, CURVE_CONTACT_AXIS_LEAD);
         if r.eq(r.p + z, &[1, 0, 0, 0, 0, 0, 0, 0]) {
             // The line's axis tail: its handle block and seven f64.
             axis = axistail(r)?;

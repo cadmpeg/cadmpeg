@@ -1139,6 +1139,8 @@ pub(crate) struct Reader<'b> {
     pub(crate) char_formats: Vec<WalkedCharFormat>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
+    /// The path of the file of each bend table that a flange holds.
+    pub(crate) bend_tables: Vec<String>,
     pub(crate) fillet_zero_blocks: Vec<(usize, u32)>,
     pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     pub(crate) positions: LayeredMap<u32, usize>,
@@ -1335,6 +1337,7 @@ pub(crate) struct Snapshot {
     char_formats: usize,
     layout_assumptions: usize,
     chamfer_identity_tails: usize,
+    bend_tables: usize,
     fillet_zero_blocks: usize,
     profile_inputs: usize,
     pattern_seeds: usize,
@@ -1443,6 +1446,7 @@ impl<'b> Reader<'b> {
             char_formats: Vec::new(),
             layout_assumptions: Vec::new(),
             chamfer_identity_tails: Vec::new(),
+            bend_tables: Vec::new(),
             fillet_zero_blocks: Vec::new(),
             sheet_allowances: Vec::new(),
             positions: LayeredMap::default(),
@@ -1592,6 +1596,7 @@ impl<'b> Reader<'b> {
             char_formats: self.char_formats.len(),
             layout_assumptions: self.layout_assumptions.len(),
             chamfer_identity_tails: self.chamfer_identity_tails.len(),
+            bend_tables: self.bend_tables.len(),
             fillet_zero_blocks: self.fillet_zero_blocks.len(),
             profile_inputs: self.profile_inputs.len(),
             pattern_seeds: self.pattern_seeds.len(),
@@ -1695,6 +1700,7 @@ impl<'b> Reader<'b> {
             .truncate(snapshot.layout_assumptions);
         self.chamfer_identity_tails
             .truncate(snapshot.chamfer_identity_tails);
+        self.bend_tables.truncate(snapshot.bend_tables);
         self.fillet_zero_blocks
             .truncate(snapshot.fillet_zero_blocks);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);
@@ -2795,15 +2801,17 @@ impl<'b> Reader<'b> {
     }
 
     pub(crate) fn entities_from(&self, start: usize) -> Vec<Option<WalkedEntity>> {
-        let first = self.entity_reads.partition_point(|(end, _)| *end <= start);
-        let read = self.entity_reads[first..].iter();
-        read.map(|(_, entity)| entity.clone()).collect()
+        self.entities_in(start..usize::MAX)
     }
 
     /// What each component that the objects read in `span` hold names, in stream order.
     pub(crate) fn entities_in(&self, span: std::ops::Range<usize>) -> Vec<Option<WalkedEntity>> {
-        let read = self.entity_reads.iter();
-        read.filter(|(end, _)| *end > span.start && *end <= span.end)
+        let first = self
+            .entity_reads
+            .partition_point(|(end, _)| *end <= span.start);
+        self.entity_reads[first..]
+            .iter()
+            .take_while(|(end, _)| *end <= span.end)
             .map(|(_, entity)| entity.clone())
             .collect()
     }
@@ -3212,6 +3220,22 @@ impl<'b> Reader<'b> {
                 .checked_add(n)
                 .and_then(|end| self.b.get(at..end))
                 .is_some_and(|window| window.iter().all(|&byte| byte == 0))
+    }
+
+    /// The length of the run of zero bytes at `at`, at most `most`. The end of the stream ends the
+    /// run.
+    pub(crate) fn zero_run(&self, at: usize, most: usize) -> usize {
+        let rest = self.b.get(at..).unwrap_or_default();
+        rest.iter()
+            .take(most)
+            .take_while(|&&byte| byte == 0)
+            .count()
+    }
+
+    /// Where a string stands behind at most `most` zero bytes at `at`.
+    pub(crate) fn string_after_zeros(&self, at: usize, most: usize) -> Option<usize> {
+        let string = at + self.zero_run(at, most);
+        self.eq(string, &STRING_MARKER).then_some(string)
     }
 
     pub(crate) fn ffs(&self, at: usize, n: usize) -> bool {

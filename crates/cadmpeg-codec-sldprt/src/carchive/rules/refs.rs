@@ -6,6 +6,7 @@ use super::feature::{
 };
 use crate::framed_string::text_range;
 use crate::layout::identity_reference_header as header;
+use crate::layout::three_sentinel_box_block as sentinel_box;
 use crate::word::LONG_TAG_WORD;
 
 /// The zero bytes that end the entries of a reference in a file whose `swVersion` is below 10000.
@@ -417,10 +418,7 @@ pub(crate) fn refblock(r: &mut Reader<'_>) -> Res<()> {
         }
         return Ok(());
     }
-    let mut z = 0;
-    while r.byte(r.p + z)? == 0 {
-        z += 1;
-    }
+    let z = r.zero_run(r.p, usize::MAX);
     let long = r.p + z;
     if r.eq(long, &[1, 0, 0, 0])
         && r.ffs(long + 8, 4)
@@ -461,15 +459,12 @@ pub(crate) fn refblock(r: &mut Reader<'_>) -> Res<()> {
         r.u32()?;
         return r.expect_zeros(8, "ref block 8 zero after the version");
     }
-    let mut m = M12345.to_vec();
-    m.extend_from_slice(&[0; 4]);
-    if !r.eq(r.p, &m) && words_before_version(r) {
+    if !r.eq(r.p, &M12345) && words_before_version(r) {
         // Three u32 and u32 `0` in place of the -12345 run, then the version.
         r.skip(REF_BLOCK_RUN);
-    } else {
-        r.expect_bytes(&m, "ref block -12345")?;
+        return version_tail(r);
     }
-    version_tail(r)
+    handle_run(r)
 }
 
 /// The bytes of a handle-only reference before its back-reference.
@@ -490,20 +485,35 @@ pub(crate) fn handle_only(r: &mut Reader<'_>) -> Res<()> {
     r.skip(HANDLE_ONLY_LEAD.len());
     r.ptr(None)?;
     r.expect_zeros(HANDLE_ONLY_ZEROS, "handle-only reference zero bytes")?;
-    r.skip(M12345.len());
-    r.expect_zeros(4, "handle-only reference u32 0")?;
-    version_tail(r)
+    handle_run(r)
 }
 
-/// The version that follows a handle run, twelve zero bytes and, in one form,
-/// i32 `-1`.
-fn version_tail(r: &mut Reader<'_>) -> Res<()> {
-    r.u32()?;
-    r.expect_zeros(12, "handle block 12 zero")?;
-    if r.ffs(r.p, 4) {
-        r.skip(4);
-    }
+/// Reads the handle run at the reader's position; see [`handle_run_end`].
+pub(crate) fn handle_run(r: &mut Reader<'_>) -> Res<()> {
+    r.p = handle_run_end(r, r.p).ok_or_else(|| bad(format!("handle run at +{}", r.p)))?;
     Ok(())
+}
+
+/// Reads the version that follows a handle run, and its tail; see [`version_tail_end`].
+pub(crate) fn version_tail(r: &mut Reader<'_>) -> Res<()> {
+    r.p = version_tail_end(r, r.p).ok_or_else(|| bad(format!("handle version at +{}", r.p)))?;
+    Ok(())
+}
+
+/// Where the handle run at `at` ends: three i32 `-12345`, u32 `0` and the version with its tail.
+pub(crate) fn handle_run_end(r: &Reader<'_>, at: usize) -> Option<usize> {
+    (r.eq(at + sentinel_box::SENTINELS, &sentinel_box::SENTINELS_VALUE)
+        && r.zeros(at + sentinel_box::ZERO, 4))
+    .then(|| version_tail_end(r, at + sentinel_box::VERSION))
+    .flatten()
+}
+
+/// Where the tail of the handle block version at `at` ends: twelve zero bytes and, in one form,
+/// i32 `-1`.
+fn version_tail_end(r: &Reader<'_>, at: usize) -> Option<usize> {
+    let end = at + sentinel_box::BOX - sentinel_box::VERSION;
+    r.zeros(at + 4, end - at - 4)
+        .then(|| end + if r.ffs(end, 4) { 4 } else { 0 })
 }
 
 /// The zero bytes before the back-reference count of a mark record's close.
@@ -511,8 +521,9 @@ const PMARK_CLOSE_REFS_LEAD: usize = 8;
 const PMARK_CLOSE_REFS_TAIL: usize = 4;
 const PMARK_CLOSE_REFS: u16 = 4096;
 
-/// The back-references that close the mark record at `at` and where they end: eight zero bytes, a u16 count, that many back-references to earlier objects (a u16, or `ff 7f` and
-/// a u32) and four zero bytes.
+/// The back-references that close the mark record at `at` and where they end: eight zero bytes, a
+/// u16 count, that many back-references to earlier objects (a u16, or `ff 7f` and a u32) and four
+/// zero bytes.
 pub(crate) fn pmark_close_refs_at(r: &Reader<'_>, at: usize) -> Option<(Vec<u32>, usize)> {
     let n = r.pu16(at + PMARK_CLOSE_REFS_LEAD).ok()?;
     if !r.zeros(at, PMARK_CLOSE_REFS_LEAD) || !(1..=PMARK_CLOSE_REFS).contains(&n) {

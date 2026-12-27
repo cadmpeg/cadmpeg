@@ -147,6 +147,7 @@ pub(crate) struct Walk {
     pub(crate) macro_meshes: Vec<(u32, u32)>,
     pub(crate) layout_assumptions: Vec<String>,
     pub(crate) chamfer_identity_tails: Vec<(u32, u16)>,
+    pub(crate) bend_tables: Vec<String>,
     pub(crate) fillet_zero_blocks: Vec<(usize, u32)>,
     pub(crate) profile_inputs: Vec<(String, String)>,
     pub(crate) pattern_seeds: Vec<PatternSeeds>,
@@ -528,6 +529,7 @@ fn finish(
         macro_meshes: r.macro_meshes,
         layout_assumptions: r.layout_assumptions,
         chamfer_identity_tails: r.chamfer_identity_tails,
+        bend_tables: r.bend_tables,
         fillet_zero_blocks: r.fillet_zero_blocks,
         #[cfg(test)]
         trace: r.trace,

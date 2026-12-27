@@ -600,10 +600,7 @@ fn pattern_fields(
             reader.skip(lead + 20);
         }
         display_objects(reader)?;
-        let mut zeros_ = 0;
-        while reader.p + zeros_ < reader.len() && reader.byte(reader.p + zeros_)? == 0 {
-            zeros_ += 1;
-        }
+        let zeros_ = reader.zero_run(reader.p, usize::MAX);
         if reader.p + zeros_ == reader.len()
             || zeros_ == 9
             || (matches!(zeros_, 8 | 12 | 13) && objat(reader, reader.p + zeros_))
@@ -629,10 +626,7 @@ fn pattern_fields(
         let ax = reader.ptr(None)?;
         let axis_entity = reader.entity_from(axis_at);
         item1(reader, &ax)?;
-        let mut z = 0;
-        while z < PATTERN_END_GAP && reader.zeros(reader.p + z, 1) {
-            z += 1;
-        }
+        let z = reader.zero_run(reader.p, PATTERN_END_GAP);
         let held_axis = z < PATTERN_END_GAP && objat(reader, reader.p + z);
         if held_axis {
             if let Some(V::List(read)) = ax.value() {
@@ -749,7 +743,7 @@ fn pattern_fields(
             else {
                 return Err(bad(format!("mirror face plane at +{}", reader.p)));
             };
-            reader.p = next;
+            reader.jump(next)?;
         }
         return Ok(count);
     }

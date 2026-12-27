@@ -76,7 +76,7 @@ pub(crate) fn component_transforms(r: &mut Reader<'_>) -> Res<V> {
             return Err(bad(format!("component transforms: no trailer at +{}", r.p)));
         };
         n.set("geometry", V::Bytes(r.slice(r.p, next - r.p).to_vec()));
-        r.p = next;
+        r.jump(next)?;
     }
     Ok(n)
 }

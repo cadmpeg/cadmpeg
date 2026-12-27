@@ -273,9 +273,11 @@ use super::feature::ref_plane::bare_face_context_at;
 use super::feature::{
     before_named_string, class_name_at, contour_group_at, FIRST_BLOCK_CONTAINER_VERSION,
 };
-use super::feature::{feature, isclass, isver, objat, ver_or, M12345, TWO_HANDLE_RUN, UCS};
-use super::frame::{frame, frame_end};
-use super::refs::refblock;
+use super::feature::{
+    feature, isclass, isver, objat, object_after_zeros, ver_or, M12345, TWO_HANDLE_RUN, UCS,
+};
+use super::frame::{frame, frame_end, plane_trailer, PLANE_TRAILER_LEADS, SECOND_FRAME_LEAD};
+use super::refs::{handle_run, handle_run_end, refblock, version_tail};
 use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::block_definition_identity as block_identity;
 use crate::layout::box_plane_value_tail as value_tail;
@@ -1316,6 +1318,74 @@ fn has_ell(v: &V) -> bool {
     matches!(v, V::Map(map) if map.contains_key("ell"))
 }
 
+/// Reads face words with their face reference, bend references and bend lines until none
+/// follows. `bent` states whether bend lines can follow; the result, whether bend lines end them.
+fn face_words(reader: &mut Reader<'_>, mut after_chains: bool, bent: &mut bool) -> Res<bool> {
+    let small_words = |reader: &Reader<'_>, at: usize| {
+        (0..4).all(|i| {
+            reader
+                .pu32(at + 4 * i)
+                .is_ok_and(|w| w <= SKETCH_FACE_WORD_MAX)
+        })
+    };
+    let mut after_bend = false;
+    loop {
+        let at = reader.p;
+        let leads: &[usize] = if after_bend { &[4, 2, 0] } else { &[2] };
+        let lead = if after_bend && flagged_face_at(reader, at) {
+            Some((FLAGGED_FACE_LEAD, 4))
+        } else if after_chains
+            && small_words(reader, at)
+            && isclass(reader, at + 16, &["moSingleFaceRef_w"])?
+        {
+            // Four small u32 and the face reference after handle chains.
+            Some((0, 4))
+        } else if let Some(&lead) = leads.iter().find(|&&lead| {
+            reader.zeros(at, lead)
+                && reader
+                    .pu32(at + lead)
+                    .is_ok_and(|w| w <= SKETCH_FACE_WORD_MAX)
+                && objat(reader, at + lead + 16)
+        }) {
+            Some((lead, 4))
+        } else {
+            // u16 `0`, a u16 count and that many u32, or one more u32.
+            reader
+                .pu16(at + 2)
+                .ok()
+                .map(usize::from)
+                .filter(|n| (1..=SKETCH_FACE_WORD_COUNT_MAX).contains(n) && reader.zeros(at, 2))
+                .and_then(|n| {
+                    [n, n + 1]
+                        .into_iter()
+                        .find(|&k| objat(reader, at + 4 + 4 * k))
+                })
+                .map(|k| (4, k))
+        };
+        after_chains = false;
+        if let Some((lead, words)) = lead {
+            reader.skip(lead + 4 * words);
+            reader.ptr(None)?;
+            while isclass(reader, reader.p, &["moConstSurfRef_w"])? {
+                reader.ptr(None)?;
+            }
+            after_bend = false;
+        } else if isclass(reader, reader.p, &["bentRefArr"])? {
+            reader.ptr(None)?;
+            *bent = true;
+        } else if *bent && ishandle(reader)? {
+            bend_lines(reader)?;
+            *bent = false;
+            after_bend = true;
+        } else {
+            return Ok(after_bend);
+        }
+    }
+}
+
+/// More zero bytes than a record list trailer and two empty group counts hold.
+const LIST_TRAILER_REACH: usize = 64;
+
 /// The zero bytes after a sketch's record list, chosen by its last record:
 /// the first length in that record's list whose zero bytes a dimension or
 /// relation count follows.
@@ -1346,6 +1416,21 @@ pub(crate) fn list_trailer(reader: &Reader<'_>, lines: &[V]) -> Res<usize> {
     } else {
         &[36, 34, 22, 24, 18]
     };
+    // Where the zero run ends at the count of a dimension group, the list ends at most two empty
+    // group counts before it.
+    let run = (0..=LIST_TRAILER_REACH)
+        .step_by(2)
+        .find(|&zeros| !reader.zeros(reader.p + zeros, 2))
+        .filter(|zeros| reader.pu16(reader.p + zeros + 2).is_ok_and(tagword));
+    let counted = run.and_then(|run| {
+        [Some(run), run.checked_sub(2), run.checked_sub(4)]
+            .into_iter()
+            .flatten()
+            .find(|zeros| order.contains(zeros))
+    });
+    if let Some(zeros) = counted {
+        return Ok(zeros);
+    }
     for &zeros in order {
         if reader.zeros(reader.p, zeros) && okat(reader, reader.p + zeros)? {
             return Ok(zeros);
@@ -1385,10 +1470,7 @@ const RELATION_EXTRA_ZEROS: usize = 8;
 
 fn core(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
     r.expect_zeros(8, &format!("relation zeros (group {gi})"))?;
-    let mut extra = 0;
-    while extra < RELATION_EXTRA_ZEROS && r.zeros(r.p + extra, 1) {
-        extra += 1;
-    }
+    let extra = r.zero_run(r.p, RELATION_EXTRA_ZEROS);
     if extra != 0 && r.ffs(r.p + extra, 4) {
         r.skip(extra);
     }
@@ -1552,11 +1634,7 @@ fn linpatt(r: &mut Reader<'_>, gi: usize) -> Res<(usize, Rel)> {
             let direction = r.ptr(None);
             r.st.sk.set_pattern_direction(outer);
             direction?;
-            let mut z = 0;
-            while r.byte(r.p + z)? == 0 && z < 120 {
-                z += 1;
-            }
-            let window = r.slice(r.p + z, 60);
+            let window = r.slice(r.p + r.zero_run(r.p, 120), 60);
             if window.windows(4).any(|w| w == [0xc7, 0xcf, 0xff, 0xff]) {
                 refblock(r)?;
             }
@@ -1982,76 +2060,7 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
         chains(reader)?;
         reader.st.sk.set_pgmdone(false);
     } else {
-        let mut after_bend = false;
-        loop {
-            let mut read = false;
-            let counted = reader
-                .pu16(reader.p + 2)
-                .ok()
-                .map(usize::from)
-                .filter(|&n| (1..=SKETCH_FACE_WORD_COUNT_MAX).contains(&n));
-            let lead = if after_bend && flagged_face_at(reader, reader.p) {
-                Some((FLAGGED_FACE_LEAD, 4))
-            } else if after_chains
-                && (0..4).all(|i| {
-                    reader
-                        .pu32(reader.p + 4 * i)
-                        .is_ok_and(|w| w <= SKETCH_FACE_WORD_MAX)
-                })
-                && isclass(reader, reader.p + 16, &["moSingleFaceRef_w"])?
-            {
-                // Four small u32 and the face reference after handle chains.
-                Some((0, 4))
-            } else if after_bend
-                && reader.zeros(reader.p, 4)
-                && reader.pu32(reader.p + 4)? <= SKETCH_FACE_WORD_MAX
-                && objat(reader, reader.p + 20)
-            {
-                // Four zero bytes after bend lines.
-                Some((4, 4))
-            } else if reader.zeros(reader.p, 2)
-                && reader.pu32(reader.p + 2)? <= SKETCH_FACE_WORD_MAX
-                && objat(reader, reader.p + 18)
-            {
-                Some((2, 4))
-            } else {
-                // u16 `0`, a u16 count and that many u32, or one more u32.
-                counted
-                    .and_then(|n| {
-                        [n, n + 1].into_iter().find(|&k| {
-                            reader.zeros(reader.p, 2) && objat(reader, reader.p + 4 + 4 * k)
-                        })
-                    })
-                    .map(|k| (4, k))
-            };
-            after_bend = false;
-            after_chains = false;
-            if let Some((lead, words)) = lead {
-                reader.skip(lead);
-                for _ in 0..words {
-                    reader.u32()?;
-                }
-                reader.ptr(None)?;
-                while isclass(reader, reader.p, &["moConstSurfRef_w"])? {
-                    reader.ptr(None)?;
-                }
-                read = true;
-            }
-            while isclass(reader, reader.p, &["bentRefArr"])? {
-                reader.ptr(None)?;
-                bent = true;
-                read = true;
-            }
-            if bent && ishandle(reader)? {
-                bend_lines(reader)?;
-                bent = false;
-                after_bend = true;
-                read = true;
-            }
-            if !read {
-                break;
-            }
-        }
+        face_words(reader, after_chains, &mut bent)?;
         if (!reader.eq(reader.p + 78, &STRING_MARKER) || reader.zeros(reader.p, 4))
             && !settings_zeros_behind(reader)
         {
@@ -2078,46 +2087,8 @@ pub(crate) fn sketch(reader: &mut Reader<'_>) -> Res<V> {
             reader.ptr(Some(&["sgPGMProfileData_c"]))?;
         }
     }
-    // Face words with their face reference, bend references and bend lines after the profile data.
-    let mut after_bend = false;
-    loop {
-        let leads: &[usize] = if after_bend { &[4, 2, 0] } else { &[2] };
-        let face = if after_bend && flagged_face_at(reader, reader.p) {
-            Some(FLAGGED_FACE_LEAD)
-        } else {
-            leads.iter().copied().find(|&lead| {
-                reader.zeros(reader.p, lead)
-                    && reader
-                        .pu32(reader.p + lead)
-                        .is_ok_and(|w| w <= SKETCH_FACE_WORD_MAX)
-                    && objat(reader, reader.p + lead + 16)
-            })
-        };
-        if let Some(lead) = face {
-            reader.skip(lead);
-            for _ in 0..4 {
-                reader.u32()?;
-            }
-            reader.ptr(None)?;
-            while isclass(reader, reader.p, &["moConstSurfRef_w"])? {
-                reader.ptr(None)?;
-            }
-            after_bend = false;
-            continue;
-        }
-        if isclass(reader, reader.p, &["bentRefArr"])? {
-            reader.ptr(None)?;
-            bent = true;
-            continue;
-        }
-        if bent && ishandle(reader)? {
-            bend_lines(reader)?;
-            bent = false;
-            after_bend = true;
-            continue;
-        }
-        break;
-    }
+    // They stand after the profile data too.
+    let after_bend = face_words(reader, false, &mut bent)?;
     if after_bend {
         reader.expect_zeros(4, "settings u32 0 after bend lines")?;
     }
@@ -2321,10 +2292,7 @@ pub(crate) fn sktail(reader: &mut Reader<'_>) -> Res<V> {
             reader.p = at + 8;
         }
     }
-    let mut zeros_ = 0;
-    while reader.p + zeros_ < reader.len() && reader.byte(reader.p + zeros_)? == 0 && zeros_ < 80 {
-        zeros_ += 1;
-    }
+    let zeros_ = reader.zero_run(reader.p, 80);
     let mut blk = false;
     if reader.p + zeros_ + 8 < reader.len() {
         let a2 = reader.pu32(reader.p + zeros_)?;
@@ -3150,10 +3118,10 @@ fn line_direction(r: &mut Reader<'_>) -> Res<V> {
             }
         }
         values.push(V::from(r.f64()?));
-        let Some(z) = (0..=LINE_FRAME_TAIL).find(|&z| r.zeros(r.p, z) && objat(r, r.p + z)) else {
+        let Some(next) = object_after_zeros(r, r.p, LINE_FRAME_TAIL) else {
             return Err(bad(format!("line frame tail at +{}", r.p)));
         };
-        r.skip(z);
+        r.p = next;
         return Ok(V::List(values));
     }
     let flagged = r.eq(r.p + 1, &[1]);
@@ -3248,10 +3216,8 @@ fn cseh_backed(r: &mut Reader<'_>, n: &mut V) -> Res<()> {
     if backed_geometry_at(r, r.p) {
         // The entity's backed-up geometry, zero bytes and its name.
         n.set("geometry", V::from(r.ptr(None)?));
-        if let Some(z) =
-            (0..CSEH_TRANSFORM_TAIL).find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &STRING_MARKER))
-        {
-            r.skip(z);
+        if let Some(name) = r.string_after_zeros(r.p, CSEH_TRANSFORM_TAIL) {
+            r.p = name;
             n.set("name", V::Str(r.cstring()?));
         }
     }
@@ -3266,6 +3232,17 @@ fn handle_tail_at(r: &Reader<'_>, at: usize) -> bool {
     r.zeros(at, 1)
         && isver(r, at + 17)
         && (at + 21..at + 21 + CSEH_TRANSFORM_TAIL).any(|q| objat(r, q))
+}
+
+/// Where a component sketch handle's transforms and their tail stand behind a zero run at `at`.
+fn handle_transforms_after_zeros(r: &Reader<'_>, at: usize) -> Option<usize> {
+    use super::feature::component_transform::{
+        component_transform_pair_end, component_transforms_at,
+    };
+    let start = at + r.zero_run(at, EXT_TRANSFORMS_LEAD);
+    (component_transforms_at(r, start)
+        && component_transform_pair_end(r, start).is_some_and(|end| handle_tail_at(r, end)))
+    .then_some(start)
 }
 
 /// The bytes before an edge circle's values: eight `ff` bytes and six zero bytes.
@@ -3336,10 +3313,7 @@ const SYNCH_BOX_VALUES: usize = 16;
 fn synch_group_box_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     let head = at + 44;
     let box_at = head + 9 + 8 + 6 + 10;
-    if !(r.eq(at, &M12345)
-        && r.zeros(at + 12, 4)
-        && isver(r, at + 16)
-        && r.zeros(at + 20, 12)
+    if !(three_sentinel_head_at(r, at)
         && r.ffs(at + 32, 4)
         && r.zeros(at + 36, 8)
         && r.pf64(head).is_ok_and(|v| v == 1.0)
@@ -3354,25 +3328,32 @@ fn synch_group_box_end(r: &Reader<'_>, at: usize) -> Option<usize> {
         return None;
     }
     let after = box_at + 32;
-    let z = (0..=SYNCH_BOX_VALUES_LEAD).find(|&z| r.zeros(after, z) && !r.zeros(after + z, 1))?;
-    let values = after + z;
-    let n = (0..SYNCH_BOX_VALUES)
-        .take_while(|&i| {
-            r.pf64(values + 8 * i)
-                .is_ok_and(|v| v.is_finite() && v != 0.0 && v.abs() < 1e6 && v.abs() > 1e-30)
-        })
-        .count();
-    (n > 0).then_some(values + 8 * n)
+    let values_end = |values: usize| {
+        let n = (0..SYNCH_BOX_VALUES)
+            .take_while(|&i| {
+                r.pf64(values + 8 * i)
+                    .is_ok_and(|v| v.is_finite() && v != 0.0 && v.abs() < 1e6 && v.abs() > 1e-30)
+            })
+            .count();
+        (n > 0).then_some(values + 8 * n)
+    };
+    // The low bytes of the first value can be zero, so that the values start inside the run.
+    let run = r.zero_run(after, SYNCH_BOX_VALUES_LEAD);
+    (run.saturating_sub(F64_LOW_BYTES)..=run)
+        .rev()
+        .filter_map(|z| values_end(after + z))
+        .find(|&end| objat(r, end))
+        .or_else(|| values_end(after + run))
 }
+
+/// The most low bytes that are zero in an f64 that is not zero.
+const F64_LOW_BYTES: usize = 7;
 
 /// Whether a loft synchronization reference's entity group handle block stands at `at` before
 /// the next object: three i32 `-12345`, u32 `0`, the version, twelve zero bytes, i32 `-1`, four
 /// f64 (a point and a value), u32 `1`, an identifier, eight zero bytes and f64 `1`.
 fn synch_group_handle_at(r: &Reader<'_>, at: usize) -> bool {
-    r.eq(at, &M12345)
-        && r.zeros(at + 12, 4)
-        && isver(r, at + 16)
-        && r.zeros(at + 20, 12)
+    three_sentinel_head_at(r, at)
         && r.ffs(at + 32, 4)
         && (0..SYNCH_GROUP_VALUES).all(|i| {
             r.pf64(at + SYNCH_GROUP_VALUES_AT + 8 * i)
@@ -3409,12 +3390,22 @@ fn framed_values_after_point(r: &Reader<'_>, at: usize) -> bool {
             .is_some()
 }
 
-fn arc_circle(r: &mut Reader<'_>) -> Res<(V, u32)> {
-    r.skip(1 + EDGE_CIRCLE_MARK.len());
+/// The circle of an edge: eight `ff` bytes, six zero bytes, seven f64 and a u32 flag `0` or `1`.
+fn edge_circle(r: &mut Reader<'_>) -> Res<(V, u32)> {
+    r.expect_bytes(&EDGE_CIRCLE_MARK, "edge circle mark")?;
     let circle = f64s(r, EDGE_CIRCLE_VALUES)?;
     let flag = r.u32()?;
-    r.skip(2);
+    if flag > 1 {
+        return Err(bad(format!("edge circle flag at +{}", r.p - 4)));
+    }
     Ok((circle, flag))
+}
+
+fn arc_circle(r: &mut Reader<'_>) -> Res<(V, u32)> {
+    r.skip(1);
+    let circle = edge_circle(r)?;
+    r.skip(2);
+    Ok(circle)
 }
 
 /// The bytes from a vertex entry's end at `at` to its name: six zero bytes,
@@ -3472,17 +3463,12 @@ const CURVE_BODY_AT: usize = 73;
 /// `at`: u32 `1`, u32 `0`, an identifier, 12 zero bytes, three i32 -12345, u32 `0`, the version,
 /// 20 zero bytes, f64 `1`, a byte `1` and the body.
 fn curve_body_block_at(r: &Reader<'_>, at: usize) -> Option<usize> {
-    let block = at
-        + (0..=CURVE_BODY_LEAD)
-            .take_while(|&z| r.zeros(at + z, 1))
-            .count();
+    let block = at + r.zero_run(at, CURVE_BODY_LEAD);
     let ok = r.eq(block, &[1, 0, 0, 0])
         && r.zeros(block + 4, 4)
         && r.zeros(block + CURVE_BODY_ID_AT + 4, 12)
-        && r.eq(block + CURVE_BODY_RUN_AT, &M12345)
-        && r.zeros(block + CURVE_BODY_RUN_AT + M12345.len(), 4)
-        && isver(r, block + CURVE_BODY_VERSION_AT)
-        && r.zeros(block + CURVE_BODY_VERSION_AT + 4, 20)
+        && three_sentinel_head_at(r, block + CURVE_BODY_RUN_AT)
+        && r.zeros(block + CURVE_BODY_SCALE_AT - 8, 8)
         && r.pf64(block + CURVE_BODY_SCALE_AT).is_ok_and(|v| v == 1.0)
         && r.byte(block + CURVE_BODY_FLAG_AT).is_ok_and(|b| b == 1)
         && super::feature::isblob(r, block + CURVE_BODY_AT).unwrap_or(false);
@@ -3534,10 +3520,7 @@ fn body_handle_block(r: &Reader<'_>, at: usize) -> Option<usize> {
         && r.zeros(second + 4, 4)
         && r.ffs(second + 8, 4)
         && r.zeros(run - 4, 4)
-        && r.eq(run, &m3())
-        && r.zeros(run + 12, 4)
-        && isver(r, run + 16)
-        && r.zeros(run + 20, word - run - 20)
+        && three_sentinel_head_at(r, run)
         && r.zeros(word + 4, 4))
     .then_some(second)
 }
@@ -3562,14 +3545,7 @@ fn extent_face_tail_at(reader: &Reader<'_>, at: usize) -> bool {
 /// Whether a handle block's three i32 `-12345`, u32 `0`, version and twelve zero bytes stand at
 /// `at`.
 pub(crate) fn three_sentinel_head_at(r: &Reader<'_>, at: usize) -> bool {
-    r.eq(at + sentinel_box::SENTINELS, &sentinel_box::SENTINELS_VALUE)
-        && r.pu32(at + sentinel_box::ZERO)
-            .is_ok_and(|zero| zero == sentinel_box::ZERO_VALUE)
-        && isver(r, at + sentinel_box::VERSION)
-        && r.zeros(
-            at + sentinel_box::ZEROS,
-            sentinel_box::BOX - sentinel_box::ZEROS,
-        )
+    isver(r, at + sentinel_box::VERSION) && handle_run_end(r, at).is_some()
 }
 
 /// Where the parameter box of a sketch extent's face starts and ends, within
@@ -3720,14 +3696,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     if !reader.st.mate && entry.is_obj() {
         // An optional version and a long zero run before the component transforms.
         let from = if isver(reader, at) { at + 4 } else { at };
-        let lead = (0..EXT_TRANSFORMS_LEAD)
-            .take_while(|&z| reader.zeros(from + z, 1))
-            .count();
-        let start = from + lead;
-        if super::feature::component_transform::component_transforms_at(reader, start)
-            && super::feature::component_transform::component_transform_pair_end(reader, start)
-                .is_some_and(|end| handle_tail_at(reader, end))
-        {
+        if let Some(start) = handle_transforms_after_zeros(reader, from) {
             reader.p = start;
             let mut n = cseh_transforms(reader)?;
             n.set("entry", V::from(entry));
@@ -3766,9 +3735,8 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                 "handle",
                 V::Bytes(reader.slice(reader.p, mark - reader.p).to_vec()),
             );
-            reader.p = mark + EDGE_CIRCLE_MARK.len();
-            let circle = f64s(reader, EDGE_CIRCLE_VALUES)?;
-            let flag = reader.u32()?;
+            reader.p = mark;
+            let (circle, flag) = edge_circle(reader)?;
             reader.expect_zeros(4, "edge circle u32 0")?;
             n.set("entry", V::from(entry));
             n.set("circle", circle);
@@ -3796,9 +3764,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     }
     if in_extent && me == "moSingleFaceRef_w" && eclass == Some("moCompFace_c") {
         if let Some((values, words)) = extent_face_box(reader, at) {
-            if let Some(z) = (0..=LINE_NAME_LEAD)
-                .find(|&z| reader.zeros(words + 12, z) && reader.eq(words + 12 + z, &STRING_MARKER))
-            {
+            if let Some(name_at) = reader.string_after_zeros(words + 12, LINE_NAME_LEAD) {
                 // The face's handle block, its parameter box (four f64), three u32 and the face's
                 // name.
                 reader.p = values;
@@ -3806,7 +3772,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
                 let ids = (0..3)
                     .map(|_| reader.u32().map(V::from))
                     .collect::<Res<Vec<_>>>()?;
-                reader.skip(z);
+                reader.p = name_at;
                 let name = reader.cstring()?;
                 return Ok(V::map([
                     ("entry", V::from(entry)),
@@ -3822,13 +3788,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         let from = at
             .checked_sub(PLANE_LINE_HANDLE + 8)
             .ok_or_else(|| bad(format!("plane line reference at +{at}")))?;
-        if let Some(run) = (from..at + PLANE_LINE_REACH).find(|&q| {
-            reader.eq(q, &M12345)
-                && reader.zeros(q + 12, 4)
-                && isver(reader, q + 16)
-                && reader.zeros(q + 20, 12)
-                && reader.ffs(q + 32, 4)
-        }) {
+        if let Some(run) = line_handle_in(reader, from..at + PLANE_LINE_REACH) {
             // Words, the handle block, the line's range and geometry and its direction block.
             let words = reader.slice(at, run.max(at) - at).to_vec();
             let from = reader.p;
@@ -3837,11 +3797,9 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             let geometry = f64s(reader, 6)?;
             let end = reader.p;
             if entity_line {
-                if let Some(z) = (0..=LINE_NAME_LEAD)
-                    .find(|&z| reader.zeros(end, z) && reader.eq(end + z, &STRING_MARKER))
-                {
+                if let Some(name_at) = reader.string_after_zeros(end, LINE_NAME_LEAD) {
                     // Zero bytes and the entity's name after its geometry.
-                    reader.p = end + z;
+                    reader.p = name_at;
                     let name = reader.cstring()?;
                     return Ok(V::map([
                         ("entry", V::from(entry)),
@@ -3995,12 +3953,8 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             .unwrap_or(at + FACE_HANDLE_REACH);
         if let Some(run) = reader.find(&M12345, at, reach).filter(|&run| {
             let scale = run + CURVE_EDGE_LONG_SCALE_AT;
-            reader.zeros(run + M12345.len(), 4)
-                && isver(reader, run + CURVE_EDGE_LONG_VERSION_AT)
-                && reader.zeros(
-                    run + CURVE_EDGE_LONG_VERSION_AT + 4,
-                    scale - run - CURVE_EDGE_LONG_VERSION_AT - 4,
-                )
+            three_sentinel_head_at(reader, run)
+                && reader.zeros(scale - 8, 8)
                 && reader.pf64(scale).is_ok_and(|v| v == 1.0)
                 && reader.byte(scale + 8).is_ok_and(|b| b <= 1)
                 && reader.ffs(scale + 9, 8)
@@ -4045,15 +3999,9 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             .is_some_and(|value| value.get("faceted").truthy() || value.get("component").truthy())
         && me == "moCircleRef_w"
     {
-        let mut circle = Vec::new();
-        for _ in 0..7 {
-            circle.push(V::from(reader.f64()?));
-        }
+        let circle = f64s(reader, EDGE_CIRCLE_VALUES)?;
         reader.expect_bytes(&[1, 0, 0, 0], "mate circle u32 1")?;
-        return Ok(V::map([
-            ("entry", V::from(entry)),
-            ("circle", V::List(circle)),
-        ]));
+        return Ok(V::map([("entry", V::from(entry)), ("circle", circle)]));
     }
     if me == "moCircleRef_w" && eclass == Some("moCompEdge_c") && !reader.st.mate {
         if let Some(run) = reader
@@ -4082,16 +4030,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         }) {
             reader.p = at + gap;
             blob(reader)?;
-            reader.expect_bytes(&[0xff; 8], "mate edge circle ff")?;
-            reader.expect_zeros(6, "mate edge circle zero bytes")?;
-            let mut circle = Vec::new();
-            for _ in 0..7 {
-                circle.push(V::from(reader.f64()?));
-            }
-            let flag = reader.u32()?;
-            if flag > 1 {
-                return Err(bad("mate edge circle flag"));
-            }
+            let (circle, flag) = edge_circle(reader)?;
             let mut direction = Vec::new();
             if reader.eq(reader.p, &[0, 0]) {
                 // u16 `0` and no direction.
@@ -4104,7 +4043,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
             }
             return Ok(V::map([
                 ("entry", V::from(entry)),
-                ("circle", V::List(circle)),
+                ("circle", circle),
                 ("flag", V::from(flag)),
                 ("direction", V::List(direction)),
             ]));
@@ -4158,19 +4097,11 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         {
             // Two i32 `-12345` in place of three.
             reader.skip(12);
+            version_tail(reader)?;
         } else {
-            let mut x_value = m3().to_vec();
-            x_value.extend_from_slice(&[0; 4]);
-            reader.expect_bytes(&x_value, "silhouette vertex -12345")?;
+            handle_run(reader)?;
         }
-        reader.u32()?;
-        if reader.ffs(reader.p + 12, 4) {
-            let mut y_value = zeros12_then(&[0xff; 4]);
-            y_value.extend_from_slice(&[0, 0]);
-            reader.expect_bytes(&y_value, "silhouette vertex -1")?;
-        } else {
-            reader.expect_zeros(14, "silhouette vertex zeros and u16 0")?;
-        }
+        reader.expect_zeros(2, "silhouette vertex u16 0")?;
         let bk = reader.ptr(None)?;
         let nm = entname(reader)?;
         return Ok(V::List(vec![
@@ -4183,65 +4114,47 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
     if eclass == Some("moCompSilhEdge_c") && (1..=16).contains(&reader.pu32(at)?) {
         reader.skip(4);
         let first = vec![V::from(reader.f64()?), V::from(reader.f64()?)];
-        let mut zeros_ = 0;
-        while reader.byte(reader.p + zeros_)? == 0 && zeros_ < 200 {
-            zeros_ += 1;
-        }
-        reader.skip(zeros_);
+        // The low bytes of the block's first field, and of the context component's tag, can be
+        // zero, so that they start inside the run.
+        let run = reader.p + reader.zero_run(reader.p, SILHOUETTE_ZEROS);
+        reader.p = (reader.p..=run)
+            .rev()
+            .find(|&q| {
+                reader.eq(q + 16, &M12345[..8])
+                    || isclass(reader, q, &["moContextChainComponent_c"]).unwrap_or(false)
+            })
+            .unwrap_or(run);
         if reader.eq(reader.p + 16, &m3()) && !reader.eq(reader.p, &[1, 0, 0, 0]) {
             reader.skip(16);
-            reader.skip(12);
-            reader.expect_zeros(4, "silhouette u32 0")?;
-            reader.u32()?;
-            if reader.zeros(reader.p, SILHOUETTE_BARE_ZEROS)
-                && reader.eq(reader.p + SILHOUETTE_BARE_ZEROS, &STRING_MARKER)
-            {
-                // 22 zero bytes in place of the i32 `-1` and its zero bytes.
-                reader.skip(SILHOUETTE_BARE_ZEROS);
-            } else if reader.zeros(reader.p, 12)
-                && reader.ffs(reader.p + 12, 4)
-                && reader.zeros(reader.p + 16, 2)
-                && objat(reader, reader.p + SILHOUETTE_OBJECT_TAIL)
-            {
+            handle_run(reader)?;
+            let closed = reader.ffs(reader.p - 4, 4);
+            if closed && reader.zeros(reader.p, 2) && objat(reader, reader.p + 2) {
                 // Two zero bytes after the i32 `-1`, then the backed-up geometry.
-                reader.skip(SILHOUETTE_OBJECT_TAIL);
+                reader.skip(2);
                 let mut geometry = Vec::new();
-                while reader
-                    .tagged_class_at(reader.p)
-                    .is_some_and(|c| c.ends_with("BackedUpData_c"))
-                    || (reader.eq(reader.p, &[0xff, 0xff])
-                        && isclass(
-                            reader,
-                            reader.p,
-                            &[
-                                "moArcBackedUpData_c",
-                                "moLineBackedUpData_c",
-                                "moPointBackedUpData_c",
-                            ],
-                        )?)
-                {
+                while backed_geometry_at(reader, reader.p) {
                     geometry.push(V::from(reader.ptr(None)?));
                 }
-                let nm = if let Some(z) = (0..=SILHOUETTE_NAME_LEAD)
-                    .find(|&z| reader.zeros(reader.p, z) && reader.eq(reader.p + z, &STRING_MARKER))
-                {
-                    reader.skip(z);
-                    V::Str(reader.cstring()?)
-                } else {
-                    V::None
-                };
+                let nm =
+                    if let Some(name) = reader.string_after_zeros(reader.p, SILHOUETTE_NAME_LEAD) {
+                        reader.p = name;
+                        V::Str(reader.cstring()?)
+                    } else {
+                        V::None
+                    };
                 return Ok(V::List(vec![
                     V::from(entry),
                     V::List(first),
                     nm,
                     V::List(geometry),
                 ]));
-            } else {
-                let mut x_value = zeros12_then(&[0xff; 4]);
-                x_value.extend_from_slice(&[0; 10]);
-                reader.expect_bytes(&x_value, "silhouette -1")?;
             }
-            let nm = if reader.eq(reader.p, &STRING_MARKER) {
+            reader.expect_zeros(SILHOUETTE_NAME_ZEROS, "silhouette zero bytes")?;
+            let named = reader.eq(reader.p, &STRING_MARKER);
+            if !closed && !named {
+                return Err(bad(format!("silhouette name at +{}", reader.p)));
+            }
+            let nm = if named {
                 V::Str(reader.cstring()?)
             } else {
                 V::None
@@ -4281,10 +4194,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         let kind = cseh_tail(reader, true)?;
         return Ok(V::List(vec![V::from(entry), V::List(first), kind]));
     }
-    let mut zeros_ = 0;
-    while reader.byte(at + zeros_)? == 0 && zeros_ < 80 {
-        zeros_ += 1;
-    }
+    let zeros_ = reader.zero_run(at, CSEH_ZEROS);
     if me == "moEndPointRef_w"
         && zeros_ >= 2
         && reader.eq(at + zeros_, &[1, 0])
@@ -4310,10 +4220,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         && zeros_ >= 2
         && reader.eq(block, &[1, 0, 0, 0, 0, 0, 0, 0])
         && reader.zeros(block + 12, 12)
-        && reader.eq(block + END_POINT_RUN_AT, &m3())
-        && reader.zeros(block + END_POINT_RUN_AT + 12, 4)
-        && isver(reader, block + END_POINT_RUN_AT + 16)
-        && reader.zeros(block + END_POINT_RUN_AT + 20, 12)
+        && three_sentinel_head_at(reader, block + END_POINT_RUN_AT)
     {
         // The edge's handle block in place of a context chain; i32 `-1` can follow its twelve zero
         // bytes.
@@ -4558,11 +4465,7 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         };
         let three = reader
             .find(&M12345, at, at + FACE_HANDLE_REACH)
-            .filter(|&run| {
-                reader.zeros(run + 12, 4)
-                    && reader.zeros(run + 20, 12)
-                    && boxed(run + FACE_BOX_LEAD)
-            })
+            .filter(|&run| three_sentinel_head_at(reader, run) && boxed(run + FACE_BOX_LEAD))
             .map(|run| run + FACE_BOX_LEAD);
         let two = || {
             reader
@@ -4631,15 +4534,11 @@ pub(crate) fn sketchextref(reader: &mut Reader<'_>) -> Res<V> {
         let bare = reader
             .find(&M12345, at, at + FACE_HANDLE_REACH)
             .filter(|&run| {
-                reader.zeros(run + 12, 4)
-                    && reader.zeros(run + 20, 12)
-                    && !reader.zeros(run + FACE_BOX_LEAD, 4)
+                three_sentinel_head_at(reader, run) && !reader.zeros(run + FACE_BOX_LEAD, 4)
             })
             .and_then(|run| {
-                let after = run + FACE_BOX_LEAD + 4;
-                (0..=FACE_BARE_TAIL_ZEROS)
-                    .find(|&t| reader.zeros(after, t) && objat(reader, after + t))
-                    .map(|t| (run, after + t))
+                object_after_zeros(reader, run + FACE_BOX_LEAD + 4, FACE_BARE_TAIL_ZEROS)
+                    .map(|next| (run, next))
             });
         if let Some((run, next)) = bare {
             // The face's handle block (of a face or a surface body) with an identifier in place
@@ -4836,13 +4735,14 @@ fn face_two_handle_box(reader: &Reader<'_>, at: usize) -> Option<(usize, Option<
     {
         return Some((box_at, None));
     }
-    (0..=EDGE_TWO_HANDLE_NAME_LEAD)
-        .take_while(|&z| reader.zeros(words_end, z))
-        .find(|&z| reader.eq(words_end + z, &STRING_MARKER))
-        .map(|z| (box_at, Some(z)))
+    reader
+        .string_after_zeros(words_end, EDGE_TWO_HANDLE_NAME_LEAD)
+        .map(|name| (box_at, Some(name - words_end)))
 }
 
 const POINT_HANDLE_REACH: usize = 200;
+/// The most zero bytes between a reference's entry and its handle block.
+const CSEH_ZEROS: usize = 80;
 const POINT_HANDLE_ZEROS: usize = 16;
 
 /// Where a point reference's point starts after words without `ff` bytes and its handle block
@@ -4853,9 +4753,7 @@ pub(crate) fn point_after_handle(r: &Reader<'_>) -> Option<usize> {
         return None;
     }
     let after = run + GROUP_POINT_AFTER_RUN;
-    (0..=POINT_HANDLE_ZEROS)
-        .take_while(|&z| r.zeros(after, z))
-        .map(|z| after + z)
+    (after..=after + r.zero_run(after, POINT_HANDLE_ZEROS))
         .find(|&q| (0..3).all(|i| r.pf64(q + 8 * i).is_ok_and(f64::is_finite)) && objat(r, q + 24))
 }
 
@@ -4880,25 +4778,24 @@ fn group_curve_end(r: &Reader<'_>, at: usize) -> Option<GroupCurveEnd> {
     let range = tail + GROUP_CURVE_RANGE_LEAD;
     let values = (0..4).all(|i| r.pf64(range + 8 * i).is_ok_and(f64::is_finite));
     let after = range + 32;
-    let zeros = (0..=GROUP_CURVE_ZEROS)
-        .take_while(|&z| r.zeros(after, z))
-        .last()?;
-    let next = if objat(r, after + zeros) {
-        after + zeros
-    } else {
-        // Two end points and a small u32 count after the zero bytes.
-        let points = after + zeros;
-        let ok = (0..6).all(|i| {
-            r.pf64(points + 8 * i)
-                .is_ok_and(|v| v.is_finite() && v.abs() < GROUP_CURVE_POINT_LIMIT)
-        }) && r
-            .pu32(points + 48)
-            .is_ok_and(|n| (1..=GROUP_CURVE_POINT_COUNT_MAX).contains(&n));
-        if !ok {
-            return None;
-        }
-        points + 52
-    };
+    // The low bytes of the tag or of the first coordinate can be zero, so that they start inside
+    // the run.
+    let next = (after..=after + r.zero_run(after, GROUP_CURVE_ZEROS))
+        .rev()
+        .find_map(|at| {
+            if objat(r, at) {
+                return Some(at);
+            }
+            // Two end points and a small u32 count.
+            let points = (0..6).all(|i| {
+                r.pf64(at + 8 * i)
+                    .is_ok_and(|v| v.is_finite() && v.abs() < GROUP_CURVE_POINT_LIMIT)
+            });
+            let counted = r
+                .pu32(at + 48)
+                .is_ok_and(|n| (1..=GROUP_CURVE_POINT_COUNT_MAX).contains(&n));
+            (points && counted).then_some(at + 52)
+        })?;
     values.then_some(GroupCurveEnd { range, next })
 }
 
@@ -4984,15 +4881,11 @@ fn zeros_before_object_at(r: &Reader<'_>) -> bool {
 }
 
 fn entname(r: &mut Reader<'_>) -> Res<V> {
-    if let Some(z) = [ENTITY_NAME_LEAD, ENTITY_NAME_LONG_LEAD]
-        .into_iter()
-        .find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &STRING_MARKER))
+    if let Some(name) = r
+        .string_after_zeros(r.p, ENTITY_NAME_LONG_LEAD)
+        .filter(|name| [2, ENTITY_NAME_LEAD, ENTITY_NAME_LONG_LEAD].contains(&(name - r.p)))
     {
-        r.skip(z);
-        return Ok(V::Str(r.cstring()?));
-    }
-    if r.eq(r.p, &[0, 0]) && r.eq(r.p + 2, &STRING_MARKER) {
-        r.skip(2);
+        r.p = name;
         return Ok(V::Str(r.cstring()?));
     }
     if zeros_before_object_at(r) {
@@ -5072,12 +4965,11 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             // A context component of form C ends with the zero bytes and i32
             // -1 itself: u16 0 follows it.
             r.skip(2);
-        } else if let Some(z) =
-            (1..CSEH_NAME_REACH).find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &STRING_MARKER))
+        } else if let Some(at) = r
+            .string_after_zeros(r.p, CSEH_NAME_REACH)
+            .filter(|&at| at > r.p)
+            .or_else(|| versioned_name_at(r, r.p))
         {
-            r.skip(z);
-            return Ok(V::List(vec![V::from(c2), V::Str(r.cstring()?)]));
-        } else if let Some(at) = versioned_name_at(r, r.p) {
             r.p = at;
             return Ok(V::List(vec![V::from(c2), V::Str(r.cstring()?)]));
         } else if r.zeros(r.p, 12) && r.eq(r.p + 12, &[1, 0, 0, 0, 0, 0]) {
@@ -5166,19 +5058,10 @@ pub(crate) fn cseh_tail(r: &mut Reader<'_>, nok: bool) -> Res<V> {
             r.skip(44);
             return Ok(V::List(vec![V::None, entname(r)?]));
         }
-        let long_lead = isver(r, p)
-            .then(|| {
-                let lead = (0..EXT_TRANSFORMS_LEAD)
-                    .take_while(|&z| r.zeros(p + 4 + z, 1))
-                    .count();
-                p + 4 + lead
-            })
-            .filter(|&start| {
-                super::feature::component_transform::component_transforms_at(r, start)
-                    && super::feature::component_transform::component_transform_pair_end(r, start)
-                        .is_some_and(|end| handle_tail_at(r, end))
-            });
-        if let Some(start) = long_lead {
+        if let Some(start) = isver(r, p)
+            .then(|| handle_transforms_after_zeros(r, p + 4))
+            .flatten()
+        {
             // The version and a long zero run before the component transforms.
             r.p = start;
             return cseh_transforms(r);
@@ -5533,17 +5416,15 @@ pub(crate) fn meshvertex(r: &mut Reader<'_>) -> Res<V> {
     r.p = run + 12;
     r.expect_zeros(4, "mesh vertex u32 0")?;
     let version = r.u32()?;
-    let z = (0..MESH_VERTEX_ZEROS)
-        .take_while(|&k| r.zeros(r.p + k, 1))
-        .count();
-    r.skip(z);
+    let Some(point) = object_after_zeros(r, r.p, MESH_VERTEX_ZEROS) else {
+        return Err(bad(format!("mesh vertex point at +{}", r.p)));
+    };
+    r.p = point;
     let point = r.ptr(Some(&["moPointBackedUpData_c"]))?;
-    let Some(z) =
-        (0..MESH_VERTEX_NAME_REACH).find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &STRING_MARKER))
-    else {
+    let Some(name) = r.string_after_zeros(r.p, MESH_VERTEX_NAME_REACH) else {
         return Err(bad(format!("mesh vertex name at +{}", r.p)));
     };
-    r.skip(z);
+    r.p = name;
     let name = r.cstring()?;
     Ok(V::map([
         ("words", V::Bytes(words)),
@@ -5587,13 +5468,11 @@ pub(crate) fn compskent(r: &mut Reader<'_>) -> Res<V> {
     cseh_tail(r, false)
 }
 
-/// The bytes of a silhouette tail before its backed-up geometry object: twelve zero bytes, i32
-/// `-1` and two zero bytes.
-const SILHOUETTE_OBJECT_TAIL: usize = 18;
 const SILHOUETTE_NAME_LEAD: usize = 16;
-/// The zero bytes a silhouette edge's handle block writes before its name
-/// when it has no i32 `-1`.
-const SILHOUETTE_BARE_ZEROS: usize = 22;
+/// The most zero bytes before a silhouette edge's handle block.
+const SILHOUETTE_ZEROS: usize = 200;
+/// The zero bytes between a silhouette edge's handle block and its name.
+const SILHOUETTE_NAME_ZEROS: usize = 10;
 
 /// `moSplineControlPolygonControl_c`: the spline point it controls (a reference and a u16),
 /// i32 `-1` and u32 `0`.
@@ -5667,8 +5546,6 @@ pub(crate) fn enthandle(r: &mut Reader<'_>) -> Res<V> {
     }
     Ok(V::from(slot))
 }
-
-const DIM_PARAMETER_BLOCK: usize = 32;
 
 const DIM_LAST_SHORT_TAIL: usize = 16;
 const DIM_HANDLE_TAIL: usize = 14;
@@ -5808,11 +5685,8 @@ pub(crate) fn pntpntdist(r: &mut Reader<'_>) -> Res<V> {
     let p = if r.back_ref_at(r.p).is_some() {
         let parameter = r.ptr(None)?;
         r.expect_zeros(2, "dim parameter reference u16 0")?;
-        let shift = usize::from(ver_or(r, 0) >= 18000);
-        let block = r.p;
-        r.skip(DIM_PARAMETER_BLOCK + shift);
-        let count = r.pu16(block + 24 + shift)?;
-        for _ in 0..count {
+        let trailer = super::feature::parameter_trailer(r)?;
+        for _ in 0..trailer.operands {
             r.ptr(None)?;
         }
         parameter
@@ -6153,10 +6027,7 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
                 ("plane", pn),
             ]));
         }
-        let mut z = 0;
-        while z < PLANE_BOX_TAIL_REACH && r.zeros(r.p + z, 1) {
-            z += 1;
-        }
+        let mut z = r.zero_run(r.p, PLANE_BOX_TAIL_REACH);
         if z > 0 && !objat(r, r.p + z) && objat(r, r.p + z - 1) {
             // The next object's tag opens with a zero byte.
             z -= 1;
@@ -6248,12 +6119,10 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
                     }
                     super::feature::ptrs(r, usize::from(count))?;
                 }
-                let Some(zeros) =
-                    (0..=CONTEXT_FRAME_TAIL_ZEROS).find(|&z| r.zeros(r.p, z) && objat(r, r.p + z))
-                else {
+                let Some(next) = object_after_zeros(r, r.p, CONTEXT_FRAME_TAIL_ZEROS) else {
                     return Err(bad(format!("box plane hop tail at +{}", r.p)));
                 };
-                r.skip(zeros);
+                r.p = next;
             }
         } else {
             return Err(bad(format!("box plane tail at +{}", r.p)));
@@ -6364,12 +6233,10 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
             // u16 `0`, the plane's backed-up geometry, zero bytes and its name.
             r.skip(2);
             let backup = r.ptr(None)?;
-            let Some(z) = (0..=CONTEXT_PLANE_NAME_LEAD)
-                .find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &STRING_MARKER))
-            else {
+            let Some(name) = r.string_after_zeros(r.p, CONTEXT_PLANE_NAME_LEAD) else {
                 return Err(bad(format!("in-context plane name at +{}", r.p)));
             };
-            r.skip(z);
+            r.p = name;
             let name = r.cstring()?;
             return Ok(V::map([
                 ("fid", V::from(fid)),
@@ -6434,17 +6301,17 @@ pub(crate) fn frame_vector(frame: &V) -> Option<[f64; 3]> {
     Some([*x, *y, *z])
 }
 
+/// The first handle block in `reach` that can stand before a line: three i32 `-12345`, u32 `0`,
+/// the version, twelve zero bytes and i32 `-1`.
+fn line_handle_in(r: &Reader<'_>, mut reach: std::ops::Range<usize>) -> Option<usize> {
+    reach.find(|&q| three_sentinel_head_at(r, q) && r.ffs(q + sentinel_box::BOX, 4))
+}
+
 /// The unit direction of the line whose handle block starts within
 /// [`PLANE_LINE_REACH`] bytes, before any object, and where the line's
 /// range, point and direction end.
 pub(crate) fn line_after_handle(r: &Reader<'_>) -> Option<([f64; 3], usize)> {
-    let run = (r.p..r.p + PLANE_LINE_REACH).find(|&q| {
-        r.eq(q, &M12345)
-            && r.zeros(q + 12, 4)
-            && isver(r, q + 16)
-            && r.zeros(q + 20, 12)
-            && r.ffs(q + 32, 4)
-    })?;
+    let run = line_handle_in(r, r.p..r.p + PLANE_LINE_REACH)?;
     let at = run + PLANE_LINE_HANDLE;
     let value = |index: usize| {
         r.pf64(at + 8 * index)
@@ -6470,9 +6337,6 @@ const PLANE_BOX_FRAME: usize = 80;
 
 const PLANE_BOX_LIMIT: f64 = 1.0e6;
 
-/// Whether a box-form plane frame starts at `at`: four non-zero box values,
-/// its flag byte after the box, point and normal, and f64 `1` after the
-/// flag's f64 values.
 /// The bytes from the reader's position to the box of an in-context plane: fields up to a
 /// handle block with three values, u32 `0`, the version and twelve zero bytes, then the box, or
 /// i32 `-1` and the box in a derived part.
@@ -6491,6 +6355,9 @@ pub(crate) fn context_plane_box_lead(r: &Reader<'_>) -> Option<usize> {
     })
 }
 
+/// Whether a box-form plane frame starts at `at`: four non-zero box values,
+/// its flag byte after the box, point and normal, and f64 `1` after the
+/// flag's f64 values.
 pub(crate) fn box_plane_at(r: &Reader<'_>, at: usize) -> Res<bool> {
     if frame_end(r, at + PLANE_BOX_FRAME).is_none() {
         return Ok(false);
@@ -6676,8 +6543,6 @@ fn plane_value_tail_at(r: &Reader<'_>, at: usize) -> bool {
         && objat(r, at + value_tail::LEN)
 }
 
-const SECOND_FRAME_LEAD: [u8; 3] = [0, 1, 0];
-
 /// Whether a second frame starts at `at`: `00 01 00` and a flagged frame.
 fn second_frame_at(r: &Reader<'_>, at: usize) -> bool {
     r.eq(at, &SECOND_FRAME_LEAD) && frame_end(r, at + SECOND_FRAME_LEAD.len()).is_some()
@@ -6708,6 +6573,8 @@ pub(crate) fn planeframe(r: &mut Reader<'_>, short: bool) -> Res<V> {
     Ok(V::None)
 }
 
+/// The bytes of a plane trailer after its kind and before its last word or its hop lists.
+const PLANE_TRAILER_AFTER_KIND: usize = 12;
 const PLANE_TRAILER_BLOCK_WORD: u32 = 3;
 const PLANE_TRAILER_BLOCK_ZEROS: usize = 16;
 
@@ -6715,10 +6582,7 @@ const PLANE_FACE_REACH: usize = 700;
 
 fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
     let at = reader.p;
-    if reader.zeros(at, 8)
-        && !matches!(reader.byte(at + 1)?, 2..=4)
-        && !matches!(reader.byte(at + 3)?, 2..=4)
-    {
+    if reader.zeros(at, 8) {
         // An f64 and the in-context face's geometry up to its trailer or the next object.
         reader.skip(8);
         if super::feature::geo_end_found(reader, reader.p, reader.p + PLANE_FACE_REACH) {
@@ -6727,7 +6591,7 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
             let Some(next) = super::feature::next_object_tag(reader, reader.p)? else {
                 return Err(bad(format!("plane face geometry at +{}", reader.p)));
             };
-            reader.p = next;
+            reader.jump(next)?;
         }
         return Ok(());
     }
@@ -6743,18 +6607,13 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
         reader.skip(lead + 2);
         return Ok(());
     }
-    let zeros_ = if matches!(reader.byte(at + 1)?, 2..=4) && reader.zeros(at + 2, 3) {
-        1
-    } else {
-        3
+    let Some((_, kind_end)) = PLANE_TRAILER_LEADS
+        .into_iter()
+        .find_map(|lead| plane_trailer(reader.b, at, lead))
+    else {
+        return Err(bad(format!("plane trailer at +{at}")));
     };
-    if !reader.zeros(at, zeros_)
-        || !matches!(reader.byte(at + zeros_)?, 2..=4)
-        || !reader.zeros(at + zeros_ + 1, 3)
-    {
-        return Err(bad(format!("plane trailer at +{}", reader.p)));
-    }
-    reader.skip(zeros_ + 16);
+    reader.p = kind_end + PLANE_TRAILER_AFTER_KIND;
     if short {
         if reader.zeros(reader.p, 12) {
             reader.skip(12);
@@ -6841,7 +6700,7 @@ fn planetrailer(reader: &mut Reader<'_>, short: bool) -> Res<()> {
             return Ok(());
         }
     }
-    if !nok && count + mask != 0 && objat(reader, reader.p) {
+    if !nok && (count != 0 || mask != 0) && objat(reader, reader.p) {
         return Ok(());
     }
     if reader.back_ref_at(reader.p).is_some() && objat(reader, reader.tag_end(reader.p)) {
@@ -6938,29 +6797,28 @@ const PROFILE_POINT_GAP: usize = 32;
 /// The start of a component profile's point at the reader's position, the start of its u32 `1`
 /// and the end of its f64 `1`, when the next object follows it.
 fn comp_profile_point_end(r: &Reader<'_>) -> Option<(usize, usize, usize)> {
-    (0..=PROFILE_POINT_LEAD)
-        .take_while(|&z| r.zeros(r.p, z))
-        .find_map(|z| {
-            let at = r.p + z;
-            let words = [at + 24, at + 32].into_iter().find(|&w| {
-                r.eq(w, &[1, 0, 0, 0])
-                    && (at..w)
-                        .step_by(8)
-                        .all(|q| r.pf64(q).is_ok_and(f64::is_finite))
-            })?;
-            let gap = words + 8;
-            (0..=PROFILE_POINT_GAP)
-                .take_while(|&g| r.zeros(gap, g))
-                .map(|g| gap + g)
-                .find(|&q| r.pf64(q).is_ok_and(|v| v == 1.0) && objat(r, q + 8))
-                .map(|scale| (at, words, scale + 8))
-        })
+    (r.p..=r.p + r.zero_run(r.p, PROFILE_POINT_LEAD)).find_map(|at| {
+        let words = [at + 24, at + 32].into_iter().find(|&w| {
+            r.eq(w, &[1, 0, 0, 0])
+                && (at..w)
+                    .step_by(8)
+                    .all(|q| r.pf64(q).is_ok_and(f64::is_finite))
+        })?;
+        let gap = words + 8;
+        (gap..=gap + r.zero_run(gap, PROFILE_POINT_GAP))
+            .find(|&q| r.pf64(q).is_ok_and(|v| v == 1.0) && objat(r, q + 8))
+            .map(|scale| (at, words, scale + 8))
+    })
 }
 
 const OFFSET_PROFILE_SHORT_TAIL: usize = 8;
 const OFFSET_PROFILE_WORDS: usize = 3;
 const OFFSET_PROFILE_WORD_MAX: u32 = 2;
 const OFFSET_BODIES: u32 = 64;
+/// The most zero bytes before an offset profile's count of loop identifiers.
+const OFFSET_PROFILE_ZEROS: usize = 64;
+/// More loop identifiers than an offset profile can count.
+const OFFSET_LOOPS: u32 = 1000;
 
 pub(crate) fn pgmprofile(reader: &mut Reader<'_>) -> Res<V> {
     let nl = reader.u16()?;
@@ -6969,22 +6827,21 @@ pub(crate) fn pgmprofile(reader: &mut Reader<'_>) -> Res<V> {
     }
     reader.u16()?;
     let distance = reader.f64()?;
-    let mut zeros = 0;
-    while reader.byte(reader.p + zeros)? == 0 && zeros < 64 {
-        zeros += 1;
-    }
-    let at = reader.p + zeros;
-    let count_ = if zeros >= 8 { reader.pu32(at)? } else { 0 };
-    let n_width = usize::try_from(count_).map_err(|_| bad("offset count exceeds address space"))?;
-    let ok =
-        zeros >= 8 && 0 < count_ && count_ < 1000 && reader.pu32(at + 4 + 4 * n_width + 4)? == 0;
-    let bodies_at = at + 4 + 4 * n_width + 8;
-    let bodies = if zeros >= 8 && 0 < count_ && count_ < 1000 {
-        reader.pu32(bodies_at - 4)?
-    } else {
-        0
+    let run = reader.zero_run(reader.p, OFFSET_PROFILE_ZEROS);
+    // The count of loop identifiers behind `zeros` zero bytes, and where the identifiers end.
+    let identifiers = |zeros: usize| {
+        let at = reader.p + zeros;
+        let count = reader
+            .pu32(at)
+            .ok()
+            .filter(|count| zeros >= 8 && (1..OFFSET_LOOPS).contains(count))?;
+        Some((count, at + 4 + 4 * usize::try_from(count).ok()?))
     };
-    if !ok && (1..=OFFSET_BODIES).contains(&bodies) && objat(reader, bodies_at) {
+    let bodies = identifiers(run).and_then(|(_, end)| {
+        let count = reader.pu32(end + 4).ok()?;
+        ((1..=OFFSET_BODIES).contains(&count) && objat(reader, end + 8)).then_some((count, end + 8))
+    });
+    if let Some((bodies, bodies_at)) = bodies {
         // The loop identifiers, a u32 and a count of objects in place of the
         // offset values.
         reader.p = bodies_at;
@@ -7009,7 +6866,14 @@ pub(crate) fn pgmprofile(reader: &mut Reader<'_>) -> Res<V> {
             ("dist", V::from(distance)),
         ]));
     }
-    if !ok {
+    // The low byte of the count can be zero, so that the count starts inside the run.
+    let counted = [Some(run), run.checked_sub(1)]
+        .into_iter()
+        .flatten()
+        .find_map(|zeros| {
+            identifiers(zeros).filter(|&(_, end)| reader.pu32(end + 4).is_ok_and(|word| word == 0))
+        });
+    let Some((_, identifiers_end)) = counted else {
         if !(0..OFFSET_PROFILE_WORDS).all(|i| {
             reader
                 .pu32(reader.p + 4 * i)
@@ -7022,12 +6886,8 @@ pub(crate) fn pgmprofile(reader: &mut Reader<'_>) -> Res<V> {
             ("loops", V::from(nl)),
             ("dist", V::from(distance)),
         ]));
-    }
-    reader.skip(zeros + 4);
-    for _ in 0..count_ {
-        reader.u32()?;
-    }
-    reader.u32()?;
+    };
+    reader.p = identifiers_end + 4;
     reader.expect_zeros(4, "offset profile u32 0")?;
     reader.f64()?;
     for _ in 0..6 {
@@ -7321,7 +7181,6 @@ fn contour_groups_at(r: &Reader<'_>, at: usize) -> bool {
     })
 }
 
-/// Two hop lists (u16 count and pointers, twice); returns their lengths.
 /// The largest u32 that can stand in place of a chooser's two hop lists.
 const CHOOSER_WORD_MAX: u32 = 64;
 /// How far a handle block's i32 `-12345` run can stand after that u32.
@@ -7866,14 +7725,49 @@ fn valued_handle_profile_end(r: &Reader<'_>, at: usize) -> Option<usize> {
     .flatten()
 }
 
-/// Reads a profile's point form that ends at `end`: its point and two u32.
-fn point_profile(r: &mut Reader<'_>, end: usize) -> Res<(V, V)> {
-    r.p += point_profile_lead(r);
-    let point = f64s(r, 3)?;
-    r.skip(COMP_PROFILE_POINT_GAP);
-    let words = V::List(vec![V::from(r.u32()?), V::from(r.u32()?)]);
-    r.p = end;
-    Ok((point, words))
+/// Reads a profile's handle block at `run` up to its version.
+fn profile_handle(r: &mut Reader<'_>, run: usize) -> Res<()> {
+    r.p = run;
+    while r.eq(r.p, &M12345[..4]) {
+        r.p += 4;
+    }
+    r.expect_zeros(4, "comp profile u32 0")?;
+    r.u32()?;
+    Ok(())
+}
+
+/// Reads a profile's ending with a value (an f64, four small u32 and f64 `1` before the next
+/// object) into `profile`.
+fn valued_profile(r: &mut Reader<'_>, profile: &mut V) -> Res<bool> {
+    let Some(at) = valued_profile_end(r) else {
+        return Ok(false);
+    };
+    profile.set("value", V::from(r.pf64(at)?));
+    r.p = at + 32;
+    Ok(true)
+}
+
+/// Reads a profile's ending with a point into `profile`: the point and two u32, or zero bytes,
+/// three or four f64 (a point and a value), u32 `1`, a u32, zero bytes and f64 `1` before the next
+/// object.
+fn pointed_profile(r: &mut Reader<'_>, profile: &mut V) -> Res<bool> {
+    if let Some(end) = point_profile_end(r) {
+        r.p += point_profile_lead(r);
+        profile.set("point", f64s(r, 3)?);
+        r.skip(COMP_PROFILE_POINT_GAP);
+        let words = vec![V::from(r.u32()?), V::from(r.u32()?)];
+        profile.set("words", V::List(words));
+        r.p = end;
+    } else if let Some((point_at, words, end)) = comp_profile_point_end(r) {
+        r.p = point_at;
+        profile.set("point", f64s(r, (words - point_at) / 8)?);
+        r.p = words + 4;
+        profile.set("word", V::from(r.u32()?));
+        r.p = end;
+    } else {
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
@@ -7898,15 +7792,11 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
     }
     let fid = r.u32()?;
     r.u32()?;
-    let Some(j) = r.find(&M12345[..8], r.p, r.p + 40) else {
+    let Some(run) = r.find(&M12345[..8], r.p, r.p + 40) else {
         return Err(bad("comp profile -12345"));
     };
-    r.p = j;
-    while r.eq(r.p, &[0xc7, 0xcf, 0xff, 0xff]) {
-        r.p += 4;
-    }
-    r.expect_zeros(4, "comp profile u32 0")?;
-    r.u32()?;
+    profile_handle(r, run)?;
+    let mut ending = V::map([("fid", V::from(fid))]);
     let handle_point = r.p + COMP_PROFILE_HANDLE_POINT;
     if r.zeros(r.p, 12)
         && r.ffs(r.p + 12, 4)
@@ -7914,16 +7804,14 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
         && (0..3).all(|i| r.pf64(handle_point + 8 * i).is_ok_and(f64::is_finite))
     {
         let after = handle_point + POINT_BYTES;
-        if let Some(z) =
-            (0..=COMP_PROFILE_VALUE_REACH).find(|&z| r.zeros(after, z) && objat(r, after + z))
-        {
+        if let Some(next) = object_after_zeros(r, after, COMP_PROFILE_VALUE_REACH) {
             // Twelve zero bytes, i32 `-1`, a u32, u16 `0`, the point and zero
             // bytes up to the next object.
             r.skip(16);
             let id = r.u32()?;
             r.skip(2);
             let point = f64s(r, 3)?;
-            r.skip(z);
+            r.p = next;
             return Ok(V::map([
                 ("fid", V::from(fid)),
                 ("id", V::from(id)),
@@ -7931,13 +7819,8 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
             ]));
         }
     }
-    if let Some(end) = point_profile_end(r) {
-        let (point, words) = point_profile(r, end)?;
-        return Ok(V::map([
-            ("fid", V::from(fid)),
-            ("point", point),
-            ("words", words),
-        ]));
+    if pointed_profile(r, &mut ending)? {
+        return Ok(ending);
     }
     if r.zeros(r.p, COMP_PROFILE_POINT_LEAD)
         && !r.zeros(r.p + COMP_PROFILE_POINT_LEAD, 4)
@@ -7986,20 +7869,6 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
             ("words", V::List(vec![V::from(kind), V::from(value)])),
         ]));
     }
-    if let Some((point_at, words, end)) = comp_profile_point_end(r) {
-        // Zero bytes, three or four f64 (a point and a value), u32 `1`, a u32, zero bytes and
-        // f64 `1` before the next object.
-        r.p = point_at;
-        let point = f64s(r, (words - point_at) / 8)?;
-        r.p = words + 4;
-        let word = r.u32()?;
-        r.p = end;
-        return Ok(V::map([
-            ("fid", V::from(fid)),
-            ("point", point),
-            ("word", V::from(word)),
-        ]));
-    }
     if let Some(next) = comp_profile_id_end(r, r.p) {
         // Twelve zero bytes, i32 `-1` and a u32 identifier, then values up to the next object.
         r.skip(COMP_PROFILE_ID_LEAD + 4);
@@ -8040,17 +7909,9 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
                 .filter(|_| r.byte(at + 8).is_ok_and(|flag| flag <= 1))
                 .map(|_| at)
         });
-    if marked.is_none() {
-        if let Some(at) = valued_profile_end(r) {
-            // An f64, four small u32 and f64 `1` before the next object.
-            let value = r.pf64(at)?;
-            r.p = at + 32;
-            return Ok(V::map([
-                ("fid", V::from(fid)),
-                ("faceted", V::from(faceted)),
-                ("value", V::from(value)),
-            ]));
-        }
+    if marked.is_none() && valued_profile(r, &mut ending)? {
+        ending.set("faceted", V::from(faceted));
+        return Ok(ending);
     }
     let Some(marker) = marked else {
         let Some(tail_at) = r.find(&tail, r.p, r.p + COMP_PROFILE_TAIL_GAP) else {
@@ -8092,58 +7953,21 @@ pub(crate) fn compprofile(r: &mut Reader<'_>) -> Res<V> {
         r.skip(4 + COMP_PROFILE_CHOOSER_HEAD.len());
         chooser = r.ptr(Some(&["moContourChooser_c"]))?;
         r.note_contour(contour);
-        let Some(j) = r.find(&M12345[..8], r.p, r.p + COMP_PROFILE_CHOOSER_REACH) else {
+        ending.set("chooser", V::from(chooser.clone()));
+        let Some(run) = r.find(&M12345[..8], r.p, r.p + COMP_PROFILE_CHOOSER_REACH) else {
             if let Some(next) = (r.p..r.p + COMP_PROFILE_CHOOSER_REACH)
                 .find(|&q| objat(r, q))
                 .filter(|&q| r.slice(r.p, q - r.p).iter().all(|&b| b <= 2))
             {
                 // A small word and zero bytes up to the next object, with no handle block.
                 r.p = next;
-                return Ok(V::map([
-                    ("fid", V::from(fid)),
-                    ("chooser", V::from(chooser)),
-                ]));
+                return Ok(ending);
             }
             return Err(bad("comp profile -12345 after the contour chooser"));
         };
-        r.p = j;
-        while r.eq(r.p, &[0xc7, 0xcf, 0xff, 0xff]) {
-            r.p += 4;
-        }
-        r.expect_zeros(4, "comp profile u32 0")?;
-        r.u32()?;
-        if let Some(at) = valued_profile_end(r) {
-            // An f64, four small u32 and f64 `1` before the next object.
-            let value = r.pf64(at)?;
-            r.p = at + 32;
-            return Ok(V::map([
-                ("fid", V::from(fid)),
-                ("chooser", V::from(chooser)),
-                ("value", V::from(value)),
-            ]));
-        }
-        if let Some(end) = point_profile_end(r) {
-            let (point, words) = point_profile(r, end)?;
-            return Ok(V::map([
-                ("fid", V::from(fid)),
-                ("chooser", V::from(chooser)),
-                ("point", point),
-                ("words", words),
-            ]));
-        }
-        if let Some((point_at, words, end)) = comp_profile_point_end(r) {
-            // Zero bytes, three or four f64, u32 `1`, a u32, zero bytes and f64 `1`.
-            r.p = point_at;
-            let point = f64s(r, (words - point_at) / 8)?;
-            r.p = words + 4;
-            let word = r.u32()?;
-            r.p = end;
-            return Ok(V::map([
-                ("fid", V::from(fid)),
-                ("chooser", V::from(chooser)),
-                ("point", point),
-                ("word", V::from(word)),
-            ]));
+        profile_handle(r, run)?;
+        if valued_profile(r, &mut ending)? || pointed_profile(r, &mut ending)? {
+            return Ok(ending);
         }
         let Some(at) = r.find(&1.0_f64.to_le_bytes(), r.p, r.p + 40) else {
             return Err(bad(format!(
@@ -8558,8 +8382,8 @@ const ENTITY_CHAIN_LEAD: usize = 16;
 /// `sgEntHandleData_c` (`enthandledata`): a block's entity-handle table. u32 `0`, a u32, 22-byte entries (a
 /// handle class token and 20 bytes of data) until a null token, sixteen zero bytes and two u32 with
 /// that many sketch chains when they are non-zero, then a zero run, u32 `3` and either a
-/// compressed body or u32 `1`, seven bytes and a u64. A table with entries takes as many further object
-/// indices as its largest entry value plus one exceeds its entry count.
+/// compressed body or u32 `1`, seven bytes and a u64. Each entry of the table is two objects and
+/// takes two object indices.
 fn enthandledata(r: &mut Reader<'_>) -> Res<()> {
     if r.u32()? != 0 {
         return Err(bad("entity handle data u32 0"));
@@ -8959,11 +8783,9 @@ pub(crate) fn comprefaxis(r: &mut Reader<'_>) -> Res<V> {
         ]));
     }
     if three.is_none() {
-        if let Some(z) =
-            (0..CSEH_NAME_REACH).find(|&z| r.zeros(r.p, z) && r.eq(r.p + z, &STRING_MARKER))
-        {
+        if let Some(name) = r.string_after_zeros(r.p, CSEH_NAME_REACH) {
             // Zero bytes and the entity's name in place of the geometry.
-            r.skip(z);
+            r.p = name;
             let name = r.cstring()?;
             return Ok(V::map([("fid", V::from(fid)), ("name", V::Str(name))]));
         }
@@ -9017,10 +8839,8 @@ fn mate_reference_tail(reader: &mut Reader<'_>, entry: Ptr) -> Res<V> {
     let Some(run) = reader.find(&M12345, reader.p, reader.p + MATE_REFERENCE_REACH) else {
         return Err(bad("mate reference -12345"));
     };
-    reader.p = run + M12345.len();
-    reader.expect_zeros(4, "mate reference u32 0")?;
-    reader.u32()?;
-    reader.expect_zeros(12, "mate reference 12 zero")?;
+    reader.p = run;
+    handle_run(reader)?;
     let frame = f64s(reader, 4)?;
     reader.expect_zeros(4, "mate reference tail u32 0")?;
     Ok(V::List(vec![V::from(entry), frame]))

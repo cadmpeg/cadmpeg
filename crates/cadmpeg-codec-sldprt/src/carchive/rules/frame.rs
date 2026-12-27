@@ -5,6 +5,7 @@
 
 use super::super::reader::{bad, Reader, Res, V};
 use super::feature::f64s;
+use cadmpeg_core::decode::View;
 
 fn value_count(flag: u8) -> Option<usize> {
     match flag {
@@ -31,8 +32,49 @@ pub(crate) fn frame(r: &mut Reader<'_>, what: &str) -> Res<Vec<V>> {
 /// Where the frame at `at` ends, behind its scale, or `None` when no frame
 /// stands there.
 pub(crate) fn frame_end(r: &Reader<'_>, at: usize) -> Option<usize> {
-    let scale = at + 1 + 8 * value_count(r.byte(at).ok()?)?;
-    (r.pf64(scale).ok()? == 1.0).then_some(scale + 8)
+    stored_frame_end(r.b, at)
+}
+
+fn stored_frame_end(bytes: &[u8], at: usize) -> Option<usize> {
+    let scale = at + 1 + 8 * value_count(*bytes.get(at)?)?;
+    (View::f64_le_at(bytes, scale)? == 1.0).then_some(scale + 8)
+}
+
+/// The numbers of a stored frame.
+pub(crate) struct StoredFrame {
+    pub(crate) rotation: Option<[f64; 9]>,
+    pub(crate) translation: [f64; 3],
+    pub(crate) end: usize,
+}
+
+/// The frame at `at` in `bytes`, when its numbers are finite.
+pub(crate) fn stored_frame(bytes: &[u8], at: usize) -> Option<StoredFrame> {
+    let end = stored_frame_end(bytes, at)?;
+    let translation = end - 8 - 24;
+    Some(StoredFrame {
+        rotation: match bytes[at] {
+            0 => None,
+            _ => Some(View::finite_f64s_le_at::<9>(bytes, at + 1)?),
+        },
+        translation: View::finite_f64s_le_at::<3>(bytes, translation)?,
+        end,
+    })
+}
+
+/// The bytes between a plane's frame and the second frame that can follow it.
+pub(crate) const SECOND_FRAME_LEAD: [u8; 3] = [0, 1, 0];
+
+/// The zero bytes between a plane's one frame and the kind of its trailer, and between its second
+/// frame and that kind.
+pub(crate) const PLANE_TRAILER_LEADS: [usize; 2] = [3, 1];
+
+/// The kind (a u32 from `2` to `4`) of the plane trailer that stands behind `lead` zero bytes at
+/// `at`, and where the kind ends.
+pub(crate) fn plane_trailer(bytes: &[u8], at: usize, lead: usize) -> Option<(u32, usize)> {
+    let kind_at = at + lead;
+    let zeros = bytes.get(at..kind_at)?.iter().all(|&byte| byte == 0);
+    let kind = View::u32_le_at(bytes, kind_at)?;
+    (zeros && (2..=4).contains(&kind)).then_some((kind, kind_at + 4))
 }
 
 #[cfg(test)]
