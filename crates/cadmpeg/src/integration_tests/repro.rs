@@ -205,3 +205,20 @@ fn repro_bundle_holds_the_one_zero() {
         .any(|use_| use_.parameter_range.is_some()));
     assert!(!holds_negative_zero(&json::from_slice(&bytes).unwrap()));
 }
+
+#[test]
+fn a_fragment_check_refuses_the_flags_of_a_native_read() {
+    for flags in [
+        &["--input-format", "cadir"][..],
+        &["--limits", "service"],
+        &["--max-input-bytes", "4"],
+        &["--no-salvage"],
+        &["--container-only"],
+    ] {
+        let args = ["cadmpeg", "check", "--fragment", "bundle.json"];
+        let error = crate::Cli::try_parse_from(args.iter().chain(flags))
+            .map(|cli| format!("{:?}", cli.command))
+            .expect_err(flags[0]);
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+}

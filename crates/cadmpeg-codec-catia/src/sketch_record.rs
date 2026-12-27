@@ -114,3 +114,6 @@ pub(crate) struct ConstraintRecord {
     /// Whether `mode_integer` on the constraint is `2` (driven / reference).
     pub(crate) driven: bool,
 }
+
+pub(crate) const CONSTRUCTION_MARK: u8 = 0x02;
+pub(crate) const CENTERLINE_MARK: u8 = 0x01;

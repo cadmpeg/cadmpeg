@@ -38,6 +38,9 @@ mod topology;
 pub mod transfer;
 
 use crate::asm_header;
+use crate::fast_hash::FastMap;
+#[cfg(test)]
+use crate::fast_hash::FastSet;
 use crate::ids::{BrepIdScope, IdFormat};
 use crate::nurbs;
 use crate::nurbs::proc_curve::ProceduralCurveConstruction;
@@ -54,10 +57,6 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, RegionId, SurfaceId};
 use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use cadmpeg_ir::unknown::UnknownRecord;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
-
-pub(crate) type FastMap<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-pub(crate) type FastSet<T> = HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
 
 use self::annotations::{
     emit_annotation_records_dense, emit_unknown_annotation_records_dense, AnnotationDenseInputs,
@@ -1123,7 +1122,7 @@ fn decode_graph_with_workers(
                 tolerant_intervals.push((id, interval));
             }
         }
-        let resabs = header.and_then(|header| header.linear);
+        let resabs = header.and_then(crate::kernel_header::KernelHeader::linear_tolerance);
         line_pcurves::restate_line_pcurves(ctx, &mut out, &tolerant_intervals, resabs)?;
     }
     emit_attributes_dense(

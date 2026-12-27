@@ -19,7 +19,8 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader};
-use crate::curves::{decode_embedded_curve, error, exact_nurbs, DecodedCurve, GeometryError};
+use crate::curves::{decode_embedded_curve, error, exact_nurbs, DecodedCurve};
+use crate::geometry_error::GeometryError;
 use crate::settings::{
     bbox, interval, plane, point, vector as native_vector, MillimeterScale, Plane,
 };
@@ -445,13 +446,14 @@ fn read_revolution(
             "unsupported revolution-surface version",
         ));
     }
-    let from = crate::wire::scaled_point(point(reader)?.0.get(), scale).map_err(|unscaled| {
-        unscaled.charge(error(
-            reader.position(),
-            "scaled revolution axis is invalid",
-        ))
-    })?;
-    let to = crate::wire::scaled_point(point(reader)?.0.get(), scale)
+    let from =
+        crate::settings::scaled_point(point(reader)?.0.get(), scale).map_err(|unscaled| {
+            unscaled.charge(error(
+                reader.position(),
+                "scaled revolution axis is invalid",
+            ))
+        })?;
+    let to = crate::settings::scaled_point(point(reader)?.0.get(), scale)
         .map_err(|unscaled| {
             unscaled.charge(error(
                 reader.position(),
@@ -552,17 +554,17 @@ fn read_sum(
     }
     let native = native_vector(reader)?;
     let offset = Vector3::new(
-        crate::wire::scaled_coordinate(native.0[0], scale)
+        crate::settings::scaled_coordinate(native.0[0], scale)
             .map_err(|unscaled| {
                 unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
             })?
             .get(),
-        crate::wire::scaled_coordinate(native.0[1], scale)
+        crate::settings::scaled_coordinate(native.0[1], scale)
             .map_err(|unscaled| {
                 unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
             })?
             .get(),
-        crate::wire::scaled_coordinate(native.0[2], scale)
+        crate::settings::scaled_coordinate(native.0[2], scale)
             .map_err(|unscaled| {
                 unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
             })?
@@ -859,9 +861,11 @@ fn read_plane_surface_with_parameterization(
     };
     let geometry = TypedSurface::Plane {
         plane: cadmpeg_ir::geometry::analytic::PlaneSurface::new(
-            crate::wire::scaled_point(native_plane.origin.get(), scale).map_err(|unscaled| {
-                unscaled.charge(error(reader.position(), "scaled plane origin is invalid"))
-            })?,
+            crate::settings::scaled_point(native_plane.origin.get(), scale).map_err(
+                |unscaled| {
+                    unscaled.charge(error(reader.position(), "scaled plane origin is invalid"))
+                },
+            )?,
             frame,
         ),
         parameterization: PlaneParameterization {
@@ -1173,23 +1177,10 @@ fn increasing_interval(
 }
 
 fn validate_plane(value: Plane, offset: usize) -> Result<OrthonormalFrame3, GeometryError> {
-    let x = vector(value.xaxis.get());
-    let y = vector(value.yaxis.get());
-    let z = vector(value.zaxis.get());
-    if (x.norm() - 1.0).abs() > EPS_SURFACE_DEGENERATE
-        || (y.norm() - 1.0).abs() > EPS_SURFACE_DEGENERATE
-        || (z.norm() - 1.0).abs() > EPS_SURFACE_DEGENERATE
-        || x.dot(y).abs() > EPS_SURFACE_DEGENERATE
-        || x.dot(z).abs() > EPS_SURFACE_DEGENERATE
-        || y.dot(z).abs() > EPS_SURFACE_DEGENERATE
-        || !crate::wire::close_vector(x.cross(y), z, EPS_SURFACE_DEGENERATE)
-    {
-        return Err(error(
-            offset,
-            "plane frame is not orthonormal and right-handed",
-        ));
-    }
-    OrthonormalFrame3::new(z, x)
+    let [x, y, z] = [value.xaxis, value.yaxis, value.zaxis].map(|axis| vector(axis.get()));
+    cadmpeg_ir::transform::Transform::from_columns([x, y, z])
+        .filter(|frame| frame.rigid_mirrored(2.0 * EPS_SURFACE_DEGENERATE) == Some(false))
+        .and_then(|_| OrthonormalFrame3::new(z, x))
         .ok_or_else(|| error(offset, "plane frame is not orthonormal and right-handed"))
 }
 

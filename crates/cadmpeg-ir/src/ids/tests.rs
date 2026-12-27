@@ -431,3 +431,22 @@ fn compose_admitted_i64_matches_compose_across_bounds_and_long_prefix() {
         }
     }
 }
+
+#[test]
+fn rescope_prefix_preserves_identity_invariants_and_rejects_separator_crossings() {
+    let valid = super::Identity::new("f3d:old@scope:body#1").unwrap();
+    let rescoped = valid.rescope_prefix("f3d:", "old", "new").unwrap();
+    assert_eq!(rescoped.as_str(), "f3d:new@scope:body#1");
+    assert!(super::is_valid_identity(rescoped.as_str()));
+
+    let colon_in_old = super::Identity::new("f3d:a:b@c#1").unwrap();
+    assert_eq!(colon_in_old.rescope_prefix("f3d:", "a:b", "new"), None);
+
+    let hash_in_old = super::Identity::new("f3d:a:b#c@d").unwrap();
+    assert_eq!(hash_in_old.rescope_prefix("f3d:", "a:b#c", "new"), None);
+
+    let split_format = super::Identity::new("f3d:old@s:k#1").unwrap();
+    assert_eq!(split_format.rescope_prefix("f3", "d:old", "NEW"), None);
+    assert_eq!(split_format.rescope_prefix(":", "old", "new"), None);
+    assert_eq!(split_format.rescope_prefix("f3d:old:", "", "new"), None);
+}

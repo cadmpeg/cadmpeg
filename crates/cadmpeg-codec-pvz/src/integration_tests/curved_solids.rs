@@ -9,7 +9,11 @@ use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::{
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
+use cadmpeg_ir::ids::ShellId;
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, FaceLoops};
@@ -222,19 +226,33 @@ fn a_closed_shell_inside_a_solid_is_a_void_of_it() {
     let [region] = ir.geometry.regions.as_slice() else {
         panic!("one region: {:?}", ir.geometry.regions);
     };
-    let faces_of = |shell: &cadmpeg_ir::ids::ShellId| {
+    let centre = Point3::new(side / 2.0, side / 2.0, side / 2.0);
+    let heights = |shell: &ShellId| {
         ir.geometry
             .faces
             .iter()
-            .enumerate()
-            .filter(|(_, face)| face.shell == *shell)
-            .map(|(index, _)| index)
+            .filter(|face| face.shell == *shell)
+            .map(|face| {
+                let surface = ir.geometry.surfaces.iter().find(|s| s.id == face.surface);
+                let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane))) =
+                    surface.map(|surface| &surface.geometry)
+                else {
+                    panic!("plane carrier");
+                };
+                plane.project(centre).1.abs()
+            })
             .collect::<Vec<_>>()
     };
-    assert_eq!(
-        region.stated_shells().map(faces_of).collect::<Vec<_>>(),
-        [(0..6).collect::<Vec<_>>(), (6..12).collect()]
-    );
+    let shells: Vec<Vec<f64>> = region.stated_shells().map(heights).collect();
+    assert_eq!(shells.iter().map(Vec::len).collect::<Vec<_>>(), [6, 6]);
+    for (shell, expected) in shells.iter().zip([side / 2.0, side / 4.0]) {
+        assert!(
+            shell
+                .iter()
+                .all(|height| (height - expected).abs() < 1.0e-9),
+            "{shells:?}"
+        );
+    }
 }
 
 #[test]

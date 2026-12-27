@@ -3,6 +3,7 @@
 //! polarity, face/mesh sub-segment colours, occurrence overrides, textures,
 //! HSF 18.00 image headers, shell UV decoding, and display states.
 
+use std::collections::{BTreeMap, HashMap};
 use std::io::Cursor;
 
 use cadmpeg_ir::appearance::{AppearancePrecedence, AppearanceTarget, TextureAssetId};
@@ -1734,7 +1735,7 @@ fn appearances_that_differ_in_one_field_stay_apart() {
             schema: "UnifiedBitmapSchema".to_owned(),
             paths: vec!["a".to_owned()],
             urn: None,
-            mapping: super::build_texture_mapping(None, None, &mut Default::default()),
+            mapping: super::build_texture_mapping(None, None, &mut BTreeMap::default()),
             bump: None,
         }],
     );
@@ -1749,10 +1750,10 @@ fn appearances_that_differ_in_one_field_stay_apart() {
     let mut ir = CadIr::empty();
     let mut admitted = 0;
     let mut emitter = super::Emitter {
-        appearance_cache: Default::default(),
-        asset_cache: Default::default(),
-        style_cache: Default::default(),
-        texture_notes: Default::default(),
+        appearance_cache: BTreeMap::default(),
+        asset_cache: BTreeMap::default(),
+        style_cache: HashMap::default(),
+        texture_notes: BTreeMap::default(),
         next_binding: 0,
         next_asset: 0,
     };

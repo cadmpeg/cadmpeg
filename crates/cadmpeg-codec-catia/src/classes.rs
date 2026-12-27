@@ -210,3 +210,19 @@ pub(crate) fn boolean(class: &str) -> Option<BooleanKind> {
 pub(crate) fn read(name: &str) -> Option<&str> {
     (!name.trim().is_empty()).then_some(name)
 }
+
+pub(crate) const ELEMENT_PREFIX: &str = "2D";
+pub(crate) const FIT_POINT_CLASS: &str = "2DCstPoint";
+
+pub(crate) const PROJECTED_CLASSES: [&str; 4] = [
+    "R7Imported3DGeometry",
+    "Imported3DGeometry",
+    "ImportedGeometry",
+    "Imported3DArc",
+];
+
+pub(crate) fn is_drawn_class(class: &str) -> bool {
+    class.starts_with(ELEMENT_PREFIX)
+        || matches!(class, "Point" | "Line" | "Circle" | "Ellipse")
+        || PROJECTED_CLASSES.contains(&class)
+}

@@ -20,7 +20,8 @@ use std::io::{Cursor, Write};
 use crate::design::decode::body::BodyBinding;
 use crate::design::decode::presentation::{BodyPresentation, BodyPresentationOwner};
 use cadmpeg_container::ArchiveSnapshot;
-use cadmpeg_core::bytes::find_from;
+static ROUGHNESS_MARKER_FINDER: std::sync::LazyLock<memchr::memmem::Finder<'static>> =
+    std::sync::LazyLock::new(|| memchr::memmem::Finder::new(b"\x0e\x20\x00\x00"));
 use cadmpeg_core::decode::{bounded_len, ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
@@ -612,13 +613,13 @@ fn patch_instance_colors<'a>(
                                 )
                             })?
                     }
-                    ("PrismOpaqueSchema", "surface_roughness") => {
-                        find_from(record, b"\x0e\x20\x00\x00", position)
-                            .map(|marker| marker + 4)
-                            .ok_or_else(|| {
-                                CodecError::Malformed("Protein roughness carrier is absent".into())
-                            })?
-                    }
+                    ("PrismOpaqueSchema", "surface_roughness") => record
+                        .get(position..)
+                        .and_then(|rest| ROUGHNESS_MARKER_FINDER.find(rest))
+                        .map(|rel| position + rel + 4)
+                        .ok_or_else(|| {
+                            CodecError::Malformed("Protein roughness carrier is absent".into())
+                        })?,
                     ("PrismTransparentSchema", "refraction_index") => position + 169,
                     _ => {
                         return Err(CodecError::NotImplemented(format!(
@@ -2937,8 +2938,16 @@ fn decode_fixed_record(record: &[u8]) -> Result<Option<Appearance>, CodecError> 
             position + 197 + delta,
         );
     } else if schema == "PrismOpaqueSchema" {
-        if let Some(marker) = find_from(record, b"\x0e\x20\x00\x00", position) {
-            fixed_scalar(&mut properties, "surface_roughness", record, marker + 4);
+        if let Some(rel) = record
+            .get(position..)
+            .and_then(|rest| ROUGHNESS_MARKER_FINDER.find(rest))
+        {
+            fixed_scalar(
+                &mut properties,
+                "surface_roughness",
+                record,
+                position + rel + 4,
+            );
         }
     } else if schema == "PrismTransparentSchema" {
         fixed_scalar(&mut properties, "refraction_index", record, position + 169);

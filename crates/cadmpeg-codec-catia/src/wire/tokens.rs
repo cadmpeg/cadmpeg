@@ -8,6 +8,7 @@
 
 use super::cursor::Cursor;
 use cadmpeg_core::decode::View;
+use serde::{Deserialize, Serialize};
 
 /// Reads a reference token at `*position`, advancing `*position` past it.
 ///
@@ -110,6 +111,27 @@ pub(crate) fn read_catalog_entry(view: &mut View<'_>) -> Option<u32> {
         tag => tag_entry(tag)?,
     };
     u32::try_from(entry).ok()
+}
+
+/// Stored token of one compact field: a class, a second prefix field, or a
+/// payload field tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum CatiaFieldToken {
+    /// One-byte tag: the entry's one-based ordinal plus `33`.
+    Tag(u8),
+    /// Wide `32 <ordinal:u32le>` field: the entry's one-based ordinal.
+    Wide(u32),
+}
+
+/// One field token at the start of `bytes` and the bytes after it: the wide
+/// field `32 <ordinal:u32le>` or one tag byte.
+pub(crate) fn field_token(bytes: &[u8]) -> Option<(CatiaFieldToken, &[u8])> {
+    let (_, end) = catalog_entry(bytes, 0)?;
+    let token = match *bytes.first()? {
+        0x32 => CatiaFieldToken::Wide(View::u32_le_at(bytes, 1)?),
+        tag => CatiaFieldToken::Tag(tag),
+    };
+    Some((token, bytes.get(end..)?))
 }
 
 #[cfg(test)]

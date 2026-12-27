@@ -2756,15 +2756,39 @@ CADIR export decision: Open CASCADE builds a right-handed frame from the axes
 of a `CARTESIAN_TRANSFORMATION_OPERATOR_3D`, so it turns a body that the
 operator reflects. It also ignores the operator's `scale` or applies its
 inverse to the body and to the local origin. The writer therefore states a body
-under a similarity that is not a proper rigid motion by its image, in every
-schema: the points, curves, surfaces and pcurves are placed, the parameters of
-a line and of each parameter range take the scale, a reflection reverses each
-loop, and the body has no `MAPPED_ITEM`. A procedural carrier is then written
-as its placed solved carrier, charged `geometry.procedural-reduced-to-carrier`.
-A body with a carrier that has no exact image, such as a procedural surface
-without a solved form, keeps the operator. The writer charges
-`placement.transformation-operator` for each such body and for each occurrence
-with an operator, because a reader can place them wrongly.
+or an occurrence under a similarity that is not a proper rigid motion without
+that operator, in every schema:
+
+- **Bodies:** points, curves, surfaces and pcurves are placed, the parameters
+  of a line and of each parameter range take the scale, a reflection reverses
+  each loop, and the body has no `MAPPED_ITEM`. A procedural carrier with a
+  solved form is written as its placed solved carrier, charged
+  `geometry.procedural-reduced-to-carrier`. A procedural surface without a
+  solved form whose construction has an exact similarity image (`linear_sweep`,
+  `extrusion`, `axis_revolution`, `revolution`, `offset`, `parallel_offset`,
+  and `subset`) places its construction directly: its directrix or support
+  carrier is placed, its sweep direction and axis transform (negating the
+  revolved axis under a reflection to keep rotation angles unchanged), and an
+  offset distance scales and flips sign when a reflection reverses the placed
+  support normal.
+- **Occurrences:** each occurrence whose similarity transform `T` is not proper
+  rigid factors as `T = R * S`, where `R` is proper rigid and `S` is
+  `diag(s, s, s)` or `diag(s, s, -s)` (reflection across the prototype's XY
+  plane). The occurrence is written as a rigid `ITEM_DEFINED_TRANSFORMATION`
+  for `R` referencing a variant `PRODUCT_DEFINITION` whose cloned bodies carry
+  the placed image under `S` (deduplicated across occurrences of the same
+  prototype that share the same `(s, reflected)` factor). `S` propagates
+  recursively to nested child occurrences so every assembly level uses rigid
+  placements, and prototype definitions left unreferenced after splitting are
+  pruned. Appearance bindings, presentation layers, source attributes, and
+  compatible PMI targets are remapped onto the variant's cloned entities.
+  Occurrences carrying nested transform overrides, external storage, or cyclic
+  references remain unsplit.
+
+A body with a carrier that has no exact image (such as a subdivision surface or
+an opaque procedural surface without a solved form), or an unsplit similarity
+occurrence, keeps `CARTESIAN_TRANSFORMATION_OPERATOR_3D` where the schema
+supports it and charges `placement.transformation-operator` at Info.
 
 ISO 10303-41 §23.4.4 defines `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` as the
 association of a shape-representation relationship with a product-definition
