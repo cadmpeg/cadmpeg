@@ -569,10 +569,11 @@ fn cut_source(
             removed.seek(after_key)?;
             zeros(&mut removed, 7)?;
             removed.u32_le()?;
-            let (kind, paired) = lp_utf16_bounded(bytes, removed.position(), 14..=14)?;
+            let (kind, kind_end) = lp_utf16_bounded(bytes, removed.position(), 14..=14)?;
+            let paired = paired_after(bytes, records, removal_at, removal_record_index)?;
             if key != occurrence_key
                 || kind != "RemoveInstance"
-                || paired_after(bytes, records, removal_at, removal_record_index) != Some(paired)
+                || !super::parameter_scope::is_item_tail(bytes, kind_end, paired)
             {
                 return None;
             }

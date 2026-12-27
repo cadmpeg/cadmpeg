@@ -2430,6 +2430,13 @@ pub(in crate::design::decode) fn item_tail_flags(
     )
 }
 
+/// Whether an item tail of one of the known forms fills `kind_end..paired_at`.
+pub(super) fn is_item_tail(bytes: &[u8], kind_end: usize, paired_at: usize) -> bool {
+    [ItemForm::Unslotted, ItemForm::Slotted, ItemForm::Marked]
+        .into_iter()
+        .any(|form| item_tail_flags(bytes, kind_end, paired_at, form).is_some())
+}
+
 /// The timeline state offsets of the 76-byte tail, which is the plain 77-byte
 /// form without the zero byte of its null reference slot, after a custom label
 /// of `label` code units.

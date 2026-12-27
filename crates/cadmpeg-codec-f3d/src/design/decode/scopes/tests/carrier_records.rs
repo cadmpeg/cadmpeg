@@ -172,3 +172,43 @@ fn a_paste_from_the_identity_placement_keeps_its_whole_transfer() {
     let grown = i64::try_from(copy.len()).unwrap();
     assert_eq!(read(&repeated, &moved(&scope, end, grown)), None);
 }
+
+#[test]
+fn a_cut_paste_reads_a_removal_that_its_item_tail_ends() {
+    use cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransferSource;
+
+    let (bytes, native) = save(include_bytes!(
+        "../../../../../../../corpus/f3d/occurrence_moved_into_component.f3d"
+    ));
+    let scope = scope_of_kind(&native, "CutPaste");
+    let types = stream_types_by_entity(&native.design_types, DESIGN);
+    let read = |bytes: &[u8], scope: &DesignParameterScope| {
+        let records = indexed_record_offsets_for_test(bytes);
+        let intent =
+            occurrence_transfer::occurrence_transfer_intent(bytes, &records, scope, &types)
+                .expect("a cut paste");
+        (
+            occurrence_transfer::exact_occurrence_transfer(bytes, &records, scope, &types)
+                .map(|transfer| transfer.source),
+            intent.source_owner_component_record_index,
+        )
+    };
+    let (source, intended) = read(&bytes, &scope);
+    let Some(DesignOccurrenceTransferSource::Cut {
+        removal_record_index,
+        source_owner,
+        ..
+    }) = source
+    else {
+        panic!("a cut source: {source:?}")
+    };
+
+    let records = indexed_record_offsets_for_test(&bytes);
+    let (_, paired) = records.frames(removal_record_index).next().unwrap();
+    let mut trailed = bytes.clone();
+    trailed.splice(paired..paired, [0xaa; 3]);
+    assert_eq!(
+        (intended, read(&trailed, &moved(&scope, paired, 3))),
+        (Some(source_owner.component), (None, None))
+    );
+}
