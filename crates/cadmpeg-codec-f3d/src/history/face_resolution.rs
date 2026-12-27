@@ -196,7 +196,7 @@ pub(super) fn resolve_pattern_face_by_surface_radius<S: BuildHasher>(
     if candidate_faces.is_empty() {
         return None;
     }
-    let mut result_radius = None;
+    let mut result_radius: Option<f64> = None;
     let mut bound_candidates = FastSet::default();
     for binding in result
         .face_surfaces
@@ -215,8 +215,10 @@ pub(super) fn resolve_pattern_face_by_surface_radius<S: BuildHasher>(
             return None;
         }
         match result_radius {
-            None => result_radius = Some(radius.to_bits()),
-            Some(expected) if expected == radius.to_bits() => {}
+            None => result_radius = Some(radius),
+            Some(expected)
+                if (expected - radius).abs()
+                    <= super::fillet_blends::FILLET_BLEND_RADIUS_TOLERANCE => {}
             Some(_) => return None,
         }
     }
@@ -234,7 +236,11 @@ pub(super) fn resolve_pattern_face_by_surface_radius<S: BuildHasher>(
                 .iter()
                 .filter(|radius| radius.surface == binding.carrier);
             let radius = radii.next()?;
-            (radii.next().is_none() && radius.radius.to_bits() == result_radius)
+            (radii.next().is_none()
+                && radius.radius.is_finite()
+                && radius.radius > 0.0
+                && (radius.radius - result_radius).abs()
+                    <= super::fillet_blends::FILLET_BLEND_RADIUS_TOLERANCE)
                 .then_some(binding.entity)
         });
     let face = matches.next()?;
@@ -263,15 +269,7 @@ pub(super) fn resolve_split_tool_face(
     stable_ref(face.as_str())
 }
 
-pub(crate) fn effective_faces(
-    reference: &cadmpeg_f3d_native::records::dimensions::DesignRecipeReference,
-) -> &[cadmpeg_ir::ids::FaceId] {
-    if reference.candidate_faces.is_empty() {
-        &reference.alternate_selector_faces
-    } else {
-        &reference.candidate_faces
-    }
-}
+use crate::design::face_resolve::effective_faces;
 
 pub(super) fn resolve_thread_face_by_transition<S: BuildHasher>(
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
@@ -301,18 +299,11 @@ pub(super) fn resolve_thread_face_by_transition<S: BuildHasher>(
         .copied()
         .filter(|face| changed_faces.contains(face))
         .filter_map(|face| {
-            let mut bindings = topology
-                .face_surfaces
-                .iter()
-                .filter(|binding| binding.entity == face);
-            let binding = bindings.next()?;
-            if bindings.next().is_some() {
-                return None;
-            }
+            let carrier = super::topology_rows::surface_of_face(topology, face)?;
             let mut cylinders = topology
                 .surface_cylinders
                 .iter()
-                .filter(|cylinder| cylinder.surface == binding.carrier);
+                .filter(|cylinder| cylinder.surface == carrier);
             let cylinder = cylinders.next()?;
             cylinders
                 .next()
@@ -622,11 +613,7 @@ pub(super) fn resolve_direct_face_recipe_clauses<S: BuildHasher>(
     for (_, _, references) in clauses {
         let mut intersection = None::<FastSet<i64>>;
         for reference in references {
-            let candidates = if reference.candidate_faces.is_empty() {
-                &reference.alternate_selector_faces
-            } else {
-                &reference.candidate_faces
-            };
+            let candidates = effective_faces(reference);
             let mut eligible = FastSet::default();
             for face in candidates
                 .iter()

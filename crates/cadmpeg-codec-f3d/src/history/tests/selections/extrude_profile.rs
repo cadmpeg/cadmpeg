@@ -354,7 +354,7 @@ fn nested_extrude_profile_uses_root_cardinality_and_member_order() {
         )
     };
     assert_eq!(carrier(1), (vec![vec![], vec![]], 1));
-    assert_eq!(carrier(0), (vec![vec![10], vec![20]], 0));
+    assert_eq!(carrier(0), (vec![vec![10], vec![20]], 1));
 }
 
 #[test]

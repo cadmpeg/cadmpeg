@@ -4,7 +4,7 @@
 //! and charge a bound face that they do not support alone.
 
 use super::body_closures::stable_ref;
-use super::extrude_target::{changed_faces, exact_plane, profile_frame, Inputs};
+use super::extrude_target::{changed_faces, exact_plane, profile_frame, sweep_with_start, Inputs};
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_operand_history::{FaceNames, OwnNameFace};
 use super::face_recipe::{own_name::named_faces, FaceRecipeIndex, MAX_FACE_RECIPE_MATCH_WORK};
@@ -163,16 +163,21 @@ pub(crate) fn bind(
 ) -> Vec<BoundFace> {
     let mut kept = Vec::new();
     for extrusion in extrusions {
-        for limit in limits(extrusion, sketches) {
+        for limit in limits(extrusion, sketches, input) {
             bind_limit(extrusion, &limit, input, &mut kept);
         }
     }
     kept
 }
 
-fn limits<'a>(extrusion: &'a Extrusion<'_>, sketches: &[Sketch]) -> Vec<Limit<'a>> {
+fn limits<'a>(
+    extrusion: &'a Extrusion<'_>,
+    sketches: &[Sketch],
+    input: &Inputs<'_>,
+) -> Vec<Limit<'a>> {
     let travel = &extrusion.travel;
     let mut limits = Vec::new();
+    let mut start_face = None;
     if let TravelStart::Faces { group, offset } = &travel.start {
         limits.push(Limit {
             group,
@@ -184,9 +189,40 @@ fn limits<'a>(extrusion: &'a Extrusion<'_>, sketches: &[Sketch]) -> Vec<Limit<'a
             travel: None,
             start: true,
         });
+        if let Some(group) = sole(input.groups.iter().filter(|held| held.id == *group)) {
+            if let [member] = group.members() {
+                let stream = cadmpeg_f3d_native::ids::native_stream(&group.id);
+                if let Some(operand) = sole(input.operands.iter().filter(|operand| {
+                    operand.scope_record_index == group.scope_record_index
+                        && operand.group_record_index() == Some(group.record_index)
+                        && operand.record_index() == member.value
+                        && cadmpeg_f3d_native::ids::native_stream(&operand.id) == stream
+                })) {
+                    if let [slot] = operand.resolved_face_slots.as_slice() {
+                        start_face = Some(*slot);
+                    }
+                }
+            }
+        }
     }
     let frame = profile_frame(&extrusion.profile, sketches);
-    let sweep = frame.and_then(|frame| travel.sweep(&frame));
+    let before = start_face.and_then(|_| {
+        let state = super::face_selections::scope_selection_state(
+            extrusion.scope,
+            input.scope_histories,
+            input.histories,
+            |_, _| true,
+        )?;
+        let history = &input.histories[state.history];
+        history.topology(&history.states()[state.previous])
+    });
+    let sweep = frame.and_then(|frame| {
+        if let Some(before) = before.as_deref() {
+            sweep_with_start(travel, &frame, before, start_face, input.angular_tolerance)
+        } else {
+            travel.sweep(&frame)
+        }
+    });
     let mut end = |end: &'a TravelEnd, sole: bool| {
         if let TravelEnd::Faces { group, offset } = end {
             limits.push(Limit {
@@ -322,7 +358,7 @@ fn names_several_faces(operand: &DesignFaceOperand) -> bool {
     operand
         .recipe_references
         .iter()
-        .flat_map(super::face_resolution::effective_faces)
+        .flat_map(crate::design::face_resolve::effective_faces)
         .filter_map(|face| stable_ref(face.as_str()))
         .collect::<FastSet<_>>()
         .len()

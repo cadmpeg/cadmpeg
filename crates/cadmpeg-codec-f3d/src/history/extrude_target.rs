@@ -161,7 +161,7 @@ fn reconciled(
     let referenced: BTreeSet<_> = operand
         .recipe_references
         .iter()
-        .flat_map(super::face_resolution::effective_faces)
+        .flat_map(crate::design::face_resolve::effective_faces)
         .filter_map(|face| super::body_closures::stable_ref(face.as_str()))
         .collect();
     if referenced.is_empty() {
@@ -216,15 +216,8 @@ fn reconciled(
     let sketch = profile_frame(profile, sketches);
     let (selected, contradicting, capped_candidate) = sketch
         .and_then(|frame| {
-            let (sweep, start) = travel.sweep(&frame)?;
-            let start = start.or_else(|| {
-                let TravelStart::Faces { offset, .. } = &travel.start else {
-                    return None;
-                };
-                let slot = start_face?;
-                let offset = along_face(&before, slot, *offset, sweep, input.angular_tolerance);
-                Some(exact_plane(&before, slot)?.origin.translated(sweep, offset))
-            });
+            let (sweep, start) =
+                sweep_with_start(travel, &frame, &before, start_face, input.angular_tolerance)?;
             let caps: Vec<_> = changed
                 .iter()
                 .filter_map(|slot| exact_plane(&after, *slot))
@@ -420,6 +413,25 @@ fn crosses_travel(
 ) -> bool {
     (cap.normal.dot(sweep).abs() - 1.0).abs() <= angular
         && cap.origin.vector_from(start).dot(sweep).abs() > linear
+}
+
+pub(super) fn sweep_with_start(
+    travel: &crate::design::extrude_travel::Travel,
+    frame: &SketchFrame,
+    before: &AsmHistoricalTopology,
+    start_face: Option<i64>,
+    angular_tolerance: f64,
+) -> Option<(Vector3, Option<Point3>)> {
+    let (sweep, start) = travel.sweep(frame)?;
+    let start = start.or_else(|| {
+        let TravelStart::Faces { offset, .. } = &travel.start else {
+            return None;
+        };
+        let slot = start_face?;
+        let offset = along_face(before, slot, *offset, sweep, angular_tolerance);
+        Some(exact_plane(before, slot)?.origin.translated(sweep, offset))
+    });
+    Some((sweep, start))
 }
 
 pub(super) fn changed_faces(
