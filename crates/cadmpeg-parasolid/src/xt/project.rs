@@ -17,7 +17,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::degree_one::DegreeOneSpline;
 use cadmpeg_ir::eval::edge_range::{canonical_periodic_range, seam_allowance, within_domain};
 use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
-use cadmpeg_ir::eval::finite_or_refusal;
+use cadmpeg_ir::eval::{finite_or_refusal, nurbs_pcurve_parameter_domain};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::{
     intersection_curves::IntcurveSupportContext, intersection_curves::IntcurveSupportSide,
@@ -1279,10 +1279,7 @@ pub(crate) fn emit_topology(
             vertex_needs.insert(start.clone(), (NodeKind::Edge, node.xmt()));
         }
         let end_fin = fin_fields.opening_fin();
-        let Some(end_fields) = end_fin
-            .map(u32::from)
-            .and_then(|xmt| graph.fin_fields_of(xmt))
-        else {
+        let Some(end_fields) = graph.opening_fin_fields(&fin_fields) else {
             left_out.drop_with_or_give_up(
                 (NodeKind::Edge, node),
                 edge_id,
@@ -1353,11 +1350,7 @@ pub(crate) fn emit_topology(
         let range_from_domain = param_range.is_none();
         let trim_stated = !range_from_domain || trim_unbound;
         if let (Some(carrier), Some(range)) = (&curve, param_range.or(domain_range)) {
-            let oriented = if let Some((
-                curve_index,
-                (start_position, start_tolerance),
-                (end_position, end_tolerance),
-            )) = curve_indices
+            let oriented = if let Some((curve_index, start, end)) = curve_indices
                 .get(carrier)
                 .copied()
                 .zip(vertex_positions.get(&start).copied())
@@ -1368,14 +1361,12 @@ pub(crate) fn emit_topology(
                     geometry: &ir.geometry.curves[curve_index].geometry,
                     curve: carrier,
                     range,
-                    start_position,
-                    start_tolerance,
-                    end_position,
-                    end_tolerance,
-                    edge_tolerance: decoded_tolerance(fields.tolerance())
-                        .map(cadmpeg_ir::scalar::PositiveLength::get),
-                    cache_fit_tolerance: curve_cache_tolerances.get(carrier).copied(),
-                    document_tolerance: ir.tolerances.linear.get(),
+                    ends: EdgeEnds::new(
+                        [start, end],
+                        edge_tolerance,
+                        curve_cache_tolerances.get(carrier).copied(),
+                        ir.tolerances.linear.get(),
+                    ),
                     procedural_curve: procedural_curve_ids.contains(carrier),
                 };
                 match orient_edge_range_with_budget(
@@ -3183,7 +3174,7 @@ fn vertex_range_nurbs(
     cache_fit_tolerance: Option<f64>,
 ) -> Result<Option<([f64; 2], bool)>, CodecError> {
     use super::emitted::project::{
-        nurbs_parameter_at_point, nurbs_vertex_range_ref, InverseResolution,
+        nurbs_parameter_at_point, nurbs_vertex_range, InverseResolution,
     };
     if nurbs.periodic() {
         return Ok(None);
@@ -3202,8 +3193,7 @@ fn vertex_range_nurbs(
         .into_iter()
         .flatten()
         .fold(LINEAR_RESOLUTION_MM, f64::max);
-    Ok(nurbs_vertex_range_ref(ctx, nurbs, [start, end], allowance)?
-        .map(|(range, reversed, _)| (range, reversed)))
+    nurbs_vertex_range(ctx, nurbs, [start, end], allowance)
 }
 
 fn vertex_range(
@@ -3380,7 +3370,7 @@ fn canonical_trim_range_solved(solved: &SolvedCurveGeometry, raw: [f64; 2]) -> O
             range.into_iter().all(f64::is_finite).then_some(range)
         }
         SolvedCurveGeometry::Nurbs(nurbs) => {
-            clamped_to_domain([*nurbs.knots().first()?, *nurbs.knots().last()?], raw)
+            clamped_to_domain(cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?, raw)
         }
         _ => Some(raw),
     }
@@ -3413,17 +3403,15 @@ pub(crate) fn canonical_pcurve_trim_range(geometry: &PcurveGeometry, raw: [f64; 
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return raw;
     };
-    nurbs
-        .knots()
-        .first()
-        .zip(nurbs.knots().last())
-        .and_then(|(first, last)| clamped_to_domain([*first, *last], raw))
+    nurbs_pcurve_parameter_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
+        .and_then(|domain| clamped_to_domain(domain, raw))
         .unwrap_or(raw)
 }
 
-fn clamped_to_domain(domain: [f64; 2], raw: [f64; 2]) -> Option<[f64; 2]> {
-    let epsilon = EPS_EMIT_CANONICAL_TRIM_RANGE_E6 * (1.0 + domain[0].abs().max(domain[1].abs()));
-    range_within_domain(raw, IncreasingParameterInterval::new(domain)?, epsilon)
+fn clamped_to_domain(domain: IncreasingParameterInterval, raw: [f64; 2]) -> Option<[f64; 2]> {
+    let [first, last] = domain.endpoints();
+    let epsilon = EPS_EMIT_CANONICAL_TRIM_RANGE_E6 * (1.0 + first.abs().max(last.abs()));
+    range_within_domain(raw, domain, epsilon)
 }
 
 fn range_within_domain(
@@ -3858,14 +3846,57 @@ struct EdgeGeometryRange<'inputs> {
     geometry: &'inputs CurveGeometry,
     curve: &'inputs CurveId,
     range: [f64; 2],
-    start_position: Point3,
-    start_tolerance: Option<f64>,
-    end_position: Point3,
-    end_tolerance: Option<f64>,
-    edge_tolerance: Option<f64>,
-    cache_fit_tolerance: Option<f64>,
-    document_tolerance: f64,
+    ends: EdgeEnds,
     procedural_curve: bool,
+}
+
+/// The vertices of an edge, and how far from them the ends of its curve range
+/// can lie.
+#[derive(Clone, Copy)]
+pub(crate) struct EdgeEnds {
+    pub(crate) positions: [Point3; 2],
+    pub(crate) allowance: f64,
+}
+
+impl EdgeEnds {
+    /// `fit` is the tolerance of a curve that is a cache.
+    pub(crate) fn new(
+        [(start, start_tolerance), (end, end_tolerance)]: [(Point3, Option<f64>); 2],
+        edge: Option<cadmpeg_ir::scalar::PositiveLength>,
+        fit: Option<f64>,
+        document: f64,
+    ) -> Self {
+        let edge = edge.map(cadmpeg_ir::scalar::PositiveLength::get);
+        Self {
+            positions: [start, end],
+            allowance: [edge, start_tolerance, end_tolerance, fit]
+                .into_iter()
+                .flatten()
+                .fold(
+                    cadmpeg_ir::units::COINCIDENCE_TOLERANCE.max(document),
+                    f64::max,
+                ),
+        }
+    }
+
+    /// `range` where the curve points `at` its ends lie on the vertices, and
+    /// whether it runs from the end vertex to the start vertex.
+    pub(crate) fn orient(&self, range: [f64; 2], at: [Point3; 2]) -> Option<([f64; 2], bool)> {
+        let order = EndMisses::new(at, self.positions).within(self.allowance)?;
+        Some((range, order == EndOrder::Against))
+    }
+}
+
+/// The curve points at the ends of `range`, or `None` where the curve has no
+/// point at one of them.
+pub(crate) fn range_points<E>(
+    range: [f64; 2],
+    mut point: impl FnMut(f64) -> Result<Option<FinitePoint3>, E>,
+) -> Result<Option<[Point3; 2]>, E> {
+    let [first, second] = [point(range[0])?, point(range[1])?];
+    Ok(first
+        .zip(second)
+        .map(|(first, second)| [first.get(), second.get()]))
 }
 
 /// The angle in radians by which a stated circle or ellipse sweep can exceed
@@ -3881,13 +3912,7 @@ fn orient_edge_range_for_geometry_with_budget(
         geometry,
         curve,
         range,
-        start_position,
-        start_tolerance,
-        end_position,
-        end_tolerance,
-        edge_tolerance,
-        cache_fit_tolerance,
-        document_tolerance,
+        ends,
         procedural_curve,
     } = edge_geometry_range;
 
@@ -3911,31 +3936,13 @@ fn orient_edge_range_for_geometry_with_budget(
         }
         _ => range,
     };
-    let at = match (
-        curve_point_cache.point_with_budget(curve, geometry, range[0], geometry_budget)?,
-        curve_point_cache.point_with_budget(curve, geometry, range[1], geometry_budget)?,
-    ) {
-        (Some(start), Some(end)) => [start.get(), end.get()],
-        _ if procedural_curve => {
-            return Ok(Some((range, stated_against_curve)));
-        }
-        _ => return Ok(None),
-    };
-    let allowance = edge_range_allowance(
-        [
-            edge_tolerance,
-            start_tolerance,
-            end_tolerance,
-            cache_fit_tolerance,
-        ],
-        document_tolerance,
-    );
-    Ok(orient_range_by_ends(
-        range,
-        at,
-        [start_position, end_position],
-        allowance,
-    ))
+    let at = range_points(range, |parameter| {
+        curve_point_cache.point_with_budget(curve, geometry, parameter, geometry_budget)
+    })?;
+    Ok(match at {
+        Some(at) => ends.orient(range, at),
+        None => procedural_curve.then_some((range, stated_against_curve)),
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -3980,54 +3987,23 @@ fn orient_edge_range_with_budget(
             return Ok(Some((oriented, EdgeRangeReading::Domain)));
         }
     }
-    Ok(polyline_vertex_range(
-        edge_geometry_range.geometry,
-        [
-            edge_geometry_range.start_position,
-            edge_geometry_range.end_position,
-        ],
-        edge_range_allowance(
-            [
-                edge_geometry_range.edge_tolerance,
-                edge_geometry_range.start_tolerance,
-                edge_geometry_range.end_tolerance,
-                edge_geometry_range.cache_fit_tolerance,
-            ],
-            edge_geometry_range.document_tolerance,
-        ),
+    Ok(
+        polyline_vertex_range(edge_geometry_range.geometry, &edge_geometry_range.ends)
+            .map(|oriented| (oriented, EdgeRangeReading::Vertices)),
     )
-    .map(|oriented| (oriented, EdgeRangeReading::Vertices)))
-}
-
-pub(crate) fn edge_range_allowance(tolerances: [Option<f64>; 4], document_tolerance: f64) -> f64 {
-    tolerances.into_iter().flatten().fold(
-        cadmpeg_ir::units::COINCIDENCE_TOLERANCE.max(document_tolerance),
-        f64::max,
-    )
-}
-
-pub(crate) fn orient_range_by_ends(
-    range: [f64; 2],
-    at: [Point3; 2],
-    positions: [Point3; 2],
-    allowance: f64,
-) -> Option<([f64; 2], bool)> {
-    let order = EndMisses::new(at, positions).within(allowance)?;
-    Some((range, order == EndOrder::Against))
 }
 
 pub(crate) fn polyline_vertex_range(
     geometry: &CurveGeometry,
-    positions: [Point3; 2],
-    allowance: f64,
+    ends: &EdgeEnds,
 ) -> Option<([f64; 2], bool)> {
     let polyline = open_polyline(geometry)?;
     let parameter = |target: Point3| {
         polyline
-            .only_foot(target, |_| allowance)
+            .only_foot(target, |_| ends.allowance)
             .map(|foot| foot.parameter)
     };
-    let (start, end) = (parameter(positions[0])?, parameter(positions[1])?);
+    let (start, end) = (parameter(ends.positions[0])?, parameter(ends.positions[1])?);
     match start.partial_cmp(&end)? {
         std::cmp::Ordering::Less => Some(([start, end], false)),
         std::cmp::Ordering::Greater => Some(([end, start], true)),
@@ -4076,13 +4052,7 @@ fn off_chart_edge_range_with_budget(
         geometry,
         curve,
         range,
-        start_position,
-        start_tolerance,
-        end_position,
-        end_tolerance,
-        edge_tolerance,
-        cache_fit_tolerance,
-        document_tolerance,
+        ends,
         procedural_curve: _,
     } = edge_geometry_range;
     let (Some(polyline), Some(supports)) =
@@ -4095,37 +4065,30 @@ fn off_chart_edge_range_with_budget(
     } else {
         range
     };
-    let (Some(first), Some(second)) = (
-        curve_point_cache.point_with_budget(curve, geometry, range[0], geometry_budget)?,
-        curve_point_cache.point_with_budget(curve, geometry, range[1], geometry_budget)?,
-    ) else {
+    let Some(at) = range_points(range, |parameter| {
+        curve_point_cache.point_with_budget(curve, geometry, parameter, geometry_budget)
+    })?
+    else {
         return Ok(None);
     };
-    let allowance = edge_range_allowance(
-        [
-            edge_tolerance,
-            start_tolerance,
-            end_tolerance,
-            cache_fit_tolerance,
-        ],
-        document_tolerance,
-    );
-    let positions = [start_position, end_position];
+    let EdgeEnds {
+        positions,
+        allowance,
+    } = ends;
     let [Some(start_foot), Some(end_foot)] =
         positions.map(|position| polyline.only_foot(position, |distance| distance + allowance))
     else {
         return Ok(None);
     };
-    let Some((range, reverse_edge)) = orient_range_by_ends(
-        range,
-        [first.get(), second.get()],
-        [start_foot.point, end_foot.point],
+    let feet = EdgeEnds {
+        positions: [start_foot.point, end_foot.point],
         allowance,
-    ) else {
+    };
+    let Some((range, reverse_edge)) = feet.orient(range, at) else {
         return Ok(None);
     };
-    let ends = if reverse_edge {
-        [end_position, start_position]
+    let along = if reverse_edge {
+        [positions[1], positions[0]]
     } else {
         positions
     };
@@ -4151,12 +4114,7 @@ fn off_chart_edge_range_with_budget(
     }
     Ok(Some((
         (range, reverse_edge),
-        EdgeRangeReading::OffChart(
-            first
-                .get()
-                .distance(ends[0])
-                .max(second.get().distance(ends[1])),
-        ),
+        EdgeRangeReading::OffChart(at[0].distance(along[0]).max(at[1].distance(along[1]))),
     )))
 }
 
@@ -4372,27 +4330,6 @@ impl OffsetEmitter<'_> {
         self.counts.offset_surfaces += 1;
         Ok(true)
     }
-}
-
-pub(crate) fn resolve_offsets(
-    emitter: &mut OffsetEmitter<'_>,
-    pending: &mut Vec<(usize, OffsetSurface)>,
-) -> Result<(), CodecError> {
-    loop {
-        let remaining = pending.len();
-        let mut next = Vec::new();
-        for (oi, offset) in std::mem::take(pending) {
-            if !emitter.try_emit(oi, &offset)? {
-                next.push((oi, offset));
-            }
-        }
-        let progress = next.len() < remaining;
-        *pending = next;
-        if !progress {
-            break;
-        }
-    }
-    Ok(())
 }
 
 fn ordered_fixed_candidates<T>(
@@ -4886,10 +4823,11 @@ pub fn classify_body_kinds(ir: &mut CadIr) {
             .and_then(|id| body_indices.get(id.as_str()))
         {
             face_bodies.insert(&face.id, body);
-            let closed = face
-                .loops
-                .stated()
-                .all(|loop_| vertex_loops.contains(loop_.as_str()))
+            let closed = !face.loops.is_partial()
+                && face
+                    .loops
+                    .stated()
+                    .all(|loop_| vertex_loops.contains(loop_.as_str()))
                 && surfaces
                     .get(face.surface.as_str())
                     .is_some_and(|geometry| closed_surface(geometry));
@@ -4927,19 +4865,36 @@ pub fn classify_body_kinds(ir: &mut CadIr) {
     }
 }
 
+/// Whether the whole of a surface bounds a space. The corners of a mesh are its
+/// positions: a crease states one place once for each of its normals.
 pub(crate) fn closed_surface(geometry: &SurfaceGeometry) -> bool {
     match geometry {
         SurfaceGeometry::Solved(
             SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_),
         ) => true,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(polygonal)) => {
-            let mut sides: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+            let mut places = HashMap::new();
+            let corners: Vec<usize> = polygonal
+                .vertices()
+                .iter()
+                .map(|vertex| {
+                    let place = [vertex.x, vertex.y, vertex.z].map(|value| (value + 0.0).to_bits());
+                    let next = places.len();
+                    *places.entry(place).or_insert(next)
+                })
+                .collect();
+            let mut sides: BTreeMap<(usize, usize), usize> = BTreeMap::new();
             for triangle in polygonal.triangles() {
-                for (start, end) in [
-                    (triangle[0], triangle[1]),
-                    (triangle[1], triangle[2]),
-                    (triangle[2], triangle[0]),
-                ] {
+                let [Some(a), Some(b), Some(c)] = triangle.map(|index| {
+                    let index = usize::try_from(index).ok()?;
+                    corners.get(index).copied()
+                }) else {
+                    return false;
+                };
+                if a == b || b == c || c == a {
+                    continue;
+                }
+                for (start, end) in [(a, b), (b, c), (c, a)] {
                     *sides.entry((start.min(end), start.max(end))).or_default() += 1;
                 }
             }

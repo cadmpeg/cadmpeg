@@ -587,7 +587,8 @@ The four-byte form is not binary32. It is lossless: it states a binary64 whose
 third to seventh bytes are equal. Every decoded entry is finite and `w` is
 positive. The rotation block is a right-handed rotation. The decoder refuses a
 frame where an entry of `RᵀR − I` is larger than `1e-4` or the determinant is
-not positive.
+not positive, and charges `assembly.placement-frame-unresolved` with the
+frame offset.
 
 The matrix is followed by the trailer
 `lead:compact_index, part_reference, compact_index, u8`, a label frame,
@@ -1895,21 +1896,27 @@ has an assigned start, hand, or length role.
 
 For an admitted witness, the second complete type-`03` text frame supplies the
 nominal diameter when it is `M<diameter>_x_<pitch>` (also uppercase `X`), or
-`<numerator>/<denominator>-<threads>_UNC` or `_UNF`. Decimal components must be
-positive and finite; fraction components and threads are positive integers.
-Metric diameter is in millimetres; fractional-inch diameter is multiplied by
+`<size>-<threads>_UNC` or `_UNF` where `<size>` is a fraction
+`<numerator>/<denominator>`, a decimal inch size, or a Unified number size
+`#<n>` (`0.060 + 0.013 * n` in). Decimal components must be positive and
+finite; fraction components and threads are positive integers.
+Metric diameter is in millimetres; Unified inch diameter is multiplied by
 25.4. This is the nominal thread diameter, independent of the cylindrical BRep
 diameter.
 The thread pitch is the metric `<pitch>` in millimetres, or 25.4 divided by
 `<threads>`. The first frame is the name of the thread profile, and the pair of
-frames is the thread's standard size.
+frames is the thread's standard size; when the designation does not yield a
+nominal diameter, the thread keeps its standard size and mode with no diameter,
+pitch, or selected face.
 
 The point selects a cylindrical face group only when exactly one candidate
 has its axis within 1e-6 mm of the point, includes the point in its boundary
 vertices' axial interval within 1e-6 mm, and has radius no greater than half the
 nominal diameter plus 1e-7 mm. Seam faces group only within one shell when their
-canonical axis directions agree within 1e-10 and their axis lines, radii, and
-vertex intervals agree within those distance tolerances. Ownership must be
+axis directions agree within 1e-10 (up to sign, orienting intervals to match)
+and their axis lines, radii, and vertex intervals agree within those distance
+tolerances. A face that matches more than one group marks those groups
+ambiguous without discarding unrelated groups. Ownership must be
 unique and reciprocal through shell, region, and body; placed bodies and
 incomplete geometry remain unassigned. Zero or multiple candidates leave face
 selection unresolved. Boundary vertex intervals do not establish general

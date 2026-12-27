@@ -17,7 +17,7 @@ use serde_json::{Map, Value};
 use cadmpeg_ir::design::dimension::ParamRef;
 use cadmpeg_ir::design::selection::{Anchor, PickContext, Picked};
 use cadmpeg_ir::hash::finite_json::admission::CanonicalAdmission;
-use cadmpeg_ir::hash::finite_json::{write_serde_json, Structs};
+use cadmpeg_ir::hash::finite_json::{write_json, JsonFloats, Structs};
 use cadmpeg_ir::process::state::ProcessStateOf;
 use cadmpeg_ir::queries::process::{OwnerKey, ProcessRecords};
 
@@ -138,8 +138,9 @@ pub(super) fn walk_records<'a>(records: &ProcessRecords<'a>) -> Vec<Walked<'a>> 
 pub(super) fn walk<T: Serialize + ?Sized>(record: &T) -> Found {
     let reader = RefCell::new(Reader::default());
     let structs: &dyn Structs = &Sink(&reader);
-    match write_serde_json(
+    match write_json(
         CanonicalAdmission::unlimited(),
+        JsonFloats::SerdeJson,
         Some(structs),
         &mut Sink(&reader),
         record,
