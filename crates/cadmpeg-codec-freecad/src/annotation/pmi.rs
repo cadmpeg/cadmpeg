@@ -36,11 +36,11 @@ use cadmpeg_ir::{AnnotationBuilder, Annotations, CadIr};
 
 use super::hosts::{Frame, Host, Hosts, On};
 use super::{
-    bool_property, dimension_type, number_format, optional_scalar_property,
-    optional_vector_property, texts, DimensionType,
+    dimension_type, number_format, optional_scalar_property, optional_vector_property, texts,
+    DimensionType,
 };
-use crate::drawing::{LinkTargets, Role};
-use crate::drawing_content::Measurement;
+use crate::drawing_roles::{LinkTargets, Role};
+use crate::facts::bool_property;
 use crate::facts::{codec_name, link_targets, link_text, Facts};
 use crate::loss::FreecadLossCode;
 use crate::native::{
@@ -1121,6 +1121,11 @@ fn quantity_option(value: f64, quantity: Option<PmiQuantity>) -> Option<NativeOp
             value,
         )?))),
     }
+}
+
+pub(crate) struct Measurement {
+    pub(crate) value: Option<FiniteReal>,
+    pub(crate) anchors: Vec<FiniteVector<2>>,
 }
 
 #[cfg(test)]

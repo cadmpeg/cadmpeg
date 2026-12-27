@@ -341,13 +341,14 @@ impl<'ir> NurbsChart<'ir> {
         self.evaluated_partials(eval, u, v)
     }
 
+    #[inline]
     pub(super) fn partials_with_patch(
         &self,
         eval: &Eval<'_, '_>,
         u: f64,
         v: f64,
         span_hint: &mut Option<(usize, usize)>,
-        patch: &mut Option<super::column::LocalSurfacePatch>,
+        patch: &mut Option<super::column::LocalSurfacePatch<'ir>>,
     ) -> Measure<Partials> {
         let [u, v] = self.in_domain([u, v]);
         if self.evaluation.is_none() {
@@ -458,7 +459,7 @@ impl<'ir> NurbsChart<'ir> {
                 && self.surface.v_count() == 2
                 && self.surface.u_count()
                     == usize::try_from(self.surface.u_degree()).unwrap_or(0) + 1));
-        let mut patch: Option<super::column::LocalSurfacePatch> = None;
+        let mut patch: Option<super::column::LocalSurfacePatch<'ir>> = None;
         let foot = surface_foot(&search, point, [u, v], |[u, v], _| {
             let partials = if direct_poly_linear {
                 self.partials_with_hint(eval, u.get(), v.get(), span_hint)?

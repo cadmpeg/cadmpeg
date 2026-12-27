@@ -870,7 +870,7 @@ pub(crate) fn transfers_recursive_exact_parameter_curve_geometry() {
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
         .expect("test decode context");
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Offset(offset_pcurve) =
-        crate::topology_transfer::pcurve_geometry(&ctx, &source)
+        crate::brep::topology_transfer::pcurve_geometry(&ctx, &source)
             .expect("recursive pcurve lanes pair")
             .expect("valid recursive pcurve")
     else {

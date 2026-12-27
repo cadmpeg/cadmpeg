@@ -420,7 +420,7 @@ impl<'ir> CanalChart<'ir> {
         index: usize,
         x: Point3,
         seed: Option<[f64; 2]>,
-        cache: &mut RefineCache,
+        cache: &mut RefineCache<'ir>,
     ) -> Measure<Foot> {
         let seed = seed.filter(|_| self.seeded(index));
         match &self.supports[index] {
@@ -585,7 +585,7 @@ impl<'ir> CanalChart<'ir> {
         spine: &CurveChart<'ir>,
         t: f64,
         seeds: [Option<[f64; 2]>; 2],
-        support_caches: &mut [RefineCache; 2],
+        support_caches: &mut [RefineCache<'ir>; 2],
     ) -> Measure<(Frame, FrameCache)> {
         let (anchor, anchor_rate) =
             spine.point_and_tangent(eval, Self::spine_parameter(spine, t))?;
