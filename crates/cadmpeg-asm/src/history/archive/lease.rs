@@ -13,7 +13,7 @@ use crate::history::DeltaStateView;
 use crate::kernel_header::RefWidth;
 use crate::sab::{lex, lex_fast, Lexed, Record, ScanToken, SymStr, Token, TokenSlice};
 use crate::stream_error::{StreamError, StreamFormat};
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 
 /// Decoded token and owned-string bytes above which only
@@ -266,6 +266,15 @@ impl<'a> ArchiveLease<'a> {
         meta: &RevisionMeta,
         tokens: &mut Vec<Token>,
     ) -> Result<(usize, usize, u8), MaterializeError> {
+        #[inline]
+        fn read_int_fast<const WIDE: bool>(bytes: &[u8], pos: usize) -> Option<i64> {
+            if WIDE {
+                View::i64_le_at(bytes, pos)
+            } else {
+                View::i32_le_at(bytes, pos).map(i64::from)
+            }
+        }
+        let int_bytes: usize = if WIDE { 8 } else { 4 };
         let (start, end) =
             Self::extent(meta).ok_or_else(|| malformed("record extent overflows"))?;
         let Some(bytes) = self.bytes.get(..end) else {
@@ -280,10 +289,14 @@ impl<'a> ArchiveLease<'a> {
                 },
             )));
         };
-        let mut first_part = None::<&str>;
-        let mut pos = start;
+        let header_len = usize::from(meta.header_len());
+        let (mut pos, mut name_done, mut first_part) =
+            if header_len > 0 && start + header_len <= end {
+                (start + header_len, true, Some(""))
+            } else {
+                (start, false, None::<&str>)
+            };
         let mut depth = 0_usize;
-        let mut name_done = false;
         let mut unresolved_ref = false;
         let mut flags = 0_u8;
 
@@ -292,6 +305,159 @@ impl<'a> ArchiveLease<'a> {
                 break;
             }
             let token_offset = pos;
+            if name_done && pos < end {
+                let tag = bytes[pos];
+                let p = pos + 1;
+                match tag {
+                    0x0c => {
+                        if let Some(reference) = read_int_fast::<WIDE>(bytes, p) {
+                            pos = p + int_bytes;
+                            if reference >= 0 {
+                                if !unresolved_ref {
+                                    match self.resolve(reference) {
+                                        Some(slot) => {
+                                            flags |= TokenSlice::FLAG_HAS_REF;
+                                            tokens.push(Token::Ref(slot.get()));
+                                        }
+                                        None => {
+                                            unresolved_ref = true;
+                                        }
+                                    }
+                                }
+                            } else if !unresolved_ref {
+                                tokens.push(Token::Ref(reference));
+                            }
+                            continue;
+                        }
+                    }
+                    0x04 => {
+                        if let Some(v) = read_int_fast::<WIDE>(bytes, p) {
+                            pos = p + int_bytes;
+                            if !unresolved_ref {
+                                tokens.push(Token::Long(v));
+                            }
+                            continue;
+                        }
+                    }
+                    0x15 => {
+                        if let Some(v) = read_int_fast::<WIDE>(bytes, p) {
+                            pos = p + int_bytes;
+                            if !unresolved_ref {
+                                tokens.push(Token::Enum(v));
+                            }
+                            continue;
+                        }
+                    }
+                    0x06 => {
+                        if let Some(v) = View::f64_le_at(bytes, p) {
+                            pos = p + 8;
+                            if !unresolved_ref {
+                                tokens.push(Token::Double(v));
+                            }
+                            continue;
+                        }
+                    }
+                    0x0a => {
+                        pos = p;
+                        if !unresolved_ref {
+                            tokens.push(Token::True);
+                        }
+                        continue;
+                    }
+                    0x0b => {
+                        pos = p;
+                        if !unresolved_ref {
+                            tokens.push(Token::False);
+                        }
+                        continue;
+                    }
+                    0x0f => {
+                        pos = p;
+                        depth += 1;
+                        if !unresolved_ref {
+                            flags |= TokenSlice::FLAG_HAS_SUBTYPE_OPEN;
+                            tokens.push(Token::SubtypeOpen);
+                        }
+                        continue;
+                    }
+                    0x10 => {
+                        pos = p;
+                        let Some(next_depth) = depth.checked_sub(1) else {
+                            return Err(MaterializeError::Malformed(CodecError::malformed(
+                                StreamError {
+                                    format: StreamFormat::Binary,
+                                    offset: token_offset,
+                                    reason: "record closes an unopened subtype scope".to_string(),
+                                },
+                            )));
+                        };
+                        depth = next_depth;
+                        if !unresolved_ref {
+                            tokens.push(Token::SubtypeClose);
+                        }
+                        continue;
+                    }
+                    0x11 => {
+                        pos = p;
+                        if depth == 0 {
+                            break;
+                        }
+                        return Err(MaterializeError::Malformed(CodecError::malformed(
+                            StreamError {
+                                format: StreamFormat::Binary,
+                                offset: token_offset,
+                                reason: "record terminates inside a subtype scope".to_string(),
+                            },
+                        )));
+                    }
+                    0x13 | 0x14 => {
+                        if let Some(coords) = View::f64s_le_at(bytes, p) {
+                            pos = p + 24;
+                            if !unresolved_ref {
+                                tokens.push(if tag == 0x13 {
+                                    Token::Position(coords)
+                                } else {
+                                    Token::Vector3(coords)
+                                });
+                            }
+                            continue;
+                        }
+                    }
+                    0x0d | 0x0e => {
+                        if let Some(&len_byte) = bytes.get(p) {
+                            let len = usize::from(len_byte);
+                            let ident_start = p + 1;
+                            if let Some(slice) = bytes.get(ident_start..ident_start + len) {
+                                pos = ident_start + len;
+                                let sym = SymStr::intern_bytes(slice).map_err(|error| {
+                                    MaterializeError::Malformed(CodecError::malformed(
+                                        StreamError {
+                                            format: StreamFormat::Binary,
+                                            offset: ident_start + error.valid_up_to(),
+                                            reason: format!(
+                                                "payload for tag {tag:#04x} is not valid UTF-8"
+                                            ),
+                                        },
+                                    ))
+                                })?;
+                                if !unresolved_ref {
+                                    flags |= TokenSlice::FLAG_HAS_PAYLOAD_IDENT;
+                                    if tag == 0x0d {
+                                        if slice == b"nubs" || slice == b"nurbs" {
+                                            flags |= TokenSlice::FLAG_HAS_BSPLINE_MARKER;
+                                        }
+                                        tokens.push(Token::Ident(sym));
+                                    } else {
+                                        tokens.push(Token::SubIdent(sym));
+                                    }
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
             let (lexed, next) = lex_fast::<WIDE>(bytes, pos)
                 .map_err(|error| MaterializeError::Malformed(CodecError::malformed(error)))?;
             pos = next;
@@ -327,24 +493,24 @@ impl<'a> ArchiveLease<'a> {
                     }
                 }
                 Lexed::Ident(raw) => {
-                    let identifier = raw.text().map_err(|error| {
+                    let sym = raw.intern().map_err(|error| {
                         MaterializeError::Malformed(CodecError::malformed(error))
                     })?;
                     if !unresolved_ref {
                         flags |= TokenSlice::FLAG_HAS_PAYLOAD_IDENT;
-                        if identifier == "nubs" || identifier == "nurbs" {
+                        if raw.is_bspline_marker() {
                             flags |= TokenSlice::FLAG_HAS_BSPLINE_MARKER;
                         }
-                        tokens.push(Token::Ident(SymStr::intern(identifier)));
+                        tokens.push(Token::Ident(sym));
                     }
                 }
                 Lexed::SubIdent(raw) => {
-                    let identifier = raw.text().map_err(|error| {
+                    let sym = raw.intern().map_err(|error| {
                         MaterializeError::Malformed(CodecError::malformed(error))
                     })?;
                     if !unresolved_ref {
                         flags |= TokenSlice::FLAG_HAS_PAYLOAD_IDENT;
-                        tokens.push(Token::SubIdent(SymStr::intern(identifier)));
+                        tokens.push(Token::SubIdent(sym));
                     }
                 }
                 Lexed::Str(value) => {
@@ -456,8 +622,8 @@ impl<'a> ArchiveLease<'a> {
         }
         let (start, end) = Self::extent(meta).ok_or(MaterializeError::UnknownRevision)?;
         match self.archive.width {
-            RefWidth::Four => self.chunk_stream::<false>(start, end, index),
-            RefWidth::Eight => self.chunk_stream::<true>(start, end, index),
+            RefWidth::Four => self.chunk_stream::<false>(start, end, meta.header_len(), index),
+            RefWidth::Eight => self.chunk_stream::<true>(start, end, meta.header_len(), index),
         }
     }
 
@@ -465,14 +631,19 @@ impl<'a> ArchiveLease<'a> {
         &self,
         start: usize,
         end: usize,
+        header_len: u16,
         index: usize,
     ) -> Result<Option<ChunkSummary>, MaterializeError> {
         let Some(bytes) = self.bytes.get(..end) else {
             return Ok(None);
         };
-        let mut pos = start;
+        let header_len = usize::from(header_len);
+        let (mut pos, mut name_done) = if header_len > 0 && start + header_len <= end {
+            (start + header_len, true)
+        } else {
+            (start, false)
+        };
         let mut depth = 0_usize;
-        let mut name_done = false;
         let mut chunk = 0_usize;
         while pos < end {
             let (lexed, next) = lex_fast::<WIDE>(bytes, pos)

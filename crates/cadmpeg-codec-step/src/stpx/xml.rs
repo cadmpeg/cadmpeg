@@ -408,9 +408,7 @@ pub(super) fn parse_unit(node: Node<'_, '_>) -> Option<ParsedUnit> {
 
 pub(super) fn unit_system(length: UnitSymbol, angle: Option<UnitSymbol>) -> UnitSystem {
     UnitSystem {
-        length,
         angle,
-        mass: None,
-        time: None,
+        ..UnitSystem::new(length)
     }
 }

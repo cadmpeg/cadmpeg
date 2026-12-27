@@ -333,10 +333,7 @@ fn project_face_bindings(
     if face_keys.is_empty() {
         return Ok(());
     }
-    let mut key_counts = std::collections::HashMap::new();
-    for key in face_keys.values() {
-        *key_counts.entry(*key).or_insert(0_usize) += 1;
-    }
+    let unique_keys = cadmpeg_core::decode::unique_keys(face_keys.values().copied());
     let mut appearance_ids = std::collections::HashMap::<(&str, u32), AppearanceId>::new();
     let mut ordered_face_keys = face_keys.iter().collect::<Vec<_>>();
     ordered_face_keys.sort_unstable_by_key(|(left, _)| *left);
@@ -388,7 +385,7 @@ fn project_face_bindings(
             graphics_face.identity.segment_token.as_str(),
             graphics_face.styles.index(),
         );
-        if key_counts.get(key) != Some(&1) {
+        if !unique_keys.contains(key) {
             count_unresolved(
                 &mut projection.unresolved_face_overrides,
                 UnresolvedCause::FaceKey,

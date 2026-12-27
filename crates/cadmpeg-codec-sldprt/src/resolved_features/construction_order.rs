@@ -93,23 +93,20 @@ pub(crate) fn assign(
                 own.or_else(|| referenced.get(&feature.source_value()?).copied())
             })
             .collect::<Vec<_>>();
-        let mut claims = HashMap::new();
-        for offset in matches.iter().flatten() {
-            *claims.entry(*offset).or_insert(0usize) += 1;
-        }
+        let claimed_once = cadmpeg_core::decode::unique_keys(matches.iter().flatten().copied());
         let positions = matches
             .iter()
             .enumerate()
             .filter_map(|(index, offset)| {
                 let offset = (*offset)?;
-                (claims[&offset] == 1).then_some((index, offset))
+                claimed_once.contains(&offset).then_some((index, offset))
             })
             .collect::<Vec<_>>();
         let unresolved = matches
             .iter()
             .enumerate()
             .filter(|(index, offset)| {
-                !metadata[*index] && !offset.is_some_and(|offset| claims[&offset] == 1)
+                !metadata[*index] && !offset.is_some_and(|offset| claimed_once.contains(&offset))
             })
             .count();
         if unresolved > 0 {

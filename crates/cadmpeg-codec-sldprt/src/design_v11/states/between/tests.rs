@@ -74,22 +74,14 @@ fn timeline_features() -> Vec<Feature> {
     ["Boss", "Cut", "Fillet"]
         .into_iter()
         .map(|name| Feature {
-            unstated: None,
-            id: FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
             name: Some(name.to_owned()),
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
             native_ref: cadmpeg_ir::native::native_record_id(format!(
                 "sldprt:history:feature#{name}"
             )),
+            ..Feature::new(
+                FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
+                FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Extrude)),
+            )
         })
         .collect()
 }
@@ -149,10 +141,7 @@ fn records() -> Vec<MarkRecord> {
 fn named(body: &str) -> BTreeMap<EntityRef, NameEntry> {
     BTreeMap::from([(
         EntityRef::Body(BodyId::mint(format!("sldprt:brep:body#{body}")).unwrap()),
-        NameEntry {
-            name: None,
-            native: None,
-        },
+        NameEntry::new(),
     )])
 }
 
@@ -283,8 +272,8 @@ fn try_replayed_under(
             }
             Ok(Ok(Read {
                 held: HeldState {
-                    records,
                     names: named(&mark.to_string()),
+                    ..HeldState::new(records)
                 },
                 faces: Vec::new(),
                 annotations: Annotations::default(),
@@ -636,22 +625,14 @@ fn long_line() -> (Vec<u8>, Vec<Feature>, Joined) {
     let features: Vec<Feature> = names_vec
         .iter()
         .map(|name| Feature {
-            unstated: None,
-            id: FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
             name: Some(name.clone()),
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
             native_ref: cadmpeg_ir::native::native_record_id(format!(
                 "sldprt:history:feature#{name}"
             )),
+            ..Feature::new(
+                FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
+                FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Extrude)),
+            )
         })
         .collect();
     let history = FeatureHistory {
@@ -910,10 +891,7 @@ fn a_state_resolves_through_the_lists_of_the_state_it_rests_on() {
          -> Result<Result<Read, String>, CodecError> {
             assert!(transmit.is_terminated());
             Ok(Ok(Read {
-                held: HeldState {
-                    records: unit_cube().expect("the example cube").geometry,
-                    names: BTreeMap::new(),
-                },
+                held: HeldState::new(unit_cube().expect("the example cube").geometry),
                 faces: if mark == B.identifier {
                     vec![NativeIdentity {
                         target: top.clone(),
@@ -959,22 +937,14 @@ fn check_replay_with_held_head(
     let features: Vec<Feature> = names_vec
         .iter()
         .map(|name| Feature {
-            unstated: None,
-            id: FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
             name: Some(name.clone()),
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
             native_ref: cadmpeg_ir::native::native_record_id(format!(
                 "sldprt:history:feature#{name}"
             )),
+            ..Feature::new(
+                FeatureId::mint(format!("sldprt:model:feature#{name}")).unwrap(),
+                FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Extrude)),
+            )
         })
         .collect();
     let history = FeatureHistory {
@@ -1117,8 +1087,8 @@ fn check_replay_with_held_head(
             Ok(Ok(Read {
                 faces: Vec::new(),
                 held: HeldState {
-                    records: Topology::default(),
                     names: named(&mark.to_string()),
+                    ..HeldState::new(Topology::default())
                 },
                 annotations: Annotations::default(),
                 losses: vec![cadmpeg_ir::unknown::part::GivenUpRecord::new(

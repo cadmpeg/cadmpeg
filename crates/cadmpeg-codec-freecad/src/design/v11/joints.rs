@@ -304,20 +304,14 @@ pub(super) fn project(
                     }
                 }
                 joints.features.push(Feature {
-                    unstated: None,
-                    id,
                     name: source.label(record.object()),
                     suppressed: record.parameters().suppressed().map(Dimension::Literal),
-                    definition: FeatureDefinition {
-                        operation: FeatureOperation::Joint(Box::new(joint)),
-                        assembly: None,
-                        refine: None,
-                        fuzzy_tolerance: None,
-                    },
-                    placement: None,
                     component: (definition != root).then(|| definition.clone()),
-                    driven_by: None,
                     native_ref: native_record_id(record.object().to_owned()),
+                    ..Feature::new(
+                        id,
+                        FeatureDefinition::new(FeatureOperation::Joint(Box::new(joint))),
+                    )
                 });
             }
         }
@@ -367,12 +361,7 @@ fn joint(
     let motion = |motion, limits| JointKind::Motion {
         motion,
         axes: None,
-        offset: JointOffset {
-            x: None,
-            y: None,
-            z: None,
-            angle: None,
-        },
+        offset: JointOffset::new(),
         limits,
         drives: Vec::new(),
     };
@@ -504,11 +493,10 @@ fn joint(
     };
     Some((
         Joint {
-            connectors,
-            kind,
             alignment,
             native_options,
             source_settings,
+            ..Joint::new(connectors, kind)
         },
         charge,
         bound,
@@ -643,7 +631,11 @@ impl Read<'_> {
             }
         }
         let [min, max] = limits.map(|limit| limit.map(|(name, value)| self.bind(name, value)));
-        (min.is_some() || max.is_some()).then_some(Bounds { min, max })
+        (min.is_some() || max.is_some()).then_some(Bounds {
+            min,
+            max,
+            ..Bounds::new()
+        })
     }
 
     fn rotation(&mut self) -> Option<AxisLimits> {

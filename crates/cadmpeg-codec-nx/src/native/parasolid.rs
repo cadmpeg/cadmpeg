@@ -45,8 +45,8 @@ use deltas_metadata::ParasolidDeltasMetadata;
 mod chart_wire;
 mod support_uv_wire;
 mod transmit_header_wire;
-use cadmpeg_parasolid::deltas::partition_prefix::PartitionPrefixState;
-use cadmpeg_parasolid::deltas::transmit_state::TransmitState;
+use cadmpeg_parasolid::records::deltas::partition_prefix::PartitionPrefixState;
+use cadmpeg_parasolid::records::deltas::transmit_state::TransmitState;
 use cadmpeg_parasolid::xmt::NonNullXmt;
 use transmit_header_wire::TransmitHeaderWire;
 pub(super) mod group_member;
@@ -2652,16 +2652,14 @@ pub(super) fn parasolid_topology_attribute_class_uses(
             continue;
         };
 
-        let mut member_xmt_counts = BTreeMap::<u32, usize>::new();
-        for member in members {
-            *member_xmt_counts.entry(u32::from(member.xmt)).or_default() += 1;
-        }
+        let unique_members =
+            cadmpeg_core::decode::unique_keys(members.iter().map(|member| u32::from(member.xmt)));
         for member in members {
             let Some(Some(class_use)) = class_uses_by_entity.get(member.id.as_str()) else {
                 continue;
             };
             let suffix = member.id != head.id;
-            let offset_suffix = suffix && member_xmt_counts.get(&u32::from(member.xmt)) != Some(&1);
+            let offset_suffix = suffix && !unique_members.contains(&u32::from(member.xmt));
             let mut id = format!(
                 "nx:s{}:topology-attribute-class-use#{}-{}",
                 reference.stream_ordinal,

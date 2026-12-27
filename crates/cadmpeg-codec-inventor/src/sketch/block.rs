@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{insert_unique, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::native::bytes::NativeBytes;
@@ -258,33 +258,30 @@ pub(crate) fn attach_folders(
         .iter()
         .map(|folder| (folder.segment_token.as_str(), folder.record_ordinal))
         .collect::<HashSet<_>>();
-    let mut names = HashMap::<_, Vec<_>>::new();
-    let mut listed = HashMap::<_, Vec<_>>::new();
+    let mut names = HashMap::new();
+    let mut listed = HashMap::new();
     for label in labels {
         let token = label.identity.segment_token.as_str();
         let Some(owner) = label.header.owner.record_ordinal() else {
             continue;
         };
-        names.entry((token, owner)).or_default().push(label);
+        insert_unique(&mut names, (token, owner), label);
         if folders.contains(&(token, owner)) {
             for member in label.participants.references() {
                 if let Some(member) = member.record_ordinal() {
-                    listed.entry((token, member)).or_default().push(label);
+                    insert_unique(&mut listed, (token, member), label);
                 }
             }
         }
     }
-    let name = |owner: (&str, u32)| match names.get(&owner)?.as_slice() {
-        [label] => label.name().map(str::to_owned),
-        _ => None,
-    };
+    let name = |owner: (&str, u32)| (*names.get(&owner)?)?.name().map(str::to_owned);
     let mut unlisted = HashSet::new();
     projection.reads.blocks.retain_mut(|block| {
         let key = (
             block.record.segment_token.as_str(),
             block.record.record_ordinal,
         );
-        let Some([label]) = listed.get(&key).map(Vec::as_slice) else {
+        let Some(Some(label)) = listed.get(&key) else {
             unlisted.insert(block.id.clone());
             return false;
         };

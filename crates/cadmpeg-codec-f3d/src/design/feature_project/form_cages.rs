@@ -3148,17 +3148,11 @@ fn cage_entries_of_other_owners<'a>(
     {
         return None;
     }
-    let mut claims = FastMap::<String, Vec<(u64, &FormSerializer)>>::default();
+    let mut claims = FastMap::default();
     for (&surface, entries) in &serializers.entries {
         for serializer in entries {
-            claims
-                .entry(format!(
-                    "{folder}{}{}",
-                    crate::tsm::ENTRY_MARKER,
-                    serializer.name
-                ))
-                .or_default()
-                .push((surface, serializer));
+            let entry = format!("{folder}{}{}", crate::tsm::ENTRY_MARKER, serializer.name);
+            cadmpeg_core::decode::insert_unique(&mut claims, entry, (surface, serializer));
         }
     }
     let mut cage_surfaces = FastSet::default();
@@ -3166,12 +3160,10 @@ fn cage_entries_of_other_owners<'a>(
         .iter()
         .filter(|entry| crate::tsm::is_cage_entry(folder, &entry.name))
         .map(|entry| {
-            let [(surface, serializer)] = claims.get(&entry.name)?.as_slice() else {
-                return None;
-            };
+            let (surface, serializer) = (*claims.get(&entry.name)?)?;
             (serializer.valid
                 && types.serializers.contains(&serializer.record)
-                && cage_surfaces.insert(*surface))
+                && cage_surfaces.insert(surface))
             .then_some(entry.name.as_str())
         })
         .collect()
