@@ -398,8 +398,8 @@ pub(super) fn emit_annotation_records_dense<const DERIVED_ONLY: bool>(
                 derived_carrier_fields(kind, out, carrier_out_idx[canon]).to_vec();
             if kind.is_edge()
                 && (bits & R_RANGED_EDGE) != 0
-                && view
-                    .ref_at(pos, record, 8)
+                && record
+                    .ref_at(8)
                     .and_then(|curve| view.pos_of(curve))
                     .is_some_and(|curve| view.kinds[curve] == RecordKind::Ellipse)
             {

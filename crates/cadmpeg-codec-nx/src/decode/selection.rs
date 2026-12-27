@@ -12,10 +12,7 @@ use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use cadmpeg_parasolid::xt::identity::XtIdScope;
-
 use super::current_bodies::{exported_streams, stated_colors, RecordSelection, StatedColors};
-use super::xt_host::NX_PROFILES;
 use crate::container::Container;
 use crate::parasolid::{Stream, StreamKind};
 
@@ -102,9 +99,7 @@ pub(super) fn bodies_of_streams(ir: &CadIr, streams: &BTreeSet<usize>) -> BTreeS
 
 pub(super) const RMFASTLOAD_MEMBERSHIP_SELECTOR: &str = "rmfastload_object_id_membership";
 
-fn body_stream_index(body: &BodyId) -> Option<usize> {
-    XtIdScope::of_identity(NX_PROFILES.identity.format(), body.as_str())?.stream_index()
-}
+use crate::parasolid::body_stream_index;
 
 pub(super) fn rmfastload_stream_indices(selected: &BTreeSet<BodyId>) -> Option<BTreeSet<usize>> {
     let mut streams = BTreeSet::new();

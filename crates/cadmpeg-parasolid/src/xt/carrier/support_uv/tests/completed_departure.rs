@@ -99,7 +99,6 @@ fn parallel_line() -> PcurveGeometry {
 fn ordered_departures_resume_a_missing_support_and_replay_a_late_refusal() {
     use cadmpeg_core::parallelism::Schedule;
     use cadmpeg_ir::geometry::PlacedSurface;
-    use cadmpeg_ir::ids::CoedgeId;
     use cadmpeg_ir::transform::Transform;
 
     let (mut ir, floor, curve) = floor_and_line();
@@ -125,11 +124,6 @@ fn ordered_departures_resume_a_missing_support_and_replay_a_late_refusal() {
             |policy| policy.limits.max_recursion_depth = 2,
             |ctx| {
                 let budget = GeometryWorkBudget::from_context(ctx, 1);
-                let coedges: Vec<CoedgeId> = (0..5)
-                    .map(|ordinal| {
-                        CoedgeId::mint(format!("test:model:entity#use-{ordinal}")).unwrap()
-                    })
-                    .collect();
                 let mut statements = [
                     &direct,
                     &missing,
@@ -138,10 +132,7 @@ fn ordered_departures_resume_a_missing_support_and_replay_a_late_refusal() {
                     &direct,
                 ]
                 .into_iter()
-                .enumerate()
-                .map(|(ordinal, ids)| MatchedPcurve {
-                    coedge: &coedges[ordinal],
-                    source_index: 0,
+                .map(|ids| MatchedPcurve {
                     curve: &ids.0,
                     surface: &ids.1,
                     geometry: &pcurve,
@@ -283,7 +274,6 @@ fn section_line(s: f64) -> PcurveGeometry {
 #[test]
 fn departures_on_a_blend_measured_on_forks_are_those_measured_in_order() {
     use cadmpeg_core::parallelism::Schedule;
-    use cadmpeg_ir::ids::CoedgeId;
 
     let (ir, blend, rail) = blend_and_rail();
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
@@ -292,15 +282,10 @@ fn departures_on_a_blend_measured_on_forks_are_those_measured_in_order() {
     let run = |workers| {
         crate::test_support::with_decode_context(|ctx| {
             let budget = GeometryWorkBudget::from_context(ctx, 1);
-            let coedges: Vec<CoedgeId> = (0..24)
-                .map(|ordinal| CoedgeId::mint(format!("test:model:entity#use-{ordinal}")).unwrap())
-                .collect();
             let mut statements = (0..24)
                 .map(|ordinal| {
                     let trimmed = ordinal % 4 >= 2;
                     MatchedPcurve {
-                        coedge: &coedges[ordinal],
-                        source_index: 0,
                         curve: &ids.0,
                         surface: &ids.1,
                         geometry: &lanes[ordinal % 2],
