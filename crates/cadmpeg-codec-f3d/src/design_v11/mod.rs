@@ -66,6 +66,7 @@ mod primitive;
 mod profile_operands;
 mod read;
 pub(crate) mod records;
+mod removed_occurrences;
 mod revolve;
 mod rib;
 mod selections;
@@ -153,6 +154,8 @@ pub(crate) struct Reads<'a> {
     /// The history that each scope of an archive binds, in its root document
     /// and in its members.
     pub(crate) member_scope_histories: Option<&'a HashMap<String, String>>,
+    pub(crate) removed_occurrences:
+        Option<&'a crate::design::decode::removed_occurrences::RemovalTargets>,
     pub(crate) history_facts: records::HistoryFacts,
     pub(crate) root_body_tails: &'a [crate::design::decode::body_reference_tails::TailBodyNodes],
     pub(crate) member_body_tails:
@@ -231,6 +234,7 @@ pub(crate) fn project_with_states(
         walk,
         retain_member_scopes,
         member_scope_histories,
+        removed_occurrences,
         history_facts,
         root_body_tails,
         member_body_tails,
@@ -262,6 +266,11 @@ pub(crate) fn project_with_states(
         (Some(records), _) => records,
         (None, Some(namespace)) => {
             let mut loaded = Records::load(ctx, namespace)?;
+            if let Some(targets) = removed_occurrences {
+                loaded
+                    .removed_occurrences
+                    .extend_mapped(targets, str::to_owned)?;
+            }
             loaded.attach(history_facts);
             merged_records.insert(loaded)
         }
@@ -381,12 +390,16 @@ pub(crate) fn project_with_states(
             losses,
         );
     }
+    let removal_options = removed_occurrences::options(ir, &records.removed_occurrences);
     let mut documents = timeline::project(
         ctx,
         &stored,
         scope_records,
         timelines,
-        &records.design_types,
+        timeline::ItemRecords {
+            types: &records.design_types,
+            removals: Some(&removal_options),
+        },
         &records.design_timeline_groups,
         losses,
     )?;
