@@ -580,10 +580,15 @@ fn synthesize(
             && held.contains(edge.id.as_str())
             && edge.carrier.param_range().is_none()
         {
-            losses.push(FreecadLossCode::WriterIntervalAssumed.note(format!(
-                "FCStd export uses a full turn for closed conic edge {} without a stated interval",
-                edge.id
-            )));
+            let open = (edge.ends.as_ref()).is_some_and(|ends| ends.start != ends.end);
+            let id = &edge.id;
+            losses.push(FreecadLossCode::WriterIntervalAssumed.note(if open {
+                format!("FCStd export derives the interval of edge {id} from its end vertices")
+            } else {
+                format!(
+                    "FCStd export uses a full turn for closed conic edge {id} without a stated interval"
+                )
+            }));
         }
     }
     for curve in &ir.geometry.curves {

@@ -3864,9 +3864,13 @@ surface whose normal is reversed turns the orientation of the face. Edge carrier
 conics, and NURBS curves; every other solved curve is written as its NURBS form over the edge
 interval. An edge without a curve takes it from the parameter curves or the surfaces of its faces,
 and `fcstd/geometry.edge-pcurve-agreement-sampled` and
-`fcstd/geometry.edge-pcurve-sampled-to-bspline` name each edge whose curve rests on samples. Lines
-and open curves need a stated edge parameter interval. Closed circles and ellipses use a full turn
-when the interval is absent; `fcstd/writer.interval-assumed` names that assumption. An unsupported
+`fcstd/geometry.edge-pcurve-sampled-to-bspline` name each edge whose curve rests on samples. Where
+the interval of an edge is absent, the writer derives it from the positions of the end vertices. The
+edge runs from its start vertex to its end vertex in the parameter direction of the curve. Each
+vertex must lie on the curve within the larger of the edge and vertex tolerances. A closed circle or
+ellipse without a vertex on it uses a full turn. `fcstd/writer.interval-assumed` names each such
+interval. The text writes each real number in the shortest form that reads back to the same value,
+with an exponent below magnitude `1e-5`, because the OCCT reader refuses long decimal tokens. An unsupported
 carrier omits the affected face with `fcstd/writer.record-omitted`. The same code names unwritten
 topology and geometry, product fields, face display fields, and reduced color precision.
 

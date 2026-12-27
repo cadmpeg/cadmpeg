@@ -191,7 +191,7 @@ impl Trim {
         match &self.image {
             Image::Line { start, rate } if (rate.u.hypot(rate.v) - 1.0).abs() <= EPS_UNIT_SPEED => {
                 format!(
-                    "1 {} {} {} {}\n",
+                    "1 {:?} {:?} {:?} {:?}\n",
                     rate.u.mul_add(-self.range[0], start.u),
                     rate.v.mul_add(-self.range[0], start.v),
                     rate.u,
