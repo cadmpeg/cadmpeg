@@ -60,12 +60,7 @@ fn corner_edges(
 /// The seam and the relief that the stored codes and the gap state (§15.7),
 /// with the stored values that they do not hold.
 fn seam(options: &NativeOptions) -> Option<(CornerSeamForm, Option<CornerRelief>, String)> {
-    let option = |name: &str| {
-        options
-            .iter()
-            .find(|(key, _)| option_key(name).as_ref() == Some(*key))
-            .map(|(_, value)| value)
-    };
+    let option = |name: &str| options.get(&option_key(name)?);
     let code = |name: &str| match option(name) {
         Some(NativeOption::Integer(Dimension::Literal(code))) => Some(*code),
         _ => None,
