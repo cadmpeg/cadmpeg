@@ -373,7 +373,7 @@ fn parameter_support<'a>(
 enum ProceduralSourceParameterMap {
     NotApplicable,
     Unavailable,
-    Mapped((f64, f64, f64, f64)),
+    Mapped([(f64, f64); 2]),
 }
 
 /// Whether `surface` is a Type 118 whose source parameters are arc-length
@@ -436,50 +436,74 @@ fn procedural_source_parameter_map(
     )
 }
 
+/// The map of one parameter of a parameter curve to the parameter of its
+/// support. `unit` is divided out before `scale` applies: a curve that ends on
+/// the end of its support then stays there, while the rounded quotient of the
+/// two could carry it across, where the support has no point.
+#[derive(Clone, Copy)]
+struct AxisMap {
+    unit: f64,
+    scale: f64,
+    offset: f64,
+}
+
+impl AxisMap {
+    fn scaled(scale: f64) -> Self {
+        Self {
+            unit: 1.0,
+            scale,
+            offset: 0.0,
+        }
+    }
+
+    fn value(self, value: f64) -> f64 {
+        (value / self.unit).mul_add(self.scale, self.offset)
+    }
+
+    fn interval(self, value: DeclaredInterval) -> Option<DeclaredInterval> {
+        let factor = self.scale / self.unit;
+        let mapped = if factor == 1.0 && self.offset == 0.0 {
+            value
+        } else {
+            value
+                .scale(factor)
+                .add(DeclaredInterval::around(self.offset, 0.0))
+        };
+        mapped.is_finite().then_some(mapped)
+    }
+}
+
 fn pcurve_parameter_map(
     source_map: ProceduralSourceParameterMap,
     support: &PcurveSupport<'_>,
-) -> Option<(f64, f64, f64, f64)> {
+) -> Option<[AxisMap; 2]> {
+    let unscaled = AxisMap::scaled(1.0);
+    let per_unit = AxisMap::scaled(1.0 / support.factor);
     match source_map {
-        ProceduralSourceParameterMap::Mapped(parameter_map) => {
-            source_parameter_map_to_neutral(parameter_map, support.factor)
+        ProceduralSourceParameterMap::Mapped(axes) => {
+            let unit = support.factor;
+            (unit.is_finite() && unit > 0.0).then(|| {
+                axes.map(|(scale, offset)| AxisMap {
+                    unit,
+                    scale,
+                    offset,
+                })
+            })
         }
         ProceduralSourceParameterMap::Unavailable => None,
         ProceduralSourceParameterMap::NotApplicable => match support.geometry.solved()? {
-            SolvedSurfaceGeometry::Plane(_) => Some((1.0, 0.0, 1.0, 0.0)),
-            SolvedSurfaceGeometry::Cylinder(_) => Some((1.0 / support.factor, 0.0, 1.0, 0.0)),
-            SolvedSurfaceGeometry::Cone(_) => Some((1.0 / support.factor, 0.0, 1.0, 0.0)),
-            SolvedSurfaceGeometry::Sphere(_) => {
-                Some((1.0 / support.factor, 0.0, 1.0 / support.factor, 0.0))
+            SolvedSurfaceGeometry::Plane(_) => Some([unscaled; 2]),
+            SolvedSurfaceGeometry::Cylinder(_) | SolvedSurfaceGeometry::Cone(_) => {
+                Some([per_unit, unscaled])
             }
-            SolvedSurfaceGeometry::Torus(_) => {
-                Some((1.0 / support.factor, 0.0, 1.0 / support.factor, 0.0))
-            }
-            SolvedSurfaceGeometry::Nurbs(_) => {
-                Some((1.0 / support.factor, 0.0, 1.0 / support.factor, 0.0))
-            }
+            SolvedSurfaceGeometry::Sphere(_)
+            | SolvedSurfaceGeometry::Torus(_)
+            | SolvedSurfaceGeometry::Nurbs(_) => Some([per_unit; 2]),
             SolvedSurfaceGeometry::Polygonal(_)
             | SolvedSurfaceGeometry::Transformed(_)
             | SolvedSurfaceGeometry::Unknown { .. } => None,
         },
     }
-}
-
-fn source_parameter_map_to_neutral(
-    (u_factor, u_offset, v_factor, v_offset): (f64, f64, f64, f64),
-    length_factor_mm: f64,
-) -> Option<(f64, f64, f64, f64)> {
-    if !length_factor_mm.is_finite() || length_factor_mm <= 0.0 {
-        return None;
-    }
-    let map = (
-        u_factor / length_factor_mm,
-        u_offset,
-        v_factor / length_factor_mm,
-        v_offset,
-    );
-    (map.0.is_finite() && map.1.is_finite() && map.2.is_finite() && map.3.is_finite())
-        .then_some(map)
 }
 
 pub(super) fn pcurve_geometry(
@@ -514,16 +538,12 @@ fn pcurve_geometry_for_curve_id(
     };
     let support = &parameter_support(index, support);
     let source_map = procedural_source_parameter_map(index, support);
-    let Some((u_factor, u_offset, v_factor, v_offset)) = pcurve_parameter_map(source_map, support)
-    else {
+    let Some([u_map, v_map]) = pcurve_parameter_map(source_map, support) else {
         return Ok(None);
     };
     let map_point = |point: FinitePoint3| -> Result<FinitePoint2, NurbsError> {
         let point = point.get();
-        let mapped = Point2::new(
-            point.x.mul_add(u_factor, u_offset),
-            point.y.mul_add(v_factor, v_offset),
-        );
+        let mapped = Point2::new(u_map.value(point.x), v_map.value(point.y));
         FinitePoint2::new(mapped).ok_or_else(|| {
             NurbsError::Structure("control_points contains a non-finite point".into())
         })
@@ -640,7 +660,7 @@ impl PcurveCollection<'_, '_, '_> {
 fn procedural_pcurve_parameter_map(
     procedural: &ProceduralSurface,
     directrix_is_line: bool,
-) -> Option<(f64, f64, f64, f64)> {
+) -> Option<[(f64, f64); 2]> {
     let Some([Some(carrier_start), Some(carrier_end), _, _]) =
         procedural.record_bounds().map(RecordBounds::get)
     else {
@@ -693,7 +713,7 @@ fn procedural_pcurve_parameter_map(
         }
         _ => return None,
     }
-    Some((u_map.0, u_map.1, v_map.0, v_map.1))
+    Some([u_map, v_map])
 }
 
 fn native_sequence_from_id(id: &str, prefix: &str) -> Option<u32> {
@@ -932,21 +952,6 @@ fn source_curve_control_intervals(
     result
 }
 
-fn affine_parameter_interval(
-    value: DeclaredInterval,
-    factor: f64,
-    offset: f64,
-) -> Option<DeclaredInterval> {
-    let mapped = if factor == 1.0 && offset == 0.0 {
-        value
-    } else {
-        value
-            .scale(factor)
-            .add(DeclaredInterval::around(offset, 0.0))
-    };
-    mapped.is_finite().then_some(mapped)
-}
-
 fn parameter_interval_reaches_bounds(
     value: DeclaredInterval,
     lower: Option<DeclaredInterval>,
@@ -975,8 +980,7 @@ fn source_curve_control_polygon_within_bounds(
     };
     let support = &parameter_support(index, support);
     let source_map = procedural_source_parameter_map(index, support);
-    let Some((u_factor, u_offset, v_factor, v_offset)) = pcurve_parameter_map(source_map, support)
-    else {
+    let Some([u_map, v_map]) = pcurve_parameter_map(source_map, support) else {
         return Ok(false);
     };
     let Some(controls) = source_curve_control_intervals(
@@ -1008,10 +1012,10 @@ fn source_curve_control_polygon_within_bounds(
         }
     };
     for [u, v, _] in controls {
-        let Some(u) = affine_parameter_interval(u, u_factor, u_offset) else {
+        let Some(u) = u_map.interval(u) else {
             return Ok(false);
         };
-        let Some(v) = affine_parameter_interval(v, v_factor, v_offset) else {
+        let Some(v) = v_map.interval(v) else {
             return Ok(false);
         };
         let u_ok = parameter_interval_reaches_bounds(u, bounds[0], bounds[1]);
