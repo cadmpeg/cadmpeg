@@ -2,7 +2,12 @@
 //! Small record-reference, transform, fixed-scalar and operation-code readers shared by several
 //! scope families.
 
+use super::sheet_metal_rule::typed;
+use crate::design::decode::meta::StreamTypes;
 use crate::design::decode::text::fixed_relaxed_guid_text;
+use crate::design::{design_feature_family, DesignFeatureFamily};
+use crate::layout::chamfer_scope_prologue as chamfer_prologue;
+use crate::layout::fillet_scope_prologue as fillet_prologue;
 use crate::layout::typed_fixed_extrude_scalar_frame as typed_extrude_scalar;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::u64_from_index;
@@ -12,6 +17,9 @@ use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::matrix_rows_at;
 use cadmpeg_f3d_native::bytes::take_reference;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
+use cadmpeg_f3d_native::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -264,10 +272,84 @@ pub(super) fn located_flag(bytes: &[u8], at: usize) -> Option<Located<bool>> {
 }
 
 pub(in crate::design::decode) fn zeros(view: &mut View<'_>, count: usize) -> Option<()> {
-    view.take(count)?
-        .iter()
-        .all(|byte| *byte == 0)
-        .then_some(())
+    all_zero(view.take(count)?)
+}
+
+/// The end of the run of `len` zero bytes at `at`.
+pub(in crate::design::decode) fn zero_run_end(
+    bytes: &[u8],
+    at: usize,
+    len: usize,
+) -> Option<usize> {
+    let end = at.checked_add(len)?;
+    all_zero(bytes.get(at..end)?)?;
+    Some(end)
+}
+
+pub(in crate::design::decode) fn zeros_in(bytes: &[u8], range: std::ops::Range<usize>) -> bool {
+    bytes.get(range).and_then(all_zero).is_some()
+}
+
+fn all_zero(bytes: &[u8]) -> Option<()> {
+    bytes.iter().all(|byte| *byte == 0).then_some(())
+}
+
+/// A counted run of marked references, each [`MARKED_REFERENCE_LEN`] bytes.
+pub(super) fn marked_reference_run<'a>(view: &mut View<'a>) -> Option<&'a [u8]> {
+    let stored = view.u32_le()?;
+    let count = view.counted(u64::from(stored), MARKED_REFERENCE_LEN)?.get();
+    let run = view.take(count.checked_mul(MARKED_REFERENCE_LEN)?)?;
+    run.chunks_exact(MARKED_REFERENCE_LEN)
+        .all(|entry| marked_record_reference(entry, 0).is_some())
+        .then_some(run)
+}
+
+const _: () = assert!(
+    chamfer_prologue::LEN == fillet_prologue::LEN
+        && chamfer_prologue::ZERO_RUN_9 == fillet_prologue::ZERO_RUN_9
+        && chamfer_prologue::PROLOGUE_BYTE == fillet_prologue::PROLOGUE_BYTE
+);
+
+/// The frame of a `Chamfer` or `Fillet` scope of `family`, and the position
+/// after its prologue.
+pub(super) fn treatment_scope_prologue<'a>(
+    bytes: &'a [u8],
+    scope: &DesignParameterScope,
+    family: DesignFeatureFamily,
+) -> Option<(&'a [u8], usize)> {
+    if design_feature_family(&scope.kind()) != Some(family) {
+        return None;
+    }
+    let start = usize::try_from(scope.byte_offset()).ok()?;
+    let end = start.checked_add(usize::try_from(scope.frame_length()).ok()?)?;
+    let frame = bytes.get(start..end)?;
+    let prologue_at = zero_run_end(frame, fillet_prologue::ZERO_RUN_9, 9)?;
+    let after = match *frame.get(prologue_at)? {
+        0 => fillet_prologue::LEN,
+        1 => zero_run_end(frame, fillet_prologue::LEN, 4)?,
+        _ => return None,
+    };
+    Some((frame, after))
+}
+
+/// Read the operation of each scope of `kind` whose record is version 1 of the
+/// type `guid`, and write it to the payload slot that `slot` selects.
+pub(super) fn bind_typed_scope<T>(
+    scopes: &mut [DesignParameterScope],
+    types: &StreamTypes<'_>,
+    (kind, guid): (DesignFeatureKind, &str),
+    read: impl Fn(&DesignParameterScope) -> Option<T>,
+    slot: impl for<'a> Fn(DesignScopePayloadMut<'a>) -> Option<&'a mut Option<T>>,
+) {
+    for scope in scopes
+        .iter_mut()
+        .filter(|scope| scope.kind() == kind && typed(types, scope.record_index, guid, 1))
+    {
+        let value = read(scope);
+        if let Some(slot) = slot(scope.payload_mut()) {
+            *slot = value;
+        }
+    }
 }
 
 pub(in crate::design::decode) const MARKED_REFERENCE_LEN: usize = 11;

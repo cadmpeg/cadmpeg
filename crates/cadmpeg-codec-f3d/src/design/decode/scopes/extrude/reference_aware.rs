@@ -1,0 +1,239 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The places and the extent codes of the current reference-aware Extrude
+//! prologue (§3.1), for its decoder and for the native check.
+
+use cadmpeg_core::decode::{index_from_u64, u64_from_index};
+
+use super::specified_color;
+use super::OpaqueDistanceWordForm;
+use crate::design::decode::scopes::prologue_fields::{CurrentParts, Fields};
+use crate::design::decode::scopes::shared_frames::MARKED_REFERENCE_LEN;
+use crate::layout::compact_shifted_extrude_prologue as compact;
+use crate::layout::compact_typed_reference_extrude_anchor_prefix as compact_typed_anchor;
+use crate::layout::current_extrude_face_target_payload as target_payload;
+use crate::layout::current_extrude_non_target_extent_pair as extent_pair;
+use crate::layout::current_extrude_operation_fields as extrude_fields;
+use crate::layout::current_extrude_shape_target_extent_prefix as extrude_target;
+use crate::layout::offset_23_extrude_prologue as offset_23;
+use crate::layout::offset_24_extrude_prologue as offset_24;
+use crate::layout::shifted_extrude_prologue as shifted;
+use crate::layout::shifted_typed_reference_extrude_prologue as shifted_typed;
+use crate::layout::typed_reference_extrude_anchor_prefix as typed_anchor;
+use crate::layout::typed_reference_extrude_prologue as typed;
+use cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN;
+use cadmpeg_f3d_native::records::feature::extrude::{
+    DesignExtrudeExtent, DesignExtrudePrologue, DesignExtrudePrologueReference,
+};
+use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+
+/// The operation when no other form of the plain prefix holds.
+pub(super) const DEFAULT_OPERATION: usize = 28;
+
+const PLAIN_OPERATIONS: [usize; 5] = [
+    offset_23::OPERATION,
+    offset_24::OPERATION,
+    compact::OPERATION,
+    shifted::OPERATION,
+    DEFAULT_OPERATION,
+];
+const TYPED_OPERATIONS: [usize; 2] = [typed::OPERATION, shifted_typed::OPERATION];
+
+/// The operation and the construction-group reference of each typed prefix that
+/// stores a reference before the operation.
+pub(super) const TYPED_ANCHORS: [(usize, usize); 2] = [
+    (
+        typed_anchor::LEN,
+        typed_anchor::CONSTRUCTION_GROUP_REFERENCE,
+    ),
+    (
+        compact_typed_anchor::LEN,
+        compact_typed_anchor::CONSTRUCTION_GROUP_REFERENCE,
+    ),
+];
+
+pub(super) const PLAIN_ANCHOR_MARKER: usize = 25;
+pub(super) const PLAIN_ANCHOR_PADDING: usize = PLAIN_ANCHOR_MARKER + 5;
+/// The operation behind a plain reference, and the marker byte before it.
+pub(super) const PLAIN_ANCHORS: [(usize, Option<usize>); 4] =
+    [(36, None), (37, None), (38, None), (38, Some(37))];
+
+pub(super) fn plain_anchor(
+    start: usize,
+    (operation, marker): (usize, Option<usize>),
+    record_index: u32,
+) -> Option<DesignExtrudePrologueReference> {
+    let offset = |place: usize| start.checked_add(place).map(u64_from_index);
+    let padding = marker.unwrap_or(operation) - PLAIN_ANCHOR_PADDING;
+    Some(DesignExtrudePrologueReference {
+        record_index,
+        type_guid: None,
+        record_index_offset: offset(PLAIN_ANCHOR_MARKER + 1)?,
+        trailing_zero_count: u8::try_from(padding).ok()?,
+        operation_prefix_marker_offset: marker.and_then(offset),
+    })
+}
+
+fn prefix_stores(
+    start: usize,
+    is_typed: bool,
+    operation: usize,
+    reference: Option<DesignExtrudePrologueReference>,
+) -> bool {
+    match reference {
+        None if is_typed => TYPED_OPERATIONS
+            .into_iter()
+            .chain([specified_color::TYPED_OPERATION])
+            .any(|place| place == operation),
+        None => PLAIN_OPERATIONS
+            .into_iter()
+            .chain(specified_color::PLAIN_OPERATIONS)
+            .any(|place| place == operation),
+        Some(reference) if reference.type_guid.is_some() => {
+            is_typed
+                && reference.trailing_zero_count == 0
+                && reference.operation_prefix_marker_offset.is_none()
+                && TYPED_ANCHORS.into_iter().any(|(place, group)| {
+                    place == operation
+                        && start.checked_add(group + 1).map(u64_from_index)
+                            == Some(reference.record_index_offset)
+                })
+        }
+        Some(reference) => PLAIN_ANCHORS.into_iter().any(|anchor| {
+            anchor.0 == operation
+                && plain_anchor(start, anchor, reference.record_index) == Some(reference)
+        }),
+    }
+}
+
+/// The extent that the travel direction and the two side-extent codes state
+/// alone.
+pub(crate) fn settled_extent(direction: u32, codes: [u32; 2]) -> Option<DesignExtrudeExtent> {
+    match (direction, codes) {
+        (1, [1, 0]) => Some(DesignExtrudeExtent::OneSidedDistance),
+        (1, [2, 0]) => Some(DesignExtrudeExtent::OneSidedToFace),
+        (1, [3, 0]) => Some(DesignExtrudeExtent::OneSidedThroughNext),
+        (1, [4, 0]) => Some(DesignExtrudeExtent::OneSidedThroughAll),
+        (2, [2, 0 | 2]) => Some(DesignExtrudeExtent::TwoSidedToFaces),
+        (2, [1, 1]) => Some(DesignExtrudeExtent::TwoSidedDistance),
+        (2, [1, 4]) => Some(DesignExtrudeExtent::TwoSidedDistanceThroughAll),
+        (2, [4, 4]) => Some(DesignExtrudeExtent::TwoSidedThroughAll),
+        (3, [1, 0]) => Some(DesignExtrudeExtent::SymmetricDistance),
+        (3, [4, 4]) => Some(DesignExtrudeExtent::SymmetricThroughAll),
+        _ => None,
+    }
+}
+
+/// The extent of a current prologue. `option` is the target option of a first
+/// side that ends at a face, or the control byte of a second side that does.
+pub(super) fn extent(
+    [direction, face_extend]: [u32; 2],
+    codes: [u32; 2],
+    option: Option<u32>,
+) -> Option<DesignExtrudeExtent> {
+    match (direction, codes, option) {
+        (2, [2, 1], Some(0)) => Some(DesignExtrudeExtent::TwoSidedTargetToDistanceOptionZero),
+        (2, [2, 2], Some(0)) => Some(DesignExtrudeExtent::TwoSidedToTargetsOptionZero),
+        (2, [2, 2], Some(2)) => Some(DesignExtrudeExtent::TwoSidedToTargetsOptionTwo),
+        (2, [1, 2], Some(0)) => Some(DesignExtrudeExtent::TwoSidedDistanceToFace),
+        (2, [1, 2], Some(1)) => Some(DesignExtrudeExtent::TwoSidedDistanceToFaceControlOne),
+        (2, [4, 2], Some(0)) => Some(DesignExtrudeExtent::TwoSidedThroughAllToFace),
+        (3, [1, 1], _) if face_extend == 2 => Some(DesignExtrudeExtent::SymmetricDistance),
+        _ => settled_extent(direction, codes),
+    }
+}
+
+/// Whether the current layout can store `prologue` in the frame of `scope`. The
+/// group that a shape target names is not checked.
+pub(super) fn stores(
+    start: usize,
+    scope: &DesignParameterScope,
+    prologue: DesignExtrudePrologue,
+) -> Option<bool> {
+    let DesignExtrudePrologue::ReferenceAware {
+        reference,
+        operation_offset,
+        side_extent_discriminators: codes,
+        side_extent_discriminator_offsets: [first_offset, second_offset],
+        first_side_target_ordinal,
+        distance_tail,
+        opaque_distance_word,
+        extent: stated,
+        ..
+    } = prologue
+    else {
+        return None;
+    };
+    let is_typed = scope.has_typed_references();
+    let operation_at = index_from_u64(operation_offset)?;
+    let operation = operation_at.checked_sub(start)?;
+    let [first, second] = [
+        index_from_u64(first_offset)?,
+        index_from_u64(second_offset)?,
+    ];
+    let count_at = index_from_u64(scope.reference_count_offset())?;
+    let fields = Fields::stated(prologue, operation_at)?;
+    let target = first_side_target_ordinal.is_some();
+    let parts = CurrentParts {
+        reference,
+        first_side_target_ordinal,
+        distance_tail,
+        opaque_distance_word,
+    };
+
+    let slot = if is_typed {
+        TYPED_LOCAL_REFERENCE_LEN
+    } else {
+        MARKED_REFERENCE_LEN
+    } - 1;
+    let slots = operation_at
+        .checked_add(extrude_fields::LEN + 7)?
+        .checked_add(if target {
+            extrude_target::FIRST_SIDE_EXTENT
+        } else {
+            0
+        })?;
+    let present = first.checked_sub(slots)?;
+    let second_side = match codes {
+        [2, 2] => first.checked_add(target_payload::SECOND_SIDE_EXTENT),
+        [2, 1] if stated == DesignExtrudeExtent::TwoSidedTargetToDistanceOptionZero => {
+            first.checked_add(target_payload::SECOND_SIDE_EXTENT)
+        }
+        [2, _] => count_at.checked_sub(4),
+        _ => first.checked_add(extent_pair::SECOND_SIDE_EXTENT),
+    };
+    let word_holds = opaque_distance_word.is_none_or(|word| {
+        index_from_u64(word.byte_offset)
+            .and_then(|at| at.checked_sub(first))
+            .is_some_and(|place| {
+                OpaqueDistanceWordForm {
+                    operation,
+                    typed: is_typed,
+                    direction_face_extend: fields.direction_face_extend_values,
+                    side_extents: codes,
+                    solid: fields.solid_operation,
+                    start: fields.start,
+                    measured: distance_tail.is_some(),
+                }
+                .admits(word.value, place)
+            })
+    });
+    Some(
+        prefix_stores(start, is_typed, operation, reference)
+            && reference.is_none_or(|reference| {
+                scope
+                    .reference_members()
+                    .values()
+                    .any(|member| *member == reference.record_index)
+            })
+            && present <= 7 * slot
+            && present.is_multiple_of(slot)
+            && second_side == Some(second)
+            && second.checked_add(4)? <= count_at
+            && (!target || codes[0] == 2)
+            && word_holds
+            && [None, Some(0), Some(1), Some(2)].into_iter().any(|option| {
+                extent(fields.direction_face_extend_values, codes, option) == Some(stated)
+            })
+            && fields.current([first, second], codes, stated, parts) == prologue,
+    )
+}

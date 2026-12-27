@@ -342,6 +342,9 @@ pub(super) fn mirror(
     stored: Option<&DesignMirrorConstruction>,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
+    if stored.is_some_and(|stored| stored.count_record_index.is_none()) {
+        source.unstated("the count");
+    }
     let feature = stored
         .and_then(|stored| stored.seed_feature_scope_record_index.as_ref())
         .and_then(|reference| seed_scope(reference.value, source))
@@ -1150,6 +1153,9 @@ pub(super) fn path(
                 "the stored distance to the first instance is read as the step between all instances from the start point",
             );
         }
+    }
+    if stored.is_some_and(|stored| stored.suppressed.is_some()) {
+        source.unstated("the suppressed instances");
     }
     for (held, operand) in [
         (count.is_some(), "the count"),
