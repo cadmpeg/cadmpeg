@@ -183,7 +183,7 @@ fn spatial_curve_point(
     }
 }
 
-fn spatial_sketch_entity_endpoints(
+pub(in crate::design) fn spatial_sketch_entity_endpoints(
     ctx: &DecodeContext<'_>,
     geometry: &SpatialSketchGeometry,
 ) -> Result<Option<[Point3; 2]>, CodecError> {

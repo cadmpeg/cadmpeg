@@ -167,7 +167,8 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | --- | --- |
 | `cadmpeg` | CLI orchestration, conversion workflow, inspection, querying, and output dispatch. |
 | `cadmpeg-registry` | Codec registration, content detection, `resolve_and_inspect_with`, output catalog, compiled dialect registries, composed validation, and repro bundles. |
-| `cadmpeg-ir` | `CadIr` v11 data model, validation, diff, codec/encoder traits, reports, and source-fidelity sidecars. |
+| `cadmpeg-ir` | `CadIr` v11 data model, diff, codec/encoder traits, reports, and source-fidelity sidecars. |
+| `cadmpeg-check` | Validation of a `CadIr` document, the `ModelDraft` builders that codecs admit through, and the `Editor` session that validates each edit. It depends on no codec. |
 | `cadmpeg-lower` | Lowering that every writer shares: freeze boundaries, parameter tables, edits of retained sources, and restated edge ranges, parameter-space curves, and subset curves. It depends on no codec. The sealed `Encoder` contract stays in `cadmpeg-ir`. |
 | `cadmpeg-measure` | Geometric measurement oracle and ID-free geometric diffing. |
 | `cadmpeg-tessellate` | Display tessellation and derived parameter-space boundary traces for B-rep faces. |
@@ -181,6 +182,7 @@ Replaying or patching retained records marked `untyped` emits `export:source.car
 | `cadmpeg-test-features` | Dependency features that let a per-crate test build reuse a workspace build. It has no code and is not a workspace member. |
 | `cadmpeg-test-support` | Shared fixtures, admissibility builders, depth checks, and golden helpers. |
 | `cadmpeg-codec-alibre` | Alibre Design `.AD_PRT`/`.AD_SMP` compound, ACIS body, and `STEP_DATA` history decode; `.AD_ASM` assembly expansion. |
+| `cadmpeg-codec-brep` | Open CASCADE `.brep`/`.brp` decode via `cadmpeg-brep` and text V3 writing via the planner supplied from `cadmpeg-codec-freecad`. |
 | `cadmpeg-codec-catia` | CATIA V5 `.CATPart` `V5_CFV2` inspection and decode. |
 | `cadmpeg-codec-creo` | PTC Creo `.prt` PSB inspection and decode. |
 | `cadmpeg-codec-edrawings` | SolidWorks eDrawings `.eprt`/`.easm` ZIP/HSF inspection and faceted B-rep decode. |

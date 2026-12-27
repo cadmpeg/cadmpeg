@@ -204,7 +204,7 @@ fn profile_sketch(selection: &cadmpeg_ir::design::selection::OrderedSelection) -
 fn every_specimen_checks_with_a_design() {
     for (name, bytes) in super::specimens() {
         let result = decode(bytes);
-        let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+        let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
         let errors: Vec<_> = report
             .findings
             .iter()
@@ -687,6 +687,39 @@ fn a_signature_whose_edge_has_one_face_keeps_the_edge_loss() {
     assert!(has_loss(
         &result,
         AlibreLossCode::HistoryEdgeSelectionUnresolved
+    ));
+}
+
+#[test]
+fn a_face_name_stream_that_does_not_parse_is_listed_as_undecoded() {
+    let names_stream = |bytes: &[u8]| {
+        decode(bytes).report().losses.iter().any(|loss| {
+            loss.code == AlibreLossCode::SourceStreamsUndecoded.kind()
+                && loss.message.contains(crate::container::AUTOGRAPH_STREAM)
+        })
+    };
+    assert!(!names_stream(BOX_HOLE));
+    assert!(names_stream(&with_text_replaced(
+        BOX_HOLE, b"#0[#5]", b"X0[#5]"
+    )));
+}
+
+#[test]
+fn a_circle_without_a_positive_radius_loses_itself_and_keeps_the_design() {
+    let whole = decode(CYLINDER);
+    let result = decode(&with_text_replaced(
+        CYLINDER,
+        b"CIRCLE($,#119,1.);",
+        b"CIRCLE($,#119,0.);",
+    ));
+    assert_eq!(names(result.ir()), names(whole.ir()));
+    assert!(has_loss(
+        &result,
+        AlibreLossCode::HistorySketchGeometryUnmapped
+    ));
+    assert!(!has_loss(
+        &whole,
+        AlibreLossCode::HistorySketchGeometryUnmapped
     ));
 }
 

@@ -92,8 +92,8 @@ fn encode_regenerates_a_degraded_type_102_as_an_exact_composite_carrier() {
                         })
                 })
             }));
-        let validation =
-            cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+            .expect("validate the neutral model");
         assert!(
             validation.is_ok(),
             "{version:?}: {:#?}",
@@ -167,7 +167,7 @@ fn encode_emits_the_legacy_plane_target_for_4_0_and_5_0() {
             decoded.report().losses
         );
         assert!(
-            cadmpeg_ir::validate_neutral(decoded.ir())
+            cadmpeg_check::validate::validate_neutral(decoded.ir())
                 .expect("validate the neutral model")
                 .is_ok(),
             "{version:?}"
@@ -434,8 +434,8 @@ fn encode_regenerates_supported_analytic_and_spline_curves() {
             "{name}: {:?}",
             round_trip.report().losses
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+            .expect("validate the neutral model");
         assert!(validation.is_ok(), "{name}: {:#?}", validation.findings);
     }
 }
@@ -528,8 +528,21 @@ fn encode_reduces_exact_procedural_carriers_to_solved_geometry() {
     assert!(
         report.losses.iter().any(|loss| {
             loss.code == IgesLossCode::ProceduralReduced.kind()
-                && loss.message.contains("1 procedural surface definition(s)")
-                && loss.message.contains("2 procedural curve definition(s)")
+                && decoded
+                    .ir()
+                    .geometry
+                    .procedural_surfaces
+                    .iter()
+                    .map(|surface| surface.id.as_str())
+                    .chain(
+                        decoded
+                            .ir()
+                            .geometry
+                            .procedural_curves
+                            .iter()
+                            .map(|curve| curve.id.as_str()),
+                    )
+                    .all(|id| loss.message.contains(id))
         }),
         "{:#?}",
         report.losses
@@ -1456,8 +1469,8 @@ fn encode_places_a_brep_outer_loop_first_when_face_storage_is_reordered() {
         Some(loop_sequences[moved_loop_index])
     );
     assert!(round_trip.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

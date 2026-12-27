@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete projected-curve storage graphs in serialized reference order.
 
-use super::compact::CompactIndexAtom;
+use super::core_reader::Reader;
 use super::operation_record::OperationPayload;
 use super::reference_index::PayloadIndexToken;
 use super::PayloadObjectReference;
@@ -22,139 +22,116 @@ pub(crate) struct ProjectedCurveReferences {
     references: Vec<PayloadObjectReference<PayloadIndexToken>>,
 }
 
-struct FieldReader<'a> {
-    bytes: &'a [u8],
-    at: usize,
+fn read_ref(
+    r: &mut Reader<'_>,
     origin: usize,
+) -> Option<PayloadObjectReference<PayloadIndexToken>> {
+    let at = r.at;
+    let token = r.payload()?;
+    let offset = origin.checked_add(at)?;
+    Some(PayloadObjectReference { offset, token })
 }
 
-impl FieldReader<'_> {
-    fn fixed(&mut self, expected: &[u8]) -> Option<()> {
-        let end = self.at.checked_add(expected.len())?;
-        (self.bytes.get(self.at..end) == Some(expected)).then_some(())?;
-        self.at = end;
-        Some(())
+fn read_projected(r: &mut Reader<'_>, origin: usize) -> Option<ProjectedCurveReferences> {
+    let leader = r.byte()?;
+    r.fixed(&[0, 0, 1, 0, 0, 0])?;
+    r.take(8)?;
+    r.fixed(&[0, 0, 0, 1, 2])?;
+    let header = r.compact()?;
+    r.fixed(&[0xff, 1])?;
+    let declared = r.compact()?;
+    // A direct count includes the final reference slot. In the extended
+    // form the encoded value is the number of pair elements.
+    let pairs = if declared.raw().len() == 1 {
+        declared.value().checked_sub(1)?
+    } else {
+        declared.value()
+    };
+    let pairs = usize::try_from(pairs).ok()?;
+    (pairs > 0 && pairs <= r.bytes.len().checked_sub(r.at)? / 31).then_some(())?;
+    let element_leader = leader.checked_add(1)?;
+    let mut references = Vec::with_capacity(pairs.checked_mul(2)?.checked_add(1)?);
+    for _ in 0..pairs {
+        r.fixed(&[element_leader])?;
+        r.fixed(&CPROJ_ELEMENT_PREFIX)?;
+        r.fixed(&[1, 2])?;
+        references.push(read_ref(r, origin)?);
+        references.push(read_ref(r, origin)?);
+        (r.compact()? == header).then_some(())?;
     }
+    r.fixed(&[0, 2, 1])?;
+    references.push(read_ref(r, origin)?);
+    let suffix = r.take(5)?;
+    (suffix == CPROJ_SUFFIX || suffix == CPROJ_ALTERNATE_SUFFIX).then_some(())?;
+    Some(ProjectedCurveReferences { references })
+}
 
-    fn reference(&mut self) -> Option<PayloadObjectReference<PayloadIndexToken>> {
-        let token = PayloadIndexToken::read(self.bytes.get(self.at..)?)?;
-        let offset = self.origin.checked_add(self.at)?;
-        self.at = self.at.checked_add(token.raw().len())?;
-        Some(PayloadObjectReference { offset, token })
-    }
+fn read_combined(r: &mut Reader<'_>, origin: usize) -> Option<ProjectedCurveReferences> {
+    r.fixed(&CMB_PREFIX)?;
+    let first = read_ref(r, origin)?;
+    r.fixed(&[0x33])?;
+    let second = read_ref(r, origin)?;
+    r.fixed(&[0])?;
+    let third = read_ref(r, origin)?;
+    r.fixed(&[0; 6])?;
+    let fourth = read_ref(r, origin)?;
+    let mut branch = |anchor: PayloadIndexToken| {
+        r.fixed(&[0x16, 1, 2])?;
+        let repeated = read_ref(r, origin)?;
+        (repeated.token == anchor).then_some(())?;
+        r.fixed(&BRANCH_MIDDLE)?;
+        let member = read_ref(r, origin)?;
+        r.fixed(&[0, 0x81, 0x5c])?;
+        Some((repeated, member))
+    };
+    let (first_repeat, fifth) = branch(first.token)?;
+    let (second_repeat, sixth) = branch(second.token)?;
+    r.fixed(&[0xff, 1, 0xff, 1])?;
+    let seventh = read_ref(r, origin)?;
+    let eighth = read_ref(r, origin)?;
+    r.fixed(&[4, 2])?;
+    Some(ProjectedCurveReferences {
+        references: Vec::from([
+            first,
+            second,
+            third,
+            fourth,
+            first_repeat,
+            fifth,
+            second_repeat,
+            sixth,
+            seventh,
+            eighth,
+        ]),
+    })
+}
 
-    fn compact(&mut self) -> Option<CompactIndexAtom> {
-        let atom = CompactIndexAtom::read(self.bytes.get(self.at..)?)?;
-        self.at = self.at.checked_add(atom.raw().len())?;
-        Some(atom)
-    }
-
-    fn projected(
-        &mut self,
-        mut emit: impl FnMut(PayloadObjectReference<PayloadIndexToken>),
-    ) -> Option<usize> {
-        let leader = *self.bytes.get(self.at)?;
-        self.at += 1;
-        self.fixed(&[0, 0, 1, 0, 0, 0])?;
-        self.bytes.get(self.at..self.at.checked_add(8)?)?;
-        self.at += 8;
-        self.fixed(&[0, 0, 0, 1, 2])?;
-        let header = self.compact()?;
-        self.fixed(&[0xff, 1])?;
-        let declared = self.compact()?;
-        // A direct count includes the final reference slot. In the extended
-        // form the encoded value is the number of pair elements.
-        let pairs = if declared.raw().len() == 1 {
-            declared.value().checked_sub(1)?
-        } else {
-            declared.value()
-        };
-        let pairs = usize::try_from(pairs).ok()?;
-        (pairs > 0 && pairs <= self.bytes.len().checked_sub(self.at)? / 31).then_some(())?;
-        let element_leader = leader.checked_add(1)?;
-        for _ in 0..pairs {
-            self.fixed(&[element_leader])?;
-            self.fixed(&CPROJ_ELEMENT_PREFIX)?;
-            self.fixed(&[1, 2])?;
-            emit(self.reference()?);
-            emit(self.reference()?);
-            (self.compact()? == header).then_some(())?;
+fn read_network(r: &mut Reader<'_>, origin: usize) -> Option<ProjectedCurveReferences> {
+    r.fixed(&NETWORK_PREFIX)?;
+    r.fixed(&NETWORK_TRIPLE)?;
+    let first = read_ref(r, origin)?;
+    let mut references: [_; 68] = std::array::from_fn(|_| first.clone());
+    for (ordinal, reference) in references.iter_mut().enumerate().skip(1) {
+        match ordinal {
+            1..=47 => match ordinal % 3 {
+                0 => r.fixed(&NETWORK_TRIPLE)?,
+                1 => r.fixed(&[0x22])?,
+                _ => r.fixed(&[0])?,
+            },
+            48 => r.fixed(&[0; 6])?,
+            49 => r.fixed(&[0x1e, 1, 13])?,
+            61 => r.fixed(&NETWORK_MIDDLE)?,
+            62 => r.fixed(&[0, 9, 0x1e, 1, 4])?,
+            65 => r.fixed(&NETWORK_MIDDLE)?,
+            66 => r.fixed(&[0, 29, 0xff, 1, 0xff, 1])?,
+            _ => {}
         }
-        self.fixed(&[0, 2, 1])?;
-        emit(self.reference()?);
-        let suffix = self.bytes.get(self.at..self.at.checked_add(5)?)?;
-        (suffix == CPROJ_SUFFIX || suffix == CPROJ_ALTERNATE_SUFFIX).then_some(())?;
-        self.at += 5;
-        pairs.checked_mul(2)?.checked_add(1)
+        *reference = read_ref(r, origin)?;
     }
-
-    fn combined(&mut self) -> Option<ProjectedCurveReferences> {
-        self.fixed(&CMB_PREFIX)?;
-        let first = self.reference()?;
-        self.fixed(&[0x33])?;
-        let second = self.reference()?;
-        self.fixed(&[0])?;
-        let third = self.reference()?;
-        self.fixed(&[0; 6])?;
-        let fourth = self.reference()?;
-        let mut branch = |anchor: PayloadIndexToken| {
-            self.fixed(&[0x16, 1, 2])?;
-            let repeated = self.reference()?;
-            (repeated.token == anchor).then_some(())?;
-            self.fixed(&BRANCH_MIDDLE)?;
-            let member = self.reference()?;
-            self.fixed(&[0, 0x81, 0x5c])?;
-            Some((repeated, member))
-        };
-        let (first_repeat, fifth) = branch(first.token)?;
-        let (second_repeat, sixth) = branch(second.token)?;
-        self.fixed(&[0xff, 1, 0xff, 1])?;
-        let seventh = self.reference()?;
-        let eighth = self.reference()?;
-        self.fixed(&[4, 2])?;
-        Some(ProjectedCurveReferences {
-            references: Vec::from([
-                first,
-                second,
-                third,
-                fourth,
-                first_repeat,
-                fifth,
-                second_repeat,
-                sixth,
-                seventh,
-                eighth,
-            ]),
-        })
-    }
-
-    fn network(&mut self) -> Option<ProjectedCurveReferences> {
-        self.fixed(&NETWORK_PREFIX)?;
-        self.fixed(&NETWORK_TRIPLE)?;
-        let first = self.reference()?;
-        let mut references: [_; 68] = std::array::from_fn(|_| first.clone());
-        for (ordinal, reference) in references.iter_mut().enumerate().skip(1) {
-            match ordinal {
-                1..=47 => match ordinal % 3 {
-                    0 => self.fixed(&NETWORK_TRIPLE)?,
-                    1 => self.fixed(&[0x22])?,
-                    _ => self.fixed(&[0])?,
-                },
-                48 => self.fixed(&[0; 6])?,
-                49 => self.fixed(&[0x1e, 1, 13])?,
-                61 => self.fixed(&NETWORK_MIDDLE)?,
-                62 => self.fixed(&[0, 9, 0x1e, 1, 4])?,
-                65 => self.fixed(&NETWORK_MIDDLE)?,
-                66 => self.fixed(&[0, 29, 0xff, 1, 0xff, 1])?,
-                _ => {}
-            }
-            *reference = self.reference()?;
-        }
-        self.fixed(&[4, 2])?;
-        Some(ProjectedCurveReferences {
-            references: Vec::from(references),
-        })
-    }
+    r.fixed(&[4, 2])?;
+    Some(ProjectedCurveReferences {
+        references: Vec::from(references),
+    })
 }
 
 impl ProjectedCurveReferences {
@@ -163,52 +140,25 @@ impl ProjectedCurveReferences {
             return None;
         }
         let bytes = record.payload();
+        let origin = record.payload_offset();
         if record.name() == "CPROJ" {
-            let mut candidate = None;
-            for start in 0..bytes.len() {
-                let mut reader = FieldReader {
-                    bytes,
-                    at: start,
-                    origin: record.payload_offset(),
-                };
-                let parsed = reader.projected(|_| {});
-                if let Some(count) = parsed {
-                    if candidate.is_some() {
-                        return None;
-                    }
-                    candidate = Some((start, count, reader.at));
-                }
-            }
-            let (start, count, end) = candidate?;
-            let mut references = Vec::new();
-            let mut reader = FieldReader {
-                bytes,
-                at: start,
-                origin: record.payload_offset(),
-            };
-            if reader.projected(|reference| references.push(reference)) != Some(count)
-                || reader.at != end
-            {
-                return None;
-            }
-            return Some(Self { references });
+            return super::unique_candidate((0..bytes.len()).filter_map(|start| {
+                let mut r = Reader { bytes, at: start };
+                read_projected(&mut r, origin)
+            }));
         }
         super::unique_candidate((0..bytes.len()).filter_map(|start| {
-            let mut reader = FieldReader {
-                bytes,
-                at: start,
-                origin: record.payload_offset(),
-            };
+            let mut r = Reader { bytes, at: start };
             if bytes
                 .get(start..)
                 .is_some_and(|tail| tail.starts_with(&CMB_PREFIX))
             {
-                reader.combined()
+                read_combined(&mut r, origin)
             } else if bytes
                 .get(start..)
                 .is_some_and(|tail| tail.starts_with(&NETWORK_PREFIX))
             {
-                reader.network()
+                read_network(&mut r, origin)
             } else {
                 None
             }

@@ -1741,6 +1741,9 @@ impl ReplaySolves {
                     key.add([2].into_iter())?;
                     key.surface_geometry(surface)?;
                 }
+                // Many curves can share one long section, and each would
+                // hash it whole.
+                carrier::Support::LinearSweep { .. } => return None,
             }
             key.pcurve(pcurve)?;
             key.numbers(&range)?;
@@ -2154,7 +2157,7 @@ pub(crate) trait KeySink {
                 self.numbers(&[sphere.radius().get()])
             }
             SolvedSurfaceGeometry::Torus(torus) => {
-                self.add([5].into_iter())?;
+                self.add([5, u64::from(torus.parameter_frame_reversed())].into_iter())?;
                 self.frame(torus.center().get(), torus.frame())?;
                 self.numbers(&[torus.major_radius().get(), torus.minor_radius().get()])
             }

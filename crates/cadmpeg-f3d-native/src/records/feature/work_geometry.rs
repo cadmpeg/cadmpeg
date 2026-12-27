@@ -14,6 +14,7 @@ use crate::records::references::DesignClassTag;
 use cadmpeg_ir::scalar::FiniteReal;
 use serde::{Deserialize, Serialize};
 
+pub const POINT_DATA_TYPE_GUID: &str = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";
 pub const POINT_DIRECTION_TYPE_GUID: &str = "F2A7590D-6654-4674-B393-A2AEF4FEC48A";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1141,12 +1142,17 @@ impl DesignWorkPointRule {
     }
 
     pub fn vertex_recipes_mut(&mut self) -> impl Iterator<Item = &mut DesignVertexRecipe> {
-        self.form.inputs_mut().iter_mut().filter_map(|input| {
-            match input.carrier.as_deref_mut()? {
+        let inputs = match &mut self.form {
+            DesignWorkPointRuleForm::Vertex { input } => std::slice::from_mut(input),
+            DesignWorkPointRuleForm::Native { inputs, .. } => inputs.as_mut_slice(),
+            _ => &mut [],
+        };
+        inputs
+            .iter_mut()
+            .filter_map(|input| match input.carrier.as_deref_mut()? {
                 DesignWorkPointInputCarrier::VertexRecipe { recipe } => Some(recipe),
                 _ => None,
-            }
-        })
+            })
     }
 }
 
@@ -1241,17 +1247,6 @@ impl DesignWorkPointRuleForm {
             Self::CircleCenter { input }
             | Self::Vertex { input }
             | Self::DistanceOnEdge { input } => std::slice::from_ref(input),
-            Self::TwoEdgeIntersection { inputs } | Self::EdgePlaneIntersection { inputs } => inputs,
-            Self::ThreePlaneIntersection { inputs } => inputs,
-            Self::Native { inputs, .. } => inputs,
-        }
-    }
-
-    fn inputs_mut(&mut self) -> &mut [DesignWorkPointInput] {
-        match self {
-            Self::CircleCenter { input }
-            | Self::Vertex { input }
-            | Self::DistanceOnEdge { input } => std::slice::from_mut(input),
             Self::TwoEdgeIntersection { inputs } | Self::EdgePlaneIntersection { inputs } => inputs,
             Self::ThreePlaneIntersection { inputs } => inputs,
             Self::Native { inputs, .. } => inputs,

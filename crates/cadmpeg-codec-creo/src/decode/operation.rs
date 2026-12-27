@@ -98,6 +98,7 @@ impl Effect {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum ExtrudeExtent {
+    ThroughAll,
     OneSided(NonZeroLength),
     Symmetric(NonZeroLength),
     TwoSided {
@@ -373,7 +374,7 @@ impl Operation {
                     scale_nonzero_length(first, scale)?;
                     scale_nonzero_length(second, scale)?;
                 }
-                None => {}
+                Some(ExtrudeExtent::ThroughAll) | None => {}
             },
             Self::Wall { thickness, .. } => {
                 if let Some(thickness) = thickness {

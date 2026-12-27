@@ -246,19 +246,17 @@ fn set_list(
         entry_sets.push(u32::from(set_number));
         cursor += ENTRY_LEN;
     }
-    let count = View::u32_le_at(frame, cursor)?;
-    cursor += 4;
-    let set_references = distinct_marked_references(frame, &mut cursor, count)?;
-    let group_count = View::u32_le_at(frame, cursor)?;
-    cursor += 4;
-    let group_references = distinct_marked_references(frame, &mut cursor, group_count)?;
-    if View::u32_le_at(frame, cursor)? != ENTITY_GUID_CODE_UNITS {
+    let mut view = View::over_retained(frame);
+    view.seek(cursor)?;
+    let set_references = distinct_marked_references(&mut view)?;
+    let group_references = distinct_marked_references(&mut view)?;
+    if view.u32_le()? != ENTITY_GUID_CODE_UNITS {
         return None;
     }
     let set_entry_counts = if entry_sets.is_empty() {
         None
     } else {
-        Some(set_entry_counts(&entry_sets, count)?)
+        Some(set_entry_counts(&entry_sets, set_references.len())?)
     };
     let mut sets = Vec::new();
     let mut groups = group_references.into_iter();
@@ -299,8 +297,7 @@ fn set_list(
     })
 }
 
-pub(super) fn set_entry_counts(entry_sets: &[u32], set_count: u32) -> Option<Vec<u32>> {
-    let count = usize::try_from(set_count).ok()?;
+pub(super) fn set_entry_counts(entry_sets: &[u32], count: usize) -> Option<Vec<u32>> {
     if count > entry_sets.len() {
         return None;
     }

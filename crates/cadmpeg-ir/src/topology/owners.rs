@@ -352,7 +352,7 @@ mod tests {
     use crate::document::Topology;
     use crate::examples::unit_cube;
     use crate::ids::ShellId;
-    use crate::topology::body_reach::tests::{id, twin};
+    use crate::test_support::topology::{id, twin};
     use crate::topology::ShellMember;
 
     fn two_cubes() -> Topology {

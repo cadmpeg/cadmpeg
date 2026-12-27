@@ -47,11 +47,20 @@ fn idless_legacy_startup_shape(records: &[Feature], classes: &[Option<&str>]) ->
             .all(|pair| pair[1].ordinal == pair[0].ordinal + 1)
 }
 
+/// Bind the class of each record, and give the records whose class is an
+/// assumption ([`HistoryClasses::assumed`]).
 pub(crate) fn bind_history_classes<L: Borrow<FeatureInputLane>>(
     histories: &mut [FeatureHistory],
     lanes: &[L],
-) {
-    let classes = history_classes(histories, lanes)
+) -> HashSet<String> {
+    let HistoryClasses { classes, assumed } = history_classes(histories, lanes);
+    let features = histories.iter().flat_map(|history| &history.features);
+    let assumed = features
+        .zip(assumed)
+        .filter(|(_, assumed)| *assumed)
+        .map(|(feature, _)| feature.id.clone())
+        .collect();
+    let classes = classes
         .into_iter()
         .map(|class| class.map(str::to_owned))
         .collect::<Vec<_>>();
@@ -62,6 +71,7 @@ pub(crate) fn bind_history_classes<L: Borrow<FeatureInputLane>>(
     {
         feature.input_class = class;
     }
+    assumed
 }
 
 /// The classes that the lanes declare at the objects with a number, each with the name of its
@@ -160,10 +170,17 @@ pub(crate) fn walked_object_classes<'a>(
     WalkedClasses { by_object, shared }
 }
 
+pub(crate) struct HistoryClasses<'a> {
+    pub(crate) classes: Vec<Option<&'a str>>,
+    /// Whether the class of the record is that of other records of its kind,
+    /// or the one that the form of its dimensions suggests.
+    assumed: Vec<bool>,
+}
+
 pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
     histories: &[FeatureHistory],
     lanes: &'a [L],
-) -> Vec<Option<&'a str>> {
+) -> HistoryClasses<'a> {
     let lanes = lanes.iter().map(Borrow::borrow).collect::<Vec<_>>();
     let lanes = lanes.as_slice();
     let features = histories
@@ -356,7 +373,8 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         classes.sort_by(Ord::cmp);
         classes.dedup();
     }
-    for (feature, bound) in features.iter().zip(&mut bound) {
+    let mut assumed = vec![false; features.len()];
+    for ((feature, bound), assumed) in features.iter().zip(&mut bound).zip(&mut assumed) {
         if bound.is_some() {
             continue;
         }
@@ -365,6 +383,7 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
             .map(Vec::as_slice)
         {
             *bound = Some(*class);
+            *assumed = true;
         }
     }
 
@@ -410,12 +429,16 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         }
     }
 
-    for (feature, bound) in features.iter().zip(&mut bound) {
+    for ((feature, bound), assumed) in features.iter().zip(&mut bound).zip(&mut assumed) {
         if bound.is_none() {
             *bound = classless_dimension_schema_class(feature);
+            *assumed = bound.is_some();
         }
     }
-    bound
+    HistoryClasses {
+        classes: bound,
+        assumed,
+    }
 }
 
 struct IndirectNameTokens<'a> {
@@ -842,7 +865,7 @@ mod idless_history_binding_tests {
             record
         });
         let histories = [history(records.to_vec())];
-        let classes = super::history_classes(&histories, &lanes);
+        let classes = super::history_classes(&histories, &lanes).classes;
         assert_eq!(classes, [Some(class), None, Some(class)]);
     }
 
