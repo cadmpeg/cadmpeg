@@ -16,7 +16,7 @@ fn a_curve_is_fitted_between_the_vertices_of_an_edge_that_states_no_range() {
     let edges = ir.geometry.edges.clone();
     let (written, fitted) =
         with_fitted_curves(&context, Cow::Borrowed(&ir), |_| true).expect("the fit completes");
-    assert_eq!(fitted, [curve.clone()]);
+    assert_eq!(fitted, std::slice::from_ref(&curve));
     assert_eq!(written.geometry.edges, edges);
     let ends = edges[0].ends.as_ref().expect("the edge has ends");
     let index = ModelIndex::build(&written);
@@ -28,8 +28,12 @@ fn a_curve_is_fitted_between_the_vertices_of_an_edge_that_states_no_range() {
             .position();
         let carrier = index
             .curves(curve.as_str(), StandardIndex)
-            .and_then(|curve| curve.geometry.solved());
-        let Some(SolvedCurveGeometry::Nurbs(form)) = carrier else {
+            .map(|curve| &curve.geometry);
+        let Some(CurveGeometry::Procedural {
+            cache: Some(SolvedCurveGeometry::Nurbs(form)),
+            ..
+        }) = carrier
+        else {
             panic!("the curve has a fitted form: {carrier:?}");
         };
         let points = form.control_points();
