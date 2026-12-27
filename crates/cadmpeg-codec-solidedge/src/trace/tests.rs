@@ -2,7 +2,7 @@ use super::{departure, refine, refine_on_model, Traced, MAX_MODEL_CHART_WORK};
 use crate::chart::Chart;
 use crate::polyline::MAX_POINTS;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
-use cadmpeg_ir::document::procedural::ProceduralAdmission;
+use cadmpeg_ir::document::procedural::ProceduralIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
@@ -266,7 +266,7 @@ fn push_surface(ir: &mut CadIr, number: u64, definition: ProceduralSurfaceDefini
             cache: None,
         },
     ));
-    ProceduralAdmission::new(&ir.geometry)
+    ProceduralIndex::new(&ir.geometry)
         .add_surface(
             &mut ir.geometry,
             &owner,

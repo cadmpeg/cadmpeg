@@ -418,6 +418,15 @@ impl DecodedProceduralSurfaceDefinition {
     }
 }
 
+/// An embedded blend support with its construction chart.
+#[derive(Clone)]
+pub enum EmbeddedBlendSurface {
+    /// A support with a solved carrier.
+    Solved(SurfaceGeometry),
+    /// A cacheless translational extrusion with its native fields.
+    Extrusion(Box<DecodedProceduralSurface>),
+}
+
 /// Embedded revision-gated G2 blend before stable IR ids are assigned.
 #[derive(Clone)]
 pub struct EmbeddedRevisionG2Blend {
@@ -490,7 +499,7 @@ pub struct EmbeddedVariableBlend {
     /// The revision integer that gates the layout.
     pub revision: PositiveI64,
     /// Two ordered embedded support sides.
-    pub sides: Box<[RollingBallSide<SurfaceGeometry, CurveGeometry, PcurveNurbs>; 2]>,
+    pub sides: Box<[RollingBallSide<EmbeddedBlendSurface, CurveGeometry, PcurveNurbs>; 2]>,
     /// The embedded slice curve.
     pub slice: CurveGeometry,
     /// Optional parameter bounds of the slice curve.

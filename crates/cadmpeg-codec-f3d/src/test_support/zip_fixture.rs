@@ -909,6 +909,7 @@ fn multi_asset_f3d(include_design_brep: bool, design_subtype: &str) -> Vec<u8> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchAnnotationCase {
     Valid,
+    LocalizedKind,
     Residual,
     Ambiguous,
     UnknownOperand,
@@ -939,6 +940,20 @@ pub(crate) fn f3d_with_sketch_annotation_records(
     order: &[AnnotationRecord],
 ) -> Vec<u8> {
     let (mut bulk, mut records) = generated_design_sketch_dimension_bulkstream();
+    if case == SketchAnnotationCase::LocalizedKind {
+        let utf16 = |text: &str| {
+            text.encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>()
+        };
+        let (stated, localized) = (utf16("Linear Dimension-2"), utf16("Lineare Skizzenmaß"));
+        let at = bulk
+            .windows(stated.len())
+            .position(|bytes| bytes == stated)
+            .expect("the second dimension");
+        bulk[at..at + stated.len()].copy_from_slice(&localized);
+        name_owners_in_sketch_scope(&mut bulk, &mut records, &[1200, 1203]);
+    }
     let offset = |index| {
         usize::try_from(
             records
@@ -955,7 +970,10 @@ pub(crate) fn f3d_with_sketch_annotation_records(
     if case == SketchAnnotationCase::Residual {
         let second_point_u = offset(1302) + 89;
         bulk[second_point_u..second_point_u + 8].copy_from_slice(&(1.0f64 + 5e-7).to_le_bytes());
-    } else if case != SketchAnnotationCase::Valid {
+    } else if !matches!(
+        case,
+        SketchAnnotationCase::Valid | SketchAnnotationCase::LocalizedKind
+    ) {
         let second_point_v = offset(1302) + 97;
         bulk[second_point_v..second_point_v + 8].copy_from_slice(&1.0f64.to_le_bytes());
     }
@@ -1055,6 +1073,25 @@ pub(crate) fn f3d_with_sketch_annotation_records(
         .expect("synthetic kernel tolerance");
     smbh[stated..stated + 8].copy_from_slice(&resabs.to_le_bytes());
     f3d_with_smbh_and_instance_properties_and_design_with_metastream(&smbh, &[], &bulk, &meta)
+}
+
+/// Adds the owners to the references of the generated `Sketch` scope.
+fn name_owners_in_sketch_scope(bulk: &mut Vec<u8>, records: &mut [(u64, u64)], owners: &[u32]) {
+    let (_, scope) = *records.iter().find(|(record, _)| *record == 1100).unwrap();
+    let count_at = usize::try_from(scope).unwrap() + 21;
+    let count = u32::from_le_bytes(bulk[count_at..count_at + 4].try_into().unwrap());
+    let mut references = Vec::new();
+    for owner in owners {
+        crate::test_support::push_marked_reference(&mut references, *owner);
+    }
+    let added = u32::try_from(owners.len()).unwrap();
+    bulk[count_at..count_at + 4].copy_from_slice(&(count + added).to_le_bytes());
+    let end = count_at + 4 + 11 * usize::try_from(count).unwrap();
+    let growth = u64::try_from(references.len()).unwrap();
+    bulk.splice(end..end, references);
+    for (_, offset) in records {
+        *offset += if *offset > scope { growth } else { 0 };
+    }
 }
 
 fn insert_frame_in_preceding_companion(

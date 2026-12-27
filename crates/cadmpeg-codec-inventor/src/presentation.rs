@@ -34,6 +34,25 @@ const GRAPHICS_STYLE_COLLECTION_TYPE: [u8; 16] = [
 const GRAPHICS_PRIMARY_COLOR_STYLE_TYPE: [u8; 16] = [
     0x0f, 0x56, 0x48, 0xaf, 0xd4, 0x11, 0xc7, 0x8d, 0x10, 0x00, 0xd5, 0x8d, 0xc0, 0x4a, 0x0a, 0xb5,
 ];
+const GRAPHICS_OVERLAY_WRAPPER_TYPE: [u8; 16] = [
+    0xd9, 0x8f, 0x4d, 0x82, 0xd4, 0x11, 0x67, 0x80, 0x10, 0x00, 0xd1, 0x8d, 0xc0, 0x4a, 0x0a, 0xb5,
+];
+const GRAPHICS_THREAD_TEXTURE_TYPE: [u8; 16] = [
+    0x6d, 0xf8, 0x33, 0x73, 0xd4, 0x11, 0xc3, 0x7d, 0x10, 0x00, 0xd1, 0x8d, 0xc0, 0x4a, 0x0a, 0xb5,
+];
+const GRAPHICS_OVERLAY_MATERIAL_TYPE: [u8; 16] = [
+    0x08, 0x86, 0xeb, 0x48, 0xd2, 0x11, 0x0c, 0x07, 0x60, 0x00, 0xf9, 0x9a, 0xc5, 0x36, 0x1a, 0xb0,
+];
+const GRAPHICS_OVERLAY_FRAME_TYPE: [u8; 16] = [
+    0xae, 0xf6, 0x2b, 0xb3, 0xd2, 0x11, 0xf4, 0x09, 0x60, 0x00, 0xf9, 0x9a, 0xc5, 0x36, 0x1a, 0xb0,
+];
+const GRAPHICS_OVERLAY_FLAG_TYPE: [u8; 16] = [
+    0xa5, 0xf6, 0x2b, 0xb3, 0xd2, 0x11, 0xf4, 0x09, 0x60, 0x00, 0xf9, 0x9a, 0xc5, 0x36, 0x1a, 0xb0,
+];
+
+const THREAD_OVERLAY_HEADER_VERSION: u32 = 100;
+const THREAD_TEXTURE_RESOURCE_ID: u32 = 43_001;
+const THREAD_TEXTURE_STYLE_TAG: u32 = 0x7bdc_8420;
 
 #[derive(Debug, Default)]
 pub(crate) struct PresentationInventory<'a> {
@@ -42,9 +61,16 @@ pub(crate) struct PresentationInventory<'a> {
     pub(crate) graphics_faces: Vec<Located<PmGraphicsFace>>,
     pub(crate) graphics_style_collections: Vec<Located<PmGraphicsStyleCollection>>,
     pub(crate) graphics_primary_color_styles: Vec<Located<PmGraphicsPrimaryColorStyle>>,
+    pub(crate) graphics_thread_overlays: Vec<Located<PmGraphicsThreadOverlay>>,
     pub(crate) issues: Vec<RecordIssue>,
     pub(crate) reference_targets: RecordReferenceTargets,
 }
+
+/// A validated `PmGraphics` cosmetic-thread overlay wrapper (`d98f4d82...`)
+/// whose empty primary style collection establishes that the face carries no
+/// primary-color override.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PmGraphicsThreadOverlay;
 
 #[derive(Debug)]
 pub(crate) struct PmGraphicsPrimaryColorStyle {
@@ -355,6 +381,7 @@ fn project_face_bindings(
             .or_insert_with(Vec::new)
             .push(style);
     }
+    let thread_overlays = crate::record_identity::record_index(&inventory.graphics_thread_overlays);
     for (face_id, key) in ordered_face_keys {
         let Some(records) = graphics_faces.get(key) else {
             continue;
@@ -396,6 +423,20 @@ fn project_face_bindings(
         };
         if collection.style_references.references().is_empty() {
             continue;
+        }
+        if let [only_ref] = collection.style_references.references() {
+            if let Some(ordinal) = inventory
+                .reference_targets
+                .resolve(collection.identity.segment_token.as_str(), only_ref.index())
+            {
+                if thread_overlays
+                    .get(&(collection.identity.segment_token.as_str(), ordinal))
+                    .and_then(|entry| entry.as_ref())
+                    .is_some()
+                {
+                    continue;
+                }
+            }
         }
         let mut color_styles = Vec::new();
         let mut additional_styles = false;
@@ -483,6 +524,7 @@ pub(crate) fn inventory<'a>(
     let mut graphics_faces = Vec::new();
     let mut graphics_style_collections = Vec::new();
     let mut graphics_primary_color_styles = Vec::new();
+    let mut graphics_thread_overlays = Vec::new();
     let mut issues = Vec::new();
     let mut reference_targets = RecordReferenceTargets::default();
     for (segment, version, table) in
@@ -493,10 +535,17 @@ pub(crate) fn inventory<'a>(
             version,
             table.records.iter().map(|record| record.ordinal),
         );
+        let mut has_overlay_wrapper = false;
         for record in &table.records {
             let token = segment.pair.token.key();
             let ordinal = record.ordinal;
             let parsed = match record.type_id {
+                GRAPHICS_OVERLAY_WRAPPER_TYPE
+                    if segment.kind == SegmentKind::PmGraphics && version > 14 =>
+                {
+                    has_overlay_wrapper = true;
+                    continue;
+                }
                 DEFAULT_STYLE_TYPE => parse_default_style(record.payload, version).map(|value| {
                     push_presentation_record(
                         &mut default_styles,
@@ -564,6 +613,15 @@ pub(crate) fn inventory<'a>(
                 )?;
             }
         }
+        if has_overlay_wrapper {
+            collect_thread_overlays(
+                segment.pair.token.key(),
+                version,
+                table,
+                &reference_targets,
+                &mut graphics_thread_overlays,
+            );
+        }
     }
     Ok(PresentationInventory {
         default_styles,
@@ -571,9 +629,189 @@ pub(crate) fn inventory<'a>(
         graphics_faces,
         graphics_style_collections,
         graphics_primary_color_styles,
+        graphics_thread_overlays,
         issues,
         reference_targets,
     })
+}
+
+fn collect_thread_overlays(
+    token: &IdentityKey,
+    version: u8,
+    table: &crate::records::RseRecordTable<'_>,
+    reference_targets: &RecordReferenceTargets,
+    out: &mut Vec<Located<PmGraphicsThreadOverlay>>,
+) {
+    let mut by_ordinal = std::collections::HashMap::with_capacity(table.records.len());
+    for record in &table.records {
+        by_ordinal
+            .entry(record.ordinal)
+            .or_insert_with(Vec::new)
+            .push(record);
+    }
+    let unique_record = |reference: PmDcReference, expected_type: [u8; 16]| {
+        if reference.qualified() {
+            return None;
+        }
+        let ordinal = reference_targets.resolve(token.as_str(), reference.index())?;
+        let [record] = by_ordinal.get(&ordinal)?.as_slice() else {
+            return None;
+        };
+        (record.type_id == expected_type).then_some(*record)
+    };
+    for record in &table.records {
+        if record.type_id != GRAPHICS_OVERLAY_WRAPPER_TYPE {
+            continue;
+        }
+        let Some([primary_ref, overlay_ref]) =
+            parse_graphics_overlay_wrapper(record.payload, version)
+        else {
+            continue;
+        };
+        let Some(primary_rec) = unique_record(primary_ref, GRAPHICS_STYLE_COLLECTION_TYPE) else {
+            continue;
+        };
+        let Ok(primary_col) = parse_graphics_style_collection(primary_rec.payload, version) else {
+            continue;
+        };
+        if !primary_col.style_references.references().is_empty() {
+            continue;
+        }
+        let Some(overlay_rec) = unique_record(overlay_ref, GRAPHICS_STYLE_COLLECTION_TYPE) else {
+            continue;
+        };
+        let Ok(overlay_col) = parse_graphics_style_collection(overlay_rec.payload, version) else {
+            continue;
+        };
+        let [texture_ref, material_ref, frame_a_ref, frame_b_ref, flag_ref] =
+            overlay_col.style_references.references()
+        else {
+            continue;
+        };
+        let Some(texture_rec) = unique_record(*texture_ref, GRAPHICS_THREAD_TEXTURE_TYPE) else {
+            continue;
+        };
+        if !valid_graphics_thread_texture(texture_rec.payload) {
+            continue;
+        }
+        let Some(material_rec) = unique_record(*material_ref, GRAPHICS_OVERLAY_MATERIAL_TYPE)
+        else {
+            continue;
+        };
+        if !valid_graphics_overlay_material(material_rec.payload) {
+            continue;
+        }
+        let Some(frame_a_rec) = unique_record(*frame_a_ref, GRAPHICS_OVERLAY_FRAME_TYPE) else {
+            continue;
+        };
+        let Some(frame_b_rec) = unique_record(*frame_b_ref, GRAPHICS_OVERLAY_FRAME_TYPE) else {
+            continue;
+        };
+        if !valid_graphics_overlay_frame(frame_a_rec.payload)
+            || !valid_graphics_overlay_frame(frame_b_rec.payload)
+        {
+            continue;
+        }
+        let Some(flag_rec) = unique_record(*flag_ref, GRAPHICS_OVERLAY_FLAG_TYPE) else {
+            continue;
+        };
+        if !valid_graphics_overlay_flag(flag_rec.payload) {
+            continue;
+        }
+        push_presentation_record(
+            out,
+            PmGraphicsThreadOverlay,
+            record.type_id,
+            token,
+            record.ordinal,
+        );
+    }
+}
+
+fn parse_graphics_overlay_wrapper(source: View<'_>, version: u8) -> Option<[PmDcReference; 2]> {
+    if version <= 14 {
+        return None;
+    }
+    let mut cursor = Cursor::scoped("Inventor presentation", source);
+    if cursor.u32("graphics overlay wrapper header").ok()? != 1 {
+        return None;
+    }
+    let children = cursor
+        .paired_reference_list(2, "graphics overlay wrapper", Cursor::u32_array::<2>)
+        .ok()?;
+    let [first, second] = children.references() else {
+        return None;
+    };
+    if cursor.u32("graphics overlay wrapper tail").ok()? != 1 {
+        return None;
+    }
+    cursor.finish("graphics overlay wrapper").ok()?;
+    Some([*first, *second])
+}
+
+fn valid_graphics_thread_texture(source: View<'_>) -> bool {
+    let mut cursor = Cursor::scoped("Inventor presentation", source);
+    let header_ok = matches!(
+        cursor.u32("thread texture version"),
+        Ok(THREAD_OVERLAY_HEADER_VERSION)
+    ) && matches!(cursor.u32("thread texture mode"), Ok(1))
+        && matches!(
+            cursor.u32("thread texture resource id"),
+            Ok(THREAD_TEXTURE_RESOURCE_ID)
+        )
+        && matches!(cursor.u8("thread texture flag"), Ok(1))
+        && matches!(
+            cursor.u32("thread texture style tag"),
+            Ok(THREAD_TEXTURE_STYLE_TAG)
+        );
+    header_ok
+        && cursor.f64("thread texture density").is_ok()
+        && cursor.f64("thread texture scale").is_ok()
+        && matches!(cursor.u32("thread texture tail"), Ok(0))
+        && cursor.finish("thread texture").is_ok()
+}
+
+fn valid_graphics_overlay_material(source: View<'_>) -> bool {
+    let mut cursor = Cursor::scoped("Inventor presentation", source);
+    let Ok(version) = cursor.u32("overlay material version") else {
+        return false;
+    };
+    if version != THREAD_OVERLAY_HEADER_VERSION {
+        return false;
+    }
+    for _ in 0..21 {
+        if cursor.finite_f32("overlay material component").is_err() {
+            return false;
+        }
+    }
+    matches!(cursor.u8("overlay material state"), Ok(0))
+        && cursor.finish("overlay material").is_ok()
+}
+
+fn valid_graphics_overlay_frame(source: View<'_>) -> bool {
+    let mut cursor = Cursor::scoped("Inventor presentation", source);
+    if !matches!(
+        cursor.u32("overlay frame version"),
+        Ok(THREAD_OVERLAY_HEADER_VERSION)
+    ) || !matches!(cursor.u32("overlay frame state"), Ok(0))
+    {
+        return false;
+    }
+    for _ in 0..9 {
+        if cursor.f64("overlay frame value").is_err() {
+            return false;
+        }
+    }
+    cursor.finish("overlay frame").is_ok()
+}
+
+fn valid_graphics_overlay_flag(source: View<'_>) -> bool {
+    let mut cursor = Cursor::scoped("Inventor presentation", source);
+    matches!(
+        cursor.u32("overlay flag version"),
+        Ok(THREAD_OVERLAY_HEADER_VERSION)
+    ) && matches!(cursor.u16("overlay flag state"), Ok(1))
+        && cursor.finish("overlay flag").is_ok()
 }
 
 fn push_presentation_record<T>(
@@ -1818,5 +2056,234 @@ mod tests {
         bytes.extend(45_u16.to_le_bytes());
         bytes.push(46);
         bytes
+    }
+
+    fn overlay_wrapper_bytes(primary_ref: u32, overlay_ref: u32, tail: u32) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(2_u16.to_le_bytes());
+        bytes.extend(0x3000_u16.to_le_bytes());
+        bytes.extend(2_u32.to_le_bytes());
+        bytes.extend(2_u32.to_le_bytes());
+        bytes.extend(0x1000_0000_u32.to_le_bytes());
+        bytes.extend(primary_ref.to_le_bytes());
+        bytes.extend(overlay_ref.to_le_bytes());
+        bytes.extend(tail.to_le_bytes());
+        bytes
+    }
+
+    fn style_collection_bytes(refs: &[u32]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(2_u16.to_le_bytes());
+        bytes.extend(0x3000_u16.to_le_bytes());
+        bytes.extend(u32::try_from(refs.len()).expect("len").to_le_bytes());
+        if !refs.is_empty() {
+            bytes.extend(u32::try_from(refs.len()).expect("len").to_le_bytes());
+            bytes.extend(0x1000_0000_u32.to_le_bytes());
+            for reference in refs {
+                bytes.extend(reference.to_le_bytes());
+            }
+        }
+        bytes
+    }
+
+    fn thread_texture_bytes(resource_id: u32, style_tag: u32, density: f64) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(100_u32.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(resource_id.to_le_bytes());
+        bytes.push(1);
+        bytes.extend(style_tag.to_le_bytes());
+        bytes.extend(density.to_le_bytes());
+        bytes.extend(1.25_f64.to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+        bytes
+    }
+
+    fn overlay_material_bytes(state: u8) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(100_u32.to_le_bytes());
+        for value in [1.0_f32; 21] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.push(state);
+        bytes
+    }
+
+    fn overlay_frame_bytes(value: f64) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(100_u32.to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+        for _ in 0..9 {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn overlay_flag_bytes(state: u16) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(100_u32.to_le_bytes());
+        bytes.extend(state.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn cosmetic_thread_overlay_resolves_without_color_override_loss() {
+        let mut inventory = face_override_inventory(42, true);
+        inventory.graphics_primary_color_styles.clear();
+        inventory.graphics_thread_overlays.push(Located::new(
+            super::PmGraphicsThreadOverlay,
+            crate::record_identity::RecordTypeId::from_bytes(super::GRAPHICS_OVERLAY_WRAPPER_TYPE),
+            cadmpeg_ir::identity_key!("graphics").clone(),
+            6,
+        ));
+        let projection = project_face(&inventory);
+        assert!(projection.bindings.is_empty());
+        assert!(projection.appearances.is_empty());
+        assert!(projection.unresolved_face_overrides.is_empty());
+
+        // An overlay wrapper alongside another style ref still fails closed.
+        inventory.graphics_style_collections[0].edit(|collection| {
+            collection.style_references = PmDcPairedReferenceList::new(
+                Some([2, 0x1000_0000]),
+                vec![
+                    PmDcReference::new(7, false).expect("overlay ref"),
+                    PmDcReference::new(9, false).expect("extra ref"),
+                ],
+            )
+            .expect("paired references");
+        });
+        let projection = project_face(&inventory);
+        assert_eq!(
+            projection
+                .unresolved_face_overrides
+                .get(&super::UnresolvedCause::ColorStyle)
+                .map(|count| count.get()),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn collect_thread_overlays_admits_exact_shape_and_refuses_variants() {
+        let record_frame = |ordinal: u32, type_id: [u8; 16], data: &'static [u8]| {
+            let mut record = crate::records::RseRecordFrame::empty(type_id, ordinal);
+            record.payload = View::over_retained(data);
+            record
+        };
+        let leak = |bytes: Vec<u8>| -> &'static [u8] { Box::leak(bytes.into_boxed_slice()) };
+        let wrapper = leak(overlay_wrapper_bytes(2, 3, 1));
+        let primary = leak(style_collection_bytes(&[]));
+        let overlay = leak(style_collection_bytes(&[4, 5, 6, 7, 8]));
+        let texture = leak(thread_texture_bytes(
+            super::THREAD_TEXTURE_RESOURCE_ID,
+            super::THREAD_TEXTURE_STYLE_TAG,
+            -20.0,
+        ));
+        let material = leak(overlay_material_bytes(0));
+        let frame = leak(overlay_frame_bytes(1.0));
+        let flag = leak(overlay_flag_bytes(1));
+        let build_table = |records: Vec<crate::records::RseRecordFrame<'static>>| {
+            crate::records::RseRecordTable {
+                records,
+                unread: Vec::new(),
+                stream_trailer: View::over_retained(&[]),
+            }
+        };
+        let token = cadmpeg_ir::identity_key!("graphics");
+        let run = |table: &crate::records::RseRecordTable<'_>, version: u8| {
+            let mut targets = super::RecordReferenceTargets::default();
+            targets.add_segment(
+                token.as_str(),
+                version,
+                table.records.iter().map(|r| r.ordinal),
+            );
+            let mut out = Vec::new();
+            super::collect_thread_overlays(&token, version, table, &targets, &mut out);
+            out
+        };
+        let good = build_table(vec![
+            record_frame(0, super::GRAPHICS_OVERLAY_WRAPPER_TYPE, wrapper),
+            record_frame(1, GRAPHICS_STYLE_COLLECTION_TYPE, primary),
+            record_frame(2, GRAPHICS_STYLE_COLLECTION_TYPE, overlay),
+            record_frame(3, super::GRAPHICS_THREAD_TEXTURE_TYPE, texture),
+            record_frame(4, super::GRAPHICS_OVERLAY_MATERIAL_TYPE, material),
+            record_frame(5, super::GRAPHICS_OVERLAY_FRAME_TYPE, frame),
+            record_frame(6, super::GRAPHICS_OVERLAY_FRAME_TYPE, frame),
+            record_frame(7, super::GRAPHICS_OVERLAY_FLAG_TYPE, flag),
+        ]);
+        assert_eq!(run(&good, 25).len(), 1);
+        assert!(run(&good, 14).is_empty());
+
+        let non_empty_primary = build_table(vec![
+            record_frame(0, super::GRAPHICS_OVERLAY_WRAPPER_TYPE, wrapper),
+            record_frame(
+                1,
+                GRAPHICS_STYLE_COLLECTION_TYPE,
+                leak(style_collection_bytes(&[4])),
+            ),
+            record_frame(2, GRAPHICS_STYLE_COLLECTION_TYPE, overlay),
+            record_frame(3, super::GRAPHICS_THREAD_TEXTURE_TYPE, texture),
+            record_frame(4, super::GRAPHICS_OVERLAY_MATERIAL_TYPE, material),
+            record_frame(5, super::GRAPHICS_OVERLAY_FRAME_TYPE, frame),
+            record_frame(6, super::GRAPHICS_OVERLAY_FRAME_TYPE, frame),
+            record_frame(7, super::GRAPHICS_OVERLAY_FLAG_TYPE, flag),
+        ]);
+        assert!(run(&non_empty_primary, 25).is_empty());
+
+        let bad_texture = build_table(vec![
+            record_frame(0, super::GRAPHICS_OVERLAY_WRAPPER_TYPE, wrapper),
+            record_frame(1, GRAPHICS_STYLE_COLLECTION_TYPE, primary),
+            record_frame(2, GRAPHICS_STYLE_COLLECTION_TYPE, overlay),
+            record_frame(
+                3,
+                super::GRAPHICS_THREAD_TEXTURE_TYPE,
+                leak(thread_texture_bytes(
+                    999,
+                    super::THREAD_TEXTURE_STYLE_TAG,
+                    -20.0,
+                )),
+            ),
+            record_frame(4, super::GRAPHICS_OVERLAY_MATERIAL_TYPE, material),
+            record_frame(5, super::GRAPHICS_OVERLAY_FRAME_TYPE, frame),
+            record_frame(6, super::GRAPHICS_OVERLAY_FRAME_TYPE, frame),
+            record_frame(7, super::GRAPHICS_OVERLAY_FLAG_TYPE, flag),
+        ]);
+        assert!(run(&bad_texture, 25).is_empty());
+
+        let nan_texture = build_table(vec![
+            record_frame(0, super::GRAPHICS_OVERLAY_WRAPPER_TYPE, wrapper),
+            record_frame(1, GRAPHICS_STYLE_COLLECTION_TYPE, primary),
+            record_frame(2, GRAPHICS_STYLE_COLLECTION_TYPE, overlay),
+            record_frame(
+                3,
+                super::GRAPHICS_THREAD_TEXTURE_TYPE,
+                leak(thread_texture_bytes(
+                    super::THREAD_TEXTURE_RESOURCE_ID,
+                    super::THREAD_TEXTURE_STYLE_TAG,
+                    f64::NAN,
+                )),
+            ),
+            record_frame(4, super::GRAPHICS_OVERLAY_MATERIAL_TYPE, material),
+            record_frame(5, super::GRAPHICS_OVERLAY_FRAME_TYPE, frame),
+            record_frame(6, super::GRAPHICS_OVERLAY_FRAME_TYPE, frame),
+            record_frame(7, super::GRAPHICS_OVERLAY_FLAG_TYPE, flag),
+        ]);
+        assert!(run(&nan_texture, 25).is_empty());
+
+        let bad_flag = build_table(vec![
+            record_frame(0, super::GRAPHICS_OVERLAY_WRAPPER_TYPE, wrapper),
+            record_frame(1, GRAPHICS_STYLE_COLLECTION_TYPE, primary),
+            record_frame(2, GRAPHICS_STYLE_COLLECTION_TYPE, overlay),
+            record_frame(3, super::GRAPHICS_THREAD_TEXTURE_TYPE, texture),
+            record_frame(4, super::GRAPHICS_OVERLAY_MATERIAL_TYPE, material),
+            record_frame(5, super::GRAPHICS_OVERLAY_FRAME_TYPE, frame),
+            record_frame(6, super::GRAPHICS_OVERLAY_FRAME_TYPE, frame),
+            record_frame(
+                7,
+                super::GRAPHICS_OVERLAY_FLAG_TYPE,
+                leak(overlay_flag_bytes(2)),
+            ),
+        ]);
+        assert!(run(&bad_flag, 25).is_empty());
     }
 }

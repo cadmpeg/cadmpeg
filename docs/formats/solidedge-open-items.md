@@ -920,6 +920,32 @@ bytes, operand entries and trailing value block.
 
 **Need.** Save a part with a multi-seed fast mirror and a multi-seed fast pattern, then delete the sole mirrored seed in a copy (leaving an empty fast mirror if retained) and compare the carrier seed list, trailing carrier bytes, and `SolidEdge/MNKR_ATTR_CID` and `MONIKER/MONIKER_DATA_ATTRIB` face attributes.
 
+### DR-5494. Stored result of an older feature
+
+**Question.** Which listed faces close an open profile when the protrusion
+creates a closing face? Does the box at the end of an older feature object
+enclose the body after that feature when the part has several bodies? What
+selects the long or short box form? Where do current feature classes store
+these results?
+
+**Known.** The older `PartObject` class can hold face geometry records with a
+`u32` count 9 bytes before the first geometry class identifier (§6.7). A finite
+protrusion can list one face per profile curve and two end faces. A partial
+revolution has two ends, and a full revolution has none. Equality with this
+count is read as closure by earlier faces, with
+`feature.open-profile-closure-assumed`. The object can end with two `f64[3]`
+box corners in metres. A long 84-byte form has a 12-byte prefix
+`00 00 00 00 88 00 00 0b 00 00 00 00` and a 24-byte zero suffix. A short
+64-byte form has a 12-byte zero prefix and a four-byte zero suffix. The box is
+read as the body box after the feature, with `feature.body-box-assumed`.
+
+**Need.** Save an open protrusion that ends on the earlier body, then move an
+end outside that body so that a new face closes it. Compare the face list and
+the stored profile side. Save an older part with two separate bodies and a
+suppressed intermediate feature. Compare each feature box with each body at
+its rollback position. Save the same open protrusion in older and current
+versions and compare the feature records.
+
 ### DR-5237. Edge sets of a chamfer with two sizes
 
 **Question.** Where does a chamfer of type `42` or `43` with several edge sets store its reference faces, its second setback and its angle?
