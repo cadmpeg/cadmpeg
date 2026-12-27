@@ -60,15 +60,14 @@ pub(super) fn size(key: &str) -> PmiAnnotation {
 fn line(id: &str, x: f64) -> Curve {
     let line = LineCurve::try_new(Point3::new(x, 40.0, 50.0), Vector3::new(0.0, 1.0, 0.0));
     let mut curve = Curve {
-        id: CurveId::mint(id).expect("identity"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line.expect("line"))),
-        source_object: Some(cadmpeg_ir::SourceObjectAssociation {
-            format: cadmpeg_ir::codec_id!("step"),
-            geometry_role: None,
-            object_id: cadmpeg_core::nonblank_literal!("1"),
-            instance_path: Vec::new(),
-        }),
-        parameter_range: None,
+        source_object: Some(cadmpeg_ir::SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("step"),
+            cadmpeg_core::nonblank_literal!("1"),
+        )),
+        ..Curve::new(
+            CurveId::mint(id).expect("identity"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(line.expect("line"))),
+        )
     };
     curve.parameter_range = json::from_value(cadmpeg_core::json!([0.0, 7.0])).expect("range");
     curve
