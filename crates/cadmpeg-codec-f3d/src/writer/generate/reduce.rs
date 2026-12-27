@@ -2903,7 +2903,7 @@ mod tests {
                 })),
                 SketchSolve::new(EvaluationStatus::Current),
             );
-            sketch.native_ref = Some(Identity::mint(format!("test:native:{name}")).unwrap());
+            sketch.native_ref = Some(Identity::new(format!("f3d:design:sketch#{name}")).unwrap());
             (fid, feat, sketch)
         };
         let (fid_a, feat_a, sketch_a) = make_sketch("a", false);
@@ -2937,8 +2937,8 @@ mod tests {
             reduction.sketch_shapes = SketchShapes::Omitted {
                 before: Box::new(before),
                 shapes: vec![
-                    (wire_a.to_string(), "test:native:a".to_owned()),
-                    (wire_b.to_string(), "test:native:b".to_owned()),
+                    (wire_a.to_string(), "f3d:design:sketch#a".to_owned()),
+                    (wire_b.to_string(), "f3d:design:sketch#b".to_owned()),
                 ],
             };
             reduction
