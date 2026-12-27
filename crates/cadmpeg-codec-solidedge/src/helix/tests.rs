@@ -148,6 +148,41 @@ fn a_spline_profile_gives_the_radial_direction() {
     assert_vector([x.x, x.y, x.z], [0.0, 1.0, 0.0]);
 }
 
+/// A closed spline whose seam lies beside the line from the axis to its middle
+/// (§6.5: the profile centre sets the frame x axis).
+#[test]
+fn a_closed_spline_profile_is_centred_on_its_curve_and_not_on_its_seam() {
+    const POLES: &[[f64; 2]] = &[
+        [0.0, 0.010],
+        [0.0, 0.014],
+        [0.008, 0.014],
+        [0.008, 0.006],
+        [0.0, 0.006],
+        [0.0, 0.010],
+    ];
+    let result = decode(helix_document(
+        &XY,
+        &[Member2d::Spline(
+            POLES,
+            &[(4, 0.0), (1, 0.25), (1, 0.75), (4, 1.0)],
+        )],
+        &HelixSpec {
+            axis_direction: [0.0, 0.0, 1.0],
+            ..HelixSpec::default()
+        },
+    ));
+    let frame = sweep_of(&result)
+        .helix
+        .placement
+        .resolved
+        .as_ref()
+        .expect("synthetic helix value");
+    let x = cadmpeg_ir::math::Vector3::from(frame.x_axis);
+    // The curve is its own mirror image about v = 10 and lies in 0 < u < 8.
+    let middle = x.x / x.y * 10.0;
+    assert!((2.0..6.0).contains(&middle), "centre u = {middle}");
+}
+
 fn unread(result: &DecodeResult) {
     assert!(matches!(
         &result.ir().design.features[0].definition.operation,
@@ -426,12 +461,115 @@ fn singular_or_larger_pitch_ratios_are_invalid() {
     }
 }
 
+#[test]
+fn a_radius_taper_can_start_or_end_at_radius_zero() {
+    for radii in [[0.005, 0.0], [0.0, 0.005]] {
+        for side in [Slot::Empty, Slot::Double(4.0), Slot::Double(5.0)] {
+            let result = helix(&HelixSpec {
+                radii,
+                taper_side: side,
+                ..HelixSpec::default()
+            });
+            let HelixShape::Helix {
+                taper:
+                    Some(cadmpeg_ir::design::ops::swept::HelixTaper::Radius(
+                        cadmpeg_ir::design::ops::shared::Law::Linear {
+                            start: Some(Dimension::Literal(start)),
+                            end: Some(Dimension::Literal(end)),
+                        },
+                    )),
+                ..
+            } = &sweep_of(&result).helix.shape
+            else {
+                panic!("expected radius taper")
+            };
+            assert!((start.get() - radii[0] * 1000.0).abs() <= EPS_VALUE);
+            assert!((end.get() - radii[1] * 1000.0).abs() <= EPS_VALUE);
+        }
+    }
+}
+
+/// §6.5: with an end pitch, the pitch ratio does not change the pitch.
+#[test]
+fn a_pitch_ratio_beside_an_end_pitch_has_no_limit() {
+    let result = helix(&HelixSpec {
+        pitch_options: [0.004, 0.6],
+        turns: 4.0,
+        ..HelixSpec::default()
+    });
+    assert!(!codes(&result).contains(&"feature.helix-pitch-invalid".to_owned()));
+    assert!(matches!(
+        sweep_of(&result).helix.shape,
+        HelixShape::Helix {
+            law: Some(HelixLaw::PitchHeight { .. }),
+            ..
+        }
+    ));
+}
+
+/// §6.5: the height of a variable pitch is `(p+e)*N/2` or `p*N/(1-r*N/2)`.
+#[test]
+fn an_axis_length_gives_the_turns_and_the_pitch_of_a_variable_pitch() {
+    let revolutions = |result: &DecodeResult| {
+        let value = sweep_of(result)
+            .native_options
+            .iter()
+            .find(|(key, _)| key.as_str() == "solidedge:revolutions")
+            .expect("revolutions")
+            .1;
+        let NativeOption::Real(Dimension::Literal(value)) = value else {
+            panic!("expected a real revolution count")
+        };
+        value.get()
+    };
+    let start_pitch = |result: &DecodeResult| {
+        let HelixShape::Helix {
+            law: Some(HelixLaw::Native(law)),
+            ..
+        } = &sweep_of(result).helix.shape
+        else {
+            panic!("expected a native pitch law")
+        };
+        law.as_str()
+            .strip_prefix("z(t) = ")
+            .and_then(|law| law.split('*').next())
+            .and_then(|pitch| pitch.parse::<f64>().ok())
+            .expect("start pitch")
+    };
+    let decode = |pitch, turns, options| {
+        helix_with_options(
+            "JMHelixProtrusionFunction",
+            [0.0, pitch, turns],
+            Some(0.03),
+            options,
+        )
+    };
+    let end_pitch = decode(0.002, 0.0, [0.004, 0.0]);
+    assert!((revolutions(&end_pitch) - 10.0).abs() <= EPS_VALUE);
+    let end_pitch = decode(0.0, 10.0, [0.004, 0.0]);
+    assert!((start_pitch(&end_pitch) - 2.0).abs() <= EPS_VALUE);
+    // 2 mm * 10 / (1 - r * 10 / 2) = 30 mm for r = 1/15.
+    let ratio = decode(0.002, 0.0, [0.0, 1.0 / 15.0]);
+    assert!((revolutions(&ratio) - 10.0).abs() <= EPS_VALUE);
+    let ratio = decode(0.0, 10.0, [0.0, 1.0 / 15.0]);
+    assert!((start_pitch(&ratio) - 2.0).abs() <= EPS_VALUE);
+}
+
 fn helix_cutout_with_axis_length(
     function: &str,
     height: f64,
     pitch: f64,
     turns: f64,
     axis_length: Option<f64>,
+) -> DecodeResult {
+    helix_with_options(function, [height, pitch, turns], axis_length, [0.0; 2])
+}
+
+fn helix_with_options(
+    function: &str,
+    [height, pitch, turns]: [f64; 3],
+    axis_length: Option<f64>,
+    [end_pitch, pitch_ratio]: [f64; 2],
 ) -> DecodeResult {
     use crate::test_support::{
         feature_with_groups, part_body_with_profile, profile_group, slot_object, Object,
@@ -474,6 +612,8 @@ fn helix_cutout_with_axis_length(
         (212, pitch),
         (240, turns),
         (268, 2.0),
+        (408, end_pitch),
+        (436, pitch_ratio),
         (520, 1.0),
     ]
     .into_iter()

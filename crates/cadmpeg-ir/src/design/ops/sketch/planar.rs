@@ -5,6 +5,7 @@ use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 
 use super::{DefiningRole, PlanarCurve};
 use crate::design::stated_relation::CurvePoint;
+use crate::eval::sketch_offset::EndFrames;
 use crate::eval::{
     finite_or_refusal, nurbs_pcurve_contains_point, nurbs_pcurve_parameter_domain, nurbs_pcurve_uv,
 };
@@ -224,6 +225,35 @@ impl PlanarCurve {
             u: origin.u + x * cos - y * sin,
             v: origin.v + x * sin + y * cos,
         })
+    }
+
+    /// The end frames of a clamped spline or of a part of an ellipse. `None`
+    /// for every other curve.
+    #[must_use]
+    pub fn end_frames(&self) -> Option<EndFrames> {
+        match self {
+            Self::Nurbs(spline) => EndFrames::of_clamped(spline),
+            Self::Ellipse {
+                center,
+                major,
+                radii,
+                range: Some(range),
+            } => {
+                let [mu, mv] = major.get();
+                let [a, b] = radii.map(PositiveLength::get);
+                EndFrames::new(range.map(|angle| {
+                    let (sin, cos) = angle.get().portable_sin_cos();
+                    [
+                        Point2::new(
+                            center.u + a * cos * mu - b * sin * mv,
+                            center.v + a * cos * mv + b * sin * mu,
+                        ),
+                        Point2::new(-a * sin * mu - b * cos * mv, -a * sin * mv + b * cos * mu),
+                    ]
+                }))
+            }
+            _ => None,
+        }
     }
 
     /// Whether `point` lies within `tolerance` of the curve and of its bounds.

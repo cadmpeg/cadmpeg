@@ -538,7 +538,7 @@ fn stamped_law_intcurve_round_trips_byte_exactly() {
         LawExpression::TransformVec { .. }
     ));
 
-    let solved = decoded
+    let owner = decoded
         .ir()
         .geometry
         .curves
@@ -546,23 +546,16 @@ fn stamped_law_intcurve_round_trips_byte_exactly() {
         .find(|curve| {
             decoded.ir().geometry.procedural_curve_owner(&procedural.id) == Some(&curve.id)
         })
-        .and_then(|curve| match curve.geometry.solved_cache() {
-            Some(SolvedCurveGeometry::Nurbs(nurbs)) => Some(nurbs.clone()),
-            _ => None,
-        })
-        .expect("solved cache");
-    let owner = decoded
-        .ir()
-        .geometry
-        .procedural_curve_owner(&procedural.id)
         .expect("law curve owner");
+    assert!(matches!(
+        owner.geometry.solved_cache(),
+        Some(SolvedCurveGeometry::Nurbs(_))
+    ));
     let mut regenerated = Vec::new();
     crate::writer::generate::native_geometry::native_procedural_curve(
         &mut regenerated,
-        decoded.ir(),
-        &crate::writer::generate::native_geometry::ProceduralOwners::new(decoded.ir()),
+        &crate::writer::generate::native_geometry::Carriers::new(&decoded.ir().geometry),
         owner,
-        &solved,
         false,
     )
     .expect("regenerate stamped law curve");
@@ -597,7 +590,7 @@ fn legacy_law_intcurve_round_trips_byte_exactly() {
         .position(|window| window == b"law_int_cur")
         .unwrap()
         - 3;
-    let solved = decoded
+    let owner = decoded
         .ir()
         .geometry
         .curves
@@ -605,23 +598,16 @@ fn legacy_law_intcurve_round_trips_byte_exactly() {
         .find(|curve| {
             decoded.ir().geometry.procedural_curve_owner(&procedural.id) == Some(&curve.id)
         })
-        .and_then(|curve| match curve.geometry.solved_cache() {
-            Some(SolvedCurveGeometry::Nurbs(nurbs)) => Some(nurbs.clone()),
-            _ => None,
-        })
-        .expect("solved cache");
-    let owner = decoded
-        .ir()
-        .geometry
-        .procedural_curve_owner(&procedural.id)
         .expect("law curve owner");
+    assert!(matches!(
+        owner.geometry.solved_cache(),
+        Some(SolvedCurveGeometry::Nurbs(_))
+    ));
     let mut regenerated = Vec::new();
     crate::writer::generate::native_geometry::native_procedural_curve(
         &mut regenerated,
-        decoded.ir(),
-        &crate::writer::generate::native_geometry::ProceduralOwners::new(decoded.ir()),
+        &crate::writer::generate::native_geometry::Carriers::new(&decoded.ir().geometry),
         owner,
-        &solved,
         false,
     )
     .expect("regenerate legacy law curve");

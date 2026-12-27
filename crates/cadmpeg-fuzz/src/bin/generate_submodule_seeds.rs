@@ -1773,7 +1773,9 @@ fn synthetic_scdoc_seed() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let mut cursor = std::io::Cursor::new(Vec::new());
     {
         let mut writer = zip::ZipWriter::new(&mut cursor);
-        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let opts = SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored)
+            .last_modified_time(zip::DateTime::default());
         writer.start_file("docProps/app.xml", opts)?;
         writer.write_all(
             br#"<?xml version="1.0"?><Properties xmlns="http://www.spaceclaim.com/designDocument/appProperties"><Application>SpaceClaim</Application><LengthType>MM</LengthType><AppVersion>1.0.0.0</AppVersion></Properties>"#,
