@@ -1098,7 +1098,13 @@ fn scan_viewport_userdata(
                 has_untyped_content = true;
             }
             TCODE_CLASS_END => {
-                require_short_zero(&child, TCODE_CLASS_END)?;
+                require_short_zero(&child, TCODE_CLASS_END).map_err(|error| match error {
+                    FramingError::Structural { .. } => FramingError::structural(
+                        child.header_start,
+                        "view viewport userdata class end must be a short zero chunk",
+                    ),
+                    other => other,
+                })?;
                 return Ok(ViewportUserdataScan {
                     children,
                     has_untyped_content,

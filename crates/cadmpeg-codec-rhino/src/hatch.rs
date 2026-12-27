@@ -601,7 +601,7 @@ pub(crate) mod tests {
             range: 0..payload.len(),
             version: (2, 2),
             class_uuid: GRADIENT_COLOR_DATA,
-            item_uuid: Uuid::nil(),
+            item_uuid: GRADIENT_COLOR_DATA,
             copy_count: 1,
             transform_range: 0..0,
             application_uuid: None,
