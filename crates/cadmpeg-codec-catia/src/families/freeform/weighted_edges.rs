@@ -78,7 +78,7 @@ struct Plan {
     curve: usize,
     procedure: usize,
     face_pcurves: Vec<FacePcurve>,
-    curve_cache: NurbsCurve,
+    curve_cache: SolvedCurveGeometry,
     curve_range: ParameterInterval,
     plane_pcurve: Option<(usize, PcurveGeometry, ParameterInterval, usize)>,
     plane_fit_tolerance: Option<FitTolerance>,
@@ -673,6 +673,100 @@ fn build_general_lifted_plan(
             else {
                 continue;
             };
+            if let Some(conic) = super::standard_carriers::exact_analytic_conic_isoline(
+                &pcurve_raw,
+                &eval_surface,
+                &chart,
+                range,
+            ) {
+                let Some((forward_geom, forward_range, forward_pcurve)) =
+                    conic.into_curve_and_pcurve(false)
+                else {
+                    continue;
+                };
+                let mut lifted_endpoints = Vec::with_capacity(2);
+                for parameter in forward_range {
+                    let point = cadmpeg_ir::eval::finite_or_refusal(
+                        cadmpeg_ir::eval::decode::outer_refusal(
+                            cadmpeg_ir::eval::decode::curve_point(
+                                *ctx,
+                                &CurveGeometry::Solved(forward_geom.clone()),
+                                parameter,
+                            ),
+                        )?,
+                    )?;
+                    if let Some(point) = point {
+                        lifted_endpoints.push(point.get());
+                    }
+                }
+                let [first, last] = lifted_endpoints[..] else {
+                    continue;
+                };
+                let ends = [start_pos, end_pos];
+                let Some(sense) = sense_at_vertices([first, last], ends, |image, end| {
+                    endpoint_matches(image, ends[end], base_tols[end])
+                }) else {
+                    continue;
+                };
+                let (geom_out, raw_range, pcurve_out) = if sense == Sense::Reversed {
+                    let Some(conic_rev) = super::standard_carriers::exact_analytic_conic_isoline(
+                        &pcurve_raw,
+                        &eval_surface,
+                        &chart,
+                        range,
+                    ) else {
+                        continue;
+                    };
+                    let Some(reversed) = conic_rev.into_curve_and_pcurve(true) else {
+                        continue;
+                    };
+                    reversed
+                } else {
+                    (forward_geom, forward_range, forward_pcurve)
+                };
+                let Ok(curve_range) = ParameterInterval::new(raw_range) else {
+                    continue;
+                };
+                let attachable_pcurve = coedge_index
+                    .filter(|&ci| attach_nurbs_pcurve && ir.geometry.coedges[ci].pcurves.is_empty())
+                    .map(|ci| FacePcurve {
+                        coedge: ci,
+                        isoparametric: pcurve_isoparametric(&pcurve_out),
+                        geometry: pcurve_out,
+                        range: curve_range,
+                        source_pos: rep.byte_offset(),
+                        source_family: source_family(rep),
+                        terminal_inferred,
+                    });
+                match &mut chosen {
+                    None => {
+                        chosen = Some(Plan {
+                            edge: edge_index,
+                            curve: curve_index,
+                            procedure: procedure_index,
+                            face_pcurves: attachable_pcurve.into_iter().collect(),
+                            curve_cache: geom_out,
+                            curve_range,
+                            plane_pcurve: None,
+                            plane_fit_tolerance: None,
+                            plane_projection_gap: None,
+                        });
+                        break;
+                    }
+                    Some(plan) => {
+                        if let Some(entry) = attachable_pcurve {
+                            if !plan
+                                .face_pcurves
+                                .iter()
+                                .any(|pcurve| pcurve.coedge == entry.coedge)
+                            {
+                                plan.face_pcurves.push(entry);
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
             let Some((mut lifted, _)) = super::standard_carriers::lift_pcurve_to_3d(
                 ctx,
                 &pcurve_raw,
@@ -787,7 +881,7 @@ fn build_general_lifted_plan(
                         curve: curve_index,
                         procedure: procedure_index,
                         face_pcurves: attachable_pcurve.into_iter().collect(),
-                        curve_cache: lifted,
+                        curve_cache: SolvedCurveGeometry::Nurbs(lifted),
                         curve_range,
                         plane_pcurve: None,
                         plane_fit_tolerance: None,
@@ -1671,7 +1765,7 @@ pub(in crate::families) fn attach_with_journal(
                     } else {
                         Vec::new()
                     },
-                    curve_cache,
+                    curve_cache: SolvedCurveGeometry::Nurbs(curve_cache),
                     curve_range,
                     plane_pcurve,
                     plane_fit_tolerance,
@@ -1705,7 +1799,7 @@ pub(in crate::families) fn attach_with_journal(
         let CurveGeometry::Procedural { cache, .. } = &mut curve.geometry else {
             continue;
         };
-        *cache = Some(SolvedCurveGeometry::Nurbs(plan.curve_cache));
+        *cache = Some(plan.curve_cache);
         annotations.derived(&curve.id, "geometry")?;
         ir.geometry.edges[plan.edge].set_param_range(Some(plan.curve_range));
         annotations.derived(&ir.geometry.edges[plan.edge].id, "carrier")?;
@@ -2174,7 +2268,7 @@ mod tests {
         let expected = Point3::new(10.0 * angle.cos(), 10.0 * angle.sin(), 2.5);
         let lifted_pt = eval::decode::curve_point(
             EvaluationAdmission::Standard,
-            &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(plan.curve_cache)),
+            &CurveGeometry::Solved(plan.curve_cache),
             0.25,
         )
         .expect("lifted pt")
@@ -2182,6 +2276,7 @@ mod tests {
         assert!(lifted_pt.distance(expected) < 1.0e-4);
 
         assert_eq!(plan.face_pcurves.len(), 1);
+        assert_eq!(plan.face_pcurves[0].source_family, "consolidated_b21");
         let attached_pcurve = &plan.face_pcurves[0].geometry;
         let uv = eval::decode::pcurve_uv(EvaluationAdmission::Standard, attached_pcurve, 0.25)
             .expect("uv")

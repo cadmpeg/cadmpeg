@@ -1972,8 +1972,12 @@ impl DecodedFace<'_> {
         Some(patch)
     }
 
-    pub(super) fn recover_from_shell_edges(&self, edges: &BTreeMap<usize, &Use>) -> Option<Patch> {
-        shell_edges::recover(self, edges)
+    pub(super) fn recover_from_shell_edges(
+        &self,
+        edges: &BTreeMap<usize, &Use>,
+        refusal: &mut crate::nurbs::LaneRefusals,
+    ) -> Option<Patch> {
+        shell_edges::recover(self, edges, refusal)
     }
 
     fn trims(&self) -> impl Iterator<Item = &Trim> {

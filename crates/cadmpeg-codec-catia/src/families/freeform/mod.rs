@@ -2594,27 +2594,47 @@ fn attach_closed_two_edge_face(
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct FreeformSurfacePoolSource<'a> {
-    pub(super) data: &'a [u8],
-    pub(super) sources: &'a [Vec<crate::wire::records::SourceExtent>],
-    pub(super) edge_blocks: &'a crate::families::consolidated::records::EdgeBlockCache,
-    pub(super) predecoded_a5: Option<&'a [crate::families::a5a8::records::FreeformSurface]>,
+pub(in crate::families) struct FreeformSurfacePoolSource<'a> {
+    pub(in crate::families) data: &'a [u8],
+    pub(in crate::families) sources: &'a [Vec<crate::wire::records::SourceExtent>],
+    pub(in crate::families) edge_blocks: &'a crate::families::consolidated::records::EdgeBlockCache,
+    pub(in crate::families) predecoded_a5:
+        Option<&'a [crate::families::a5a8::records::FreeformSurface]>,
 }
 
-pub(super) fn append_freeform_surface_pools(
+pub(in crate::families) struct SharedFreeformPool {
+    pub(in crate::families) surfaces: Vec<crate::families::a5a8::records::FreeformSurface>,
+    pub(in crate::families) surface_ids: Vec<SurfaceId>,
+}
+
+impl SharedFreeformPool {
+    pub(in crate::families) fn as_pool<'a>(
+        &'a self,
+        surface_alias_tags: &'a HashMap<u32, Option<u32>>,
+        edge_blocks: &'a crate::families::consolidated::records::EdgeBlockCache,
+    ) -> FreeformSurfacePool<'a> {
+        FreeformSurfacePool {
+            surfaces: &self.surfaces,
+            surface_ids: &self.surface_ids,
+            surface_alias_tags,
+            edge_blocks,
+        }
+    }
+}
+
+pub(in crate::families) fn append_shared_freeform_pools(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     source: FreeformSurfacePoolSource<'_>,
     records: &[crate::wire::records::ConsolidatedRecord],
-    surface_alias_tags: &HashMap<u32, Option<u32>>,
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
-) -> Result<ConsolidatedCurveBindingCounts, cadmpeg_core::CodecError> {
+) -> Result<SharedFreeformPool, cadmpeg_core::CodecError> {
     let FreeformSurfacePoolSource {
         data,
         sources,
-        edge_blocks,
         predecoded_a5,
+        ..
     } = source;
     let mut surfaces =
         crate::families::a5a8::records::a8_surfaces_in_sources(data, sources, refusal)?;
@@ -2782,21 +2802,32 @@ pub(super) fn append_freeform_surface_pools(
     append_a5_rolling_ball_pools(ir, annotations, data, sources, records, refusal, admission)?;
 
     append_a8_rolling_ball_pools(ir, annotations, data, refusal, admission)?;
-    let counts = append_resolved_consolidated_surface_curves(
+    Ok(SharedFreeformPool {
+        surfaces,
+        surface_ids: carrier_ids,
+    })
+}
+
+#[cfg(test)]
+pub(super) fn append_freeform_surface_pools(
+    ir: &mut CadIr,
+    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    source: FreeformSurfacePoolSource<'_>,
+    records: &[crate::wire::records::ConsolidatedRecord],
+    surface_alias_tags: &HashMap<u32, Option<u32>>,
+    refusal: &mut crate::nurbs::LaneRefusals,
+    admission: &mut FamilyEntityAdmission<'_, '_>,
+) -> Result<ConsolidatedCurveBindingCounts, cadmpeg_core::CodecError> {
+    let pool = append_shared_freeform_pools(ir, annotations, source, records, refusal, admission)?;
+    append_resolved_consolidated_surface_curves(
         ir,
         annotations,
-        data,
+        source.data,
         records,
-        FreeformSurfacePool {
-            surfaces: &surfaces,
-            surface_ids: &carrier_ids,
-            surface_alias_tags,
-            edge_blocks,
-        },
+        pool.as_pool(surface_alias_tags, source.edge_blocks),
         refusal,
         admission,
-    )?;
-    Ok(counts)
+    )
 }
 
 type ConsolidatedCarrierKey = (usize, Option<u64>);
@@ -2885,14 +2916,14 @@ fn consolidated_jet_pcurve(
 }
 
 #[derive(Clone, Copy)]
-struct FreeformSurfacePool<'a> {
+pub(in crate::families) struct FreeformSurfacePool<'a> {
     surfaces: &'a [crate::families::a5a8::records::FreeformSurface],
     surface_ids: &'a [SurfaceId],
     surface_alias_tags: &'a HashMap<u32, Option<u32>>,
     edge_blocks: &'a crate::families::consolidated::records::EdgeBlockCache,
 }
 
-fn append_resolved_consolidated_surface_curves(
+pub(in crate::families) fn append_resolved_consolidated_surface_curves(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     data: &[u8],

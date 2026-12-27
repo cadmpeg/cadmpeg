@@ -92,7 +92,8 @@ use crate::families::b5::transfer::{parameter_record_bounds, ResolvedOffsetSuppo
 use crate::families::freeform::standard_carriers::FileCarrierTables;
 use crate::families::freeform::weighted_edges::FileEdgeTables;
 use crate::families::freeform::{
-    append_consolidated_revolutions, append_freeform_surface_pools, ConsolidatedRevolutionBinding,
+    append_consolidated_revolutions, append_resolved_consolidated_surface_curves,
+    append_shared_freeform_pools, ConsolidatedRevolutionBinding, SharedFreeformPool,
 };
 use crate::families::scan::FamilyScan;
 use crate::families::standard::fbb;
@@ -1404,6 +1405,7 @@ struct StandardSharedConsolidated<'a> {
     journal: crate::families::consolidated::allocation::AllocationJournal<'a>,
     face_carriers: crate::families::freeform::standard_carriers::Unique5fCarriers<'a>,
     a5_carriers: RefCell<Option<Vec<crate::families::a5a8::records::FreeformSurface>>>,
+    shared_freeform_pool: RefCell<Option<SharedFreeformPool>>,
     owners: RefCell<Option<crate::families::consolidated::owner_closure::OwnerClosureIndex>>,
     logical_streams: &'a OnceCell<Vec<Cow<'a, [u8]>>>,
     object_streams: OnceCell<ObjectStreams<'a>>,
@@ -1435,6 +1437,7 @@ impl<'a> StandardSharedConsolidated<'a> {
             journal,
             face_carriers,
             a5_carriers: RefCell::new(None),
+            shared_freeform_pool: RefCell::new(None),
             owners: RefCell::new(None),
             logical_streams,
             object_streams: OnceCell::new(),
@@ -1850,6 +1853,133 @@ fn merge_standard_population_annotations(
     Ok(target.append(source))
 }
 
+fn merge_standard_population_outputs(
+    ctx: &DecodeContext<'_>,
+    merged: &mut FamilyOutput,
+    outputs: Vec<FamilyOutput>,
+    refusal: &mut crate::nurbs::LaneRefusals,
+) -> Result<usize, CodecError> {
+    let mut attached_topology_count = merged
+        .report
+        .coverage
+        .get("attached_standard_topology_count")
+        .copied()
+        .unwrap_or_default();
+    let coverage_keys = [
+        coverage::ATTEMPTED_STANDARD_TOPOLOGY_COUNT,
+        coverage::STANDARD_TOPOLOGY_CURVE_SUPPORT_COUNT,
+    ];
+    let mut population_coverage = coverage_keys.map(|key| {
+        (
+            key,
+            merged
+                .report
+                .coverage
+                .get(key.as_str())
+                .copied()
+                .unwrap_or_default(),
+        )
+    });
+    let mut shared_provenance_index = collect_shared_provenance_index(&merged.annotations);
+    for (index, mut output) in outputs.into_iter().enumerate() {
+        let scope = format!("population-{}", index + 1);
+        let mut population = output.ir;
+        let mut next_shared_index = shared_provenance_index.clone();
+        let (remap, extra_retained) = prepare_population_shared_remap(
+            &population,
+            &output.annotations,
+            &scope,
+            &mut next_shared_index,
+        );
+        retain_standard_population_model(&mut population, &extra_retained);
+        let population_index = u32::try_from(index + 1)
+            .map_err(|_| CodecError::malformed("standard population index does not fit in u32"))?;
+        output
+            .face_families
+            .rescope_standard_population(population_index, |id| {
+                FaceId::mint(rescope_standard_id(id.as_str(), &scope))
+                    .map_err(CodecError::malformed)
+            })?;
+        let mut rewriter = StandardPopulationMergeScope {
+            scope: &scope,
+            remap: &remap,
+            ctx,
+        };
+        let mut staged_geometry = cadmpeg_ir::document::Geometry::default();
+        let mut staged_model = cadmpeg_ir::document::Model::default();
+        let rewritten = staged_geometry
+            .extend_rewritten(population.geometry, &mut rewriter)
+            .and_then(|()| staged_model.extend_rewritten(population.model, &mut rewriter))
+            .map_err(CodecError::from);
+        if readable(rewritten)?.is_none() {
+            refusal.extend([CatiaLossCode::TopologyFbbRowsWithheld.note(
+                "A standard population failed to merge and was withheld while other decoded populations were retained.",
+            )]);
+            continue;
+        }
+        if let Err(error) = merge_standard_population_annotations(
+            &mut merged.annotations,
+            output.annotations,
+            &scope,
+            &remap,
+            &extra_retained,
+        )? {
+            refusal.push_annotation_collision(&error);
+            refusal.extend([CatiaLossCode::TopologyFbbRowsWithheld.note(
+                "A standard population hit an annotation collision during merge and was withheld while other decoded populations were retained.",
+            )]);
+            continue;
+        }
+        merged.ir.geometry.append(staged_geometry);
+        merged.ir.model.append(staged_model);
+        merged.admitted_model_entities += output.admitted_model_entities;
+        merged.face_families.extend(output.face_families);
+        attached_topology_count += output
+            .report
+            .coverage
+            .get("attached_standard_topology_count")
+            .copied()
+            .unwrap_or_default();
+        for (key, total) in &mut population_coverage {
+            *total += output
+                .report
+                .coverage
+                .get(key.as_str())
+                .copied()
+                .unwrap_or_default();
+        }
+        if output.report.transfer.geometry_transferred() {
+            merged.report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                true,
+            );
+        }
+        merge_population_losses(&mut merged.report.losses, output.report.losses, &scope)?;
+        merged.given_up.extend(output.given_up);
+        shared_provenance_index = next_shared_index;
+    }
+    for (key, value) in population_coverage {
+        merged.report.coverage.record(key, value);
+    }
+    Ok(attached_topology_count)
+}
+
+pub(super) fn apply_edge_range(
+    edge: &mut Edge,
+    ordered: [f64; 2],
+    need_swap: bool,
+) -> Result<bool, CodecError> {
+    let had_range = edge.param_range().is_some();
+    edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(edge.curve().cloned(), Some(ordered))
+        .map_err(CodecError::malformed)?;
+    if need_swap {
+        if let Some(ends) = &mut edge.ends {
+            std::mem::swap(&mut ends.start, &mut ends.end);
+        }
+    }
+    Ok(had_range)
+}
+
 fn try_decode_standard_populations<'a>(
     ctx: &DecodeContext<'_>,
     scan: &'a FamilyScan,
@@ -1882,37 +2012,6 @@ fn try_decode_standard_populations<'a>(
         return Ok(None);
     };
     let outputs: Vec<_> = outputs_iter.collect();
-    let attached_topology_count = std::iter::once(&merged)
-        .chain(outputs.iter())
-        .map(|output| {
-            output
-                .report
-                .coverage
-                .get("attached_standard_topology_count")
-                .copied()
-                .unwrap_or_default()
-        })
-        .sum::<usize>();
-    let population_coverage = [
-        coverage::ATTEMPTED_STANDARD_TOPOLOGY_COUNT,
-        coverage::STANDARD_TOPOLOGY_CURVE_SUPPORT_COUNT,
-    ]
-    .map(|key| {
-        (
-            key,
-            std::iter::once(&merged)
-                .chain(outputs.iter())
-                .map(|output| {
-                    output
-                        .report
-                        .coverage
-                        .get(key.as_str())
-                        .copied()
-                        .unwrap_or_default()
-                })
-                .sum::<usize>(),
-        )
-    });
     let population_count = 1 + rest.len();
     let admitted_face_rows = std::iter::once(first)
         .chain(rest.iter())
@@ -1920,74 +2019,10 @@ fn try_decode_standard_populations<'a>(
         .sum::<usize>();
     let all_fbb_rows_admitted =
         population_count == scan.census.fbb_runs && admitted_face_rows == scan.census.fbb_face_rows;
+    let attached_topology_count =
+        merge_standard_population_outputs(ctx, &mut merged, outputs, refusal)?;
     let all_topologies_attached = attached_topology_count == population_count;
 
-    let mut shared_provenance_index = collect_shared_provenance_index(&merged.annotations);
-    for (index, mut output) in outputs.into_iter().enumerate() {
-        merged.admitted_model_entities += output.admitted_model_entities;
-        let scope = format!("population-{}", index + 1);
-        let mut population = output.ir;
-        let (remap, extra_retained) = prepare_population_shared_remap(
-            &population,
-            &output.annotations,
-            &scope,
-            &mut shared_provenance_index,
-        );
-        retain_standard_population_model(&mut population, &extra_retained);
-        let population_index = u32::try_from(index + 1)
-            .map_err(|_| CodecError::malformed("standard population index does not fit in u32"))?;
-        output
-            .face_families
-            .rescope_standard_population(population_index, |id| {
-                FaceId::mint(rescope_standard_id(id.as_str(), &scope))
-                    .map_err(CodecError::malformed)
-            })?;
-        merged.face_families.extend(output.face_families);
-        let mut rewriter = StandardPopulationMergeScope {
-            scope: &scope,
-            remap: &remap,
-            ctx,
-        };
-        let rewritten = merged
-            .ir
-            .geometry
-            .extend_rewritten(population.geometry, &mut rewriter)
-            .and_then(|()| {
-                merged
-                    .ir
-                    .model
-                    .extend_rewritten(population.model, &mut rewriter)
-            })
-            .map_err(CodecError::from);
-        if readable(rewritten)?.is_none() {
-            refusal.extend([CatiaLossCode::TopologyFbbRowsWithheld.note(
-                "A standard population failed to merge and was withheld while other decoded populations were retained.",
-            )]);
-            continue;
-        }
-        if let Err(error) = merge_standard_population_annotations(
-            &mut merged.annotations,
-            output.annotations,
-            &scope,
-            &remap,
-            &extra_retained,
-        )? {
-            refusal.push_annotation_collision(&error);
-            continue;
-        }
-        if output.report.transfer.geometry_transferred() {
-            merged.report.transfer = cadmpeg_ir::report::decode::DecodeTransfer::at(
-                cadmpeg_core::decode::DecodeDepth::Design,
-                true,
-            );
-        }
-        merge_population_losses(&mut merged.report.losses, output.report.losses, &scope)?;
-        merged.given_up.extend(output.given_up);
-    }
-
-    for (key, value) in population_coverage {
-        merged.report.coverage.record(key, value);
-    }
     merged
         .report
         .coverage
@@ -2391,33 +2426,13 @@ fn try_decode_standard_population<'a>(
                 .get(&prefix.target)
                 .and_then(crate::families::standard::records::decode_plane);
             let journal_plane = journal_planes.get(&prefix.target);
-            let selected = select_journal_or_trim_plane(approx_plane.clone(), journal_plane);
-            if let (
-                Some(jp),
-                Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(ref approx))),
-            ) = (journal_plane, &approx_plane)
-            {
-                let axis_dot = jp
-                    .frame()
-                    .axis()
-                    .as_raw()
-                    .dot(*approx.frame().axis().as_raw());
-                let offset = jp
-                    .origin()
-                    .get()
-                    .vector_from(approx.origin().get())
-                    .dot(*approx.frame().axis().as_raw())
-                    .abs();
-                if axis_dot.abs() < PLANE_AXIS_PARALLEL_MIN_COSINE
-                    || offset > PLANE_OFFSET_AGREEMENT_MM
-                {
-                    refusal.extend([CatiaLossCode::GeometryUnresolvedCarriers.note(format!(
-                        "Journal plane for face carrier {:x} disagreed with the trim plane (|axis dot|={:.6}, offset={:.6} mm); kept the trim plane.",
-                        prefix.target,
-                        axis_dot.abs(),
-                        offset,
-                    ))]);
-                }
+            let (selected, disagreement) =
+                select_journal_or_trim_plane(approx_plane, journal_plane);
+            if let Some((abs_axis_dot, offset)) = disagreement {
+                refusal.extend([CatiaLossCode::GeometryUnresolvedCarriers.note(format!(
+                    "Journal plane for face carrier {:x} disagreed with the trim plane (|axis dot|={abs_axis_dot:.6}, offset={offset:.6} mm); kept the trim plane.",
+                    prefix.target,
+                ))]);
             }
             selected
         } else {
@@ -2802,20 +2817,38 @@ fn try_decode_standard_population<'a>(
     try_pass!(shared.ensure_a5_carriers(&scan.data, refusal));
     let a5_carriers_ref = shared.a5_carriers.borrow();
     let a5_carriers = a5_carriers_ref.as_deref().unwrap_or(&[]);
-    let mut consolidated_curve_bindings = try_pass!(append_freeform_surface_pools(
+    let built_pool = if shared.shared_freeform_pool.borrow().is_none() {
+        Some(try_pass!(append_shared_freeform_pools(
+            &mut ir,
+            &mut annotations,
+            crate::families::freeform::FreeformSurfacePoolSource {
+                data: &scan.data,
+                sources,
+                edge_blocks: &scan.edge_blocks,
+                predecoded_a5: Some(a5_carriers),
+            },
+            consolidated_records,
+            refusal,
+            &mut admission,
+        )))
+    } else {
+        None
+    };
+    let shared_pool_ref = shared.shared_freeform_pool.borrow();
+    let active_pool = built_pool
+        .as_ref()
+        .or(shared_pool_ref.as_ref())
+        .expect("shared freeform pool initialized");
+    let mut consolidated_curve_bindings = try_pass!(append_resolved_consolidated_surface_curves(
         &mut ir,
         &mut annotations,
-        crate::families::freeform::FreeformSurfacePoolSource {
-            data: &scan.data,
-            sources,
-            edge_blocks: &scan.edge_blocks,
-            predecoded_a5: Some(a5_carriers),
-        },
+        &scan.data,
         consolidated_records,
-        surface_alias_tags,
+        active_pool.as_pool(surface_alias_tags, &scan.edge_blocks),
         refusal,
         &mut admission,
     ));
+    drop(shared_pool_ref);
     let owner_binding_budget =
         cadmpeg_core::decode::WorkBudget::new(MAX_BINDING_OPERATIONS);
     consolidated_curve_bindings.standard_face_surfaces += try_pass!(bind_standard_a5_owner_surfaces(
@@ -3074,6 +3107,9 @@ topology_failure.map(StandardTopologyFailure::message));
     report.coverage.record(crate::coverage::BOUND_CONSOLIDATED_PARTNER_FACE_PCURVE_PAIR_COUNT, consolidated_curve_bindings.partner_face_pcurve_pairs);
     report.coverage.record(crate::coverage::BOUND_CONSOLIDATED_STANDARD_FACE_SURFACE_COUNT, consolidated_curve_bindings.standard_face_surfaces);
     report.coverage.record(crate::coverage::BOUND_CONSOLIDATED_STANDARD_FACE_PCURVE_COUNT, consolidated_curve_bindings.standard_face_pcurves);
+    if let Some(pool) = built_pool {
+        *shared.shared_freeform_pool.borrow_mut() = Some(pool);
+    }
     record_copied_faces(&ir, &object_evidence.copied, &mut face_families);
     Some(Ok(FamilyOutput {
         ir,
@@ -4425,13 +4461,16 @@ struct AttachedTopology {
 fn select_journal_or_trim_plane(
     approx_plane: Option<SurfaceGeometry>,
     journal_plane: Option<&cadmpeg_ir::geometry::analytic::PlaneSurface>,
-) -> Option<SurfaceGeometry> {
+) -> (Option<SurfaceGeometry>, Option<(f64, f64)>) {
     let Some(jp) = journal_plane else {
-        return approx_plane;
+        return (approx_plane, None);
     };
     let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(ref approx))) = approx_plane
     else {
-        return Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(*jp)));
+        return (
+            Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(*jp))),
+            None,
+        );
     };
     let jp_axis = *jp.frame().axis().as_raw();
     let approx_axis = *approx.frame().axis().as_raw();
@@ -4443,7 +4482,7 @@ fn select_journal_or_trim_plane(
         .dot(approx_axis)
         .abs();
     if axis_dot.abs() < PLANE_AXIS_PARALLEL_MIN_COSINE || offset > PLANE_OFFSET_AGREEMENT_MM {
-        return approx_plane;
+        return (approx_plane, Some((axis_dot.abs(), offset)));
     }
     let aligned = if axis_dot < 0.0 {
         let u = *jp.frame().reference().as_raw();
@@ -4459,9 +4498,12 @@ fn select_journal_or_trim_plane(
     } else {
         *jp
     };
-    Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-        aligned,
-    )))
+    (
+        Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            aligned,
+        ))),
+        None,
+    )
 }
 
 fn attach_standard_topology(
@@ -5127,25 +5169,6 @@ fn emit_standard_topology(
         edge_endpoints,
         vertex_position,
     )?;
-    let apply_edge_range = |edge: &mut Edge,
-                            reversed: &mut bool,
-                            [start, end]: [f64; 2]|
-     -> Result<bool, CodecError> {
-        let had_range = edge.param_range().is_some();
-        edge.carrier = cadmpeg_ir::topology::EdgeCarrier::new(
-            edge.curve().cloned(),
-            Some(ordered_range([start, end])),
-        )
-        .map_err(CodecError::malformed)?;
-        let want_reversed = start > end;
-        if want_reversed != *reversed {
-            if let Some(ends) = &mut edge.ends {
-                std::mem::swap(&mut ends.start, &mut ends.end);
-            }
-            *reversed = want_reversed;
-        }
-        Ok(had_range)
-    };
     for (&row, &arc) in &cylindrical_arc_ranges {
         let Some(arc) = arc else {
             continue;
@@ -5157,9 +5180,12 @@ fn emit_standard_topology(
             refusal.push_antipodal_semicircle_inferred(supports[row].pos);
         }
         let edge = &mut ir.geometry.edges[row];
-        if !apply_edge_range(edge, &mut edge_reversed[row], arc.range)? {
+        let want_reversed = arc.range[0] > arc.range[1];
+        let need_swap = want_reversed != edge_reversed[row];
+        if !apply_edge_range(edge, ordered_range(arc.range), need_swap)? {
             annotations.derived(&edge.id, "carrier.param_range")?;
         }
+        edge_reversed[row] = want_reversed;
     }
     for (row, fallback) in deferred_conics {
         if ir.geometry.edges[row].param_range().is_some() {
@@ -5171,7 +5197,11 @@ fn emit_standard_topology(
                 CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(fallback.ellipse));
         }
         let edge = &mut ir.geometry.edges[row];
-        apply_edge_range(edge, &mut edge_reversed[row], fallback.range)?;
+        let decreasing = fallback.range[0] > fallback.range[1];
+        apply_edge_range(edge, ordered_range(fallback.range), decreasing)?;
+        if decreasing {
+            edge_reversed[row] = true;
+        }
         annotations.derived(&edge.id, "carrier.param_range")?;
     }
     let recharted = {

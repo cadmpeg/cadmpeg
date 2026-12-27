@@ -1588,21 +1588,24 @@ impl<'a> CarrierResolver<'a> {
         else {
             return Ok(None);
         };
-        if let Some(error) = fit_tolerance {
-            refusal.push_directrix_curve_fitted(
-                "revolution profile curve",
-                "offset",
-                u64_from_index(carrier.byte_offset()),
-                error,
-                "surface",
-            );
-        }
         let turn = RationalArc::circular(ang_bounds.map(|bound| bound / angular_scale), ang_bounds);
-        Ok(turn.and_then(|turn| {
+        let surface = turn.and_then(|turn| {
             let surface =
                 NurbsSurface::revolved(&profile, origin, UnitVector3::from(axis), turn, false);
             Some((surface.ok()?, turn))
-        }))
+        });
+        if surface.is_some() {
+            if let Some(error) = fit_tolerance {
+                refusal.push_directrix_curve_fitted(
+                    "revolution profile curve",
+                    "offset",
+                    u64_from_index(carrier.byte_offset()),
+                    error,
+                    "surface",
+                );
+            }
+        }
+        Ok(surface)
     }
 
     #[inline(never)]
@@ -1832,35 +1835,22 @@ impl<'a> CarrierResolver<'a> {
                 };
                 let range = explicit_range.unwrap_or(line.range);
                 let (line, range) = line.increasing(range);
-                let ends = range.map(|t| line.point(t));
-                if let SolvedSurfaceGeometry::Nurbs(ref surface) = support_geom {
-                    let allow_iso = match support_chart {
-                        ConsolidatedCarrierChart::Identity => true,
-                        ConsolidatedCarrierChart::Revolution(_) => ends[0][1] == ends[1][1],
-                        _ => false,
-                    };
-                    if allow_iso {
-                        let [start, end] = ends.map(|end| support_chart.point(end));
-                        if let Some(iso) =
-                            crate::nurbs::exact_isocurve(surface, [start, end], range)
-                        {
-                            return Ok(Some((iso, None)));
-                        }
-                    }
-                }
-                if let (SolvedSurfaceGeometry::Plane(plane), ConsolidatedCarrierChart::Identity) =
-                    (&support_geom, &support_chart)
-                {
-                    let [a, b] = ends.map(|uv| plane.point(cadmpeg_ir::math::Point2::from(uv)));
-                    if let Ok(exact) = NurbsCurve::from_lanes(
-                        1,
-                        vec![range[0], range[0], range[1], range[1]],
-                        vec![a, b],
-                        None,
-                        false,
-                    ) {
-                        return Ok(Some((exact, None)));
-                    }
+                let chart_line = line.line();
+                if let Ok(pcurve) = cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+                    cadmpeg_ir::math::Point2::from(chart_line.origin),
+                    cadmpeg_ir::math::Vector2::new(
+                        chart_line.direction[0],
+                        chart_line.direction[1],
+                    ),
+                ) {
+                    return lift_pcurve_to_3d(
+                        self.ctx,
+                        &PcurveGeometry::Line(pcurve),
+                        &support_geom,
+                        &support_chart,
+                        range,
+                        refusal,
+                    );
                 }
                 lift_chart_curve_to_3d(
                     self.ctx,
@@ -2114,8 +2104,24 @@ pub(super) fn lift_pcurve_to_3d(
             return Ok(Some((trimmed, None)));
         }
     }
-    if let Some(curve) = exact_analytic_isoline(pcurve, surface, chart, range) {
-        return Ok(Some((curve, None)));
+    if let Some(surface_iso) = analytic_isoline_spec(pcurve, surface, chart, range) {
+        if let cadmpeg_ir::geometry::isoline::Isoline::Line {
+            origin,
+            direction,
+            speed,
+        } = surface_iso.isoline
+        {
+            let at = |t: f64| origin.translated(*direction.as_raw(), speed * t);
+            if let Ok(curve) = NurbsCurve::from_lanes(
+                1,
+                vec![range[0], range[0], range[1], range[1]],
+                vec![at(surface_iso.varying[0]), at(surface_iso.varying[1])],
+                None,
+                false,
+            ) {
+                return Ok(Some((curve, None)));
+            }
+        }
     }
     lift_chart_curve_to_3d(
         ctx,
@@ -2130,13 +2136,90 @@ pub(super) fn lift_pcurve_to_3d(
     )
 }
 
-fn exact_analytic_isoline(
+pub(super) struct AnalyticIsoline {
+    axis: cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis,
+    fixed: f64,
+    varying: [f64; 2],
+    isoline: cadmpeg_ir::geometry::isoline::Isoline,
+}
+
+impl AnalyticIsoline {
+    pub(super) fn into_curve_and_pcurve(
+        self,
+        reversed_sense: bool,
+    ) -> Option<(SolvedCurveGeometry, [f64; 2], PcurveGeometry)> {
+        let varying = if reversed_sense {
+            [self.varying[1], self.varying[0]]
+        } else {
+            self.varying
+        };
+        let cadmpeg_ir::geometry::isoline::Isoline::Conic {
+            center,
+            mut frame,
+            semiaxes,
+        } = self.isoline
+        else {
+            return None;
+        };
+        let decreasing = varying[0] > varying[1];
+        if decreasing {
+            frame.reverse_axis();
+        }
+        let curve = cadmpeg_ir::geometry::isoline::Isoline::Conic {
+            center,
+            frame,
+            semiaxes,
+        }
+        .curve(0.0)?;
+        let [phi0, phi1] = if decreasing {
+            [-varying[0], -varying[1]]
+        } else {
+            varying
+        };
+        let range = [curve.parameter(phi0), curve.parameter(phi1)];
+        let [start, end] = IncreasingParameterInterval::new(range)?.endpoints();
+        let shift = curve.parameter(0.0);
+        let (origin, direction) = {
+            let varying_origin = if decreasing { shift } else { -shift };
+            let varying_dir = if decreasing { -1.0 } else { 1.0 };
+            match self.axis {
+                cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::U => (
+                    cadmpeg_ir::math::Point2::new(self.fixed, varying_origin),
+                    cadmpeg_ir::math::Vector2::new(0.0, varying_dir),
+                ),
+                cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::V => (
+                    cadmpeg_ir::math::Point2::new(varying_origin, self.fixed),
+                    cadmpeg_ir::math::Vector2::new(varying_dir, 0.0),
+                ),
+            }
+        };
+        let pcurve = cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(origin, direction).ok()?;
+        Some((curve.geometry, [start, end], PcurveGeometry::Line(pcurve)))
+    }
+}
+
+pub(super) fn exact_analytic_conic_isoline(
     pcurve: &PcurveGeometry,
     surface: &SolvedSurfaceGeometry,
     chart: &ConsolidatedCarrierChart,
     range: [f64; 2],
-) -> Option<NurbsCurve> {
-    let ends = crate::nurbs::straight_pcurve_ends(pcurve, range)?.map(|uv| chart.point(uv));
+) -> Option<AnalyticIsoline> {
+    let spec = analytic_isoline_spec(pcurve, surface, chart, range)?;
+    matches!(
+        spec.isoline,
+        cadmpeg_ir::geometry::isoline::Isoline::Conic { .. }
+    )
+    .then_some(spec)
+}
+
+fn analytic_isoline_spec(
+    pcurve: &PcurveGeometry,
+    surface: &SolvedSurfaceGeometry,
+    chart: &ConsolidatedCarrierChart,
+    range: [f64; 2],
+) -> Option<AnalyticIsoline> {
+    let raw_ends = crate::nurbs::straight_pcurve_ends(pcurve, range)?;
+    let ends = raw_ends.map(|uv| chart.point(uv));
     let (axis, fixed, varying) = if ends[0][0] == ends[1][0] && ends[0][1] != ends[1][1] {
         (
             cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::U,
@@ -2153,46 +2236,17 @@ fn exact_analytic_isoline(
         return None;
     };
     let isoline = cadmpeg_ir::geometry::isoline::Isoline::of(surface, axis, fixed)?;
-    let reversed = varying[0] > varying[1];
-    let ordered = if reversed {
-        [varying[1], varying[0]]
-    } else {
-        varying
-    };
-    let curve = match isoline {
-        cadmpeg_ir::geometry::isoline::Isoline::Line {
-            origin,
-            direction,
-            speed,
-        } => {
-            let at = |t: f64| origin.translated(*direction.as_raw(), speed * t);
-            NurbsCurve::from_lanes(
-                1,
-                vec![range[0], range[0], range[1], range[1]],
-                vec![at(varying[0]), at(varying[1])],
-                None,
-                false,
-            )
-            .ok()?
-        }
-        cadmpeg_ir::geometry::isoline::Isoline::Conic {
-            center,
-            frame,
-            semiaxes: [a, b],
-        } => {
-            let x = frame.reference().as_raw().scale(a);
-            let y = frame.binormal().as_raw().scale(b);
-            let arc = RationalArc::circular(ordered, range)?
-                .curve(center, x, y)
-                .ok()?;
-            if reversed {
-                crate::nurbs::reverse_nurbs_curve(&arc, range).ok()?
-            } else {
-                arc
-            }
-        }
-    };
-    Some(curve)
+    let is_identity = matches!(chart, ConsolidatedCarrierChart::Identity);
+    let is_line = matches!(isoline, cadmpeg_ir::geometry::isoline::Isoline::Line { .. });
+    if !is_line && !is_identity {
+        return None;
+    }
+    Some(AnalyticIsoline {
+        axis,
+        fixed,
+        varying,
+        isoline,
+    })
 }
 
 fn lift_chart_curve_to_3d(

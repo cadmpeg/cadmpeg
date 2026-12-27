@@ -545,23 +545,110 @@ fn lift_pcurve_on_cylinder_constant_v_is_exact_circle() {
         .expect("frame"),
         PositiveLength::new(10.0).expect("radius"),
     );
+    let surface = SolvedSurfaceGeometry::Cylinder(cylinder);
     let line = LinePcurve::try_new(Point2::new(0.0, 3.0), Point2::new(1.0, 0.0)).expect("line");
+    let pcurve = PcurveGeometry::Line(line);
+    let range = [0.0, std::f64::consts::FRAC_PI_2];
+    let interior = 0.127 * std::f64::consts::FRAC_PI_2;
     let mut refusal = crate::nurbs::LaneRefusals::new();
     let (curve, fit_tolerance) = crate::test_support::with_service_context(|ctx| {
         super::super::lift_pcurve_to_3d(
             ctx,
-            &PcurveGeometry::Line(line),
-            &SolvedSurfaceGeometry::Cylinder(cylinder),
+            &pcurve,
+            &surface,
             &ConsolidatedCarrierChart::Identity,
-            [0.0, std::f64::consts::FRAC_PI_2],
+            range,
             &mut refusal,
         )
     })
     .expect("ok")
     .expect("lifted");
     assert!(
-        fit_tolerance.is_none(),
-        "constant-v isoline on cylinder must lift exactly, got fit tol {fit_tolerance:?}"
+        fit_tolerance.is_some(),
+        "conic NURBS lift must report fit tolerance rather than claiming exact angle preservation"
     );
-    assert_eq!(curve.degree(), 2);
+    let lifted_at = eval::decode::curve_point(
+        EvaluationAdmission::Standard,
+        &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+        interior,
+    )
+    .expect("lifted interior")
+    .get();
+    let expected_at =
+        eval::decode::surface_point_solved(EvaluationAdmission::Standard, &surface, interior, 3.0)
+            .expect("surface interior")
+            .get();
+    assert!(
+        lifted_at.distance(expected_at) < 1.0e-3,
+        "fitted NURBS lift diverged at interior parameter: {}",
+        lifted_at.distance(expected_at)
+    );
+
+    for reversed in [false, true] {
+        let spec = super::super::exact_analytic_conic_isoline(
+            &pcurve,
+            &surface,
+            &ConsolidatedCarrierChart::Identity,
+            range,
+        )
+        .expect("conic isoline");
+        let (geom, iso_range, iso_pcurve) = spec
+            .into_curve_and_pcurve(reversed)
+            .expect("exact circle and pcurve");
+        assert!(matches!(geom, SolvedCurveGeometry::Circle(_)));
+        let s = iso_range[0] + 0.127 * (iso_range[1] - iso_range[0]);
+        let curve_pt = eval::decode::curve_point(
+            EvaluationAdmission::Standard,
+            &CurveGeometry::Solved(geom),
+            s,
+        )
+        .expect("circle interior")
+        .get();
+        let uv = eval::decode::pcurve_uv(EvaluationAdmission::Standard, &iso_pcurve, s)
+            .expect("pcurve interior")
+            .get();
+        let surf_pt =
+            eval::decode::surface_point_solved(EvaluationAdmission::Standard, &surface, uv.u, uv.v)
+                .expect("surface at pcurve interior")
+                .get();
+        assert!(
+            curve_pt.distance(surf_pt) < 1.0e-10,
+            "exact conic isoline and pcurve disagreed at interior s={s} (reversed={reversed}): {}",
+            curve_pt.distance(surf_pt)
+        );
+    }
+}
+
+#[test]
+fn lift_chart_curve_to_3d_falls_back_to_one_micron_tolerance() {
+    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    let plane = PlaneSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+    )
+    .expect("plane");
+    let surface = SolvedSurfaceGeometry::Plane(plane);
+    let (curve, fit_tolerance) = crate::test_support::with_service_context(|ctx| {
+        super::super::lift_chart_curve_to_3d(
+            ctx,
+            [0.0, 1.0],
+            &[],
+            |t| {
+                // High-frequency 0.00075 mm ripple fails 0.0005 mm within span cap, passes 0.001 mm.
+                let y = 0.00075 * (std::f64::consts::TAU * 600.0 * t).sin();
+                Ok(Some([t, y]))
+            },
+            &surface,
+            &ConsolidatedCarrierChart::Identity,
+        )
+    })
+    .expect("ok")
+    .expect("fallback fit succeeded");
+    let err = fit_tolerance.expect("reported fit tolerance");
+    assert!(
+        err > super::super::DIRECTRIX_FIT_TOLERANCE_MM && err <= 0.001,
+        "expected fallback fit error in (0.0005, 0.001], got {err}"
+    );
+    assert!(curve.degree() >= 1);
 }

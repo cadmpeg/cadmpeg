@@ -57,11 +57,15 @@ fn select_journal_plane_rejects_parallel_plane_at_different_offset() {
         Vector3::new(1.0, 0.0, 0.0),
     )
     .expect("journal");
-    let chosen = super::super::select_journal_or_trim_plane(
+    let (chosen, disagreement) = super::super::select_journal_or_trim_plane(
         Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             approx,
         ))),
         Some(&journal),
+    );
+    assert!(
+        disagreement.is_some(),
+        "parallel journal plane at z=10 must report disagreement against trim plane at z=0"
     );
     let Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane))) = chosen else {
         panic!("expected plane");
@@ -70,6 +74,117 @@ fn select_journal_plane_rejects_parallel_plane_at_different_offset() {
         (plane.origin().get().z - 0.0).abs() < 1.0e-6,
         "parallel journal plane at z=10 must not replace trim plane at z=0"
     );
+}
+
+#[test]
+fn merge_standard_population_outputs_keeps_good_and_isolates_collision() {
+    use crate::coverage;
+    use crate::face_family::FaceFamilies;
+    use crate::families::FamilyOutput;
+    use crate::loss::CatiaLossCode;
+    use crate::nurbs::LaneRefusals;
+    use cadmpeg_ir::annotations::{AnnotationBuilder, Exactness};
+    use cadmpeg_ir::document::CadIr;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
+    use cadmpeg_ir::ids::SurfaceId;
+    use cadmpeg_ir::report::decode::DecodeReport;
+    use cadmpeg_ir::unknown::UnknownRecords;
+
+    let make_pop = |surf_name: &str, prov_id: &str, prov_offset: u64, attached: usize| {
+        let mut ir = CadIr::empty();
+        let id = SurfaceId::mint(surf_name).expect("id");
+        ir.geometry.surfaces.push(Surface::new(
+            id,
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        ));
+        let mut builder = AnnotationBuilder::new();
+        builder
+            .provenance(prov_id, "test", Some(prov_offset), None)
+            .expect("prov");
+        builder
+            .exactness(prov_id, Exactness::ByteExact)
+            .expect("exact");
+        let mut report = DecodeReport::empty(cadmpeg_core::decode::DecodeDepth::Design);
+        report
+            .coverage
+            .record(coverage::ATTACHED_STANDARD_TOPOLOGY_COUNT, attached);
+        report
+            .coverage
+            .record(coverage::ATTEMPTED_STANDARD_TOPOLOGY_COUNT, 1);
+        report
+            .coverage
+            .record(coverage::STANDARD_TOPOLOGY_CURVE_SUPPORT_COUNT, 3);
+        FamilyOutput {
+            ir,
+            report,
+            annotations: builder.build(),
+            unknowns: UnknownRecords::default(),
+            given_up: Vec::new(),
+            admitted_model_entities: 5,
+            face_families: FaceFamilies::default(),
+        }
+    };
+
+    let mut merged = make_pop("catia:standard:surf#0", "catia:standard:surf#0", 1, 1);
+    let good = make_pop("catia:standard:surf#0", "catia:standard:surf#0", 2, 1);
+    // Collides with merged's un-rescoped shared provenance key "catia:shared:dup".
+    let mut bad = make_pop("catia:standard:surf#0", "catia:shared:dup", 3, 1);
+    let mut bad_builder = AnnotationBuilder::resume(bad.annotations);
+    bad_builder
+        .provenance("catia:standard:surf#0", "test", Some(3), None)
+        .expect("prov");
+    bad.annotations = bad_builder.build();
+    let mut merged_builder = AnnotationBuilder::resume(merged.annotations);
+    merged_builder
+        .provenance("catia:shared:dup", "test", Some(10), None)
+        .expect("prov");
+    merged.annotations = merged_builder.build();
+    let mut bad_builder = AnnotationBuilder::resume(bad.annotations);
+    bad_builder
+        .provenance("catia:standard:population-2/surf#0", "test", Some(99), None)
+        .expect("prov");
+    bad.annotations = bad_builder.build();
+    let mut merged_builder = AnnotationBuilder::resume(merged.annotations);
+    merged_builder
+        .provenance("catia:standard:population-2/surf#0", "test", Some(98), None)
+        .expect("prov");
+    merged.annotations = merged_builder.build();
+
+    let mut refusal = LaneRefusals::new();
+    let attached = crate::test_support::with_service_context(|ctx| {
+        super::super::merge_standard_population_outputs(
+            ctx,
+            &mut merged,
+            vec![good, bad],
+            &mut refusal,
+        )
+    })
+    .expect("merge ok");
+    assert_eq!(
+        attached, 2,
+        "colliding population must not count as attached"
+    );
+    assert_eq!(
+        merged.ir.geometry.surfaces.len(),
+        2,
+        "colliding population must leave no partial surface in merged IR"
+    );
+    assert_eq!(
+        merged.admitted_model_entities, 10,
+        "colliding population must not inflate admitted entity count"
+    );
+    assert_eq!(
+        merged
+            .report
+            .coverage
+            .get(coverage::ATTEMPTED_STANDARD_TOPOLOGY_COUNT.as_str())
+            .copied(),
+        Some(2),
+        "colliding population must not inflate coverage"
+    );
+    let codes: Vec<_> = refusal.take_notes().into_iter().map(|n| n.code).collect();
+    assert!(codes.contains(&CatiaLossCode::SourceAnnotationCollision.kind()));
+    assert!(codes.contains(&CatiaLossCode::TopologyFbbRowsWithheld.kind()));
 }
 
 #[test]
