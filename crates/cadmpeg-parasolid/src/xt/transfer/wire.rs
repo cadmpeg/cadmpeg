@@ -16,14 +16,13 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::extras::{PrimaryExtras, PrimaryWireShell};
-use crate::xt::driver::MISSING_TOLERANCE;
 use crate::xt::graph::ParsedStreams;
 use crate::xt::identity::{XtAnnotationSite, XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
 use crate::xt::issue::XtLoss;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::policy::EmittedProjectionHost;
 use crate::xt::project::{
-    bound_trim_range, closed_edge_curve_point, curve_sense, ends_along_curve,
+    bound_trim_range, closed_edge_curve_point, curve_sense, decoded_tolerance, ends_along_curve,
     ordered_curve_candidates, ordered_point_candidates, ring_bcurve_domain,
     synthesize_closed_edge_vertex, traverses_closed_curve_once, ClosedEdge, CurvePointCache,
 };
@@ -34,7 +33,7 @@ pub(crate) struct WireVertexFact {
     pub(crate) vertex: VertexId,
     pub(crate) point: PointId,
     pub(crate) position: FinitePoint3,
-    pub(crate) tolerance: Option<f64>,
+    pub(crate) tolerance: Option<PositiveLength>,
     pub(crate) offset: usize,
 }
 
@@ -48,7 +47,7 @@ pub(crate) struct WireEdgeFact {
     pub(crate) edge_xmt: u32,
     pub(crate) carrier: EdgeCarrier,
     pub(crate) ends: WireEnds,
-    pub(crate) tolerance: Option<f64>,
+    pub(crate) tolerance: Option<PositiveLength>,
     pub(crate) offset: usize,
 }
 
@@ -307,7 +306,7 @@ fn resolve_wire_edge(
         edge_xmt,
         carrier,
         ends,
-        tolerance: tolerance_millimetres(fields.tolerance()),
+        tolerance: decoded_tolerance(fields.tolerance()),
         offset: node.pos(),
     }))
 }
@@ -360,10 +359,7 @@ fn stored_wire_ends(
     sense: Option<cadmpeg_ir::topology::Sense>,
 ) -> Option<[WireVertexFact; 2]> {
     let fin = graph.get(NodeKind::Fin, fin_xmt)?.fin_fields()?;
-    let partner = graph
-        .get_target(NodeKind::Fin, fin.opening_fin())
-        .or_else(|| graph.get_target(NodeKind::Fin, fin.backward))?
-        .fin_fields()?;
+    let partner = graph.opening_fin_fields(&fin)?;
     let [start, end] =
         ends_along_curve(fin.sense, sense, fin.vertex?, partner.vertex?).map(u32::from);
     Some([
@@ -390,7 +386,7 @@ fn resolve_wire_vertex(
         vertex,
         point,
         position,
-        tolerance: tolerance_millimetres(fields.tolerance()),
+        tolerance: decoded_tolerance(fields.tolerance()),
         offset: node.pos(),
     })
 }
@@ -410,7 +406,7 @@ fn attach_wire_vertex(
     }
     if vertices.insert(fact.vertex.clone()) {
         ir.geometry.vertices.push(Vertex {
-            tolerance: fact.tolerance.and_then(PositiveLength::new),
+            tolerance: fact.tolerance,
             ..Vertex::new(fact.vertex.clone(), fact.point.clone())
         });
         annotations.note(
@@ -420,11 +416,6 @@ fn attach_wire_vertex(
             Some(profiles.annotation.label(XtAnnotationSite::Vertex)),
         );
     }
-}
-
-fn tolerance_millimetres(tolerance: f64) -> Option<f64> {
-    (tolerance.is_finite() && tolerance > 0.0 && tolerance != MISSING_TOLERANCE)
-        .then_some(tolerance * 1000.0)
 }
 
 pub(crate) fn attach_wire_topology(
@@ -489,7 +480,7 @@ pub(crate) fn attach_wire_topology(
                     if !edges.insert(edge.edge.clone()) {
                         continue;
                     }
-                    let tolerance = edge.tolerance.and_then(PositiveLength::new);
+                    let tolerance = edge.tolerance;
                     let ends = match &edge.ends {
                         WireEnds::Stored(ends) => {
                             for end in ends {

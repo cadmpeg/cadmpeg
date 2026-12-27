@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use cadmpeg_asm::kernel_header::KernelFamily;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::{
     decode::{unique_entries, unique_index, DecodeContext, View},
@@ -296,7 +297,7 @@ pub(super) fn links(
 
 fn is_surface(record: &Record, kind: &str) -> bool {
     record.head() == kind
-        || (super::edge_selection::history_section(&record.name)
+        || (KernelFamily::of_history_section_end(&record.name).is_some()
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == kind))
 }
 
@@ -347,7 +348,7 @@ fn sample(face: &Record, by_index: &HashMap<i64, Option<&Record>>) -> Option<Inl
         _ => return None,
     }
     let mut surface = surface_record(face, by_index)?.clone();
-    if super::edge_selection::history_section(&surface.name) {
+    if KernelFamily::of_history_section_end(&surface.name).is_some() {
         if let Some(Token::Ident(kind)) = surface.tokens.first() {
             surface.name = kind.to_string();
         }
@@ -397,7 +398,7 @@ fn surface_signature<'a>(
 
 fn is_face(record: &Record) -> bool {
     record.head() == "face"
-        || (super::edge_selection::history_section(&record.name)
+        || (KernelFamily::of_history_section_end(&record.name).is_some()
             && matches!(record.tokens.first(), Some(Token::Ident(name)) if name == "face"))
 }
 

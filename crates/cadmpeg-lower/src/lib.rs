@@ -7,6 +7,7 @@
 //! `cadmpeg-ir`, depends on no codec, and no decoder depends on it.
 
 pub mod capacity;
+pub mod curve_fits;
 pub mod edge_ranges;
 pub mod edge_recovery;
 pub mod edits;

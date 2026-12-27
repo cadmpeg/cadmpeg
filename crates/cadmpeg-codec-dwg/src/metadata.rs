@@ -447,7 +447,7 @@ fn check_preview_end_sentinel(preview: View<'_>, overall_size: u32) -> bool {
 }
 
 fn read_length_prefixed_string(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     cursor: &mut View<'_>,
     utf16: bool,
 ) -> Result<MetaString, CodecError> {
@@ -473,7 +473,7 @@ fn read_length_prefixed_string(
         return Ok(MetaString::Truncated);
     };
     let decoded = if utf16 {
-        ctx.utf16le_lossy_text(raw, count, true, "dwg metadata string")?
+        cadmpeg_core::decode::utf16le_lossy_text(raw, count, true)?
     } else {
         let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
         let trimmed = raw.get(..end).unwrap_or(&[]);

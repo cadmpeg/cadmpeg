@@ -1514,3 +1514,12 @@ fn spun_profile_limits_read_back_as_profile_parameters() {
         }
     }
 }
+
+#[test]
+fn a_trim_end_that_nothing_places_holds_null_reals() {
+    let known = cadmpeg_ir::math::Point3::new(1000.0, 0.0, 0.0);
+    let ends = super::TrimEnds::new([0.0, 1.0], [Some(known), None], None, &profile());
+    assert_eq!(ends.points, [[1.0, 0.0, 0.0], [super::NULL_REAL; 3]]);
+    let ends = super::TrimEnds::new([0.0, 1.0], [None, None], Some([known; 2]), &profile());
+    assert_eq!(ends.points, [[1.0, 0.0, 0.0]; 2]);
+}

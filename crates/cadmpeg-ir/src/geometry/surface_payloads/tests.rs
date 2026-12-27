@@ -322,7 +322,10 @@ fn exact_and_compound_payloads_reject_nonfinite_nested_parameters() {
     let mut invalid = wire;
     invalid["parameter_ranges"][0] = cadmpeg_core::json!([2.0, 1.0]);
     assert!(json::from_value::<ProceduralSurfaceDefinition>(invalid).is_err());
-    assert!(CompoundSurfacePayload::try_new(Vec::new(), None).is_ok());
+    assert!(matches!(
+        CompoundSurfacePayload::try_new(Vec::new(), None),
+        Err(crate::geometry::legacy_cache::ProceduralGeometryError::Payload(_))
+    ));
     for parameter in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert!(CompoundSurfacePayload::try_new(
             vec![CompoundComponent {
@@ -1500,4 +1503,24 @@ fn an_extrusion_states_a_rising_directrix_interval() {
             )
         );
     }
+}
+
+#[test]
+fn extrusion_refuses_zero_direction_and_compound_surface_refuses_empty_components() {
+    use super::{CompoundSurfacePayload, ExtrusionSurfaceConstruction};
+    use crate::ids::CurveId;
+    use crate::math::Vector3;
+
+    assert!(ExtrusionSurfaceConstruction::try_new(
+        CurveId::mint("test:model:curve#directrix").unwrap(),
+        None,
+        Vector3::new(0.0, 0.0, 0.0),
+        None,
+        None,
+    )
+    .is_err());
+    assert!(matches!(
+        CompoundSurfacePayload::try_new(Vec::new(), None),
+        Err(crate::geometry::legacy_cache::ProceduralGeometryError::Payload(_))
+    ));
 }
