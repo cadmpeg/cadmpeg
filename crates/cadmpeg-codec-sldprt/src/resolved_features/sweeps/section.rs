@@ -9,7 +9,7 @@ use super::super::selections::{
 };
 use super::read::wire_contact_bodies;
 use crate::records::{Feature, FeatureInputLane, ObjectId};
-use crate::sole::unanimous;
+use crate::sole::{unanimous, unanimous_by};
 use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -101,15 +101,14 @@ pub(in crate::resolved_features) fn section(
         .chain(unclassed.iter().filter(|_| stated.is_empty()))
         .collect::<Vec<_>>();
     let offset = unanimous(used.iter().map(|candidate| candidate.offset))?;
-    let sources = used
+    let mut sources = used
         .iter()
         .filter_map(|candidate| candidate.source(payload))
-        .collect::<Vec<_>>();
-    let source = match sources.split_first() {
-        Some((first, rest)) if rest.iter().all(|other| other.feature == first.feature) => {
-            Some(*first)
-        }
-        Some(_) => return None,
+        .peekable();
+    let source = match sources.peek() {
+        Some(_) => Some(unanimous_by(sources, |other, first| {
+            other.feature == first.feature
+        })?),
         None => None,
     };
     Some(Section {

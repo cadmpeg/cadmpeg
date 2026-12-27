@@ -17,7 +17,7 @@ use cadmpeg_f3d_native::history_records::CachedRecordArchive;
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalTopology, AsmHistoricalTransition,
 };
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::time::Duration;
@@ -3034,7 +3034,7 @@ fn try_bind_parallel(
     env: &ParallelBindEnv<'_>,
     planned: Planned,
 ) -> Option<Statistics> {
-    const WAVE_RECORD_BUDGET: usize = 200_000;
+    const WAVE_RECORD_BUDGET: u64 = 200_000;
     let ParallelBindEnv {
         source,
         bytes,
@@ -3123,19 +3123,14 @@ fn try_bind_parallel(
     let mut traces: Vec<StepFork> = Vec::with_capacity(total_plans);
     let mut remaining_plans = plans;
     while !remaining_plans.is_empty() {
-        let mut wave_records = 0usize;
-        let mut wave_len = 0usize;
-        for plan in &remaining_plans {
-            let count = plan.decoded_record_count();
-            let Some(next_records) = wave_records.checked_add(count) else {
-                break;
-            };
-            if wave_len > 0 && next_records > WAVE_RECORD_BUDGET {
-                break;
-            }
-            wave_records = next_records;
-            wave_len += 1;
-        }
+        let wave_len = cadmpeg_core::decode::wave_ranges(
+            &remaining_plans,
+            usize::MAX,
+            WAVE_RECORD_BUDGET,
+            |plan| cadmpeg_core::decode::u64_from_index(plan.decoded_record_count()),
+        )
+        .next()
+        .map_or(0, |wave| wave.len());
         let rest = remaining_plans.split_off(wave_len);
         let wave = std::mem::replace(&mut remaining_plans, rest);
         let (outputs, wave_traces): (Vec<Option<ParallelStepOutput>>, Vec<StepFork>) =

@@ -1,4 +1,6 @@
-use crate::decode::analytic::carriers::transfer_topology_bound_planes;
+use crate::decode::analytic::carriers::{
+    retain_unresolved_surface_carriers, transfer_topology_bound_planes,
+};
 use crate::decode::analytic::planes::{
     agreed_plane, agreed_plane_surface, agreed_topology_bound_plane, analytic_boundary_line,
     analytic_curve_plane, envelope_reconciled_plane_candidate, frame_bound_outline_plane_candidate,
@@ -29,15 +31,14 @@ fn reconciled_plane_uses_source_carrier_after_millimeter_admission() {
         source_carriers.admit_surface(
             ctx,
             &mut ir,
-            Surface {
-                id: SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 7),
-                geometry: SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+            Surface::new(
+                SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 7),
+                SurfaceGeometry::Solved(crate::test_support::plane_geometry(
                     [1.0, 0.0, 0.0],
                     [1.0, 0.0, 0.0],
                     [0.0, 1.0, 0.0],
                 )),
-                source_object: None,
-            },
+            ),
         )
     })
     .expect("surface admission");
@@ -253,10 +254,9 @@ fn unique_native_conic_loop_places_its_plane_surface() {
         }],
     ));
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("creo:visibgeom:curve#11".to_string()).expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("creo:visibgeom:curve#11".to_string()).expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                 Point3::new(2.0, 3.0, 4.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -265,8 +265,7 @@ fn unique_native_conic_loop_places_its_plane_surface() {
             )
             .expect("valid CircleCurve fixture"),
         )),
-        source_object: None,
-    });
+    ));
 
     let transferred = crate::decode::with_service_context(|ctx| {
         transfer_topology_bound_planes(
@@ -298,6 +297,41 @@ fn unique_native_conic_loop_places_its_plane_surface() {
     let normal = plane_surface.frame().axis().as_raw();
     assert_eq!(*normal, Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(origin.z, 4.0);
+
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::new();
+    ir.geometry.surfaces.clear();
+    crate::decode::with_service_context(|ctx| {
+        carriers.admit_surface(
+            ctx,
+            &mut ir,
+            Surface::new(
+                SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 5),
+                SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+                    [0.0, 0.0, 9.0],
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0],
+                )),
+            ),
+        )?;
+        transfer_topology_bound_planes(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut annotations,
+            &std::collections::BTreeSet::new(),
+            &mut carriers,
+        )?;
+        retain_unresolved_surface_carriers(ctx, &scan, &mut ir, &mut annotations, &mut carriers)
+    })
+    .expect("a stored plane that contradicts its boundary");
+    let [conflict] = ir.geometry.surfaces.as_slice() else {
+        panic!("one surface for one identity: {:?}", ir.geometry.surfaces);
+    };
+    assert!(matches!(
+        conflict.geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+    ));
 
     scan.curves
         .topology_rows
@@ -357,10 +391,9 @@ fn unique_nurbs_line_loop_places_its_plane_surface() {
         (11, Point3::new(0.0, 0.0, 4.0), Vector3::new(1.0, 0.0, 0.0)),
         (12, Point3::new(0.0, 2.0, 4.0), Vector3::new(0.0, 1.0, 0.0)),
     ] {
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
-            geometry: nurbs_curve(
+        ir.geometry.curves.push(Curve::new(
+            CurveId::mint(format!("creo:visibgeom:curve#{id}")).expect("identity grammar"),
+            nurbs_curve(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
                 vec![
@@ -373,8 +406,7 @@ fn unique_nurbs_line_loop_places_its_plane_surface() {
                 ],
                 None,
             ),
-            source_object: None,
-        });
+        ));
     }
 
     assert_eq!(

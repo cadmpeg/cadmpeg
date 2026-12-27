@@ -11,7 +11,7 @@ use cadmpeg_ir::units::FinitePoint2;
 
 use crate::psb;
 use crate::scalar;
-use crate::uniqueness::exactly_one;
+use crate::uniqueness::{all_equal, exactly_one};
 
 use super::corner::{corner, Carrier};
 use super::entity::{generated_class_200_source_entity_ids, FeatureEntityTable};
@@ -616,14 +616,13 @@ impl FeatureOrderTable {
 
     fn only_partner(&self, key: u32, pair: impl Fn(&FeatureOrderRow) -> (u32, u32)) -> Option<u32> {
         self.is_complete().then_some(())?;
-        let mut partners = self
-            .rows
-            .iter()
-            .map(pair)
-            .filter(|&(candidate, _)| candidate == key)
-            .map(|(_, partner)| partner);
-        let partner = partners.next()?;
-        partners.all(|other| other == partner).then_some(partner)
+        all_equal(
+            self.rows
+                .iter()
+                .map(pair)
+                .filter(|&(candidate, _)| candidate == key)
+                .map(|(_, partner)| partner),
+        )
     }
 }
 
@@ -6486,10 +6485,10 @@ fn definitions_in_ranges(
             None => None,
         };
         let owner_feature_id = owner_override.or_else(|| {
-            let mut ids = contextual_references(payload, start, end, b"feat_id", b"gsec2d_ptr")
-                .map(|(_, id)| id);
-            let first = ids.next()?;
-            ids.all(|id| id == first).then_some(first)
+            all_equal(
+                contextual_references(payload, start, end, b"feat_id", b"gsec2d_ptr")
+                    .map(|(_, id)| id),
+            )
         });
         let body = payload[start..end].to_vec();
         result.push(FeatureDefinition {
@@ -6807,7 +6806,7 @@ fn datum_table_owner(
         return None;
     }
     let sketch_plane = definition.section_3d.as_ref()?.sketch_plane_entity_id?;
-    let mut owners = geometry_tables
+    let owners = geometry_tables
         .iter()
         .filter(|table| {
             table
@@ -6816,8 +6815,7 @@ fn datum_table_owner(
                 .is_some_and(|ids| ids.contains(&sketch_plane))
         })
         .map(|table| table.feature_id);
-    let owner = owners.next()?;
-    owners.all(|candidate| candidate == owner).then_some(owner)
+    all_equal(owners)
 }
 
 /// The features that a repeated section cannot take: those that own a section

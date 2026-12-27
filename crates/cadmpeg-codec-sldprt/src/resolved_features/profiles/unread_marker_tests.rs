@@ -341,6 +341,35 @@ fn a_placeholder_with_held_record_geometry_charges_the_losses_held_with_it() {
 }
 
 #[test]
+fn a_held_record_line_without_length_is_charged_as_degenerate() {
+    let mut entities = vec![entity("no-length", placeholder("sldprt:marker-geometry:1"))];
+    let mut held = HeldMarkerGeometry::default();
+    held.listed.insert(
+        (entities[0].sketch.clone(), "marker-no-length".to_owned()),
+        HeldListedEntity::new(
+            ListedEntity {
+                geometry: placeholder("sldprt:marker-geometry:degenerate-line"),
+                endpoints: None,
+                center: None,
+                construction: Some(true),
+                outside_profile: false,
+            },
+            |_| None,
+            Vec::new(),
+        ),
+    );
+    let mut losses = Vec::new();
+    finalize_unread_marker_entities(&mut entities, held, &mut losses);
+    assert!(entities[0].construction);
+    assert_eq!(
+        native_kind(&entities[0]),
+        Some("sldprt:line-or-circle-handle")
+    );
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, SldprtLossCode::SketchLineDegenerate.kind());
+}
+
+#[test]
 fn a_later_line_on_a_marker_whose_record_is_not_a_line_charges_the_conflict() {
     let line = SketchGeometry::try_from(SketchGeometryDefinition::Line {
         start: Point2::new(0.0, 0.0),
@@ -363,4 +392,244 @@ fn a_later_line_on_a_marker_whose_record_is_not_a_line_charges_the_conflict() {
     assert_eq!(loss.code, SldprtLossCode::SketchArcRecordConflict.kind());
     assert!(loss.message.contains(entities[1].id().as_str()));
     assert!(loss.message.contains("does not compare the record"));
+}
+
+/// A profile line in the 84-byte extended layout from roster entry `start` to `end`.
+fn rectangle_side_record(start: u16, end: u16) -> Vec<u8> {
+    let mut payload = marker_payload(super::super::LEGACY_EXTENDED_SKETCH_MARKER, 84);
+    set_fields(
+        &mut payload,
+        "@17 u32:1 @23 04 00 02 00 u16:1 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0 @60 u32:1 f64:-1.0",
+    );
+    payload[56..58].copy_from_slice(&start.to_le_bytes());
+    payload[58..60].copy_from_slice(&end.to_le_bytes());
+    payload
+}
+
+#[test]
+fn a_rectangle_corner_outside_the_coordinate_range_leaves_out_only_the_sides_that_reach_it() {
+    const POINTS: u64 = 200;
+    const SIDES: usize = 300;
+    let drawn = |far: f64| {
+        let mut payload = inline_arc_record([0.0, 0.0], [0.001, 0.0], [0.0, 0.001]);
+        payload.resize(SIDES, 0);
+        let mut markers = vec![input_marker(
+            "arc",
+            0,
+            SketchInputKind::Arc,
+            Some([0.0, 0.0]),
+        )];
+        for (corner, at) in (0_u32..).zip([[0.0, 0.0], [far, 0.0], [far, 0.02], [0.0, 0.02]]) {
+            markers.push(marker_at(
+                &format!("corner-{corner}"),
+                1 + corner,
+                POINTS + u64::from(corner),
+                SketchInputKind::Point,
+                Some(at),
+            ));
+        }
+        for (side, [start, end]) in (0_u32..).zip([[1, 2], [2, 3], [3, 4], [4, 1]]) {
+            markers.push(marker_at(
+                &format!("side-{side}"),
+                5 + side,
+                u64::try_from(payload.len()).unwrap(),
+                SketchInputKind::LineOrCircle,
+                None,
+            ));
+            payload.extend(rectangle_side_record(start, end));
+        }
+        let mut losses = Vec::new();
+        let (sketches, entities, _) = charged_projection(markers, payload, &mut losses);
+        assert_eq!(sketches.len(), 1, "the sketch stays");
+        assert!(
+            entities.iter().any(|entity| {
+                entity.native_ref.as_deref() == Some("arc")
+                    && matches!(
+                        entity.geometry.definition(),
+                        SketchGeometryDefinition::Arc { .. }
+                    )
+            }),
+            "the arc beside the rectangle stays"
+        );
+        let lines = entities
+            .iter()
+            .filter(|entity| {
+                matches!(
+                    entity.geometry.definition(),
+                    SketchGeometryDefinition::Line { .. }
+                )
+            })
+            .count();
+        let unread = losses
+            .iter()
+            .any(|loss| loss.code == SldprtLossCode::SketchMarkerRecordUnread.kind());
+        (lines, unread)
+    };
+
+    assert_eq!(drawn(0.01), (4, false));
+    assert_eq!(drawn(1.0e8), (1, true));
+}
+
+#[test]
+fn a_u_axis_that_leans_out_of_the_plane_is_levelled() {
+    use cadmpeg_ir::math::{Point3, Vector3};
+    const LEAN: f64 = 1.0e-6;
+    let origin = Point3::new(1.0, 2.0, 3.0);
+    let normal = Vector3::new(0.0, LEAN.sin(), LEAN.cos());
+    let u_axis = Vector3::new(0.0, 1.0, 0.0);
+    assert!(super::SketchPlacement::try_resolved(origin, normal, u_axis).is_err());
+
+    let sketch = super::empty_sketch(
+        mint::<SketchId>("synthetic:test:id#sketch"),
+        &crate::test_support::history::bare_feature("feature"),
+        &bare_lane("lane"),
+        Some((origin, normal, u_axis)),
+        false,
+    );
+    let (placed, stored_normal, level) = sketch
+        .resolved_placement()
+        .expect("the frame gives a plane");
+    assert_eq!((placed.get(), stored_normal.get()), (origin, normal));
+    assert!(level.get().dot(normal).abs() < 1.0e-15);
+    assert!((level.get().dot(u_axis) - 1.0).abs() < 1.0e-11);
+}
+
+/// The full circle of a compact indexed record of `prefix` through point `rim` about point `center`.
+fn drawn_circle(
+    prefix: &[u8],
+    (code, locus): (u32, [u8; 4]),
+    kind: SketchInputKind,
+    (rim, center): (u16, u16),
+    points: &[Option<[f64; 2]>],
+) -> Option<([f64; 2], f64)> {
+    let mut payload = marker_payload(prefix, 256);
+    payload[17..21].copy_from_slice(&code.to_le_bytes());
+    payload[23..27].copy_from_slice(&locus);
+    set_fields(
+        &mut payload,
+        "@27 u16:1 u16:1 00 00 80 bf 00 00 04 00 @48 f64:1.0 @60 u32:1 f64:-1.0 u32:1 @78 i32:-2 i32:-2 i32:-2 i32:-2",
+    );
+    for (at, index) in [(56, rim), (58, rim), (76, center)] {
+        payload[at..at + 2].copy_from_slice(&index.to_le_bytes());
+    }
+    crate::test_support::sketch_records::put_marker_head(&mut payload, 104, prefix);
+    let mut markers = vec![input_marker("circle", 0, kind, None)];
+    for (ordinal, at) in (1_u32..).zip(points) {
+        markers.push(marker_at(
+            &format!("point-{ordinal}"),
+            ordinal,
+            200 + u64::from(ordinal),
+            SketchInputKind::Point,
+            *at,
+        ));
+    }
+    let (entities, _) = projected_entities(markers, payload);
+    circle_of(&entities, "circle")
+}
+
+fn circle_of(entities: &[SketchEntity], id: &str) -> Option<([f64; 2], f64)> {
+    entities.iter().find_map(|entity| {
+        let SketchGeometryDefinition::Circle { center, radius } = *entity.geometry.definition()
+        else {
+            return None;
+        };
+        (entity.native_ref.as_deref() == Some(id))
+            .then(|| ([center.get().u, center.get().v], radius.get()))
+    })
+}
+
+/// The second of the four point records of the sketch has no finite place.
+#[test]
+fn a_listed_circle_counts_the_point_record_without_coordinates() {
+    use crate::test_support::sketch_records::{coded_point_record, sketch_record_head};
+    use cadmpeg_test_support::bytes::push_fields;
+    for (center, wanted) in [(2u16, Some(([20.0, 0.0], 5.0))), (1, None)] {
+        let mut payload = vec![0; 7];
+        push_fields(&mut payload, "u32:4 00*6 u32:1");
+        let mut markers = Vec::new();
+        for (ordinal, [u, v]) in
+            (0..).zip([[0.0, 0.0], [f64::NAN, 0.0], [0.02, 0.0], [0.02, 0.005]])
+        {
+            let at = coded_point_record(&mut payload, 1, u, v);
+            markers.push(marker_at(
+                &format!("point-{ordinal}"),
+                ordinal,
+                u64::try_from(at).unwrap(),
+                SketchInputKind::Point,
+                u.is_finite().then_some([u, v]),
+            ));
+        }
+        payload.extend_from_slice(&[0; 4]);
+        let at = u64::try_from(payload.len()).unwrap();
+        sketch_record_head(&mut payload);
+        push_fields(&mut payload, "u16:3 u16:3 u32:1 f64:-1.0 u32:1");
+        payload.extend_from_slice(&center.to_le_bytes());
+        push_fields(&mut payload, "i32:-2 i32:-2 i32:-2 i32:-2 00*10");
+        markers.push(marker_at(
+            "circle",
+            4,
+            at,
+            SketchInputKind::LineOrCircle,
+            None,
+        ));
+
+        let mut losses = Vec::new();
+        let (_, mut entities, held) = charged_projection(markers, payload, &mut losses);
+        assert_eq!(circle_of(&entities, "circle"), wanted, "center {center}");
+        finalize_unread_marker_entities(&mut entities, held, &mut losses);
+        let unread = SldprtLossCode::SketchHandleUnresolved.kind();
+        assert_eq!(
+            losses.iter().any(|loss| loss.code == unread),
+            wanted.is_none()
+        );
+    }
+}
+
+#[test]
+fn a_full_circle_takes_its_center_from_the_stored_index() {
+    use crate::resolved_features::{LEGACY_EXTENDED_SKETCH_MARKER, SKETCH_MARKER};
+    const PROFILE: [u8; 4] = [4, 0, 2, 0];
+    const GEOMETRY: [u8; 4] = [5, 0, 1, 0];
+    let points = [[0.0, 0.0], [0.01, 0.0], [0.02, 0.0], [0.02, 0.005]].map(Some);
+    let mut one_unread = points;
+    one_unread[1] = None;
+    for (prefix, record, kind) in [
+        (
+            LEGACY_EXTENDED_SKETCH_MARKER,
+            (0, GEOMETRY),
+            SketchInputKind::Arc,
+        ),
+        (
+            LEGACY_EXTENDED_SKETCH_MARKER,
+            (0, GEOMETRY),
+            SketchInputKind::LineOrCircle,
+        ),
+        (
+            LEGACY_EXTENDED_SKETCH_MARKER,
+            (1, PROFILE),
+            SketchInputKind::LineOrCircle,
+        ),
+        (SKETCH_MARKER, (2, PROFILE), SketchInputKind::Arc),
+    ] {
+        assert_eq!(
+            drawn_circle(prefix, record, kind, (3, 2), &points),
+            Some(([20.0, 0.0], 5.0)),
+            "{prefix:?} {record:?} {kind:?}"
+        );
+        assert_eq!(
+            drawn_circle(prefix, record, kind, (3, 1), &points[..]).map(|(center, _)| center),
+            Some([10.0, 0.0]),
+            "{prefix:?} {record:?} {kind:?}"
+        );
+        assert_eq!(
+            drawn_circle(prefix, record, kind, (3, 2), &one_unread),
+            Some(([20.0, 0.0], 5.0)),
+            "{prefix:?} {record:?} {kind:?}"
+        );
+        assert_eq!(
+            drawn_circle(prefix, record, kind, (3, 1), &one_unread),
+            None,
+            "{prefix:?} {record:?} {kind:?}"
+        );
+    }
 }

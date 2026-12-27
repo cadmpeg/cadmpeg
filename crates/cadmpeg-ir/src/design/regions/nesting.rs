@@ -88,6 +88,13 @@ impl Nesting {
             .filter(|outer| !around.iter().any(|between| self.contains(*outer, *between)))
     }
 
+    /// The one loop that no other loop holds. `None` where no loop or more
+    /// than one is.
+    pub fn outermost(&self) -> Option<usize> {
+        let mut free = (0..self.around.len()).filter(|at| self.around[*at].is_empty());
+        free.next().filter(|_| free.next().is_none())
+    }
+
     /// The most loops around one loop.
     pub fn deepest(&self) -> usize {
         self.around.iter().map(Vec::len).max().unwrap_or(0)

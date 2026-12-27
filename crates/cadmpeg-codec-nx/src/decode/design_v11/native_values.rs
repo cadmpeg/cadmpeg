@@ -38,11 +38,10 @@ pub(super) fn bind(
             (Ok(picks), Some(options)) => {
                 options.insert(
                     cadmpeg_ir::codec_name!("nx:parents"),
-                    NativeOption::OrderedSelection(Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Named(picks),
-                        native: None,
-                    }),
+                    NativeOption::OrderedSelection(Selection::new(
+                        Anchor::Input,
+                        Picks::Named(picks),
+                    )),
                 );
             }
             _ => losses.push(NxLossCode::FeatureNativeValueOmitted.note(format!(

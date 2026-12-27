@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Component occurrences that a Remove takes out of the product.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::Occurrence;
@@ -15,7 +16,7 @@ use super::hidden_occurrences::{occurrences_of_paths, stream_roots, CarrierPath}
 use super::new_component::{
     supported, GROUP_BASE as TIMELINE_ITEM_BASE, STEP_BASE as RELATION_BASE,
 };
-use super::scopes::derived_instance::relation_carrier;
+use super::scopes::derived_instance::settled_step;
 use super::scopes::parameter_scope::family::PASTE_TYPE;
 use super::scopes::parameter_scope::{item_tail_flags, ItemForm};
 use crate::container::ContainerScan;
@@ -26,6 +27,7 @@ use crate::loss::F3dLossCode;
 use crate::metastream::{
     serializer_magic, MetaStream, PrimaryRecordFrame, RecordIndex, MODERN_SERIALIZER_MAGIC,
 };
+use cadmpeg_f3d_native::bytes::utf16::Utf16View;
 use cadmpeg_f3d_native::bytes::{
     lp_utf16_bounded_view, lp_utf16_bounded_view_no_control, take_reference,
     TYPED_LOCAL_REFERENCE_LEN,
@@ -194,7 +196,6 @@ pub(crate) struct Removals {
 
 /// Read each standalone Remove of the Design streams.
 pub(crate) fn decode_removals(
-    ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     scopes: &[DesignParameterScope],
     timelines: &[DesignFeatureTimeline],
@@ -230,7 +231,7 @@ pub(crate) fn decode_removals(
             scope: &scope,
             magic,
         };
-        stream.read(ctx, &removals, &mut out)?;
+        stream.read(&removals, &mut out)?;
     }
     Ok(out)
 }
@@ -245,7 +246,7 @@ fn remove_records(meta: &MetaStream) -> BTreeSet<u64> {
 fn registered<'a>(meta: &'a MetaStream, guid: &'a str) -> impl Iterator<Item = u64> + 'a {
     meta.types
         .iter()
-        .filter(move |row| row.type_guid.as_str().eq_ignore_ascii_case(guid))
+        .filter(move |row| row.is_type(guid))
         .flat_map(|row| row.entities.values().copied())
 }
 
@@ -427,12 +428,7 @@ struct RegisteredRecord<'a> {
 
 impl<'a> StreamRemovals<'a> {
     /// Read the records `removals`, which [`remove_records`] gives.
-    fn read(
-        &self,
-        ctx: &DecodeContext<'_>,
-        removals: &BTreeSet<u64>,
-        out: &mut Removals,
-    ) -> Result<(), CodecError> {
+    fn read(&self, removals: &BTreeSet<u64>, out: &mut Removals) -> Result<(), CodecError> {
         let index = match RecordIndex::new(self.bytes, self.meta) {
             Ok(index) => Some(index),
             Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
@@ -450,11 +446,7 @@ impl<'a> StreamRemovals<'a> {
             .meta
             .types
             .iter()
-            .filter(|row| {
-                row.type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(super::meta::FEATURE_TIMELINE_TYPE_GUID)
-            })
+            .filter(|row| row.is_type(super::meta::FEATURE_TIMELINE_TYPE_GUID))
             .map(|row| row.entities.len())
             .sum::<usize>();
         let timeline_unread = self.stated.timelines < timelines;
@@ -488,7 +480,7 @@ impl<'a> StreamRemovals<'a> {
                     other_prefix,
                 } => {
                     prefix_assumed = other_prefix;
-                    let Some(target) = carrier(ctx, &records, relation, form, stored.owner)? else {
+                    let Some(target) = carrier(&records, relation, form, stored.owner) else {
                         out.native.push(record.unread(), Reason::Unread);
                         continue;
                     };
@@ -577,12 +569,11 @@ impl<'a> StreamRemovals<'a> {
                 continue;
             };
             let owner = self.owner(&record.frame).filter(|owner| {
-                row_of.get(owner).copied().flatten().is_some_and(|row| {
-                    self.meta.types[row]
-                        .type_guid
-                        .as_str()
-                        .eq_ignore_ascii_case(OWNER_TYPE)
-                })
+                row_of
+                    .get(owner)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|row| self.meta.types[row].is_type(OWNER_TYPE))
             });
             if let Some(owner) = owner {
                 out.insert(
@@ -614,21 +605,18 @@ impl<'a> StreamRemovals<'a> {
 /// The placement carrier that the relation `index` names. The relation has
 /// the owner collection `owner` of its Remove.
 fn carrier(
-    ctx: &DecodeContext<'_>,
     records: &HashMap<(RecordKind, u64), RegisteredRecord<'_>>,
     index: u64,
     form: ItemForm,
     owner: u64,
-) -> Result<Option<u32>, CodecError> {
-    let Some(relation) = records
+) -> Option<u32> {
+    let relation = records
         .get(&(RecordKind::Relation, index))
-        .filter(|record| record.owner == owner)
-    else {
-        return Ok(None);
-    };
-    Ok(relation_carrier(ctx, relation.members, form)?
-        .filter(|carrier| carrier.matches_type(OCCURRENCE_PLACEMENT_TYPE_GUID))
-        .and_then(|carrier| u32::try_from(carrier.target).ok()))
+        .filter(|record| record.owner == owner)?;
+    let (target, type_guid) = settled_step(relation.members, form)?.carrier;
+    type_guid
+        .is_none_or(|guid| guid.eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID))
+        .then(|| u32::try_from(target).ok())?
 }
 
 /// The effect of a `RemoveInstance` record on the current design state.
@@ -650,11 +638,20 @@ enum Removal {
     },
 }
 
-/// Read a `RemoveInstance` record without its paired header. The relation
-/// reference, the occurrence key, seven zero bytes, the history state, the
-/// localized item kind and the item tail are contiguous and end the record.
-/// `form` is the form of the item tail, when the stream states one.
-fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
+/// The occurrence key of a `RemoveInstance` record and the members that follow
+/// it.
+pub(super) struct RemovalKey<'a> {
+    /// The source-relation reference ends here.
+    pub(super) at: usize,
+    pub(super) key: Utf16View<'a>,
+    /// The item tail starts here.
+    pub(super) kind_end: usize,
+}
+
+/// Read the occurrence key of a `RemoveInstance` record without its paired
+/// header. The key, seven zero bytes, the history state and the localized item
+/// kind are contiguous, and the record has one such run.
+pub(super) fn removal_key(record: &[u8]) -> Option<RemovalKey<'_>> {
     let length = 36_u32.to_le_bytes();
     let mut keys = memchr::memmem::find_iter(record, &length).filter_map(|key_at| {
         let (key, zeros_at) = lp_utf16_bounded_view(record, key_at, 36..=36)?;
@@ -664,12 +661,25 @@ fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
             return None;
         }
         let (_, kind_end) = lp_utf16_bounded_view_no_control(record, kind_at, 1..=64)?;
-        Some((key_at, key, kind_end))
+        Some(RemovalKey {
+            at: key_at,
+            key,
+            kind_end,
+        })
     });
-    let (key_at, key, kind_end) = keys.next()?;
-    if keys.next().is_some() {
-        return None;
-    }
+    let key = keys.next()?;
+    keys.next().is_none().then_some(key)
+}
+
+/// Read a `RemoveInstance` record without its paired header. The relation
+/// reference stands before the occurrence key, and the item tail ends the
+/// record. `form` is the form of the item tail, when the stream states one.
+fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
+    let RemovalKey {
+        at: key_at,
+        key,
+        kind_end,
+    } = removal_key(record)?;
     if !key.chars().eq(NULL_KEY.chars()) {
         return Some(Removal::Moved);
     }
@@ -696,8 +706,7 @@ fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
         relation,
         form,
         state,
-        other_prefix: start != PREFIX_ZEROS.end
-            || record.get(PREFIX_ZEROS)?.iter().any(|byte| *byte != 0),
+        other_prefix: start != PREFIX_ZEROS.end || !zeros_in(record, PREFIX_ZEROS),
     })
 }
 

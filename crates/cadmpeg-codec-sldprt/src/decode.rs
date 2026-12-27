@@ -30,8 +30,8 @@ use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, FaceId, ProductDefinitionId, UnknownId};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::topology::Color;
 
@@ -39,6 +39,7 @@ use crate::design_read::configurations::Configuration;
 use crate::design_read::nodes::Role;
 use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
+use crate::sole::sole;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -55,8 +56,9 @@ use crate::brep::site::Brep;
 use crate::brep::xt_host::{decode_bodies, decode_bodies_with_solves};
 use crate::container::{self, ActiveParasolidSite, ContainerScan};
 use crate::parasolid::StreamHeader;
-use crate::records::ObjectId;
+use crate::records::{ObjectId, SketchInputEntity};
 use crate::resolved_features::scalars::FeatureObjectNames;
+use crate::resolved_features::stream_votes;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
@@ -947,10 +949,9 @@ fn design_losses(
 
     let refused_edge_terminals = match native.as_ref() {
         Some(native) => crate::resolved_features::selections::edge_owners::refused_selection_count(
-            ctx,
             &native.feature_histories,
             &native.feature_input_lanes,
-        )?,
+        ),
         None => 0,
     };
     if refused_edge_terminals > 0 {
@@ -1168,8 +1169,23 @@ fn unprojected_sketch_relation_records(
             }
         }
         let lane_key = lane.key();
+        let of_another_object = lane
+            .sketch_entities
+            .iter()
+            .filter(|marker| {
+                marker
+                    .feature_ref
+                    .as_deref()
+                    .is_some_and(|feature_ref| !sketch_feature_refs.contains(feature_ref))
+            })
+            .map(SketchInputEntity::offset)
+            .collect::<HashSet<_>>();
         let table_rows = relation_table::lane_tables(&lane.native_payload)
             .iter()
+            .filter(|sketch| {
+                let mut points = sketch.points.iter().copied().map(u64_from_index);
+                !points.any(|point| of_another_object.contains(&point))
+            })
             .flat_map(|sketch| &sketch.rows)
             .map(|row| relation_table::row_id(lane_key, row.offset))
             .filter(|id| !constraint_ids.contains(id.as_str()))
@@ -3023,26 +3039,13 @@ fn build_ir(
             crate::resolved_features::assembly::configuration_object_classes(ctx, scan)?;
     }
     if modeling || ctx.wants_native("sldprt") {
-        let active_history_configuration =
-            container::active_configuration_index(scan).or_else(|| {
-                if container::has_manifest_configuration_rows(scan) {
-                    return None;
-                }
-                let mut configurations =
-                    histories.iter().flat_map(|history| &history.configurations);
-                let only = configurations.next()?;
-                if configurations.next().is_some() {
-                    return None;
-                }
-                only.partition_index()
-                    .and_then(|index| usize::try_from(index).ok())
-            });
+        let active = stream_votes::active_slot(scan, &histories);
         crate::resolved_features::construction_order::assign(
             &mut histories,
             &lanes,
             &design_classes.scene,
             &mut pmi_losses,
-            active_history_configuration,
+            active,
             |lane| {
                 let mut configs = supplemental_config_lanes.iter();
                 let config = configs.find(|config| config.configuration == lane.configuration);
@@ -3055,25 +3058,24 @@ fn build_ir(
             &mut histories,
             &lanes,
         ));
+        let lane_version = |lane: &crate::records::FeatureInputLane| {
+            crate::resolved_features::assembly::lane_version(scan, lane)
+        };
         pmi_losses.extend(crate::resolved_features::net_blend::enrich(
             &mut histories,
             &lanes,
-            crate::container::declared_sw_version(scan),
+            lane_version,
         ));
         crate::resolved_features::imported::recover(
             ctx,
             &histories,
             &lanes,
             &mut base_bodies,
-            crate::container::declared_sw_version(scan).and_then(|value| value.trim().parse().ok()),
+            lane_version,
             &mut pmi_losses,
         )?;
         crate::resolved_features::imported::enrich(&mut histories, &base_bodies, &mut pmi_losses);
-        crate::resolved_features::walked_profiles::bind(
-            &mut histories,
-            &lanes,
-            &exact_profiles.inputs,
-        );
+        crate::resolved_features::walked_profiles::bind(&mut histories, &lanes, &exact_profiles);
     }
     let linear = ir.tolerances.linear;
     pmi_losses.extend(crate::resolved_features::bindings::bind_scalar_operands(
@@ -3125,7 +3127,7 @@ fn build_ir(
         &mut pmi_losses,
     )?;
     let mut read = std::mem::take(&mut design_history.read);
-    read.flag_fields.clone_from(&exact_profiles.flag_fields);
+    read.flag_fields = exact_profiles.by_lane(|walk| &walk.block_flags);
     read.walked_starts = walked_starts;
     let refined_lengths = crate::pmi::apply_to_parameters(
         &mut read.parameters,
@@ -3229,21 +3231,10 @@ fn build_ir(
     let (mut relation_points, unbound_readings, outside_profile) = if let Some(lane_cache) =
         &lane_cache
     {
-        crate::resolved_features::sketch_lists::report_unread_splines(
+        crate::resolved_features::sketch_lists::report_unread_records(
             sketch_lanes,
             lane_cache,
             &|lane| exact_profiles.known_tags(lane),
-            &mut pmi_losses,
-        );
-        crate::resolved_features::sketch_lists::report_assumed_spline_lists(
-            sketch_lanes,
-            lane_cache,
-            &|lane| exact_profiles.known_tags(lane),
-            &mut pmi_losses,
-        );
-        crate::resolved_features::sketch_lists::report_unread_record_heads(
-            sketch_lanes,
-            lane_cache,
             &mut pmi_losses,
         );
         (read.spatial_sketches, read.spatial_sketch_entities) =
@@ -3338,7 +3329,7 @@ fn build_ir(
             &read.nodes,
             &read.parameters,
             sketch_lanes,
-        )?;
+        );
         crate::resolved_features::relation_geometry::project_relation_solved_point_geometry(
             ctx,
             &mut read.sketch_entities,
@@ -3480,6 +3471,13 @@ fn build_ir(
         pmi_losses.extend(configuration_losses);
         relation_points.extend(configuration_points);
         pmi_losses.extend(relation_points.into_notes());
+        read.sketch_supports = crate::resolved_features::sketch_supports::sketch_supports(
+            &read.nodes,
+            &histories,
+            &all_lanes,
+            lane_cache,
+            &exact_profiles,
+        );
         crate::resolved_features::stream_readings::note_stream_readings(
             &read,
             &unbound_readings,
@@ -4837,6 +4835,7 @@ fn project_design_history(
     let part = crate::history::configuration::PartStatement {
         length_unit: crate::design_v11::length_unit(scan),
         version: crate::container::part_version(scan),
+        active: stream_votes::active_slot(scan, histories),
     };
     let mut semantic_projection = histories.to_vec();
     crate::history::enrich_design_classes(&mut semantic_projection, design_classes);
@@ -4860,27 +4859,11 @@ fn project_design_history(
         lanes,
         part.version,
     );
-    let selectors = configurations
-        .iter()
-        .map(Configuration::selector)
-        .collect::<Vec<_>>();
-    if let Some(active) = active_configuration_position(ir.source.as_ref(), &selectors) {
-        if let Some((_, lane)) = crate::history::configuration::configuration_lane_assignments(
-            configurations.iter().map(Configuration::slot),
-            lanes,
-        )
-        .into_iter()
-        .find(|(configuration, _)| *configuration == active)
-        {
-            crate::history::configuration::enrich_history_parameters_values_only(
-                &mut parameter_projection,
-                &lanes[lane..=lane],
-            );
-        }
-    }
-    crate::history::configuration::enrich_history_parameters_values_only(
+    crate::resolved_features::parameters::enrich_history_parameters(
         &mut parameter_projection,
         lanes,
+        false,
+        &mut stream_votes::StreamVotes::new(part.active),
     );
     crate::resolved_features::holes::
         enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut parameter_projection, lanes, |_, _| {});
@@ -4997,12 +4980,9 @@ pub(crate) fn active_configuration_position(
     let active_name = attribute("sw_configuration_name").map(String::as_str);
     let active_index = attribute("active_parasolid_block")
         .and_then(|section| crate::container::configuration_index(section));
-    let unique = |matches: &mut dyn Iterator<Item = usize>| {
-        matches.next().filter(|_| matches.next().is_none())
-    };
     if let Some(name) = active_name {
-        return unique(
-            &mut configurations
+        return sole(
+            configurations
                 .iter()
                 .enumerate()
                 .filter(|(_, (candidate, _))| {
@@ -5018,8 +4998,8 @@ pub(crate) fn active_configuration_position(
     }
     if let Some(index) = active_index {
         let index = u32::try_from(index).ok()?;
-        return unique(
-            &mut configurations
+        return sole(
+            configurations
                 .iter()
                 .enumerate()
                 .filter(|(_, (_, candidate))| *candidate == Some(index))

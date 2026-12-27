@@ -42,28 +42,27 @@ pub(super) fn edgeless_doc() -> CadIr {
             .expect("a finite position is a point"),
         None,
     ));
-    ir.geometry.vertices.push(Vertex {
-        id: VertexId::mint("test:model:vertex#v0").expect("identity grammar"),
-        point: PointId::mint("test:model:point#p0").expect("identity grammar"),
-        tolerance: None,
-    });
-    ir.geometry.vertices.push(Vertex {
-        id: VertexId::mint("test:model:vertex#v1").expect("identity grammar"),
-        point: PointId::mint("test:model:point#p1").expect("identity grammar"),
-        tolerance: None,
-    });
+    ir.geometry.vertices.push(Vertex::new(
+        VertexId::mint("test:model:vertex#v0").expect("identity grammar"),
+        PointId::mint("test:model:point#p0").expect("identity grammar"),
+    ));
+    ir.geometry.vertices.push(Vertex::new(
+        VertexId::mint("test:model:vertex#v1").expect("identity grammar"),
+        PointId::mint("test:model:point#p1").expect("identity grammar"),
+    ));
     ir.geometry.edges.push(Edge {
-        id: EdgeId::mint("test:model:edge#e0").expect("identity grammar"),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             VertexId::mint("test:model:vertex#v0").expect("identity grammar"),
             VertexId::mint("test:model:vertex#v1").expect("identity grammar"),
         )),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:model:edge#e0").expect("identity grammar"),
+            cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
+        )
     });
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("test:model:surface#s0").expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    ir.geometry.surfaces.push(Surface::new(
+        SurfaceId::mint("test:model:surface#s0").expect("identity grammar"),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -71,17 +70,14 @@ pub(super) fn edgeless_doc() -> CadIr {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
-    ir.geometry.coedges.push(Coedge {
-        id: CoedgeId::mint("test:model:coedge#ce0").expect("identity grammar"),
-        owner_loop: LoopId::mint("test:model:loop#lp0").expect("identity grammar"),
-        edge: EdgeId::mint("test:model:edge#e0").expect("identity grammar"),
-        radial_next: CoedgeId::mint("test:model:coedge#ce0").expect("identity grammar"),
-        sense: Sense::Forward,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
+    ));
+    ir.geometry.coedges.push(Coedge::new(
+        CoedgeId::mint("test:model:coedge#ce0").expect("identity grammar"),
+        LoopId::mint("test:model:loop#lp0").expect("identity grammar"),
+        EdgeId::mint("test:model:edge#e0").expect("identity grammar"),
+        CoedgeId::mint("test:model:coedge#ce0").expect("identity grammar"),
+        Sense::Forward,
+    ));
     ir.geometry.loops.push(Loop {
         id: LoopId::mint("test:model:loop#lp0").expect("identity grammar"),
         face: FaceId::mint("test:model:face#f0").expect("identity grammar"),
@@ -93,19 +89,15 @@ pub(super) fn edgeless_doc() -> CadIr {
             .expect("valid loop ring"),
         ),
     });
-    ir.geometry.faces.push(Face {
-        id: FaceId::mint("test:model:face#f0").expect("identity grammar"),
-        shell: ShellId::mint("test:model:shell#sh0").expect("identity grammar"),
-        surface: SurfaceId::mint("test:model:surface#s0").expect("identity grammar"),
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![LoopId::mint(
-            "test:model:loop#lp0",
-        )
-        .expect("identity grammar")]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ir.geometry.faces.push(Face::new(
+        FaceId::mint("test:model:face#f0").expect("identity grammar"),
+        ShellId::mint("test:model:shell#sh0").expect("identity grammar"),
+        SurfaceId::mint("test:model:surface#s0").expect("identity grammar"),
+        Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::unspecified(vec![
+            LoopId::mint("test:model:loop#lp0").expect("identity grammar")
+        ]),
+    ));
     ir.geometry.shells.push(Shell::new(
         ShellId::mint("test:model:shell#sh0").expect("identity grammar"),
         RegionId::mint("test:model:region#l0").expect("identity grammar"),
@@ -115,15 +107,10 @@ pub(super) fn edgeless_doc() -> CadIr {
         BodyId::mint("test:model:body#b0").expect("identity grammar"),
         vec![ShellId::mint("test:model:shell#sh0").expect("identity grammar")],
     ));
-    ir.geometry.bodies.push(Body {
-        id: BodyId::mint("test:model:body#b0").expect("identity grammar"),
-        kind: cadmpeg_ir::topology::BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(
+        BodyId::mint("test:model:body#b0").expect("identity grammar"),
+        cadmpeg_ir::topology::BodyKind::Solid,
+    ));
     ir
 }
 
@@ -359,13 +346,11 @@ fn ap242_writer_reports_unrepresented_tessellation_triangle_metadata() {
         .expect("valid triangle group partition")
         .with_texture_assignments(vec![TessellationTextureAssignment {
             source_id: Some("synthetic:test:texture-resource#0".into()),
-            texture,
             triangles: vec![0],
+            ..TessellationTextureAssignment::new(texture)
         }])
         .expect("valid texture assignments")
         .with_texture_coordinates(vec![TextureCoordinates {
-            name: cadmpeg_core::text::NonBlankString::new("st").expect("a name"),
-            addressing: TextureCoordinateAddressing::Vertex,
             values: vec![
                 cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                     0.0, 0.5
@@ -373,11 +358,15 @@ fn ap242_writer_reports_unrepresented_tessellation_triangle_metadata() {
                 .expect("finite coordinates");
                 3
             ],
+            ..TextureCoordinates::new(
+                cadmpeg_core::text::NonBlankString::new("st").expect("a name"),
+                TextureCoordinateAddressing::Vertex,
+            )
         }])
         .expect("one coordinate pair per vertex")
         .with_colors(Some(MeshColors {
-            addressing: ColorAddressing::Triangle,
             values: vec![cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0).expect("a colour")],
+            ..MeshColors::new(ColorAddressing::Triangle)
         }))
         .expect("one colour per triangle"),
     );
@@ -488,11 +477,7 @@ fn an_edge_before_a_pole_is_reachable() {
         .into_parts()
         .0;
     let coedges = ir.geometry.loops[0].coedges().to_vec();
-    let pole = AnchoredVertexUse {
-        vertex: ir.geometry.vertices[0].id.clone(),
-        after: coedges[0].clone(),
-        pcurves: Vec::new(),
-    };
+    let pole = AnchoredVertexUse::new(ir.geometry.vertices[0].id.clone(), coedges[0].clone());
     ir.geometry.loops[0]
         .replace_ring(coedges, vec![pole])
         .expect("ring with a pole");
@@ -908,13 +893,12 @@ fn ap203e1_reports_hidden_presentation_layer_visibility_loss() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();
     ir.model.presentation_layers.push(PresentationLayer {
-        id: LayerId::mint("test:model:layer#hidden").expect("identity grammar"),
-        name: "hidden layer".into(),
-        parent: None,
-        description: None,
         visible: Some(false),
         items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
-        native_ref: None,
+        ..PresentationLayer::new(
+            LayerId::mint("test:model:layer#hidden").expect("identity grammar"),
+            "hidden layer".into(),
+        )
     });
     let (output, report) = written_step(&ir, StepSchema::Ap203Edition1);
     assert!(!output.contains("INVISIBILITY"));
@@ -1027,20 +1011,19 @@ fn edge_without_vertices_is_reported_and_omitted() {
 
 #[test]
 fn subds_tessellations_and_source_associations_are_reported_as_losses() {
-    let source_object = cadmpeg_ir::SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("rhino"),
-        object_id: cadmpeg_core::text::NonBlankString::new("object-0")
-            .expect("nonempty source identity"),
-        instance_path: Vec::new(),
-    };
+    let source_object = cadmpeg_ir::SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("rhino"),
+        cadmpeg_core::text::NonBlankString::new("object-0").expect("nonempty source identity"),
+    );
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     ir.geometry.push_cage_object(
         cadmpeg_ir::SubdSurface {
-            id: cadmpeg_ir::ids::SubdId::mint("test:step:subd#0").expect("identity grammar"),
-            scheme: cadmpeg_ir::SubdScheme::CatmullClark,
             source_object: Some(source_object.clone()),
-            cage: cadmpeg_ir::subd::SubdCage::default(),
+            ..cadmpeg_ir::SubdSurface::new(
+                cadmpeg_ir::ids::SubdId::mint("test:step:subd#0").expect("identity grammar"),
+                cadmpeg_ir::SubdScheme::CatmullClark,
+                cadmpeg_ir::subd::SubdCage::default(),
+            )
         },
         cadmpeg_ir::ids::BodyId::mint("test:step:body#cage").expect("identity grammar"),
         cadmpeg_ir::ids::RegionId::mint("test:step:region#cage").expect("identity grammar"),
@@ -1177,14 +1160,13 @@ fn procedural_surface_outside_the_writable_set_is_reported_not_panicked() {
     let construction_id =
         cadmpeg_ir::ids::ProceduralSurfaceId::mint("step:test:construction-surface#unsupported")
             .expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction_id.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry
         .procedural_surfaces
         .push(cadmpeg_ir::geometry::ProceduralSurface::new(
@@ -1209,15 +1191,13 @@ fn procedural_curve_outside_the_writable_set_is_reported_not_panicked() {
     let curve_id = CurveId::mint("step:test:curve#unsupported").expect("identity grammar");
     let construction_id = ProceduralCurveId::mint("step:test:construction-curve#unsupported")
         .expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Procedural {
             construction: construction_id.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry
         .procedural_curves
         .push(cadmpeg_ir::geometry::ProceduralCurve::new(
@@ -1434,10 +1414,7 @@ fn procedural_construction_reduction_is_reported() {
         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
             context: cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
                 std::array::from_fn(|_| {
-                    cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    }
+                    cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide::new()
                 }),
                 [0.0, 1.0],
                 std::array::from_fn(|_| Vec::new()),

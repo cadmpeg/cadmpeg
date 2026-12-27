@@ -5,10 +5,11 @@ use std::collections::HashMap;
 
 use cadmpeg_asm::brep::annotations::annotate;
 use cadmpeg_asm::brep::identity_rewrite::Qualifier;
-use cadmpeg_asm::brep::loss::{retain_records, AsmLoss};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
 use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_asm::dialect::KernelHeaderRef;
+use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
 use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext, DecodeDepth, View};
@@ -56,6 +57,7 @@ use cadmpeg_ir::physics::{MassProperties, PhysicsTarget};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::Tolerances;
 
 enum BrepStream<'a> {
     Modern(tree::Tree<'a>),
@@ -312,6 +314,7 @@ struct Scene<'a> {
 #[derive(Default)]
 struct Bodies<'a> {
     brep: Option<AsmBrep>,
+    acis_headers: Vec<KernelHeader>,
     parasolid: Vec<TransmitGeometry>,
     retained: Vec<UnknownRecord>,
     given_up: Vec<GivenUpPart>,
@@ -334,36 +337,41 @@ enum PendingBody {
     Parasolid(Box<TransmitGeometry>),
 }
 
-fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
+fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
     let code = match loss {
         AsmLoss::FaceBoundaryUnstated(face) => {
-            return Some(IronCadLossCode::FaceBoundaryUnstated.note(format!(
+            return IronCadLossCode::FaceBoundaryUnstated.note(format!(
                 "face {} on a {} states no loop: the face is stated partial",
                 face.face.as_str(),
                 face.surface_kind
-            )))
+            ))
         }
         AsmLoss::SurfaceUndecoded { faces } => {
-            return Some(IronCadLossCode::SurfaceUntyped.note(format!(
+            return IronCadLossCode::SurfaceUntyped.note(format!(
                 "{} face(s) rest on surface constructions without a decoded carrier",
                 faces.values().sum::<usize>()
-            )))
+            ))
         }
         AsmLoss::FacesWithoutSurface { .. } => IronCadLossCode::FacesNotEmitted,
-        AsmLoss::SurfaceDelegatedToMesh { .. } => IronCadLossCode::SurfaceUntyped,
+        AsmLoss::SurfaceDelegatedToMesh { .. }
+        | AsmLoss::SurfaceCacheUntyped { .. }
+        | AsmLoss::SurfaceFieldsUnprojected { .. }
+        | AsmLoss::BlendSupportPartial { .. } => IronCadLossCode::SurfaceUntyped,
         AsmLoss::CurveUndecoded { .. } => IronCadLossCode::CurveUndecoded,
         AsmLoss::CurveApproximated(_) => IronCadLossCode::CurveApproximated,
         AsmLoss::PcurveUndecoded { .. } => IronCadLossCode::PcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => IronCadLossCode::UseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => IronCadLossCode::HelixAxisAssumed,
-        AsmLoss::RecordRetained(_) | AsmLoss::SurfaceCacheUntyped { .. } => return None,
-        AsmLoss::SurfaceFieldsUnprojected { .. }
-        | AsmLoss::BlendSupportPartial { .. }
-        | AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
-        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. }
-        | AsmLoss::RecordsUnread { .. } => return None,
+        AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
+        | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
+            IronCadLossCode::BodyExtensionsRetained
+        }
+        AsmLoss::RecordRetained(_) | AsmLoss::RecordsUnread(_) => {
+            IronCadLossCode::BodyRecordsRetained
+        }
+        AsmLoss::UnmappedSupportChart { .. } => IronCadLossCode::GeometrySupportChartUnresolved,
     };
-    Some(code.note(loss.to_string()))
+    code.note(loss.to_string())
 }
 
 fn transfer(
@@ -377,6 +385,7 @@ fn transfer(
 ) -> Result<Decoded, CodecError> {
     let Bodies {
         brep,
+        acis_headers,
         parasolid,
         retained,
         given_up,
@@ -384,15 +393,39 @@ fn transfer(
         pending: _,
         features,
     } = bodies;
+    for (name, value) in acis_headers
+        .iter()
+        .flat_map(KernelHeader::refused_tolerances)
+    {
+        losses.push(IronCadLossCode::HeaderToleranceUnresolved.note(format!(
+            "ACIS header {name} tolerance {value} does not yield a positive finite IR value; keeping the default"
+        )));
+    }
+    let stated = acis_headers.iter().map(|header| {
+        let mut tolerances = Tolerances::default();
+        header.state_tolerances(&mut tolerances);
+        tolerances
+    });
+    if let Some(largest) = stated.reduce(Tolerances::larger) {
+        ir.tolerances = largest;
+    }
     let mut annotations = AnnotationBuilder::new();
     let mut unknowns = Vec::new();
     if let Some(brep) = brep {
         let (_, remainder) = transfer_into_ir(ctx, &mut ir, token, brep)?;
-        losses.extend(remainder.losses().iter().filter_map(kernel_loss));
-        if !remainder.unknowns.is_empty() {
+        losses.extend(settle_losses(
+            remainder.losses(),
+            &ir.geometry.procedural_curves,
+            kernel_loss,
+        ));
+        let untyped = remainder
+            .unknowns
+            .iter()
+            .filter(|record| RetainedKind::of(record).is_none())
+            .count();
+        if untyped > 0 {
             losses.push(IronCadLossCode::BodyRecordsRetained.note(format!(
-                "{} ACIS record(s) have no typed projection; source records retained",
-                remainder.unknowns.len()
+                "{untyped} ACIS record(s) have no typed projection; source records retained"
             )));
         }
         annotate(&mut annotations, &remainder.annotation_records, |stream| {
@@ -707,6 +740,12 @@ fn acis_body<'a>(
             retained,
         },
     ));
+    bodies.acis_headers.push(header.metadata.clone());
+    for field in header.metadata.unreadable_product_fields() {
+        losses.push(IronCadLossCode::HeaderMetadataUnresolved.note(format!(
+            "{carrier}: ACIS header {field} is unreadable; independent records retained"
+        )));
+    }
     if let Some(offset) = unread {
         losses.push(IronCadLossCode::BodyPartitionUnread.note(format!(
             "{carrier}: the ACIS stream holds bytes after its solved records from offset \
@@ -1005,6 +1044,7 @@ fn decode_legacy<'a>(
             } else {
                 decoded.brep
             };
+            bodies.acis_headers.push(decoded.header);
             match &mut merged {
                 Some(existing) => existing.append(brep),
                 None => merged = Some(brep),
@@ -1467,13 +1507,15 @@ fn part_properties(
             PropertyValue::Text(text) => Some(AttributeValue::String(text.clone())),
         };
         ir.model.attributes.push(SourceAttribute {
-            id: AttributeId::compose(
-                &cadmpeg_ir::identity_namespace!("ironcad", "model", "attribute"),
-                IdentityKey::from(rank).dash(index),
-            ),
-            target: AttributeTarget::ProductDefinition(definition.id.clone()).into(),
-            name: name.clone(),
             values: vec![value],
+            ..SourceAttribute::new(
+                AttributeId::compose(
+                    &cadmpeg_ir::identity_namespace!("ironcad", "model", "attribute"),
+                    IdentityKey::from(rank).dash(index),
+                ),
+                AttributeTarget::ProductDefinition(definition.id.clone()).into(),
+                name.clone(),
+            )
         });
     }
     Ok(())

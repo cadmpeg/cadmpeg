@@ -19,12 +19,14 @@ fn bind_face(stream: &[u8], face_address: u64) -> Bound {
         .expect("context");
     let mut ir = CadIr::empty();
     ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint("catia:test:surf#face").expect("id"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         source_object: Some(
             crate::assemble::cgm_source_key("carrier", format_args!("{face_address:06x}"))
                 .expect("key"),
         ),
+        ..Surface::new(
+            SurfaceId::mint("catia:test:surf#face").expect("id"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+        )
     });
     let mut annotations = AnnotationBuilder::new();
     let mut refusal = crate::nurbs::LaneRefusals::new();

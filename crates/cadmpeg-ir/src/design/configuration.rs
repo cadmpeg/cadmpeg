@@ -95,6 +95,8 @@ pub struct DesignConfiguration {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(DesignConfiguration, DesignConfiguration, id);
+
 impl DesignConfiguration {
     pub(crate) fn states_nothing(&self) -> bool {
         self.overrides == Overrides::default()
@@ -608,6 +610,8 @@ pub struct Publication {
     pub target: Option<Picked>,
 }
 
+arena_record!(Publication, DesignPublication, id);
+
 /// A named set of overrides of a scope's occurrences, constraint values, and
 /// display that the user activates independently of a configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
@@ -667,6 +671,8 @@ pub struct Arrangement {
     )]
     pub native_ref: Option<Identity>,
 }
+
+arena_record!(Arrangement, DesignArrangement, id);
 
 impl Arrangement {
     pub(crate) fn replaces(&self, other: &Self) -> bool {

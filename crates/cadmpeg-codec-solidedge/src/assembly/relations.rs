@@ -45,21 +45,23 @@ use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::topology::Sense;
+use cadmpeg_ir::topology::{Sense, Unstated};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use serde::Serialize;
 
+use crate::collection;
 use crate::layout::{
     assembly_angular, assembly_angular_operand, assembly_axial, assembly_axial_compact,
     assembly_axis_pick, assembly_center_plane, assembly_coordinate_system, assembly_gear,
     assembly_ground, assembly_planar, assembly_plane_pick, assembly_point, assembly_ratio_value,
-    assembly_rigid_set, assembly_tangent, constraint_entry, constraints_collection,
-    old_constraint_entry, old_constraints_collection,
+    assembly_rigid_set, assembly_tangent, old_constraint_entry, old_constraints_collection,
+    references_collection,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::slots::real_at;
 use crate::units::MM_PER_M;
 
 type OperandGroup = (usize, Option<usize>, usize);
@@ -106,8 +108,6 @@ const ONE: u32 = 1;
 const AXIAL_COMPACT_TAILS: [u32; 3] = [0, 1, 3];
 /// The `u32` word at offset 52 of a tangent relation (§9.7).
 const TANGENT_TAIL: u32 = 4;
-/// The byte of a relation list entry after the object identifier (§9.5).
-const ENTRY_MARK: u8 = 0;
 /// Bit of a planar relation's flags that marks opposed plane normals (§9.7).
 const OPPOSED_FLAG: u32 = 0x2;
 /// Bit of a planar relation's flags that marks a free (floating) offset (§9.7).
@@ -347,24 +347,18 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
                 None => None,
             };
             Ok(Joint {
-                connectors: [first, second],
-                kind: JointKind::Coincident { offset },
                 alignment: Some(if *opposed {
                     Alignment::Opposed
                 } else {
                     Alignment::Aligned
                 }),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
+                ..Joint::new([first, second], JointKind::Coincident { offset })
             })
         }
-        TypedRelation::Axial { occurrences, axes } => Ok(Joint {
-            connectors: axial_connectors(occurrences, axes)?,
-            kind: JointKind::Concentric,
-            alignment: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }),
+        TypedRelation::Axial { occurrences, axes } => Ok(Joint::new(
+            axial_connectors(occurrences, axes)?,
+            JointKind::Concentric,
+        )),
         TypedRelation::AxialDistance {
             occurrences,
             axes,
@@ -374,16 +368,13 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
                 Length::new(*distance_mm)
                     .ok_or_else(|| CodecError::malformed("non-finite axial distance"))?,
             );
-            Ok(Joint {
-                connectors: axial_connectors(occurrences, axes)?,
-                kind: JointKind::Distance {
+            Ok(Joint::new(
+                axial_connectors(occurrences, axes)?,
+                JointKind::Distance {
                     distance: Some(distance),
                     limits: None,
                 },
-                alignment: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })
+            ))
         }
     }
 }
@@ -594,24 +585,8 @@ fn expect_word(bytes: &[u8], at: usize, want: u32, notes: &mut Vec<String>) -> R
     Ok(())
 }
 
-fn list_frame(bytes: &[u8], count: usize) -> (Option<usize>, usize, bool) {
-    if bytes.get(old_constraints_collection::FORM) == Some(&1) {
-        (
-            Some(old_constraints_collection::LEN),
-            old_constraint_entry::LEN,
-            true,
-        )
-    } else {
-        (
-            constraints_collection::COUNT
-                .checked_add(4)
-                .and_then(|at| at.checked_add(count.div_ceil(8))),
-            constraint_entry::LEN,
-            false,
-        )
-    }
-}
-
+/// The relations of the relation list (§9.5). Form 1 has entries of its own;
+/// the other forms are the entries of an occurrence list.
 fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>) -> Vec<u32> {
     let Some(object) = cluster
         .objects()
@@ -620,81 +595,43 @@ fn listing(cluster: &Cluster<'_>, types: &TypeTable, losses: &mut Vec<LossNote>)
         return Vec::new();
     };
     let bytes = object.bytes;
-    let unread = |reason: String| {
-        SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
-            "the relation list {reason}; the relations are not transferred"
-        ))
-    };
-    let Some(count) = View::u32_le_at(bytes, constraints_collection::COUNT) else {
-        losses.push(unread("states no readable count".into()));
+    if View::u32_le_at(bytes, references_collection::COUNT).is_none() {
+        losses.push(
+            SolidEdgeLossCode::AssemblyRelationUnread
+                .note("the relation list states no count; the relations are not transferred"),
+        );
         return Vec::new();
-    };
-    let Ok(declared) = usize::try_from(count) else {
-        losses.push(unread(format!(
-            "states the count {count}, which is too large"
-        )));
-        return Vec::new();
-    };
-    let (first, stride, wide) = list_frame(bytes, declared);
-    if wide {
-        losses.push(SolidEdgeLossCode::AssemblyOldListAssumed.note(
-            "collection form 1 uses a four-byte prefix after the count and eight-byte entries; the second word is reported as an uninterpreted entry control",
-        ));
     }
-    let form = bytes.get(old_constraints_collection::FORM).copied();
-    if let Some(form) = form.filter(|form| !wide && *form != 3) {
+    let found = collection::listing(bytes);
+    let ids: Vec<u32> = if bytes.get(references_collection::FORM) == Some(&1) {
+        let (rows, _) = bytes[old_constraints_collection::LEN.min(bytes.len())..]
+            .as_chunks::<{ old_constraint_entry::LEN }>();
+        let rows = rows.iter().take(found.declared);
+        let controls: BTreeSet<Option<u32>> = rows
+            .clone()
+            .map(|row| View::u32_le_at(row, old_constraint_entry::CONTROL))
+            .collect();
         losses.push(SolidEdgeLossCode::AssemblyOldListAssumed.note(format!(
-            "collection form {form} is neither 1 nor 3; the list is read as form 3"
+            "collection form 1 is read with a four-byte control after the count and eight-byte \
+             entries; the second words {controls:?} are not interpreted"
         )));
-    }
-    let room = first
-        .and_then(|first| bytes.len().checked_sub(first))
-        .map_or(0, |rest| rest / stride);
-    if declared > room {
-        losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
-            "the relation list states {declared} relation(s) and holds {room} entries; \
-             the others are not transferred"
-        )));
-    }
-    let mut ids = Vec::new();
-    let Some(first) = first else {
-        return ids;
+        rows.filter_map(|row| View::u32_le_at(row, old_constraint_entry::OBJECT))
+            .collect()
+    } else {
+        if let Some(form) = found.assumed_form {
+            losses.push(SolidEdgeLossCode::AssemblyOldListAssumed.note(format!(
+                "collection form {form} is neither 1 nor 3; the list is read as form 3"
+            )));
+        }
+        found.entries.iter().map(|entry| entry.object).collect()
     };
-    for index in 0..declared.min(room) {
-        let Some(at) = index
-            .checked_mul(stride)
-            .and_then(|offset| first.checked_add(offset))
-        else {
-            break;
-        };
-        let id = at
-            .checked_add(constraint_entry::OBJECT)
-            .and_then(|object| View::u32_le_at(bytes, object));
-        let mark = at
-            .checked_add(constraint_entry::MARK)
-            .and_then(|mark| bytes.get(mark).copied());
-        if wide {
-            if let Some(id) = id {
-                ids.push(id);
-                let control = View::u32_le_at(bytes, at + old_constraint_entry::CONTROL);
-                losses.push(SolidEdgeLossCode::AssemblyOldListAssumed.note(format!(
-                    "entry {index} second word is {control:?}; read as an entry control"
-                )));
-            }
-            continue;
-        }
-        match (id, mark) {
-            (Some(id), Some(ENTRY_MARK)) => ids.push(id),
-            (Some(_), Some(mark)) => {
-                losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
-                    "entry {index} of the relation list has the mark {mark:#x}, not \
-                     {ENTRY_MARK:#x}; it is not transferred"
-                )));
-            }
-            _ => losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
-                "entry {index} of the relation list is unreadable; it is not transferred"
-            ))),
-        }
+    if ids.len() < found.declared {
+        losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
+            "the relation list states {} relation(s) and {} entries read; the others are not \
+             transferred",
+            found.declared,
+            ids.len()
+        )));
     }
     ids
 }
@@ -994,10 +931,7 @@ fn placement(
                 ) {
                     return Err(format!("ratio object {id:#x} has another class"));
                 }
-                if value.bytes.len() < assembly_ratio_value::LEN {
-                    return Err(format!("ratio object {id:#x} is truncated"));
-                }
-                real(value.bytes, assembly_ratio_value::VALUE)
+                real_at(&value, assembly_ratio_value::VALUE, "ratio")
             });
             record.ratio_values = Some(values.map(Result::ok));
             expect_word(bytes, assembly_gear::ONE, ONE, &mut notes)?;
@@ -1302,20 +1236,14 @@ pub(super) fn project(
         let Some(reference) = relation.grounded else {
             if let Some(typed) = &relation.typed {
                 joints.push(Feature {
-                    id: joint_id(relation.record.object),
-                    name: None,
                     suppressed: relation.record.suppressed.map(Dimension::Literal),
-                    definition: FeatureDefinition {
-                        operation: FeatureOperation::Joint(Box::new(typed_joint(typed)?)),
-                        assembly: None,
-                        refine: None,
-                        fuzzy_tolerance: None,
-                    },
-                    placement: None,
-                    component: None,
-                    driven_by: None,
-                    unstated: None,
                     native_ref: cadmpeg_ir::native::native_record_id(relation.record.id.clone()),
+                    ..Feature::new(
+                        joint_id(relation.record.object),
+                        FeatureDefinition::new(FeatureOperation::Joint(Box::new(typed_joint(
+                            typed,
+                        )?))),
+                    )
                 });
                 continue;
             }
@@ -1375,6 +1303,7 @@ pub(super) fn project(
                     "occurrence object {reference:#x} has an unknown grounding state; grounding \
                      is not transferred"
                 )));
+                ir.scope_entry(root).unstated = Some(Unstated::Members);
             }
         }
         let Err(reason) = &placed.transform else {

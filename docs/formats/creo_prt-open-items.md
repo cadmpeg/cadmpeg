@@ -232,11 +232,11 @@ that stores the same real in text form and in binary form shows it.
 
 ### GS-01. Cone half-angle overrides
 
-**Question.** What complete grammar, scalar roles, and placement apply to per-instance cone bodies outside the terminal positive-DICT, complete support-apex, and complete planar-envelope productions?
+**Question.** What complete grammar, scalar roles, and placement apply to per-instance cone bodies outside the terminal positive-DICT, complete local-system, and complete planar-envelope productions?
 
-**Known.** `creo_prt.md` §3.2 defines the terminal positive-DICT half-angle, the complete support-apex operand whose angle need not terminate the row, and the planar-envelope distance/radial-bound construction. A lexical angle followed by `e3` does not select the support-apex form without its complete preceding fields.
+**Known.** `creo_prt.md` §3.2 defines the terminal positive-DICT half-angle, the complete local-system operand whose angle need not terminate the row, and the planar-envelope distance/radial-bound construction. A lexical angle followed by `e3` does not select the local-system form without its complete preceding fields.
 
-**Need.** Establish each remaining body's complete boundaries, scalar roles, and unique carrier construction before deriving its angle or placement. Resolve the support-apex three-byte field before assigning it a geometric role. Agreement on an angle alone does not establish ownership or a frame.
+**Need.** Establish each remaining body's complete boundaries, scalar roles, and unique carrier construction before deriving its angle or placement. Resolve the value of a model-reference origin image before placing an apex with it. Agreement on an angle alone does not establish ownership or a frame.
 
 ### GS-02. Torus and sphere radius overrides
 

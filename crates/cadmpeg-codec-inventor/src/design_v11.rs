@@ -185,12 +185,13 @@ pub(crate) fn validate_states(
     let mut findings = Vec::new();
     let mut fail = |message: String, entity: Option<String>| {
         findings.push(cadmpeg_ir::report::check::Finding {
-            check: cadmpeg_ir::report::check::Check::NativeLinks,
-            rule: cadmpeg_ir::rule_name!("inventor/design_v11.state-admission"),
-            severity: cadmpeg_ir::report::Severity::Error,
-            message,
             entity,
-            related: Vec::new(),
+            ..cadmpeg_ir::report::check::Finding::new(
+                cadmpeg_ir::report::check::Check::NativeLinks,
+                cadmpeg_ir::rule_name!("inventor/design_v11.state-admission"),
+                cadmpeg_ir::report::Severity::Error,
+                message,
+            )
         });
     };
     for scope in &ir.design.scopes {
@@ -278,13 +279,7 @@ fn project_history(
         let built = before.unwrap_or(members.len());
         let (rollback, at) = Rollback::built_through(&id, &members, Some(built));
         if !flat {
-            current.push(CurrentState {
-                at,
-                bodies: Vec::new(),
-                poses: BTreeMap::default(),
-                status: EvaluationStatus::Current,
-                native_ref: None,
-            });
+            current.push(CurrentState::new(at, EvaluationStatus::Current));
         }
         roots.push(id.clone());
         ir.design.containers.push(Container::Ordered {
@@ -326,20 +321,12 @@ fn project_history(
             .or_default()
             .insert(Member::Feature(block.owner.clone()));
         ir.design.features.push(Feature {
-            unstated: None,
-            id: block.owner.clone(),
             name: block.name.clone(),
-            suppressed: None,
-            definition: FeatureDefinition {
-                operation: FeatureOperation::Sketch(block.id.clone()),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
             native_ref: native_record_id(block.native_ref.clone()),
+            ..Feature::new(
+                block.owner.clone(),
+                FeatureDefinition::new(FeatureOperation::Sketch(block.id.clone())),
+            )
         });
     }
     for (folder, members) in folders {
@@ -387,20 +374,10 @@ fn project_history(
         }
         let operation = node_operation(node, reads.nodes, &ir.tolerances)?;
         ir.design.features.push(Feature {
-            unstated: None,
-            id: node.id.clone(),
             name: node.name.clone(),
             suppressed: node.suppressed.map(Dimension::Literal),
-            definition: FeatureDefinition {
-                operation,
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
             native_ref: native_record_id(node.record.clone()),
+            ..Feature::new(node.id.clone(), FeatureDefinition::new(operation))
         });
     }
     ctx.charge_entities(1, "project Inventor v11 scope")?;
@@ -485,10 +462,8 @@ fn stored_datum(
     shown: Option<bool>,
 ) -> FeatureOperation {
     FeatureOperation::Datum(Box::new(Datum {
-        element,
-        link: None,
         native_options: holder_options(holder, shown),
-        source_settings: BTreeMap::default(),
+        ..Datum::new(element)
     }))
 }
 
@@ -561,14 +536,9 @@ fn node_operation(
         NodeKind::Feature(family) if family != crate::feature::FLAT_PATTERN_DEFINITION_KIND => {
             native(family)
         }
-        NodeKind::Feature(_) | NodeKind::FlatPattern => {
-            Ok(FeatureOperation::SheetMetal(Box::new(SheetMetal {
-                kind: SheetMetalKind::FlatPattern { fixed: None },
-                allowance: None,
-                native_options: BTreeMap::default(),
-                source_settings: BTreeMap::default(),
-            })))
-        }
+        NodeKind::Feature(_) | NodeKind::FlatPattern => Ok(FeatureOperation::SheetMetal(Box::new(
+            SheetMetal::new(SheetMetalKind::FlatPattern { fixed: None }),
+        ))),
     }
 }
 

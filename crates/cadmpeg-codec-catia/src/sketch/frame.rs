@@ -3,10 +3,10 @@
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use super::record::SketchFrame;
 use super::SketchRecords;
 use crate::design_feature::DesignFeatureTransfer;
 use crate::native::named_records::NamedRecord;
+use crate::sketch_record::SketchFrame;
 
 const AXIS_EPS: f64 = 1e-6;
 

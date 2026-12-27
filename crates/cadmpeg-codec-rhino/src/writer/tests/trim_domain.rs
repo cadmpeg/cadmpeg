@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::super::trims::validate_trim;
+use super::super::trims::{validate_trim, TrimEnd};
 use super::super::{WritableEdge, WritableEdgeCurve, WritableFaceSurface, WritablePcurve};
 use cadmpeg_ir::{
     geometry::{
@@ -20,6 +20,10 @@ pub(super) fn nurbs_face(surface: &NurbsSurface) -> WritableFaceSurface<'_> {
         pole_count: i32::try_from(surface.u_count() * surface.v_count())
             .expect("a small fixture net"),
     }
+}
+
+pub(super) fn exact_end(point: Point3) -> TrimEnd {
+    TrimEnd { point, reach: 0.0 }
 }
 
 #[test]
@@ -104,7 +108,7 @@ fn numerical_audit_trim_domain_check_ignores_surface_knot_units() {
                 domain: [0., 1.],
                 reversed: false,
             };
-            let ends = [Point3::new(x, 0., 0.), Point3::new(x, 1., 0.)];
+            let ends = [Point3::new(x, 0., 0.), Point3::new(x, 1., 0.)].map(exact_end);
             assert_eq!(
                 matches!(
                     validate_trim(
@@ -170,6 +174,10 @@ fn trim_finding_on(
         )),
         tolerance: None,
     };
+    let domain_extent_points = match &geometry {
+        PcurveGeometry::Nurbs { nurbs } => nurbs.pole_rows().raw_points(),
+        _ => vec![Point2::new(0.5, 0.), Point2::new(0.5, 1.)],
+    };
     let p = Pcurve {
         id: PcurveId::mint("test:overflow:pcurve#1").unwrap(),
         geometry,
@@ -187,14 +195,15 @@ fn trim_finding_on(
     let explicit = WritablePcurve {
         source: &p,
         payload: ([0; 16], vec![]),
-        domain_extent_points: vec![Point2::new(0.5, 0.), Point2::new(0.5, 1.)],
+        domain_extent_points,
         domain: pcurve_domain,
         reversed: false,
     };
     let ends = [
         Point3::new(0.5, edge_domain[0], 0.),
         Point3::new(0.5, edge_domain[1], 0.),
-    ];
+    ]
+    .map(exact_end);
     validate_trim(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         nurbs_face(surface),
@@ -205,6 +214,27 @@ fn trim_finding_on(
         &explicit,
     )
     .expect("the trim check completes")
+}
+
+/// The arch reaches u = 0.85 between its ends at u = 0.5, under a pole at u = 1.2.
+#[test]
+fn a_trim_inside_the_surface_may_have_a_pole_outside() {
+    let knots = vec![0., 0., 0., 1., 1., 1.];
+    let arch = [[0.5, 0.], [1.2, 0.5], [0.5, 1.]];
+    let pcurve = PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(
+            2,
+            knots.clone(),
+            arch.map(Point2::from).to_vec(),
+            None,
+            false,
+        )
+        .unwrap(),
+    };
+    let poles = arch.map(|[u, v]| Point3::new(u, v, 0.)).to_vec();
+    let curve = NurbsCurve::from_lanes(2, knots, poles, None, false).unwrap();
+    let finding = trim_finding_on(&unit_square_surface(), pcurve, [0., 1.], &curve, [0., 1.]);
+    assert_eq!(finding, None);
 }
 
 fn vertical_line_at_max() -> PcurveGeometry {
@@ -385,4 +415,38 @@ fn a_trim_beside_its_edge_misses_it_by_the_distance_to_the_closest_edge_point() 
             && (distance - 0.01).abs() < 1e-9,
         "{finding}"
     );
+}
+
+/// The trim check and the side of a singular trim admit the same distance from
+/// the border of the surface.
+#[test]
+fn a_singular_trim_within_the_slack_of_the_domain_has_its_side() {
+    let height = 1000.0;
+    let surface = cadmpeg_test_support::model::bilinear_surface([0.0, height], 1.0);
+    let ([low, high], _) =
+        super::super::convert::nurbs_surface_domain(&surface).expect("a knot domain");
+    assert_eq!([low, high], [0.0, height]);
+    let geometry = vertical_line_at_max();
+    let source = Pcurve {
+        id: PcurveId::mint("test:audit:pcurve#side").unwrap(),
+        geometry,
+        metadata: PcurveMetadata::general(None, None, None),
+    };
+    for (offset, side) in [(1.0e-8, 5), (1.0e-6, 0)] {
+        let trim = WritablePcurve {
+            source: &source,
+            payload: ([0; 16], vec![]),
+            domain_extent_points: vec![
+                Point2::new(height + offset, 0.0),
+                Point2::new(height + offset, 1.0),
+            ],
+            domain: [0.0, 1.0],
+            reversed: false,
+        };
+        assert_eq!(
+            super::super::singular_trim_iso(nurbs_face(&surface), &trim),
+            side,
+            "{offset} outside"
+        );
+    }
 }

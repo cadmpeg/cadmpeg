@@ -194,15 +194,6 @@ fn load(
         ReadFailure::ResourceLimit(limit) => {
             ApplicationError::from(cadmpeg_core::CodecError::ResourceLimit(limit))
         }
-        ReadFailure::StrictRejected {
-            report,
-            entry,
-            depth,
-        } => ConversionRefusal::StrictReadRejected {
-            report: cadmpeg_ir::report::decode::DecodeReport::of_cadir_read(report, depth),
-            entry,
-        }
-        .into(),
         _ if names_decode_sidecar(path) => anyhow!(
             "{} is a decode sidecar; pass the CADIR document beside it",
             path.display()

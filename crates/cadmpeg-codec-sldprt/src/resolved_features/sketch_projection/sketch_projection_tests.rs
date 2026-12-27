@@ -328,3 +328,135 @@ fn a_snapshot_face_off_the_sketch_plane_charges_the_retention() {
         crate::loss::SldprtLossCode::FeatureInputSupportFaceRetained.kind()
     );
 }
+
+fn line_edge_on(
+    curve: cadmpeg_ir::geometry::SolvedCurveGeometry,
+) -> (crate::design_read::sketches::SketchGeometry, Vec<LossNote>) {
+    let mut brep = face_with_an_unprojectable_loop(&[0]);
+    brep.curves[0].geometry = cadmpeg_ir::geometry::CurveGeometry::Solved(curve);
+    let (projected, losses) = project(&brep);
+    let [entity] = projected.entities.as_slice() else {
+        panic!("one entity, not {:?}", projected.entities);
+    };
+    (entity.geometry.clone(), losses)
+}
+
+#[test]
+fn a_curved_edge_without_a_place_in_the_plane_is_a_chord_and_a_loss() {
+    use crate::design_read::sketches::SketchGeometryDefinition;
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+    use cadmpeg_ir::geometry::{nurbs::NurbsCurve, SolvedCurveGeometry};
+
+    let circle = |center: Point3, axis: Vector3| {
+        let along = Vector3::new(1.0, 0.0, 0.0);
+        SolvedCurveGeometry::Circle(CircleCurve::try_new(center, axis, along, 5.0).unwrap())
+    };
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let poles = [0.0, 10.0].map(|x| Point3::new(x, 5.0, 0.0)).to_vec();
+    let apart = NurbsCurve::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], poles, None, false).unwrap();
+    for curve in [
+        circle(Point3::new(5.0, 0.0, 0.0), Vector3::new(0.0, -half, half)),
+        circle(Point3::new(5.0, 3.0, 0.0), Vector3::new(0.0, 0.0, 1.0)),
+        SolvedCurveGeometry::Nurbs(apart),
+    ] {
+        let (geometry, losses) = line_edge_on(curve);
+        assert!(
+            matches!(geometry.definition(), SketchGeometryDefinition::Line { .. }),
+            "{geometry:?}"
+        );
+        assert_eq!(losses.len(), 1, "{losses:?}");
+        assert!(losses[0].message.contains("sldprt:brep:edge#1"));
+    }
+    let (geometry, losses) = line_edge_on(circle(
+        Point3::new(5.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+    ));
+    assert!(matches!(
+        geometry.definition(),
+        SketchGeometryDefinition::Arc { .. }
+    ));
+    assert_eq!(losses, []);
+}
+
+#[test]
+fn an_edge_without_a_placed_vertex_is_given_up() {
+    let mut brep = face_with_an_unprojectable_loop(&[0]);
+    brep.points.pop();
+    let (projected, losses) = project(&brep);
+    assert!(projected.entities.is_empty());
+    assert_eq!(losses.len(), 1, "{losses:?}");
+}
+
+#[test]
+fn a_face_takes_only_the_free_vertices_in_its_plane() {
+    use crate::design_read::sketches::SketchGeometryDefinition;
+    use cadmpeg_ir::ids::{FaceId, PointId, VertexId};
+    use cadmpeg_ir::topology::{FaceLoops, Point, Vertex};
+
+    let mut brep = face_with_an_unprojectable_loop(&[0]);
+    let mut other = brep.faces[0].clone();
+    other.id = mint::<FaceId>("sldprt:brep:face#2");
+    other.loops = FaceLoops::unspecified(Vec::new());
+    brep.faces.push(other);
+    for (n, height) in [(8, 0.0), (9, 1.0)] {
+        let point = PointId::mint(format!("sldprt:brep:point#{n}")).unwrap();
+        brep.vertices.push(Vertex {
+            id: VertexId::mint(format!("sldprt:brep:vertex#{n}")).unwrap(),
+            point: point.clone(),
+            tolerance: None,
+        });
+        let position = Point3::new(3.0, 4.0, height);
+        let position = cadmpeg_ir::units::FinitePoint3::new(position).unwrap();
+        brep.points.push(Point::new(point, position, None));
+    }
+    let (projected, _) = project(&brep);
+    let points = projected.entities.iter().filter(|entity| {
+        matches!(
+            entity.geometry.definition(),
+            SketchGeometryDefinition::Point { .. }
+        )
+    });
+    let points = points.map(|point| (point.sketch.as_str(), point.native_ref.as_deref()));
+    assert_eq!(
+        points.collect::<Vec<_>>(),
+        [0, 1].map(|face| (
+            projected.sketches[face].id.as_str(),
+            Some("0:sldprt:brep:vertex#8")
+        ))
+    );
+}
+
+#[test]
+fn a_line_shorter_than_the_join_keeps_its_length() {
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+    use cadmpeg_ir::design::ids::SketchEntityId;
+    use cadmpeg_ir::math::Point2;
+
+    let entity = |id: &str, definition, refs: [&str; 2]| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("test:model:sketch-entity#{id}")).unwrap(),
+            mint::<SketchId>("test:model:sketch#join"),
+            SketchGeometry::try_from(definition).unwrap(),
+        )
+        .with_endpoint_refs(refs.map(str::to_owned).into())
+    };
+    let line = SketchGeometryDefinition::Line {
+        start: Point2::new(5.004, 0.0),
+        end: Point2::new(5.0, 0.0),
+    };
+    let arc = SketchGeometryDefinition::Arc {
+        center: Point2::new(0.0, 0.0),
+        radius: cadmpeg_ir::scalar::Length::new(5.0).unwrap(),
+        start_angle: cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
+        end_angle: cadmpeg_ir::scalar::Angle::new(1.0).unwrap(),
+    };
+    let mut entities = [
+        entity("arc", arc, ["shared", "far"]),
+        entity("line", line.clone(), ["shared", "near"]),
+    ];
+    super::join_line_ends_to_curves(&mut entities);
+    assert_eq!(
+        entities[1].geometry,
+        SketchGeometry::try_from(line).unwrap()
+    );
+}

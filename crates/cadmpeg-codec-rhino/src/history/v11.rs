@@ -28,18 +28,18 @@ use super::{
     HistoryPolyEdge, HistoryRecord, ObjectReference, SubdEdgeChain, Value,
 };
 use crate::chunks::ArchiveVersion;
-use crate::curves::{DecodedGeometry, GeometryError};
+use crate::curves::DecodedGeometry;
+use crate::geometry_error::GeometryError;
 use crate::loss::RhinoLossCode;
 use crate::mesh::MeshExpand;
 use crate::settings::MillimeterScale;
 use crate::surfaces::DecodedSurface;
-use crate::wire::Uuid;
+use crate::wire::{is_unset, Uuid};
 
 mod objects;
 pub(crate) mod options;
 
 pub(crate) use objects::{NativeObject, PendingNative};
-pub(crate) use options::is_unset;
 
 use options::{boolean, codec_name, integer, pick, real_list, scalar, unset, uuid, Options, Space};
 
@@ -585,7 +585,7 @@ impl Values<'_, '_, '_, '_> {
                 self.unread.unformed += 1;
                 Ok(())
             }
-            Err(GeometryError::Codec(error)) => Err(error),
+            Err(GeometryError::Codec(error @ CodecError::ResourceLimit(_))) => Err(error),
             Err(_) => {
                 self.unread.failed += 1;
                 Ok(())
@@ -653,7 +653,7 @@ impl Values<'_, '_, '_, '_> {
             DecodedGeometry::Curve { curve } => options
                 .curve(prefix, &curve, Space::Model)
                 .map(|()| Stated::Whole),
-            DecodedGeometry::Surface { surface } => options
+            DecodedGeometry::Surface { surface, .. } => options
                 .surface(prefix, &surface, scale)
                 .map(|()| surface_stated(value.class_id, &surface)),
         }

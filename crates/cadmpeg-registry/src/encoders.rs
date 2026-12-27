@@ -6,8 +6,10 @@
 //! `TargetRequest` carries it. Export-loss rejection is an application decision
 //! over the completed plan, not an encoder-construction option.
 
+use cadmpeg_core::target::TargetCatalog;
 use cadmpeg_ir::codec::write::Encoder;
 
+use crate::registry::RegistryLoadError;
 use crate::Format;
 
 /// Builds the encoder for an export format.
@@ -18,6 +20,10 @@ use crate::Format;
 pub fn build_encoder(format: Format) -> Box<dyn Encoder> {
     let constructor = format.descriptor().1.encoder;
     constructor()
+}
+
+pub(crate) fn catalog_of(format: &str) -> Result<Option<TargetCatalog>, RegistryLoadError> {
+    Ok(Format::from_name(format)?.map(|format| build_encoder(format).targets()))
 }
 
 #[cfg(test)]

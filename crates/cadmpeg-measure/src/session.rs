@@ -6,6 +6,7 @@ mod boxes;
 pub(crate) mod cut;
 mod findings;
 
+use crate::body::Density;
 use crate::{fast_map, FastMap};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -21,13 +22,14 @@ use cadmpeg_ir::CadIr;
 
 use crate::aggregate::{BoxUnion, ReadingSum};
 use crate::body::BodyInput;
+use crate::boundary::EdgeGeometry;
 use crate::budget::{ItemBudget, ItemKind, PassAllowance, WorkProfile};
 use crate::canonical::placement::Placement;
 use crate::canonical::surface::Chart;
 use crate::canonical::Carrier;
 use crate::checked_fit::CheckedFit;
 use crate::context::{Eval, Work};
-use crate::edges::{measure_edge, EdgeGeometry};
+use crate::edges::measure_edge;
 use crate::face::{FaceInput, FaceResult, Verdict};
 use crate::failure::{settle, Missing, Outcome};
 use crate::geom::Aabb;
@@ -70,26 +72,6 @@ pub struct MeasureOptions {
     /// The entries of the completed report on which the caller refuses the
     /// measurement (§3.5). The default refuses none.
     pub strictness: Strictness,
-}
-
-/// A material density in kilograms per cubic metre: finite and positive.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Density(f64);
-
-impl Density {
-    /// The density `kilograms_per_cubic_metre`, absent unless it is finite
-    /// and positive.
-    #[must_use]
-    pub fn new(kilograms_per_cubic_metre: f64) -> Option<Self> {
-        (kilograms_per_cubic_metre.is_finite() && kilograms_per_cubic_metre > 0.0)
-            .then_some(Self(kilograms_per_cubic_metre))
-    }
-
-    /// The density in kilograms per cubic metre.
-    #[must_use]
-    pub const fn get(self) -> f64 {
-        self.0
-    }
 }
 
 /// Why a measurement pass did not complete.
@@ -166,59 +148,6 @@ pub fn findings(
     Measurer::new(input, options)
         .orientation_findings(ctx)
         .map_err(CodecError::ResourceLimit)
-}
-
-/// Both orientation findings ([`findings`]) and declared-measure findings
-/// ([`crate::declared_findings`]) in a single measurement pass over `ir`.
-///
-/// A body that `ir.model.declared_measures` references is measured once, for
-/// the comparison and for the orientation checks. The pass of the other bodies
-/// measures the edges and faces that its own pass did not finish, so that a
-/// declared measure never hides a check.
-pub fn check_findings(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    options: MeasureOptions,
-) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
-    check_findings_inner(ctx, ir, None, options)
-}
-
-/// [`check_findings`] reusing a prebuilt [`cadmpeg_ir::index::ModelIndex`]
-/// for `ir` instead of constructing a second index.
-pub fn check_findings_with_index<'ir>(
-    ctx: &DecodeContext<'_>,
-    ir: &'ir CadIr,
-    index: &cadmpeg_ir::index::ModelIndex<'ir>,
-    options: MeasureOptions,
-) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
-    check_findings_inner(ctx, ir, Some(index), options)
-}
-
-fn check_findings_inner<'ir>(
-    ctx: &DecodeContext<'_>,
-    ir: &'ir CadIr,
-    index: Option<&cadmpeg_ir::index::ModelIndex<'ir>>,
-    options: MeasureOptions,
-) -> Result<Vec<cadmpeg_ir::report::check::Finding>, CodecError> {
-    let resolved = crate::declared::resolve_declared(ir);
-    let input = MeasureInput {
-        ir,
-        fidelity: None,
-        geometry_transferred: true,
-    };
-    let measurer = match index {
-        Some(index) => MeasureSession::with_index(input, options, index),
-        None => MeasureSession::new(input, options),
-    };
-    let (mut all, body_rows) = measurer
-        .combined_findings_and_rows(ctx, &resolved.scope)
-        .map_err(CodecError::ResourceLimit)?;
-    let rows: std::collections::BTreeMap<&str, &BodyMeasures> = body_rows
-        .iter()
-        .map(|row| (row.body().as_str(), row))
-        .collect();
-    all.extend(crate::declared::findings_from_rows(ir, resolved, &rows));
-    Ok(all)
 }
 
 /// The box of each body of `ir`, in body arena order, in millimetres with

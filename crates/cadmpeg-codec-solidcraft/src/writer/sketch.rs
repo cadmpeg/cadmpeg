@@ -4,6 +4,7 @@
 mod offset;
 mod pattern;
 
+use crate::history::POINT_ROLE_AGREEMENT_MM;
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::{
     ConstructionInput, FrameValue, InputReference, InputRole, Relation, Subject,
@@ -23,6 +24,7 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::planar::segment::{angle_in_sweep, counterclockwise_sweep};
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -1323,8 +1325,6 @@ fn constraint(
     Ok(Some(record))
 }
 
-const POINT_ROLE_AGREEMENT_MM: f64 = 1.0e-5;
-
 const EMITTED_FRAME_AGREEMENT: f64 = 1.0e-6;
 
 fn indexed_point(value: &Value) -> Option<usize> {
@@ -1415,30 +1415,21 @@ struct TextReferences {
     targets: BTreeSet<String>,
 }
 impl TextReferences {
-    fn collect(&mut self, value: &Value, role_owner: Option<&str>) {
+    /// Collects the ids that `value` holds outside its source settings, and
+    /// the targets of its picks.
+    fn collect(&mut self, value: &Value) {
         match value {
             Value::String(id) => {
-                if let Some(owner) = role_owner {
-                    self.roles
-                        .entry(id.clone())
-                        .or_default()
-                        .insert(owner.to_owned());
-                } else {
-                    self.ids.insert(id.clone());
-                }
+                self.ids.insert(id.clone());
             }
-            Value::Array(items) => {
-                for item in items {
-                    self.collect(item, role_owner);
-                }
-            }
+            Value::Array(items) => items.iter().for_each(|item| self.collect(item)),
             Value::Object(fields) => {
                 if let Some(target) = fields.get("target") {
                     self.targets.insert(target.to_string());
                 }
                 for (key, item) in fields {
                     if key != "source_settings" {
-                        self.collect(item, role_owner);
+                        self.collect(item);
                     }
                 }
             }
@@ -1448,7 +1439,7 @@ impl TextReferences {
     fn inspect(&mut self, value: impl serde::Serialize) -> Result<(), CodecError> {
         let record = cadmpeg_core::serde_erase::json::to_value(value)
             .map_err(|_| refuse("cannot check sketch text references"))?;
-        self.collect(&record, None);
+        self.collect(&record);
         Ok(())
     }
 }
@@ -1507,9 +1498,10 @@ fn check_text_references<'a>(
 fn collect_references(ir: &CadIr) -> Result<TextReferences, CodecError> {
     let mut text = TextReferences::default();
     for entity in &ir.design.sketch_entities {
-        let roles = cadmpeg_core::serde_erase::json::to_value(&entity.roles)
-            .map_err(|_| refuse("cannot check sketch text references"))?;
-        text.collect(&roles, Some(entity.id.as_str()));
+        string_values(&entity.roles, &mut |id| {
+            let owners = text.roles.entry(id.to_owned()).or_default();
+            owners.insert(entity.id.as_str().to_owned());
+        })?;
         text.inspect(&entity.native_options)?;
         if let EntityDefinition::Defined { form, .. } = &entity.definition {
             match form.as_ref() {
@@ -2188,8 +2180,7 @@ mod tests {
                     container: None,
                 },
             ))),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         }];
         let value = write_sketch(&ir, "Sketch").unwrap();
         assert_eq!(value["plane"], json!({"type": "origin", "name": "XY"}));
@@ -2337,8 +2328,7 @@ mod tests {
                     ),
                     native: None,
                 })),
-                value: None,
-                reversed: None,
+                ..ConstructionInput::new()
             }
         }
 
@@ -2362,10 +2352,7 @@ mod tests {
         let definition = perpendicular.design.scopes[0].definition.clone();
         let qualified = place(
             Relation::Coincident,
-            Some(PickContext::Definition(DefinitionRef {
-                definition,
-                configuration: None,
-            })),
+            Some(PickContext::Definition(DefinitionRef::new(definition))),
             None,
         );
         assert!(
@@ -2414,45 +2401,36 @@ mod tests {
         configuration_overrides.parameters.insert(
             width.clone(),
             ParameterOverride {
-                expression: None,
                 value: Some(ParameterValue::Number(FiniteReal::new(35.0).unwrap())),
+                ..ParameterOverride::new()
             },
         );
         let mut arrangement_overrides = Overrides::default();
         arrangement_overrides.parameters.insert(
             width.clone(),
             ParameterOverride {
-                expression: None,
                 value: Some(ParameterValue::Number(FiniteReal::new(42.0).unwrap())),
+                ..ParameterOverride::new()
             },
         );
         let mut active_arrangements = BTreeSet::new();
         active_arrangements.insert(arrangement_id.clone());
         ir.design.configurations.push(DesignConfiguration {
-            id: configuration.clone(),
-            scope: ir.design.scopes[0].definition.clone(),
-            name: None,
-            position: None,
-            parent: None,
-            comment: None,
-            overrides: configuration_overrides,
             active_arrangements,
-            materials: Vec::new(),
-            unstated: None,
-            native_ref: None,
+            ..DesignConfiguration::new(
+                configuration.clone(),
+                ir.design.scopes[0].definition.clone(),
+                configuration_overrides,
+            )
         });
         ir.design.arrangements.push(Arrangement {
-            id: arrangement_id,
-            scope: ir.design.scopes[0].definition.clone(),
-            name: None,
             kind: Some(ArrangementKind::Positional),
             configuration: Some(configuration.clone()),
-            overrides: arrangement_overrides,
-            appearances: Vec::new(),
-            moves: Vec::new(),
-            nested: Vec::new(),
-            unstated: None,
-            native_ref: None,
+            ..Arrangement::new(
+                arrangement_id,
+                ir.design.scopes[0].definition.clone(),
+                arrangement_overrides,
+            )
         });
         ir.design.scopes[0].active_configuration = Some(configuration);
         design::push_constraint(
@@ -2664,7 +2642,7 @@ mod tests {
             "offset",
             SketchRelation::Offset(SketchOffset {
                 pairs: vec![[design::entity_id("Sketch-0"), design::entity_id("Sketch-1")]],
-                distance: Dimension::Literal(Length::new(1.0).unwrap()),
+                ..SketchOffset::new(Dimension::Literal(Length::new(1.0).unwrap()))
             }),
         );
         let Err(CodecError::NotImplemented(message)) = write_sketch(&ir, "Sketch") else {
@@ -2756,11 +2734,9 @@ mod tests {
             PlanarCurve::Point(design::point(1.0, 1.0)),
         );
         text.definition = EntityDefinition::Defined {
-            form: Box::new(EntityForm::Text(Box::new(SketchText {
-                text: cadmpeg_core::serde_erase::json::from_value(json!({"content":"Label"}))
-                    .unwrap(),
-                layout: None,
-            }))),
+            form: Box::new(EntityForm::Text(Box::new(SketchText::new(
+                cadmpeg_core::serde_erase::json::from_value(json!({"content":"Label"})).unwrap(),
+            )))),
             solved: None,
         };
         ir.design.sketch_entities.push(text);
@@ -2782,6 +2758,7 @@ mod tests {
             region: SketchRegion {
                 outer: vec![BoundaryUse::whole(design::entity_id("Sketch-0"))],
                 holes: vec![vec![BoundaryUse::whole(design::entity_id("label"))]],
+                ..SketchRegion::new()
             },
         });
         refused(&ir);
@@ -2824,11 +2801,10 @@ mod tests {
         design::push_length::<Length>(&mut parameter, "Sketch", "measured", 1.0);
         parameter.design.parameters.last_mut().unwrap().definition =
             ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Measure(Box::new(
-                Measure {
-                    kind: MeasureKind::Length,
-                    of: MeasureTarget::Selection(design::picked(PickTarget::SketchEntity(label))),
-                    cached: None,
-                },
+                Measure::new(
+                    MeasureKind::Length,
+                    MeasureTarget::Selection(design::picked(PickTarget::SketchEntity(label))),
+                ),
             )))));
         refused(&parameter);
     }
@@ -2837,15 +2813,13 @@ mod tests {
     fn a_solved_projection_is_not_a_free_curve() {
         let mut ir = annotated_sketch();
         ir.design.sketch_entities[1].definition = EntityDefinition::Defined {
-            form: Box::new(EntityForm::Derived(Box::new(Derivation {
-                mode: DerivationMode::Project,
-                source: cadmpeg_test_support::design::picked(PickTarget::Principal {
+            form: Box::new(EntityForm::Derived(Box::new(Derivation::new(
+                DerivationMode::Project,
+                cadmpeg_test_support::design::picked(PickTarget::Principal {
                     entity: PrincipalEntity::Origin,
                     container: None,
                 }),
-                piece: None,
-                link: None,
-            }))),
+            )))),
             solved: Some(cadmpeg_test_support::design::circle([1.0, 2.0], 3.0)),
         };
         assert!(refused(&ir).contains("defined entity"));
@@ -2926,18 +2900,17 @@ mod tests {
                 "turn",
                 SketchRelation::Pattern(Box::new(SketchPattern {
                     seeds: vec![design::entity_id("Sketch-0")],
-                    layout: SketchPatternLayout::Circular {
+                    instances: (1..=3)
+                        .map(|i| SketchPatternInstance {
+                            entities: vec![design::entity_id(&format!("Sketch-{i}"))],
+                            ..SketchPatternInstance::new(InstanceIndex(vec![i]))
+                        })
+                        .collect(),
+                    ..SketchPattern::new(SketchPatternLayout::Circular {
                         center: Operand::Frame(PrincipalEntity::Origin),
                         spacing,
                         sides: None,
-                    },
-                    instances: (1..=3)
-                        .map(|i| SketchPatternInstance {
-                            index: InstanceIndex(vec![i]),
-                            entities: vec![design::entity_id(&format!("Sketch-{i}"))],
-                            suppressed: None,
-                        })
-                        .collect(),
+                    })
                 })),
             );
             let written = write(&ir).unwrap().0;
@@ -2969,7 +2942,7 @@ mod tests {
             "chain",
             SketchRelation::Offset(SketchOffset {
                 pairs: (0..n).map(|i| [id(i), id(i + n)]).collect(),
-                distance: Dimension::Literal(Length::new(1.0).unwrap()),
+                ..SketchOffset::new(Dimension::Literal(Length::new(1.0).unwrap()))
             }),
         );
         ir
@@ -2990,7 +2963,7 @@ mod tests {
             "back",
             SketchRelation::Offset(SketchOffset {
                 pairs: vec![[design::entity_id("Sketch-1"), design::entity_id("Sketch-0")]],
-                distance: Dimension::Literal(Length::new(-1.0).unwrap()),
+                ..SketchOffset::new(Dimension::Literal(Length::new(-1.0).unwrap()))
             }),
         );
         refused(&cycle);

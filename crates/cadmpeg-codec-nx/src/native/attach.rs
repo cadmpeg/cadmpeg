@@ -442,6 +442,7 @@ fn attach_records(
             cadmpeg_jt::packets::MAX_ARITHMETIC_WORK
         )));
     }
+    losses.extend(model.display_jt.unread_documents.losses());
     let has_object_sections = !scan.container.indexed_om_sections().is_empty();
     let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("nx:container"));
     if model.is_empty() && !has_object_sections {
@@ -574,10 +575,12 @@ fn attach_part_attributes<'a>(
             .map_err(cadmpeg_core::CodecError::from)?;
 
         ir.model.attributes.push(SourceAttribute {
-            id,
-            target: AttributeTarget::Document.into(),
-            name: attribute_title.to_string(),
             values: vec![Some(AttributeValue::String(attribute_value.to_string()))],
+            ..SourceAttribute::new(
+                id,
+                AttributeTarget::Document.into(),
+                attribute_title.to_string(),
+            )
         });
     }
     Ok(())

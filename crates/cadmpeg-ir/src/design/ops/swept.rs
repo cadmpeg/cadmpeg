@@ -137,12 +137,11 @@ impl Extrude {
                 direction,
                 lengths_along_normal: None | Some(Dimension::Literal(_)),
             }) => {
-                let sense = parallel::directions(
-                    normal?,
+                let reversed = ExtrudeDirection::reversal_against_normal(
                     *direction.built_from_value()?,
-                    EPS_PROFILE_NORMAL_SINE,
+                    normal?,
                 )?;
-                Some(Dimension::Literal(sense == Sense::Reversed))
+                Some(Dimension::Literal(reversed))
             }
         }
     }
@@ -222,6 +221,17 @@ pub enum ExtrudeDirection {
     },
 }
 
+impl ExtrudeDirection {
+    /// Whether a fixed 3D `travel` vector is parallel to `normal` within the
+    /// profile-normal cone: `Some(false)` when aligned, `Some(true)` when
+    /// opposed, and `None` when oblique.
+    #[must_use]
+    pub fn reversal_against_normal(travel: UnitVector3, normal: UnitVector3) -> Option<bool> {
+        parallel::directions(normal, travel, EPS_PROFILE_NORMAL_SINE)
+            .map(|sense| sense == Sense::Reversed)
+    }
+}
+
 /// The plane an extrude's span is measured from. Editing an origin offset
 /// moves both ends of the span.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
@@ -296,6 +306,42 @@ pub struct ExtrudeDraft {
         deserialize_with = "deserialize_holes"
     )]
     pub holes: Option<HoleDraft>,
+}
+
+impl ExtrudeDraft {
+    /// Construct an [`ExtrudeDraft`] matching `span`'s invariants, omitting
+    /// all-zero literal drafts (§2.4).
+    #[must_use]
+    pub fn for_span(
+        span: Option<&Span<Length>>,
+        end: Option<Dimension<Angle>>,
+        start: Option<Dimension<Angle>>,
+        symmetric: bool,
+        neutral: Option<DraftNeutral>,
+        holes: Option<HoleDraft>,
+    ) -> Option<Self> {
+        let start = match span {
+            Some(Span::Between { start: limit, .. }) if !matches!(**limit, Limit::AtOrigin) => {
+                if symmetric {
+                    end.clone()
+                } else {
+                    start
+                }
+            }
+            Some(Span::Symmetric { .. } | Span::Between { .. }) => None,
+            None => start,
+        };
+        let drafted = [&end, &start]
+            .into_iter()
+            .flatten()
+            .any(|a| !matches!(a, Dimension::Literal(a) if a.get() == 0.0));
+        drafted.then_some(Self {
+            end,
+            start,
+            neutral,
+            holes,
+        })
+    }
 }
 
 /// The plane at which a drafted extrude's cross-section equals its profile.
