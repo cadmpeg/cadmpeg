@@ -10,10 +10,14 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::Sense;
 
 use crate::loss::StepLossCode;
-use crate::test_support::exchange::decode_source;
-use crate::test_support::exchange::{decode_inline, equivalent_seam_source};
+use crate::test_support::exchange::{
+    decode_inline, decode_patched, decode_sheet, decode_source, equivalent_seam_source,
+};
 use crate::test_support::has_loss;
-use crate::test_support::{assert_carrier_reachable, assert_valid, reports_loss, retains_record};
+use crate::test_support::{
+    assert_carrier_reachable, assert_curve_source, assert_surface_source, assert_valid,
+    reports_loss, retains_record,
+};
 
 const EPS_PCURVE_PARAMETERS: f64 = 1.0e-12;
 
@@ -55,37 +59,22 @@ fn pcurve_requires_one_two_dimensional_definition_and_rejects_replica_cycles() {
 
 #[test]
 fn surface_curve_retains_direct_surface_support() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
+    let decoded = decode_sheet(&[(
         "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
         "#57=SURFACE_CURVE('',#16,(#70),.CURVE_3D.);\n#70=PLANE('',#27);",
-    );
-    let decoded = decode_source(source);
+    )]);
 
-    let support = decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "step:data:surface#70")
-        .expect("direct surface support carrier");
-    assert_eq!(
-        support
-            .source_object
-            .as_ref()
-            .map(|source| source.object_id.as_str()),
-        Some("#57")
-    );
+    assert_surface_source(decoded.ir(), "step:data:surface#70", "#57");
     assert_valid(decoded.ir());
 }
 
 #[test]
 fn pcurve_trimmed_carrier_is_not_promoted_to_a_3d_curve() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#69=PCURVE('',#28,#70);\n#70=DEFINITIONAL_REPRESENTATION('',(#72),#50);\n#71=LINE('',#51,#53);\n#72=TRIMMED_CURVE('',#71,(0.),(1.),.T.,.PARAMETER.);\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
+    let decoded = decode_patched(
+        include_str!("../../../../tests/fixtures/ap214_sheet.p21"),
+        &[],
+        "#69=PCURVE('',#28,#70);\n#70=DEFINITIONAL_REPRESENTATION('',(#72),#50);\n#71=LINE('',#51,#53);\n#72=TRIMMED_CURVE('',#71,(0.),(1.),.T.,.PARAMETER.);",
+    );
 
     assert!(decoded.ir().geometry.curves.iter().all(|curve| {
         curve.id.as_str() != "step:data:curve#71" && curve.id.as_str() != "step:data:curve#72"
@@ -423,20 +412,20 @@ fn a_closed_spline_pcurve_states_the_half_that_the_edge_uses() {
 
 #[test]
 fn cylindrical_pcurve_coordinates_follow_surface_parameter_units() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace("SI_UNIT(.MILLI.,.METRE.)", "SI_UNIT(.CENTI.,.METRE.)")
-        .replace(
+    let decoded = decode_sheet(&[
+        ("SI_UNIT(.MILLI.,.METRE.)", "SI_UNIT(.CENTI.,.METRE.)"),
+        (
             "#4=CARTESIAN_POINT('',(10.,0.,0.));",
             "#4=CARTESIAN_POINT('',(1.,0.,0.));",
-        )
-        .replace("#13=VECTOR('',#10,10.);", "#13=VECTOR('',#10,1.);")
-        .replace(
+        ),
+        ("#13=VECTOR('',#10,10.);", "#13=VECTOR('',#10,1.);"),
+        (
             "#27=AXIS2_PLACEMENT_3D('',#3,#9,#10);",
             "#70=CARTESIAN_POINT('',(0.,-1.,0.));\n#71=DIRECTION('',(1.,0.,0.));\n#72=DIRECTION('',(0.,1.,0.));\n#27=AXIS2_PLACEMENT_3D('',#70,#71,#72);",
-        )
-        .replace("#28=PLANE('',#27);", "#28=CYLINDRICAL_SURFACE('',#27,1.);")
-        .replace("#52=DIRECTION('',(1.,0.));", "#52=DIRECTION('',(0.,1.));");
-    let decoded = decode_source(source);
+        ),
+        ("#28=PLANE('',#27);", "#28=CYLINDRICAL_SURFACE('',#27,1.);"),
+        ("#52=DIRECTION('',(1.,0.));", "#52=DIRECTION('',(0.,1.));"),
+    ]);
 
     let pcurve = decoded
         .ir()
@@ -456,22 +445,22 @@ fn cylindrical_pcurve_coordinates_follow_surface_parameter_units() {
 
 #[test]
 fn periodic_surface_pcurve_selection_seeds_line_parameter_branches() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_sheet(&[
+        (
             "#3=CARTESIAN_POINT('',(0.,0.,0.));",
             "#3=CARTESIAN_POINT('',(-1.,0.,0.));",
-        )
-        .replace(
+        ),
+        (
             "#4=CARTESIAN_POINT('',(10.,0.,0.));",
             "#4=CARTESIAN_POINT('',(-0.5403023058681398,0.,0.8414709848078965));",
-        )
-        .replace("#16=LINE('',#3,#13);", "#16=CIRCLE('',#27,1.);")
-        .replace(
+        ),
+        ("#16=LINE('',#3,#13);", "#16=CIRCLE('',#27,1.);"),
+        (
             "#27=AXIS2_PLACEMENT_3D('',#3,#9,#10);",
             "#70=CARTESIAN_POINT('',(0.,0.,0.));\n#71=DIRECTION('',(0.,1.,0.));\n#72=DIRECTION('',(1.,0.,0.));\n#27=AXIS2_PLACEMENT_3D('',#70,#71,#72);",
-        )
-        .replace("#28=PLANE('',#27);", "#28=CYLINDRICAL_SURFACE('',#27,1.);");
-    let decoded = decode_source(source);
+        ),
+        ("#28=PLANE('',#27);", "#28=CYLINDRICAL_SURFACE('',#27,1.);"),
+    ]);
 
     assert!(decoded.ir().geometry.coedges.iter().any(|coedge| {
         coedge
@@ -653,20 +642,20 @@ fn cylindrical_pcurve_uses_surface_parameter_without_degree_repair() {
 
 #[test]
 fn inconsistent_optional_pcurve_is_omitted_and_retained_as_source_data() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_sheet(&[
+        (
             "#51=CARTESIAN_POINT('',(0.,0.));",
             "#51=CARTESIAN_POINT('',(0.,1.));",
-        )
-        .replace(
+        ),
+        (
             "#54=LINE('',#51,#53);",
             "#54=TRIMMED_CURVE('',#71,(0.),(10.),.T.,.PARAMETER.);",
-        )
-        .replace(
+        ),
+        (
             "#68=STYLED_ITEM('',(#66),#19);",
             "#68=STYLED_ITEM('',(#66),#19);\n#71=LINE('',#51,#53);",
-        );
-    let decoded = decode_source(source);
+        ),
+    ]);
 
     assert!(decoded
         .ir()
@@ -767,16 +756,14 @@ fn seam_edge_uses_its_explicit_pcurve_reference() {
 
 #[test]
 fn invalid_seam_edge_reference_does_not_fall_back_to_another_pcurve() {
-    let source = include_str!("data/tp02_seam_edge_selection.p21")
-        .replace(
+    let decoded = decode_patched(
+        include_str!("data/tp02_seam_edge_selection.p21"),
+        &[(
             "#22=SEAM_EDGE('',*,*,#19,.T.,#69);",
             "#22=SEAM_EDGE('',*,*,#19,.T.,#70);",
-        )
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#70=PCURVE('',#28,#55);\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
+        )],
+        "#70=PCURVE('',#28,#55);",
+    );
     let coedge = decoded
         .ir()
         .geometry
@@ -865,11 +852,10 @@ fn ambiguous_pcurves_do_not_reject_the_body() {
 
 #[test]
 fn intersection_curve_binds_its_basis_curve_and_pcurves() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21").replace(
+    let decoded = decode_sheet(&[(
         "#57=SURFACE_CURVE('',#16,(#56),.PCURVE_S1.);",
         "#57=INTERSECTION_CURVE('',#16,(#56),.PCURVE_S1.);",
-    );
-    let decoded = decode_source(source);
+    )]);
 
     let edge = decoded
         .ir()
@@ -895,20 +881,20 @@ fn intersection_curve_binds_its_basis_curve_and_pcurves() {
 
 #[test]
 fn quasi_uniform_pcurve_is_decoded_from_its_2d_representation() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let result = decode_sheet(&[
+        (
             "#51=CARTESIAN_POINT('',(0.,0.));\n#52=DIRECTION('',(1.,0.));",
             "#51=CARTESIAN_POINT('',(0.,0.));\n#52=DIRECTION('',(1.,0.));\n#58=CARTESIAN_POINT('',(10.,0.));",
-        )
-        .replace(
+        ),
+        (
             "#54=LINE('',#51,#53);",
             "#54=QUASI_UNIFORM_CURVE('',1,(#51,#58),.UNSPECIFIED.,.F.,.F.);",
-        )
-        .replace(
+        ),
+        (
             "#55=DEFINITIONAL_REPRESENTATION('',(#54),#50);",
             "#55=(DEFINITIONAL_REPRESENTATION()REPRESENTATION('',(#54),#50)SHAPE_REPRESENTATION());",
-        );
-    let result = decode_source(source);
+        ),
+    ]);
 
     assert!(result.ir().geometry.pcurves.iter().any(|pcurve| {
         matches!(
@@ -1030,27 +1016,13 @@ fn complex_surface_curve_pcurve_is_retained_by_curve_bounded_surface() {
 
 #[test]
 fn free_surface_curve_keeps_its_three_dimensional_basis_reachable() {
-    let source = include_str!("../../../../tests/fixtures/ap214_sheet.p21")
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#80=CARTESIAN_POINT('',(20.,0.,0.));\n#81=DIRECTION('',(1.,0.,0.));\n#82=VECTOR('',#81,1.);\n#83=LINE('',#80,#82);\n#84=SURFACE_CURVE('',#83,(#56),.PCURVE_S1.);\n#85=GEOMETRIC_SET('free surface curve',(#84));\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let result = decode_source(source.as_bytes());
-
-    let basis = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "step:data:curve#83")
-        .expect("surface-curve basis");
-    assert_eq!(
-        basis
-            .source_object
-            .as_ref()
-            .map(|source| source.object_id.as_str()),
-        Some("#84")
+    let result = decode_patched(
+        include_str!("../../../../tests/fixtures/ap214_sheet.p21"),
+        &[],
+        "#80=CARTESIAN_POINT('',(20.,0.,0.));\n#81=DIRECTION('',(1.,0.,0.));\n#82=VECTOR('',#81,1.);\n#83=LINE('',#80,#82);\n#84=SURFACE_CURVE('',#83,(#56),.PCURVE_S1.);\n#85=GEOMETRIC_SET('free surface curve',(#84));",
     );
+
+    assert_curve_source(result.ir(), "step:data:curve#83", "#84");
     assert_carrier_reachable(result.ir(), "step:data:curve#83");
 }
 

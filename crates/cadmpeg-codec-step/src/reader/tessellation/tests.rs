@@ -20,7 +20,7 @@ use crate::test_support::exchange::{
 use crate::test_support::has_loss;
 use crate::test_support::retains_record_number;
 use crate::test_support::with_service_context;
-use crate::test_support::{assert_valid, reports_loss, retains_record};
+use crate::test_support::{assert_surface_source, assert_valid, reports_loss, retains_record};
 
 mod normals;
 mod shared_walks;
@@ -216,20 +216,7 @@ fn complex_tessellated_face_retains_its_surface_carrier() {
         "#90=PLANE('',#34);",
     );
 
-    let surface = decoded
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "step:data:surface#90")
-        .expect("tessellated face surface");
-    assert_eq!(
-        surface
-            .source_object
-            .as_ref()
-            .map(|source| source.object_id.as_str()),
-        Some("#7")
-    );
+    assert_surface_source(decoded.ir(), "step:data:surface#90", "#7");
     assert_valid(decoded.ir());
 }
 
@@ -356,16 +343,13 @@ fn product_tessellation_admission_follows_relationship_kind() {
 
 #[test]
 fn accuracy_parameter_representation_uses_inherited_items_and_context() {
-    let source = include_str!("../../../tests/fixtures/ap242_tessellation.p21")
-    .replace(
-        "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);",
-        "#8=TESSELLATED_SHAPE_REPRESENTATION_WITH_ACCURACY_PARAMETERS('complex mesh',(#7),#2,(CHORDAL_DEVIATION(0.1)));",
-    )
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#90=SHAPE_REPRESENTATION_RELATIONSHIP('', '', #39, #8);\nENDSEC;\nEND-ISO-10303-21;",
+    let decoded = decode_tessellation(
+        &[(
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);",
+            "#8=TESSELLATED_SHAPE_REPRESENTATION_WITH_ACCURACY_PARAMETERS('complex mesh',(#7),#2,(CHORDAL_DEVIATION(0.1)));",
+        )],
+        "#90=SHAPE_REPRESENTATION_RELATIONSHIP('', '', #39, #8);",
     );
-    let decoded = decode_source(source);
 
     let mesh = decoded
         .ir()
@@ -804,4 +788,68 @@ fn non_finite_tessellation_coordinates_omit_dependents_and_retain_source() {
             b"#2=TRIANGULATED_SURFACE_SET('',#1,1,$,$,((1,1,1)));",
         ],
     );
+}
+
+#[test]
+fn nested_repositioned_tessellation_overflow_drops_item_not_file() {
+    let result = decode_tessellation(
+        &[(
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);",
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#90),#2);",
+        )],
+        "#80=CARTESIAN_POINT('',(1.0E308,0.,0.));\n\
+         #81=DIRECTION('',(0.,0.,1.));\n\
+         #82=DIRECTION('',(1.,0.,0.));\n\
+         #83=AXIS2_PLACEMENT_3D('',#80,#81,#82);\n\
+         #90=(REPOSITIONED_TESSELLATED_ITEM(#83) TESSELLATED_GEOMETRIC_SET('outer',(#91)));\n\
+         #91=(REPOSITIONED_TESSELLATED_ITEM(#83) TESSELLATED_GEOMETRIC_SET('inner',(#7)));\n",
+    );
+    assert!(!result.ir().geometry.bodies.is_empty());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("#91")));
+}
+
+#[test]
+fn tessellated_geometric_set_mesh_is_owned_by_product_definition() {
+    let direct = decode_tessellation(
+        &[(
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);",
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);\n\
+             #80=APPLICATION_CONTEXT('mechanical design');\n\
+             #81=PRODUCT_CONTEXT('',#80,'mechanical');\n\
+             #82=PRODUCT('P','Part','',(#81));\n\
+             #83=PRODUCT_DEFINITION_FORMATION('','',#82);\n\
+             #84=PRODUCT_DEFINITION_CONTEXT('part definition',#80,'design');\n\
+             #85=PRODUCT_DEFINITION('part','',#83,#84);\n\
+             #86=PRODUCT_DEFINITION_SHAPE('','',#85);\n\
+             #87=SHAPE_DEFINITION_REPRESENTATION(#86,#8);",
+        )],
+        "",
+    );
+    let wrapped = decode_tessellation(
+        &[(
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#7),#2);",
+            "#8=TESSELLATED_SHAPE_REPRESENTATION('complex mesh',(#90),#2);\n\
+             #90=TESSELLATED_GEOMETRIC_SET('set',(#7));\n\
+             #80=APPLICATION_CONTEXT('mechanical design');\n\
+             #81=PRODUCT_CONTEXT('',#80,'mechanical');\n\
+             #82=PRODUCT('P','Part','',(#81));\n\
+             #83=PRODUCT_DEFINITION_FORMATION('','',#82);\n\
+             #84=PRODUCT_DEFINITION_CONTEXT('part definition',#80,'design');\n\
+             #85=PRODUCT_DEFINITION('part','',#83,#84);\n\
+             #86=PRODUCT_DEFINITION_SHAPE('','',#85);\n\
+             #87=SHAPE_DEFINITION_REPRESENTATION(#86,#8);",
+        )],
+        "",
+    );
+    let direct_mesh = mesh_by_id(&direct, "step:data:mesh#7");
+    let wrapped_mesh = mesh_by_id(&wrapped, "step:data:mesh#7");
+    assert_eq!(wrapped_mesh.target, direct_mesh.target);
+    assert!(matches!(
+        wrapped_mesh.target,
+        cadmpeg_ir::tessellation::Meshed::Definition { .. }
+    ));
 }

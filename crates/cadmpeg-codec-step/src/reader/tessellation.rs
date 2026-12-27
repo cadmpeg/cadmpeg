@@ -8,11 +8,11 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids;
@@ -41,7 +41,7 @@ pub(super) fn decode(
             continue;
         }
         let scale = geometry.units.length([id]).get();
-        if let Some(vertices) = coordinate_rows(record, scale) {
+        if let Some(vertices) = super::geometry::coordinate_rows(record, scale) {
             coordinates.insert(id, vertices);
         }
     }
@@ -806,35 +806,8 @@ fn product_linked_representations(exchange: &Exchange) -> BTreeSet<u64> {
     }
     let mut relationships = BTreeMap::<u64, BTreeSet<u64>>::new();
     for record in exchange.records().values() {
-        let Some(shape_relationship) = record
-            .partials
-            .iter()
-            .find(|partial| partial.name == "SHAPE_REPRESENTATION_RELATIONSHIP")
-        else {
+        let Some((left, right)) = representation::relationship_endpoints(record) else {
             continue;
-        };
-        let (left, right) = {
-            let mut references = shape_relationship
-                .parameters
-                .iter()
-                .filter_map(ValueExt::reference);
-            match (references.next(), references.next()) {
-                (Some(left), Some(right)) => (left, right),
-                _ => {
-                    let Some(base) = record
-                        .partials
-                        .iter()
-                        .find(|partial| partial.name == "REPRESENTATION_RELATIONSHIP")
-                    else {
-                        continue;
-                    };
-                    let mut references = base.parameters.iter().filter_map(ValueExt::reference);
-                    let (Some(left), Some(right)) = (references.next(), references.next()) else {
-                        continue;
-                    };
-                    (left, right)
-                }
-            }
         };
         relationships.entry(left).or_default().insert(right);
         relationships.entry(right).or_default().insert(left);
@@ -898,14 +871,9 @@ fn product_representation_items(
     representations
         .iter()
         .filter_map(|id| exchange.records().get(*id))
-        .filter_map(representation_items)
+        .filter_map(representation::items)
         .flatten()
         .collect()
-}
-
-fn representation_items(record: &RawRecord) -> Option<Vec<u64>> {
-    let values = super::representation::item_values(record)?;
-    Some(values.iter().filter_map(ValueExt::reference).collect())
 }
 
 fn linked_bodies(record: &RawRecord, kind: &str, topology: &TopologyData) -> BTreeSet<BodyId> {
@@ -1044,31 +1012,6 @@ fn inherited_parameter<'a>(record: &'a RawRecord, entity: &str, index: usize) ->
     } else {
         entity_parameter(record, entity, index, 0)
     }
-}
-
-fn coordinate_rows(record: &RawRecord, scale: f64) -> Option<Vec<FinitePoint3>> {
-    record
-        .partials
-        .iter()
-        .flat_map(|partial| partial.parameters.iter())
-        .filter_map(ValueExt::list)
-        .find_map(|rows| {
-            rows.iter()
-                .map(|row| {
-                    let values = row.list()?;
-                    if values.len() != 3 {
-                        return None;
-                    }
-                    let point = Point3::new(
-                        values[0].number()? * scale,
-                        values[1].number()? * scale,
-                        values[2].number()? * scale,
-                    );
-                    FinitePoint3::new(point)
-                })
-                .collect::<Option<Vec<_>>>()
-                .filter(|vertices| !vertices.is_empty())
-        })
 }
 
 fn triangle_rows(value: &Value) -> Option<Vec<[u32; 3]>> {

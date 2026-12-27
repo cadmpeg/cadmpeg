@@ -103,21 +103,9 @@ fn orphan_point_keeps_its_exact_record_when_no_carrier_owns_it() {
     let source = b"ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=CARTESIAN_POINT('',(1.,2.,3.));ENDSEC;END-ISO-10303-21;";
     let decoded = EditableDecodeResult::from(decode_source(source));
     assert!(decoded.ir().geometry.points.is_empty());
-    let unknowns = decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("retained source");
-    let point = unknowns
-        .iter()
-        .find(|record| record.id.as_str() == "step:data:cartesian_point#1")
-        .expect("orphan point source");
-    assert_eq!(
-        decoded
-            .source_fidelity()
-            .retained_record(point.id.as_str())
-            .expect("exact point source")
-            .data(),
-        Some(b"#1=CARTESIAN_POINT('',(1.,2.,3.));".as_slice())
+    assert_retains_source(
+        &decoded,
+        &[b"#1=CARTESIAN_POINT('',(1.,2.,3.));".as_slice()],
     );
     assert!(decoded
         .report()
@@ -261,9 +249,11 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::ids::CurveId;
 
-use crate::test_support::exchange::decode_inline;
-use crate::test_support::exchange::decode_source;
-use crate::test_support::{assert_carrier_reachable, assert_valid, reports_loss, retains_record};
+use crate::test_support::exchange::{decode_inline, decode_patched, decode_sheet, decode_source};
+use crate::test_support::{
+    assert_carrier_reachable, assert_retains, assert_retains_source, assert_valid, reports_loss,
+    retains_record,
+};
 use crate::StepCodec;
 
 #[test]
@@ -598,16 +588,14 @@ fn unowned_pcurve_dependencies_are_retained_as_one_opaque_closure() {
 
 #[test]
 fn a_protected_unowned_pcurve_stays_opaque() {
-    let source = include_str!("../../tests/fixtures/ap214_sheet.p21")
-        .replace(
+    let decoded = decode_patched(
+        include_str!("../../tests/fixtures/ap214_sheet.p21"),
+        &[(
             "#19=EDGE_CURVE('',#6,#7,#57,.T.);",
             "#19=EDGE_CURVE('',#6,#7,#72,.T.);",
-        )
-        .replace(
-            "ENDSEC;\nEND-ISO-10303-21;",
-            "#69=PCURVE('',#28,#55);\n#72=TRIMMED_CURVE('',#16,(#69,0.),(#69,10.),.T.,.PARAMETER.);\nENDSEC;\nEND-ISO-10303-21;",
-        );
-    let decoded = decode_source(source);
+        )],
+        "#69=PCURVE('',#28,#55);\n#72=TRIMMED_CURVE('',#16,(#69,0.),(#69,10.),.T.,.PARAMETER.);",
+    );
     assert!(decoded
         .ir()
         .geometry
@@ -615,34 +603,24 @@ fn a_protected_unowned_pcurve_stays_opaque() {
         .iter()
         .all(|pcurve| { pcurve.id.as_str() != "step:data:pcurve#69" }));
     assert!(reports_loss(decoded.report(), "protected_pcurves=1"));
-    let unknowns = decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena");
-    assert!(unknowns
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:pcurve#69"));
+    assert_retains(decoded.ir(), &["step:data:pcurve#69"]);
 }
 
 #[test]
 fn failed_mandatory_point_root_remains_opaque_and_unbound() {
-    let source = include_str!("../../tests/fixtures/ap214_sheet.p21").replace(
+    let decoded = decode_sheet(&[(
         "#3=CARTESIAN_POINT('',(0.,0.,0.));",
         "#3=UNSUPPORTED_POINT('',(0.,0.,0.));",
-    );
-    let decoded = decode_source(source);
+    )]);
 
     assert!(decoded.ir().geometry.bodies.is_empty());
-    let unknowns = decoded
-        .ir()
-        .native_unknowns("step")
-        .expect("STEP unknown arena");
-    assert!(unknowns
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:unsupported_point#3"));
-    assert!(unknowns
-        .iter()
-        .any(|record| record.id.as_str() == "step:data:shell_based_surface_model#31"));
+    assert_retains(
+        decoded.ir(),
+        &[
+            "step:data:unsupported_point#3",
+            "step:data:shell_based_surface_model#31",
+        ],
+    );
     assert!(reports_loss(
         decoded.report(),
         "STEP topology root #31 rejected: vertex point #3"

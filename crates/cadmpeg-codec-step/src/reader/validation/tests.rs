@@ -561,3 +561,60 @@ fn validation_property_claims_shape_aspect_chain() {
     }
     assert_valid(result.ir());
 }
+
+#[test]
+fn composite_shape_aspect_resolves_validation_target_bodies() {
+    let part = part(&[
+        CUBE,
+        PartBody::Solid {
+            min: [20.0, 0.0, 0.0],
+            max: [30.0, 10.0, 10.0],
+        },
+    ]);
+    let validation =
+        validation_property(&part, 1000, 900, &[Item::Volume("volume measure", 2000.0)]);
+    let source = format!(
+        "{}#900=COMPOSITE_SHAPE_ASPECT('','two boxes',#{},.F.);\n\
+         #901=SHAPE_ASPECT('','first',#{},.F.);\n\
+         #902=SHAPE_ASPECT('','second',#{},.F.);\n\
+         #903=COMPONENT_SHAPE_ASPECT('','',#900,#901);\n\
+         #904=COMPONENT_SHAPE_ASPECT('','',#900,#902);\n\
+         #905=ITEM_IDENTIFIED_REPRESENTATION_USAGE('','',#901,#{},(#{}));\n\
+         #906=ITEM_IDENTIFIED_REPRESENTATION_USAGE('','',#902,#{},(#{}));\n\
+         {validation}",
+        part.records,
+        part.shape,
+        part.shape,
+        part.shape,
+        part.representation,
+        part.items[0],
+        part.representation,
+        part.items[1],
+    );
+    let result = decode_inline(&source);
+    let [measure] = of_property(result.ir(), 1000).try_into().unwrap();
+    let expected = result
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(expected.len(), 2);
+    assert_eq!(measure.target, DeclaredTarget::Bodies { bodies: expected });
+}
+
+#[test]
+fn validation_measure_states_precision_from_source_literal() {
+    let source = tessellation_fixture().replace(
+        "#43=MEASURE_REPRESENTATION_ITEM('surface area measure',AREA_MEASURE(50.),#44);",
+        "#43=MEASURE_REPRESENTATION_ITEM('surface area measure',AREA_MEASURE(50.25),#44);",
+    );
+    let result = decode_source(&source);
+    let [measure] = of_property(result.ir(), 41).try_into().unwrap();
+    let precision = measure.precision.expect("stated literal precision").get();
+    assert!(
+        (precision - 0.005).abs() < 1e-12,
+        "got precision {precision}"
+    );
+}

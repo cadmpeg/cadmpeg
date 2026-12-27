@@ -24,9 +24,12 @@ use cadmpeg_ir::transform::Transform;
 
 use crate::export::write_step;
 use crate::loss::StepLossCode;
-use crate::test_support::exchange::{decode_inline, export};
-use crate::test_support::exchange::{decode_source, written_step};
-use crate::test_support::{assert_carrier_reachable, assert_valid, reports_loss, retains_record};
+use crate::test_support::exchange::{
+    decode_inline, decode_patched, decode_source, export, written_step,
+};
+use crate::test_support::{
+    assert_carrier_reachable, assert_curve_source, assert_valid, reports_loss, retains_record,
+};
 use crate::{StepSchema, StepWriteOptions};
 use cadmpeg_test_support::appearance::{bare_appearance, bare_binding, shown_color};
 
@@ -295,20 +298,20 @@ fn composite_presentation_text_does_not_depend_on_set_order() {
 
 #[test]
 fn presentation_graph_search_does_not_hide_unmodeled_tessellated_carriers() {
-    let source = include_str!("../../../tests/fixtures/ap242_presentation_pmi.p21")
-    .replace(
-        "#7=TEXT_LITERAL('inspect surface',#6,'left',.RIGHT.,$);",
-        "#7=(GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') TEXT_LITERAL('inspect surface',#6,'left',.RIGHT.,$));",
-    )
-    .replace(
-        "#8=ANNOTATION_TEXT_OCCURRENCE('surface note',(),#7);",
-        "#8=(TESSELLATED_GEOMETRIC_SET((#11)) ANNOTATION_TEXT_OCCURRENCE() ANNOTATION_OCCURRENCE() DRAUGHTING_ANNOTATION_OCCURRENCE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('surface note') STYLED_ITEM((),#7));",
-    )
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#11=(GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('tess carrier') TESSELLATED_GEOMETRIC_SET((#12)) TESSELLATED_ITEM());\n#12=TESSELLATED_CURVE_SET('tess curve',#13,((1,2)));\n#13=COORDINATES_LIST('',((0.,0.,0.),(1.,0.,0.)));\nENDSEC;\nEND-ISO-10303-21;",
+    let result = decode_patched(
+        include_str!("../../../tests/fixtures/ap242_presentation_pmi.p21"),
+        &[
+            (
+                "#7=TEXT_LITERAL('inspect surface',#6,'left',.RIGHT.,$);",
+                "#7=(GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('') TEXT_LITERAL('inspect surface',#6,'left',.RIGHT.,$));",
+            ),
+            (
+                "#8=ANNOTATION_TEXT_OCCURRENCE('surface note',(),#7);",
+                "#8=(TESSELLATED_GEOMETRIC_SET((#11)) ANNOTATION_TEXT_OCCURRENCE() ANNOTATION_OCCURRENCE() DRAUGHTING_ANNOTATION_OCCURRENCE() GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('surface note') STYLED_ITEM((),#7));",
+            ),
+        ],
+        "#11=(GEOMETRIC_REPRESENTATION_ITEM() REPRESENTATION_ITEM('tess carrier') TESSELLATED_GEOMETRIC_SET((#12)) TESSELLATED_ITEM());\n#12=TESSELLATED_CURVE_SET('tess curve',#13,((1,2)));\n#13=COORDINATES_LIST('',((0.,0.,0.),(1.,0.,0.)));",
     );
-    let result = decode_source(source);
 
     assert!(
         retains_record_number(result.ir(), 11),
@@ -336,20 +339,7 @@ fn styled_free_curve_is_a_reachable_source_carrier() {
          #7=POLYLINE('',(#1,#2));
          #10=STYLED_ITEM('',(),#7);",
     );
-    let curve = result
-        .ir()
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str() == "step:data:curve#7")
-        .expect("styled polyline carrier");
-    assert_eq!(
-        curve
-            .source_object
-            .as_ref()
-            .map(|source| source.object_id.as_str()),
-        Some("#10")
-    );
+    assert_curve_source(result.ir(), "step:data:curve#7", "#10");
     assert_carrier_reachable(result.ir(), "step:data:curve#7");
 }
 
@@ -563,16 +553,14 @@ fn context_style_retention_is_independent_of_style_set_order() {
 
 #[test]
 fn complex_representation_invisibility_reaches_surface_body() {
-    let source = include_str!("../../../tests/fixtures/ap242_tessellation.p21")
-    .replace(
-        "#39=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#38),#2);",
-        "#39=(CHARACTERIZED_REPRESENTATION() REPRESENTATION('',(#38),#2) MANIFOLD_SURFACE_SHAPE_REPRESENTATION());",
-    )
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#91=INVISIBILITY((#39));\nENDSEC;\nEND-ISO-10303-21;",
+    let decoded = decode_patched(
+        include_str!("../../../tests/fixtures/ap242_tessellation.p21"),
+        &[(
+            "#39=MANIFOLD_SURFACE_SHAPE_REPRESENTATION('',(#38),#2);",
+            "#39=(CHARACTERIZED_REPRESENTATION() REPRESENTATION('',(#38),#2) MANIFOLD_SURFACE_SHAPE_REPRESENTATION());",
+        )],
+        "#91=INVISIBILITY((#39));",
     );
-    let decoded = decode_source(source);
 
     let body = decoded
         .ir()

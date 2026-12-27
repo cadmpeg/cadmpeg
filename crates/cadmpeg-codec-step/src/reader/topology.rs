@@ -271,9 +271,12 @@ fn shape_representation_relationships(
     let oriented = assembly_placement_orientation(exchange);
     let mut related = BTreeMap::<u64, Vec<u64>>::new();
     for (record_id, record) in exchange.records() {
-        let Some(relationship) = record.partial("SHAPE_REPRESENTATION_RELATIONSHIP") else {
+        if record
+            .partial("SHAPE_REPRESENTATION_RELATIONSHIP")
+            .is_none()
+        {
             continue;
-        };
+        }
         if record
             .partial("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")
             .is_some()
@@ -287,25 +290,8 @@ fn shape_representation_relationships(
                 None => {}
             }
         }
-        let mut references = relationship
-            .parameters
-            .iter()
-            .filter_map(ValueExt::reference);
-        let (first, second) = match (references.next(), references.next()) {
-            (Some(first), Some(second)) => (first, second),
-            _ => {
-                let Some(base) = record.partial("REPRESENTATION_RELATIONSHIP") else {
-                    continue;
-                };
-                let mut references = base.parameters.iter().filter_map(ValueExt::reference);
-                let Some(first) = references.next() else {
-                    continue;
-                };
-                let Some(second) = references.next() else {
-                    continue;
-                };
-                (first, second)
-            }
+        let Some((first, second)) = super::representation::relationship_endpoints(record) else {
+            continue;
         };
         related.entry(first).or_default().push(second);
         related.entry(second).or_default().push(first);
@@ -318,21 +304,8 @@ fn shape_representation_relationships(
 }
 
 pub(super) fn representation_item_values(record: &RawRecord) -> Option<&[Value]> {
-    if record.partials.len() == 1 {
-        return entity_parameter(record, "REPRESENTATION", 1)
-            .and_then(reference_values)
-            .or_else(|| {
-                record
-                    .simple_name()
-                    .and_then(|name| entity_parameter(record, name, 1))
-                    .and_then(reference_values)
-            });
-    }
-    record
-        .partial("REPRESENTATION")?
-        .parameters
-        .iter()
-        .find_map(reference_values)
+    super::representation::item_values(record)
+        .filter(|items| items.iter().all(|item| item.reference().is_some()))
 }
 
 fn named_reference_values<'a>(
