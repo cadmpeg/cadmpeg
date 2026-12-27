@@ -207,7 +207,8 @@ fn limit_after(
             linear_tolerance: 1.0e-8,
             angular_tolerance: 1.0e-9,
         },
-    );
+    )
+    .unwrap();
     let mut charged = OwnNameFace::charge(&own_names, &operands);
     charged.extend(BoundFace::charge(&bound_faces, &operands));
     let [operand] = operands;
@@ -318,4 +319,123 @@ fn a_repeated_id_behind_the_preceding_state_keeps_the_changes_known() {
         let found = limit_after(from_face(0.0), (operand, topology), &[100], &earlier);
         assert_limit(&found, OWN);
     }
+}
+
+#[test]
+fn start_at_face_recovers_start_point_for_stored_cap_support() {
+    const START_GROUP: &str = "f3d:test:group#30";
+    let (operand, mut topology) = copied_body();
+    topology.faces.push(200);
+    for (face, z) in [(100, 5.0), (104, 20.0), (106, 5.0), (200, 0.0)] {
+        plane(&mut topology, face, z);
+    }
+    let state = |state_id| {
+        let mut state = linked_state(state_id, None);
+        state.1 = Some(topology.clone());
+        state.2 = vec![AsmEntityVersion {
+            entity_ref: 106,
+            record_ref: state_id,
+        }];
+        state
+    };
+    let mut states = [2, 1].map(state).to_vec();
+    for (node_index, (state, ..)) in (0..).zip(&mut states) {
+        state.node_index = node_index;
+    }
+    let history = crate::test_support::history::history("history".into(), 0, None, false, states);
+    let scope = crate::test_support::history::history_scope(
+        "f3d:test:scope#10",
+        DesignFeatureKind::Extrude,
+        10,
+        Some(2),
+        Some(1),
+    );
+    let end_group = limit_group(DesignExtrudeFaceRole::Termination);
+    let mut start_group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
+        "id": START_GROUP, "scope_record_index": 10, "scope_reference_ordinal": 1,
+        "record_index": 30, "byte_offset": 0, "class_tag": "338",
+        "role": 0x10_0000_0000_u64, "members": [31], "member_offsets": [0], "frame": {
+            "member_count_offset": 0, "opaque_index": 1,
+            "opaque_index_offset": 18, "opaque_scalar": 0.0,
+            "opaque_scalar_offset": 22, "variant": false
+        }, "role_offset": 0, "paired_class_tag": "261", "paired_byte_offset": 0
+    }))
+    .unwrap();
+    start_group.operand_role = DesignConstructionOperandRole::ExtrudeFaces {
+        encoding: DesignExtrudeFaceEncoding::Faces,
+        usage: DesignExtrudeFaceRole::Start,
+    };
+    let mut start_operand = crate::design::test_support::bounded_face_operand_with(
+        "f3d:test:operand#31",
+        10,
+        30,
+        31,
+        0,
+        "f3d:test:recipe#34",
+        &cadmpeg_core::json!({}),
+    );
+    start_operand.scope_reference_ordinal = 1;
+    start_operand.resolved_face_slots = vec![200];
+
+    let scope_histories = HashMap::from([(scope.id.clone(), history.id.clone())]);
+    let mut operands = [operand, start_operand];
+    let groups = [end_group, start_group];
+    let losses = crate::test_support::with_decode_context(|ctx| {
+        bind_face_operand_history_candidates(
+            ctx,
+            &mut operands[..1],
+            std::slice::from_ref(&scope),
+            &groups[..1],
+            &[],
+            std::slice::from_ref(&history),
+            &scope_histories,
+        )
+    })
+    .unwrap();
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(operands[0].resolved_face_slots, [104]);
+
+    let sketch = Sketch {
+        id: SketchId::mint("f3d:test:sketch#180").unwrap(),
+        name: None,
+        visible: None,
+        frame: SketchFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        origin: None,
+        profiles: Vec::new(),
+        native_ref: None,
+    };
+    let mut travel = travel(DesignExtrudeOperation::Join, TravelSides::One(to_face(0.0)));
+    travel.start = TravelStart::Faces {
+        group: START_GROUP.into(),
+        offset: 0.0,
+    };
+    let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
+    let mut own_names = Vec::new();
+    let bound_faces = bind(
+        &[extrusion(&scope, profile, travel)],
+        &[sketch],
+        &mut Inputs {
+            groups: &groups,
+            places: &HashMap::new(),
+            operands: &mut operands,
+            own_names: &mut own_names,
+            histories: std::slice::from_ref(&history),
+            scope_histories: &scope_histories,
+            linear_tolerance: 1.0e-8,
+            angular_tolerance: 1.0e-9,
+        },
+    )
+    .unwrap();
+    let mut charged = OwnNameFace::charge(&own_names, &operands);
+    charged.extend(BoundFace::charge(&bound_faces, &operands));
+    let codes = charged
+        .into_iter()
+        .map(|loss| loss.code)
+        .collect::<Vec<_>>();
+    assert_limit(&(operands[0].resolved_face_slots.clone(), codes), OWN);
 }

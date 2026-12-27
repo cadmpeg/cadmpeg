@@ -4527,12 +4527,7 @@ fn form_serializer_entry(
     let Some(raw_name) = bytes.get(name_at + 4..after_name) else {
         return Ok(None);
     };
-    let entry_name = match ctx.utf16le_text(
-        raw_name,
-        name_units,
-        false,
-        "f3d form serializer name materialization",
-    ) {
+    let entry_name = match cadmpeg_core::decode::utf16le_text(raw_name, name_units, false) {
         Ok(text) => text,
         Err(CodecError::Malformed(_)) => return Ok(None),
         Err(error) => return Err(error),

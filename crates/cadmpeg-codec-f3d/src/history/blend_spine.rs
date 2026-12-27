@@ -12,8 +12,6 @@ use cadmpeg_ir::math::{Point3, Vector3};
 
 const BLEND_SPINE_POSITION_TOLERANCE: f64 = 1.0e-6;
 const BLEND_SPINE_DIRECTION_TOLERANCE: f64 = 1.0e-9;
-const BLEND_RADIUS_DISTANCE_TOLERANCE: f64 = 1.0e-6;
-const CYLINDER_ROW_RADIUS_TOLERANCE: f64 = 1.0e-6;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum BlendSpine {
@@ -52,11 +50,11 @@ impl CylinderAxis {
     }
 
     pub(super) fn clears(self, radius: f64, point: Point3) -> bool {
-        self.distance(point) > radius + BLEND_RADIUS_DISTANCE_TOLERANCE
+        self.distance(point) > radius + super::fillet_blends::FILLET_BLEND_RADIUS_TOLERANCE
     }
 
     pub(super) fn meets(self, radius: f64, point: Point3) -> bool {
-        (self.distance(point) - radius).abs() <= BLEND_RADIUS_DISTANCE_TOLERANCE
+        (self.distance(point) - radius).abs() <= super::fillet_blends::FILLET_BLEND_RADIUS_TOLERANCE
     }
 
     pub(super) fn position(self, point: Point3) -> f64 {
@@ -64,7 +62,7 @@ impl CylinderAxis {
     }
 
     pub(super) fn has_radius(self, radius: f64) -> bool {
-        (self.radius - radius).abs() <= CYLINDER_ROW_RADIUS_TOLERANCE
+        (self.radius - radius).abs() <= super::fillet_blends::FILLET_BLEND_RADIUS_TOLERANCE
     }
 
     pub(super) fn touches(self, radius: f64, (origin, normal): (Point3, Vector3)) -> Option<bool> {
@@ -72,7 +70,7 @@ impl CylinderAxis {
         Some(
             perpendicular(normal, self.direction)
                 && (self.origin.vector_from(origin).dot(normal).abs() - radius).abs()
-                    <= BLEND_RADIUS_DISTANCE_TOLERANCE,
+                    <= super::fillet_blends::FILLET_BLEND_RADIUS_TOLERANCE,
         )
     }
 }
