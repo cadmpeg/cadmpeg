@@ -78,11 +78,8 @@ impl<'a> BodyFaces<'a> {
         body: &BodyId,
     ) -> Vec<(&'a Face, Option<&'a SolvedSurfaceGeometry>)> {
         self.children
-            .stated_body_regions(body)
-            .iter()
-            .flat_map(|region| region.stated_shells())
-            .flat_map(|shell| self.children.stated_shell_faces(shell))
-            .map(|&face| {
+            .stated_body_faces(body)
+            .map(|face| {
                 let surface = self.surfaces.get(&face.surface).copied();
                 (face, surface.and_then(|surface| surface.geometry.solved()))
             })

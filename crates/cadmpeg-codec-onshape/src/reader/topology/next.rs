@@ -8,12 +8,12 @@ use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use serde_json::Value;
 
+use super::super::intersection::{coordinate_roundoff, ROUNDOFF};
 use super::super::selection::{Picked, Profile as Selected};
 use super::super::sketch::{self, SolvedEntity, SolvedGeometry, SolvedSketch};
 use super::super::{features, rows, text, Mapping};
 use super::{cross, sub, unit, vector, State};
 
-const ROUNDOFF_FACTOR: f64 = 128.0;
 const WORK_LIMIT: usize = 1_000_000;
 
 type Point = [f64; 2];
@@ -40,7 +40,7 @@ fn along([x, y, z]: [f64; 3], amount: f64, [dx, dy, dz]: [f64; 3]) -> [f64; 3] {
 }
 
 fn roundoff(points: &[[f64; 3]]) -> f64 {
-    ROUNDOFF_FACTOR * f64::EPSILON * points.iter().flatten().map(|v| v.abs()).fold(1.0, f64::max)
+    coordinate_roundoff(points.iter().flatten().copied())
 }
 
 fn dot2(a: Point, b: Point) -> f64 {
@@ -99,14 +99,7 @@ fn bounds<'a>(points: impl IntoIterator<Item = &'a Point>) -> [f64; 4] {
 }
 
 fn scale(segments: &[Segment]) -> f64 {
-    ROUNDOFF_FACTOR
-        * f64::EPSILON
-        * segments
-            .iter()
-            .flat_map(|(a, b)| [a, b])
-            .flatten()
-            .map(|v| v.abs())
-            .fold(1.0, f64::max)
+    coordinate_roundoff(segments.iter().flat_map(|(a, b)| [a, b]).flatten().copied())
 }
 
 fn chain(segments: &[Segment]) -> Mapping<Vec<Link>> {
@@ -154,9 +147,7 @@ impl Ring {
     }
 
     fn tolerance(&self) -> f64 {
-        ROUNDOFF_FACTOR
-            * f64::EPSILON
-            * self.0.iter().flatten().map(|v| v.abs()).fold(1.0, f64::max)
+        coordinate_roundoff(self.0.iter().flatten().copied())
     }
 
     fn contains(&self, point: Point) -> bool {
@@ -349,7 +340,7 @@ fn ring_extent(ring: &Ring, normal: Point, offset: f64) -> [f64; 2] {
 }
 
 fn disk_tolerance([x, y]: Point, radius: f64) -> f64 {
-    ROUNDOFF_FACTOR * f64::EPSILON * [x.abs(), y.abs(), radius].into_iter().fold(1.0, f64::max)
+    coordinate_roundoff([x, y, radius])
 }
 
 #[derive(Debug)]
@@ -511,7 +502,7 @@ fn read_profile(
     let normal = unit(frame.normal)?;
     let x = unit(frame.u_axis)?;
     let y = cross(normal, x);
-    let reversed = features::enabled(feature, "oppositeDirection")?;
+    let reversed = features::enabled(feature, features::extrude_reversal_key(feature))?;
     let travel = normal.map(|v| if reversed { -v } else { v });
     let frame = Frame {
         origin,
@@ -646,7 +637,7 @@ fn read_face(
         1.0,
     )?)?;
     let denominator = dot(normal, frame.travel);
-    if denominator != 0.0 && denominator.abs() <= ROUNDOFF_FACTOR * f64::EPSILON {
+    if denominator != 0.0 && denominator.abs() <= ROUNDOFF {
         return Err("a stored input plane is nearly parallel to the travel direction; its intersection is unresolved".into());
     }
     let signed = Affine {
@@ -786,8 +777,7 @@ pub(super) fn prove(
         convex(&profile.corners, &profile.ends, profile.normal)?;
     }
     let reach = profile.shape.bounds();
-    let tolerance =
-        ROUNDOFF_FACTOR * f64::EPSILON * reach.iter().map(|v| v.abs()).fold(1.0_f64, f64::max);
+    let tolerance = coordinate_roundoff(reach);
     let mut faces = Vec::new();
     for (id, face) in &state.faces {
         if !state.live_faces.contains(id) {
