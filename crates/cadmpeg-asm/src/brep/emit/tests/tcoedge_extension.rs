@@ -3,7 +3,8 @@
 use super::subtype_table;
 use crate::brep::emit::{emit_coedges, CoedgeDecodeInputs};
 use crate::brep::records::TolerantCoedgeExtension;
-use crate::brep::{AsmBrep, Carriers, FastSet, Reachable};
+use crate::brep::{AsmBrep, Carriers, Reachable};
+use crate::fast_hash::FastSet;
 use crate::sab::{Record, Token};
 
 #[test]

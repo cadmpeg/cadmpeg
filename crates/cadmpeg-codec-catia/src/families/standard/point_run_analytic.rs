@@ -32,10 +32,9 @@ use super::{
     parse_vertices, point_bounds, point_run_id, polygon_normal, sub, unit, vertex_index,
     DisplaySpine, PointRunModel, MIN_ROW_BYTES,
 };
-use crate::boundary_roles::{
-    classify_surface_boundaries, outer_boundary, project_source_point, OuterBoundary,
-};
+use crate::boundary_roles::{outer_boundary, project_source_point, OuterBoundary};
 use crate::face_family::FaceFamilies;
+use crate::families::standard::decode::classify_surface_boundaries;
 use crate::families::standard::fbb::{self, FbbFaceRun, EDGE_DELIMITER};
 use crate::families::standard::records::{
     decode_curved, face_sense, standard_face_bounds, unique_surface_chain, StandardFaceBounds,
@@ -279,7 +278,7 @@ fn fill_plane_normals(
     faces: &mut [FaceCarrier],
     incident: &[[usize; 2]],
     rows: &[Vec<[f64; 3]>],
-    trims: Option<&[crate::families::standard::topology::TrimRecord]>,
+    trims: Option<&[crate::trim_packet::TrimRecord]>,
 ) -> Option<()> {
     let frames = trims.filter(|records| {
         records.len() == faces.len()

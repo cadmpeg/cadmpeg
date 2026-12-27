@@ -72,7 +72,7 @@ use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::Exactness;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 mod body_identity;
@@ -153,7 +153,7 @@ pub(crate) fn resolve_scopes(
         occurrence_breps: if derivations.names_occurrence() {
             build_occurrence_brep_sources(&ir.model, &records.design_component_occurrences)
         } else {
-            HashMap::new()
+            FastMap::default()
         },
         derivations,
         linear_tolerance: ir.tolerances.linear.get(),
@@ -642,21 +642,21 @@ fn walk_feature_in_scope(
     Ok(())
 }
 
-type OccurrenceBreps<'a> = HashMap<(&'a str, u32), Option<HashSet<&'a str>>>;
+type OccurrenceBreps<'a> = FastMap<(&'a str, u32), Option<FastSet<&'a str>>>;
 
 fn build_occurrence_brep_sources<'a>(
     model: &'a cadmpeg_ir::document::Model,
     local_occurrences: &'a [cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence],
 ) -> OccurrenceBreps<'a> {
-    let mut occ_records: HashMap<&str, (&str, u32)> = HashMap::new();
+    let mut occ_records: FastMap<&str, (&str, u32)> = FastMap::default();
     for occ in local_occurrences {
         if let Some(stream) = native_stream(&occ.id) {
             occ_records.insert(occ.id.as_str(), (stream, occ.record_index));
         }
     }
-    let mut def_breps: HashMap<&str, HashSet<&str>> = HashMap::new();
+    let mut def_breps: FastMap<&str, FastSet<&str>> = FastMap::default();
     for def in &model.product_definitions {
-        let mut sources = HashSet::new();
+        let mut sources = FastSet::default();
         for body in &def.bodies {
             if let Some(source) = entity_brep_source(body.as_str()) {
                 sources.insert(source);
@@ -666,7 +666,7 @@ fn build_occurrence_brep_sources<'a>(
             def_breps.insert(def.id.as_str(), sources);
         }
     }
-    let mut out: HashMap<(&str, u32), Option<HashSet<&str>>> = HashMap::new();
+    let mut out: FastMap<(&str, u32), Option<FastSet<&str>>> = FastMap::default();
     for occ in &model.occurrences {
         let Some(ref_id) = occ
             .native_ref
@@ -740,9 +740,9 @@ fn resolve_sketch_derivation_picks(
     scopes_by_id: &FastMap<&str, (&str, u32)>,
     (marks, losses): (&mut Vec<Mark>, &mut Vec<LossNote>),
 ) {
-    let mut planar_owners: HashMap<String, (FeatureId, &str, u32)> = HashMap::new();
-    let mut spatial_owners: HashMap<String, (FeatureId, &str, u32)> = HashMap::new();
-    let mut sketch_owner_feature: HashMap<&str, &FeatureId> = HashMap::new();
+    let mut planar_owners: FastMap<String, (FeatureId, &str, u32)> = FastMap::default();
+    let mut spatial_owners: FastMap<String, (FeatureId, &str, u32)> = FastMap::default();
+    let mut sketch_owner_feature: FastMap<&str, &FeatureId> = FastMap::default();
     for feature in design.features {
         if !states.owns_feature(&feature.id) {
             continue;
@@ -782,14 +782,14 @@ fn resolve_sketch_derivation_picks(
             _ => {}
         }
     }
-    let mut planar_by_native: HashMap<
+    let mut planar_by_native: FastMap<
         String,
         Option<(cadmpeg_ir::design::ids::SketchEntityId, String)>,
-    > = HashMap::new();
-    let mut spatial_by_native: HashMap<
+    > = FastMap::default();
+    let mut spatial_by_native: FastMap<
         String,
         Option<(cadmpeg_ir::design::ids::SpatialSketchEntityId, String)>,
-    > = HashMap::new();
+    > = FastMap::default();
     let order = (!sources.entities.is_empty()).then(|| {
         for entity in &*design.planar {
             if let Some(native_ref) = entity.native_ref.as_ref() {
@@ -919,10 +919,10 @@ fn resolve_sketch_derivation_picks(
                 if stored.is_empty() {
                     continue;
                 }
-                let allowed_breps: Option<HashSet<&str>> = if occurrence_records.is_empty() {
+                let allowed_breps: Option<FastSet<&str>> = if occurrence_records.is_empty() {
                     None
                 } else {
-                    let mut owned = HashSet::new();
+                    let mut owned = FastSet::default();
                     let mut has_non_identity = false;
                     for &occ_rec in *occurrence_records {
                         match occurrence_breps.get(&(stream, occ_rec)) {
@@ -1333,22 +1333,22 @@ type DatumSlot<'a> = (i64, Option<&'a str>);
 type SiblingDerivationCandidates<'a> = (Vec<DerivationSlot<'a>>, &'a [u32]);
 
 struct DerivationSources<'a> {
-    resolved: HashMap<OperandKey<'a>, DerivationSlot<'a>>,
-    assumed: HashMap<OperandKey<'a>, Option<AssumedDerivationSlot<'a>>>,
+    resolved: FastMap<OperandKey<'a>, DerivationSlot<'a>>,
+    assumed: FastMap<OperandKey<'a>, Option<AssumedDerivationSlot<'a>>>,
     /// Multi-history candidate sources and any single-level occurrence
     /// placement records read from compact `2E3AC990` locators.
-    candidates: HashMap<OperandKey<'a>, SiblingDerivationCandidates<'a>>,
-    entities: HashMap<OperandKey<'a>, &'a str>,
+    candidates: FastMap<OperandKey<'a>, SiblingDerivationCandidates<'a>>,
+    entities: FastMap<OperandKey<'a>, &'a str>,
     sketches: FastSet<(&'a str, u32)>,
 }
 
 impl<'a> DerivationSources<'a> {
     fn new(records: &'a Records) -> Self {
         let mut sources = Self {
-            resolved: HashMap::new(),
-            assumed: HashMap::new(),
-            candidates: HashMap::new(),
-            entities: HashMap::new(),
+            resolved: FastMap::default(),
+            assumed: FastMap::default(),
+            candidates: FastMap::default(),
+            entities: FastMap::default(),
             sketches: FastSet::default(),
         };
         for derivation in &records.sketch_derivations {
@@ -1421,23 +1421,23 @@ impl<'a> DerivationSources<'a> {
 
 struct OperandSlots<'a> {
     datum_inputs: HashMap<OperandKey<'a>, &'a DesignDatumEntity>,
-    datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<DatumSlot<'a>>>>,
+    datum_face_candidates: FastMap<OperandKey<'a>, Option<Vec<DatumSlot<'a>>>>,
     bodies: HashMap<OperandKey<'a>, Option<BodyRecipeSlots>>,
-    disputed_bodies: HashSet<OperandKey<'a>>,
+    disputed_bodies: FastSet<OperandKey<'a>>,
     component_bodies: HashMap<OperandKey<'a>, Option<(&'a str, i64)>>,
     component_faces: HashMap<OperandKey<'a>, (&'a str, &'a DesignInputEntity)>,
     faces: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
-    partly_named_faces: HashSet<OperandKey<'a>>,
+    partly_named_faces: FastSet<OperandKey<'a>>,
     edges: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
-    edge_sources: HashMap<OperandKey<'a>, Option<&'a str>>,
+    edge_sources: FastMap<OperandKey<'a>, Option<&'a str>>,
     vertices: HashMap<OperandKey<'a>, Option<(Vec<i64>, bool)>>,
-    group_selected: HashMap<OperandKey<'a>, GroupSelected<'a>>,
-    joint_groups: HashMap<(&'a str, u32), Option<u32>>,
+    group_selected: FastMap<OperandKey<'a>, GroupSelected<'a>>,
+    joint_groups: FastMap<(&'a str, u32), Option<u32>>,
     changed_reference_candidates: HashMap<OperandKey<'a>, Option<Vec<i64>>>,
-    member_aliases: HashSet<OperandKey<'a>>,
-    member_unresolved: HashMap<OperandKey<'a>, DesignUnresolvedMember>,
+    member_aliases: FastSet<OperandKey<'a>>,
+    member_unresolved: FastMap<OperandKey<'a>, DesignUnresolvedMember>,
     face_operands: HashMap<OperandKey<'a>, Option<&'a [i64]>>,
-    vertex_operands: HashSet<OperandKey<'a>>,
+    vertex_operands: FastSet<OperandKey<'a>>,
     edge_operands: HashMap<OperandKey<'a>, Option<&'a DesignEdgeOperand>>,
 }
 
@@ -1530,9 +1530,9 @@ impl<'a> OperandSlots<'a> {
                 )
             })
             .filter_map(|scope| Some((native_stream(&scope.id)?, scope.record_index)))
-            .collect::<HashSet<_>>();
-        let mut datum_face_candidates: HashMap<OperandKey<'a>, Option<Vec<DatumSlot<'a>>>> =
-            HashMap::new();
+            .collect::<FastSet<_>>();
+        let mut datum_face_candidates: FastMap<OperandKey<'a>, Option<Vec<DatumSlot<'a>>>> =
+            FastMap::default();
         for operand in &records.design_face_operands {
             let Some(stream) = native_stream(&operand.id) else {
                 continue;
@@ -1619,10 +1619,11 @@ impl<'a> OperandSlots<'a> {
             let stream = native_stream(&scope.id)?;
             Some(((stream, scope.record_index), scope))
         }));
-        let mut group_selected: HashMap<OperandKey<'a>, GroupSelected<'a>> = HashMap::new();
-        let mut joint_groups: HashMap<(&'a str, u32), Option<u32>> = HashMap::new();
-        let mut member_aliases: HashSet<OperandKey<'a>> = HashSet::new();
-        let mut member_unresolved: HashMap<OperandKey<'a>, DesignUnresolvedMember> = HashMap::new();
+        let mut group_selected: FastMap<OperandKey<'a>, GroupSelected<'a>> = FastMap::default();
+        let mut joint_groups: FastMap<(&'a str, u32), Option<u32>> = FastMap::default();
+        let mut member_aliases: FastSet<OperandKey<'a>> = FastSet::default();
+        let mut member_unresolved: FastMap<OperandKey<'a>, DesignUnresolvedMember> =
+            FastMap::default();
         for group in &records.design_construction_operand_groups {
             let Some(selected) = &group.selected else {
                 continue;
@@ -1722,7 +1723,7 @@ impl<'a> OperandSlots<'a> {
                 .entry(key)
                 .or_insert(slots.map(|slots| (slots, false)));
         }
-        let mut assumptions = std::collections::HashMap::new();
+        let mut assumptions = FastMap::default();
         for operand in &records.design_edge_operands {
             if let Some(stream) = native_stream(&operand.id)
                 .filter(|_| crate::design::edge_resolve::side_neighbor_assumed(operand))
@@ -1765,7 +1766,7 @@ impl<'a> OperandSlots<'a> {
                 })
                 .or_insert(slot.map(|(slot, inferred)| (vec![slot], inferred)));
         }
-        let mut edge_sources = HashMap::new();
+        let mut edge_sources = FastMap::default();
         for (key, source) in
             unique_index(records.design_edge_operands.iter().filter_map(|operand| {
                 let stream = native_stream(&operand.id)?;
@@ -3244,9 +3245,9 @@ impl FeatureWalker<'_, '_> {
         selection: &Selection<O>,
     ) {
         let stored = self.states.of_feature(self.feature).anchored(&selection.at);
-        let mut seen = HashSet::new();
+        let mut seen = FastSet::default();
         let record_pick = |pick: &Picked,
-                           seen: &mut HashSet<u32>,
+                           seen: &mut FastSet<u32>,
                            out: &mut Vec<(F3dLossCode, String)>| {
             if pick.resolved.is_some()
                 || pick.context.is_some()
@@ -5806,7 +5807,7 @@ fn member_places<O: MemberOrder>(picks: &[Picked]) -> Vec<usize> {
 }
 
 fn first_branch(ends: &[[VertexId; 2]]) -> Option<(&VertexId, usize)> {
-    let mut incident: HashMap<&VertexId, usize> = HashMap::new();
+    let mut incident: FastMap<&VertexId, usize> = FastMap::default();
     for vertex in ends.iter().flatten() {
         *incident.entry(vertex).or_default() += 1;
     }
@@ -5864,7 +5865,7 @@ fn order_loft_edge_picks(
         }
         ends.push([edge_ends.start.clone(), edge_ends.end.clone()]);
     }
-    let mut numbers: HashMap<&VertexId, usize> = HashMap::new();
+    let mut numbers: FastMap<&VertexId, usize> = FastMap::default();
     let joints: Vec<[usize; 2]> = ends
         .iter()
         .map(|ends| {
@@ -5884,7 +5885,10 @@ fn order_loft_edge_picks(
                 .to_owned(),
         });
     };
-    let mut index_remap = HashMap::with_capacity(links.len());
+    let mut index_remap = FastMap::with_capacity_and_hasher(
+        links.len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     let mut old_picks = std::mem::take(picks);
     for (new_idx, link) in links.iter().enumerate() {
         index_remap.insert(link.curve, new_idx);

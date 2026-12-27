@@ -19,6 +19,9 @@ use super::{expressions, local_settings, unsupported};
 use crate::builder::{FcstdDocumentBuilder, FcstdPropertyValue};
 use crate::writer::synthesis::value;
 
+/// The index of the `PartDesign` Body that holds the stored geometry.
+pub(super) const STORED_BODY: usize = 0;
+
 #[derive(Default)]
 pub(super) struct Bodies {
     results: BTreeMap<FeatureId, usize>,
@@ -29,6 +32,16 @@ pub(super) struct Bodies {
 impl Bodies {
     pub(super) fn len(&self) -> usize {
         self.count
+    }
+
+    /// Makes the stored body the result of `id`, a feature that the stored
+    /// geometry replaces, and of its Body container.
+    pub(super) fn hold(&mut self, id: &FeatureId, owner: Option<&ContainerId>) {
+        self.count = 1;
+        self.results.insert(id.clone(), STORED_BODY);
+        if let Some(owner) = owner {
+            self.containers.insert(owner.clone(), STORED_BODY);
+        }
     }
 
     fn cut_target(

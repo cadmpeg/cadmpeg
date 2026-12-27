@@ -21,7 +21,7 @@ const MAX_HELD_STATES: usize = 64;
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
 /// The evaluations between the start of a base chain and one stored state.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, cadmpeg_derive::New)]
 pub struct StateChain<'a, C> {
     /// The current state that the chain starts from. `None` is the empty state.
     pub root: Option<C>,

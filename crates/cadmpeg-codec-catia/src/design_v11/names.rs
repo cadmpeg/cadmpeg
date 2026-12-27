@@ -24,9 +24,9 @@ use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use super::classes;
 use super::placements::FACES;
 use super::producers::face_tags;
+use crate::classes;
 use crate::loss::CatiaLossCode;
 use crate::naming_report::{NamingReport, NamingReports, ReportMember, ReportResult};
 use crate::native::feature_tree::BODY_CLASSES;
@@ -35,7 +35,7 @@ use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::object_graph::persistent_identity;
 use crate::operation::{Curve, Operation, Selected, SketchPick};
 use crate::sketch::geometry::projection_mode;
-use crate::sketch::record::SketchRecord;
+use crate::sketch_record::SketchRecord;
 
 mod stored;
 mod targets;

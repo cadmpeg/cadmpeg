@@ -170,7 +170,7 @@ pub enum UnorderedKind {
 /// A display grouping of a contiguous run of an ordered container's members,
 /// `first` to `last` by index. It scopes no state, has no position, and has
 /// no rollback. Folders of one container nest or are disjoint.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
