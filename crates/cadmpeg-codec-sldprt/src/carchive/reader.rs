@@ -377,9 +377,9 @@ fn ends_stored_value(bytes: &[u8], end: usize) -> bool {
 
 const MARK_RECORD_CLASS: &str = "moPMarkRecord_c";
 
-const TAG_LEN: usize = 2;
+pub(crate) const TAG_LEN: usize = 2;
 
-const LONG_TAG_LEN: usize = 6;
+pub(crate) const LONG_TAG_LEN: usize = 6;
 /// The marker, schema and name length before the name of a class declaration.
 const DECLARATION_HEAD: usize = 6;
 

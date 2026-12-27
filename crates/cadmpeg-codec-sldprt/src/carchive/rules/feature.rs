@@ -416,8 +416,6 @@ const DISPLAY_LEAD_MARKS: [u8; display_lead::LEN - display_lead::MARKS] =
 
 const DISPLAY_PROBE: usize = 8;
 
-const LONGEST_DECLARED_NAME: usize = 64;
-
 /// The bytes between the end of a named object's name `CString` and its u32 object identifier.
 const NAME_TO_OBJECT_ID: usize = 8;
 
@@ -513,50 +511,42 @@ fn bend_displays_at(reader: &Reader<'_>, from: usize) -> Res<Option<(usize, usiz
     Ok(Some((block_end, bend_displays_start(reader, block_end)?)))
 }
 
-/// The start of the class declaration (`ff ff`, a u16, the u16 name length and the name) that ends at `end`.
-fn declared_class_start(reader: &Reader<'_>, end: usize) -> Res<Option<usize>> {
-    for len in 1..=LONGEST_DECLARED_NAME {
-        let Some(start) = end.checked_sub(len + 6) else {
-            break;
-        };
-        if reader.pu16(start)? == 0xffff
-            && usize::from(reader.pu16(start + 4)?) == len
-            && reader
-                .slice(start + 6, len)
-                .iter()
-                .all(|&byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        {
-            return Ok(Some(start));
-        }
-    }
-    Ok(None)
+/// The start of the class declaration that ends at `end`.
+fn declaration_ending(reader: &Reader<'_>, end: usize) -> Option<usize> {
+    (1..=LONGEST_NAME).find_map(|len| {
+        let found = declaration_at(reader.b, end.checked_sub(len + new_class_header::LEN)?)?;
+        (found.schema <= 1 && found.is_distinct() && found.body() == end).then_some(found.offset)
+    })
+}
+
+/// The start of the class tag that ends at `end`. The end of a long tag can read as a short one.
+fn class_tag_ending(reader: &Reader<'_>, end: usize) -> Option<usize> {
+    [LONG_TAG_LEN, TAG_LEN].into_iter().find_map(|len| {
+        let at = end.checked_sub(len)?;
+        (reader.class_tag_at(at).is_some() && reader.tag_end(at) == end).then_some(at)
+    })
 }
 
 /// The start of the named object whose name `CString` starts at `cursor`: the object's class tag, the tag of
 /// `moNodeName_c`, then the `CString`. With `declared`, the class can also be a class declaration.
-fn named_object_start(reader: &Reader<'_>, cursor: usize, declared: bool) -> Res<Option<usize>> {
+fn named_object_start(reader: &Reader<'_>, cursor: usize, declared: bool) -> Option<usize> {
     if !reader.eq(cursor, &STRING_MARKER) {
-        return Ok(None);
+        return None;
     }
-    let (Some(first_at), Some(node_at)) = (cursor.checked_sub(4), cursor.checked_sub(2)) else {
-        return Ok(None);
-    };
-    let node = reader.pu16(node_at)?;
-    if node & 0x8000 == 0
-        || reader
-            .known
-            .get(&u32::from(node & 0x7fff))
-            .is_none_or(|class| &**class != "moNodeName_c")
+    let node = class_tag_ending(reader, cursor)?;
+    if reader
+        .tagged_class_at(node)
+        .is_none_or(|class| &**class != "moNodeName_c")
     {
-        return Ok(None);
+        return None;
     }
-    if reader.pu16(first_at)? & 0x8000 != 0 {
-        return Ok(Some(first_at));
-    }
-    if declared {
-        return declared_class_start(reader, node_at);
-    }
-    Ok(None)
+    class_tag_ending(reader, node)
+        .or_else(|| declared.then(|| declaration_ending(reader, node)).flatten())
+}
+
+/// Whether a named object opens with its class tag at `at`.
+fn named_object_at(reader: &Reader<'_>, at: usize) -> bool {
+    named_object_start(reader, reader.tag_end(reader.tag_end(at)), false) == Some(at)
 }
 
 /// Whether the named object whose name `CString` starts at `cursor` has an object identifier other than
@@ -764,7 +754,7 @@ fn flange_displays(reader: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
         let Some(next) = next_display_object(reader, reader.p, BEND_DISPLAY_GAP)? else {
             // A hem's edge data lies between its flange's display objects and the last ones: no named object lies
             // within the window, and the next display object lies further than [`BEND_DISPLAY_GAP`] bytes away.
-            if named_object_within(reader, reader.p, BEND_TAIL_WINDOW, true)?.is_some() {
+            if named_object_within(reader, reader.p, BEND_TAIL_WINDOW, true).is_some() {
                 return Ok(());
             }
             let Some(far) = next_display_object(reader, reader.p, BEND_TAIL_WINDOW)? else {
@@ -773,8 +763,7 @@ fn flange_displays(reader: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<()> {
             reader.jump(far)?;
             continue;
         };
-        if named_object_within(reader, reader.p, BEND_DISPLAY_GAP, true)?
-            .is_some_and(|at| at < next)
+        if named_object_within(reader, reader.p, BEND_DISPLAY_GAP, true).is_some_and(|at| at < next)
         {
             return Ok(());
         }
@@ -793,7 +782,7 @@ fn bend_later_tail(reader: &mut Reader<'_>, dims: &mut Vec<Ptr>) -> Res<usize> {
     reader.skip(BEND_TAIL_IDS_LEN);
     reader.jump(displays_at)?;
     flange_displays(reader, dims)?;
-    named_object_within(reader, reader.p, BEND_TAIL_WINDOW, true)?
+    named_object_within(reader, reader.p, BEND_TAIL_WINDOW, true)
         .ok_or_else(|| bad("bend tail: no next object"))
 }
 
@@ -817,7 +806,7 @@ pub(crate) fn break_corner(reader: &mut Reader<'_>) -> Res<V> {
     corner_feature_tail(reader, "break corner")?;
     let mut dims = Vec::new();
     displays(reader, &mut dims)?;
-    let end = named_object_within(reader, reader.p, BREAK_CORNER_WINDOW, true)?
+    let end = named_object_within(reader, reader.p, BREAK_CORNER_WINDOW, true)
         .ok_or_else(|| bad("break corner: no next object"))?;
     let mut objects = Vec::new();
     while reader.p < end && isclass(reader, reader.p, BREAK_CORNER_CLASSES)? {
@@ -859,7 +848,7 @@ fn corner_feature(reader: &mut Reader<'_>, class: &str, label: &str, window: usi
     corner_feature_tail(reader, label)?;
     let mut dims = Vec::new();
     displays(reader, &mut dims)?;
-    let end = named_object_within(reader, reader.p, window, true)?
+    let end = named_object_within(reader, reader.p, window, true)
         .ok_or_else(|| bad(format!("{label}: no next object")))?;
     reader.jump(end)?;
     Ok(head)
@@ -916,7 +905,7 @@ const HEM_WINDOW: usize = 512;
 /// objects their map indices.
 pub(crate) fn hem(reader: &mut Reader<'_>) -> Res<V> {
     let head = feature(reader, "moHem_c")?;
-    let end = named_object_within(reader, reader.p, HEM_WINDOW, true)?
+    let end = named_object_within(reader, reader.p, HEM_WINDOW, true)
         .ok_or_else(|| bad("hem: no next object"))?;
     reader.jump(end)?;
     Ok(head)
@@ -1052,17 +1041,17 @@ fn named_object_within(
     from: usize,
     window: usize,
     declared: bool,
-) -> Res<Option<usize>> {
+) -> Option<usize> {
     let mut cursor = from;
     while cursor < from + window && cursor + 8 < reader.len() {
-        if let Some(start) = named_object_start(reader, cursor, declared)? {
+        if let Some(start) = named_object_start(reader, cursor, declared) {
             if !declared || named_object_has_id(reader, cursor) {
-                return Ok(Some(start));
+                return Some(start);
             }
         }
         cursor += 1;
     }
-    Ok(None)
+    None
 }
 
 const LONG_HEAD_ZEROS: std::ops::RangeInclusive<usize> = 17..=32;
@@ -1190,7 +1179,8 @@ mod tests;
 
 use super::super::reader::{
     bad, MarkOwner, MeshSource, ParameterRecord, PointPlace, Ptr, RadiusForm, Reader, Res, Stop,
-    ThreadValues, TurnReference, WalkedFill, WalkedMirror, WalkedThread, WalkedThreadEnd, V,
+    ThreadValues, TurnReference, WalkedFill, WalkedMirror, WalkedThread, WalkedThreadEnd,
+    LONG_TAG_LEN, TAG_LEN, V,
 };
 use super::endspec::{
     up_to_body_handle, uptoface, uptoface_at, UPTOFACE_LEAD, UP_TO_BODY_SHORT_ZEROS,
@@ -1225,6 +1215,7 @@ use crate::layout::flange_edge_data_lead as edge_lead;
 use crate::layout::flange_edge_zeros as edge_zeros;
 use crate::layout::flat_pattern_tail_block as flat_tail;
 use crate::layout::linear_edge_geometry as edge_geometry;
+use crate::layout::mfc_new_class_header as new_class_header;
 use crate::layout::revolution_end_spec as rev_end;
 use crate::sole::sole;
 use axis::axistail;
@@ -6655,24 +6646,6 @@ const SHELL_LIST_MAX: usize = 400;
 
 const SHELL_LIST_NONZERO_MAX: usize = 8;
 
-fn next_named_head(reader: &Reader<'_>, from: usize, limit: usize) -> Option<usize> {
-    let end = from.checked_add(limit)?;
-    (from.max(4)..end).find_map(|cursor| {
-        if cursor + 8 >= reader.len() || !reader.eq(cursor, &STRING_MARKER) {
-            return None;
-        }
-        let first = reader.pu16(cursor - 4).ok()?;
-        let class = reader.pu16(cursor - 2).ok()?;
-        (first & 0x8000 != 0
-            && class & 0x8000 != 0
-            && reader
-                .known
-                .get(&u32::from(class & 0x7fff))
-                .is_some_and(|name| &**name == "moNodeName_c"))
-        .then_some(cursor - 4)
-    })
-}
-
 /// `moShell_c`: the feature, the 58 bytes and the mark record of a fillet (its `suObList` of faces included),
 /// then a block whose fields are open (EV-53) and the thickness, a `moLengthParameter_c` shown as a feature
 /// dimension. The block is framed by the thickness, the next named object.
@@ -6688,7 +6661,7 @@ pub(crate) fn shell(r: &mut Reader<'_>) -> Res<V> {
         // It is the first list of the shell all the same.
         r.note_empty_list(r.p);
     }
-    let Some(thickness) = next_named_head(r, r.p, SHELL_TAIL_MAX) else {
+    let Some(thickness) = named_object_within(r, r.p, SHELL_TAIL_MAX, false) else {
         return Err(bad("shell tail: no thickness"));
     };
     r.jump(thickness)?;
@@ -7053,7 +7026,7 @@ fn framed_members(
 ) -> Res<()> {
     let owner = r.st.block_owner.clone();
     loop {
-        let mut frame = bend_frame(r, reach)?;
+        let mut frame = bend_frame(r, reach);
         if let Some(owner) = owner.as_deref() {
             if let Some(tail) = owner_block_tail(r, owner, reach) {
                 frame = Some(frame.map_or(tail, |frame| frame.min(tail)));
@@ -7745,7 +7718,7 @@ pub(crate) fn onebend(reader: &mut Reader<'_>) -> Res<V> {
         return Ok(V::map([("n", count), ("cf", V::from(cf))]));
     }
     dims.truncate(framed);
-    if let Some(end) = named_object_within(reader, reader.p, BEND_WINDOW, false)? {
+    if let Some(end) = named_object_within(reader, reader.p, BEND_WINDOW, false) {
         reader.jump(end)?;
         return Ok(V::map([("n", count), ("cf", V::from(cf))]));
     }
@@ -7788,7 +7761,7 @@ pub(crate) fn framed_tail_from(
             super::sketch::blob(reader)?;
             continue;
         }
-        let mut frame = bend_frame(reader, frame_reach)?;
+        let mut frame = bend_frame(reader, frame_reach);
         if let Some(owner) = owner.as_deref() {
             if let Some(tail) = owner_block_tail(reader, owner, frame_reach) {
                 frame = Some(frame.map_or(tail, |frame| frame.min(tail)));
@@ -8301,53 +8274,9 @@ const FRAMED_BLOB_LEAD: usize = 4;
 pub(crate) const FRAME_REACH: usize = 400;
 const GORDON_FRAME_REACH: usize = 4096;
 
-fn bend_frame(reader: &Reader<'_>, reach: usize) -> Res<Option<usize>> {
-    let mut cursor = reader.p;
-    let end = loop {
-        if cursor >= reader.p + reach || cursor + 8 >= reader.len() {
-            return Ok(None);
-        }
-        if reader.eq(cursor, &STRING_MARKER) {
-            let first = reader.pu16(cursor - 4)?;
-            let class = reader.pu16(cursor - 2)?;
-            let named = class & 0x8000 != 0
-                && reader
-                    .known
-                    .get(&u32::from(class & 0x7fff))
-                    .is_some_and(|s| &**s == "moNodeName_c");
-            if named && cursor >= LONG_TAG_FRAME && long_tag_at(reader, cursor - LONG_TAG_FRAME) {
-                // A named object whose class tag has the long form.
-                break cursor - LONG_TAG_FRAME;
-            }
-            if named && first & 0x8000 != 0 {
-                break cursor - 4;
-            }
-            if named {
-                if let Some(at) = declaration_ending(reader, cursor - 2) {
-                    break at;
-                }
-            }
-        }
-        cursor += 1;
-    };
-    Ok(Some(end))
-}
-
-/// The bytes from a long-form class tag (`ff 7f` and a u32) to the name's
-/// `ff fe ff` marker after the name object's tag.
-const LONG_TAG_FRAME: usize = 8;
-
-/// Whether a long-form class tag (`ff 7f` and a u32 with its high bit set)
-/// starts at `at`.
-fn long_tag_at(r: &Reader<'_>, at: usize) -> bool {
-    r.eq(at, &[0xff, 0x7f]) && r.pu32(at + 2).is_ok_and(|w| w & 0x8000_0000 != 0)
-}
-
-fn declaration_ending(reader: &Reader<'_>, end: usize) -> Option<usize> {
-    (1..=LONGEST_NAME).find_map(|len| {
-        let found = declaration_at(reader.b, end.checked_sub(len + 6)?)?;
-        (found.schema == 1 && found.is_distinct() && found.body() == end).then_some(found.offset)
-    })
+fn bend_frame(reader: &Reader<'_>, reach: usize) -> Option<usize> {
+    let end = (reader.p + reach).min(reader.len().saturating_sub(8));
+    (reader.p..end).find_map(|cursor| named_object_start(reader, cursor, true))
 }
 
 pub(crate) fn flag_run_end(r: &Reader<'_>, from: usize) -> Option<usize> {
@@ -8845,16 +8774,12 @@ pub(crate) fn attribute(r: &mut Reader<'_>) -> Res<V> {
 }
 
 fn attribute_parameter_at(r: &Reader<'_>, at: usize) -> bool {
-    let Ok(w) = r.pu16(at) else {
-        return false;
-    };
-    if w == 0xffff {
-        return r.eq(at + 2, &[1, 0]) && r.slice(at + 6, 32).windows(9).any(|w| w == b"Parameter");
+    match declaration_at(r.b, at) {
+        Some(found) => found.schema == 1 && found.name.contains("Parameter"),
+        None => r
+            .tagged_class_at(at)
+            .is_some_and(|class| class.ends_with("Parameter_c")),
     }
-    w & 0x8000 != 0
-        && r.known
-            .get(&u32::from(w & 0x7fff))
-            .is_some_and(|c| c.ends_with("Parameter_c"))
 }
 
 /// `moAPattern_c`: a fill pattern: a feature, its body head and its mark

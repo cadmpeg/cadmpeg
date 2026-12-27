@@ -153,12 +153,7 @@ pub(super) fn read_catalog_tail(reader: &mut Reader<'_>) -> Res<[u8; CATALOG_CEL
 /// reports it as a layout assumption ([`CLOSE_ABSENT_ASSUMED`]).
 pub(super) fn ends_after_catalogue_names(reader: &mut Reader<'_>) -> bool {
     let at = reader.p;
-    let ends = at == reader.len()
-        || super::objat(reader, at)
-        || matches!(
-            super::named_object_start(reader, at + 4, false),
-            Ok(Some(start)) if start == at
-        );
+    let ends = at == reader.len() || super::objat(reader, at) || super::named_object_at(reader, at);
     if ends {
         reader
             .layout_assumptions

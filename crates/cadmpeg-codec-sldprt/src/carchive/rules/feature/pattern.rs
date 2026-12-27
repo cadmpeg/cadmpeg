@@ -5,7 +5,7 @@
 use super::axis::axistail;
 use super::dimension::DISPLAY;
 use super::{
-    body_selector, bodyhead, feature, isclass, item1, named_object_has_id, named_object_start,
+    body_selector, bodyhead, feature, isclass, item1, named_object_at, named_object_has_id,
     next_named_object, objat, selector_with_zero_words, u32s, units_after_head, ver_or,
     BODY_SELECTOR_IDS, M12345, PATTERN_INSTANCE_LIMIT, PMARK, REVOLVE_HEAD_REACH,
 };
@@ -247,9 +247,9 @@ pub(super) fn pattern_body_end(
         {
             return Err(bad("circular body end identifiers"));
         }
-        let name_at = reader.p + 4;
+        let name_at = reader.tag_end(reader.tag_end(reader.p));
         if !objat(reader, reader.p)
-            || named_object_start(reader, name_at, false)? != Some(reader.p)
+            || !named_object_at(reader, reader.p)
             || !named_object_has_id(reader, name_at)
         {
             return Err(bad("circular body end named-object boundary"));
