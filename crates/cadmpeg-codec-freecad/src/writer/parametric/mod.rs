@@ -189,8 +189,11 @@ fn stored_shape(ir: &CadIr, topology: &Topology) -> Option<Vec<u8>> {
     let mut stored = CadIr::empty();
     stored.tolerances = ir.tolerances;
     stored.geometry = topology.clone();
-    let index = super::topology::index(&stored);
-    let written = super::topology::body(&index, &stored, &stored.geometry.bodies[0]).ok()?;
+    let assumed = std::collections::BTreeSet::new();
+    let images = super::images::Images::new();
+    let index = super::topology::index(&stored, &assumed);
+    let written =
+        super::topology::body(&index, &images, &stored, &stored.geometry.bodies[0]).ok()?;
     written.omitted.is_empty().then_some(written.bytes)
 }
 
