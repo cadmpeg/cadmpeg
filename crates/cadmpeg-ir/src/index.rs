@@ -32,26 +32,20 @@ fn identity_text_work(identity: &str) -> usize {
 }
 
 #[inline]
-fn charge_identity_start<P: IndexQuery>(
+fn charge_identity_lookup<P: IndexQuery>(
     query: &P,
     text_work: usize,
-    hash: &'static str,
-    slot: &'static str,
+    found: bool,
+    [hash, slot, collision, comparison]: [&'static str; 4],
 ) -> Result<(), P::Error> {
     query.work(text_work, hash)?;
-    query.work(1, slot)
-}
-
-#[inline]
-fn charge_identity_found<P: IndexQuery>(
-    query: &P,
-    text_work: usize,
-    collision: &'static str,
-    comparison: &'static str,
-) -> Result<(), P::Error> {
-    query.work(1, collision)?;
-    query.work(1, comparison)?;
-    query.work(text_work, comparison)
+    query.work(1, slot)?;
+    if found {
+        query.work(1, collision)?;
+        query.work(1, comparison)?;
+        query.work(text_work, comparison)?;
+    }
+    Ok(())
 }
 
 struct BorrowedIdentityIndex<'ir, V> {
@@ -643,17 +637,16 @@ impl<'ir> SurfaceLookup<'ir> {
         self.surface
     }
     pub(crate) fn surface<P: IndexQuery>(&self, query: &P) -> Result<&'ir Surface, P::Error> {
-        charge_identity_start(
+        charge_identity_lookup(
             query,
             self.text_work,
-            "model identity lookup hash",
-            "model identity lookup slot",
-        )?;
-        charge_identity_found(
-            query,
-            self.text_work,
-            "model identity lookup collision",
-            "model identity lookup comparison",
+            true,
+            [
+                "model identity lookup hash",
+                "model identity lookup slot",
+                "model identity lookup collision",
+                "model identity lookup comparison",
+            ],
         )?;
         Ok(self.surface)
     }
@@ -663,10 +656,12 @@ impl<'ir> SurfaceLookup<'ir> {
         query: &P,
     ) -> Result<Option<&'ir ProceduralSurface>, P::Error> {
         let operation = "model procedural surface query";
-        charge_identity_start(query, self.text_work, operation, operation)?;
-        if self.procedural.is_some() {
-            charge_identity_found(query, self.text_work, operation, operation)?;
-        }
+        charge_identity_lookup(
+            query,
+            self.text_work,
+            self.procedural.is_some(),
+            [operation; 4],
+        )?;
         Ok(self.procedural)
     }
 }
@@ -1377,7 +1372,7 @@ mod tests {
             parameter_range: None,
             source_object: None,
         });
-        let index = ModelIndex::new(&ir);
+        let index = ModelIndex::new_model_only(&ir);
         let direct = index.procedural_surfaces(ps_id.as_str(), super::StandardIndex);
         let via_owner = index.procedural_surface_for_surface(s_id.as_str(), super::StandardIndex);
         assert_eq!(direct, via_owner);

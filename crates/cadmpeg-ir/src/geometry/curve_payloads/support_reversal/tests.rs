@@ -232,9 +232,8 @@ fn a_spring_support_on_an_offset_pcurve_reverses() {
 #[test]
 fn projection_deformable_and_context_first_spring_reverse_support_contexts() {
     use crate::geometry::curve_payloads::{DeformableCurveConstruction, ProjectionCurvePayload};
-    use crate::geometry::surface_curves::{
-        DeformableCurveData, DeformableCurveSource, ProjectionTail, SpringPcurve, SpringSupport,
-    };
+    use crate::geometry::procedural_curves::{DeformableCurveData, DeformableCurveSource};
+    use crate::geometry::surface_curves::{ProjectionTail, SpringPcurve, SpringSupport};
 
     let form = CacheFirstCurveForm {
         revision: PositiveI64::new(22_800).expect("revision"),

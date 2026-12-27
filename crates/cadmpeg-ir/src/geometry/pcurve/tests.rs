@@ -458,6 +458,8 @@ fn a_reflected_great_circle_moves_its_origin_and_negates_its_rate() {
 
 #[test]
 fn harmonic_and_hyperbolic_report_non_finite_before_zero_variation() {
+    use crate::geometry::pcurve::{HarmonicPcurve, HyperbolicPcurve, PolarHarmonicPcurve};
+
     let origin = Point2::new(0.0, 0.0);
     let nan = Point2::new(f64::NAN, 0.0);
     assert_eq!(

@@ -26,7 +26,29 @@ macro_rules! one_zero_record {
 
 macro_rules! rewrite_scalar {
     ($type:ty) => {
-        impl crate::schema::rewrite::typed::RewriteIdentities for $type {
+        rewrite_scalar!([] $type);
+    };
+    ([$(const $c:ident : $ct:ty),* $(,)?] $type:ty) => {
+        impl<$(const $c: $ct),*> crate::schema::rewrite::typed::RewriteIdentities for $type {
+            const HAS_IDENTITY_FIELDS: bool = false;
+            fn visit_identity_references(
+                &self,
+                _ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+                _visitor: &mut dyn FnMut(&str) -> Result<(), cadmpeg_core::CodecError>,
+            ) -> Result<(), cadmpeg_core::CodecError> {
+                Ok(())
+            }
+            fn rewrite_identities(
+                self,
+                _rewrite_context: &cadmpeg_core::decode::DecodeContext<'_>,
+                _identity_map: &mut crate::schema::rewrite::typed::IdentityMap<'_>,
+            ) -> Result<Self, cadmpeg_core::CodecError> {
+                Ok(self)
+            }
+        }
+    };
+    ([$($generic:ident $(: $bound:path)?),* $(,)?] $type:ty) => {
+        impl<$($generic $(: $bound)?),*> crate::schema::rewrite::typed::RewriteIdentities for $type {
             const HAS_IDENTITY_FIELDS: bool = false;
             fn visit_identity_references(
                 &self,

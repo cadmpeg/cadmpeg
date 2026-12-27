@@ -38,71 +38,100 @@ pub fn composed<'a>(placements: impl IntoIterator<Item = &'a Transform>) -> Opti
         })
 }
 
+trait PlacedCarrier: Sized {
+    fn split_placed(&self) -> Option<(&Self, &Transform)>;
+    fn apply_placement(transform: Transform, basis: &Self) -> Option<Self>;
+}
+
+fn carrier_placements<T: PlacedCarrier>(mut geometry: &T) -> impl Iterator<Item = &Transform> {
+    std::iter::from_fn(move || {
+        let (basis, transform) = geometry.split_placed()?;
+        geometry = basis;
+        Some(transform)
+    })
+}
+
+fn carrier_unplaced<T: PlacedCarrier>(mut geometry: &T) -> &T {
+    while let Some((basis, _)) = geometry.split_placed() {
+        geometry = basis;
+    }
+    geometry
+}
+
+fn carrier_flattened<T: PlacedCarrier + Clone>(geometry: &T) -> Option<Cow<'_, T>> {
+    if geometry.split_placed().is_none() {
+        return Some(Cow::Borrowed(geometry));
+    }
+    T::apply_placement(
+        composed(carrier_placements(geometry))?,
+        carrier_unplaced(geometry),
+    )
+    .map(Cow::Owned)
+}
+
+impl PlacedCarrier for SolvedCurveGeometry {
+    fn split_placed(&self) -> Option<(&Self, &Transform)> {
+        match self {
+            Self::Transformed(placed) => Some((placed.basis(), placed.transform())),
+            _ => None,
+        }
+    }
+
+    fn apply_placement(transform: Transform, basis: &Self) -> Option<Self> {
+        placed_curve(transform, basis)
+    }
+}
+
+impl PlacedCarrier for SolvedSurfaceGeometry {
+    fn split_placed(&self) -> Option<(&Self, &Transform)> {
+        match self {
+            Self::Transformed(placed) => Some((placed.basis(), placed.transform())),
+            _ => None,
+        }
+    }
+
+    fn apply_placement(transform: Transform, basis: &Self) -> Option<Self> {
+        placed_surface(transform, basis)
+    }
+}
+
 impl SolvedCurveGeometry {
     /// The placements over this carrier, outermost first.
     pub fn placements(&self) -> impl Iterator<Item = &Transform> {
-        let mut geometry = self;
-        std::iter::from_fn(move || {
-            let Self::Transformed(placed) = geometry else {
-                return None;
-            };
-            geometry = placed.basis();
-            Some(placed.transform())
-        })
+        carrier_placements(self)
     }
 
     /// The carrier under every placement of this one.
     #[must_use]
     pub fn unplaced(&self) -> &Self {
-        let mut geometry = self;
-        while let Self::Transformed(placed) = geometry {
-            geometry = placed.basis();
-        }
-        geometry
+        carrier_unplaced(self)
     }
 
     /// This carrier with its placements applied, as [`placed_curve`] applies
     /// them.
     #[must_use]
     pub fn flattened(&self) -> Option<Cow<'_, Self>> {
-        if !matches!(self, Self::Transformed(_)) {
-            return Some(Cow::Borrowed(self));
-        }
-        placed_curve(composed(self.placements())?, self.unplaced()).map(Cow::Owned)
+        carrier_flattened(self)
     }
 }
 
 impl SolvedSurfaceGeometry {
     /// The placements over this carrier, outermost first.
     pub fn placements(&self) -> impl Iterator<Item = &Transform> {
-        let mut geometry = self;
-        std::iter::from_fn(move || {
-            let Self::Transformed(placed) = geometry else {
-                return None;
-            };
-            geometry = placed.basis();
-            Some(placed.transform())
-        })
+        carrier_placements(self)
     }
 
     /// The carrier under every placement of this one.
     #[must_use]
     pub fn unplaced(&self) -> &Self {
-        let mut geometry = self;
-        while let Self::Transformed(placed) = geometry {
-            geometry = placed.basis();
-        }
-        geometry
+        carrier_unplaced(self)
     }
 
     /// This carrier with its placements applied, as [`placed_surface`]
     /// applies them.
     #[must_use]
     pub fn flattened(&self) -> Option<Cow<'_, Self>> {
-        if !matches!(self, Self::Transformed(_)) {
-            return Some(Cow::Borrowed(self));
-        }
-        placed_surface(composed(self.placements())?, self.unplaced()).map(Cow::Owned)
+        carrier_flattened(self)
     }
 }
 

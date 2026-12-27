@@ -5,11 +5,24 @@ use super::pcurve::{
     CirclePcurve, HarmonicPcurve, HyperbolicPcurve, LinePcurve, OffsetPcurve, ParabolaPcurve,
     PcurveGeometry, PcurveNurbs, PlacedPcurve, PolarHarmonicPcurve, TrimmedPcurve,
 };
-use super::{InlineCurve, SolvedCurveGeometry};
+use super::{CurveLeafMut, InlineCurve, SolvedCurveGeometry};
 use crate::math::portable::Portable;
 use crate::math::{product_quotient, reflect_parameter, scaled_sinh_cosh, sum, Point2};
 use crate::scalar::FiniteReal;
 use crate::units::FinitePoint2;
+
+fn reverse_leaf(leaf: CurveLeafMut<'_>) -> Option<()> {
+    match leaf {
+        CurveLeafMut::Line(line) => line.reverse_parameterization(),
+        CurveLeafMut::Circle(circle) => circle.reverse_parameterization(),
+        CurveLeafMut::Ellipse(ellipse) => ellipse.reverse_parameterization(),
+        CurveLeafMut::Parabola(parabola) => parabola.reverse_parameterization(),
+        CurveLeafMut::Hyperbola(hyperbola) => hyperbola.reverse_parameterization(),
+        CurveLeafMut::Nurbs(nurbs) => nurbs.reverse_parameterization(),
+        CurveLeafMut::Polyline(polyline) => return polyline.reverse_parameterization(),
+    }
+    Some(())
+}
 
 impl SolvedCurveGeometry {
     /// Replaces the parameter `t` by `-t`: the interval `[a, b]` of the curve
@@ -18,19 +31,15 @@ impl SolvedCurveGeometry {
     /// `None`, with the curve unchanged, for a composite curve, whose
     /// parameters its segments give, and for a curve that is not decoded.
     pub fn reverse_parameterization(&mut self) -> Option<()> {
-        match self {
-            Self::Line(line) => line.reverse_parameterization(),
-            Self::Circle(circle) => circle.reverse_parameterization(),
-            Self::Ellipse(ellipse) => ellipse.reverse_parameterization(),
-            Self::Parabola(parabola) => parabola.reverse_parameterization(),
-            Self::Hyperbola(hyperbola) => hyperbola.reverse_parameterization(),
-            Self::Nurbs(nurbs) => nurbs.reverse_parameterization(),
-            Self::Polyline(polyline) => return polyline.reverse_parameterization(),
-            Self::Transformed(placed) => return placed.basis.reverse_parameterization(),
-            Self::Degenerate(_) => {}
-            Self::Composite { .. } | Self::Unknown { .. } => return None,
+        if let Some(leaf) = self.leaf_mut() {
+            return reverse_leaf(leaf);
         }
-        Some(())
+        match self {
+            Self::Transformed(placed) => placed.basis.reverse_parameterization(),
+            Self::Degenerate(_) => Some(()),
+            Self::Composite { .. } | Self::Unknown { .. } => None,
+            _ => unreachable!(),
+        }
     }
 }
 
@@ -38,17 +47,13 @@ impl InlineCurve {
     /// Replaces the parameter `t` by `-t`, by the rules of
     /// [`SolvedCurveGeometry::reverse_parameterization`].
     pub fn reverse_parameterization(&mut self) -> Option<()> {
-        match self {
-            Self::Line(line) => line.reverse_parameterization(),
-            Self::Circle(circle) => circle.reverse_parameterization(),
-            Self::Ellipse(ellipse) => ellipse.reverse_parameterization(),
-            Self::Parabola(parabola) => parabola.reverse_parameterization(),
-            Self::Hyperbola(hyperbola) => hyperbola.reverse_parameterization(),
-            Self::Nurbs(nurbs) => nurbs.reverse_parameterization(),
-            Self::Polyline(polyline) => return polyline.reverse_parameterization(),
-            Self::Transformed { basis, .. } => return basis.reverse_parameterization(),
+        if let Some(leaf) = self.leaf_mut() {
+            return reverse_leaf(leaf);
         }
-        Some(())
+        match self {
+            Self::Transformed { basis, .. } => basis.reverse_parameterization(),
+            _ => unreachable!(),
+        }
     }
 }
 

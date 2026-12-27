@@ -1081,7 +1081,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     ..Surface::new(
                         SurfaceId::mint(id.as_str().to_owned()).map_err(CodecError::malformed)?,
                         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(
-                            PolygonalSurface::from_admitted_scaled_deflection(
+                            PolygonalSurface::from_scaled_deflection(
                                 mesh.vertices(),
                                 triangulation.triangles().to_vec(),
                                 triangulation.deflection,

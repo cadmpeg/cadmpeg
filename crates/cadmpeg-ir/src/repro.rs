@@ -4,7 +4,7 @@
 use crate::attributes::AttributeJson;
 use crate::design::names::CodecId;
 use crate::hash::finite_json::{
-    admission::CanonicalAdmission, write_serde_json, CanonicalJsonError,
+    admission::CanonicalAdmission, write_json, CanonicalJsonError, JsonFloats,
 };
 use crate::scalar::FiniteReal;
 use crate::{report::check::Finding, CadIr};
@@ -321,8 +321,9 @@ fn compact_json<T: Serialize + ?Sized>(value: &T, limit: usize) -> Result<Vec<u8
         limit,
         tokens: crate::hash::finite_json::JsonTokens::default(),
     };
-    write_serde_json(
+    write_json(
         CanonicalAdmission::unlimited(),
+        JsonFloats::SerdeJson,
         None,
         &mut projection,
         value,

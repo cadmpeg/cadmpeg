@@ -1285,6 +1285,14 @@ struct TrimmedPcurveWire {
     basis: Box<PcurveGeometry>,
 }
 
+fn bounded_basis(
+    basis: Box<PcurveGeometry>,
+    err: &'static str,
+) -> Result<(Box<PcurveGeometry>, usize), &'static str> {
+    let depth = depth_above(basis.nesting_depth()).ok_or(err)?;
+    Ok((basis, depth))
+}
+
 impl TrimmedPcurve {
     /// Build from finite endpoints, checking their order and the basis depth.
     pub fn from_finite_parts(
@@ -1294,8 +1302,10 @@ impl TrimmedPcurve {
     ) -> Result<Self, &'static str> {
         let parameter_range = ParameterInterval::from_finite_endpoints(parameter_range.into())
             .map_err(|_| "TrimmedPcurve.parameter_range must be finite and ordered")?;
-        let depth = depth_above(basis.nesting_depth())
-            .ok_or("TrimmedPcurve.basis nests past the admitted inline basis depth")?;
+        let (basis, depth) = bounded_basis(
+            basis,
+            "TrimmedPcurve.basis nests past the admitted inline basis depth",
+        )?;
         Ok(Self {
             parameter_range,
             same_sense,
@@ -1377,8 +1387,10 @@ impl OffsetPcurve {
         distance: FiniteReal,
         basis: Box<PcurveGeometry>,
     ) -> Result<Self, &'static str> {
-        let depth = depth_above(basis.nesting_depth())
-            .ok_or("OffsetPcurve.basis nests past the admitted inline basis depth")?;
+        let (basis, depth) = bounded_basis(
+            basis,
+            "OffsetPcurve.basis nests past the admitted inline basis depth",
+        )?;
         Ok(Self {
             distance,
             basis,

@@ -702,7 +702,58 @@ pub enum InlineCurve {
     },
 }
 
+pub(crate) enum CurveLeafMut<'a> {
+    Line(&'a mut LineCurve),
+    Circle(&'a mut CircleCurve),
+    Ellipse(&'a mut EllipseCurve),
+    Parabola(&'a mut ParabolaCurve),
+    Hyperbola(&'a mut HyperbolaCurve),
+    Nurbs(&'a mut NurbsCurve),
+    Polyline(&'a mut PolylineCurve),
+}
+
+pub(crate) enum SurfaceLeafMut<'a> {
+    Plane(&'a mut PlaneSurface),
+    Cylinder(&'a mut CylinderSurface),
+    Cone(&'a mut ConeSurface),
+    Sphere(&'a mut SphereSurface),
+    Torus(&'a mut TorusSurface),
+    Nurbs(&'a mut NurbsSurface),
+    Polygonal(&'a mut PolygonalSurface),
+}
+
+impl SolvedCurveGeometry {
+    pub(crate) fn leaf_mut(&mut self) -> Option<CurveLeafMut<'_>> {
+        Some(match self {
+            Self::Line(c) => CurveLeafMut::Line(c),
+            Self::Circle(c) => CurveLeafMut::Circle(c),
+            Self::Ellipse(c) => CurveLeafMut::Ellipse(c),
+            Self::Parabola(c) => CurveLeafMut::Parabola(c),
+            Self::Hyperbola(c) => CurveLeafMut::Hyperbola(c),
+            Self::Nurbs(c) => CurveLeafMut::Nurbs(c),
+            Self::Polyline(c) => CurveLeafMut::Polyline(c),
+            Self::Degenerate(_)
+            | Self::Composite { .. }
+            | Self::Transformed(_)
+            | Self::Unknown { .. } => return None,
+        })
+    }
+}
+
 impl InlineCurve {
+    pub(crate) fn leaf_mut(&mut self) -> Option<CurveLeafMut<'_>> {
+        Some(match self {
+            Self::Line(c) => CurveLeafMut::Line(c),
+            Self::Circle(c) => CurveLeafMut::Circle(c),
+            Self::Ellipse(c) => CurveLeafMut::Ellipse(c),
+            Self::Parabola(c) => CurveLeafMut::Parabola(c),
+            Self::Hyperbola(c) => CurveLeafMut::Hyperbola(c),
+            Self::Nurbs(c) => CurveLeafMut::Nurbs(c),
+            Self::Polyline(c) => CurveLeafMut::Polyline(c),
+            Self::Transformed { .. } => return None,
+        })
+    }
+
     /// The inline form of a solved curve. A degenerate, composite or unknown
     /// curve has none.
     #[must_use]
@@ -764,7 +815,35 @@ pub enum InlineSurface {
     },
 }
 
+impl SolvedSurfaceGeometry {
+    pub(crate) fn leaf_mut(&mut self) -> Option<SurfaceLeafMut<'_>> {
+        Some(match self {
+            Self::Plane(s) => SurfaceLeafMut::Plane(s),
+            Self::Cylinder(s) => SurfaceLeafMut::Cylinder(s),
+            Self::Cone(s) => SurfaceLeafMut::Cone(s),
+            Self::Sphere(s) => SurfaceLeafMut::Sphere(s),
+            Self::Torus(s) => SurfaceLeafMut::Torus(s),
+            Self::Nurbs(s) => SurfaceLeafMut::Nurbs(s),
+            Self::Polygonal(s) => SurfaceLeafMut::Polygonal(s),
+            Self::Transformed(_) | Self::Unknown { .. } => return None,
+        })
+    }
+}
+
 impl InlineSurface {
+    pub(crate) fn leaf_mut(&mut self) -> Option<SurfaceLeafMut<'_>> {
+        Some(match self {
+            Self::Plane(s) => SurfaceLeafMut::Plane(s),
+            Self::Cylinder(s) => SurfaceLeafMut::Cylinder(s),
+            Self::Cone(s) => SurfaceLeafMut::Cone(s),
+            Self::Sphere(s) => SurfaceLeafMut::Sphere(s),
+            Self::Torus(s) => SurfaceLeafMut::Torus(s),
+            Self::Nurbs(s) => SurfaceLeafMut::Nurbs(s),
+            Self::Polygonal(s) => SurfaceLeafMut::Polygonal(s),
+            Self::Transformed { .. } => return None,
+        })
+    }
+
     /// The inline form of a solved surface. An unknown surface has none.
     #[must_use]
     pub fn from_solved(surface: &SolvedSurfaceGeometry) -> Option<Self> {
