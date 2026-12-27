@@ -226,9 +226,9 @@ fn part_copy_placement_follows_the_mirror_slot() {
         (999, None, [1.0; 3], None),
     ] {
         let result = test_support::decode(copy_document(&CopySpec {
+            scales,
             mirror,
             plane,
-            scales,
             ..CopySpec::default()
         }));
         let operation = &result.ir().design.features[0].definition.operation;
