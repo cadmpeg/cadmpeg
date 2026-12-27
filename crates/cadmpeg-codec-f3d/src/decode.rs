@@ -4733,6 +4733,8 @@ fn decode_result(
     ir.finalize();
     let mut joints = retained.joints;
     joints.sort_by(|left, right| left.id.cmp(&right.id));
+    let mut records = retained.records;
+    records.drop_named_beside_unread(container::possible_history_entries(scan));
     Ok(AuthoredDecoded {
         untyped: retained.untyped,
         scene_sources: crate::scene::Sources::new(),
@@ -4748,7 +4750,7 @@ fn decode_result(
         insertion_frames: retained.insertion_frames,
         sketches: retained.sketches,
         tail_nodes: retained.tail_nodes,
-        records: retained.records,
+        records,
         joints,
     })
 }

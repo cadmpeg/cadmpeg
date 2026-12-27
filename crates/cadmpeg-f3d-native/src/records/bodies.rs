@@ -564,6 +564,11 @@ impl DesignBodyBinding {
     pub fn blob_name_offset(&self) -> u64 {
         self.blob_name_offset
     }
+    /// Whether a snapshot body map stores the pair. Such a map names a `.smb`
+    /// blob, and a modern map names a `.smbh` blob.
+    pub fn of_snapshot_map(&self) -> bool {
+        std::path::Path::new(&self.blob_name).extension() == Some(std::ffi::OsStr::new("smb"))
+    }
 }
 
 impl From<DesignBodyBinding> for DesignBodyBindingWire {

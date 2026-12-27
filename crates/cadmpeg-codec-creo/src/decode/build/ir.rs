@@ -422,15 +422,31 @@ fn transfer_datum_plane_surfaces(
             &crate::identity::ACTDATUM_SURFACE,
             plane.id,
         )?;
+        let (origin, axis, reference) = plane.stored_frame().map_or_else(
+            || {
+                (
+                    normal.map(|component| component * plane.plane().offset()),
+                    normal,
+                    cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal)),
+                )
+            },
+            |frame| {
+                (
+                    frame.origin(),
+                    frame.axis(),
+                    Vector3::from(frame.ref_direction()),
+                )
+            },
+        );
         let Some(carrier) = stated_plane(
             losses,
             format_args!(
                 "ActDatums plane {} at byte {}",
                 plane.id, plane.offset_in_payload
             ),
-            normal.map(|component| component * plane.plane().offset()),
-            normal,
-            cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal)),
+            origin,
+            axis,
+            reference,
         ) else {
             continue;
         };
@@ -559,6 +575,17 @@ fn transfer_placed_planes(
         } else {
             "plane_local_system"
         };
+        let envelope_assumed = section_name == "NovisGeom"
+            && scan
+                .planes
+                .nonvisible_envelopes
+                .iter()
+                .any(|envelope| envelope.surface_id == surface_id && envelope.offset == offset)
+            && !scan
+                .planes
+                .nonvisible_frames
+                .iter()
+                .any(|stored| stored.row.id == surface_id && stored.row.offset == offset);
         let Some(carrier) = stated_plane(
             losses,
             format_args!("{section_name} plane {surface_id} at byte {offset}"),
@@ -581,6 +608,11 @@ fn transfer_placed_planes(
                 object: format_args!("{section_name}:{surface_id}"),
             },
         )?;
+        if envelope_assumed {
+            losses.push(crate::loss::CreoLossCode::ConstructionPlaneEnvelopeAssumed.note(format!(
+                "NovisGeom plane {surface_id} at byte {offset} assumes the held outline coordinate defines its plane; the stored frame was not admitted"
+            )));
+        }
     }
     Ok(())
 }

@@ -42,6 +42,9 @@ pub enum Format {
     /// Parasolid transmit file `.x_b`.
     #[cfg(feature = "xt")]
     Xt,
+    /// Open CASCADE text `BRep` (`.brep`, `.brp`).
+    #[cfg(feature = "brep")]
+    Brep,
 }
 
 impl Format {
@@ -73,6 +76,8 @@ impl Format {
             Self::Solidcraft,
             #[cfg(feature = "xt")]
             Self::Xt,
+            #[cfg(feature = "brep")]
+            Self::Brep,
         ]
         .into_iter()
     }
