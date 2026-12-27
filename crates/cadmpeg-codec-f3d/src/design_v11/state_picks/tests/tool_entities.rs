@@ -162,14 +162,14 @@ fn bound(entities: Vec<DesignCombineToolEntity>, map: &[usize], held: &[&str]) -
     (resolved, marks, losses)
 }
 
-fn body(index: usize) -> Option<Vec<EntityRef>> {
-    Some(vec![EntityRef::Body(BodyId::mint(BODIES[index]).unwrap())])
+fn body(index: usize) -> Vec<EntityRef> {
+    vec![EntityRef::Body(BodyId::mint(BODIES[index]).unwrap())]
 }
 
 #[test]
 fn each_tool_takes_the_body_that_the_body_map_gives_for_its_entity() {
     let (resolved, marks, losses) = bound(vec![tool(0), tool(1)], &[0, 1], &BODIES);
-    assert_eq!(resolved, [body(0), body(1)]);
+    assert_eq!(resolved, [Some(body(0)), Some(body(1))]);
     assert!(losses.is_empty(), "{losses:?}");
     assert_eq!(marks.len(), 2);
     assert!(marks
@@ -198,7 +198,7 @@ fn a_tool_that_does_not_read_leaves_the_body_of_the_other_tool() {
         (tool(1), both, &BODIES[..1], "no input state"),
     ] {
         let (resolved, _, losses) = bound(vec![tool(0), second], map, held);
-        assert_eq!(resolved, [body(0), None], "{reason}");
+        assert_eq!(resolved, [Some(body(0)), None], "{reason}");
         let [loss] = losses.as_slice() else {
             panic!("{reason}: {losses:?}")
         };
@@ -220,7 +220,7 @@ fn located_elsewhere() -> DesignCombineToolEntity {
 #[test]
 fn a_tool_whose_locator_names_another_component_keeps_its_body_as_an_inference() {
     let (resolved, marks, losses) = bound(vec![tool(0), located_elsewhere()], &[0, 1], &BODIES);
-    assert_eq!(resolved, [body(0), body(1)]);
+    assert_eq!(resolved, [Some(body(0)), Some(body(1))]);
     assert!(losses.is_empty(), "{losses:?}");
     let exactness = marks.iter().map(|mark| mark.exactness).collect::<Vec<_>>();
     assert_eq!(exactness, [Exactness::Derived, Exactness::Inferred]);
