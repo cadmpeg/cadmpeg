@@ -396,7 +396,7 @@ fn part_copy_text_creator_states_its_unchanged_saved_body() {
 }
 
 #[test]
-fn part_copy_before_a_hole_names_the_final_body_and_the_hole_target() {
+fn part_copy_before_a_hole_names_the_final_body_and_keeps_the_proved_target() {
     use cadmpeg_ir::design::options::Targets;
     for features in [&[10, 11][..], &[10][..]] {
         let result = decode(copy_document(&CopySpec {
@@ -427,22 +427,18 @@ fn part_copy_before_a_hole_names_the_final_body_and_the_hole_target() {
         else {
             panic!("expected hole");
         };
-        if features.contains(&11) {
-            assert_copy_target(hole.targets.as_ref(), 1);
-        } else {
-            assert_eq!(hole.targets, Some(Targets::All));
-        }
+        assert_eq!(hole.targets, Some(Targets::All));
     }
 }
 
 #[test]
-fn part_copy_unlisted_or_invalid_text_creator_states_no_body() {
+fn a_sole_part_copy_makes_the_sole_design_body_when_its_creator_text_does_not_read() {
     for (text, features) in [("12+1", vec![10]), ("10+1", vec![11]), ("10", vec![10])] {
         let result = decode(copy_document(&CopySpec {
             records: &[part_copy_body_record(1, text, &features)],
             ..CopySpec::default()
         }));
-        assert_result(&result, false);
+        assert_result(&result, true);
         assert!(result_option(&result).is_none());
     }
 }
@@ -471,10 +467,17 @@ fn part_copy_saved_body_needs_an_active_copy_and_the_end_state() {
 
 #[test]
 fn part_copy_missing_saved_body_keeps_its_native_identifier() {
-    for saved in [true, false] {
+    let sole = decode(copy_document(&CopySpec {
+        records: &[part_copy_body_record(9, "10+1", &[10])],
+        ..CopySpec::default()
+    }));
+    assert_result(&sole, true);
+    assert!(result_option(&sole).is_none());
+    for (saved, body_ids) in [(true, &[1, 2][..]), (false, &[1][..])] {
         let result = decode(copy_document(&CopySpec {
             records: &[part_copy_body_record(9, "10+1", &[10])],
             saved,
+            body_ids,
             ..CopySpec::default()
         }));
         assert_result(&result, false);
@@ -521,7 +524,7 @@ fn part_copy_unchanged_body_requires_each_later_effect_to_be_accounted_for() {
 
 #[test]
 fn part_copy_record_ignores_only_listed_suppressed_features() {
-    for (other, suppressed, stated) in [(11, true, true), (11, false, false), (99, true, false)] {
+    for (other, suppressed, stated) in [(11, true, true), (11, false, false), (99, true, true)] {
         let result = decode(copy_document(&CopySpec {
             functions: &[(FUNCTION, false), ("JMHoleFunction", suppressed)],
             records: &[part_copy_body_record(1, "10+1", &[10, other])],

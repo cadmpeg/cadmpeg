@@ -194,23 +194,6 @@ pub(crate) fn state_bodies(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let sole_feature = sole_changing_feature(ir);
-    let held: Vec<_> = ir
-        .model
-        .product_definitions
-        .iter()
-        .filter(|definition| !definition.is_root())
-        .flat_map(cadmpeg_ir::ProductDefinition::listed_bodies)
-        .collect();
-    let mut unowned = ir
-        .geometry
-        .bodies
-        .iter()
-        .filter(|body| !held.contains(&&body.id));
-    let sole_body = unowned
-        .next()
-        .filter(|_| unowned.next().is_none())
-        .map(|body| body.id.clone());
     let indices = feature_indices(&ir.design.features);
     for (position, entry) in listed.iter().enumerate() {
         if entry.suppressed != Some(false)
@@ -230,13 +213,6 @@ pub(crate) fn state_bodies(
         else {
             continue;
         };
-        if !records.design.iter().any(|record| record.copied) {
-            *bodies = sole_body
-                .clone()
-                .filter(|_| sole_feature == Some(index))
-                .map(|body| vec![body]);
-            continue;
-        }
         let made: Vec<_> = records
             .design
             .iter()
@@ -284,7 +260,12 @@ pub(crate) fn resolve_bodies(designed: &[BodyId], ir: &mut CadIr, losses: &mut V
         .product_definitions
         .iter()
         .find(|definition| definition.is_root());
-    for feature in &mut ir.design.features {
+    let sole_body = match root.map(|definition| definition.bodies.as_slice()) {
+        Some([body]) if designed.contains(body) => Some(body.clone()),
+        _ => None,
+    };
+    let sole_feature = sole_changing_feature(ir);
+    for (position, feature) in ir.design.features.iter_mut().enumerate() {
         let active = feature.suppressed == Some(Dimension::Literal(false));
         if let FeatureOperation::Stored {
             bodies,
@@ -302,6 +283,9 @@ pub(crate) fn resolve_bodies(designed: &[BodyId], ir: &mut CadIr, losses: &mut V
                 })
             {
                 *bodies = None;
+            }
+            if bodies.is_none() && active && sole_feature == Some(position) {
+                *bodies = sole_body.clone().map(|body| vec![body]);
             }
             if bodies.is_none() {
                 losses.push(SolidEdgeLossCode::FeaturePartCopyUnread.note(

@@ -34,7 +34,11 @@ pub(crate) fn project(
         let recorded = !single
             && entry.suppressed == Some(false)
             && record.is_some_and(|record| record.features.contains(&entry.object));
-        let copied = copy_target(listed, position, records);
+        let copied = if single || recorded {
+            None
+        } else {
+            copy_target(listed, position, records)
+        };
         if !(single || recorded || copied.is_some()) || entry.suppressed.is_none() {
             continue;
         }
