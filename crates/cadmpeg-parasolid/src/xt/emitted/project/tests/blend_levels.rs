@@ -37,24 +37,20 @@ fn add_blend(brep: &mut ProjectedBrep, name: &str, supports: [&SurfaceId; 2], ra
         ProceduralSurfaceDefinition::Blend(blend),
         None,
     ));
-    brep.surfaces.push(Surface {
-        id: surface.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Procedural {
+    brep.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-    });
-    brep.faces.push(Face {
-        id: FaceId::mint(key(&format!("{name}-face"))).unwrap(),
-        shell: ShellId::mint(key("shell")).unwrap(),
+    ));
+    brep.faces.push(Face::new(
+        FaceId::mint(key(&format!("{name}-face"))).unwrap(),
+        ShellId::mint(key("shell")).unwrap(),
         surface,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
 }
 
 #[test]

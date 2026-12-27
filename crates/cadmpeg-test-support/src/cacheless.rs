@@ -64,7 +64,7 @@ pub fn intersect_first_edge(ir: &mut CadIr) -> EdgeId {
     let context = IntcurveSupportContext::without_discontinuities(
         [0, 1].map(|side| IntcurveSupportSide {
             surface: Some(ir.geometry.surfaces[side].id.clone()),
-            pcurve: None,
+            ..IntcurveSupportSide::new()
         }),
         [0.0, 1.0],
     )
@@ -131,14 +131,12 @@ pub fn state_first_edge_as_an_offset(ir: &mut CadIr) -> CurveId {
         origin.z - DISTANCE * side.z,
     );
     let source = id(CurveId::mint, "curve", "offset-source");
-    ir.geometry.curves.push(Curve {
-        id: source.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        source.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::try_new(beside, tangent).expect("a line"),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curve(
             &curve,
