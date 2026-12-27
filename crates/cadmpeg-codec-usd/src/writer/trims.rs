@@ -50,23 +50,19 @@ pub(super) fn trim_loops(
                 .carrier
                 .param_range()
                 .map(cadmpeg_ir::units::FiniteVector::get);
-            curves.push(use_curve(
-                index,
-                coedge.pcurves.first()?,
-                coedge.sense,
-                edge_range,
-            )?);
+            let [use_] = coedge.pcurves.as_slice() else {
+                return None;
+            };
+            curves.push(use_curve(index, use_, coedge.sense, edge_range)?);
             for pole in ring
                 .vertex_uses()
                 .iter()
                 .filter(|pole| pole.after == *coedge_id)
             {
-                curves.push(use_curve(
-                    index,
-                    pole.pcurves.first()?,
-                    Sense::Forward,
-                    None,
-                )?);
+                let [use_] = pole.pcurves.as_slice() else {
+                    return None;
+                };
+                curves.push(use_curve(index, use_, Sense::Forward, None)?);
             }
         }
         let counterclockwise = winding(&curves) > 0.0;

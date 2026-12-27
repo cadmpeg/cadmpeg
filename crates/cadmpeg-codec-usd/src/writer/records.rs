@@ -35,7 +35,7 @@ use cadmpeg_tessellate::{CoedgeTrace, DerivedPcurve, FaceBatch};
 
 use super::brep::FaceMeshes;
 
-use crate::brep::convert::MAX_ARC_SPANS;
+use crate::brep::convert::{walk_periodic_step, MAX_ARC_SPANS};
 use crate::brep::nurbs::Nurbs;
 use crate::brep::patch::nesting;
 use crate::brep::{
@@ -45,6 +45,7 @@ use crate::brep::{
 };
 
 const SIMILARITY_TOLERANCE: f64 = 1e-9;
+const DOMAIN_ROUNDING: f64 = 1e-9;
 const DEVIATION_MARGIN: f64 = 2.0;
 const POLE_TOLERANCE: f64 = 1e-7;
 const APEX_OFFSET: f64 = 1.0;
@@ -158,7 +159,7 @@ enum SurfaceRecord {
     Nurbs(NurbsSurfaceRecord),
 }
 
-fn nurbs_curve_record(nurbs: &NurbsCurve) -> Option<NurbsCurveRecord<3>> {
+pub(super) fn nurbs_curve_record(nurbs: &NurbsCurve) -> Option<NurbsCurveRecord<3>> {
     let points: Vec<[f64; 3]> = nurbs
         .control_points()
         .into_iter()
@@ -593,7 +594,6 @@ struct Exporter<'t, 'ir> {
 pub(super) struct Unwritten {
     pub(super) faces: usize,
     pub(super) edges: usize,
-    pub(super) pcurves: usize,
     pub(super) pole_uses: usize,
     pub(super) unmeshed: Vec<String>,
     /// Faces that do not tell which of their loops is the outer one.
@@ -1162,9 +1162,6 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                             .then(|| self.pcurve(coedge, chart, planar))
                             .flatten()
                             .or_else(|| self.derived_pcurve(trace?, chart));
-                        if pcurve.is_none() && !planar {
-                            self.unwritten.pcurves += 1;
-                        }
                         self.brep.oriented_edges.push(OrientedEdgeRecord {
                             edge,
                             orientation: coedge.sense == Sense::Forward,
@@ -1322,15 +1319,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
                 walk.break_off();
                 continue;
             };
-            let shift = walk.step([first, last]).shift;
-            if shift != [0.0; 2] {
-                for point in &mut record.points {
-                    *point = [point[0] + shift[0], point[1] + shift[1]];
-                }
-            }
-            if self.at_pole(surface, last) {
-                walk.break_off();
-            }
+            let at_pole = self.at_pole(surface, last);
+            let record = &mut self.brep.nurbs_pcurves[index];
+            walk_periodic_step(&mut walk, [first, last], at_pole, &mut record.points);
         }
     }
 
@@ -1579,11 +1570,17 @@ pub(super) fn use_range(
         return stated;
     }
     let [start, end] = stated.or_else(|| {
-        edge.filter(|[start, end]| {
-            bounded_domain(&pcurve.geometry).is_none_or(|[first, last]| {
-                first.min(last) <= start.min(*end) && start.max(*end) <= first.max(last)
-            })
-        })
+        let [start, end] = edge?;
+        let Some([first, last]) = bounded_domain(&pcurve.geometry) else {
+            return Some([start, end]);
+        };
+        let (low, high) = (first.min(last), first.max(last));
+        let tol = DOMAIN_ROUNDING * (high - low).max(1.0);
+        if start.min(end) < low - tol || start.max(end) > high + tol {
+            return None;
+        }
+        let clamped = [start.clamp(low, high), end.clamp(low, high)];
+        (start == end || clamped[0] != clamped[1]).then_some(clamped)
     })?;
     Some(match sense {
         Sense::Forward => [start, end],

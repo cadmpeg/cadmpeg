@@ -30,7 +30,7 @@ use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
-use super::text::{float, floats, quoted, Names};
+use super::text::{api_schemas, float, floats, quoted, unsigned_zero, Names};
 use super::Writer;
 
 pub(super) const PHYSICS: &str = "Physics";
@@ -99,17 +99,6 @@ pub(super) struct Plan {
     pub(super) unwritten_settings: usize,
     has_placeholders: bool,
     scope: String,
-}
-
-fn schemas(names: &[&str]) -> String {
-    format!(
-        "prepend apiSchemas = [{}]",
-        names
-            .iter()
-            .map(|name| quoted(name))
-            .collect::<Vec<_>>()
-            .join(", ")
-    )
 }
 
 /// The rotation of `transform`, which can also scale uniformly. `None` where
@@ -234,13 +223,13 @@ impl Plan {
                     };
                     for &occurrence in placed {
                         let entry = occurrences.entry(occurrence.clone()).or_default();
-                        entry.0.push(schemas(&[schema]));
+                        entry.0.push(api_schemas(&[schema]));
                         entry.1.extend(lines.iter().cloned());
                     }
                     return;
                 }
             };
-            entry.0.push(schemas(&[schema]));
+            entry.0.push(api_schemas(&[schema]));
             entry.1.extend(lines);
         };
         let mut joints: Vec<_> = ir
@@ -368,7 +357,7 @@ impl Plan {
                         continue;
                     };
                     let mut physics: PrimPhysics =
-                        (vec![schemas(&["PhysicsCollisionAPI"])], Vec::new());
+                        (vec![api_schemas(&["PhysicsCollisionAPI"])], Vec::new());
                     if !collider.enabled {
                         physics
                             .1
@@ -377,7 +366,7 @@ impl Plan {
                     if let Some(material) =
                         collider.material.as_ref().and_then(|id| materials.get(id))
                     {
-                        physics.0.push(schemas(&["MaterialBindingAPI"]));
+                        physics.0.push(api_schemas(&["MaterialBindingAPI"]));
                         physics.1.push(format!(
                             "rel material:binding:physics = <{scope_path}/{PHYSICS}/{material}>"
                         ));
@@ -408,7 +397,7 @@ impl Plan {
                     quoted(approximation)
                 )];
                 if let PhysicsTarget::Body { body } = &collider.target.entity {
-                    let stated = (vec![schemas(&[MESH_COLLISION])], lines);
+                    let stated = (vec![api_schemas(&[MESH_COLLISION])], lines);
                     approximations.entry(body.clone()).or_insert(stated);
                 } else {
                     add(&collider.target.entity, MESH_COLLISION, lines);
@@ -538,19 +527,11 @@ impl Plan {
     }
 
     pub(super) fn occurrence(&self, id: &OccurrenceId, turn: Option<f64>) -> PrimPhysics {
-        let mut physics = self.occurrences.get(id).cloned().unwrap_or_default();
-        if let Some(velocity) = self.occurrence_velocities.get(id) {
-            physics.1.extend(velocity.lines(turn));
-        }
-        physics
+        prim_physics(&self.occurrences, &self.occurrence_velocities, id, turn)
     }
 
     pub(super) fn body(&self, id: &BodyId, turn: Option<f64>) -> PrimPhysics {
-        let mut physics = self.bodies.get(id).cloned().unwrap_or_default();
-        if let Some(velocity) = self.body_velocities.get(id) {
-            physics.1.extend(velocity.lines(turn));
-        }
-        physics
+        prim_physics(&self.bodies, &self.body_velocities, id, turn)
     }
 
     pub(super) fn has_primitives(
@@ -613,11 +594,31 @@ impl Plan {
     }
 }
 
+fn prim_physics<K: Ord>(
+    base: &BTreeMap<K, PrimPhysics>,
+    velocities: &BTreeMap<K, Velocity>,
+    id: &K,
+    turn: Option<f64>,
+) -> PrimPhysics {
+    let mut physics = base.get(id).cloned().unwrap_or_default();
+    if let Some(velocity) = velocities.get(id) {
+        physics.1.extend(velocity.lines(turn));
+    }
+    physics
+}
+
+fn forced_generic(joint: &Joint) -> bool {
+    matches!(
+        joint.native_options.get("usd:jointType"),
+        Some(cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(name)))
+            if name.as_str() == "PhysicsJoint"
+    )
+}
+
 fn joint_type(joint: &Joint) -> Option<&'static str> {
     let generic = match &joint.kind {
         JointKind::Motion { motion, limits, .. } => {
-            matches!(joint.native_options.get("usd:jointType"),
-                Some(cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(name))) if name.as_str() == "PhysicsJoint")
+            forced_generic(joint)
                 || matches!(
                     motion,
                     JointMotion::Planar { .. } | JointMotion::PinSlot { .. }
@@ -707,18 +708,25 @@ fn literals<Q>(bounds: &Bounds<Q>, value: impl Fn(&Q) -> f64) -> [Option<f64>; 2
     })
 }
 
-fn joint_float(value: f64) -> String {
-    float(super::canonical_zero(value))
+fn joint_float(value: f64) -> Option<String> {
+    value.is_finite().then(|| float(unsigned_zero(value)))
 }
 
 impl Writer<'_, '_> {
+    fn emit_joint_float(&mut self, line_prefix: &str, value: f64) {
+        match joint_float(value) {
+            Some(text) => self.out.line(&format!("{line_prefix}{text}")),
+            None => self.unwritten.joint_properties += 1,
+        }
+    }
+
     fn frame_lines(&mut self, side: usize, frame: &Transform) {
         let [r0, r1, r2] = frame.affine_rows();
         self.out.line(&format!(
             "point3f physics:localPos{side} = {}",
             floats(
                 &[r0[3], r1[3], r2[3]]
-                    .map(|value| super::canonical_zero(value / self.millimetres_per_unit))
+                    .map(|value| unsigned_zero(value / self.millimetres_per_unit))
             )
         ));
         let Some(rotation) = quaternion(frame) else {
@@ -727,7 +735,7 @@ impl Writer<'_, '_> {
         };
         self.out.line(&format!(
             "quatf physics:localRot{side} = {}",
-            floats(&rotation.map(super::canonical_zero))
+            floats(&rotation.map(unsigned_zero))
         ));
     }
 
@@ -746,8 +754,7 @@ impl Writer<'_, '_> {
                     ..
                 }
             )
-            || matches!(joint.native_options.get("usd:jointType"),
-            Some(cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(name))) if name.as_str() == "PhysicsJoint");
+            || forced_generic(joint);
         let axis = match &joint.kind {
             JointKind::Motion {
                 motion:
@@ -967,14 +974,7 @@ impl Writer<'_, '_> {
         let mut metadata = if applied.is_empty() {
             Vec::new()
         } else {
-            vec![format!(
-                "prepend apiSchemas = [{}]",
-                applied
-                    .iter()
-                    .map(|name| quoted(name))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )]
+            vec![api_schemas(&applied)]
         };
         metadata.extend(settings_schemas);
         metadata.extend(super::display_name(feature.name.as_deref(), &name));
@@ -1004,16 +1004,12 @@ impl Writer<'_, '_> {
                 }
                 let line = match (key.as_str(), value) {
                     ("usd:physics:breakForce", NativeOption::Real(Dimension::Literal(value))) => {
-                        Some(format!(
-                            "float physics:breakForce = {}",
-                            joint_float(value.get() / self.millimetres_per_unit)
-                        ))
+                        joint_float(value.get() / self.millimetres_per_unit)
+                            .map(|text| format!("float physics:breakForce = {text}"))
                     }
                     ("usd:physics:breakTorque", NativeOption::Real(Dimension::Literal(value))) => {
-                        Some(format!(
-                            "float physics:breakTorque = {}",
-                            joint_float(value.get() / self.millimetres_per_unit.powi(2))
-                        ))
+                        joint_float(value.get() / self.millimetres_per_unit.powi(2))
+                            .map(|text| format!("float physics:breakTorque = {text}"))
                     }
                     ("usd:physics:axis", NativeOption::Text(Dimension::Literal(value)))
                         if joint_type == "PhysicsSphericalJoint"
@@ -1027,11 +1023,10 @@ impl Writer<'_, '_> {
                     (
                         "usd:physics:coneAngle0Limit" | "usd:physics:coneAngle1Limit",
                         NativeOption::Angle(Dimension::Literal(value)),
-                    ) if joint_type == "PhysicsSphericalJoint" => Some(format!(
-                        "float {} = {}",
-                        &key.as_str()[4..],
+                    ) if joint_type == "PhysicsSphericalJoint" => {
                         joint_float(value.get().to_degrees())
-                    )),
+                            .map(|text| format!("float {} = {text}", &key.as_str()[4..]))
+                    }
                     (
                         "usd:physics:collisionEnabled" | "usd:physics:excludeFromArticulation",
                         NativeOption::Bool(Dimension::Literal(value)),
@@ -1086,16 +1081,10 @@ impl Writer<'_, '_> {
         if matches!(joint_type, "PhysicsRevoluteJoint" | "PhysicsPrismaticJoint") {
             self.out.line("uniform token physics:axis = \"Z\"");
             if let Some(lower) = axis_limits[0] {
-                self.out.line(&format!(
-                    "float physics:lowerLimit = {}",
-                    joint_float(lower)
-                ));
+                self.emit_joint_float("float physics:lowerLimit = ", lower);
             }
             if let Some(upper) = axis_limits[1] {
-                self.out.line(&format!(
-                    "float physics:upperLimit = {}",
-                    joint_float(upper)
-                ));
+                self.emit_joint_float("float physics:upperLimit = ", upper);
             }
         }
         for (name, value) in ["physics:minDistance", "physics:maxDistance"]
@@ -1103,10 +1092,10 @@ impl Writer<'_, '_> {
             .zip(distance)
         {
             if let Some(value) = value {
-                self.out.line(&format!(
-                    "float {name} = {}",
-                    joint_float(value / self.millimetres_per_unit)
-                ));
+                self.emit_joint_float(
+                    &format!("float {name} = "),
+                    value / self.millimetres_per_unit,
+                );
             }
         }
         for axis in limit_axes {
@@ -1118,16 +1107,10 @@ impl Writer<'_, '_> {
         }
         for (axis, [low, high]) in free_limits.iter().chain(generic_limits.iter().flatten()) {
             if let Some(low) = low {
-                self.out.line(&format!(
-                    "float limit:{axis}:physics:low = {}",
-                    joint_float(*low)
-                ));
+                self.emit_joint_float(&format!("float limit:{axis}:physics:low = "), *low);
             }
             if let Some(high) = high {
-                self.out.line(&format!(
-                    "float limit:{axis}:physics:high = {}",
-                    joint_float(*high)
-                ));
+                self.emit_joint_float(&format!("float limit:{axis}:physics:high = "), *high);
             }
         }
         for (instance, drive) in drives {
@@ -1186,11 +1169,7 @@ impl Writer<'_, '_> {
                 ),
             ] {
                 if let Some(value) = value {
-                    self.out.line(&format!(
-                        "float {} = {}",
-                        name(field),
-                        joint_float(value * factor)
-                    ));
+                    self.emit_joint_float(&format!("float {} = ", name(field)), value * factor);
                 }
             }
         }
@@ -1232,12 +1211,10 @@ impl Writer<'_, '_> {
                 };
                 let first = radius(&radii[0]);
                 let second = radius(&radii[1]);
-                let ratio = ratio
-                    .map(|value| if value == 0.0 { 0.0 } else { -value })
-                    .or_else(|| {
-                        let (first, second) = (first?, second?);
-                        (second != 0.0).then(|| (first / second).abs())
-                    });
+                let ratio = ratio.map(|value| unsigned_zero(-value)).or_else(|| {
+                    let (first, second) = (first?, second?);
+                    (second != 0.0).then(|| (first / second).abs())
+                });
                 (
                     ratio,
                     ["physics:gearRatio", "physics:hinge0", "physics:hinge1"],
@@ -1247,13 +1224,8 @@ impl Writer<'_, '_> {
                 ratio,
                 pitch_radius,
             } => {
-                let ratio = literal_ratio(ratio).map(|value| {
-                    if value == 0.0 {
-                        0.0
-                    } else {
-                        (value * self.millimetres_per_unit).to_degrees()
-                    }
-                });
+                let ratio = literal_ratio(ratio)
+                    .map(|value| unsigned_zero((value * self.millimetres_per_unit).to_degrees()));
                 if pitch_radius
                     .as_ref()
                     .is_some_and(|value| !matches!(value, Dimension::Literal(_)))
@@ -1268,10 +1240,8 @@ impl Writer<'_, '_> {
             _ => return,
         };
         self.out.line("bool physics:excludeFromArticulation = 1");
-        match ratio {
-            Some(ratio) => self
-                .out
-                .line(&format!("float {} = {}", names[0], joint_float(ratio))),
+        match ratio.and_then(joint_float) {
+            Some(text) => self.out.line(&format!("float {} = {text}", names[0])),
             None => self.unwritten.joint_properties += 1,
         }
         for (name, pick) in names[1..].iter().zip(coupled.as_slice()) {
@@ -1341,7 +1311,7 @@ impl Writer<'_, '_> {
                 .get(&material.id)
                 .cloned()
                 .unwrap_or_default();
-            let mut metadata = vec!["prepend apiSchemas = [\"PhysicsMaterialAPI\"]".to_owned()];
+            let mut metadata = vec![api_schemas(&["PhysicsMaterialAPI"])];
             metadata.extend(settings_schemas);
             metadata.extend(super::display_name(material.name.as_deref(), &name));
             self.prim_head("def Material", &name, &metadata);

@@ -156,3 +156,21 @@ fn a_pcurve_without_knots_takes_one_unit_for_each_span() {
         );
     }
 }
+
+#[test]
+fn edge_range_rounding_overshoot_clamps_to_pcurve_domain() {
+    let use_ = use_over(None);
+    let pcurve = Pcurve {
+        id: use_.pcurve.clone(),
+        geometry: spline(),
+        metadata: PcurveMetadata::general(None, None, None),
+    };
+    assert_eq!(
+        use_range(&use_, &pcurve, Sense::Forward, Some([1.5, 3.0 + 1e-15])),
+        Some([1.5, 3.0])
+    );
+    assert_eq!(
+        use_range(&use_, &pcurve, Sense::Reversed, Some([1.0 - 1e-15, 2.5])),
+        Some([2.5, 1.0])
+    );
+}

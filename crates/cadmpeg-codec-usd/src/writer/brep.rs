@@ -18,7 +18,56 @@ const MESH_ANGLE: f64 = 0.3;
 const MESH_MAX_VERTICES: usize = 4096;
 const MESHES_PER_WORKER: usize = 8;
 
-fn grow_carrier(geometry: &SolvedSurfaceGeometry, grow: &mut impl FnMut(Point3)) {
+fn grow_ring(
+    center: Point3,
+    frame: &cadmpeg_ir::units::OrthonormalFrame3,
+    major: f64,
+    minor: f64,
+    grow: &mut impl FnMut(Point3),
+) {
+    let u = frame.reference().as_raw();
+    let w = frame.axis().as_raw();
+    let [vx, vy, vz] = cadmpeg_ir::math::array::cross([w.x, w.y, w.z], [u.x, u.y, u.z]);
+    for su in [-major, major] {
+        for sv in [-minor, minor] {
+            grow(Point3::new(
+                center.x + su * u.x + sv * vx,
+                center.y + su * u.y + sv * vy,
+                center.z + su * u.z + sv * vz,
+            ));
+        }
+    }
+}
+
+fn grow_carrier(
+    geometry: &SolvedSurfaceGeometry,
+    vertices: &[Point3],
+    grow: &mut impl FnMut(Point3),
+) {
+    let axial = |origin: Point3, frame: &cadmpeg_ir::units::OrthonormalFrame3| -> [f64; 2] {
+        let axis = frame.axis().as_raw();
+        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+        for vertex in vertices {
+            let h = (vertex.x - origin.x) * axis.x
+                + (vertex.y - origin.y) * axis.y
+                + (vertex.z - origin.z) * axis.z;
+            lo = lo.min(h);
+            hi = hi.max(h);
+        }
+        if lo <= hi {
+            [lo, hi]
+        } else {
+            [0.0, 0.0]
+        }
+    };
+    let shifted = |origin: Point3, frame: &cadmpeg_ir::units::OrthonormalFrame3, h: f64| {
+        let axis = frame.axis().as_raw();
+        Point3::new(
+            origin.x + h * axis.x,
+            origin.y + h * axis.y,
+            origin.z + h * axis.z,
+        )
+    };
     match geometry {
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
             for pole in nurbs.poles() {
@@ -39,6 +88,40 @@ fn grow_carrier(geometry: &SolvedSurfaceGeometry, grow: &mut impl FnMut(Point3))
                 center.z + radius,
             ));
         }
+        SolvedSurfaceGeometry::Cylinder(cylinder) => {
+            let origin = cylinder.origin().get();
+            let frame = cylinder.frame();
+            let radius = cylinder.radius().get().abs();
+            for h in axial(origin, frame) {
+                grow_ring(shifted(origin, frame, h), frame, radius, radius, grow);
+            }
+        }
+        SolvedSurfaceGeometry::Cone(cone) => {
+            use cadmpeg_ir::math::portable::Portable;
+            let origin = cone.origin().get();
+            let frame = cone.frame();
+            let slope = cone.half_angle().get().portable_tan();
+            let ratio = cone.ratio().get();
+            for h in axial(origin, frame) {
+                let radius = (cone.radius().get() + h * slope).abs();
+                grow_ring(
+                    shifted(origin, frame, h),
+                    frame,
+                    radius,
+                    radius * ratio,
+                    grow,
+                );
+            }
+        }
+        SolvedSurfaceGeometry::Torus(torus) => {
+            let center = torus.center().get();
+            let frame = torus.frame();
+            let minor = torus.minor_radius().get().abs();
+            let outer = torus.major_radius().get() + minor;
+            for h in [-minor, minor] {
+                grow_ring(shifted(center, frame, h), frame, outer, outer, grow);
+            }
+        }
         _ => {}
     }
 }
@@ -54,13 +137,9 @@ pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tesse
         }
     };
     let lists = index.child_lists();
+    let mut face_vertices = Vec::new();
     for face in lists.stated_body_faces(&body.id) {
-        if let Some(geometry) = index
-            .surfaces(face.surface.as_str(), query)
-            .and_then(|surface| surface.geometry.solved())
-        {
-            grow_carrier(geometry, &mut grow);
-        }
+        face_vertices.clear();
         let edges = face
             .loops
             .stated()
@@ -73,8 +152,16 @@ pub(super) fn mesh_options(index: &ModelIndex<'_>, body: &Body) -> cadmpeg_tesse
                 .vertices(vertex.as_str(), query)
                 .and_then(|vertex| index.points(vertex.point.as_str(), query))
             {
-                grow(point.position().get());
+                let position = point.position().get();
+                grow(position);
+                face_vertices.push(position);
             }
+        }
+        if let Some(geometry) = index
+            .surfaces(face.surface.as_str(), query)
+            .and_then(|surface| surface.geometry.solved())
+        {
+            grow_carrier(geometry, &face_vertices, &mut grow);
         }
     }
     let diagonal = (0..3)
