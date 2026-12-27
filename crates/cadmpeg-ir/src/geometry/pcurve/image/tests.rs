@@ -327,7 +327,7 @@ fn piece_ends(line: &LinePcurve, range: [f64; 2], margin: f64) -> Vec<f64> {
                     .get()
             };
             let point = |uv: Point2| {
-                surface_point_solved(Standard, &sphere, uv.u, uv.v)
+                surface_point(Standard, &sphere, uv.u, uv.v)
                     .expect("evaluation")
                     .get()
             };
