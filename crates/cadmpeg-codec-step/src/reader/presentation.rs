@@ -319,13 +319,13 @@ pub(super) fn decode(
             append_presentation_items(id, exchange, topology, &entity_ids, &mut items);
         }
         ir.model.presentation_layers.push(PresentationLayer {
-            id: LayerId::from(ids::presentation(kind!("layer"), layer_id)),
-            name,
-            parent: None,
             description,
             visible: hidden_layer_ids.contains(&layer_id).then_some(false),
             items: items.into_iter().map(InstanceTarget::new).collect(),
-            native_ref: None,
+            ..PresentationLayer::new(
+                LayerId::from(ids::presentation(kind!("layer"), layer_id)),
+                name,
+            )
         });
         typed.insert(layer_id);
     }

@@ -941,18 +941,14 @@ pub(crate) fn analytic_conics_round_trip_through_step() {
     ));
     let mut source = CadIr::empty();
     source.geometry.curves.extend([
-        Curve {
-            parameter_range: None,
-            id: CurveId::mint("test:model:curve#parabola").expect("identity grammar"),
-            geometry: parabola.clone(),
-            source_object: None,
-        },
-        Curve {
-            parameter_range: None,
-            id: CurveId::mint("test:model:curve#hyperbola").expect("identity grammar"),
-            geometry: hyperbola.clone(),
-            source_object: None,
-        },
+        Curve::new(
+            CurveId::mint("test:model:curve#parabola").expect("identity grammar"),
+            parabola.clone(),
+        ),
+        Curve::new(
+            CurveId::mint("test:model:curve#hyperbola").expect("identity grammar"),
+            hyperbola.clone(),
+        ),
     ]);
 
     let output = written_step(&source, StepSchema::Ap214).0;
@@ -1172,13 +1168,13 @@ fn writer_round_trips_presentation_layer_visibility() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();
     ir.model.presentation_layers.push(PresentationLayer {
-        id: LayerId::mint("test:model:layer#hidden").expect("identity grammar"),
-        name: "hidden layer".into(),
-        parent: None,
         description: Some("layer visibility".into()),
         visible: Some(false),
         items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
-        native_ref: None,
+        ..PresentationLayer::new(
+            LayerId::mint("test:model:layer#hidden").expect("identity grammar"),
+            "hidden layer".into(),
+        )
     });
 
     let (text, report) = written_step(&ir, StepSchema::Ap214);
@@ -1206,13 +1202,13 @@ fn writer_round_trips_empty_presentation_layer_label() {
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
     let body = ir.geometry.bodies[0].id.clone();
     ir.model.presentation_layers.push(PresentationLayer {
-        id: LayerId::mint("test:model:layer#unnamed").expect("identity grammar"),
-        name: String::new(),
-        parent: None,
         description: Some("unnamed layer".into()),
         visible: Some(false),
         items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
-        native_ref: None,
+        ..PresentationLayer::new(
+            LayerId::mint("test:model:layer#unnamed").expect("identity grammar"),
+            String::new(),
+        )
     });
 
     let (text, report) = written_step(&ir, StepSchema::Ap214);
