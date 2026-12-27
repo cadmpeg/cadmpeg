@@ -28,8 +28,17 @@ const MIN_CLUSTER_SIZE: usize = 16;
 const BVH_LEAF_SIZE: usize = 8;
 /// Cosine tolerance for clustering nearly parallel cylinder axes (`1 - |dot|`).
 const CLUSTER_AXIS_ONE_MINUS_DOT: f64 = 1.0e-12;
+/// Maximum unit-norm drift allowed for an indexed cylinder axis (in `f64::EPSILON`).
+/// `UnitVector3` admits `EPS_UNIT_FRAME = 1e-9`, which `nearest.rs` does not
+/// renormalize; non-unit axes route to `fallback` so tight cylinder bounds hold.
+const CYLINDER_AXIS_NORM_ULPS: f64 = 8.0;
 /// Relative rounding allowance matching `cadmpeg_ir::eval::pole_box`.
 const EPS_HULL_ROUNDING: f64 = 1.0e-9;
+/// Maximum rigid deviation admitted by `Transform::is_proper_rigid`
+/// (`cadmpeg_ir::transform::similarity::EPS_RIGID`).
+const EPS_RIGID_STRETCH: f64 = 1.0e-9;
+/// Conservative tolerance stretch factor per proper-rigid transform layer.
+const RIGID_TOL_STRETCH: f64 = 1.0 + 2.0 * EPS_RIGID_STRETCH;
 /// Conservative rounding multiplier for proper-rigid transforms and projections.
 const ROUNDING_ULPS: f64 = 64.0;
 /// Above this coordinate scale, disable spatial pruning completely.
@@ -38,6 +47,12 @@ const INDEXED_SCALE_LIMIT: f64 = 1.0e150;
 /// `|dot(surface_normal, mesh_normal)| >= MIN_TESSELLATION_NORMAL_ALIGNMENT`.
 /// `sqrt(1 - (1 - 1e-4)^2) ≈ 0.0141418`, rounded up conservatively.
 const CYLINDER_NORMAL_AXIS_DOT_LIMIT: f64 = 0.014_2;
+
+/// Reusable traversal scratch buffer shared across `OwnerIndex` queries for a mesh.
+#[derive(Default)]
+pub(super) struct QueryScratch {
+    stack: Vec<usize>,
+}
 
 pub(super) struct OwnerIndex {
     cylinder_clusters: Vec<CylinderCluster>,
@@ -52,6 +67,8 @@ struct CylinderCluster {
     u: Vector3,
     v: Vector3,
     max_eps: f64,
+    max_origin_norm: f64,
+    min_r: f64,
     items: Vec<CylinderItem>,
     nodes: Vec<CylNode>,
 }
@@ -63,6 +80,7 @@ struct CylinderItem {
     o_v: f64,
     radius: f64,
     o_norm: f64,
+    origin_norm: f64,
     eps: f64,
     tolerance: f64,
 }
@@ -76,6 +94,7 @@ struct CylNode {
     max_tol: f64,
     max_eps: f64,
     max_o_norm: f64,
+    max_origin_norm: f64,
     max_r: f64,
     subtree_count: usize,
     kind: NodeKind,
@@ -133,7 +152,7 @@ impl OwnerIndex {
                 continue;
             };
             if let SolvedSurfaceGeometry::Cylinder(cylinder) = solved {
-                if let Some((axis, o_i, o_norm, radius)) = cylinder_fields(cylinder) {
+                if let Some((axis, o_i, o_norm, origin_norm, radius)) = cylinder_fields(cylinder) {
                     if let Some(cluster) = raw_clusters.iter_mut().find(|(inv, id_inv, ax, ..)| {
                         *id_inv == candidate.identity_inverse
                             && (*id_inv || *inv == candidate.inverse)
@@ -151,6 +170,7 @@ impl OwnerIndex {
                             o_v: o_i.dot(cluster.4),
                             radius,
                             o_norm,
+                            origin_norm,
                             eps,
                             tolerance: candidate.tolerance,
                         });
@@ -169,6 +189,7 @@ impl OwnerIndex {
                                 o_v: o_i.dot(v),
                                 radius,
                                 o_norm,
+                                origin_norm,
                                 eps: 0.0,
                                 tolerance: candidate.tolerance,
                             }],
@@ -177,13 +198,18 @@ impl OwnerIndex {
                     }
                 }
             }
-            if let Some((min, max)) = world_bounds_3d(solved, body_transform) {
-                bounded_items.push(Box3dItem {
-                    candidate_index,
-                    min,
-                    max,
-                    tolerance: candidate.tolerance,
-                });
+            if let Some((min, max, tol_scale)) = world_bounds_3d(solved, body_transform) {
+                let tolerance = candidate.tolerance * tol_scale;
+                if tolerance.is_finite() {
+                    bounded_items.push(Box3dItem {
+                        candidate_index,
+                        min,
+                        max,
+                        tolerance,
+                    });
+                } else {
+                    fallback.push(candidate_index);
+                }
             } else {
                 fallback.push(candidate_index);
             }
@@ -198,6 +224,14 @@ impl OwnerIndex {
                 continue;
             }
             let max_eps = items.iter().map(|item| item.eps).fold(0.0_f64, f64::max);
+            let max_origin_norm = items
+                .iter()
+                .map(|item| item.origin_norm)
+                .fold(0.0_f64, f64::max);
+            let min_r = items
+                .iter()
+                .map(|item| item.radius)
+                .fold(f64::INFINITY, f64::min);
             let mut nodes = Vec::new();
             let count = items.len();
             build_cyl_node(&mut items, 0, count, &mut nodes);
@@ -208,6 +242,8 @@ impl OwnerIndex {
                 u,
                 v,
                 max_eps,
+                max_origin_norm,
+                min_r,
                 items,
                 nodes,
             });
@@ -233,12 +269,13 @@ impl OwnerIndex {
         p0: FinitePoint3,
         quantization_tolerance: f64,
         work: &WorkBudget,
+        scratch: &mut QueryScratch,
         out: &mut Vec<usize>,
     ) -> bool {
         out.clear();
         let p0_world = identity_point(p0);
         let mut pruned = 0_usize;
-        let mut stack = Vec::new();
+        let stack = &mut scratch.stack;
 
         for cluster in &self.cylinder_clusters {
             let local_p0 = if cluster.identity_inverse {
@@ -381,12 +418,13 @@ impl OwnerIndex {
         n0: Vector3,
         upper_bound: Option<f64>,
         quantization_tolerance: f64,
+        scratch: &mut QueryScratch,
         out: &mut Vec<usize>,
     ) -> Option<usize> {
         out.clear();
         let p0_world = identity_point(p0);
         let mut pruned = 0_usize;
-        let mut stack = Vec::new();
+        let stack = &mut scratch.stack;
         let unit_n0 = n0.unit();
 
         for cluster in &self.cylinder_clusters {
@@ -402,16 +440,6 @@ impl OwnerIndex {
                 pruned = pruned.checked_add(cluster.items.len())?;
                 continue;
             };
-            let dot_limit =
-                CYLINDER_NORMAL_AXIS_DOT_LIMIT + cluster.max_eps + ROUNDING_ULPS * f64::EPSILON;
-            if local_n0.dot(cluster.axis).abs() > dot_limit {
-                pruned = pruned.checked_add(cluster.items.len())?;
-                continue;
-            }
-            let Some(bound) = upper_bound else {
-                out.extend(cluster.items.iter().map(|item| item.candidate_index));
-                continue;
-            };
             let local_p0 = if cluster.identity_inverse {
                 p0_world
             } else {
@@ -425,13 +453,32 @@ impl OwnerIndex {
             let p_u = local_vec.dot(cluster.u);
             let p_v = local_vec.dot(cluster.v);
             let p_norm = local_vec.norm();
-            let finite_query = local_p0.is_finite()
+            let finite_p = local_p0.is_finite()
                 && p_u.is_finite()
                 && p_v.is_finite()
                 && p_norm.is_finite()
-                && p_norm < INDEXED_SCALE_LIMIT
-                && bound.is_finite();
-            if !finite_query {
+                && p_norm < INDEXED_SCALE_LIMIT;
+            if finite_p && cluster.min_r > 0.0 {
+                let normal_perturb =
+                    ROUNDING_ULPS * f64::EPSILON * (p_norm + cluster.max_origin_norm)
+                        / cluster.min_r;
+                let dot_limit = CYLINDER_NORMAL_AXIS_DOT_LIMIT
+                    + cluster.max_eps
+                    + ROUNDING_ULPS * f64::EPSILON
+                    + normal_perturb;
+                if dot_limit.is_finite()
+                    && dot_limit < 1.0
+                    && local_n0.dot(cluster.axis).abs() > dot_limit
+                {
+                    pruned = pruned.checked_add(cluster.items.len())?;
+                    continue;
+                }
+            }
+            let Some(bound) = upper_bound else {
+                out.extend(cluster.items.iter().map(|item| item.candidate_index));
+                continue;
+            };
+            if !(finite_p && bound.is_finite()) {
                 out.extend(cluster.items.iter().map(|item| item.candidate_index));
                 continue;
             }
@@ -473,14 +520,19 @@ impl OwnerIndex {
         Some(pruned)
     }
 
-    /// Return candidate indices of normal-aligned cylinders ordered by
-    /// increasing 2D distance lower bound to `p0` (capped to `limit` probes)
-    /// to seed branch-and-bound in `approximate_surface_owner`.
-    pub(super) fn nearest_cylinder_seed(&self, p0: FinitePoint3, n0: Vector3) -> Option<usize> {
+    /// Return the single normal-aligned cylinder candidate with the smallest
+    /// 2D distance lower bound to `p0` to seed branch-and-bound in
+    /// `approximate_surface_owner`.
+    pub(super) fn nearest_cylinder_seed(
+        &self,
+        p0: FinitePoint3,
+        n0: Vector3,
+        scratch: &mut QueryScratch,
+    ) -> Option<usize> {
         let p0_world = identity_point(p0);
         let unit_n0 = n0.unit();
         let mut best: Option<(f64, usize)> = None;
-        let mut stack = Vec::new();
+        let stack = &mut scratch.stack;
         for cluster in &self.cylinder_clusters {
             let local_n0 = if cluster.identity_inverse {
                 unit_n0
@@ -493,11 +545,6 @@ impl OwnerIndex {
             let Some(local_n0) = local_n0 else {
                 continue;
             };
-            let dot_limit =
-                CYLINDER_NORMAL_AXIS_DOT_LIMIT + cluster.max_eps + ROUNDING_ULPS * f64::EPSILON;
-            if local_n0.dot(cluster.axis).abs() > dot_limit {
-                continue;
-            }
             let local_p0 = if cluster.identity_inverse {
                 p0_world
             } else {
@@ -517,6 +564,21 @@ impl OwnerIndex {
                 && p_norm < INDEXED_SCALE_LIMIT)
             {
                 continue;
+            }
+            if cluster.min_r > 0.0 {
+                let normal_perturb =
+                    ROUNDING_ULPS * f64::EPSILON * (p_norm + cluster.max_origin_norm)
+                        / cluster.min_r;
+                let dot_limit = CYLINDER_NORMAL_AXIS_DOT_LIMIT
+                    + cluster.max_eps
+                    + ROUNDING_ULPS * f64::EPSILON
+                    + normal_perturb;
+                if dot_limit.is_finite()
+                    && dot_limit < 1.0
+                    && local_n0.dot(cluster.axis).abs() > dot_limit
+                {
+                    continue;
+                }
             }
             stack.clear();
             stack.push(0_usize);
@@ -598,8 +660,15 @@ fn orthonormal_perp(axis: Vector3) -> Option<(Vector3, Vector3)> {
 
 fn cylinder_fields(
     cylinder: &cadmpeg_ir::geometry::analytic::CylinderSurface,
-) -> Option<(Vector3, Vector3, f64, f64)> {
-    let axis = canonical_axis(*cylinder.frame().axis().as_raw())?;
+) -> Option<(Vector3, Vector3, f64, f64, f64)> {
+    let raw_axis = *cylinder.frame().axis().as_raw();
+    let raw_axis_norm = raw_axis.norm();
+    if !raw_axis_norm.is_finite()
+        || (raw_axis_norm - 1.0).abs() > CYLINDER_AXIS_NORM_ULPS * f64::EPSILON
+    {
+        return None;
+    }
+    let axis = canonical_axis(raw_axis)?;
     let origin = cylinder.origin().get();
     let radius = cylinder.radius().get();
     if !origin.is_finite() || !radius.is_finite() || radius < 0.0 {
@@ -613,29 +682,37 @@ fn cylinder_fields(
         origin_vec.z - proj * axis.z,
     );
     let o_norm = o_i.norm();
-    let scale = o_norm.max(radius).max(origin_vec.norm());
-    if !o_i.is_finite() || !o_norm.is_finite() || scale >= INDEXED_SCALE_LIMIT {
+    let origin_norm = origin_vec.norm();
+    let scale = o_norm.max(origin_norm).max(radius);
+    if !o_i.is_finite()
+        || !o_norm.is_finite()
+        || !origin_norm.is_finite()
+        || scale >= INDEXED_SCALE_LIMIT
+    {
         return None;
     }
-    Some((axis, o_i, o_norm, radius))
+    Some((axis, o_i, o_norm, origin_norm, radius))
 }
 
-fn cyl_margin(eps: f64, p_norm: f64, o_norm: f64, radius: f64) -> f64 {
-    let scale = p_norm + o_norm + radius + 1.0;
+fn cyl_margin(eps: f64, p_norm: f64, o_norm: f64, origin_norm: f64, radius: f64) -> f64 {
+    // Keep `o_norm` separate from `origin_norm` so axial offsets only widen the
+    // rounding term (covering cancellation in `origin_vec - proj * axis`), not
+    // the `2 * eps` axis-tilt term.
+    let scale = p_norm + origin_norm + o_norm + radius + 1.0;
     2.0 * eps * (p_norm + o_norm) + ROUNDING_ULPS * f64::EPSILON * scale
 }
 
 impl CylinderItem {
     fn may_contain(self, p_u: f64, p_v: f64, p_norm: f64, q_tol: f64) -> bool {
         let dist = (p_u - self.o_u).hypot(p_v - self.o_v);
-        let margin = cyl_margin(self.eps, p_norm, self.o_norm, self.radius);
+        let margin = cyl_margin(self.eps, p_norm, self.o_norm, self.origin_norm, self.radius);
         let eff = self.tolerance.max(q_tol) + margin;
         !dist.is_finite() || !eff.is_finite() || (dist - self.radius).abs() <= eff
     }
 
     fn distance_lb(self, p_u: f64, p_v: f64, p_norm: f64) -> f64 {
         let dist = (p_u - self.o_u).hypot(p_v - self.o_v);
-        let margin = cyl_margin(self.eps, p_norm, self.o_norm, self.radius);
+        let margin = cyl_margin(self.eps, p_norm, self.o_norm, self.origin_norm, self.radius);
         let lb = (dist - self.radius).abs() - margin;
         if lb.is_finite() && lb > 0.0 {
             lb
@@ -647,7 +724,13 @@ impl CylinderItem {
 
 impl CylNode {
     fn may_contain(self, p_u: f64, p_v: f64, p_norm: f64, q_tol: f64) -> bool {
-        let margin = cyl_margin(self.max_eps, p_norm, self.max_o_norm, self.max_r);
+        let margin = cyl_margin(
+            self.max_eps,
+            p_norm,
+            self.max_o_norm,
+            self.max_origin_norm,
+            self.max_r,
+        );
         let eff = self.max_tol.max(q_tol) + margin;
         if !eff.is_finite() {
             return true;
@@ -661,7 +744,13 @@ impl CylNode {
     fn distance_lb(self, p_u: f64, p_v: f64, p_norm: f64) -> f64 {
         let dx = (self.min_u - p_u).max(p_u - self.max_u).max(0.0);
         let dy = (self.min_v - p_v).max(p_v - self.max_v).max(0.0);
-        let margin = cyl_margin(self.max_eps, p_norm, self.max_o_norm, self.max_r);
+        let margin = cyl_margin(
+            self.max_eps,
+            p_norm,
+            self.max_o_norm,
+            self.max_origin_norm,
+            self.max_r,
+        );
         let lb = dx.hypot(dy) - margin;
         if lb.is_finite() && lb > 0.0 {
             lb
@@ -684,6 +773,7 @@ fn build_cyl_node(
     let mut max_tol = 0.0_f64;
     let mut max_eps = 0.0_f64;
     let mut max_o_norm = 0.0_f64;
+    let mut max_origin_norm = 0.0_f64;
     let mut max_r = 0.0_f64;
     for item in &items[start..start + len] {
         min_u = min_u.min(item.o_u - item.radius);
@@ -693,6 +783,7 @@ fn build_cyl_node(
         max_tol = max_tol.max(item.tolerance);
         max_eps = max_eps.max(item.eps);
         max_o_norm = max_o_norm.max(item.o_norm);
+        max_origin_norm = max_origin_norm.max(item.origin_norm);
         max_r = max_r.max(item.radius);
     }
     let idx = nodes.len();
@@ -704,6 +795,7 @@ fn build_cyl_node(
         max_tol,
         max_eps,
         max_o_norm,
+        max_origin_norm,
         max_r,
         subtree_count: len,
         kind: NodeKind::Leaf { start, len },
@@ -801,11 +893,7 @@ fn box3d_may_contain(min: [f64; 3], max: [f64; 3], tol: f64, point: Point3, q_to
         && point.z <= max[2] + eff
 }
 
-fn inflate_bounds(
-    mut min: [f64; 3],
-    mut max: [f64; 3],
-    relative_margin: f64,
-) -> Option<([f64; 3], [f64; 3])> {
+fn box_scale(min: [f64; 3], max: [f64; 3]) -> Option<f64> {
     let mut scale = 1.0_f64;
     for axis in 0..3 {
         if !min[axis].is_finite() || !max[axis].is_finite() || min[axis] > max[axis] {
@@ -813,7 +901,17 @@ fn inflate_bounds(
         }
         scale = scale.max(min[axis].abs()).max(max[axis].abs());
     }
-    if scale >= INDEXED_SCALE_LIMIT {
+    (scale.is_finite() && scale < INDEXED_SCALE_LIMIT).then_some(scale)
+}
+
+fn inflate_bounds(
+    mut min: [f64; 3],
+    mut max: [f64; 3],
+    relative_margin: f64,
+    max_scale: f64,
+) -> Option<([f64; 3], [f64; 3])> {
+    let scale = max_scale.max(box_scale(min, max)?);
+    if !scale.is_finite() || scale >= INDEXED_SCALE_LIMIT {
         return None;
     }
     let pad = relative_margin * scale;
@@ -831,7 +929,13 @@ fn transform_box(
     min: [f64; 3],
     max: [f64; 3],
     transform: Transform,
-) -> Option<([f64; 3], [f64; 3])> {
+) -> Option<([f64; 3], [f64; 3], f64)> {
+    let pre_scale = box_scale(min, max)?;
+    let origin = transform.apply_point(Point3::new(0.0, 0.0, 0.0))?.get();
+    let t_scale = origin.x.abs().max(origin.y.abs()).max(origin.z.abs());
+    if !t_scale.is_finite() || t_scale >= INDEXED_SCALE_LIMIT {
+        return None;
+    }
     let mut out_min = [f64::INFINITY; 3];
     let mut out_max = [f64::NEG_INFINITY; 3];
     for ix in [min[0], max[0]] {
@@ -848,44 +952,52 @@ fn transform_box(
             }
         }
     }
-    Some((out_min, out_max))
+    let post_scale = box_scale(out_min, out_max)?;
+    Some((out_min, out_max, pre_scale.max(t_scale).max(post_scale)))
 }
 
-fn local_bounds_3d(surface: &SolvedSurfaceGeometry) -> Option<([f64; 3], [f64; 3], f64)> {
+fn local_bounds_3d(surface: &SolvedSurfaceGeometry) -> Option<([f64; 3], [f64; 3], f64, f64, f64)> {
     match surface {
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
             let b = PoleBox::of_surface(nurbs)?.bounds();
-            Some((
-                [b[0][0], b[1][0], b[2][0]],
-                [b[0][1], b[1][1], b[2][1]],
-                EPS_HULL_ROUNDING,
-            ))
+            let min = [b[0][0], b[1][0], b[2][0]];
+            let max = [b[0][1], b[1][1], b[2][1]];
+            let scale = box_scale(min, max)?;
+            Some((min, max, EPS_HULL_ROUNDING, scale, 1.0))
         }
         SolvedSurfaceGeometry::Sphere(sphere) => {
             let c = sphere.center().get();
             let r = sphere.radius().get().abs();
-            Some((
-                [c.x - r, c.y - r, c.z - r],
-                [c.x + r, c.y + r, c.z + r],
-                ROUNDING_ULPS * f64::EPSILON,
-            ))
+            let min = [c.x - r, c.y - r, c.z - r];
+            let max = [c.x + r, c.y + r, c.z + r];
+            let scale = box_scale(min, max)?;
+            Some((min, max, ROUNDING_ULPS * f64::EPSILON, scale, 1.0))
         }
         SolvedSurfaceGeometry::Torus(torus) => {
             let c = torus.center().get();
             let r = torus.major_radius().get().abs() + torus.minor_radius().get().abs();
-            Some((
-                [c.x - r, c.y - r, c.z - r],
-                [c.x + r, c.y + r, c.z + r],
-                ROUNDING_ULPS * f64::EPSILON,
-            ))
+            let min = [c.x - r, c.y - r, c.z - r];
+            let max = [c.x + r, c.y + r, c.z + r];
+            let scale = box_scale(min, max)?;
+            Some((min, max, ROUNDING_ULPS * f64::EPSILON, scale, 1.0))
         }
         SolvedSurfaceGeometry::Transformed(placed) => {
             if !placed.transform().is_proper_rigid() {
                 return None;
             }
-            let (min, max, margin) = local_bounds_3d(placed.basis())?;
-            let (min, max) = transform_box(min, max, *placed.transform())?;
-            Some((min, max, margin + ROUNDING_ULPS * f64::EPSILON))
+            let (min, max, margin, prev_scale, tol_scale) = local_bounds_3d(placed.basis())?;
+            let (min, max, step_scale) = transform_box(min, max, *placed.transform())?;
+            let next_tol_scale = tol_scale * RIGID_TOL_STRETCH;
+            if !next_tol_scale.is_finite() {
+                return None;
+            }
+            Some((
+                min,
+                max,
+                margin + ROUNDING_ULPS * f64::EPSILON,
+                prev_scale.max(step_scale),
+                next_tol_scale,
+            ))
         }
         _ => None,
     }
@@ -894,16 +1006,27 @@ fn local_bounds_3d(surface: &SolvedSurfaceGeometry) -> Option<([f64; 3], [f64; 3
 fn world_bounds_3d(
     surface: &SolvedSurfaceGeometry,
     body_transform: Option<Transform>,
-) -> Option<([f64; 3], [f64; 3])> {
-    let (min, max, margin) = local_bounds_3d(surface)?;
-    let (min, max, margin) = match body_transform {
+) -> Option<([f64; 3], [f64; 3], f64)> {
+    let (min, max, margin, max_scale, tol_scale) = local_bounds_3d(surface)?;
+    let (min, max, margin, max_scale, tol_scale) = match body_transform {
         Some(transform) => {
-            let (min, max) = transform_box(min, max, transform)?;
-            (min, max, margin + ROUNDING_ULPS * f64::EPSILON)
+            let (min, max, step_scale) = transform_box(min, max, transform)?;
+            let next_tol_scale = tol_scale * RIGID_TOL_STRETCH;
+            if !next_tol_scale.is_finite() {
+                return None;
+            }
+            (
+                min,
+                max,
+                margin + ROUNDING_ULPS * f64::EPSILON,
+                max_scale.max(step_scale),
+                next_tol_scale,
+            )
         }
-        None => (min, max, margin),
+        None => (min, max, margin, max_scale, tol_scale),
     };
-    inflate_bounds(min, max, margin)
+    let (min, max) = inflate_bounds(min, max, margin, max_scale)?;
+    Some((min, max, tol_scale))
 }
 
 #[cfg(test)]
@@ -966,8 +1089,9 @@ mod tests {
         let on_17 = FinitePoint3::new(Point3::new(170.0 + radial.x, radial.y, radial.z))
             .expect("finite point");
         let work = WorkBudget::new(1000);
+        let mut scratch = QueryScratch::default();
         let mut hits = Vec::new();
-        assert!(index.query_exact(on_17, 1.0e-5, &work, &mut hits));
+        assert!(index.query_exact(on_17, 1.0e-5, &work, &mut scratch, &mut hits));
         assert!(
             hits.contains(&17),
             "target cylinder 17 must survive pruning"
@@ -981,15 +1105,29 @@ mod tests {
         let axis_vec = *base_cyl.frame().axis().as_raw();
         let mut approx_hits = Vec::new();
         let pruned_aligned = index
-            .query_approx_candidates(on_17, axis_vec, None, 1.0e-5, &mut approx_hits)
+            .query_approx_candidates(
+                on_17,
+                axis_vec,
+                None,
+                1.0e-5,
+                &mut scratch,
+                &mut approx_hits,
+            )
             .expect("pruned count");
         assert_eq!(pruned_aligned, 32);
         assert!(approx_hits.is_empty());
         // Verify approximate query accepts a perpendicular normal and seeds cylinder #17.
-        let seed = index.nearest_cylinder_seed(on_17, radial);
+        let seed = index.nearest_cylinder_seed(on_17, radial, &mut scratch);
         assert_eq!(seed, Some(17));
         let pruned_perp = index
-            .query_approx_candidates(on_17, radial, Some(0.01), 1.0e-5, &mut approx_hits)
+            .query_approx_candidates(
+                on_17,
+                radial,
+                Some(0.01),
+                1.0e-5,
+                &mut scratch,
+                &mut approx_hits,
+            )
             .expect("pruned count");
         assert!(pruned_perp >= 28);
         assert!(approx_hits.contains(&17));
@@ -1020,14 +1158,368 @@ mod tests {
             cadmpeg_ir::units::FiniteVector3::new(Vector3::new(20.0, -30.0, 40.0))
                 .expect("finite translation"),
         );
-        let (s_min, s_max) = world_bounds_3d(&sphere, Some(shift)).expect("sphere bounds");
+        let (s_min, s_max, _) = world_bounds_3d(&sphere, Some(shift)).expect("sphere bounds");
         assert!(s_min[0] <= 18.5 && s_max[0] >= 23.5);
         assert!(s_min[1] <= -30.5 && s_max[1] >= -25.5);
         assert!(s_min[2] <= 40.5 && s_max[2] >= 45.5);
 
-        let (t_min, t_max) = world_bounds_3d(&torus, Some(shift)).expect("torus bounds");
+        let (t_min, t_max, _) = world_bounds_3d(&torus, Some(shift)).expect("torus bounds");
         assert!(t_min[0] <= 4.5 && t_max[0] >= 27.5);
         assert!(t_min[1] <= -41.5 && t_max[1] >= -18.5);
         assert!(t_min[2] <= 33.5 && t_max[2] >= 56.5);
+    }
+
+    #[test]
+    fn mixed_surfaces_preserve_linear_scan_hits_including_large_axial_offsets() {
+        use cadmpeg_ir::geometry::analytic::PlaneSurface;
+        use cadmpeg_ir::geometry::PlacedSurface;
+        use cadmpeg_ir::units::FiniteVector3;
+
+        let face_id: FaceId = Identity::new("test:bvh:mix#0").expect("face id").into();
+        let body_id: BodyId = Identity::new("test:bvh:body#0").expect("body id").into();
+        let ref_dir = Vector3::new(0.0, 1.0, 0.0);
+        let radius = 1.25_f64;
+
+        let mut geometries = Vec::new();
+        let mut transforms = Vec::new();
+        let shift = Transform::identity()
+            .with_translation(FiniteVector3::new(Vector3::new(15.0, -4.0, 2.0)).expect("shift"));
+
+        // 20 cylinders sharing `diag` axis, including huge axial offsets that cancel in `o_i`.
+        for i in 0..20_u32 {
+            let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+            let jitter = 1.0e-13 * f64::from(i);
+            let axis = Vector3::new(sign * (1.0 + jitter), 0.0, sign * (1.0 - jitter))
+                .unit()
+                .expect("axis");
+            let origin = if i == 3 {
+                // Huge axial offset along `diag`: perpendicular offset cancels down near zero.
+                Point3::new(1.0e10, 0.0, 1.0e10)
+            } else if i == 7 {
+                Point3::new(-1.0e9, 0.0, -1.0e9)
+            } else {
+                Point3::new(0.0, f64::from(i) * 8.0, 0.0)
+            };
+            let cyl = CylinderSurface::try_new(origin, axis, ref_dir, radius).expect("cyl");
+            geometries.push(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                cyl,
+            )));
+            transforms.push(None);
+        }
+        // Sphere, torus, proper-rigid transformed sphere, and fallback plane.
+        let sphere = SphereSurface::try_new(
+            Point3::new(0.0, 5.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .expect("sphere");
+        geometries.push(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+            sphere.clone(),
+        )));
+        transforms.push(None);
+
+        let torus = TorusSurface::try_new(
+            Point3::new(-10.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            4.0,
+            0.5,
+        )
+        .expect("torus");
+        geometries.push(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)));
+        transforms.push(None);
+
+        let placed = PlacedSurface::try_new(Box::new(SolvedSurfaceGeometry::Sphere(sphere)), shift)
+            .expect("transformed sphere");
+        geometries.push(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+            placed,
+        )));
+        transforms.push(None);
+
+        let plane = PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .expect("plane");
+        geometries.push(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)));
+        transforms.push(None);
+
+        let candidates: Vec<_> = geometries
+            .iter()
+            .map(|surface| SurfaceCandidate {
+                face: &face_id,
+                body: &body_id,
+                surface,
+                tolerance: 1.0e-6,
+                inverse: Transform::identity(),
+                identity_inverse: true,
+                trim: None,
+                patch_boxes: None,
+            })
+            .collect();
+        let index = OwnerIndex::build(&candidates, &transforms);
+        assert_eq!(index.cylinder_clusters.len(), 1);
+        assert_eq!(index.fallback.len(), 1);
+
+        let q_tol = 1.0e-5;
+        let queries = [
+            // On cylinder #3 (cancelled 1e10 axial offset) with normal = ref_dir.
+            (Point3::new(0.0, radius, 0.0), ref_dir, 3_usize),
+            // On cylinder #7 (cancelled -1e9 axial offset) with normal = ref_dir.
+            (Point3::new(5.0, radius, 5.0), ref_dir, 7_usize),
+            // On cylinder #15 (y = 120) with normal = ref_dir.
+            (Point3::new(0.0, 120.0 + radius, 0.0), ref_dir, 15_usize),
+            // On sphere (idx 20).
+            (Point3::new(2.0, 5.0, 0.0), Vector3::new(1.0, 0.0, 0.0), 20),
+            // On torus (idx 21).
+            (Point3::new(-5.5, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0), 21),
+            // On transformed sphere (idx 22): center (15, 1, 2), radius 2.
+            (Point3::new(17.0, 1.0, 2.0), Vector3::new(1.0, 0.0, 0.0), 22),
+            // On fallback plane (idx 23).
+            (
+                Point3::new(50.0, 50.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                23,
+            ),
+        ];
+
+        let mut scratch = QueryScratch::default();
+        for (pt, nrm, must_hit) in queries {
+            let p0 = FinitePoint3::new(pt).expect("finite point");
+            let work = WorkBudget::new(1000);
+            let mut exact_hits = Vec::new();
+            assert!(index.query_exact(p0, q_tol, &work, &mut scratch, &mut exact_hits));
+            assert!(exact_hits.windows(2).all(|w| w[0] < w[1]));
+            assert!(
+                exact_hits.contains(&must_hit),
+                "query {pt:?} missed target {must_hit}: {exact_hits:?}"
+            );
+            // Verify brute-force linear-scan exact hits are a subset of indexed hits.
+            let p_vec = Vector3::new(pt.x, pt.y, pt.z);
+            for (idx, geom) in geometries.iter().enumerate() {
+                let on_surface = match geom.solved().expect("solved") {
+                    SolvedSurfaceGeometry::Cylinder(c) => {
+                        let o = c.origin().get();
+                        let ax = *c.frame().axis().as_raw();
+                        let d = Vector3::new(pt.x - o.x, pt.y - o.y, pt.z - o.z);
+                        let proj = d.dot(ax);
+                        let perp =
+                            Vector3::new(d.x - proj * ax.x, d.y - proj * ax.y, d.z - proj * ax.z)
+                                .norm();
+                        (perp - c.radius().get()).abs() <= q_tol
+                    }
+                    SolvedSurfaceGeometry::Sphere(s) => {
+                        let c = s.center().get();
+                        (Vector3::new(pt.x - c.x, pt.y - c.y, pt.z - c.z).norm() - s.radius().get())
+                            .abs()
+                            <= q_tol
+                    }
+                    SolvedSurfaceGeometry::Torus(t) => {
+                        let c = t.center().get();
+                        let d = Vector3::new(pt.x - c.x, pt.y - c.y, pt.z - c.z);
+                        let r_xy = d.x.hypot(d.z);
+                        ((r_xy - t.major_radius().get()).hypot(d.y) - t.minor_radius().get()).abs()
+                            <= q_tol
+                    }
+                    SolvedSurfaceGeometry::Transformed(tr) => {
+                        let inv = tr.transform().try_inverse_affine().expect("inv");
+                        let lp = inv.apply_point(pt).expect("lp").get();
+                        let SolvedSurfaceGeometry::Sphere(s) = tr.basis() else {
+                            continue;
+                        };
+                        let c = s.center().get();
+                        (Vector3::new(lp.x - c.x, lp.y - c.y, lp.z - c.z).norm() - s.radius().get())
+                            .abs()
+                            <= q_tol
+                    }
+                    SolvedSurfaceGeometry::Plane(pl) => {
+                        let o = pl.origin().get();
+                        let n = *pl.frame().axis().as_raw();
+                        (p_vec.dot(n) - Vector3::new(o.x, o.y, o.z).dot(n)).abs() <= q_tol
+                    }
+                    _ => continue,
+                };
+                if on_surface {
+                    assert!(
+                        exact_hits.contains(&idx),
+                        "query {pt:?} dropped brute-force hit {idx}: {exact_hits:?}"
+                    );
+                }
+            }
+
+            let mut approx_hits = Vec::new();
+            let pruned = index
+                .query_approx_candidates(p0, nrm, Some(0.05), q_tol, &mut scratch, &mut approx_hits)
+                .expect("approx pruned");
+            assert!(approx_hits.windows(2).all(|w| w[0] < w[1]));
+            assert!(
+                approx_hits.contains(&must_hit),
+                "approx query {pt:?} missed target {must_hit}: {approx_hits:?} (pruned={pruned})"
+            );
+        }
+
+        // Tiny work budget must exhaust rather than bypass `work_limit`.
+        let tiny_work = WorkBudget::new(1);
+        let far_point = FinitePoint3::new(Point3::new(0.0, 120.0 + radius, 0.0)).expect("far");
+        let mut out = Vec::new();
+        assert!(!index.query_exact(far_point, q_tol, &tiny_work, &mut scratch, &mut out));
+        assert!(tiny_work.exhausted());
+    }
+
+    #[test]
+    fn eps_unit_frame_cylinder_routes_to_fallback_and_survives_queries() {
+        let face_id: FaceId = Identity::new("test:bvh:unit#0").expect("face id").into();
+        let body_id: BodyId = Identity::new("test:bvh:body#0").expect("body id").into();
+        let mut geometries = Vec::new();
+        for i in 0..16_u32 {
+            let cyl = CylinderSurface::try_new(
+                Point3::new(0.0, f64::from(i) * 10.0, 0.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                Vector3::new(0.0, 1.0, 0.0),
+                1.0,
+            )
+            .expect("unit cylinder");
+            geometries.push(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                cyl,
+            )));
+        }
+        // Admitted by `EPS_UNIT_FRAME = 1e-9` but non-unit beyond `8 * EPSILON`.
+        let non_unit_cyl = CylinderSurface::try_new(
+            Point3::new(1.0e6, 0.0, 0.0),
+            Vector3::new(1.0 + 0.5e-9, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            1.0,
+        )
+        .expect("non-unit cylinder admitted by EPS_UNIT_FRAME");
+        geometries.push(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            non_unit_cyl,
+        )));
+
+        let candidates: Vec<_> = geometries
+            .iter()
+            .map(|surface| SurfaceCandidate {
+                face: &face_id,
+                body: &body_id,
+                surface,
+                tolerance: 1.0e-6,
+                inverse: Transform::identity(),
+                identity_inverse: true,
+                trim: None,
+                patch_boxes: None,
+            })
+            .collect();
+        let transforms = vec![None; candidates.len()];
+        let index = OwnerIndex::build(&candidates, &transforms);
+        assert_eq!(index.cylinder_clusters.len(), 1);
+        assert_eq!(index.fallback, vec![16]);
+
+        let p0 = FinitePoint3::new(Point3::new(0.0, 1.0 - 2.0e-6, 0.0)).expect("p0");
+        let n0 = Vector3::new(0.0, 1.0, 0.0);
+        let work = WorkBudget::new(1000);
+        let mut scratch = QueryScratch::default();
+        let mut hits = Vec::new();
+        assert!(index.query_exact(p0, 1.0e-6, &work, &mut scratch, &mut hits));
+        assert!(hits.contains(&16));
+
+        let mut approx_hits = Vec::new();
+        index
+            .query_approx_candidates(p0, n0, Some(1.0e-6), 1.0e-6, &mut scratch, &mut approx_hits)
+            .expect("approx pruned");
+        assert!(approx_hits.contains(&16));
+    }
+
+    #[test]
+    fn pre_transform_cancellation_and_extreme_scale_stay_conservative() {
+        use cadmpeg_ir::geometry::PlacedSurface;
+        use cadmpeg_ir::units::FiniteVector3;
+
+        let big_sphere = SphereSurface::try_new(
+            Point3::new(1.0e12, 1.0e12, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("big sphere");
+        let cancel_shift = Transform::identity().with_translation(
+            FiniteVector3::new(Vector3::new(-1.0e12, -1.0e12, 0.0)).expect("cancel shift"),
+        );
+        let placed_big = SolvedSurfaceGeometry::Transformed(
+            PlacedSurface::try_new(
+                Box::new(SolvedSurfaceGeometry::Sphere(big_sphere)),
+                cancel_shift,
+            )
+            .expect("placed big"),
+        );
+        let (min, max, _) = world_bounds_3d(&placed_big, None).expect("cancelled bounds");
+        assert!(
+            min[0] <= -1.0 - 1.0e-4 && max[0] >= 1.0 + 1.0e-4,
+            "pre-transform cancellation must widen margin: {min:?}..{max:?}"
+        );
+
+        let huge_sphere = SphereSurface::try_new(
+            Point3::new(1.0e155, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("huge sphere");
+        let huge_cancel = Transform::identity()
+            .with_translation(FiniteVector3::new(Vector3::new(-1.0e155, 0.0, 0.0)).expect("shift"));
+        let placed_huge = SolvedSurfaceGeometry::Transformed(
+            PlacedSurface::try_new(
+                Box::new(SolvedSurfaceGeometry::Sphere(huge_sphere)),
+                huge_cancel,
+            )
+            .expect("placed huge"),
+        );
+        assert!(
+            world_bounds_3d(&placed_huge, None).is_none(),
+            "extreme pre-transform scale must disable pruning even when translated back near origin"
+        );
+    }
+
+    #[test]
+    fn transformed_box_tolerance_covers_eps_rigid_stretch() {
+        use cadmpeg_ir::geometry::PlacedSurface;
+
+        let face_id: FaceId = Identity::new("test:bvh:rigid#0").expect("face id").into();
+        let body_id: BodyId = Identity::new("test:bvh:body#0").expect("body id").into();
+        let sphere = SphereSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("sphere");
+        let stretched = Transform::from_columns([
+            Vector3::new(1.0 + 0.2e-9, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+        ])
+        .expect("stretched transform");
+        assert!(stretched.is_proper_rigid());
+        let placed = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+            PlacedSurface::try_new(Box::new(SolvedSurfaceGeometry::Sphere(sphere)), stretched)
+                .expect("placed stretched"),
+        ));
+        let candidates = [SurfaceCandidate {
+            face: &face_id,
+            body: &body_id,
+            surface: &placed,
+            tolerance: 1.0,
+            inverse: Transform::identity(),
+            identity_inverse: true,
+            trim: None,
+            patch_boxes: None,
+        }];
+        let index = OwnerIndex::build(&candidates, &[None]);
+        assert_eq!(index.bounded_3d.items.len(), 1);
+        assert!(
+            index.bounded_3d.items[0].tolerance >= 1.0 + 1.0e-9,
+            "stored tolerance {} must cover EPS_RIGID stretch",
+            index.bounded_3d.items[0].tolerance
+        );
     }
 }

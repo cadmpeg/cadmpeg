@@ -1228,6 +1228,7 @@ fn assign_unique_surface_owners_with_workers(
         candidate.patch_boxes = boxes;
     }
     let owner_index = owner_index::OwnerIndex::build(&candidates, &body_transforms);
+    drop(body_transforms);
 
     let solves = cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default();
     let target_indices: Vec<usize> = ir
@@ -1358,9 +1359,16 @@ fn find_mesh_surface_owner(
     let quantization_tolerance =
         coordinate_scale * f64::from(f32::EPSILON) * DISPLAY_QUANTIZATION_ULPS
             + EPS_DISPLAY_QUANTIZATION;
+    let mut scratch = owner_index::QueryScratch::default();
     let mut query_candidates = Vec::new();
     if let Some(&p0) = samples.vertices.first() {
-        if !owner_index.query_exact(p0, quantization_tolerance, work, &mut query_candidates) {
+        if !owner_index.query_exact(
+            p0,
+            quantization_tolerance,
+            work,
+            &mut scratch,
+            &mut query_candidates,
+        ) {
             return Ok(MeshOwnerMatch::Unmatched);
         }
     }
@@ -1442,6 +1450,8 @@ fn find_mesh_surface_owner(
                 owner_index,
                 quantization_tolerance,
                 work,
+                &mut scratch,
+                &mut query_candidates,
             )?;
             if work.exhausted() {
                 return Ok(MeshOwnerMatch::Unmatched);
@@ -1464,6 +1474,8 @@ fn approximate_surface_owner(
     owner_index: &owner_index::OwnerIndex,
     quantization_tolerance: f64,
     work: &WorkBudget,
+    scratch: &mut owner_index::QueryScratch,
+    query_indices: &mut Vec<usize>,
 ) -> Result<Option<(usize, f64)>, cadmpeg_core::CodecError> {
     if mesh.normals.len() != mesh.vertices.len() || mesh.normals.is_empty() {
         return Ok(None);
@@ -1526,22 +1538,22 @@ fn approximate_surface_owner(
 
     let p0 = mesh.vertices[0];
     let n0 = mesh.normals[0].get();
-    let seed_bound = owner_index
-        .nearest_cylinder_seed(p0, n0)
-        .map(eval_candidate)
-        .transpose()?
-        .flatten()
-        .map(|(_, residual)| residual);
+    let seed_idx = owner_index.nearest_cylinder_seed(p0, n0, scratch);
+    let mut seed_fit = match seed_idx {
+        Some(idx) => eval_candidate(idx)?,
+        None => None,
+    };
+    let seed_bound = seed_fit.map(|(_, residual)| residual);
     if work.exhausted() {
         return Ok(None);
     }
-    let mut query_indices = Vec::new();
     let Some(pruned) = owner_index.query_approx_candidates(
         p0,
         n0,
         seed_bound,
         quantization_tolerance,
-        &mut query_indices,
+        scratch,
+        query_indices,
     ) else {
         work.exhaust();
         return Ok(None);
@@ -1550,7 +1562,13 @@ fn approximate_surface_owner(
         return Ok(None);
     }
     let mut fits = Vec::new();
-    for index in query_indices {
+    for &index in query_indices.iter() {
+        if seed_idx == Some(index) {
+            if let Some(fit) = seed_fit.take() {
+                fits.push(fit);
+            }
+            continue;
+        }
         if let Some(fit) = eval_candidate(index)? {
             fits.push(fit);
         }
