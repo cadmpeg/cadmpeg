@@ -176,11 +176,13 @@ impl Area {
     }
 
     pub(super) fn is_interior(&self, point: Point2, tolerance: f64) -> bool {
-        self.holds(point, tolerance) == Some(true)
-            && self
-                .pieces
-                .iter()
-                .all(|piece| piece.distance(point) > tolerance)
+        self.holds(point, tolerance) == Some(true) && self.is_off_outline(point, tolerance)
+    }
+
+    pub(super) fn is_off_outline(&self, point: Point2, tolerance: f64) -> bool {
+        self.pieces
+            .iter()
+            .all(|piece| piece.distance(point) > tolerance)
     }
 }
 
