@@ -118,7 +118,14 @@ pub(crate) fn shell_thickness(
     dimensions: &[ModelDimension],
     feature_id: u32,
 ) -> Option<PositiveReal> {
-    sole_owned_dimension(dimensions, feature_id, SHELL_WALL_DIMENSION_KIND)
+    let mut owned = dimensions.iter().filter(|row| {
+        row.feature_id == Some(feature_id) && row.dim_type == SHELL_WALL_DIMENSION_KIND
+    });
+    let row = owned.next()?;
+    if owned.next().is_some() {
+        return None;
+    }
+    PositiveReal::new(row.value?)
 }
 
 fn sole_owned_dimension(

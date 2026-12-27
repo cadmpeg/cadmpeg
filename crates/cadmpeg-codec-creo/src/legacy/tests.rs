@@ -811,3 +811,25 @@ fn model_name_rejects_case_insensitive_null_placeholder() {
         Some("PART1".to_string())
     );
 }
+
+#[test]
+fn numeric_array_joins_child_rows_only_for_extent_one() {
+    let data = b"@value 1 1\n0 1 [2]\n1 1 7\n1 1 8\n";
+    let persistence = scan(data, std::iter::once(0..data.len())).expect("valid scope");
+    assert_eq!(
+        persistence
+            .integer_values
+            .rows
+            .iter()
+            .map(|row| row.payload.clone())
+            .collect::<Vec<_>>(),
+        [
+            IntegerPayload::Empty {
+                dimensions: vec![2]
+            },
+            IntegerPayload::Scalar { value: 7 },
+            IntegerPayload::Scalar { value: 8 },
+        ]
+    );
+    assert!(persistence.integer_values.unresolved.is_empty());
+}

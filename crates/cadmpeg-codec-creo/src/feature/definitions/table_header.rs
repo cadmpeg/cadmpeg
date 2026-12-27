@@ -46,4 +46,16 @@ impl<'a> TableHeader<'a> {
     pub(super) fn sole(payload: &'a [u8], start: usize, end: usize, class: u32) -> Option<Self> {
         exactly_one(Self::all(payload, start, end).filter(|header| header.class == class))
     }
+
+    pub(super) fn sole_positional(
+        payload: &'a [u8],
+        start: usize,
+        end: usize,
+        class: u32,
+    ) -> Option<(Self, usize)> {
+        let header = Self::sole(payload, start, end, class)?;
+        (payload.get(header.rows_start) == Some(&psb::token::ENTITY_REF)).then_some(())?;
+        let (_, rows_start) = psb::reference_id(payload, header.rows_start + 1).ok()?;
+        Some((header, rows_start))
+    }
 }

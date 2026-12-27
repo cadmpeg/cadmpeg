@@ -324,7 +324,7 @@ pub(super) fn row_spans(payload: &[u8], feature_ids: &BTreeSet<u32>) -> Vec<(usi
     starts.sort_unstable_by(Ord::cmp);
     let mut seen_ids = BTreeSet::new();
     let mut seen_schema_classes = BTreeSet::new();
-    let mut retained_starts = Vec::new();
+    let mut retained_spans = Vec::new();
     for (index, &(start, id, hole)) in starts.iter().enumerate() {
         let candidate_end = starts
             .get(index + 1)
@@ -337,17 +337,10 @@ pub(super) fn row_spans(payload: &[u8], feature_ids: &BTreeSet<u32>) -> Vec<(usi
         let has_new_schema_class =
             schema_class.is_some_and(|schema_class| seen_schema_classes.insert((id, schema_class)));
         if first_for_id || has_new_schema_class {
-            retained_starts.push((start, id));
+            retained_spans.push((start, candidate_end, id));
         }
     }
-    let mut spans = Vec::new();
-    for (index, &(start, id)) in retained_starts.iter().enumerate() {
-        let end = retained_starts
-            .get(index + 1)
-            .map_or(payload.len(), |&(next, _)| next);
-        spans.push((start, end, id));
-    }
-    spans
+    retained_spans
 }
 
 fn row_root_schema_class(payload: &[u8], start: usize, end: usize) -> Option<SchemaClass> {
@@ -1406,12 +1399,14 @@ pub(crate) fn surface_merge_replay_affected_ids(
                 u32::try_from(edges.len()),
                 u32::try_from(quilts.len()),
             ) else {
+                *state = [None; 3];
                 continue;
             };
             *state = [Some(geometry_count), Some(edge_count), Some(quilt_count)];
             continue;
         }
         let Some(decoded) = positional_surface_merge_affected_ids(row, *state) else {
+            *state = [None; 3];
             continue;
         };
         let record = decoded?;
@@ -1420,6 +1415,7 @@ pub(crate) fn surface_merge_replay_affected_ids(
             u32::try_from(record.edge_ids.len()),
             u32::try_from(record.quilt_ids.len()),
         ) else {
+            *state = [None; 3];
             continue;
         };
         *state = [Some(geometry_count), Some(edge_count), Some(quilt_count)];

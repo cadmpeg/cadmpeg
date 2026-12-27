@@ -125,6 +125,19 @@ impl<'a> ObjectTree<'a> {
         }
         Some(rows)
     }
+
+    pub(crate) fn array_elements(
+        &self,
+        parent: Option<usize>,
+        name: &str,
+    ) -> Option<Vec<&'a ObjectRecord>> {
+        let array = self.child(parent, name)?;
+        let ObjectPayload::Array { dimensions, .. } = &array.payload else {
+            return None;
+        };
+        (dimensions.len() == 1).then_some(())?;
+        self.elements(array)
+    }
 }
 
 const PRINCIPAL_UNIT_NAME: &str = "principal_sys_units";
@@ -215,8 +228,7 @@ pub(crate) struct NumericRun<T> {
 }
 
 /// Complete semantic payload of one numeric legacy value row.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "form", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NumericPayload<T> {
     /// One scalar value.
     Scalar {
@@ -232,9 +244,37 @@ pub(crate) enum NumericPayload<T> {
     },
 }
 
+impl<T: Serialize> Serialize for NumericPayload<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let count = match self {
+            Self::Array(_) => 3,
+            Self::Scalar { .. } | Self::Empty { .. } => 2,
+        };
+        let mut wire = serializer.serialize_struct("NumericPayload", count)?;
+        match self {
+            Self::Scalar { value } => {
+                wire.serialize_field("form", "scalar")?;
+                wire.serialize_field("value", value)?;
+            }
+            Self::Array(array) => {
+                wire.serialize_field("dimensions", array.dimensions())?;
+                wire.serialize_field("form", "array")?;
+                wire.serialize_field("runs", array.runs())?;
+            }
+            Self::Empty { dimensions } => {
+                wire.serialize_field("dimensions", dimensions)?;
+                wire.serialize_field("form", "empty")?;
+            }
+        }
+        wire.end()
+    }
+}
+
 impl<T> NumericPayload<T> {
     pub(crate) fn array(dimensions: Vec<u32>, runs: Vec<NumericRun<T>>) -> Option<Self> {
-        numeric_array::NumericArray::try_new(dimensions, runs).map(Self::Array)
+        numeric_array::NumericArray::try_new(dimensions, runs)
+            .ok()
+            .map(Self::Array)
     }
 
     pub(crate) fn scalar(&self) -> Option<&T> {
@@ -373,27 +413,23 @@ impl Serialize for ObjectPayload {
                 _ => 1,
             },
         )?;
-        wire.serialize_field(
-            "form",
-            match self {
-                Self::Arrow => "arrow",
-                Self::Inline => "inline",
-                Self::Null => "null",
-                Self::Array { .. } => "array",
-                Self::Opaque { .. } => "opaque",
-            },
-        )?;
         match self {
+            Self::Arrow => wire.serialize_field("form", "arrow")?,
+            Self::Inline => wire.serialize_field("form", "inline")?,
+            Self::Null => wire.serialize_field("form", "null")?,
             Self::Array {
                 dimensions,
                 elements,
             } => {
+                wire.serialize_field("complete", &self.is_complete())?;
                 wire.serialize_field("dimensions", dimensions)?;
                 wire.serialize_field("elements", elements)?;
-                wire.serialize_field("complete", &self.is_complete())?;
+                wire.serialize_field("form", "array")?;
             }
-            Self::Opaque { bytes } => wire.serialize_field("bytes", bytes)?,
-            _ => {}
+            Self::Opaque { bytes } => {
+                wire.serialize_field("bytes", bytes)?;
+                wire.serialize_field("form", "opaque")?;
+            }
         }
         wire.end()
     }
@@ -411,8 +447,7 @@ pub(crate) struct ObjectRecord {
 }
 
 /// One legacy byte string or null element.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "form", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StringValue {
     /// The `NULL` token.
     Null,
@@ -433,6 +468,34 @@ pub(crate) enum StringValue {
         /// Exact uninterpreted source bytes.
         bytes: NativeBytes<Vec<u8>>,
     },
+}
+
+impl Serialize for StringValue {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let count = match self {
+            Self::Null => 1,
+            Self::Utf8 { .. } | Self::Bytes { .. } => 2,
+            Self::EucJp { .. } => 3,
+        };
+        let mut wire = serializer.serialize_struct("StringValue", count)?;
+        match self {
+            Self::Null => wire.serialize_field("form", "null")?,
+            Self::Utf8 { text } => {
+                wire.serialize_field("form", "utf8")?;
+                wire.serialize_field("text", text)?;
+            }
+            Self::EucJp { text, bytes } => {
+                wire.serialize_field("bytes", bytes)?;
+                wire.serialize_field("form", "euc_jp")?;
+                wire.serialize_field("text", text)?;
+            }
+            Self::Bytes { bytes } => {
+                wire.serialize_field("bytes", bytes)?;
+                wire.serialize_field("form", "bytes")?;
+            }
+        }
+        wire.end()
+    }
 }
 
 impl StringValue {
@@ -477,8 +540,9 @@ impl Serialize for StringPayload {
             Self::Array {
                 dimensions, values, ..
             } => {
-                wire.serialize_field("form", "array")?;
+                wire.serialize_field("complete", &self.is_complete())?;
                 wire.serialize_field("dimensions", dimensions)?;
+                wire.serialize_field("form", "array")?;
                 wire.serialize_field(
                     "values",
                     &values
@@ -486,7 +550,6 @@ impl Serialize for StringPayload {
                         .filter_map(|value| value.as_ref().ok())
                         .collect::<Vec<_>>(),
                 )?;
-                wire.serialize_field("complete", &self.is_complete())?;
             }
         }
         wire.end()
@@ -507,37 +570,30 @@ impl StringPayload {
         )
     }
 
-    fn has_wrong_element_count(&self) -> bool {
+    fn decoded_array_counts(&self) -> Option<(usize, usize)> {
         let Self::Array {
             dimensions,
             values,
             continuation: None,
         } = self
         else {
-            return false;
+            return None;
         };
-        values.iter().all(Result::is_ok)
-            && dimensions
-                .first()
-                .and_then(|dimension| usize::try_from(*dimension).ok())
-                .is_some_and(|count| count != values.len())
+        if !values.iter().all(Result::is_ok) {
+            return None;
+        }
+        let declared = usize::try_from(*dimensions.first()?).ok()?;
+        Some((declared, values.len()))
+    }
+
+    fn has_wrong_element_count(&self) -> bool {
+        self.decoded_array_counts()
+            .is_some_and(|(declared, actual)| declared != actual)
     }
 
     fn is_complete(&self) -> bool {
-        let Self::Array {
-            dimensions,
-            values,
-            continuation,
-        } = self
-        else {
-            return false;
-        };
-        continuation.is_none()
-            && dimensions
-                .first()
-                .and_then(|dimension| usize::try_from(*dimension).ok())
-                .is_some_and(|count| count == values.len())
-            && values.iter().all(Result::is_ok)
+        self.decoded_array_counts()
+            .is_some_and(|(declared, actual)| declared == actual)
     }
 
     pub(crate) fn unread_continuation_count(&self) -> usize {
@@ -729,7 +785,7 @@ impl Persistence {
                     return None;
                 };
                 let text = value.text()?.trim();
-                (!text.is_empty()).then_some((record, text))
+                (!text.is_empty() && !text.eq_ignore_ascii_case("NULL")).then_some((record, text))
             })
             .collect()
     }
@@ -765,7 +821,6 @@ impl Persistence {
     pub(crate) fn first_source_model_name(&self) -> Option<(String, usize)> {
         self.model_names(false)
             .into_iter()
-            .filter(|(_, text)| !text.eq_ignore_ascii_case("NULL"))
             .min_by_key(|(record, _)| record.offset)
             .map(|(record, text)| (text.to_owned(), record.offset))
     }
@@ -826,22 +881,21 @@ impl Persistence {
             .filter(|record| record.name == PRINCIPAL_UNIT_NAME)
         {
             found = true;
-            if candidate.is_some() {
-                return None;
-            }
-            candidate = match &record.payload {
+            let system = match &record.payload {
                 StringPayload::Scalar {
                     value: StringValue::Utf8 { text },
                 } if text == MILLIMETER_NEWTON_SECOND => {
-                    Some(PrincipalUnitSystem::MillimeterNewtonSecond)
+                    PrincipalUnitSystem::MillimeterNewtonSecond
                 }
                 StringPayload::Scalar {
                     value: StringValue::Utf8 { text },
-                } if text == INCH_POUND_MASS_SECOND => {
-                    Some(PrincipalUnitSystem::InchPoundMassSecond)
-                }
+                } if text == INCH_POUND_MASS_SECOND => PrincipalUnitSystem::InchPoundMassSecond,
                 _ => return None,
             };
+            if candidate.is_some_and(|existing| existing != system) {
+                return None;
+            }
+            candidate = Some(system);
         }
         if found {
             candidate
@@ -1000,20 +1054,23 @@ fn is_unsigned_integer(bytes: &[u8]) -> bool {
     unsigned_integer(bytes).is_some()
 }
 
-fn signed_integer(bytes: &[u8]) -> Option<i32> {
+fn parse_decimal<T: std::str::FromStr>(bytes: &[u8], allow_sign: bool) -> Option<T> {
     let text = std::str::from_utf8(bytes).ok()?;
-    if !is_decimal_digits(text.strip_prefix('-').unwrap_or(text)) {
-        return None;
-    }
+    let digits = if allow_sign {
+        text.strip_prefix('-').unwrap_or(text)
+    } else {
+        text
+    };
+    is_decimal_digits(digits).then_some(())?;
     text.parse().ok()
 }
 
+fn signed_integer(bytes: &[u8]) -> Option<i32> {
+    parse_decimal(bytes, true)
+}
+
 fn unsigned_integer(bytes: &[u8]) -> Option<u32> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    if !is_decimal_digits(text) {
-        return None;
-    }
-    text.parse().ok()
+    parse_decimal(bytes, false)
 }
 
 fn array_dimensions(bytes: &[u8]) -> Option<Vec<u32>> {
@@ -1028,16 +1085,6 @@ fn array_dimensions(bytes: &[u8]) -> Option<Vec<u32>> {
         cursor = after_dimension + 1;
     }
     (!dimensions.is_empty() && cursor == bytes.len()).then_some(dimensions)
-}
-
-fn runs_break_extents<T>(dimensions: &[u32], runs: &[NumericRun<T>]) -> bool {
-    let product = dimensions.iter().try_fold(1_usize, |count, dimension| {
-        count.checked_mul(usize::try_from(*dimension).ok()?)
-    });
-    let sum = runs.iter().try_fold(0_usize, |count, run| {
-        count.checked_add(usize::try_from(run.count).ok()?)
-    });
-    matches!((product, sum), (Some(product), Some(sum)) if product != sum)
 }
 
 fn numeric_run<T>(bytes: &[u8], scalar: fn(&[u8]) -> Option<T>) -> Option<NumericRun<T>> {
@@ -1467,26 +1514,22 @@ where
                         next_index += 1;
                     }
                 }
-                let fault = if elements_read
-                    && (value.continuation.is_some() || !runs.is_empty())
-                    && runs_break_extents(&dimensions, &runs)
-                {
-                    RowFault::Miscounted
-                } else {
-                    RowFault::Unread
-                };
                 let header_only = elements_read && value.continuation.is_none() && runs.is_empty();
-                let payload = if header_only {
-                    Some(NumericPayload::Empty { dimensions })
+                let payload = if !elements_read {
+                    Err(RowFault::Unread)
+                } else if header_only {
+                    Ok(NumericPayload::Empty { dimensions })
                 } else {
-                    elements_read
-                        .then(|| NumericPayload::array(dimensions, runs))
-                        .flatten()
+                    numeric_array::NumericArray::try_new(dimensions, runs)
+                        .map(NumericPayload::Array)
                 };
-                let Some(payload) = payload else {
-                    unresolved.push(row(fault));
-                    index = next_index;
-                    continue;
+                let payload = match payload {
+                    Ok(payload) => payload,
+                    Err(fault) => {
+                        unresolved.push(row(fault));
+                        index = next_index;
+                        continue;
+                    }
                 };
                 (payload, next_index)
             } else {
@@ -1570,6 +1613,7 @@ fn scan_scope(data: &[u8], range: Range<usize>) -> Result<Scope, CodecError> {
     let mut conflicting_ids = BTreeSet::<u32>::new();
     let mut candidates = Vec::<AttributeValue>::new();
     let mut continuation_owner = None::<usize>;
+    let mut orphaned_continuation_count = 0usize;
     let mut next = range.start;
 
     while next < range.end {
@@ -1601,6 +1645,8 @@ fn scan_scope(data: &[u8], range: Range<usize>) -> Result<Scope, CodecError> {
                         });
                     }
                 }
+            } else {
+                orphaned_continuation_count += 1;
             }
             continue;
         }
@@ -1643,7 +1689,7 @@ fn scan_scope(data: &[u8], range: Range<usize>) -> Result<Scope, CodecError> {
     Ok(Scope {
         range,
         declarations,
-        unresolved_value_count: candidate_count - candidates.len(),
+        unresolved_value_count: candidate_count - candidates.len() + orphaned_continuation_count,
         values: candidates,
         conflicting_declaration_count: conflicting_ids.len(),
     })
@@ -1733,21 +1779,47 @@ fn value_record_id<K: LegacyCode>(offset: usize) -> SerializedOffsetId {
     }
 }
 
+fn serialize_record<S: Serializer, P: Serialize>(
+    serializer: S,
+    struct_name: &'static str,
+    id: &SerializedOffsetId,
+    name: &str,
+    attribute_id: u32,
+    scope_offset: usize,
+    parent: Option<usize>,
+    depth: u32,
+    payload: &P,
+    offset: usize,
+) -> Result<S::Ok, S::Error> {
+    let mut wire = serializer.serialize_struct(struct_name, 8)?;
+    wire.serialize_field("id", id)?;
+    wire.serialize_field("attribute_id", &attribute_id)?;
+    wire.serialize_field("depth", &depth)?;
+    wire.serialize_field("name", name)?;
+    wire.serialize_field("offset", &offset)?;
+    wire.serialize_field("parent", &parent.map(serialized_object_node_id))?;
+    wire.serialize_field("payload", payload)?;
+    wire.serialize_field("scope_offset", &scope_offset)?;
+    wire.end()
+}
+
 impl<K: LegacyCode> Serialize for ValueRecord<K>
 where
     K::Payload: Serialize,
 {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut wire = serializer.serialize_struct("ValueRecord", 8)?;
-        wire.serialize_field("id", &self.id())?;
-        wire.serialize_field("name", &self.name)?;
-        wire.serialize_field("attribute_id", &self.attribute_id)?;
-        wire.serialize_field("scope_offset", &self.scope_offset)?;
-        wire.serialize_field("parent", &self.parent.map(serialized_object_node_id))?;
-        wire.serialize_field("depth", &self.depth)?;
-        wire.serialize_field("payload", &self.payload)?;
-        wire.serialize_field("offset", &self.offset)?;
-        wire.end()
+        serialize_record(
+            serializer,
+            "ValueRecord",
+            &self.id(),
+            &self.name,
+            self.attribute_id,
+            self.scope_offset,
+            self.parent,
+            self.depth,
+            &self.payload,
+            self.offset,
+        )
     }
 }
 
@@ -1759,16 +1831,18 @@ impl ObjectRecord {
 
 impl Serialize for ObjectRecord {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut wire = serializer.serialize_struct("ObjectRecord", 8)?;
-        wire.serialize_field("id", &self.id())?;
-        wire.serialize_field("name", &self.name)?;
-        wire.serialize_field("attribute_id", &self.attribute_id)?;
-        wire.serialize_field("scope_offset", &self.scope_offset)?;
-        wire.serialize_field("parent", &self.parent.map(serialized_object_node_id))?;
-        wire.serialize_field("depth", &self.depth)?;
-        wire.serialize_field("payload", &self.payload)?;
-        wire.serialize_field("offset", &self.offset)?;
-        wire.end()
+        serialize_record(
+            serializer,
+            "ObjectRecord",
+            &self.id(),
+            &self.name,
+            self.attribute_id,
+            self.scope_offset,
+            self.parent,
+            self.depth,
+            &self.payload,
+            self.offset,
+        )
     }
 }
 
