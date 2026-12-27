@@ -337,18 +337,18 @@ fn state_validation_rejects_an_unresolved_evaluation() {
     ir.design
         .evaluations
         .push(cadmpeg_ir::design::evaluation::Evaluation {
-            id: id.clone(),
-            scope,
-            configuration: None,
-            of: cadmpeg_ir::design::refs::Evaluated::State(Position::After(Member::Feature(
-                mint::<FeatureId>("inventor:design:feature#extrude"),
-            ))),
-            status: EvaluationStatus::Current,
             content: Some(cadmpeg_ir::design::evaluation::StateContent {
-                base: cadmpeg_ir::design::evaluation::StateBase::Evaluation(id),
+                base: cadmpeg_ir::design::evaluation::StateBase::Evaluation(id.clone()),
                 delta: cadmpeg_ir::design::evaluation::StateDelta::default(),
             }),
-            native_ref: None,
+            ..cadmpeg_ir::design::evaluation::Evaluation::new(
+                id,
+                scope,
+                cadmpeg_ir::design::refs::Evaluated::State(Position::After(Member::Feature(
+                    mint::<FeatureId>("inventor:design:feature#extrude"),
+                ))),
+                EvaluationStatus::Current,
+            )
         });
     assert_eq!(state_findings(&ir), 1);
 }

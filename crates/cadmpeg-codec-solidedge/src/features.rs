@@ -950,8 +950,7 @@ fn folder_run(members: &[u32], index: &BTreeMap<u32, u32>, name: Option<String>)
     }
     Some(Folder {
         name,
-        first: first?,
-        last: previous?,
+        ..Folder::new(first?, previous?)
     })
 }
 
@@ -991,20 +990,8 @@ fn timeline(
         objects.push(entry.object);
         index.insert(entry.object, u32::try_from(features.len()).ok()?);
         features.push(Feature {
-            id: feature_id(entry.object),
-            name: None,
             suppressed: entry.suppressed.map(Dimension::Literal),
-            definition: FeatureDefinition {
-                operation,
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            },
-            placement: None,
-            component: None,
-            driven_by: None,
-            unstated: None,
-            native_ref: None,
+            ..Feature::new(feature_id(entry.object), FeatureDefinition::new(operation))
         });
     }
     let mut folders: Vec<Folder> = Vec::new();
@@ -1561,13 +1548,9 @@ pub(crate) fn project<'a>(
     };
     let scope = ir.scope_entry(definition);
     scope.roots.push(id);
-    scope.current.push(CurrentState {
-        at,
-        bodies: Vec::new(),
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
-    });
+    scope
+        .current
+        .push(CurrentState::new(at, EvaluationStatus::Current));
     let targets_at_end = matches!(
         container,
         Container::Ordered {
