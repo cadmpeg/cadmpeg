@@ -237,22 +237,10 @@ fn pmi_target_reads_design(target: &InstanceTarget<PmiTarget>) -> bool {
 }
 
 fn pmi_definition_reads_design(definition: &PmiDefinition) -> bool {
-    match definition {
-        PmiDefinition::DatumTarget { basis, .. } => basis.iter().any(pmi_target_reads_design),
-        PmiDefinition::GeometricTolerance { zones, .. } => zones
-            .iter()
-            .flat_map(|zone| &zone.projections)
-            .flat_map(crate::pmi::zones::ToleranceProjection::targets)
-            .any(pmi_target_reads_design),
-        PmiDefinition::Dimension(dimension) => match &dimension.dimension {
-            PmiDimensionKind::CurveLength { path } => path.iter().any(pmi_target_reads_design),
-            _ => false,
-        },
-        PmiDefinition::Datum { .. }
-        | PmiDefinition::DatumSystem { .. }
-        | PmiDefinition::Note { .. }
-        | PmiDefinition::Presentation(_) => false,
-    }
+    definition
+        .instance_targets()
+        .into_iter()
+        .any(pmi_target_reads_design)
 }
 
 fn fates<T: ArenaRecord>(
