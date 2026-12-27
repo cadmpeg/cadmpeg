@@ -19,7 +19,6 @@ use cadmpeg_ir::geometry::analytic::{ConeSurface, PlaneSurface, SphereSurface, T
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
-use std::collections::BTreeSet;
 
 const TOLERANCE: f64 = 1.0e-6;
 const ALONG: Vector3 = Vector3 {
@@ -291,7 +290,8 @@ fn with<T>(
     })
 }
 
-type Regions = BTreeSet<Vec<String>>;
+/// The curve names of each region, in order.
+type Regions = Vec<Vec<String>>;
 
 type Shown = Option<Regions>;
 
@@ -333,7 +333,9 @@ fn shown_in(
         names.dedup();
         names
     };
-    Some(regions.as_slice().iter().map(names).collect())
+    let mut shown = regions.as_slice().iter().map(names).collect::<Regions>();
+    shown.sort_unstable();
+    Some(shown)
 }
 
 fn shown(faces: &[Turned], curves: Vec<(&str, SketchGeometry)>) -> Shown {
@@ -342,7 +344,9 @@ fn shown(faces: &[Turned], curves: Vec<(&str, SketchGeometry)>) -> Shown {
 
 fn regions(regions: &[&[&str]]) -> Regions {
     let names = |region: &&[&str]| region.iter().map(|name| (*name).to_owned()).collect();
-    regions.iter().map(names).collect()
+    let mut regions = regions.iter().map(names).collect::<Regions>();
+    regions.sort_unstable();
+    regions
 }
 
 /// A cup with a slanted rim, with a line that divides its wall from its floor,
