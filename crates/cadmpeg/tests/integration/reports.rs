@@ -73,9 +73,7 @@ fn step_to_step_convert_report_keeps_the_entity_anchor_loss() {
         .trim();
     let source = source.replace("'2;1'", "'4;2'").replacen(
         "DATA;",
-        &format!(
-            "ANCHOR;\n<4f0f2f0e-8a8a-5d1e-9f61-3b8f3c0a0001>={face};\nENDSEC;\nDATA;"
-        ),
+        &format!("ANCHOR;\n<4f0f2f0e-8a8a-5d1e-9f61-3b8f3c0a0001>={face};\nENDSEC;\nDATA;"),
         1,
     );
     let dir = tempdir().unwrap();
