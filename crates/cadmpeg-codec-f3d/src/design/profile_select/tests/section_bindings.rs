@@ -175,32 +175,39 @@ fn spatial_section(shapes: &[SpatialSketchGeometry], linear_tolerance: f64) -> (
     bind_loft(&archive, &[], &resolution)
 }
 
+/// Whether a Loft section binds the spatial curves `shapes`. A section that
+/// does not is reported.
+fn binds(shapes: &[SpatialSketchGeometry], linear_tolerance: f64) -> bool {
+    let (section, unresolved) = spatial_section(shapes, linear_tolerance);
+    let kept = matches!(section, ProfileRef::SpatialSketchSelection { .. });
+    let bound = matches!(section, ProfileRef::SpatialSketchEntities { .. });
+    assert!(bound != kept && kept == unresolved, "{section:?}");
+    bound
+}
+
+const FIRST: Ends = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)];
+
 #[test]
 fn the_spatial_curves_of_a_loft_section_form_one_chain() {
-    let first = spatial_shape([(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)]);
-    let next = spatial_shape([(1.0, 0.0, 0.0), (1.0, 1.0, 1.0)]);
-    let apart = spatial_shape([(5.0, 0.0, 0.0), (6.0, 0.0, 1.0)]);
-    let unread = SpatialSketchGeometry::Native { kind: "unread" };
-    let chain = [first.clone(), next];
-    let binds = |shapes: &[SpatialSketchGeometry], tolerance: f64| {
-        let (section, unresolved) = spatial_section(shapes, tolerance);
-        let kept = matches!(section, ProfileRef::SpatialSketchSelection { .. });
-        let bound = matches!(section, ProfileRef::SpatialSketchEntities { .. });
-        assert!(bound != kept && kept == unresolved, "{section:?}");
-        bound
-    };
+    let chain = [FIRST, [(1.0, 0.0, 0.0), (1.0, 1.0, 1.0)]].map(spatial_shape);
     for tolerance in [1.0e-7, 0.0, -1.0, f64::NAN, f64::INFINITY] {
         assert!(binds(&chain, tolerance), "{tolerance}");
     }
+    let apart = [FIRST, [(5.0, 0.0, 0.0), (6.0, 0.0, 1.0)]].map(spatial_shape);
+    assert!(!binds(&apart, 1.0e-7));
+}
+
+#[test]
+fn a_spatial_curve_without_ends_is_a_loft_section_only_as_one_closed_curve() {
+    let unread = SpatialSketchGeometry::Native { kind: "unread" };
     assert!(binds(&[spatial_circle()], 1.0e-7));
-    for parted in [
-        vec![first.clone(), apart],
-        vec![spatial_circle(), first.clone()],
+    for shapes in [
+        vec![spatial_circle(), spatial_shape(FIRST)],
         vec![spatial_circle(), spatial_circle()],
-        vec![first, unread.clone()],
+        vec![spatial_shape(FIRST), unread.clone()],
         vec![unread],
     ] {
-        assert!(!binds(&parted, 1.0e-7), "{parted:?}");
+        assert!(!binds(&shapes, 1.0e-7), "{shapes:?}");
     }
 }
 
