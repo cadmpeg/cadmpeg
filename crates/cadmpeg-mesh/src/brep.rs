@@ -625,6 +625,7 @@ fn finish_mesh(
     }
     let mut run_set = loop {
         if merged.is_some() {
+            regions.separate(&adjacency.twin)?;
             loops = loops::trace(&mesh, &adjacency.twin, &regions)?;
         }
         let on_boundary = simplify::boundary_vertices(&mesh, &loops)?;

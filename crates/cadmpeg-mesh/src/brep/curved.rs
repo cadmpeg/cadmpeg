@@ -30,6 +30,12 @@ const SMOOTH_COS: f64 = 0.898_8;
 /// Cosine of the greatest angle between a triangle and the surface.
 const NORMAL_COS: f64 = 0.93;
 
+/// Greatest angle between a facet and the surface at its middle, as a share of
+/// the turn of the surface within the facet.
+const FACET_TURN: f64 = 0.75;
+
+const MIN_TURN: f64 = 1.0e-3;
+
 /// Fewest plane regions of a patch.
 const MIN_PATCH: usize = 3;
 
@@ -52,6 +58,8 @@ struct Facet {
     vertices: Vec<u32>,
     triangles: Vec<u32>,
     smooth: Vec<usize>,
+    /// Angle that noise can turn the normal by.
+    slack: f64,
 }
 
 struct Patch {
@@ -72,8 +80,17 @@ impl<'a> Curved<'a> {
     pub(super) fn new(
         mesh: &'a Mesh,
         twin: &[u32],
-        regions: &Regions,
+        merged: &Regions,
     ) -> Result<Self, MeshBrepError> {
+        let extent = mesh
+            .pos
+            .iter()
+            .flatten()
+            .fold(0.0_f64, |far, c| far.max(c.abs()));
+        let noise = 1.0e-6 + 4.0 * f64::from(f32::EPSILON) * extent;
+        // The regions of the model join a strip of one surface with slivers of
+        // the next one.
+        let regions = super::regions::build_within(mesh, twin, noise)?;
         let mut facets: Vec<Facet> = regions
             .list
             .iter()
@@ -83,9 +100,9 @@ impl<'a> Curved<'a> {
                 vertices: Vec::new(),
                 triangles: Vec::new(),
                 smooth: Vec::new(),
+                slack: 0.0,
             })
             .collect();
-        let mut extent = 0.0_f64;
         for (t, &region) in regions.region_of.iter().enumerate() {
             let facet = facets.slot_mut(to_usize(region)?)?;
             facet.triangles.push(to_u32(t)?);
@@ -104,12 +121,17 @@ impl<'a> Curved<'a> {
                     let p = mesh.pos.slot(to_usize(v)?)?;
                     for (total, c) in sum.iter_mut().zip(p) {
                         *total += area * c / 3.0;
-                        extent = extent.max(c.abs());
                     }
                 }
             }
             if weight > 0.0 {
                 facet.middle = sum.map(|c| c / weight);
+                let mut reach = 0.0_f64;
+                for &v in &facet.vertices {
+                    let p = *mesh.pos.slot(to_usize(v)?)?;
+                    reach = reach.max(norm(sub(p, facet.middle)));
+                }
+                facet.slack = 4.0 * noise * reach / weight;
             }
         }
         let mut pairs = BTreeSet::new();
@@ -128,10 +150,10 @@ impl<'a> Curved<'a> {
         }
         Ok(Self {
             mesh,
-            plane_of: regions.region_of.clone(),
+            plane_of: merged.region_of.clone(),
             taken: vec![false; facets.len()],
             facets,
-            noise: 1.0e-6 + 4.0 * f64::from(f32::EPSILON) * extent,
+            noise,
         })
     }
 
@@ -163,6 +185,31 @@ impl<'a> Curved<'a> {
             })
     }
 
+    /// Whether most of `members` lie along `shape` as well as triangles
+    /// between points of it do: the normal is a normal of the surface within
+    /// the facet. Vertices alone also fit surfaces that cross the triangles.
+    fn follows(&self, shape: &Shape, members: &BTreeSet<usize>) -> bool {
+        let along = members
+            .iter()
+            .filter(|&&facet| {
+                let facet = &self.facets[facet];
+                let Some(middle) = shape.normal(facet.middle) else {
+                    return true;
+                };
+                let turn = |normal: V3| norm(cross(middle, normal)).min(1.0).asin();
+                let reach = facet
+                    .vertices
+                    .iter()
+                    .filter_map(|&v| self.mesh.pos.get(usize::try_from(v).ok()?))
+                    .filter_map(|&p| shape.normal(p))
+                    .map(turn)
+                    .fold(0.0, f64::max);
+                turn(facet.normal) <= FACET_TURN * reach + facet.slack + MIN_TURN
+            })
+            .count();
+        10 * along >= 6 * members.len()
+    }
+
     /// Whether the vertices of `members` lie on `shape` much more closely than
     /// their triangles.
     fn tight(&self, shape: &Shape, members: &BTreeSet<usize>, points: &[V3]) -> bool {
@@ -172,6 +219,7 @@ impl<'a> Curved<'a> {
             .fold(0.0, f64::max);
         shape.worst(points) <= (FIT_TO_SAG * sag).max(self.noise).min(FIT_TOLERANCE_MM)
             && sag > 2.0 * self.noise
+            && self.follows(shape, members)
     }
 
     fn grown(&self, start: usize, shape: Shape) -> Option<Patch> {
@@ -314,15 +362,26 @@ impl<'a> Curved<'a> {
 
     fn patches(&mut self) -> Vec<Patch> {
         let mut patches: Vec<Patch> = Vec::new();
+        let mut small: Vec<Option<Patch>> = Vec::new();
+        small.resize_with(self.facets.len(), || None);
         for least in [LARGE_PATCH, MIN_PATCH] {
             for middle in 0..self.facets.len() {
                 if self.taken[middle] || self.facets[middle].smooth.len() < 2 {
                     continue;
                 }
-                if let Some(patch) = self.seeded(middle).map(|patch| self.widened(patch, middle)) {
-                    if patch.members.len() >= least {
-                        self.take(&mut patches, patch);
+                let found = if least == LARGE_PATCH {
+                    self.seeded(middle).map(|patch| self.widened(patch, middle))
+                } else {
+                    match small[middle].take() {
+                        Some(patch) if patch.members.iter().any(|&facet| self.taken[facet]) => {
+                            self.seeded(middle).map(|patch| self.widened(patch, middle))
+                        }
+                        found => found,
                     }
+                };
+                match found {
+                    Some(patch) if patch.members.len() >= least => self.take(&mut patches, patch),
+                    found => small[middle] = found,
                 }
             }
             let mut known = 0;
