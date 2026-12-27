@@ -969,7 +969,7 @@ fn classify_surface_token(text: &str) -> Result<PersistentSurfaceReference, Surf
 }
 
 fn persistent_surface_references(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     payload: &[u8],
     range: ByteRange,
 ) -> Result<Vec<PersistentSurfaceReference>, cadmpeg_core::CodecError> {
@@ -984,7 +984,7 @@ fn persistent_surface_references(
         let end = text.end;
         let raw = &payload[text];
         let count = raw.len() / 2;
-        let text = match ctx.utf16le_text(raw, count, false, "decode display-list reference text") {
+        let text = match cadmpeg_core::decode::utf16le_text(raw, count, false) {
             Ok(text) => text,
             Err(cadmpeg_core::CodecError::Malformed(_)) => {
                 at = end;
@@ -1451,7 +1451,6 @@ fn find_mesh_surface_owner(
                 quantization_tolerance,
                 work,
                 &mut scratch,
-                &mut query_candidates,
             )?;
             if work.exhausted() {
                 return Ok(MeshOwnerMatch::Unmatched);
@@ -1475,7 +1474,6 @@ fn approximate_surface_owner(
     quantization_tolerance: f64,
     work: &WorkBudget,
     scratch: &mut owner_index::QueryScratch,
-    query_indices: &mut Vec<usize>,
 ) -> Result<Option<(usize, f64)>, cadmpeg_core::CodecError> {
     if mesh.normals.len() != mesh.vertices.len() || mesh.normals.is_empty() {
         return Ok(None);
@@ -1547,13 +1545,14 @@ fn approximate_surface_owner(
     if work.exhausted() {
         return Ok(None);
     }
+    let mut near = Vec::new();
     let Some(pruned) = owner_index.query_approx_candidates(
         p0,
         n0,
         seed_bound,
         quantization_tolerance,
         scratch,
-        query_indices,
+        &mut near,
     ) else {
         work.exhaust();
         return Ok(None);
@@ -1562,7 +1561,7 @@ fn approximate_surface_owner(
         return Ok(None);
     }
     let mut fits = Vec::new();
-    for &index in query_indices.iter() {
+    for index in near {
         if seed_idx == Some(index) {
             if let Some(fit) = seed_fit.take() {
                 fits.push(fit);

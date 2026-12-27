@@ -2,9 +2,9 @@
 //! Face and edge changes, face boundary contexts, and edge recipe reference contexts.
 
 use super::body_closures::stable_ref;
-use super::face_resolution::effective_faces;
 use super::topology_cache::TopologyQueryCache;
 use super::topology_rows::surface_of_face;
+use crate::design::face_resolve::effective_faces;
 use cadmpeg_f3d_native::history_records::face_points::LazyFaceBoundaries;
 use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};

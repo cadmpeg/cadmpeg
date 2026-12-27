@@ -27,6 +27,10 @@ use cadmpeg_parasolid::stream::{
     description_kind, mesh_file_after, read as read_transmit_header, DescriptionKind, TransmitForm,
 };
 
+pub(crate) fn body_stream_index(body: &cadmpeg_ir::ids::BodyId) -> Option<usize> {
+    cadmpeg_parasolid::xt::identity::XtIdScope::of_identity("nx", body.as_str())?.stream_index()
+}
+
 /// Classification of an inflated payload in the part stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

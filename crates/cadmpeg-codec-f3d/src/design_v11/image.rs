@@ -37,10 +37,11 @@ pub(super) fn names(
     let mut stored = HashMap::<(&str, u32), Option<&str>>::new();
     let mut state = |id, record: u32, name| {
         if let Some(stream) = native_stream(id) {
-            stored
-                .entry((stream, record))
-                .and_modify(|known| *known = known.filter(|known| Some(*known) == name))
-                .or_insert(name);
+            cadmpeg_core::collections::insert_consistent_option(
+                &mut stored,
+                (stream, record),
+                name,
+            );
         }
     };
     for image in canvases {

@@ -3,6 +3,7 @@
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::analytic::TorusSurface;
+use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
 };
@@ -123,6 +124,10 @@ fn a_loop_pcurve_one_turn_off_its_neighbour_moves_by_that_turn() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     align_periodic_loop_pcurves(&ctx, &mut brep, None).unwrap();
+    assert_moved_by_a_turn(&brep);
+}
+
+fn assert_moved_by_a_turn(brep: &ProjectedBrep) {
     let PcurveGeometry::Nurbs { nurbs } = &brep.pcurves[0].geometry else {
         panic!("a B-spline pcurve");
     };
@@ -142,4 +147,36 @@ fn a_loop_pcurve_one_turn_off_its_neighbour_moves_by_that_turn() {
         panic!("a line pcurve");
     };
     assert_eq!(line.origin().get(), Point2::new(0.0, std::f64::consts::PI));
+}
+
+/// A closed tube whose second parameter is a turn in linear B-spline spans.
+fn periodic_spline_tube() -> NurbsSurface {
+    let turn = [0.0, 0.25, 0.5, 0.75, 1.0].map(|share| share * std::f64::consts::TAU);
+    let ring = [[1.0, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0], [1.0, 0.0]];
+    let mut knots = vec![0.0];
+    knots.extend(turn);
+    knots.push(std::f64::consts::TAU);
+    NurbsSurface::new(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 5.0, 5.0], false),
+        NurbsSurfaceAxis::new(1, knots, true),
+        NurbsPoleGrid::Polynomial {
+            rows: [0.0, 5.0]
+                .map(|height| ring.map(|[x, y]| Point3::new(x, y, height)).to_vec())
+                .to_vec(),
+        },
+        false,
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_loop_on_a_periodic_spline_surface_moves_as_on_a_torus() {
+    let mut brep = torus_loop();
+    brep.surfaces[0].geometry =
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(periodic_spline_tube()));
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    align_periodic_loop_pcurves(&ctx, &mut brep, None).unwrap();
+    assert_moved_by_a_turn(&brep);
 }
