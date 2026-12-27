@@ -16,10 +16,11 @@ fn composite(entities: Vec<Option<WalkedEntity>>) -> Operation {
     composite_with(entities, Vec::new())
 }
 
-/// [`composite`] with a list of references for each member of `lists`.
+/// [`composite`] with a list of references for each member of `lists`, of which the walk did not
+/// read one that is `None`.
 fn composite_with(
     entities: Vec<Option<WalkedEntity>>,
-    lists: Vec<Vec<Option<WalkedEntity>>>,
+    lists: Vec<Option<Vec<Option<WalkedEntity>>>>,
 ) -> Operation {
     let ir = part_with_history(
         br#"<Keywords Name="Part"><Feature Name="Helix1" id="5"/><Feature Name="Sheet1" id="7"/><Feature Name="Curve1" id="9"/></Keywords>"#,
@@ -37,10 +38,9 @@ fn composite_with(
     let entities = entities.into_iter().enumerate();
     let entities = entities.map(|(index, entity)| (at + 1 + index, entity));
     walk_of(&mut exact, &lane.id).entities = entities.collect();
-    let lists = lists.into_iter().map(|items| ReferenceList {
-        at: at + 1,
-        items: Some(items),
-    });
+    let lists = lists
+        .into_iter()
+        .map(|items| ReferenceList { at: at + 1, items });
     walk_of(&mut exact, &lane.id).reference_lists = lists.collect();
     let mut objects = super::super::objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
@@ -58,8 +58,8 @@ fn a_composite_curve_joins_the_curves_and_edges_that_its_object_names() {
     let turned = vec![edge, helix.clone()];
     for operation in [
         composite(both.clone()),
-        composite_with(Vec::new(), vec![both.clone()]),
-        composite_with(Vec::new(), vec![turned, both.clone()]),
+        composite_with(Vec::new(), vec![Some(both.clone())]),
+        composite_with(Vec::new(), vec![Some(turned), Some(both.clone())]),
     ] {
         let Operation::Knit(knit) = operation else {
             panic!("a join of curves")
@@ -74,8 +74,6 @@ fn a_composite_curve_joins_the_curves_and_edges_that_its_object_names() {
                     && matches!(second.target, PickTarget::Entity(_))
         ));
     }
-    let other = composite_with(Vec::new(), vec![both, vec![helix.clone(), helix.clone()]]);
-    assert!(matches!(other, Operation::Curve(_)));
     // An element that the walk does not read, one of a feature that the part does not hold,
     // and no element.
     for entities in [
@@ -87,5 +85,37 @@ fn a_composite_curve_joins_the_curves_and_edges_that_its_object_names() {
             panic!("a curve without its operands")
         };
         assert!(matches!(curve.definition, CurveDefinition::Native(_)));
+    }
+}
+
+/// The object of a composite curve holds the components of its lists too. They are no operands of
+/// their own where a list is not read or where the lists do not agree.
+#[test]
+fn a_composite_curve_whose_lists_do_not_state_two_elements_keeps_its_kind() {
+    let side = |local| vec![74, 7, 1, 0, local];
+    let edge = |local| Some(WalkedEntity::Edge(vec![side(1), side(local)]));
+    let helix = || Some(WalkedEntity::Curve(5));
+    let components = vec![helix(), edge(2), edge(3)];
+    for lists in [
+        vec![Some(vec![helix()])],
+        vec![Some(vec![helix(), helix()])],
+        vec![Some(Vec::new())],
+        vec![None],
+        vec![Some(vec![helix(), edge(2)]), None],
+        vec![Some(vec![helix(), edge(2)]), Some(vec![edge(3), edge(2)])],
+        vec![
+            Some(vec![helix(), helix(), edge(2)]),
+            Some(vec![helix(), edge(2), edge(3)]),
+        ],
+        vec![Some(vec![helix(), helix()]), Some(vec![helix(), edge(2)])],
+        vec![Some(vec![helix(), edge(2)]); 3],
+    ] {
+        let Operation::Curve(curve) = composite_with(components.clone(), lists.clone()) else {
+            panic!("a curve without its operands: {lists:?}")
+        };
+        assert!(matches!(curve.definition, CurveDefinition::Native(_)));
+    }
+    for entities in [vec![helix()], vec![helix(), helix()]] {
+        assert!(matches!(composite(entities), Operation::Curve(_)));
     }
 }
