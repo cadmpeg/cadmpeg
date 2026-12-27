@@ -1202,6 +1202,59 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
     ir.separate_unproduced_bodies();
 }
 
+cadmpeg_ir::loss_codes! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum AssemblyCopyLossCode {
+        Assumed => "assembly.copy-assumed",
+    }
+}
+
+impl AssemblyCopyLossCode {
+    fn note(self, message: impl Into<String>) -> LossNote {
+        LossNote::new(
+            cadmpeg_ir::report::loss::NamespacedLossKind::new(
+                cadmpeg_ir::loss_namespace!("solidedge"),
+                self.code(),
+                cadmpeg_ir::report::loss::LossTaxonomy::DecodeDiagnostic,
+            ),
+            message,
+        )
+    }
+}
+
+fn charge_assembly_copy_reading(ir: &CadIr, losses: &mut Vec<LossNote>) {
+    for feature in &ir.design.features {
+        let FeatureOperation::MirrorComponents(mirror) = &feature.definition.operation else {
+            continue;
+        };
+        if mirror
+            .source_settings
+            .contains_key(&cadmpeg_ir::codec_name!(
+                "solidedge:inferred-result-objects"
+            ))
+        {
+            losses.push(AssemblyCopyLossCode::Assumed.note(format!(
+                "assembly mirror {} uses seed and result placements for an unread external reference; the reversal pivot is not stated",
+                feature.id,
+            )));
+        }
+        if mirror
+            .source_settings
+            .contains_key(&cadmpeg_ir::codec_name!(
+                "solidedge:unstated-pivot-result-objects"
+            ))
+            || mirror
+                .source_settings
+                .contains_key(&cadmpeg_ir::codec_name!("solidedge:native-seed-objects"))
+        {
+            losses.push(SolidEdgeLossCode::AssemblyCopyOperandsPending.note(format!(
+                "assembly mirror {} leaves a reversal pivot or linked seed identifiers native",
+                feature.id,
+            )));
+        }
+    }
+}
+
 fn assembly_copies(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -1433,6 +1486,7 @@ pub(crate) fn project<'a>(
     losses: &mut Vec<LossNote>,
 ) -> Result<crate::face_names::ProducerLinks, CodecError> {
     let (cluster, types) = psm;
+    charge_assembly_copy_reading(ir, losses);
     if types.finite_relations() > 0 {
         losses.push(SolidEdgeLossCode::FeatureTypeRelationUnread.note(format!(
             "{} type declaration(s) store a finite relation word; the class relationship it \

@@ -240,9 +240,26 @@ the opaque prefix and name-extension fields.
 
 **Question.** Which objects store the seed selection and local reversal of an associative assembly mirror, and does an assembly mirror use the assembly copy definition?
 
-**Known.** A mirrored occurrence stores a proper rotation and translation. Its group stores the copy identifier at offset 17 (§9.15). An assembly mirror copy definition is a `CLSID_JAssemblyCopyFeature`. After its counted UTF-16LE name, the word at relative offset 0 is the copy kind (`3` for mirror), the word at relative offset 4 links to `CLSID_JAssemblyCopyReference` (or `0`), and the word at relative offset 8 links to its mirror plane (`JAsmRefPlane` or `ReferencePlaneObject`) (§9.16). For `kind = 3` with a `ReferencePlaneObject` plane, the 80-byte mirror entries and their `CLSID_JExtRefObject` records (mode at offset 56: `5` rotated copy, `1` opposite-hand; axis reversal selector at offset 175: `0` Z, `1` X, `2` Y; basis vector at offset 203) are decoded and geometrically verified into typed `MirrorComponents` features. Copy definitions using `JAsmRefPlane` or non-mirror copy kinds remain native.
+**Known.** A mirrored occurrence stores a proper rotation and translation.
+Its group names the result at offset 17 (§9.15). The assembly copy definition
+stores excluded seed references before its seed-to-result entries (§9.16).
+Each entry names an external reference. Its flags at offset 56 state rotated
+or mirrored mode through bit `0x4`. Its point at offset 179 and unit normal at
+203 state the part plane. Reflection in that plane, the seed placement and
+reflection in the mirror plane give the stored result position and rotation.
+Kinds `0`, `1` and `2` name the XY, YZ and XZ planes. Kinds `3` and `4` can
+place the plane away from the part origin. Definitions with readable
+`ReferencePlaneObject` and `JAsmRefPlane` planes are decoded. Linked seeds
+keep their native identifiers and charge `assembly.copy-operands-pending`.
 
-**Need.** Retain an assembly mirror feature through save and reopen. Change only its seed selection, then only its reversal control. Compare the definition and reference objects. Compare an assembly mirror feature with an assembly mirror copy of the same source. Read both `AssemblyCopies.CountEx` and `AssemblyMirrors.Count` on reopen.
+**Need.** Save an associative assembly mirror and change only the seed
+selection, then only the reversal control. Compare the definition with an
+assembly mirror copy. Save each part-plane control separately, including
+kinds `3` and `4`, and compare the plane point, normal and kind. Save one
+copy with only flag bit `0x2` changed and one with only bit `0x8` changed.
+Save the definition suppressed, and save a plain copy without a mirror plane.
+Save a result moved after the copy, and compare its stored placement with the
+placement that the definition gives.
 
 ### DR-1034. Flange constants and options
 

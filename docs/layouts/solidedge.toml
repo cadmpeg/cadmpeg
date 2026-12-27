@@ -4536,16 +4536,18 @@ anchor = "| 12 | `u32` name code-unit count `n` |"
 [[record]]
 name = "assembly_copy_links"
 kind = "byte"
-size = 12
+size = 32
 endianness = "little"
 section = "9.16"
 anchor = "Let `T` = 16 + 2 × `n`."
 parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
 
-[[record.gap]]
+[[record.field]]
+name = "kind"
 offset = 0
-size = 4
-note = "Word before the reference link."
+type = "u32"
+source = "spec"
+anchor = "The `u32` at `T` + 0 is the copy kind"
 
 [[record.field]]
 name = "reference"
@@ -4560,6 +4562,172 @@ offset = 8
 type = "u32"
 source = "spec"
 anchor = "For a mirror copy, the `u32` at `T` + 8"
+
+[[record.gap]]
+offset = 12
+size = 16
+note = "16 zero bytes follow the plane identifier."
+
+[[record.field]]
+name = "excluded_count"
+offset = 28
+type = "u32"
+source = "spec"
+anchor = "at `T` + 28. It names the excluded seeds."
+
+[[record]]
+name = "assembly_copy_external"
+kind = "byte"
+size = 251
+endianness = "little"
+section = "9.16"
+anchor = "The `CLSID_JExtRefObject` object of an item states how the copy makes the result:"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/mirror.rs"
+
+[[record.gap]]
+offset = 0
+size = 56
+note = "Object frame and unread header."
+
+[[record.gap]]
+offset = 60
+size = 8
+note = "Unread words."
+
+[[record.gap]]
+offset = 173
+size = 2
+note = "Unread copy controls."
+
+[[record.field]]
+name = "flags"
+offset = 56
+type = "u32"
+source = "spec"
+anchor = "| 56 | `u32` flags; bit `0x4` is set for a rotated part and clear for a mirrored part |"
+
+[[record.field]]
+name = "rotation"
+offset = 68
+type = "f64[9]"
+source = "spec"
+anchor = "| 68 | nine `f64`: the rotation of the seed, row-major as in §9.2 |"
+
+[[record.field]]
+name = "translation"
+offset = 140
+type = "f64[3]"
+source = "spec"
+anchor = "| 140 | three `f64`: the translation of the seed, in metres |"
+
+[[record.field]]
+name = "unit"
+offset = 164
+type = "f64"
+source = "spec"
+anchor = "| 164 | `f64` `1` |"
+
+[[record.field]]
+name = "copy_flag"
+offset = 172
+type = "u8"
+source = "spec"
+anchor = "| 172 | copy-mode byte `1` |"
+
+[[record.field]]
+name = "part_plane_kind"
+offset = 175
+type = "u32"
+source = "spec"
+anchor = "| 175 | `u32` kind of the part plane |"
+
+[[record.field]]
+name = "part_plane_point"
+offset = 179
+type = "f64[3]"
+source = "spec"
+anchor = "| 179 | three `f64`: a point on the part plane, in metres |"
+
+[[record.field]]
+name = "part_plane_normal"
+offset = 203
+type = "f64[3]"
+source = "spec"
+anchor = "| 203 | three `f64`: the unit normal of the part plane |"
+
+[[record.field]]
+name = "part_plane_x_axis"
+offset = 227
+type = "f64[3]"
+source = "spec"
+anchor = "| 227 | three `f64`: a unit direction of the part plane |"
+
+[[record]]
+name = "assembly_plane_header"
+kind = "byte"
+size = 16
+endianness = "little"
+section = "9.16"
+anchor = "The `JAsmRefPlane` header has"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/mirror.rs"
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "Object frame."
+
+[[record.field]]
+name = "tag"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "`u32 0x4101` at offset 8"
+value = 16641
+
+[[record.field]]
+name = "name_units"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "name code-unit count at offset 12."
+
+[[record]]
+name = "assembly_plane_tail"
+kind = "byte"
+size = 80
+endianness = "little"
+section = "9.16"
+anchor = "its 80-byte plane"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/assembly/mirror.rs"
+
+[[record.field]]
+name = "header"
+offset = 0
+type = "bytes[8]"
+source = "spec"
+anchor = "| 0 | header bytes `01 19 00 07 00 00 00 0E` |"
+value = [1, 25, 0, 7, 0, 0, 0, 14]
+
+[[record.field]]
+name = "point"
+offset = 8
+type = "f64[3]"
+source = "spec"
+anchor = "| 8 | three `f64`: a point on the assembly plane, in metres |"
+
+[[record.field]]
+name = "normal"
+offset = 32
+type = "f64[3]"
+source = "spec"
+anchor = "| 32 | three `f64`: the unit normal of the assembly plane |"
+
+[[record.field]]
+name = "x_axis"
+offset = 56
+type = "f64[3]"
+source = "spec"
+anchor = "| 56 | three `f64`: an orthogonal unit X-axis of the assembly plane |"
 
 [[record]]
 name = "drawing_dimension_header"
