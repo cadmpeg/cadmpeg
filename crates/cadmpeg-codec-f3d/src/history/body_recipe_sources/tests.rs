@@ -2,6 +2,7 @@
 
 use super::bind;
 use crate::history::body_recipe_operands::bind_body_recipe_operand_history_candidates;
+use crate::loss::F3dLossCode;
 use crate::test_support::history::{component_context, delta_state, history, history_scope};
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalBodyDesignLink, AsmHistoricalTopology, AsmHistory,
@@ -21,6 +22,7 @@ use cadmpeg_f3d_native::records::topology::construction::{
 };
 use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
@@ -35,18 +37,20 @@ fn history_id(source: &str) -> String {
 /// A history with the state pair 2 -> 9, whose body with `SLOT` the Design
 /// entity `design_id` made.
 fn linked_history(source: &str, design_id: &str) -> AsmHistory {
-    history_of(source, design_id, [SLOT, SLOT])
+    history_of(source, [(SLOT, design_id); 2])
 }
 
 /// As [`linked_history`], with another body in the state 9.
 fn relinked_history(source: &str, design_id: &str) -> AsmHistory {
-    history_of(source, design_id, [SLOT + 1, SLOT])
+    history_of(source, [(SLOT + 1, design_id), (SLOT, design_id)])
 }
 
-fn history_of(source: &str, design_id: &str, bodies: [i64; 2]) -> AsmHistory {
+/// The one body of the state 9 and that of the state 2, each with the Design
+/// entity that made it.
+fn history_of(source: &str, bodies: [(i64, &str); 2]) -> AsmHistory {
     let id = history_id(source);
-    let states =
-        [(9, Some(2), bodies[0]), (2, None, bodies[1])].map(|(state_id, previous, body)| {
+    let states = [(9, Some(2), bodies[0]), (2, None, bodies[1])].map(
+        |(state_id, previous, (body, design_id))| {
             (
                 AsmDeltaState {
                     next_ref: previous,
@@ -65,7 +69,8 @@ fn history_of(source: &str, design_id: &str, bodies: [i64; 2]) -> AsmHistory {
                 }),
                 Vec::new(),
             )
-        });
+        },
+    );
     history(id.clone(), 0, None, false, states.into())
 }
 
@@ -271,21 +276,34 @@ fn a_body_of_another_stream_gives_no_faces_of_the_state_of_its_feature() {
     assert_eq!(faces(Some(SECOND)), None);
 }
 
-fn in_components(histories: &[AsmHistory], states: Option<(i64, i64)>) -> DesignBodyRecipeOperand {
+/// An operand of the second component that a scope of the first selects in the
+/// state 9, and its copy in a scope without a state. Another scope stores
+/// `states`, and `known` tells whether its history is known to be the second.
+fn bound_in_components(
+    histories: &[AsmHistory],
+    states: Option<(i64, i64)>,
+    known: bool,
+) -> ([DesignBodyRecipeOperand; 2], Vec<LossNote>) {
     let context = "22222222-2222-2222-2222-222222222222";
     let naming_spaces = [component_context(STREAM, context, "BREP.second.smbh")];
     let recipes = [recipe("2036")];
-    let mut scopes = [scope(100, Some((9, 2))), scope(300, states)];
+    let mut scopes = [
+        scope(100, Some((9, 2))),
+        scope(200, None),
+        scope(300, states),
+    ];
     scopes[0].identity_history = Some(FIRST.to_owned());
-    let bound = [FIRST, SECOND].map(history_id);
     let scope_histories = scopes
         .iter()
-        .zip(bound)
-        .map(|(scope, history)| (scope.id.clone(), history))
+        .zip([FIRST, FIRST, SECOND])
+        .take(if known { 3 } else { 2 })
+        .map(|(scope, source)| (scope.id.clone(), history_id(source)))
         .collect::<HashMap<_, _>>();
-    let mut held = operand(100, 140, "2036", FIRST);
-    held.context_id = context.to_owned().try_into().unwrap();
-    let mut operands = [held];
+    let mut operands = [(100, 140), (200, 160)].map(|(scope, record)| {
+        let mut operand = operand(scope, record, "2036", SECOND);
+        operand.context_id = context.to_owned().try_into().unwrap();
+        operand
+    });
     bind_body_recipe_operand_history_candidates(
         &mut operands,
         &recipes,
@@ -293,7 +311,7 @@ fn in_components(histories: &[AsmHistory], states: Option<(i64, i64)>) -> Design
         &naming_spaces,
         histories,
     );
-    bind(
+    let losses = bind(
         &mut operands,
         &recipes,
         &scopes,
@@ -301,7 +319,12 @@ fn in_components(histories: &[AsmHistory], states: Option<(i64, i64)>) -> Design
         histories,
         &scope_histories,
     );
-    let [held] = operands;
+    (operands, losses)
+}
+
+fn in_components(histories: &[AsmHistory], states: Option<(i64, i64)>) -> DesignBodyRecipeOperand {
+    let ([held, _], losses) = bound_in_components(histories, states, true);
+    assert!(losses.is_empty(), "{losses:?}");
     held
 }
 
@@ -334,4 +357,32 @@ fn an_operand_reads_no_state_that_another_scope_commits() {
     let held = in_components(&histories, Some((9, 2)));
     assert_eq!(held.resolved_body_slot, None);
     assert_eq!(held.resolved_brep_source, None);
+}
+
+/// The scope 300 can commit the state 9 of the second history, and its history
+/// is not known.
+#[test]
+fn a_state_that_a_scope_of_an_unknown_history_can_commit_is_assumed() {
+    let read = |second: AsmHistory, states: (i64, i64)| {
+        let histories = [linked_history(FIRST, "1018"), second];
+        let (operands, losses) = bound_in_components(&histories, Some(states), false);
+        for loss in &losses {
+            assert_eq!(
+                loss.code,
+                F3dLossCode::HistoricalBodyRecipeHistoryInferred.kind()
+            );
+        }
+        let slots = operands.map(|operand| {
+            assert_eq!(operand.resolved_brep_source.as_deref(), Some(SECOND));
+            operand.resolved_body_slot
+        });
+        (slots, losses.len())
+    };
+    let later = history_of(SECOND, [(SLOT + 1, "2036"), (SLOT, "4711")]);
+    assert_eq!(read(later, (9, 2)), ([Some(SLOT + 1); 2], 1));
+    let several = relinked_history(SECOND, "2036");
+    assert_eq!(read(several.clone(), (9, 2)), ([Some(SLOT); 2], 1));
+    assert_eq!(read(several, (9, 5)), ([Some(SLOT); 2], 0));
+    let one = linked_history(SECOND, "2036");
+    assert_eq!(read(one, (9, 2)), ([Some(SLOT); 2], 0));
 }
