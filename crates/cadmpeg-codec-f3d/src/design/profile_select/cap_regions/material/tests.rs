@@ -21,6 +21,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3};
 use std::collections::BTreeSet;
 
+mod cylinders;
 mod idle_regions;
 mod islands;
 

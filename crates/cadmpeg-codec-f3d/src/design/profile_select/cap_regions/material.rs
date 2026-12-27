@@ -24,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::{
-    AsmHistoricalCone, AsmHistoricalEdgeSample, AsmHistoricalEnvelope,
+    AsmHistoricalCone, AsmHistoricalCylinder, AsmHistoricalEdgeSample, AsmHistoricalEnvelope,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalTopology, AsmHistoricalTopologyDelta,
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
@@ -46,6 +46,10 @@ use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfi
 use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity};
 use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
+
+mod half_cylinder;
+
+use half_cylinder::{Cylinder, Edge, HalfCylinder};
 
 const PERPENDICULAR_WALL: f64 = 1.0e-9;
 // resource-cap: MAX_COLUMN_FACES = 4
@@ -99,6 +103,7 @@ struct Sheet {
 
 enum Cover {
     Sheet(Sheet),
+    Half(HalfCylinder),
     /// A face that is not known to be over a point of its box.
     Unread {
         bounds: Aabb2,
@@ -136,6 +141,7 @@ impl Cover {
             Self::Unread { bounds, heights } if bounds.contains(point) => {
                 Meets::Unread(heights.over(point))
             }
+            Self::Half(half) => half.meets(point, tolerance),
             Self::Sheet(sheet) if sheet.bounds.expanded(tolerance).contains(point) => {
                 if sheet.sampled.iter().any(|bounds| bounds.contains(point)) {
                     Meets::Unread([sheet.height.at(point); 2])
@@ -160,20 +166,32 @@ impl Cover {
         }
     }
 
-    /// Whether the face is a plane across the Sketch normal.
-    fn is_level(&self) -> bool {
-        matches!(
-            self,
+    /// The heights at which the surface of the face, or its box, can meet the
+    /// line through a point.
+    fn heights(&self, point: Point2, tolerance: f64) -> Option<Span> {
+        match self {
+            Self::Sheet(sheet) => Some([sheet.height.at(point); 2]),
+            Self::Half(half) => half.heights(point, tolerance),
+            Self::Unread { heights, .. } => Some(heights.over(point)),
+        }
+    }
+
+    /// Whether the face can be the wall of a step with a draft: a slanted plane
+    /// or a cone.
+    fn is_slanted(&self) -> bool {
+        match self {
             Self::Sheet(Sheet {
                 height: Height::Plane { slope, .. },
                 ..
-            }) if slope.iter().all(|rise| rise.abs() <= PERPENDICULAR_WALL)
-        )
+            }) => slope.iter().any(|rise| rise.abs() > PERPENDICULAR_WALL),
+            Self::Sheet(_) => true,
+            Self::Half(_) | Self::Unread { .. } => false,
+        }
     }
 
     fn hides(&self) -> bool {
         match self {
-            Self::Unread { .. } => true,
+            Self::Unread { .. } | Self::Half(_) => true,
             Self::Sheet(sheet) => !sheet.sampled.is_empty(),
         }
     }
@@ -224,7 +242,8 @@ impl Wall {
 
 enum Reading {
     Wall(Wall),
-    Cover(Cover),
+    /// One cover, or the two halves of a cylinder.
+    Covers(Vec<Cover>),
 }
 
 struct State<'a> {
@@ -315,7 +334,7 @@ impl<'a> State<'a> {
                     -unit.dot(self.frame.v) / along,
                 ],
             };
-            return Some(Reading::Cover(self.sheet(face, height)));
+            return Some(Reading::Covers(vec![self.sheet(face, height)]));
         }
         let parallel =
             |axis: Vector3| (axis.dot(normal).abs() / axis.norm() - 1.0).abs() <= PARALLEL_CAP;
@@ -326,6 +345,9 @@ impl<'a> State<'a> {
                     radius: cylinder.radius,
                 }));
             }
+            if let Some(halves) = self.halves(face, cylinder) {
+                return Some(Reading::Covers(halves.map(Cover::Half).into()));
+            }
         }
         let cone = self.cones.get(&surface).copied().flatten();
         if let Some(cone) = cone.filter(|cone| parallel(cone.axis)) {
@@ -334,9 +356,9 @@ impl<'a> State<'a> {
                 apex: self.frame.height(cone.apex),
                 rise: cone.axis.dot(normal).signum() / cone.half_angle.tan(),
             };
-            return Some(Reading::Cover(self.sheet(face, height)));
+            return Some(Reading::Covers(vec![self.sheet(face, height)]));
         }
-        Some(Reading::Cover(self.unread(face, None)))
+        Some(Reading::Covers(vec![self.unread(face, None)]))
     }
 
     /// The faces of a body that are no side walls. `None` when one has no
@@ -344,12 +366,12 @@ impl<'a> State<'a> {
     fn covers(&self, body: i64) -> Option<Vec<CoverFace>> {
         let mut covers = Vec::new();
         for face in self.bodies.sole_owner_body_faces(body)? {
-            if let Reading::Cover(cover) = self.face(face)? {
-                covers.push(CoverFace {
+            if let Reading::Covers(read) = self.face(face)? {
+                covers.extend(read.into_iter().map(|cover| CoverFace {
                     face,
                     cover,
                     up: None,
-                });
+                }));
             }
         }
         Some(covers)
@@ -387,22 +409,95 @@ impl<'a> State<'a> {
         Some((bounds, [low, high]))
     }
 
+    /// A point in the frame of the Sketch: its place on the plane, then its
+    /// height.
+    fn local(&self, point: Point3) -> Vector3 {
+        let place = self.frame.project(point);
+        Vector3::new(place.u, place.v, self.frame.height(point))
+    }
+
+    fn local_direction(&self, direction: Vector3) -> Vector3 {
+        let PlaneFrame { u, v, normal, .. } = *self.frame;
+        Vector3::new(direction.dot(u), direction.dot(v), direction.dot(normal))
+    }
+
+    /// The halves of a face on a cylinder that does not run along the Sketch
+    /// normal. `None` when an edge is not read and has no box.
+    fn halves(&self, face: i64, cylinder: &AsmHistoricalCylinder) -> Option<[HalfCylinder; 2]> {
+        let carrier = Cylinder::new(
+            self.local(cylinder.origin),
+            self.local_direction(cylinder.axis),
+            cylinder.radius,
+        )?;
+        let edges = oriented_loops(&self.index, face)?
+            .into_iter()
+            .flatten()
+            .map(|(edge, from, to)| self.edge_on_cylinder(edge, [from, to]))
+            .collect::<Option<Vec<_>>>()?;
+        let (bounds, _) = self.face_box(face).unwrap_or((EVERYWHERE, ANY_HEIGHT));
+        HalfCylinder::both(&carrier, &edges, bounds, self.tolerance)
+    }
+
+    fn edge_on_cylinder(&self, edge: i64, ends: [Point3; 2]) -> Option<Edge> {
+        let (curve, sample) = self.edge(edge)?;
+        let axis = match curve.carrier {
+            Some(curve) => self.index.curve_axis(curve).ok()?,
+            None => None,
+        };
+        let bounds = self.edge_envelopes.get(&edge).copied().flatten();
+        Some(Edge {
+            ends: ends.map(|end| self.local(end)),
+            interior: sample.map(|sample| self.local(sample.interior)),
+            axis: axis.map(|axis| {
+                [
+                    self.local(axis.origin),
+                    self.local_direction(axis.direction),
+                ]
+            }),
+            bounds: bounds.and_then(|envelope| self.envelope_box(envelope)).map(
+                |(place, [low, high])| {
+                    [
+                        Vector3::new(place.min_u, place.min_v, low),
+                        Vector3::new(place.max_u, place.max_v, high),
+                    ]
+                },
+            ),
+        })
+    }
+
     fn sheet(&self, face: i64, height: Height) -> Cover {
         let read = || {
             let mut pieces = Vec::new();
             let mut sampled = Vec::new();
             let mut loose = Vec::new();
+            let mut boxes = Aabb2::EMPTY;
             for (edge, from, to) in oriented_loops(&self.index, face)?.into_iter().flatten() {
-                let (piece, points) = match self.circle_piece(edge, (from, to)) {
-                    Some(piece) => (piece, None),
-                    None => edge_piece(
-                        self.frame,
-                        &self.index,
-                        face,
-                        edge,
-                        (from, to),
-                        self.tolerance,
-                    )?,
+                let read = self
+                    .circle_piece(edge, (from, to))
+                    .map(|piece| (piece, None))
+                    .or_else(|| {
+                        edge_piece(
+                            self.frame,
+                            &self.index,
+                            face,
+                            edge,
+                            (from, to),
+                            self.tolerance,
+                        )
+                    });
+                let Some((piece, points)) = read else {
+                    // The chord in place of the edge moves the outline of the
+                    // face within the box of the edge alone.
+                    let envelope = self.edge_envelopes.get(&edge).copied().flatten()?;
+                    let (bounds, _) = self.envelope_box(envelope)?;
+                    boxes = boxes.union(bounds);
+                    sampled.push(bounds);
+                    loose.push(bounds);
+                    let [start, end] = [from, to].map(|point| self.frame.project(point));
+                    if distance(start, end) > self.tolerance {
+                        pieces.push(PlanarSegment::Line { start, end });
+                    }
+                    continue;
                 };
                 if let Some(points) = points {
                     let chord = distance(*points.first()?, *points.last()?);
@@ -421,7 +516,7 @@ impl<'a> State<'a> {
             let bounds = pieces
                 .iter()
                 .map(|piece| Aabb2::from(piece.bounds()))
-                .fold(Aabb2::EMPTY, Aabb2::union);
+                .fold(boxes, Aabb2::union);
             (!pieces.is_empty()).then_some((pieces, bounds, sampled, loose))
         };
         match read() {
@@ -629,7 +724,7 @@ struct Held {
     up: Option<bool>,
     /// Whether no edge read from samples can reach the point.
     is_sure: bool,
-    is_level: bool,
+    is_slanted: bool,
 }
 
 /// Whether a face that meets the line within `heights` alone cannot meet it
@@ -695,11 +790,14 @@ impl Change {
                 let mut covers = Vec::new();
                 for face in state.bodies.sole_owner_body_faces(*body)? {
                     match state.face(face)? {
-                        Reading::Cover(cover) => covers.push(CoverFace {
-                            face,
-                            cover,
-                            up: state.points_up(face),
-                        }),
+                        Reading::Covers(read) => {
+                            let up = state.points_up(face);
+                            covers.extend(read.into_iter().map(|cover| CoverFace {
+                                face,
+                                cover,
+                                up,
+                            }));
+                        }
                         Reading::Wall(wall) if !is_after => old_walls.push(wall),
                         Reading::Wall(wall) if inserted.contains(&face) => {
                             let corners = oriented_loops(&state.index, face)?
@@ -850,7 +948,7 @@ impl Change {
                     height,
                     up: face.up,
                     is_sure,
-                    is_level: face.cover.is_level(),
+                    is_slanted: face.cover.is_slanted(),
                 });
             }
         }
@@ -915,7 +1013,7 @@ impl Change {
         if has_level_ends {
             let is_slanted = |end: f64| {
                 read.iter()
-                    .any(|face| !face.is_level && (face.height - end).abs() <= tolerance)
+                    .any(|face| face.is_slanted && (face.height - end).abs() <= tolerance)
             };
             let [below, above] = [[reach[0], ends[0]], [ends[1], reach[1]]];
             open.extend((!is_slanted(ends[0])).then_some(below));
@@ -948,10 +1046,8 @@ impl Change {
         let mut points = Vec::new();
         for face in self.after.faces() {
             match &face.cover {
-                Cover::Unread {
-                    bounds: own,
-                    heights,
-                } => {
+                Cover::Unread { bounds: own, .. }
+                | Cover::Half(HalfCylinder { bounds: own, .. }) => {
                     let Some(common) = own.interior_overlap(bounds) else {
                         continue;
                     };
@@ -959,7 +1055,11 @@ impl Change {
                         f64::midpoint(common.min_u, common.max_u),
                         f64::midpoint(common.min_v, common.max_v),
                     );
-                    if !is_clear(heights.over(middle), reach, tolerance) && is_inside(middle) {
+                    let is_in_reach = face
+                        .cover
+                        .heights(middle, tolerance)
+                        .is_some_and(|span| !is_clear(span, reach, tolerance));
+                    if is_in_reach && is_inside(middle) {
                         points.push(middle);
                     }
                 }
