@@ -130,7 +130,7 @@ pub(crate) fn neutral_model_is_admissible(
         ctx,
         ir,
         pending_unknowns.iter().map(|record| record.id().as_str()),
-        cadmpeg_ir::CATIA_ADMISSION,
+        cadmpeg_ir::DRAFT_CORE,
     )
 }
 
@@ -145,7 +145,7 @@ pub(crate) fn inadmissible_faces(
         ir,
         ("catia", pending_unknowns),
         None,
-        cadmpeg_ir::CATIA_ADMISSION,
+        cadmpeg_ir::DRAFT_CORE,
     )??;
     if report.is_ok() {
         return Ok(None);
