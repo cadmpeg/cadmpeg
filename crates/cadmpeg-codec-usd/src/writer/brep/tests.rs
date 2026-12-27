@@ -134,7 +134,7 @@ fn uncached_axis_revolution_mesh_options_include_profile_radius() {
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::PositiveLength;
     use cadmpeg_ir::topology::{EdgeCarrier, EdgeEnds, LoopBoundary, LoopRing};
-    use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
+    use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3};
 
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let body = ir.geometry.bodies[0].clone();
@@ -155,7 +155,7 @@ fn uncached_axis_revolution_mesh_options_include_profile_radius() {
     let rev = AxisRevolutionSurfaceConstruction::try_new(
         profile_id,
         Point3::new(0.0, 0.0, 0.0),
-        UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+        Vector3::new(0.0, 0.0, 1.0),
     )
     .unwrap();
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
