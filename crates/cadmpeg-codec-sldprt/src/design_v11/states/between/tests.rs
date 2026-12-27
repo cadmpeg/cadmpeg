@@ -1105,8 +1105,10 @@ fn check_replay_with_held_head(
             between: &mut between,
             losses: &mut losses,
         };
-        reader
-            .replay(
+        // Run on dedicated scoped test workers so concurrent tests cannot
+        // take the shared pool permits needed to release the held head mark.
+        cadmpeg_core::parallelism::serially(|| {
+            reader.replay(
                 &end,
                 &line,
                 &primary,
@@ -1114,7 +1116,8 @@ fn check_replay_with_held_head(
                 read,
                 &mut output,
             )
-            .unwrap();
+        })
+        .unwrap();
         (between, losses)
     });
     assert_eq!(parallel_between.evaluations, serial_between.evaluations);

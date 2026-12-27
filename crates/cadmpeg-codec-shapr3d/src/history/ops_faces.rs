@@ -4,7 +4,8 @@
 //! and `CreateCGPlaneWithMidPlane`.
 
 use cadmpeg_ir::design::construction::{
-    Construction, ConstructionInput, InputReference, InputRole, Relation, ScalarDimension, Subject,
+    Construction, ConstructionInput, InputReference, InputRole, PlaneValue, Relation,
+    ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -15,7 +16,7 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Thickness, WallSide};
 use cadmpeg_ir::design::parameter::DesignParameter;
-use cadmpeg_ir::design::selection::Selection;
+use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 
@@ -50,20 +51,7 @@ fn bind_step_length(
 
 /// Reader for `OffsetFace` (JSON `n=2`, `MessagePack` `n=5`).
 pub(crate) fn read_offset_face(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepOutcome {
-    if !matches!(step.params.len(), 2 | 5) {
-        return emit_native_step(
-            ctx,
-            step,
-            &format!(
-                "OffsetFace has unexpected parameter count {}",
-                step.params.len()
-            ),
-        );
-    }
-    let Some(face_ids) = ctx
-        .param_literal(step, 0)
-        .and_then(TypedValue::as_name_list)
-    else {
+    let Some(face_ids) = ctx.names_at(step, 0) else {
         return emit_native_step(ctx, step, "OffsetFace missing face name list");
     };
     let mut extra_params = Vec::new();
@@ -80,18 +68,13 @@ pub(crate) fn read_offset_face(ctx: &mut HistoryContext<'_>, step: &StepNode) ->
     };
     ctx.extra_params.extend(extra_params);
 
-    let (faces, unresolved_faces) =
-        ctx.refs
-            .build_set_selection(ctx.names, &face_ids, TargetKind::Face);
+    let (faces, unresolved_faces) = ctx.select(&face_ids, TargetKind::Face);
     let mut native_options = NativeOptions::new();
     let mut non_direct_mode = false;
     if step.params.len() == 5 {
         let mode = ctx.param_literal(step, 2).and_then(TypedValue::as_int);
         let flag = ctx.param_literal(step, 3).and_then(TypedValue::as_int);
-        let ref_faces = ctx
-            .param_literal(step, 4)
-            .and_then(TypedValue::as_name_list)
-            .unwrap_or_default();
+        let ref_faces = ctx.names_at(step, 4).unwrap_or_default();
         if let Some(m) = mode {
             if m != 0 {
                 non_direct_mode = true;
@@ -128,12 +111,7 @@ pub(crate) fn read_offset_face(ctx: &mut HistoryContext<'_>, step: &StepNode) ->
                     }
                 }
             }
-            if ref_unresolved > 0 {
-                extra_losses.push(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
-                    "OffsetFace step `{}` keeps {ref_unresolved} unresolved reference face(s)",
-                    step.id
-                )));
-            }
+            extra_losses.extend(step.unresolved(ref_unresolved, "reference face"));
             insert_native_option(
                 &mut native_options,
                 "offset_ref_faces",
@@ -149,41 +127,21 @@ pub(crate) fn read_offset_face(ctx: &mut HistoryContext<'_>, step: &StepNode) ->
         }],
         native_options,
         ..Offset::new(OffsetResult::Move {})
-    })));
-    for note in extra_losses {
-        outcome = outcome.with_loss(note);
-    }
-    if unresolved_faces > 0 {
-        outcome = outcome.with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
-            "OffsetFace step `{}` keeps {unresolved_faces} unresolved face reference(s)",
-            step.id
-        )));
-    }
+    })))
+    .with_losses(extra_losses)
+    .with_unresolved(step, unresolved_faces, "face reference");
     if non_direct_mode {
-        outcome = outcome.with_loss(Shapr3dLossCode::HistoryOptionPartial.note(format!(
-            "OffsetFace step `{}` uses a non-zero offset mode or reference face retained in native_options",
-            step.id
-        )));
+        outcome = outcome.with_loss(step.note(
+            Shapr3dLossCode::HistoryOptionPartial,
+            "uses a non-zero offset mode or reference face retained in native_options",
+        ));
     }
     outcome
 }
 
 /// Reader for `Fillet` (JSON `n=8`, `MessagePack` `n=9`).
 pub(crate) fn read_fillet(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepOutcome {
-    if !matches!(step.params.len(), 8 | 9) {
-        return emit_native_step(
-            ctx,
-            step,
-            &format!(
-                "Fillet has unexpected parameter count {}",
-                step.params.len()
-            ),
-        );
-    }
-    let Some(target_ids) = ctx
-        .param_literal(step, 0)
-        .and_then(TypedValue::as_name_list)
-    else {
+    let Some(target_ids) = ctx.names_at(step, 0) else {
         return emit_native_step(ctx, step, "Fillet missing target name list");
     };
     let mut extra_params = Vec::new();
@@ -215,19 +173,59 @@ pub(crate) fn read_fillet(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
     } else {
         TargetKind::Edge
     };
-    let (edges, unresolved_targets) =
-        ctx.refs
-            .build_ordered_selection(ctx.names, &target_ids, target_kind);
+    let (edges, unresolved_targets) = ctx.select(&target_ids, target_kind);
 
     let mut native_options = NativeOptions::new();
-    retain_non_default_int(ctx, step, 1, 0, "fillet_p1", &mut native_options);
-    retain_non_default_int(ctx, step, 2, 0, "fillet_p2", &mut native_options);
+    retain_unless(
+        ctx,
+        step,
+        1,
+        &TypedValue::Int(0),
+        "fillet_p1",
+        &mut native_options,
+    );
+    retain_unless(
+        ctx,
+        step,
+        2,
+        &TypedValue::Int(0),
+        "fillet_p2",
+        &mut native_options,
+    );
     retain_non_unset(ctx, step, 4, "fillet_p4", &mut native_options);
-    retain_non_default_int(ctx, step, 5, 0, "fillet_p5", &mut native_options);
-    retain_non_default_bool(ctx, step, 6, true, "fillet_p6", &mut native_options);
-    retain_non_default_bool(ctx, step, 7, false, "fillet_p7", &mut native_options);
+    retain_unless(
+        ctx,
+        step,
+        5,
+        &TypedValue::Int(0),
+        "fillet_p5",
+        &mut native_options,
+    );
+    retain_unless(
+        ctx,
+        step,
+        6,
+        &TypedValue::Bool(true),
+        "fillet_p6",
+        &mut native_options,
+    );
+    retain_unless(
+        ctx,
+        step,
+        7,
+        &TypedValue::Bool(false),
+        "fillet_p7",
+        &mut native_options,
+    );
     if step.params.len() == 9 {
-        retain_non_default_int(ctx, step, 8, 0, "fillet_p8", &mut native_options);
+        retain_unless(
+            ctx,
+            step,
+            8,
+            &TypedValue::Int(0),
+            "fillet_p8",
+            &mut native_options,
+        );
     }
 
     let mut outcome = StepOutcome::new(FeatureOperation::Fillet(Box::new(Fillet {
@@ -244,39 +242,18 @@ pub(crate) fn read_fillet(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Step
         ..Fillet::new(BlendControls::default())
     })));
     if has_non_edge_targets {
-        outcome = outcome.with_loss(Shapr3dLossCode::HistoryOptionPartial.note(format!(
-            "Fillet step `{}` selects face or body boundary target(s) stored in an edge fillet set",
-            step.id
-        )));
+        outcome = outcome.with_loss(step.note(
+            Shapr3dLossCode::HistoryOptionPartial,
+            "selects face or body boundary target(s) stored in an edge fillet set",
+        ));
     }
-    for note in extra_losses {
-        outcome = outcome.with_loss(note);
-    }
-    if unresolved_targets > 0 {
-        outcome = outcome.with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
-            "Fillet step `{}` keeps {unresolved_targets} unresolved target reference(s)",
-            step.id
-        )));
-    }
-    outcome
+    outcome = outcome.with_losses(extra_losses);
+    outcome.with_unresolved(step, unresolved_targets, "target reference")
 }
 
 /// Reader for `Chamfer` (`n=6` JSON/MessagePack, `n=7` `MessagePack`).
 pub(crate) fn read_chamfer(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepOutcome {
-    if !matches!(step.params.len(), 6 | 7) {
-        return emit_native_step(
-            ctx,
-            step,
-            &format!(
-                "Chamfer has unexpected parameter count {}",
-                step.params.len()
-            ),
-        );
-    }
-    let Some(edge_ids) = ctx
-        .param_literal(step, 0)
-        .and_then(TypedValue::as_name_list)
-    else {
+    let Some(edge_ids) = ctx.names_at(step, 0) else {
         return emit_native_step(ctx, step, "Chamfer missing edge name list");
     };
     let mut extra_params = Vec::new();
@@ -333,17 +310,13 @@ pub(crate) fn read_chamfer(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
         }
     });
 
-    let (edges, unresolved_edges) =
-        ctx.refs
-            .build_set_selection(ctx.names, &edge_ids, TargetKind::Edge);
+    let (edges, unresolved_edges) = ctx.select(&edge_ids, TargetKind::Edge);
     let mut unresolved_total = unresolved_edges;
     let reference = ctx
         .param_literal(step, 1)
         .and_then(TypedValue::as_name_id)
         .map(|ref_id| {
-            let (sel, u) = ctx
-                .refs
-                .build_set_selection(ctx.names, &[ref_id], TargetKind::Face);
+            let (sel, u) = ctx.select(&[ref_id], TargetKind::Face);
             unresolved_total += u;
             sel
         });
@@ -370,16 +343,23 @@ pub(crate) fn read_chamfer(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
     if p4_unparsed {
         retain_non_unset(ctx, step, 4, "chamfer_p4", &mut native_options);
     }
-    retain_non_default_bool(
+    retain_unless(
         ctx,
         step,
         5,
-        true,
+        &TypedValue::Bool(true),
         "chamfer_equal_flag",
         &mut native_options,
     );
     if step.params.len() == 7 {
-        retain_non_default_int(ctx, step, 6, 0, "chamfer_p6", &mut native_options);
+        retain_unless(
+            ctx,
+            step,
+            6,
+            &TypedValue::Int(0),
+            "chamfer_p6",
+            &mut native_options,
+        );
     }
 
     let mut outcome = StepOutcome::new(FeatureOperation::Chamfer(Box::new(Chamfer {
@@ -390,44 +370,24 @@ pub(crate) fn read_chamfer(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Ste
         }],
         native_options,
         ..Chamfer::new(BlendControls::default())
-    })));
-    for note in extra_losses {
-        outcome = outcome.with_loss(note);
-    }
-    if unresolved_total > 0 {
-        outcome = outcome.with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
-            "Chamfer step `{}` keeps {unresolved_total} unresolved reference(s)",
-            step.id
-        )));
-    }
+    })))
+    .with_losses(extra_losses)
+    .with_unresolved(step, unresolved_total, "reference");
     if p4_unparsed {
-        outcome = outcome.with_loss(Shapr3dLossCode::HistoryOptionPartial.note(format!(
-            "Chamfer step `{}` second distance parameter p4 is non-positive or unreadable and retained in native_options",
-            step.id
-        )));
+        outcome = outcome.with_loss(step.note(Shapr3dLossCode::HistoryOptionPartial, "second distance parameter p4 is non-positive or unreadable and retained in native_options"));
     }
     if unequal_unverified {
-        outcome = outcome.with_loss(Shapr3dLossCode::HistoryOptionPartial.note(format!(
-            "Chamfer step `{}` unequal two-distance layout and distance ordering are not established",
-            step.id
-        )));
+        outcome = outcome.with_loss(step.note(
+            Shapr3dLossCode::HistoryOptionPartial,
+            "unequal two-distance layout and distance ordering are not established",
+        ));
     }
     outcome
 }
 
 /// Reader for `Shell` (`n=2`).
 pub(crate) fn read_shell(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepOutcome {
-    if step.params.len() != 2 {
-        return emit_native_step(
-            ctx,
-            step,
-            &format!("Shell has unexpected parameter count {}", step.params.len()),
-        );
-    }
-    let Some(face_ids) = ctx
-        .param_literal(step, 0)
-        .and_then(TypedValue::as_name_list)
-    else {
+    let Some(face_ids) = ctx.names_at(step, 0) else {
         return emit_native_step(ctx, step, "Shell missing open-face list");
     };
     let mut extra_params = Vec::new();
@@ -458,31 +418,21 @@ pub(crate) fn read_shell(ctx: &mut HistoryContext<'_>, step: &StepNode) -> StepO
     };
     ctx.extra_params.extend(extra_params);
 
-    let (removed, unresolved_faces) =
-        ctx.refs
-            .build_set_selection(ctx.names, &face_ids, TargetKind::Face);
+    let (removed, unresolved_faces) = ctx.select(&face_ids, TargetKind::Face);
 
-    let mut outcome = StepOutcome::new(FeatureOperation::Shell(Box::new(ShellFeature {
+    StepOutcome::new(FeatureOperation::Shell(Box::new(ShellFeature {
         thickness: Some(Thickness::OneSide {
             value: Some(value),
             side,
         }),
         ..ShellFeature::new(removed)
-    })));
-    for note in extra_losses {
-        outcome = outcome.with_loss(note);
-    }
-    outcome = outcome.with_loss(Shapr3dLossCode::HistoryOptionPartial.note(format!(
-        "Shell step `{}` wall-side sign convention relative to thickness sign is not established",
-        step.id
-    )));
-    if unresolved_faces > 0 {
-        outcome = outcome.with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
-            "Shell step `{}` keeps {unresolved_faces} unresolved face reference(s)",
-            step.id
-        )));
-    }
-    outcome
+    })))
+    .with_losses(extra_losses)
+    .with_loss(step.note(
+        Shapr3dLossCode::HistoryOptionPartial,
+        "wall-side sign convention relative to thickness sign is not established",
+    ))
+    .with_unresolved(step, unresolved_faces, "face reference")
 }
 
 /// Reader for `CreateCGPlaneWithFaceOffset` (`n=3`).
@@ -490,16 +440,6 @@ pub(crate) fn read_cg_plane_face_offset(
     ctx: &mut HistoryContext<'_>,
     step: &StepNode,
 ) -> StepOutcome {
-    if step.params.len() != 3 {
-        return emit_native_step(
-            ctx,
-            step,
-            &format!(
-                "CreateCGPlaneWithFaceOffset has unexpected parameter count {}",
-                step.params.len()
-            ),
-        );
-    }
     let Some(face_id) = ctx.param_literal(step, 0).and_then(TypedValue::as_name_id) else {
         return emit_native_step(ctx, step, "CreateCGPlaneWithFaceOffset missing face ref");
     };
@@ -528,59 +468,28 @@ pub(crate) fn read_cg_plane_face_offset(
         }
         _ => None,
     };
-    let (sel, unresolved) =
-        ctx.refs
-            .build_ordered_selection(ctx.names, &[face_id], TargetKind::Plane);
-    let input = ConstructionInput {
-        role: Some(InputRole {
-            subject: Subject::Whole,
-            relation: Relation::Offset,
-        }),
-        reference: Some(InputReference::Picks(sel)),
-        value: Some(ScalarDimension::Length(offset_dim)),
-        ..ConstructionInput::new()
-    };
-    let mut source_settings = NativeOptions::new();
-    if let Some(size_m) = ctx.param_literal(step, 2).and_then(TypedValue::as_length_m) {
-        if let Some(len) = Length::new(size_m * METRES_TO_MM) {
-            insert_native_option(
-                &mut source_settings,
-                "display_size",
-                NativeOption::Length(Dimension::Literal(len)),
-            );
-        }
-    }
-    let mut outcome = StepOutcome::new(FeatureOperation::Datum(Box::new(Datum {
-        source_settings,
-        ..Datum::new(DatumElement::Plane(Construction::new(
-            vec![input],
-            resolved_plane,
-        )))
-    })));
-    for note in extra_losses {
-        outcome = outcome.with_loss(note);
-    }
+    let (sel, unresolved) = ctx.select(&[face_id], TargetKind::Plane);
+    let mut outcome = cg_plane(
+        ctx,
+        step,
+        ConstructionInput {
+            value: Some(ScalarDimension::Length(offset_dim)),
+            ..plane_input(Relation::Offset, sel)
+        },
+        resolved_plane,
+    )
+    .with_losses(extra_losses);
     if !is_zero_offset {
-        let message = if is_principal_plane {
-            format!(
-                "CreateCGPlaneWithFaceOffset step `{}` omits resolved position because offset sign relative to the principal plane normal is not established",
-                step.id
-            )
-        } else {
-            format!(
-                "CreateCGPlaneWithFaceOffset step `{}` offset sign relative to the reference plane normal is not established",
-                step.id
-            )
-        };
-        outcome = outcome.with_loss(Shapr3dLossCode::HistoryOptionPartial.note(message));
+        outcome = outcome.with_loss(step.note(
+            Shapr3dLossCode::HistoryOptionPartial,
+            if is_principal_plane {
+                "omits resolved position because offset sign relative to the principal plane normal is not established"
+            } else {
+                "offset sign relative to the reference plane normal is not established"
+            },
+        ));
     }
-    if unresolved > 0 {
-        outcome = outcome.with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
-            "CreateCGPlaneWithFaceOffset step `{}` keeps unresolved plane reference",
-            step.id
-        )));
-    }
-    outcome
+    outcome.with_unresolved(step, unresolved, "plane reference")
 }
 
 /// Reader for `CreateCGPlaneWithMidPlane` (`n=3`).
@@ -588,16 +497,6 @@ pub(crate) fn read_cg_plane_mid_plane(
     ctx: &mut HistoryContext<'_>,
     step: &StepNode,
 ) -> StepOutcome {
-    if step.params.len() != 3 {
-        return emit_native_step(
-            ctx,
-            step,
-            &format!(
-                "CreateCGPlaneWithMidPlane has unexpected parameter count {}",
-                step.params.len()
-            ),
-        );
-    }
     let (Some(face_a), Some(face_b)) = (
         ctx.param_literal(step, 0).and_then(TypedValue::as_name_id),
         ctx.param_literal(step, 1).and_then(TypedValue::as_name_id),
@@ -608,39 +507,49 @@ pub(crate) fn read_cg_plane_mid_plane(
             "CreateCGPlaneWithMidPlane missing reference faces",
         );
     };
-    let (sel, unresolved): (Selection<_>, usize) =
-        ctx.refs
-            .build_ordered_selection(ctx.names, &[face_a, face_b], TargetKind::Plane);
-    let input = ConstructionInput {
+    let (sel, unresolved) = ctx.select(&[face_a, face_b], TargetKind::Plane);
+    cg_plane(ctx, step, plane_input(Relation::Midway, sel), None)
+        .with_loss(step.note(
+            Shapr3dLossCode::HistoryOptionPartial,
+            "parameter layout and reference-plane ordering are not established",
+        ))
+        .with_unresolved(step, unresolved, "plane reference")
+}
+
+fn plane_input(relation: Relation, planes: OrderedSelection) -> ConstructionInput {
+    ConstructionInput {
         role: Some(InputRole {
             subject: Subject::Whole,
-            relation: Relation::Midway,
+            relation,
         }),
-        reference: Some(InputReference::Picks(sel)),
+        reference: Some(InputReference::Picks(planes)),
         ..ConstructionInput::new()
-    };
+    }
+}
+
+/// The construction plane of `step`, whose third parameter is the drawn size.
+fn cg_plane(
+    ctx: &HistoryContext<'_>,
+    step: &StepNode,
+    input: ConstructionInput,
+    resolved: Option<PlaneValue>,
+) -> StepOutcome {
     let mut source_settings = NativeOptions::new();
-    if let Some(size_m) = ctx.param_literal(step, 2).and_then(TypedValue::as_length_m) {
-        if let Some(len) = Length::new(size_m * METRES_TO_MM) {
-            insert_native_option(
-                &mut source_settings,
-                "display_size",
-                NativeOption::Length(Dimension::Literal(len)),
-            );
-        }
+    let size = ctx.param_literal(step, 2).and_then(TypedValue::as_length_m);
+    if let Some(size) = size.and_then(|metres| Length::new(metres * METRES_TO_MM)) {
+        insert_native_option(
+            &mut source_settings,
+            "display_size",
+            NativeOption::Length(Dimension::Literal(size)),
+        );
     }
-    let mut outcome = StepOutcome::new(FeatureOperation::Datum(Box::new(Datum { source_settings, ..Datum::new(DatumElement::Plane(Construction::new(vec![input], None))) })))
-    .with_loss(Shapr3dLossCode::HistoryOptionPartial.note(format!(
-        "CreateCGPlaneWithMidPlane step `{}` parameter layout and reference-plane ordering are not established",
-        step.id
-    )));
-    if unresolved > 0 {
-        outcome = outcome.with_loss(Shapr3dLossCode::HistoryReferenceUnresolved.note(format!(
-            "CreateCGPlaneWithMidPlane step `{}` keeps {unresolved} unresolved plane reference(s)",
-            step.id
-        )));
-    }
-    outcome
+    StepOutcome::new(FeatureOperation::Datum(Box::new(Datum {
+        source_settings,
+        ..Datum::new(DatumElement::Plane(Construction::new(
+            vec![input],
+            resolved,
+        )))
+    })))
 }
 
 fn length_to_positive(
@@ -674,33 +583,20 @@ fn negate_to_positive(dim: Dimension<Length>) -> Option<Dimension<PositiveLength
     }
 }
 
-fn retain_non_default_int(
+/// Keeps a parameter whose value differs from `default` as a native option.
+fn retain_unless(
     ctx: &HistoryContext<'_>,
     step: &StepNode,
     index: usize,
-    default: i64,
+    default: &TypedValue,
     key: &str,
     options: &mut NativeOptions,
 ) {
-    if let Some(val) = ctx.param_literal(step, index).and_then(TypedValue::as_int) {
-        if val != default {
-            insert_native_option(options, key, NativeOption::Integer(Dimension::Literal(val)));
-        }
-    }
-}
-
-fn retain_non_default_bool(
-    ctx: &HistoryContext<'_>,
-    step: &StepNode,
-    index: usize,
-    default: bool,
-    key: &str,
-    options: &mut NativeOptions,
-) {
-    if let Some(val) = ctx.param_literal(step, index).and_then(TypedValue::as_bool) {
-        if val != default {
-            insert_native_option(options, key, NativeOption::Bool(Dimension::Literal(val)));
-        }
+    let value = ctx
+        .param_literal(step, index)
+        .filter(|value| *value != default);
+    if let Some(option) = value.and_then(TypedValue::to_native_option) {
+        insert_native_option(options, key, option);
     }
 }
 
@@ -711,11 +607,5 @@ pub(super) fn retain_non_unset(
     key: &str,
     options: &mut NativeOptions,
 ) {
-    if let Some(val) = ctx.param_literal(step, index) {
-        if !val.is_unset() {
-            if let Some(opt) = val.to_native_option() {
-                insert_native_option(options, key, opt);
-            }
-        }
-    }
+    retain_unless(ctx, step, index, &TypedValue::Unset, key, options);
 }

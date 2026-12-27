@@ -833,21 +833,11 @@ A current entity of one result `GROUP` can be older than the `GROUP`, or newer o
 
 ### OM-4065D. Incomplete operand binding for core solid and dress-up features
 
-**Question.** Which serialized OM fields bind the remaining unread operands of `EXTRUDE`, `HOLE PACKAGE`, `CHAMFER`, `BLEND`, `THICKEN_SHEET`, and `RIB` operations (such as face or edge selections, hole thread standards and start/end chamfers, rib wall thickness, and profiles without an earlier owning sketch)?
+**Question.** Which serialized OM fields bind the remaining unread operands of `EXTRUDE`, `HOLE PACKAGE`, `CHAMFER`, `BLEND`, `THICKEN_SHEET`, and `RIB` operations (such as the faces or edges that operations other than `BLEND` and `CHAMFER` select, hole thread standards and start/end chamfers, rib wall thickness, and profiles without an earlier owning sketch)?
 
-**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project `EXTRUDE` limits (including `UGS::SNAP_TO_selected` as `Limit::ToGeometry` with an unread target and no offset), direction, Boolean mode, and owning sketch profile, `SWP104` revolve and tube operands, `BLEND` constant radius, `CHAMFER` size expressions, `SHELL` wall thickness, `DRAFT` angle, pull direction, and neutral plane, `Mirror Feature` datum plane or inline Householder reflection matrix, `CYLINDER`, `SPHERE`, and `BLOCK` primitive dimensions and placements, `THICKEN_SHEET` one-side wall thickness, `SIMPLE HOLE` / `HOLE PACKAGE` / `CBORE_HOLE` / `CSUNK_HOLE` diameters, depths, until-selected limits (with an unread target and no offset), counterbore/countersink heads, drill-point or flat bottoms, and placements, and linear/circular `Pattern Feature` and `Pattern Geometry` layouts, while charging `nx/feature.construction-incomplete` for selections and operands not read from the OM payload (such as edge, face, or seed picks, until-selected target references and offset frames, hole thread standards, rib operands, and profile curves without an earlier owning sketch).
+**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project `EXTRUDE` limits (including `UGS::SNAP_TO_selected` as `Limit::ToGeometry` with an unread target and no offset), direction, Boolean mode, and owning sketch profile, `SWP104` revolve and tube operands, `BLEND` constant radius and picked edges, `CHAMFER` size expressions and picked edges, `SHELL` wall thickness, `DRAFT` angle, pull direction, and neutral plane, `Mirror Feature` datum plane or inline Householder reflection matrix, `CYLINDER`, `SPHERE`, and `BLOCK` primitive dimensions and placements, `THICKEN_SHEET` one-side wall thickness, `SIMPLE HOLE` / `HOLE PACKAGE` / `CBORE_HOLE` / `CSUNK_HOLE` diameters, depths, until-selected limits (with an unread target and no offset), counterbore/countersink heads, drill-point or flat bottoms, and placements, and linear/circular `Pattern Feature` and `Pattern Geometry` layouts, while charging `nx/feature.construction-incomplete` for selections and operands not read from the OM payload (such as face or seed picks, edge picks of operations other than `BLEND` and `CHAMFER`, until-selected target references and offset frames, hole thread standards, rib operands, and profile curves without an earlier owning sketch).
 
-**Need.** For each family, save a minimal single-feature part twice, changing one authored control (edge or face selection, thread standard, or rib thickness) per save, and compare the operation payload frames and referenced objects.
-
-### OM-4065E. Operation label order and main-line mark order
-
-**Question.** Which stored field gives the construction order of body-writing operations whose `GROUP`s the main line creates in another order than their labels?
-
-**Known.** `siemens_nx.md` §7.1 orders the operations of a record area by descending label offset. `parasolid.md` §4.2 "**Feature join.**" places each body-writing operation at the mark whose change creates its `GROUP`.
-
-**Need.** Save a part with three body-writing features. Reorder two of them, update, and save again. Compare the label offsets, the main-line marks of the `GROUP`s, and the order in the Part Navigator.
-
-**Conflict.** The two orders disagree: an operation with a later label place can have a `GROUP` at an earlier mark. One possible cause is an edit of an early feature that creates its `GROUP` again; no record states it. The decoder orders the timeline by label place, and orders the names of one entity by mark.
+**Need.** For each family, save a minimal single-feature part twice, changing one authored control (face selection, thread standard, or rib thickness) per save, and compare the operation payload frames and referenced objects.
 
 ## 3. Assembly and material data
 

@@ -9,20 +9,33 @@ use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::decode;
+use crate::test_support::component_design::BodyMapForm;
 use crate::test_support::occurrence_appearance_fixture::{
-    f3d_with_occurrence_appearances, BodyRecord, Record, StoredPath,
+    f3d_with_occurrence_appearances, BodyRecord, BodyRecordForm, Record, StoredPath,
 };
-use cadmpeg_f3d_native::records::presentation::PHYSICAL_MATERIAL_LIBRARY_ID;
+use cadmpeg_f3d_native::records::presentation::{
+    APPEARANCE_LIBRARY_ID, PHYSICAL_MATERIAL_LIBRARY_ID,
+};
 
 const RED: &str = "11111111-2222-3333-4444-555555555555";
 const BLUE: &str = "00000000-2222-3333-4444-555555555555";
+const GREEN: &str = "33333333-2222-3333-4444-555555555555";
 const USER_LIBRARY: &str = "9A127FB1-0000-4000-8000-000000000000";
 const NATIVE: &str = "appearance.occurrence-appearance-native";
 const ASSUMED: &str = "appearance.occurrence-appearance-assumed";
 
 fn design(own: Option<BodyRecord>, appearances: &[Record]) -> EditableDecodeResult {
-    let result = decode(f3d_with_occurrence_appearances(own, appearances));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the design");
+    design_with_body_map(BodyMapForm::Modern, own, appearances)
+}
+
+fn design_with_body_map(
+    map: BodyMapForm,
+    own: Option<BodyRecord>,
+    appearances: &[Record],
+) -> EditableDecodeResult {
+    let result = decode(f3d_with_occurrence_appearances(map, own, appearances));
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the design");
     assert!(validation.is_ok(), "{validation:#?}");
     result
 }
@@ -144,19 +157,138 @@ fn the_nearest_occurrence_gives_the_appearance() {
     }
 }
 
+/// The record of the body names it through the body map that selects it, in
+/// each form of the map. Its visual token names a decoded appearance.
+#[test]
+fn an_appearance_of_a_body_holds_over_that_of_an_occurrence_in_each_body_map_form() {
+    // The record of the second occurrence decodes the appearance of the body.
+    let appearances = [Record::set(&[401], RED), Record::set(&[404], BLUE)];
+    for map in [BodyMapForm::Modern, BodyMapForm::Snapshot] {
+        let design = |own| design_with_body_map(map, own, &appearances);
+        let shown = [
+            at(&["401", "402"], RED),
+            at(&["401", "403"], RED),
+            at(&["404", "402"], BLUE),
+            at(&["404", "403"], BLUE),
+        ];
+        assert_eq!(bound(&design(None)), shown, "{map:?}");
+        let own = design(Some(BodyRecord {
+            material: "PrismMaterial-018",
+            visual: BLUE,
+            library: APPEARANCE_LIBRARY_ID,
+            form: BodyRecordForm::Entry,
+        }));
+        assert_eq!(bound(&own), [at(&[], BLUE)], "{map:?}");
+        assert_eq!(count_losses(&own, "material.body-appearance-unread"), 0);
+        assert_eq!(count_losses(&own, ASSUMED), 0, "{map:?}");
+    }
+}
+
+/// No decoded appearance has the visual token of the body. That the record
+/// names the body is assumed for the pair of a snapshot map, and the body then
+/// shows the appearance of the occurrence.
+#[test]
+fn an_undecoded_appearance_of_a_body_yields_to_an_occurrence_in_a_snapshot_map_alone() {
+    let shown = [at(&["401", "402"], RED), at(&["401", "403"], RED)];
+    // Another library id marks an appearance of the body under an assumption.
+    for library in [APPEARANCE_LIBRARY_ID, USER_LIBRARY] {
+        let design = |map| {
+            let own = BodyRecord {
+                material: "PrismMaterial-018",
+                visual: BLUE,
+                library,
+                form: BodyRecordForm::Strings,
+            };
+            design_with_body_map(map, Some(own), &[Record::set(&[401], RED)])
+        };
+        let snapshot = design(BodyMapForm::Snapshot);
+        assert_eq!(bound(&snapshot), shown, "{library}");
+        assert_eq!(count_losses(&snapshot, ASSUMED), 1, "{library}");
+        let modern = design(BodyMapForm::Modern);
+        assert!(bound(&modern).is_empty(), "{library}");
+        for result in [&snapshot, &modern] {
+            let unread = count_losses(result, "material.body-appearance-unread");
+            assert_eq!(unread, 1, "{library}");
+        }
+    }
+}
+
+/// A material assignment without a decoded appearance states the identifiers of
+/// its record. That statement is no appearance to hold over an occurrence.
+#[test]
+fn an_undecoded_assignment_of_a_snapshot_map_yields_to_an_occurrence() {
+    let own = BodyRecord {
+        material: "PrismMaterial-018",
+        visual: BLUE,
+        library: APPEARANCE_LIBRARY_ID,
+        form: BodyRecordForm::Named,
+    };
+    let identifiers = at(&[], BLUE);
+    let shown = vec![
+        identifiers.clone(),
+        at(&["401", "402"], RED),
+        at(&["401", "403"], RED),
+    ];
+    for (map, expected, charged) in [
+        (BodyMapForm::Snapshot, shown, 1),
+        (BodyMapForm::Modern, vec![identifiers], 0),
+    ] {
+        let result = design_with_body_map(map, Some(own), &[Record::set(&[401], RED)]);
+        assert_eq!(bound(&result), expected, "{map:?}");
+        assert_eq!(count_losses(&result, ASSUMED), charged, "{map:?}");
+        let unread = count_losses(&result, "material.body-appearance-unread");
+        assert_eq!(unread, charged, "{map:?}");
+    }
+}
+
+/// The preset of a material assignment that two different appearances have
+/// selects none of them. The assignment then states no appearance to hold over
+/// an occurrence, and one loss names it.
+#[test]
+fn an_assignment_whose_preset_two_appearances_have_yields_to_an_occurrence() {
+    let own = BodyRecord {
+        material: "PrismMaterial-018",
+        visual: BLUE,
+        library: APPEARANCE_LIBRARY_ID,
+        form: BodyRecordForm::NamedWithPreset,
+    };
+    let records = [Record::set(&[401], RED), Record::set(&[404], GREEN)];
+    let identifiers = at(&[], BLUE);
+    let shown = vec![
+        identifiers.clone(),
+        at(&["401", "402"], RED),
+        at(&["401", "403"], RED),
+        at(&["404", "402"], GREEN),
+        at(&["404", "403"], GREEN),
+    ];
+    for (map, expected, assumed) in [
+        (BodyMapForm::Snapshot, shown, 1),
+        (BodyMapForm::Modern, vec![identifiers], 0),
+    ] {
+        let result = design_with_body_map(map, Some(own), &records);
+        assert_eq!(bound(&result), expected, "{map:?}");
+        assert_eq!(count_losses(&result, ASSUMED), assumed, "{map:?}");
+        let unread = count_losses(&result, "material.body-appearance-unread");
+        assert_eq!(unread, 1, "{map:?}");
+    }
+}
+
 #[test]
 fn a_body_with_an_appearance_of_the_material_library_charges_the_assumption() {
     for material in ["PrismMaterial-018", "Acrylic black mat"] {
-        let own = BodyRecord {
-            material,
-            visual: BLUE,
-            library: PHYSICAL_MATERIAL_LIBRARY_ID,
-        };
-        let result = design(Some(own), &[Record::set(&[401], RED)]);
-        let shown = [at(&["401", "402"], RED), at(&["401", "403"], RED)];
-        assert_eq!(bound(&result), shown, "{material}");
-        assert_eq!(count_losses(&result, ASSUMED), 1, "{material}");
-        assert_eq!(native_losses(&result), 0, "{material}");
+        for map in [BodyMapForm::Modern, BodyMapForm::Snapshot] {
+            let own = BodyRecord {
+                material,
+                visual: BLUE,
+                library: PHYSICAL_MATERIAL_LIBRARY_ID,
+                form: BodyRecordForm::Strings,
+            };
+            let result = design_with_body_map(map, Some(own), &[Record::set(&[401], RED)]);
+            let shown = [at(&["401", "402"], RED), at(&["401", "403"], RED)];
+            assert_eq!(bound(&result), shown, "{material} {map:?}");
+            assert_eq!(count_losses(&result, ASSUMED), 1, "{material} {map:?}");
+            assert_eq!(native_losses(&result), 0, "{material} {map:?}");
+        }
     }
 }
 

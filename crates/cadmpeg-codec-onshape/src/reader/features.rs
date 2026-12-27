@@ -1647,12 +1647,25 @@ pub(super) fn pitch_mm(source: &str) -> Option<f64> {
     let (number, units) = ["mm", "tpi", "in"]
         .into_iter()
         .find_map(|unit| source.strip_suffix(unit).map(|number| (number, unit)))?;
+    let parse_fraction = |text: &str| {
+        let (numerator, denominator) = text.split_once('/')?;
+        let (n, d) = (
+            numerator.parse::<f64>().ok()?,
+            denominator.parse::<f64>().ok()?,
+        );
+        (n.is_finite() && d.is_finite() && n > 0.0 && d > 0.0).then_some(n / d)
+    };
     let mut parts = number.split_whitespace();
-    let mut number = parts.next()?.parse::<f64>().ok()?;
-    if let Some(fraction) = parts.next() {
-        let (numerator, denominator) = fraction.split_once('/')?;
-        number += numerator.parse::<f64>().ok()? / denominator.parse::<f64>().ok()?;
-    }
+    let first = parts.next()?;
+    let number = if first.contains('/') {
+        parse_fraction(first)?
+    } else {
+        let mut value = first.parse::<f64>().ok()?;
+        if let Some(fraction) = parts.next() {
+            value += parse_fraction(fraction)?;
+        }
+        value
+    };
     if parts.next().is_some() || !number.is_finite() || number <= 0.0 {
         return None;
     }

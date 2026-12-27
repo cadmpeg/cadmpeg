@@ -107,6 +107,6 @@ fn the_item_of_a_derive_without_a_scope_links_its_source_and_stays_incomplete() 
         incomplete.message
     );
     ir.finalize();
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(report.is_ok(), "findings: {:?}", report.findings);
 }

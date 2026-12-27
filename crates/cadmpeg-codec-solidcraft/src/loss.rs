@@ -79,6 +79,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterSuppressedOccurrenceFeatureOmitted,
     WriterJointOptionOmitted,
     WriterLookOmitted,
+    /// The writer counts fewer bodies than a part has, and assumes that the written features make all of them.
+    WriterFeatureBodiesAssumed,
 }
 
 impl SolidcraftLossCode {
@@ -147,6 +149,7 @@ impl SolidcraftLossCode {
         Self::WriterSuppressedOccurrenceFeatureOmitted,
         Self::WriterJointOptionOmitted,
         Self::WriterLookOmitted,
+        Self::WriterFeatureBodiesAssumed,
     ];
 
     #[must_use]
@@ -217,6 +220,7 @@ impl SolidcraftLossCode {
             }
             Self::WriterJointOptionOmitted => "writer.joint-option-omitted",
             Self::WriterLookOmitted => "writer.look-omitted",
+            Self::WriterFeatureBodiesAssumed => "writer.feature-bodies-assumed",
         }
     }
 
@@ -284,6 +288,7 @@ impl SolidcraftLossCode {
             | Self::LookParameterUnread
             | Self::WriterJointOptionOmitted
             | Self::WriterLookOmitted
+            | Self::WriterFeatureBodiesAssumed
             | Self::WriterTextParameterOmitted => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
@@ -332,6 +337,7 @@ impl SolidcraftLossCode {
             | Self::ParametersUndecoded
             | Self::WriterTextParameterOmitted
             | Self::WriterSketchJointAssumed
+            | Self::WriterFeatureBodiesAssumed
             | Self::DocumentSectionUndecoded
             | Self::EntryRetained
             | Self::DrawingUndecoded
@@ -446,6 +452,7 @@ mod tests {
                 "writer.suppressed-occurrence-feature-omitted",
                 "writer.joint-option-omitted",
                 "writer.look-omitted",
+                "writer.feature-bodies-assumed",
             ]
         );
     }

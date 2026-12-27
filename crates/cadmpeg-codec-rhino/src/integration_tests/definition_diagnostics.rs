@@ -21,8 +21,6 @@ fn definition_record(
         let last = units.len() - 1;
         units[last] ^= 1;
     }
-    let versions = [1_i32.to_le_bytes(), 0_i32.to_le_bytes()].concat();
-    let kind = 1_u32.to_le_bytes();
     let mut tail = bytes::utf16_bytes("description");
     tail.extend(bytes::utf16_bytes(""));
     tail.extend(bytes::utf16_bytes(""));
@@ -31,27 +29,7 @@ fn definition_record(
     }
     tail.push(if malformed_tail { 2 } else { 0 });
     tail.push(0);
-    let mut direct = versions.clone();
-    direct.extend(kind);
-    direct.extend(&tail);
-    let mut payload = versions;
-    payload.extend(component);
-    payload.extend(kind);
-    payload.extend(units);
-    payload.extend(tail);
-    payload.extend(crc32fast::hash(&direct).to_le_bytes());
-    let definition = bytes::long_chunk(archive, 0x4000_8000, &payload);
-    let mut class_data = definition;
-    class_data.extend(0_u32.to_le_bytes());
-    let class = [
-        bytes::crc_chunk(archive, 0x0002_fffb, &bytes::INSTANCE_DEFINITION_CLASS),
-        bytes::long_chunk(archive, 0x0002_fffc, &class_data),
-        bytes::short_chunk(archive, 0x8002_7fff, 0),
-    ]
-    .concat();
-    let mut record = bytes::long_chunk(archive, 0x0002_7ffa, &class);
-    record.extend(0_u32.to_le_bytes());
-    bytes::long_chunk(archive, 0x2000_8076, &record)
+    bytes::static_definition_record(archive, &component, &units, &tail)
 }
 
 #[test]

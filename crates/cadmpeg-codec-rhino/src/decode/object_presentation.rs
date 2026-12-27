@@ -3,26 +3,23 @@
 //! visibility, and name of a curve, surface, or point that no topology uses,
 //! and the layer of every object.
 
-use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::Appearance;
-use cadmpeg_ir::ids::{AppearanceId, BodyId, IdentityKey, LayerId};
+use cadmpeg_ir::ids::{AppearanceId, IdentityKey, LayerId};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, UsedCarriers, WireCarriers};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::Meshed;
-use cadmpeg_ir::topology::{Color, ShellMember};
-use cadmpeg_ir::{CadIr, SourceObjectAssociation};
+use cadmpeg_ir::topology::Color;
+use cadmpeg_ir::CadIr;
 
 use super::ObjectDisplay;
 use crate::loss::RhinoLossCode;
 use crate::presentation::LayerKey;
 use crate::settings::LayerRecord;
-
-pub(super) type ObjectKey = (String, Vec<String>);
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct ObjectPresentation {
@@ -30,21 +27,22 @@ pub(super) struct ObjectPresentation {
     pub(super) layer_index: Option<i32>,
 }
 
-pub(super) type ObjectPresentations = HashMap<ObjectKey, Option<ObjectPresentation>>;
+/// The presentation of each decoded object under its record key.
+pub(super) type ObjectPresentations = HashMap<String, ObjectPresentation>;
 
-pub(super) fn record(
-    objects: &mut ObjectPresentations,
-    key: ObjectKey,
-    presentation: ObjectPresentation,
-) {
-    objects
-        .entry(key)
-        .and_modify(|held| {
-            if held.as_ref() != Some(&presentation) {
-                *held = None;
-            }
-        })
-        .or_insert(Some(presentation));
+/// The presentation of the object that an entity comes from. The key of the
+/// entity is the key of the object, or that key and a suffix after a full stop.
+fn presentation_of<'p>(
+    objects: &'p ObjectPresentations,
+    entity: &str,
+) -> Option<&'p ObjectPresentation> {
+    let (_, mut key) = entity.strip_prefix("rhino:object:")?.split_once('#')?;
+    loop {
+        if let Some(presentation) = objects.get(key) {
+            return Some(presentation);
+        }
+        key = key.rsplit_once('.')?.0;
+    }
 }
 
 pub(super) fn state(
@@ -53,19 +51,6 @@ pub(super) fn state(
     layers: &[LayerRecord],
     objects: &ObjectPresentations,
 ) -> Result<Vec<LossNote>, CodecError> {
-    let lookup = |association: Option<&SourceObjectAssociation>| {
-        association
-            .filter(|association| association.format == cadmpeg_ir::codec_id!("rhino"))
-            .and_then(|association| {
-                objects
-                    .get(&(
-                        association.object_id.as_str().to_owned(),
-                        association.instance_path.clone(),
-                    ))
-                    .and_then(Option::as_ref)
-            })
-    };
-
     let mut on_layer: BTreeMap<i32, Vec<PresentationItem>> = BTreeMap::new();
     let mut place = |presentation: &ObjectPresentation, item: PresentationItem| {
         if let Some(index) = presentation.layer_index {
@@ -73,12 +58,21 @@ pub(super) fn state(
         }
     };
 
-    for (body, presentation) in body_objects(ir, &lookup) {
-        place(presentation, PresentationItem::Body { body });
+    let mut bodies = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| &body.id)
+        .collect::<Vec<_>>();
+    bodies.sort_unstable();
+    for body in bodies {
+        if let Some(presentation) = presentation_of(objects, body.as_str()) {
+            place(presentation, PresentationItem::Body { body: body.clone() });
+        }
     }
     for tessellation in &ir.model.tessellations {
         if matches!(tessellation.of, Meshed::Definition { .. }) {
-            if let Some(presentation) = lookup(tessellation.source_object.as_ref()) {
+            if let Some(presentation) = presentation_of(objects, tessellation.id.as_str()) {
                 place(
                     presentation,
                     PresentationItem::Tessellation {
@@ -92,7 +86,14 @@ pub(super) fn state(
     let used = UsedCarriers::of(&ir.geometry, WireCarriers::OfTheBody);
     let carriers = CarrierRef::all(&ir.geometry)
         .filter(|(carrier, _)| !used.contains(*carrier))
-        .filter_map(|(carrier, source)| Some((carrier, lookup(source)?)));
+        .filter_map(|(carrier, _)| {
+            let id = match carrier {
+                CarrierRef::Curve(id) => id.as_str(),
+                CarrierRef::Surface(id) => id.as_str(),
+                CarrierRef::Point(id) => id.as_str(),
+            };
+            Some((carrier, presentation_of(objects, id)?))
+        });
     let mut appearances = BTreeMap::new();
     let mut bindings = Vec::new();
     let mut attributes = Vec::new();
@@ -197,60 +198,6 @@ fn appearance_id(color: Color) -> AppearanceId {
             color.a().to_bits()
         )),
     )
-}
-
-fn body_objects<'p>(
-    ir: &CadIr,
-    lookup: &dyn Fn(Option<&SourceObjectAssociation>) -> Option<&'p ObjectPresentation>,
-) -> Vec<(BodyId, &'p ObjectPresentation)> {
-    let geometry = &ir.geometry;
-    let owners = geometry.body_owners();
-    let records = TopologyRecords::new(geometry);
-    let subds = geometry
-        .subds
-        .iter()
-        .map(|subd| (subd.id.as_str(), subd.source_object.as_ref()))
-        .collect::<HashMap<_, _>>();
-
-    let mut found: BTreeMap<&BodyId, &'p ObjectPresentation> = BTreeMap::new();
-    for face in &geometry.faces {
-        if let (Some(body), Some(presentation)) = (
-            owners.of_face(face),
-            lookup(
-                records
-                    .surfaces(face.surface.as_str())
-                    .and_then(|surface| surface.source_object.as_ref()),
-            ),
-        ) {
-            found.entry(body).or_insert(presentation);
-        }
-    }
-    for shell in &geometry.shells {
-        let Some(body) = owners.of_shell(&shell.id) else {
-            continue;
-        };
-        for member in &shell.members {
-            let association = match member {
-                ShellMember::WireEdge { id } => records
-                    .edges(id.as_str())
-                    .and_then(|edge| edge.curve())
-                    .and_then(|curve| records.curves(curve.as_str()))
-                    .and_then(|curve| curve.source_object.as_ref()),
-                ShellMember::FreeVertex { id } => records
-                    .vertices(id.as_str())
-                    .and_then(|vertex| records.points(vertex.point.as_str()))
-                    .and_then(|point| point.source_object.as_ref()),
-                ShellMember::Subd { id } => subds.get(id.as_str()).copied().flatten(),
-            };
-            if let Some(presentation) = lookup(association) {
-                found.entry(body).or_insert(presentation);
-            }
-        }
-    }
-    found
-        .into_iter()
-        .map(|(body, presentation)| (body.clone(), presentation))
-        .collect()
 }
 
 #[cfg(test)]

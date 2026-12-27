@@ -2,7 +2,6 @@
 //! The owner record that a `Derived Base Feature` frame names.
 
 use crate::container::ContainerScan;
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::{
     derived_base_mirror_companion as companion, derived_base_mirror_scope as mirror,
     derived_base_owner_reference as owner,
@@ -10,6 +9,7 @@ use crate::layout::{
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION;
 use cadmpeg_f3d_native::records::feature::component_item::can_change_bodies;
 use cadmpeg_f3d_native::records::feature::derived_base::{

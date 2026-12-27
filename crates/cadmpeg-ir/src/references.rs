@@ -66,12 +66,26 @@ impl<E> InstanceTarget<E> {
         self.state.is_some()
             || self.path.as_ref().is_some_and(|path| {
                 path.0.iter().any(|step| {
-                    matches!(
-                        step.configuration,
-                        Some(crate::design::refs::ConfigurationRef::Local(_))
-                    )
+                    step.configuration
+                        .as_ref()
+                        .is_some_and(crate::design::refs::ConfigurationRef::is_local)
                 })
             })
+    }
+
+    pub(crate) fn clear_design(&mut self) -> bool {
+        let mut changed = self.state.take().is_some();
+        for step in self.path.iter_mut().flat_map(|path| path.0.iter_mut()) {
+            if step
+                .configuration
+                .as_ref()
+                .is_some_and(crate::design::refs::ConfigurationRef::is_local)
+            {
+                step.configuration = None;
+                changed = true;
+            }
+        }
+        changed
     }
 }
 

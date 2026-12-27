@@ -318,6 +318,11 @@ impl std::fmt::Display for NonWhitespaceChar {
 #[serde(transparent)]
 pub struct NonBlankString(String);
 
+/// Unicode `White_Space` characters matching `char::is_whitespace` (unlike ECMAScript `\s`).
+#[cfg(feature = "schema")]
+pub const UNICODE_WHITESPACE_CLASS: &str =
+    r"\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000";
+
 #[cfg(feature = "schema")]
 impl JsonSchema for NonBlankString {
     fn schema_name() -> std::borrow::Cow<'static, str> {
@@ -325,11 +330,11 @@ impl JsonSchema for NonBlankString {
     }
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        // Unicode White_Space matches char::is_whitespace; ECMAScript \s does not.
+        let pattern = format!("[^{UNICODE_WHITESPACE_CLASS}]");
         schemars::json_schema!({
             "description": "A source string that holds at least one non-whitespace character.",
             "type": "string",
-            "pattern": r"[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
+            "pattern": pattern
         })
     }
 }

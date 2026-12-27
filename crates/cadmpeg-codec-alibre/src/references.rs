@@ -84,8 +84,8 @@ fn record(text: &str) -> Option<Record> {
     })
 }
 
-/// The next text of a stream: a big-endian 16-bit length and that many bytes.
-fn text<'a>(stream: &mut View<'a>) -> Option<&'a str> {
+/// The next text of a stream (`alibre.md` §5.3): a big-endian 16-bit length and that many bytes.
+pub(crate) fn framed_text<'a>(stream: &mut View<'a>) -> Option<&'a str> {
     let length = usize::from(stream.u16_be()?);
     std::str::from_utf8(stream.take(length)?).ok()
 }
@@ -93,7 +93,7 @@ fn text<'a>(stream: &mut View<'a>) -> Option<&'a str> {
 pub(crate) fn constituents(mut stream: View<'_>) -> Option<Vec<Record>> {
     let mut records = Vec::new();
     while stream.remaining() > 0 {
-        let (first, second) = text(&mut stream)?.split_once(":?/")?;
+        let (first, second) = framed_text(&mut stream)?.split_once(":?/")?;
         let read = record(first)?;
         if record(second)? != read {
             return None;
@@ -104,7 +104,7 @@ pub(crate) fn constituents(mut stream: View<'_>) -> Option<Vec<Record>> {
 }
 
 pub(crate) fn version(mut stream: View<'_>) -> Option<Record> {
-    let read = record(text(&mut stream)?)?;
+    let read = record(framed_text(&mut stream)?)?;
     (stream.remaining() == 0).then_some(read)
 }
 

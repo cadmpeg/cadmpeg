@@ -791,6 +791,15 @@ impl OccurrencePath {
     pub fn names<'a>(&self, occurrences: impl IntoIterator<Item = &'a OccurrenceId>) -> bool {
         self.past(occurrences).is_some_and(<[PathStep]>::is_empty)
     }
+
+    /// The occurrence id of every step, or `None` if any step is `Native`.
+    #[must_use]
+    pub fn occurrence_ids(&self) -> Option<Vec<&OccurrenceId>> {
+        self.0
+            .iter()
+            .map(|step| step.occurrence.occurrence_id())
+            .collect()
+    }
 }
 
 /// The path through occurrences of this document, outermost first, each read
@@ -799,10 +808,7 @@ impl FromIterator<OccurrenceId> for OccurrencePath {
     fn from_iter<I: IntoIterator<Item = OccurrenceId>>(path: I) -> Self {
         Self(
             path.into_iter()
-                .map(|occurrence| PathStep {
-                    occurrence: StepRef::Occurrence(occurrence),
-                    configuration: None,
-                })
+                .map(|occurrence| PathStep::new(StepRef::Occurrence(occurrence)))
                 .collect(),
         )
     }
@@ -847,6 +853,17 @@ pub enum StepRef {
     /// The source's own key for an occurrence that the document does not
     /// hold. Every step after a `Native` step is `Native`.
     Native(NativeName),
+}
+
+impl StepRef {
+    /// The occurrence id of this step, or `None` if it is `Native`.
+    #[must_use]
+    pub const fn occurrence_id(&self) -> Option<&OccurrenceId> {
+        match self {
+            Self::Occurrence(id) => Some(id),
+            Self::Native(_) => None,
+        }
+    }
 }
 
 /// An origin plane, axis, point, or frame.

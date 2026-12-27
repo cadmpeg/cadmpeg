@@ -10,7 +10,9 @@ use cadmpeg_ir::design::ops::sketch::{
     Contact, Operand, Planar, PlanarCurve, SketchOffset, SketchRelation,
 };
 use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::math::planar::segment::{counterclockwise_sweep, sweeps_share_an_angle};
+use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::super::current_members::curve_ends;
 use super::dimensions::SavedGeometry;
@@ -55,6 +57,7 @@ const EPS_DIST_MM: f64 = 1e-4;
 const EPS_TAN_MM: f64 = 1e-2;
 const EPS_OFFSET_MM: f64 = 1e-3;
 const EPS_PARALLEL: f64 = 1e-5;
+const EPS_ANGLE: f64 = 1e-9;
 
 pub(super) fn project_member(
     rctx: &mut RelationCtx<'_, '_>,
@@ -105,6 +108,18 @@ fn is_curve(curve: &PlanarCurve) -> bool {
     !matches!(curve, PlanarCurve::Point(_))
 }
 
+/// Whether the saved curves miss `relation` by more than its tolerance and
+/// more than `slack`. A relation that they do not decide is not missed.
+fn misses(
+    relation: &SketchRelation<Planar>,
+    shape: impl Fn(&Operand<Planar>) -> Option<Shape>,
+    slack: f64,
+) -> bool {
+    relation
+        .residual(shape, None, &SavedGeometry)
+        .is_some_and(|residual| !residual.holds() && residual.off() > slack)
+}
+
 fn project_orientation(
     rctx: &mut RelationCtx<'_, '_>,
     object: &Object<'_>,
@@ -147,6 +162,11 @@ fn project_orientation(
             b: None,
         }
     };
+    if misses(&relation, |_| Shape::of_planar(curve), 0.0) {
+        return Ok(MemberOutcome::Disagrees(
+            "the saved line does not have the direction",
+        ));
+    }
     rctx.emit(
         constraint_id(rctx.source_profile, object.id),
         "project Solid Edge sketch orientation constraint",
@@ -271,6 +291,19 @@ fn project_pair(
         PairKind::Collinear if is_line(ca) && is_line(cb) => SketchRelation::Collinear { a, b },
         _ => return Ok(MemberOutcome::Unread("unsupported operand type")),
     };
+    let shape = |operand: &Operand<Planar>| {
+        let first = matches!(operand, Operand::Entity(id) if id == id_a);
+        Shape::of_planar(if first { ca } else { cb })
+    };
+    let slack = match kind {
+        PairKind::Tangent => EPS_TAN_MM,
+        _ => 0.0,
+    };
+    if misses(&relation, shape, slack) {
+        return Ok(MemberOutcome::Disagrees(
+            "the saved curves do not have the relation",
+        ));
+    }
     rctx.emit(
         constraint_id(rctx.source_profile, object.id),
         "project Solid Edge sketch pair constraint",
@@ -677,6 +710,16 @@ fn project_fillet(
     Ok(MemberOutcome::Emitted)
 }
 
+/// The start and the end angle of an arc, in the order of its sweep.
+fn sweep(curve: &PlanarCurve) -> Option<[f64; 2]> {
+    let PlanarCurve::Arc { start, end, .. } = curve else {
+        return None;
+    };
+    let start = start.get();
+    Some([start, start + counterclockwise_sweep(start, end.get())])
+}
+
+/// The distance to the left of `src` at which `dst` runs.
 fn signed_offset(src: &PlanarCurve, dst: &PlanarCurve) -> Option<f64> {
     match (src, dst) {
         (PlanarCurve::Line { start: s0, end: s1 }, PlanarCurve::Line { start: d0, end: d1 }) => {
@@ -692,8 +735,15 @@ fn signed_offset(src: &PlanarCurve, dst: &PlanarCurve) -> Option<f64> {
             if (ux * vy - uy * vx).abs() > EPS_PARALLEL {
                 return None;
             }
-            let (nx, ny) = (-uy, ux);
-            Some((d0.u - s0.u) * nx + (d0.v - s0.v) * ny)
+            // The distance of `point` to the left of the line through `at`.
+            let left = |(at, x, y): (Point2, f64, f64), point: Point2| {
+                (point.v - at.v) * x - (point.u - at.u) * y
+            };
+            let even = |line, [first, last]: [Point2; 2]| {
+                (left(line, first) - left(line, last)).abs() <= EPS_OFFSET_MM
+            };
+            let source = (s0, ux, uy);
+            (even(source, [d0, d1]) && even((d0, vx, vy), [s0, s1])).then(|| left(source, d0))
         }
         (
             PlanarCurve::Circle {
@@ -716,12 +766,17 @@ fn signed_offset(src: &PlanarCurve, dst: &PlanarCurve) -> Option<f64> {
             },
         ) => {
             let (sc, dc) = (sc.get(), dc.get());
-            if (sc.u - dc.u).hypot(sc.v - dc.v) > EPS_DIST_MM {
+            if (sc.u - dc.u).hypot(sc.v - dc.v) > EPS_DIST_MM
+                || !sweeps_share_an_angle(sweep(src), sweep(dst), EPS_ANGLE)
+            {
                 return None;
             }
             Some(sr.get() - dr.get())
         }
-        _ => None,
+        _ => src
+            .end_frames()?
+            .offset_to(&dst.end_frames()?, EPS_OFFSET_MM, EPS_PARALLEL)
+            .map(FiniteReal::get),
     }
 }
 
@@ -819,6 +874,24 @@ mod tests {
 
     fn pt(u: f64, v: f64) -> FinitePoint2 {
         FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, v)).expect("finite point")
+    }
+
+    #[test]
+    fn clamped_splines_have_a_signed_offset() {
+        let spline = |v: f64| {
+            PlanarCurve::Nurbs(
+                cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                    2,
+                    vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    vec![pt(0.0, v), pt(5.0, v), pt(10.0, v)],
+                    None,
+                    false,
+                )
+                .expect("nurbs"),
+            )
+        };
+        let distance = signed_offset(&spline(0.0), &spline(2.0)).expect("offset splines");
+        assert!((distance - 2.0).abs() < 1e-9);
     }
 
     #[test]
