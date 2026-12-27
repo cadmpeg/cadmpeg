@@ -54,19 +54,22 @@ fn obsolete_custom_mesh_payload(archive: ArchiveVersion) -> Vec<u8> {
 }
 
 fn current_payload(archive: ArchiveVersion) -> Vec<u8> {
-    let inner = crate::test_support::test_dump::crc_chunk(
-        archive,
-        0x4000_8000,
-        &crate::test_support::test_dump::mesh_parameters(archive),
-    );
+    let inner = crate::test_support::test_dump::mesh_parameters_crc_chunk(archive);
     let mut body = [
         1_i32.to_le_bytes().as_slice(),
         0_i32.to_le_bytes().as_slice(),
     ]
     .concat();
-    body.extend(inner);
+    let inner_start = body.len();
+    body.extend(&inner);
+    let inner_end = body.len();
     body.extend([0xde, 0xad]);
-    crate::test_support::test_dump::crc_chunk(archive, 0x4000_8000, &body)
+    crate::test_support::test_dump::crc_chunk_excluding(
+        archive,
+        0x4000_8000,
+        &body,
+        std::slice::from_ref(&(inner_start..inner_end)),
+    )
 }
 
 #[test]
