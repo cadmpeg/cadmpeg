@@ -91,6 +91,8 @@ pub struct PhysicalMaterial {
     pub restitution: Option<NonNegativeReal>,
 }
 
+entity_schema!(PhysicalMaterial, PhysicalMaterial);
+
 /// Principal moments of inertia about the center of mass.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -161,6 +163,8 @@ pub struct MassProperties {
     pub material: Option<PhysicalMaterialId>,
 }
 
+entity_schema!(MassProperties, MassProperties);
+
 impl MassProperties {
     /// A record that states nothing of `target` yet.
     #[must_use]
@@ -210,6 +214,8 @@ pub struct RigidBody {
     /// Whether the body starts at rest until a contact or a force wakes it.
     pub starts_asleep: bool,
 }
+
+entity_schema!(RigidBody, RigidBody);
 
 /// The shape a collider gives its target's geometry, or a primitive shape
 /// stated in the target's coordinates in place of its geometry.
@@ -309,6 +315,8 @@ pub struct Collider {
     pub material: Option<PhysicalMaterialId>,
 }
 
+entity_schema!(Collider, Collider);
+
 /// A tree of rigid bodies that the joints connect and that a simulation
 /// solves as one system.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -322,6 +330,8 @@ pub struct Articulation {
     /// holds the tree.
     pub root: InstanceTarget<PhysicsTarget>,
 }
+
+entity_schema!(Articulation, Articulation);
 
 /// A simulated world: the gravity that acts on its rigid bodies.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
@@ -355,6 +365,8 @@ pub struct PhysicsScene {
     )]
     pub gravity_magnitude: Option<NonNegativeReal>,
 }
+
+entity_schema!(PhysicsScene, PhysicsScene);
 
 #[cfg(test)]
 mod tests;

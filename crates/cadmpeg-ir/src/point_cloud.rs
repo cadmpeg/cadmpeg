@@ -56,6 +56,8 @@ pub struct PointCloud {
     pub channels: Vec<PointChannel>,
 }
 
+entity_schema!(PointCloud, PointCloud);
+
 /// One named per-point scalar, such as intensity, confidence, or a
 /// classification code.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]

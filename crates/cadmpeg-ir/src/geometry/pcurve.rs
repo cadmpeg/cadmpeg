@@ -2543,6 +2543,8 @@ pub struct Pcurve {
     pub metadata: PcurveMetadata,
 }
 
+entity_schema!(Pcurve, Pcurve);
+
 impl Pcurve {
     /// Native wrapper reversal, when the source stores one.
     pub fn wrapper_reversed(&self) -> Option<bool> {

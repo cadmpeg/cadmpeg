@@ -17,9 +17,9 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;

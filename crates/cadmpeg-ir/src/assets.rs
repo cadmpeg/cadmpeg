@@ -108,6 +108,8 @@ pub struct Asset {
     pub native_ref: Option<Identity>,
 }
 
+entity_schema!(Asset, Asset);
+
 fn deserialize_uri<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<NonBlankString, D::Error> {

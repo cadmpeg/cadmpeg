@@ -86,6 +86,8 @@ pub struct Appearance {
     pub textures: Vec<TextureRef>,
 }
 
+entity_schema!(Appearance, Appearance);
+
 impl Appearance {
     /// The appearance `id` that states nothing yet.
     #[must_use]
@@ -474,6 +476,8 @@ pub struct AppearanceBinding {
     )]
     pub native_ref: Option<Identity>,
 }
+
+entity_schema!(AppearanceBinding, AppearanceBinding);
 
 impl AppearanceBinding {
     /// The assignment `id` of `appearance` to `target` that states nothing

@@ -142,6 +142,8 @@ pub struct DeclaredMeasure {
     pub native_ref: Option<Identity>,
 }
 
+entity_schema!(DeclaredMeasure, DeclaredMeasure);
+
 impl DeclaredMeasure {
     /// A stated quantity for one or more bodies.
     #[must_use]

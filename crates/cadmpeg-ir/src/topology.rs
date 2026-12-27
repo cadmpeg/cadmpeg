@@ -9,11 +9,11 @@
 //! from those parent pointers and is not stored.
 
 use crate::geometry::SurfaceGeometry;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
     SubdId, SurfaceId, VertexId,
 };
-use crate::index::identities::FastBuildHasher;
 use crate::math::Point3;
 use crate::scalar::{Fraction, UnitBinary32};
 use crate::transform::Transform;
@@ -224,6 +224,8 @@ pub struct Body {
     pub unstated: Option<Unstated>,
 }
 
+entity_schema!(Body, Body);
+
 /// A connected region of a body.
 ///
 /// Its shell list is read through [`Region::stated_shells`] or
@@ -341,6 +343,7 @@ impl Region {
     }
 }
 
+impl crate::schema::sealed::Entity for Region {}
 impl crate::schema::EntitySchema for Region {
     const KIND: crate::schema::EntityKind = crate::schema::EntityKind::Region;
 
@@ -470,6 +473,8 @@ pub struct Shell {
     )]
     pub unstated: Option<Unstated>,
 }
+
+entity_schema!(Shell, Shell);
 
 impl Shell {
     /// Constructs a shell with no wire edge or free vertex.
@@ -758,6 +763,8 @@ pub struct Face {
     #[serde(deserialize_with = "deserialize_tolerance")]
     pub tolerance: Option<crate::scalar::PositiveLength>,
 }
+
+entity_schema!(Face, Face);
 
 impl Face {
     /// Role of `id` when it is a member of this face.
@@ -1053,6 +1060,8 @@ pub struct Loop {
     /// Vertex-only or coedge-ring boundary.
     pub boundary: LoopBoundary,
 }
+
+entity_schema!(Loop, Loop);
 
 /// One ordered parameter-space representation of a coedge.
 #[derive(
@@ -1439,6 +1448,8 @@ pub struct Coedge {
     pub use_curve: Option<CoedgeUseCurve>,
 }
 
+entity_schema!(Coedge, Coedge);
+
 /// Next and previous coedge ids from the owning loop ring.
 #[must_use]
 pub fn coedge_ring_neighbors(loops: &[Loop], coedge: &Coedge) -> Option<(CoedgeId, CoedgeId)> {
@@ -1796,6 +1807,8 @@ pub struct Edge {
     pub tolerance: Option<crate::scalar::PositiveLength>,
 }
 
+entity_schema!(Edge, Edge);
+
 /// The start and end vertices of an edge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1914,6 +1927,8 @@ pub struct Vertex {
     pub tolerance: Option<crate::scalar::PositiveLength>,
 }
 
+entity_schema!(Vertex, Vertex);
+
 /// A position carrier for a vertex.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -1932,6 +1947,8 @@ pub struct Point {
     )]
     pub source_object: Option<crate::provenance::SourceObjectAssociation>,
 }
+
+entity_schema!(Point, Point);
 
 #[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

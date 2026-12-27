@@ -1013,6 +1013,8 @@ pub struct Tessellation {
     channels: Vec<TessellationChannel>,
 }
 
+entity_schema!(Tessellation, Tessellation);
+
 /// A property that a tessellation states beside its vertices, its triangles and
 /// its vertex normals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

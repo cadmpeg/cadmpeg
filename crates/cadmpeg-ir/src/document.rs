@@ -28,8 +28,8 @@ use crate::geometry::{
     ProceduralSurfaceRow, Surface, SurfaceGeometry,
 };
 use crate::hash::finite_json::CanonicalJsonError;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
-use crate::index::FastBuildHasher;
 use crate::native::Native;
 use crate::products::{Occurrence, ProductDefinition};
 use crate::subd::SubdSurface;

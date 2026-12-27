@@ -141,5 +141,7 @@ pub struct SolverSettings {
     pub values: BTreeMap<String, SolverValue>,
 }
 
+entity_schema!(SolverSettings, SolverSettings);
+
 #[cfg(test)]
 mod tests;

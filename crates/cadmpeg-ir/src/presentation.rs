@@ -137,6 +137,8 @@ pub struct PresentationLayer {
     pub native_ref: Option<Identity>,
 }
 
+entity_schema!(PresentationLayer, PresentationLayer);
+
 impl PresentationLayer {
     pub(crate) fn each_item_mut(
         &mut self,

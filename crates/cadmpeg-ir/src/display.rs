@@ -5,8 +5,8 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::Identity;
-use crate::index::FastBuildHasher;
 use crate::presentation::{hidden_layers, PresentationItem};
 use crate::references::InstanceTarget;
 use crate::tessellation::Meshed;

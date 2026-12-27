@@ -179,6 +179,8 @@ pub struct ProductDefinition {
     pub native_ref: Option<Identity>,
 }
 
+entity_schema!(ProductDefinition, ProductDefinition);
+
 impl ProductDefinition {
     /// A definition with the given storage and nothing else stated.
     #[must_use]
@@ -515,6 +517,8 @@ pub struct Occurrence {
     )]
     pub native_ref: Option<Identity>,
 }
+
+entity_schema!(Occurrence, Occurrence);
 
 impl Occurrence {
     /// An occurrence of `prototype` at `transform`, with nothing else stated.

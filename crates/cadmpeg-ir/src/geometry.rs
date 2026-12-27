@@ -452,6 +452,8 @@ pub struct Surface {
     pub source_object: Option<SourceObjectAssociation>,
 }
 
+entity_schema!(Surface, Surface);
+
 /// The analytic or free-form shape of a 3D curve carrier established without a
 /// construction.
 #[derive(
@@ -1013,6 +1015,8 @@ pub struct Curve {
     pub source_object: Option<SourceObjectAssociation>,
 }
 
+entity_schema!(Curve, Curve);
+
 /// Four optional finite parameter bounds retained from one native surface
 /// record.
 ///
@@ -1114,6 +1118,8 @@ pub struct ProceduralSurface {
     record_bounds: Option<RecordBounds>,
 }
 
+entity_schema!(ProceduralSurface, ProceduralSurface);
+
 impl ProceduralSurface {
     /// Build a procedural surface from its construction definition.
     pub fn new(
@@ -1211,6 +1217,8 @@ pub struct ProceduralCurve {
     /// Neutral construction definition, which states its own cache contract.
     definition: ProceduralCurveDefinition,
 }
+
+entity_schema!(ProceduralCurve, ProceduralCurve);
 
 impl ProceduralCurve {
     /// The sides of the support context that keep a native parameter curve

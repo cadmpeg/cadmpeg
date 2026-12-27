@@ -225,6 +225,8 @@ pub struct SourceAttribute {
     pub values: Vec<Option<AttributeValue>>,
 }
 
+entity_schema!(SourceAttribute, SourceAttribute);
+
 #[cfg(test)]
 mod tests {
     use super::AttributeTarget;

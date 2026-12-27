@@ -1353,6 +1353,8 @@ pub struct PmiAnnotation {
     pub source_settings: NativeOptions,
 }
 
+entity_schema!(PmiAnnotation, PmiAnnotation);
+
 impl PmiAnnotation {
     /// An annotation with no name, visibility, native record, or native
     /// values.

@@ -19,7 +19,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
 pub(super) fn resolve(
     ctx: &DecodeContext<'_>,

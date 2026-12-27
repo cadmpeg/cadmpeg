@@ -5,16 +5,16 @@ use cadmpeg_core::container::{ContainerEntry, ContainerRole};
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_ir::index::IdentityHasher;
+use cadmpeg_ir::identity_hash::IdentityHasher;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-type CachedStreamTypesMap = HashMap<u64, (usize, u32), cadmpeg_ir::index::FastBuildHasher>;
+type CachedStreamTypesMap = HashMap<u64, (usize, u32), cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 #[derive(Clone, Debug)]
 pub(crate) enum StreamTypes<'a> {
-    Owned(HashMap<u64, (&'a str, u32), cadmpeg_ir::index::FastBuildHasher>),
+    Owned(HashMap<u64, (&'a str, u32), cadmpeg_ir::identity_hash::FastBuildHasher>),
     Cached {
         types: &'a [SegmentType],
         by_entity: Arc<CachedStreamTypesMap>,

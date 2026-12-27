@@ -41,6 +41,8 @@ pub struct SubdSurface {
     pub source_object: Option<SourceObjectAssociation>,
 }
 
+entity_schema!(SubdSurface, SubdSurface);
+
 /// Admission error in a subdivision control cage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubdError {

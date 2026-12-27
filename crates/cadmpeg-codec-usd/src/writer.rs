@@ -392,7 +392,7 @@ fn is_part_definition(definition: &ProductDefinition) -> bool {
     )
 }
 
-type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 struct WireCurve {
     points: Vec<cadmpeg_ir::math::Point3>,
@@ -599,7 +599,7 @@ struct Writer<'ir, 'spool> {
     preformatted_meshes: std::collections::HashMap<
         &'ir cadmpeg_ir::tessellation::TessellationId,
         text::Finished,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
     above_parts: BTreeSet<ProductDefinitionId>,
     package: Option<Vec<Member>>,
@@ -838,7 +838,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             positions,
             definition_meshes,
             preformatted_meshes: std::collections::HashMap::with_hasher(
-                cadmpeg_ir::index::FastBuildHasher::default(),
+                cadmpeg_ir::identity_hash::FastBuildHasher::default(),
             ),
             mesh_options: BTreeMap::new(),
             tessellator: cadmpeg_tessellate::Tessellator::new(
@@ -3465,8 +3465,10 @@ fn positions(ir: &CadIr) -> FastMap<&str, u32> {
         .and_then(|n| n.checked_add(geometry.faces.len()))
         .and_then(|n| n.checked_add(geometry.edges.len()))
         .unwrap_or(0);
-    let mut out =
-        FastMap::with_capacity_and_hasher(total, cadmpeg_ir::index::FastBuildHasher::default());
+    let mut out = FastMap::with_capacity_and_hasher(
+        total,
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+    );
     for (position, region) in geometry.regions.iter().enumerate() {
         if let Ok(p) = u32::try_from(position) {
             out.insert(region.id.as_str(), p);

@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::{Face, Region, Shell};
 use crate::document::Topology;
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, FaceId, RegionId, ShellId};
-use crate::index::FastBuildHasher;
 
 /// The body that holds each shell: the parent of its region. Where two regions
 /// or two shells have one identity, the last counts, as in

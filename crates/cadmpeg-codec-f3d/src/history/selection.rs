@@ -3269,7 +3269,7 @@ fn historical_identity_edges(
     candidates
 }
 
-type HistoricalRefs = HashSet<i64, cadmpeg_ir::index::FastBuildHasher>;
+type HistoricalRefs = HashSet<i64, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 fn historical_identity_faces(
     kind: AsmHistoricalEntityKind,

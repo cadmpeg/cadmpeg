@@ -130,6 +130,8 @@ pub struct DesignParameter {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(DesignParameter, DesignParameter, id);
+
 impl DesignParameter {
     /// The parameter that a reference dimension of the feature `owner`
     /// measures, with its measured `value` in the canonical unit of

@@ -690,6 +690,8 @@ pub struct Drawing {
     pub source_settings: NativeOptions,
 }
 
+entity_schema!(Drawing, Drawing);
+
 impl Drawing {
     /// A record that states its definition and nothing else.
     #[must_use]

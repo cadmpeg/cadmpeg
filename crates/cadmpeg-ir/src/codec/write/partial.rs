@@ -19,8 +19,8 @@ use serde_json::Value as Json;
 
 use super::partial_topology_omitted;
 use crate::document::{CadIr, Topology};
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, RegionId, ShellId};
-use crate::index::FastBuildHasher;
 use crate::queries::carrier_use::UseCounts;
 use crate::report::loss::LossNote;
 use crate::schema::EntitySchema;

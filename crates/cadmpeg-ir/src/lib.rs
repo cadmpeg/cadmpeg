@@ -55,6 +55,7 @@ pub mod geometry;
 pub(crate) mod give_up;
 pub mod hash;
 
+pub mod identity_hash;
 pub mod ids;
 #[doc(hidden)]
 pub mod index;

@@ -11,8 +11,8 @@ use crate::design::evaluation::{
 };
 use crate::design::refs::{Position, RecordRef};
 use crate::design::state_chain::{Chain, ChainWalk, StateLink};
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, ProductDefinitionId};
-use crate::index::FastBuildHasher;
 use crate::CadIr;
 
 // resource-cap: MAX_HELD_STATES = N

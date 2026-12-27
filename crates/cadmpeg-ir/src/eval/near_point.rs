@@ -11,7 +11,7 @@ use super::surface_local::{
 };
 use super::{finite_or_refusal, nurbs_surface_evaluation_cost, EvaluationFailure, SurfacePartials};
 use crate::geometry::nurbs::NurbsSurface;
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 use crate::math::{Point2, Point3};
 use crate::scalar::{ExtendedReal, FiniteReal};
 use crate::topology::ParameterInterval;
