@@ -418,24 +418,13 @@ impl SmallSeen {
     }
 }
 
+/// The first owned marker of `toks`; `None` also where the scopes do not balance.
 pub(super) fn first_owned_marker_balanced(toks: &[Token]) -> Option<usize> {
     let mut first = None;
-    let mut depth = 0usize;
-    let mut outer = usize::from(matches!(toks.first(), Some(Token::SubtypeOpen)));
-    for (pos, token) in toks.iter().enumerate().skip(outer) {
-        match token {
-            Token::SubtypeOpen => depth += 1,
-            Token::SubtypeClose => match depth.checked_sub(1) {
-                Some(next) => depth = next,
-                None => outer = outer.checked_sub(1)?,
-            },
-            _ => {
-                if first.is_none() && depth == 0 && marker_at(toks, pos).is_some() {
-                    first = Some(pos);
-                }
-            }
-        }
-    }
+    visit_owned_markers(toks, |pos| {
+        first.get_or_insert(pos);
+        ControlFlow::<()>::Continue(())
+    })?;
     first
 }
 

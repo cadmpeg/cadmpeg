@@ -67,83 +67,6 @@ impl Boundary {
 
 const BOUNDARY_WORDS: usize = 5;
 
-enum SkippedToken<'a> {
-    Ident(RawIdent<'a>),
-    SubIdent(RawIdent<'a>),
-    SubtypeOpen,
-    SubtypeClose,
-    Terminator,
-    Other,
-}
-
-#[inline]
-fn skip_sab_token(
-    bytes: &[u8],
-    mut pos: usize,
-    ref_width: RefWidth,
-) -> Option<(SkippedToken<'_>, usize)> {
-    let mut tag = *bytes.get(pos)?;
-    if tag == 0x00 {
-        if let Some(next_pos) = skip_untagged_naming_block(bytes, pos) {
-            pos = next_pos;
-            tag = *bytes.get(pos)?;
-        }
-    }
-    let int_bytes = match ref_width {
-        RefWidth::Four => 4,
-        RefWidth::Eight => 8,
-    };
-    let p = pos + 1;
-    let check_end = |start: usize, len: usize| -> Option<usize> {
-        let end = start.checked_add(len)?;
-        (end <= bytes.len()).then_some(end)
-    };
-    let out = match tag {
-        0x02 => (SkippedToken::Other, check_end(p, 1)?),
-        0x03 => (SkippedToken::Other, check_end(p, 2)?),
-        0x04 | 0x0c | 0x15 => (SkippedToken::Other, check_end(p, int_bytes)?),
-        0x05 => (SkippedToken::Other, check_end(p, 4)?),
-        0x06 | 0x17 => (SkippedToken::Other, check_end(p, 8)?),
-        0x07 => {
-            let len = usize::from(*bytes.get(p)?);
-            (SkippedToken::Other, check_end(p + 1, len)?)
-        }
-        0x08 => {
-            let len = usize::from(View::u16_le_at(bytes, p)?);
-            (SkippedToken::Other, check_end(p + 2, len)?)
-        }
-        0x09 | 0x12 => {
-            let len = int_le_at(bytes, p, ref_width)?;
-            let len = usize::try_from(len).ok()?;
-            (SkippedToken::Other, check_end(p + int_bytes, len)?)
-        }
-        0x0a | 0x0b => (SkippedToken::Other, p),
-        0x0d | 0x0e => {
-            let len = usize::from(*bytes.get(p)?);
-            let start = p + 1;
-            let end = check_end(start, len)?;
-            let raw = RawIdent {
-                bytes: &bytes[start..end],
-                offset: start,
-                tag,
-            };
-            let kind = if tag == 0x0d {
-                SkippedToken::Ident(raw)
-            } else {
-                SkippedToken::SubIdent(raw)
-            };
-            (kind, end)
-        }
-        0x0f => (SkippedToken::SubtypeOpen, p),
-        0x10 => (SkippedToken::SubtypeClose, p),
-        TERMINATOR_TAG => (SkippedToken::Terminator, p),
-        0x13 | 0x14 => (SkippedToken::Other, check_end(p, 24)?),
-        0x16 => (SkippedToken::Other, check_end(p, 16)?),
-        _ => return None,
-    };
-    Some(out)
-}
-
 pub(crate) fn scan_history_boundary(
     bytes: &[u8],
     start: usize,
@@ -157,11 +80,11 @@ pub(crate) fn scan_history_boundary(
         let mut name_done = false;
         let mut depth = 0usize;
         loop {
-            let (skipped, next) = skip_sab_token(bytes, pos, ref_width)?;
+            let (lexed, next) = lex(bytes, pos, ref_width).ok()?;
             pos = next;
-            let last_word = matches!(skipped, SkippedToken::Ident(_));
-            match skipped {
-                SkippedToken::SubIdent(word) | SkippedToken::Ident(word) if !name_done => {
+            let last_word = matches!(lexed, Lexed::Ident(_));
+            match lexed {
+                Lexed::SubIdent(word) | Lexed::Ident(word) if !name_done => {
                     word.text().ok()?;
                     if let Some(slot) = words.get_mut(word_count) {
                         *slot = word.bytes;
@@ -175,13 +98,13 @@ pub(crate) fn scan_history_boundary(
                         }
                     }
                 }
-                SkippedToken::Terminator if depth == 0 => break,
-                SkippedToken::Terminator => return None,
+                Lexed::Terminator if depth == 0 => break,
+                Lexed::Terminator => return None,
                 payload => {
                     name_done = true;
                     match payload {
-                        SkippedToken::SubtypeOpen => depth = depth.checked_add(1)?,
-                        SkippedToken::SubtypeClose => depth = depth.checked_sub(1)?,
+                        Lexed::Value(Token::SubtypeOpen) => depth = depth.checked_add(1)?,
+                        Lexed::Value(Token::SubtypeClose) => depth = depth.checked_sub(1)?,
                         _ => {}
                     }
                 }
@@ -266,16 +189,6 @@ impl SymStr {
         } else {
             Self(SymInner::Owned(Box::from(s)))
         }
-    }
-
-    /// Intern raw UTF-8 identifier bytes against the static ASM/ACIS table
-    /// without running UTF-8 validation on known static ASCII hits.
-    pub fn intern_bytes(bytes: &[u8]) -> Result<Self, std::str::Utf8Error> {
-        if let Some(static_str) = static_ident_bytes(bytes) {
-            return Ok(Self(SymInner::Static(static_str)));
-        }
-        let text = std::str::from_utf8(bytes)?;
-        Ok(Self(SymInner::Owned(Box::from(text))))
     }
 
     /// Borrow as `&str`.
@@ -643,7 +556,7 @@ impl TokenSlice {
     }
 
     #[inline]
-    fn flags_of(token: &Token) -> u8 {
+    pub(crate) fn flags_of(token: &Token) -> u8 {
         match token {
             Token::SubtypeOpen => Self::FLAG_HAS_SUBTYPE_OPEN,
             Token::Ident(name) if name == "nubs" || name == "nurbs" => {
@@ -656,7 +569,7 @@ impl TokenSlice {
     }
 
     /// The summary of the flags that the tokens of a slice give together.
-    const fn summary(flags: u8) -> u8 {
+    pub(crate) const fn summary(flags: u8) -> u8 {
         if flags & Self::FLAG_HAS_PAYLOAD_IDENT == 0 {
             flags | Self::FLAG_FLAT_CHUNKS
         } else {
@@ -1200,20 +1113,6 @@ impl<'a> RawIdent<'a> {
 
     pub(crate) fn text(&self) -> Result<&'a str, StreamError> {
         self.utf8(self.bytes)
-    }
-
-    #[inline]
-    pub(crate) fn intern(&self) -> Result<SymStr, StreamError> {
-        SymStr::intern_bytes(self.bytes).map_err(|error| StreamError {
-            format: StreamFormat::Binary,
-            offset: self.offset + error.valid_up_to(),
-            reason: format!("payload for tag {:#04x} is not valid UTF-8", self.tag),
-        })
-    }
-
-    #[inline]
-    pub(crate) fn is_bspline_marker(&self) -> bool {
-        self.bytes == b"nubs" || self.bytes == b"nurbs"
     }
 
     fn interned(&self) -> Result<Option<(&'a str, u32)>, StreamError> {
@@ -1938,15 +1837,28 @@ impl<'b> RecordScanner<'b> {
         start: usize,
         sink: &mut S,
     ) -> Result<RecordScan, S::Refusal> {
+        self.scan_after(start, 0, sink)
+    }
+
+    /// [`Self::scan`] of a record whose name fills its first `header` bytes,
+    /// as [`Self::header_len`] gave them. A header that is not 0 is not read
+    /// again, and the scanner then has no name for the record.
+    pub(crate) fn scan_after<S: RecordSink<'b>>(
+        &mut self,
+        start: usize,
+        header: usize,
+        sink: &mut S,
+    ) -> Result<RecordScan, S::Refusal> {
         match self.ref_width {
-            RefWidth::Four => self.scan_wide::<false, S>(start, sink),
-            RefWidth::Eight => self.scan_wide::<true, S>(start, sink),
+            RefWidth::Four => self.scan_wide::<false, S>(start, header, sink),
+            RefWidth::Eight => self.scan_wide::<true, S>(start, header, sink),
         }
     }
 
     fn scan_wide<const WIDE: bool, S: RecordSink<'b>>(
         &mut self,
         start: usize,
+        header: usize,
         sink: &mut S,
     ) -> Result<RecordScan, S::Refusal> {
         let bytes = self.bytes;
@@ -1954,9 +1866,9 @@ impl<'b> RecordScanner<'b> {
         self.embedded.clear();
         self.name.clear();
         self.header_len = 0;
-        let mut pos = start;
+        let mut pos = start + header;
         let mut depth = 0usize;
-        let mut name_done = false;
+        let mut name_done = header > 0;
         let mut payload_start = true;
         let mut began = false;
         let mut embedded_len = None;
@@ -1964,7 +1876,7 @@ impl<'b> RecordScanner<'b> {
             if self.extent != Extent::Exact
                 && pos == bytes.len()
                 && depth == 0
-                && !self.parts.is_empty()
+                && (header > 0 || !self.parts.is_empty())
             {
                 break;
             }
@@ -2123,7 +2035,7 @@ fn probe_three_records(bytes: &[u8], start: usize, limit: usize, ref_width: RefW
             if pos >= limit {
                 return false;
             }
-            let Some((tok, next)) = skip_sab_token(bytes, pos, ref_width) else {
+            let Ok((tok, next)) = lex(bytes, pos, ref_width) else {
                 return false;
             };
             if next > limit {
@@ -2131,20 +2043,20 @@ fn probe_three_records(bytes: &[u8], start: usize, limit: usize, ref_width: RefW
             }
             pos = next;
             match tok {
-                SkippedToken::Ident(raw) | SkippedToken::SubIdent(raw) if !saw_name => {
+                Lexed::Ident(raw) | Lexed::SubIdent(raw) if !saw_name => {
                     if raw.text().is_err() {
                         return false;
                     }
                     saw_name = true;
                 }
-                SkippedToken::Terminator if depth == 0 => {
+                Lexed::Terminator if depth == 0 => {
                     if !saw_name {
                         return false;
                     }
                     break;
                 }
-                SkippedToken::Terminator => return false,
-                SkippedToken::SubtypeOpen => {
+                Lexed::Terminator => return false,
+                Lexed::Value(Token::SubtypeOpen) => {
                     if !saw_name {
                         return false;
                     }
@@ -2153,7 +2065,7 @@ fn probe_three_records(bytes: &[u8], start: usize, limit: usize, ref_width: RefW
                         return false;
                     }
                 }
-                SkippedToken::SubtypeClose => {
+                Lexed::Value(Token::SubtypeClose) => {
                     let Some(next_depth) = depth.checked_sub(1) else {
                         return false;
                     };
@@ -2875,67 +2787,6 @@ mod tests {
         assert!(framed[1].tokens.has_flat_chunks());
         assert!(!framed[1].tokens.has_ref());
         assert_eq!(framed[1].chunk(0), Some(&Token::Long(10)));
-    }
-
-    #[test]
-    fn skip_sab_token_matches_lex_across_all_tags() {
-        let mut samples: Vec<Vec<u8>> = vec![
-            vec![0x00],
-            vec![0x01],
-            vec![0x02, 0x7f],
-            vec![0x03, 0x34, 0x12],
-            vec![0x04, 1, 2, 3, 4, 5, 6, 7, 8],
-            vec![0x05, 0, 0, 0x80, 0x3f],
-            vec![0x06, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f],
-            vec![0x07, 3, b'a', 0xff, b'b'],
-            vec![0x08, 2, 0, b'x', 0xfe],
-            vec![0x09, 2, 0, 0, 0, 0, 0, 0, 0, b'p', b'q'],
-            vec![0x0a],
-            vec![0x0b],
-            vec![0x0c, 1, 2, 3, 4, 5, 6, 7, 8],
-            vec![0x0d, 3, b'f', b'o', b'o'],
-            vec![0x0e, 3, b'b', b'a', b'r'],
-            vec![0x0f],
-            vec![0x10],
-            vec![0x11],
-            vec![0x12, 1, 0, 0, 0, 0, 0, 0, 0, b'z'],
-            vec![0x13; 25],
-            vec![0x14; 25],
-            vec![0x15, 1, 2, 3, 4, 5, 6, 7, 8],
-            vec![0x16; 17],
-            vec![0x17; 9],
-            vec![0x18],
-        ];
-        samples.push(vec![0x09, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
-        samples.push(vec![0x12, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]);
-        samples.push(vec![0x13; 10]);
-        for width in [RefWidth::Four, RefWidth::Eight] {
-            for sample in &samples {
-                let lex_end = super::lex(sample, 0, width).ok().map(|(tok, next)| {
-                    let kind = match tok {
-                        super::Lexed::Ident(_) => 1_u8,
-                        super::Lexed::SubIdent(_) => 2,
-                        super::Lexed::Value(Token::SubtypeOpen) => 3,
-                        super::Lexed::Value(Token::SubtypeClose) => 4,
-                        super::Lexed::Terminator => 5,
-                        _ => 6,
-                    };
-                    (kind, next)
-                });
-                let skip_end = super::skip_sab_token(sample, 0, width).map(|(tok, next)| {
-                    let kind = match tok {
-                        super::SkippedToken::Ident(_) => 1_u8,
-                        super::SkippedToken::SubIdent(_) => 2,
-                        super::SkippedToken::SubtypeOpen => 3,
-                        super::SkippedToken::SubtypeClose => 4,
-                        super::SkippedToken::Terminator => 5,
-                        super::SkippedToken::Other => 6,
-                    };
-                    (kind, next)
-                });
-                assert_eq!(skip_end, lex_end, "width={width:?} sample={sample:?}");
-            }
-        }
     }
 
     #[test]
