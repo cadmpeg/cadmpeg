@@ -525,8 +525,7 @@ fn utf16_record(ctx: &DecodeContext<'_>, bytes: &[u8], units: u32) -> Result<Str
         .ok()
         .filter(|units| units.checked_mul(2) == Some(bytes.len()))
         .ok_or_else(|| "a UTF-16 record differs from its stated length".to_owned())?;
-    ctx.utf16le_text(bytes, units, false, "read an IronCAD VBA host record")
-        .map_err(|error| error.to_string())
+    cadmpeg_core::decode::utf16le_text(bytes, units, false).map_err(|error| error.to_string())
 }
 
 /// Decompresses a container (MS-OVBA §2.4.1) of one compressed chunk.

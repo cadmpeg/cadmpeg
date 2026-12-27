@@ -164,7 +164,7 @@ fn nul_padded_utf16(
     if raw[units * 2..].iter().any(|byte| *byte != 0) {
         return None;
     }
-    let text = ctx.utf16le_text(raw, units, false, label).ok()?;
+    let text = cadmpeg_core::decode::utf16le_text(raw, units, false).ok()?;
     if (!allow_empty && text.is_empty()) || text.chars().any(char::is_control) {
         return None;
     }

@@ -1720,8 +1720,7 @@ fn parse_directory(
             {
                 return malformed("invalid CFB directory name length or terminator");
             }
-            let name =
-                ctx.utf16le_text(raw, (name_len - 2) / 2, false, "decode CFB directory name")?;
+            let name = cadmpeg_core::decode::utf16le_text(raw, (name_len - 2) / 2, false)?;
             DirectoryName::new(name)?
         };
         let color = match raw[67] {

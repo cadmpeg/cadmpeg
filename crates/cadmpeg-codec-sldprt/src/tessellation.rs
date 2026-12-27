@@ -982,7 +982,7 @@ fn persistent_surface_references(
         let end = text.end;
         let raw = &payload[text];
         let count = raw.len() / 2;
-        let text = match ctx.utf16le_text(raw, count, false, "decode display-list reference text") {
+        let text = match cadmpeg_core::decode::utf16le_text(raw, count, false) {
             Ok(text) => text,
             Err(cadmpeg_core::CodecError::Malformed(_)) => {
                 at = end;

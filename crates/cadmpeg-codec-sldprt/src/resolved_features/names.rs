@@ -33,12 +33,7 @@ pub(crate) fn object_names(
     let lane_key = parent.rsplit_once('#').map_or(parent, |(_, key)| key);
     let mut names = Vec::new();
     for (offset, object_id, units) in payload_name_candidates(payload) {
-        let decoded = match ctx.utf16le_text(
-            units,
-            units.len() / 2,
-            false,
-            "decode SLDPRT feature input name",
-        ) {
+        let decoded = match cadmpeg_core::decode::utf16le_text(units, units.len() / 2, false) {
             Ok(text) => text,
             Err(cadmpeg_core::CodecError::Malformed(_)) => continue,
             Err(error) => return Err(error),

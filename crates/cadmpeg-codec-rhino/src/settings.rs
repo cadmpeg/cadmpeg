@@ -884,11 +884,10 @@ fn decode_utf16_retained(
     error_offset: usize,
     operation: &'static str,
 ) -> Result<String, FramingError> {
-    ctx.utf16le_text(bytes, bytes.len() / 2, false, operation)
-        .map_err(|error| match error {
-            CodecError::ResourceLimit(limit) => FramingError::Resource(limit),
-            _ => FramingError::structural(error_offset, "invalid UTF-16 surrogate sequence"),
-        })
+    cadmpeg_core::decode::utf16le_text(bytes, bytes.len() / 2, false).map_err(|error| match error {
+        CodecError::ResourceLimit(limit) => FramingError::Resource(limit),
+        _ => FramingError::structural(error_offset, "invalid UTF-16 surrogate sequence"),
+    })
 }
 
 /// A validated UTF-16 window whose retained copy can be deferred.

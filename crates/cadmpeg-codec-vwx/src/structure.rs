@@ -2659,7 +2659,7 @@ fn read_nul_terminated_utf16(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<St
             break;
         }
     }
-    ctx.utf16le_lossy_text(&bytes[..end], end / 2, false, "vwx.format-field-name")
+    cadmpeg_core::decode::utf16le_lossy_text(&bytes[..end], end / 2, false)
 }
 
 fn extract_bom_utf16_at(
@@ -2684,7 +2684,7 @@ fn extract_bom_utf16_at(
         return Ok(None);
     }
     let body = &slice[2..];
-    let text = ctx.utf16le_lossy_text(body, body.len() / 2, false, "vwx.user-data-text")?;
+    let text = cadmpeg_core::decode::utf16le_lossy_text(body, body.len() / 2, false)?;
     Ok(Some((text.trim_end_matches('\0').to_owned(), end)))
 }
 
@@ -2786,8 +2786,7 @@ fn parse_r48_v200(
                     continue;
                 };
                 max_end = max_end.max(s_end);
-                let raw_text =
-                    ctx.utf16le_lossy_text(slice, len / 2, false, "vwx.record-string")?;
+                let raw_text = cadmpeg_core::decode::utf16le_lossy_text(slice, len / 2, false)?;
                 let text = if is_choice_kind(field.kind) {
                     raw_text.split('\0').next().unwrap_or("").to_owned()
                 } else {
@@ -2908,11 +2907,10 @@ fn extract_wkt_from_ferg(
             if (2..=65_536).contains(&blen) && blen.is_multiple_of(2) {
                 if let Some(end) = cursor.checked_add(blen) {
                     if let Some(slice) = payload.get(cursor + 2..end) {
-                        let text = ctx.utf16le_lossy_text(
+                        let text = cadmpeg_core::decode::utf16le_lossy_text(
                             slice,
                             slice.len() / 2,
                             false,
-                            "vwx.georef-text",
                         )?;
                         let trimmed = text.trim_end_matches('\0');
                         if saw_wkt_key

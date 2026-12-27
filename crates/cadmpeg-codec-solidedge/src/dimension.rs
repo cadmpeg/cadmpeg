@@ -215,7 +215,7 @@ fn parse_jdim_tail_strings(
         if units == 0 || units > MAX_JDIM_STR_UNITS {
             return false;
         }
-        let Ok(text) = ctx.utf16le_text(raw, units, false, "Solid Edge dimension string") else {
+        let Ok(text) = cadmpeg_core::decode::utf16le_text(raw, units, false) else {
             return false;
         };
         if bit == JDIM_TAIL_COMMENT_BIT && !text.is_empty() {
