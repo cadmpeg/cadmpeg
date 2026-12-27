@@ -759,21 +759,10 @@ fn extended_compact_endpoint_markers<'a>(
     if !has_prefix(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
         || (marker_locus(payload, offset) != Some(Locus::Profile)
             && !extended_geometry_locus_terminal_curve(payload, offset))
-        || !matches!(marker_native_code(payload, offset), Some(0..=2))
-        || (!matches!(
-            (
-                marker_profile_curve_role(payload, offset),
-                payload.get(offset + 31..offset + 39)
-            ),
-            (
-                Some(1),
-                Some([0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-            ) | (
-                Some(2),
-                Some([0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00])
-            )
-        ) && extended_compact_84_profile_roster_endpoint_indices(payload, offset).is_none())
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
+        || !matches!(
+            CurveHead::at(payload, offset),
+            Some(CurveHead(0..=2, _, 1, _, 0x04) | CurveHead(0..=2, _, 2, _, 0x0c))
+        ) && extended_compact_84_profile_roster_endpoint_indices(payload, offset).is_none()
         || !(matches!(
             compact_indexed_curve_record_end(payload, offset),
             Some(
@@ -4202,20 +4191,14 @@ fn compact_indexed_curve_endpoint_indices_for_prefixes(
     offset: usize,
     prefixes: &[&[u8]],
 ) -> Option<[u32; 2]> {
-    let code = View::u32_le_at(payload, offset + 17)?;
     let prefix = payload.get(offset..offset + SKETCH_MARKER.len())?;
-    let standard_selector =
-        payload.get(offset + 35..offset + 39) == Some(&[0x00, 0x00, 0x04, 0x00]);
-    let flagged_profile_selector = prefix == LEGACY_EXTENDED_SKETCH_MARKER
-        && marker_locus(payload, offset) == Some(Locus::Profile)
-        && payload.get(offset + 35..offset + 39) == Some(&[0x00, 0x00, 0x45, 0x00]);
+    let selected = match CurveHead::at(payload, offset)? {
+        CurveHead(0..=2, _, 1, _, 0x04) => true,
+        CurveHead(0..=2, Locus::Profile, 1, _, 0x45) => prefix == LEGACY_EXTENDED_SKETCH_MARKER,
+        _ => false,
+    };
     if !prefixes.contains(&prefix)
-        || !matches!(code, 0..=2)
-        || marker_locus(payload, offset).is_none()
-        || marker_profile_curve_role(payload, offset) != Some(1)
-        || payload.get(offset + 31..offset + 35) != Some(&[0x00, 0x00, 0x80, 0xbf])
-        || !(standard_selector || flagged_profile_selector)
-        || View::f64_le_at(payload, offset + 48)? != 1.0
+        || !selected
         || compact_indexed_curve_record_end(payload, offset).is_none()
     {
         return None;
@@ -4357,22 +4340,18 @@ pub(super) fn wide_indexed_curve_endpoint_indices(
     let supported_prefix = prefix == SKETCH_MARKER
         || prefix == LEGACY_SKETCH_MARKER
         || prefix == LEGACY_EXTENDED_SKETCH_MARKER;
-    let supported_state = payload.get(offset + 35..offset + 39) == Some(&[0x00, 0x00, 0x04, 0x00])
-        || current_extended_wide_curve_body(payload, offset)
-        || prefix == LEGACY_SKETCH_MARKER
-            && (marker_locus(payload, offset) == Some(Locus::Geometry)
-                && payload.get(offset + 35..offset + 39) == Some(&[0x00, 0x00, 0x05, 0x00])
-                || matches!(
-                    payload.get(offset + 35..offset + 39),
-                    Some([0x00, 0x00, 0x44 | 0x84, 0x00])
-                ));
+    let selected = match CurveHead::at(payload, offset)? {
+        CurveHead(0..=2, _, 1, _, 0x04) => true,
+        CurveHead(0..=2, _, 1, _, 0x44) if current_extended_wide_curve_body(payload, offset) => {
+            true
+        }
+        CurveHead(0..=2, Locus::Geometry, 1, _, 0x05) | CurveHead(0..=2, _, 1, _, 0x44 | 0x84) => {
+            prefix == LEGACY_SKETCH_MARKER
+        }
+        _ => false,
+    };
     if !supported_prefix
-        || !matches!(View::u32_le_at(payload, offset + 17)?, 0..=2)
-        || marker_locus(payload, offset).is_none()
-        || marker_profile_curve_role(payload, offset) != Some(1)
-        || payload.get(offset + 31..offset + 35) != Some(&[0x00, 0x00, 0x80, 0xbf])
-        || !supported_state
-        || View::f64_le_at(payload, offset + 48)? != 1.0
+        || !selected
         || !curve_body(payload, offset, 64, 1)
         || !wide_indexed_curve_record_ends_at(payload, offset, prefix)
     {
@@ -4640,24 +4619,13 @@ fn legacy_compact_84_coordinate_roster_construction_line(payload: &[u8], offset:
 
 pub(super) fn auxiliary_profile_record(payload: &[u8], offset: usize) -> bool {
     sketch_marker_prefix_at(payload, offset)
-        && marker_profile_curve_role(payload, offset) == Some(2)
         && matches!(
-            (
-                marker_native_code(payload, offset),
-                payload.get(offset + 23..offset + 27),
-                payload.get(offset + 31..offset + 39)
-            ),
-            (
-                _,
-                Some([0x04, 0x00, 0x02, 0x00]),
-                Some([0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0c, 0x00])
-            ) | (
-                Some(0),
-                Some([0x05, 0x00, 0x01, 0x00]),
-                Some([0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x0d, 0x00])
+            CurveHead::at(payload, offset),
+            Some(
+                CurveHead(_, Locus::Profile, 2, _, 0x0c)
+                    | CurveHead(0, Locus::Geometry, 2, _, 0x0d)
             )
         )
-        && payload.get(offset + 48..offset + 56) == Some(&1.0f64.to_le_bytes())
         && !marker_is_selected_construction_line(payload, offset)
         && compact_legacy_radial_circle_index(payload, offset).is_none()
 }

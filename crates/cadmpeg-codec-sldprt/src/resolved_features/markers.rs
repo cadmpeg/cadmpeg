@@ -2674,11 +2674,13 @@ fn extended_profile_point_coordinates(payload: &[u8], offset: usize) -> Option<F
         Three,
     }
 
-    let code = marker_native_code(payload, offset)?;
+    let CurveHead(code, locus, 1, 0, 0x04) = CurveHead::at(payload, offset)? else {
+        return None;
+    };
     let extended_prefix = has_prefix(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER);
     let legacy_prefix = has_prefix(payload, offset, LEGACY_SKETCH_MARKER);
-    let profile_locus = marker_locus(payload, offset) == Some(Locus::Profile);
-    let geometry_locus = payload.get(offset + 23..offset + 27) == Some(&[0x05, 0x00, 0x01, 0x00]);
+    let profile_locus = locus == Locus::Profile;
+    let geometry_locus = locus == Locus::Geometry;
     let handle_state = match payload.get(offset + 74..offset + 78) {
         Some([0x00, 0x00, 0x02, 0x00]) => HandleState::Two,
         Some([0x00, 0x00, 0x03, 0x00]) => HandleState::Three,
@@ -2698,12 +2700,6 @@ fn extended_profile_point_coordinates(payload: &[u8], offset: usize) -> Option<F
         ),
     };
     if (!extended_prefix && !legacy_prefix)
-        || (!profile_locus && !geometry_locus)
-        || marker_profile_curve_role(payload, offset) != Some(1)
-        || payload.get(offset + 29..offset + 31) != Some(&[0; 2])
-        || payload.get(offset + 31..offset + 39)
-            != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
         || payload.get(offset + 56..offset + 58) != Some(&[0x1e, 0x00])
     {
         return None;
@@ -3138,20 +3134,21 @@ type LinkedProfilePoint = (FiniteVector<2>, [(u16, u16); 2]);
 
 pub(super) fn linked_profile_point(payload: &[u8], offset: usize) -> Option<LinkedProfilePoint> {
     let marker = payload.get(offset..offset + SKETCH_MARKER.len());
-    let native_code = marker_native_code(payload, offset);
-    let locus = payload.get(offset + 23..offset + 27);
+    let CurveHead(native_code @ 0..=2, locus, 1, 0, 0x04) = CurveHead::at(payload, offset)? else {
+        return None;
+    };
     let link_count = payload.get(offset + 76..offset + 78);
-    let profile_layout = locus == Some(&[0x04, 0x00, 0x02, 0x00]);
+    let profile_layout = locus == Locus::Profile;
     let legacy_geometry_long_layout = marker == Some(LEGACY_SKETCH_MARKER)
-        && native_code == Some(1)
-        && locus == Some(&[0x05, 0x00, 0x01, 0x00])
+        && native_code == 1
+        && locus == Locus::Geometry
         && link_count == Some(&2u16.to_le_bytes());
     let current_geometry_long_layout = marker == Some(SKETCH_MARKER)
-        && native_code == Some(2)
-        && locus == Some(&[0x05, 0x00, 0x01, 0x00])
+        && native_code == 2
+        && locus == Locus::Geometry
         && link_count == Some(&2u16.to_le_bytes());
     let current_four_link_profile_layout = marker == Some(SKETCH_MARKER)
-        && native_code == Some(0)
+        && native_code == 0
         && profile_layout
         && link_count == Some(&4u16.to_le_bytes());
     let current_four_link_short_tail = current_four_link_profile_layout
@@ -3176,13 +3173,7 @@ pub(super) fn linked_profile_point(payload: &[u8], offset: usize) -> Option<Link
             if prefix == SKETCH_MARKER
                 || prefix == LEGACY_SKETCH_MARKER
                 || prefix == LEGACY_EXTENDED_SKETCH_MARKER
-    ) || !matches!(native_code, Some(0..=2))
-        || (!profile_layout && !legacy_geometry_long_layout && !current_geometry_long_layout)
-        || marker_profile_curve_role(payload, offset) != Some(1)
-        || payload.get(offset + 29..offset + 31) != Some(&[0; 2])
-        || payload.get(offset + 31..offset + 39)
-            != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
+    ) || (!profile_layout && !legacy_geometry_long_layout && !current_geometry_long_layout)
         || payload.get(offset + 56..offset + 58) != Some(&[0x1e, 0x00])
         || payload.get(offset + 74..offset + 76) != Some(&[0; 2])
         || (!matches!(link_count, Some([2 | 3, 0])) && !current_four_link_profile_layout)
@@ -3262,23 +3253,16 @@ fn additional_linked_profile_point_coordinates(
     payload: &[u8],
     offset: usize,
 ) -> Option<FiniteVector<2>> {
-    let marker = payload.get(offset..offset + LEGACY_EXTENDED_SKETCH_MARKER.len())?;
-    let locus_and_state = (
-        payload.get(offset + 23..offset + 27)?,
-        payload.get(offset + 74..offset + 78)?,
-    );
-    let alternate_layout = (marker == LEGACY_EXTENDED_SKETCH_MARKER
-        && locus_and_state == (&[0x04, 0x00, 0x02, 0x00], &[0x01, 0x00, 0x03, 0x00]))
-        || (marker == LEGACY_SKETCH_MARKER
-            && locus_and_state == (&[0x05, 0x00, 0x01, 0x00], &[0x00, 0x00, 0x02, 0x00]));
-    if !alternate_layout
-        || !matches!(marker_native_code(payload, offset), Some(0 | 2))
+    let CurveHead(0 | 2, locus, 1, 0, 0x04) = CurveHead::at(payload, offset)? else {
+        return None;
+    };
+    let (marker, state) = match locus {
+        Locus::Profile => (LEGACY_EXTENDED_SKETCH_MARKER, [0x01, 0x00, 0x03, 0x00]),
+        Locus::Geometry => (LEGACY_SKETCH_MARKER, [0x00, 0x00, 0x02, 0x00]),
+    };
+    if !has_prefix(payload, offset, marker)
+        || payload.get(offset + 74..offset + 78) != Some(&state)
         || payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || marker_profile_curve_role(payload, offset) != Some(1)
-        || payload.get(offset + 29..offset + 31) != Some(&[0; 2])
-        || payload.get(offset + 31..offset + 39)
-            != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
         || payload.get(offset + 56..offset + 58) != Some(&[0x1e, 0x00])
         || payload.get(offset + 102..offset + 108) != Some(&[0x00, 0x00, 0xfe, 0xff, 0xff, 0xff])
         || payload.get(offset + 108..offset + 150) != Some(&[0; 42])

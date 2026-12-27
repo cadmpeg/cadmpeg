@@ -1966,19 +1966,11 @@ fn coordinate_centered_line_center(
     payload: &[u8],
     offset: usize,
 ) -> Option<cadmpeg_ir::units::FiniteVector<2>> {
-    if payload.get(offset + 5..offset + 13) != Some(&[0xff; 8])
-        || payload.get(offset + 13..offset + 17) != Some(&[0x00, 0x00, 0x80, 0xbf])
-        || marker_native_code(payload, offset) != Some(2)
-        || marker_profile_curve_role(payload, offset) != Some(1)
-        || payload.get(offset + 29..offset + 31) != Some(&0u16.to_le_bytes())
-        || payload.get(offset + 31..offset + 39)
-            != Some(&[0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00])
-        || payload.get(offset + 48..offset + 56) != Some(&1.0f64.to_le_bytes())
-    {
+    let CurveHead(2, locus, 1, 0, 0x04) = CurveHead::at(payload, offset)? else {
         return None;
-    }
-    if has_prefix(payload, offset, SKETCH_MARKER)
-        && marker_locus(payload, offset) == Some(Locus::Geometry)
+    };
+    if marker_head(payload, offset, SKETCH_MARKER)
+        && locus == Locus::Geometry
         && payload.get(offset + 64..offset + 66) == Some(&[0x1e, 0x00])
         && payload.get(offset + 82..offset + 86) == Some(&1u32.to_le_bytes())
         && payload.get(offset + 86..offset + 92) == Some(&[0; 6])
@@ -1991,8 +1983,8 @@ fn coordinate_centered_line_center(
     let direct = View::u16_le_at(payload, offset + 74)?;
     let count = View::u16_le_at(payload, offset + 76)?;
     let tagged = View::u16_le_at(payload, offset + 82)?;
-    if has_prefix(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
-        && marker_locus(payload, offset) == Some(Locus::Profile)
+    if marker_head(payload, offset, LEGACY_EXTENDED_SKETCH_MARKER)
+        && locus == Locus::Profile
         && payload.get(offset + 56..offset + 58) == Some(&[0x1e, 0x00])
         && ((direct == 1 && count == 0 && tagged == 0)
             || (direct == 0 && (1..=3).contains(&count) && tagged <= 1))
