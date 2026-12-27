@@ -11,10 +11,6 @@
 # entry that no longer closes a cycle. Do not add one. To list the references:
 #     python3 scripts/module_layers.py CRATE
 
-[cadmpeg.backward]
-application = ["loader"]
-commands = ["measure", "registry_view"]
-
 [cadmpeg-codec-catia.backward]
 container = ["families"]
 families = ["compact_mesh"]
@@ -74,7 +70,6 @@ usdz = ["writer"]
 
 [cadmpeg-core.backward]
 decode = ["scan"]
-dialect = ["error"]
 error = ["decode"]
 serde_erase = ["finite_json"]
 
@@ -116,13 +111,7 @@ unknown = ["codec", "document", "source_fidelity"]
 validate = ["draft"]
 
 [cadmpeg-measure.backward]
-body = ["session"]
-boundary = ["edges", "orientation"]
 context = ["budget"]
-edges = ["face"]
-flux = ["area"]
-region = ["area"]
-session = ["declared"]
 
 [cadmpeg-parasolid.backward]
 records = ["deltas", "xt"]

@@ -26,11 +26,11 @@ use serde_json::Value;
 use crate::application::artifact_store::{FileDestination, ReportDestination};
 use crate::application::document::LoadReports;
 use crate::application::refusal::ConversionRefusal;
-use crate::commands::reporting::{write_command_report, CommandReportBody, Outputs, WrittenOutput};
 use crate::query::lowering::LoweringProbe;
 use crate::query::{
     CadirProbe, ExportReportProbe, KindProbe, LoadReportProbe, ReportProbe, SidecarProbe,
 };
+use crate::reporting::{write_command_report, CommandReportBody, Outputs, WrittenOutput};
 
 /// Each key of each probe that was read, and whether some object held it.
 type Keys = RefCell<BTreeMap<(&'static str, &'static str), bool>>;

@@ -540,10 +540,10 @@ pub(crate) fn run(command: ByteCommand) -> Result<ExitCode> {
             limit: *limit,
             stage: crate::application::refusal::RefusalStage::Decode,
         };
-        let payload = crate::commands::reporting::Payload::Refused(
+        let payload = crate::reporting::Payload::Refused(
             cadmpeg_core::json!({ "subcommand": subcommand }), &refusal,
         );
-        match crate::commands::reporting::payload_report_json("inspect", &payload) {
+        match crate::reporting::payload_report_json("inspect", &payload) {
             Ok(report) => println!("{report}"),
             Err(error) => eprintln!("warning: could not serialize inspect refusal report: {error:#}; preserving the original refusal"),
         }
@@ -663,7 +663,7 @@ fn find(args: &FindArgs) -> Result<()> {
         });
         println!(
             "{}",
-            crate::commands::reporting::command_report_json("inspect", &payload)?
+            crate::reporting::command_report_json("inspect", &payload)?
         );
         return Ok(());
     }
