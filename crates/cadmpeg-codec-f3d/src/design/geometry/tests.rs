@@ -270,27 +270,23 @@ fn historical_point_inside_unique_closed_line_profile_selects_region() {
     };
 
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| region_containing_points(
+        region_containing_points(
             &sketch,
             &entities,
             &[Point3::new(12.0, 21.0, 12.0)],
             1.0e-6,
-            &local_profile_work(),
-            decode_ctx
-        ))
-        .unwrap(),
+            &local_profile_work()
+        ),
         Some(SketchProfileRegion::loops(0, Vec::new(),).unwrap())
     );
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| region_containing_points(
+        region_containing_points(
             &sketch,
             &entities,
             &[Point3::new(15.0, 21.0, 12.0)],
             1.0e-6,
-            &local_profile_work(),
-            decode_ctx
-        ))
-        .unwrap(),
+            &local_profile_work()
+        ),
         None
     );
 
@@ -309,15 +305,13 @@ fn historical_point_inside_unique_closed_line_profile_selects_region() {
         }),
     ));
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| region_containing_points(
+        region_containing_points(
             &incomplete,
             &entities,
             &[Point3::new(12.0, 21.0, 12.0)],
             1.0e-6,
-            &local_profile_work(),
-            decode_ctx
-        ))
-        .unwrap(),
+            &local_profile_work()
+        ),
         None
     );
 }
@@ -379,63 +373,53 @@ fn nested_line_profiles_resolve_atomic_regions_and_immediate_holes() {
     };
 
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| region_containing_points(
+        region_containing_points(
             &sketch,
             &entities,
             &[Point3::new(1.0, 1.0, 0.0)],
             1.0e-6,
-            &local_profile_work(),
-            decode_ctx
-        ))
-        .unwrap(),
+            &local_profile_work()
+        ),
         Some(SketchProfileRegion::loops(0, vec![1]).unwrap())
     );
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| region_containing_points(
+        region_containing_points(
             &sketch,
             &entities,
             &[Point3::new(3.0, 3.0, 0.0)],
             1.0e-6,
-            &local_profile_work(),
-            decode_ctx
-        ))
-        .unwrap(),
+            &local_profile_work()
+        ),
         Some(SketchProfileRegion::loops(1, vec![2]).unwrap())
     );
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| region_containing_points(
+        region_containing_points(
             &sketch,
             &entities,
             &[Point3::new(5.0, 5.0, 0.0)],
             1.0e-6,
-            &local_profile_work(),
-            decode_ctx
-        ))
-        .unwrap(),
+            &local_profile_work()
+        ),
         Some(SketchProfileRegion::loops(2, Vec::new(),).unwrap())
     );
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| region_containing_points(
+        region_containing_points(
             &sketch,
             &entities,
             &[Point3::new(0.0, 5.0, 0.0), Point3::new(2.0, 5.0, 0.0)],
             1.0e-6,
-            &local_profile_work(),
-            decode_ctx
-        ))
-        .unwrap(),
+            &local_profile_work()
+        ),
         Some(SketchProfileRegion::loops(0, vec![1]).unwrap())
     );
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| region_containing_points(
+        region_containing_points(
             &sketch,
             &entities,
             &[Point3::new(2.0, 5.0, 0.0)],
             1.0e-6,
-            &local_profile_work(),
-            decode_ctx
-        ))
-        .unwrap(),
+            &local_profile_work()
+        ),
         None
     );
 }
@@ -613,27 +597,23 @@ fn polygon_and_circle_boundaries_resolve_one_atomic_region() {
     let expected = SketchProfileRegion::loops(0, vec![1]).unwrap();
 
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| region_containing_points(
+        region_containing_points(
             &sketch,
             &entities,
             &[Point3::new(4.0, 0.0, 0.0)],
             1.0e-6,
-            &local_profile_work(),
-            decode_ctx
-        ))
-        .unwrap(),
+            &local_profile_work()
+        ),
         Some(expected.clone())
     );
     assert_eq!(
-        crate::test_support::with_decode_context(|decode_ctx| region_containing_points(
+        region_containing_points(
             &sketch,
             &entities,
             &[Point3::new(0.0, 0.0, 0.0)],
             1.0e-6,
-            &local_profile_work(),
-            decode_ctx
-        ))
-        .unwrap(),
+            &local_profile_work()
+        ),
         Some(SketchProfileRegion::loops(1, Vec::new(),).unwrap())
     );
 }
@@ -1489,10 +1469,10 @@ fn profile_bounds_keep_the_tolerance_band_of_rational_curves() {
         )
     };
     let positive = curve(1.0e12);
-    let bounds = super::Bounds::curve(&positive.geometry, tolerance).unwrap();
-    assert!(!bounds.excludes(Point2::new(1.0 + tolerance - 1.0e-12, 0.0)));
-    assert!(bounds.excludes(Point2::new(1.0 + tolerance + 1.0e-12, 0.0)));
-    assert!(super::Bounds::curve(&curve(-1.0).geometry, tolerance).is_none());
+    let bounds = super::padded_bounds(&positive.geometry, tolerance).unwrap();
+    assert!(bounds[1].u >= 1.0 + tolerance - 1.0e-12);
+    assert!(bounds[1].u < 1.0 + tolerance + 1.0e-12);
+    assert!(super::padded_bounds(&curve(-1.0).geometry, tolerance).is_none());
 }
 
 #[test]

@@ -125,9 +125,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
                 &points,
                 tolerance,
                 &work,
-                resolution.ctx,
-            )?
-            else {
+            ) else {
                 return Ok(false);
             };
             selected

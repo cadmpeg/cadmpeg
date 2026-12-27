@@ -68,17 +68,13 @@ fn region_at(
     entities: &[SketchEntity],
     point: (f64, f64),
 ) -> Option<SketchProfileRegion> {
-    crate::test_support::with_decode_context(|ctx| {
-        region_containing_points(
-            &sketch_with_loops(sketch_id(), loops),
-            entities,
-            &[Point3::new(point.0, point.1, 0.0)],
-            TOLERANCE,
-            &local_profile_work(),
-            ctx,
-        )
-    })
-    .unwrap()
+    region_containing_points(
+        &sketch_with_loops(sketch_id(), loops),
+        entities,
+        &[Point3::new(point.0, point.1, 0.0)],
+        TOLERANCE,
+        &local_profile_work(),
+    )
 }
 
 #[test]
@@ -146,17 +142,13 @@ fn a_doubly_wound_loop_holds_its_middle_with_and_without_an_arc() {
     );
     for entities in [lines, bent] {
         let sketch = sketch_with_loops(sketch_id(), &[&entities]);
-        let held = crate::test_support::with_decode_context(|ctx| {
-            super::super::profile_loop_contains_points(
-                &sketch.profiles[0],
-                &entities,
-                &[Point2::new(5.0, 5.0)],
-                TOLERANCE,
-                &local_profile_work(),
-                ctx,
-            )
-        })
-        .unwrap();
+        let held = super::super::profile_loop_contains_points(
+            &sketch.profiles[0],
+            &entities,
+            &[Point2::new(5.0, 5.0)],
+            TOLERANCE,
+            &local_profile_work(),
+        );
         assert_eq!(held, Some(vec![true]));
     }
 }

@@ -92,29 +92,17 @@ fn spline_triangle_sketch(
     (sketch, entities)
 }
 
-fn region_at(
-    sketch: &Sketch,
-    entities: &[SketchEntity],
-    point: Point3,
-    work: &ProfileGeometryWork,
-) -> Result<Option<SketchProfileRegion>, cadmpeg_core::CodecError> {
-    crate::test_support::with_decode_context(|ctx| {
-        super::region_containing_points(
-            sketch,
-            entities,
-            &[point],
-            EPS_DENSIFICATION_REGION,
-            work,
-            ctx,
-        )
-    })
-}
-
 #[test]
 fn region_containing_points_skips_a_near_degenerate_nurbs_past_max_subdivisions() {
     let (sketch, entities) = spline_triangle_sketch(Some(vec![1.0, 1.0e-9, 1.0]), true);
     let work = super::local_profile_work();
-    let region = region_at(&sketch, &entities, Point3::new(1.0, 0.5, 0.0), &work).unwrap();
+    let region = super::region_containing_points(
+        &sketch,
+        &entities,
+        &[Point3::new(1.0, 0.5, 0.0)],
+        EPS_DENSIFICATION_REGION,
+        &work,
+    );
     assert_eq!(region, None);
     work.finish_selection();
     assert_one_densification_loss(&work);
@@ -412,24 +400,20 @@ fn shared_region_selections(
 ) -> (Vec<Option<SketchProfileRegion>>, Vec<LossNote>, usize) {
     let (sketch, entities) = spline_triangle_sketch(nurbs_weights, rational);
     let work = super::local_profile_work();
-    let regions = crate::test_support::with_decode_context(|decode_ctx| {
-        work.sharing_arrangements(std::slice::from_ref(&sketch), &entities, || {
-            (0..2)
-                .map(|_| {
-                    let region = super::region_containing_points(
-                        &sketch,
-                        &entities,
-                        &[point],
-                        EPS_DENSIFICATION_REGION,
-                        &work,
-                        decode_ctx,
-                    )
-                    .unwrap();
-                    work.finish_selection();
-                    region
-                })
-                .collect()
-        })
+    let regions = work.sharing_arrangements(std::slice::from_ref(&sketch), &entities, || {
+        (0..2)
+            .map(|_| {
+                let region = super::region_containing_points(
+                    &sketch,
+                    &entities,
+                    &[point],
+                    EPS_DENSIFICATION_REGION,
+                    &work,
+                );
+                work.finish_selection();
+                region
+            })
+            .collect()
     });
     (
         regions,

@@ -364,17 +364,13 @@ fn an_ellipse_inside_a_rectangle_is_a_hole_of_its_region() {
             .unwrap()
     };
     let region_at = |u: f64, v: f64| {
-        crate::test_support::with_decode_context(|ctx| {
-            region_containing_points(
-                &sketch,
-                &entities,
-                &[Point3::new(u, v, 0.0)],
-                1.0e-6,
-                &local_profile_work(),
-                ctx,
-            )
-        })
-        .unwrap()
+        region_containing_points(
+            &sketch,
+            &entities,
+            &[Point3::new(u, v, 0.0)],
+            1.0e-6,
+            &local_profile_work(),
+        )
     };
     let inner = Some(SketchProfileRegion::loops(loop_of(1), Vec::new()).unwrap());
     let outer = Some(SketchProfileRegion::loops(loop_of(4), vec![loop_of(1)]).unwrap());

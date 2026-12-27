@@ -423,7 +423,7 @@ fn ring_curves<'a>(
         let curve = work
             .find_entity(entities, &use_.entity)
             .filter(|curve| !curve.construction)?;
-        curves.push((curve, full_segment(curve)?));
+        curves.push((curve, curve.geometry.whole_segment()?));
     }
     Some(curves)
 }

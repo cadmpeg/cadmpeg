@@ -631,10 +631,12 @@ impl ProfileGeometryWork {
             }
             return layout;
         }
-        let outer = self.densification_skipped.replace(false);
+        let outer = self.notes.get();
+        self.notes
+            .set(outer.without(ProfileNotes::DENSIFICATION_SKIPPED));
         let layout = compute();
         let skipped = self.notes.get().holds(ProfileNotes::DENSIFICATION_SKIPPED);
-        self.densification_skipped.set(outer || skipped);
+        self.note(outer);
         let layout = layout.map(Arc::new);
         if let Some(shared) = self
             .shared_arrangements
@@ -5444,15 +5446,12 @@ pub(super) fn region_containing_points(
     points: &[Point3],
     tolerance: f64,
     work: &ProfileGeometryWork,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<crate::design::profiles::SketchProfileRegion>, CodecError> {
+) -> Option<crate::design::profiles::SketchProfileRegion> {
     use crate::design::profiles::SketchProfileRegion;
 
-    let Some(layout) = work.profile_layout(arrangement_key(sketch, entities, tolerance), || {
+    let layout = work.profile_layout(arrangement_key(sketch, entities, tolerance), || {
         profile_layout(sketch, entities, tolerance, work)
-    }) else {
-        return Ok(None);
-    };
+    })?;
     let ProfileLayout {
         boundaries,
         nesting,
@@ -5511,7 +5510,7 @@ pub(super) fn region_containing_points(
     };
     let mut closure_matches = Vec::new();
     for outer in 0..boundaries.len() {
-        if geometric!(covers(outer)) {
+        if covers(outer)? {
             closure_matches.push(outer);
         }
     }
@@ -5519,7 +5518,7 @@ pub(super) fn region_containing_points(
         *outer
     } else {
         if incidences.iter().any(|(_, any_incident)| *any_incident) {
-            return Ok(None);
+            return None;
         }
         let mut containing = Vec::new();
         for (index, boundary) in boundaries.iter().enumerate() {
@@ -5528,7 +5527,7 @@ pub(super) fn region_containing_points(
                     .iter()
                     .map(|point| boundary.contains_point(*point)),
             );
-            if geometric!(inside) {
+            if inside? {
                 containing.push(index);
             }
         }
@@ -5538,13 +5537,13 @@ pub(super) fn region_containing_points(
                 .skip(left_index + 1)
                 .any(|right| !nesting.related(*left, *right))
         }) {
-            return Ok(None);
+            return None;
         }
-        *geometric!(containing.iter().find(|candidate| {
+        *containing.iter().find(|candidate| {
             containing
                 .iter()
                 .all(|other| other == *candidate || nesting.contains(*other, **candidate))
-        }))
+        })?
     };
     let bounds = |index: usize| profile_entities[index].bounds;
     let clear = (0..boundaries.len()).all(|other| {
@@ -5556,14 +5555,14 @@ pub(super) fn region_containing_points(
             || boundaries[outer].lies_beside(&boundaries[other])
     });
     if !clear {
-        return Ok(None);
+        return None;
     }
     let mut converted_holes = Vec::new();
     for hole in nesting.inside(outer) {
-        let hole = geometric!(u32::try_from(*hole).ok());
+        let hole = u32::try_from(*hole).ok()?;
         converted_holes.push(hole);
     }
-    Ok(SketchProfileRegion::loops(geometric!(u32::try_from(outer).ok()), converted_holes).ok())
+    SketchProfileRegion::loops(u32::try_from(outer).ok()?, converted_holes).ok()
 }
 
 fn every(answers: impl IntoIterator<Item = Option<bool>>) -> Option<bool> {

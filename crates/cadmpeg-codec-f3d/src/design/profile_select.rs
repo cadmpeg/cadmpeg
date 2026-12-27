@@ -4006,8 +4006,7 @@ fn transition_profile_selection_step(
         tolerance,
         inserted_selections,
         profile_work,
-        resolution.ctx,
-    )?;
+    );
     if let Some(sel) = inserted {
         if let ResolvedProfileSelection::Loops(ref loops) = sel {
             if loops.len() == 1
@@ -4984,8 +4983,7 @@ pub(in crate::design) fn transition_inserted_profile_selection(
     tolerance: f64,
     selections: Vec<Option<ResolvedProfileSelection>>,
     profile_work: &ProfileGeometryWork,
-    ctx: &DecodeContext<'_>,
-) -> Result<Option<ResolvedProfileSelection>, CodecError> {
+) -> Option<ResolvedProfileSelection> {
     use crate::design::profiles::SketchProfileRegion;
 
     let first_selection = selections.iter().flatten().next();
@@ -4995,7 +4993,7 @@ pub(in crate::design) fn transition_inserted_profile_selection(
             .flatten()
             .all(|selection| selection == first)
         {
-            return Ok(selections.into_iter().flatten().next());
+            return selections.into_iter().flatten().next();
         }
     }
     let single_holed_region = {
@@ -5042,9 +5040,9 @@ pub(in crate::design) fn transition_inserted_profile_selection(
                 })
         });
         if !defer_to_holed_region && loop_selections.all(|candidate| candidate == first) {
-            return Ok(selections.into_iter().flatten().find(|selection| {
+            return selections.into_iter().flatten().find(|selection| {
                 matches!(selection, ResolvedProfileSelection::Loops(loops) if !loops.is_empty())
-            }));
+            });
         }
     }
     if selections.iter().flatten().all(|selection| {
@@ -5069,7 +5067,7 @@ pub(in crate::design) fn transition_inserted_profile_selection(
                 tolerance,
                 profile_work,
             ) {
-                return Ok(Some(ResolvedProfileSelection::Loops(loops)));
+                return Some(ResolvedProfileSelection::Loops(loops));
             }
             let multi_face_loops: Vec<u32> = loops
                 .iter()
@@ -5086,11 +5084,11 @@ pub(in crate::design) fn transition_inserted_profile_selection(
                     profile_work,
                 )
             {
-                return Ok(Some(ResolvedProfileSelection::Loops(multi_face_loops)));
+                return Some(ResolvedProfileSelection::Loops(multi_face_loops));
             }
             if loops.len() == sketch.profiles.len() {
                 loops.sort_unstable();
-                return Ok(Some(ResolvedProfileSelection::Loops(loops)));
+                return Some(ResolvedProfileSelection::Loops(loops));
             }
         }
     }
@@ -5106,11 +5104,9 @@ pub(in crate::design) fn transition_inserted_profile_selection(
             },
             ResolvedProfileSelection::Loops(_) => None,
         });
-    let Some((outer, holes)) = regions.next() else {
-        return Ok(None);
-    };
+    let (outer, holes) = regions.next()?;
     if regions.any(|candidate| candidate != (outer, holes)) {
-        return Ok(None);
+        return None;
     }
     let mut has_outer_support = false;
     let mut supported_holes = Vec::new();
@@ -5135,26 +5131,19 @@ pub(in crate::design) fn transition_inserted_profile_selection(
                     }
                 }
             }
-            _ => return Ok(None),
+            _ => return None,
         }
     }
     if !has_outer_support {
         if !supported_holes.is_empty() {
             profile_work.record(ProfileNotes::HOLE_BOUNDARY_INFERRED);
-            return Ok(Some(ResolvedProfileSelection::Loops(supported_holes)));
+            return Some(ResolvedProfileSelection::Loops(supported_holes));
         }
-        return Ok(None);
+        return None;
     }
-    let mut owned_holes = Vec::new();
-    for hole in holes.iter().copied() {
-        owned_holes.push(hole);
-    }
-    let Some(region) = SketchProfileRegion::loops(outer, owned_holes).ok() else {
-        return Ok(None);
-    };
+    let region = SketchProfileRegion::loops(outer, holes.to_vec()).ok()?;
     profile_work.record(ProfileNotes::REGION_HOLE_INFERRED);
-    let output = vec![region];
-    Ok(Some(ResolvedProfileSelection::Regions(output)))
+    Some(ResolvedProfileSelection::Regions(vec![region]))
 }
 
 fn historical_selection_regions(
@@ -5643,8 +5632,7 @@ pub(in crate::design) fn selection_containing_points(
     if !boundaries.is_empty() {
         return Ok(None);
     }
-    let Some(region) =
-        region_containing_points(sketch, entities, points, tolerance, profile_work, ctx)?
+    let Some(region) = region_containing_points(sketch, entities, points, tolerance, profile_work)
     else {
         return Ok(None);
     };
