@@ -531,7 +531,7 @@ fn read_streams(
 /// type table of the stream gives the type, because tables inside other records
 /// store class tags in the form of a record header. A rigid-group frame that is
 /// kept as undecoded is reported there.
-pub(super) fn records_without_scope(
+fn records_without_scope(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     headers: &[RecordFrame],

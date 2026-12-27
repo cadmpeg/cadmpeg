@@ -2,7 +2,7 @@
 //! Records of a real save whose own references are spelled or repeated in
 //! another way: a point-direction carrier and an occurrence paste.
 
-use super::super::{occurrence_transfer, parameter_scope, silhouette_split};
+use super::super::{occurrence_transfer, silhouette_split};
 use crate::design::decode::meta::stream_types_by_entity;
 use crate::design::test_support::indexed_record_offsets_for_test;
 use crate::test_support::native_fixture::{decode_full, f3d_native};
