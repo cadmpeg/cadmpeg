@@ -9,6 +9,7 @@
 use crate::kernel_header::RefWidth;
 use crate::nurbs::reader::{checked_knot_layout, BsplineMarker, KnotLayout, Nullable};
 use crate::sab::{lex_payload, Token};
+use crate::units::LEN_TO_MM;
 use std::ops::Range;
 
 pub(crate) struct LexedPayload {
@@ -78,12 +79,17 @@ pub(super) type OptionalRange = ([Option<f64>; 2], [Option<usize>; 2]);
 pub struct Cur<'a> {
     toks: &'a [Token],
     pos: usize,
+    dropped_pcurve: bool,
 }
 
 impl<'a> Cur<'a> {
     /// A cursor over `toks` starting at token index `pos`.
     pub fn at(toks: &'a [Token], pos: usize) -> Self {
-        Self { toks, pos }
+        Self {
+            toks,
+            pos,
+            dropped_pcurve: false,
+        }
     }
 
     /// Current token index.
@@ -256,6 +262,20 @@ impl<'a> Cur<'a> {
         }
     }
 
+    /// Consume the optional fit tolerance after a solved cache, in millimetres.
+    pub(super) fn take_fit_tolerance(&mut self) -> Option<f64> {
+        self.take_f64().map(|value| value * LEN_TO_MM)
+    }
+
+    /// Record that a stored support pcurve is not in the decoded construction.
+    pub(super) fn drop_pcurve(&mut self) {
+        self.dropped_pcurve = true;
+    }
+
+    pub(super) fn dropped_pcurve(&self) -> bool {
+        self.dropped_pcurve
+    }
+
     /// Consume the two bounds of one interval, each absent or present.
     pub(super) fn take_optional_range(&mut self) -> Option<[Option<f64>; 2]> {
         self.take_optional_range_fields().map(|(bounds, _)| bounds)
@@ -270,8 +290,8 @@ impl<'a> Cur<'a> {
         Some(([low, high], [low_position, high.map(|_| self.pos - 1)]))
     }
 
-    /// Whether the next token is the revision integer of a cache-first record.
-    pub(super) fn at_revision(&self) -> bool {
+    /// Whether the next token is an integer.
+    pub(super) fn at_integer(&self) -> bool {
         matches!(self.peek(), Some(Token::Long(_)))
     }
 

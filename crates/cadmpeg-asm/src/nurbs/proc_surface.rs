@@ -5,7 +5,6 @@ use crate::nurbs::blend::{
     compact_rb_blend_spl_sur, cyl_spl_sur, full_rb_blend_spl_sur, rolling_ball_side,
     var_blend_spl_sur, vertex_blend_spl_sur, SupportCaches,
 };
-use crate::nurbs::core::{curve_block, surface_block};
 use crate::nurbs::proc_curve::{
     at_named_base_curve, bounded_base_nurbs, embedded_cacheless_helix, embedded_support,
     embedded_surface, optional_embedded_surface_with_bounds, optional_helix_revision,
@@ -53,7 +52,16 @@ pub enum EmbeddedOffsetLayout {
 pub struct DecodedProceduralSurface {
     definition: DecodedProceduralSurfaceDefinition,
     cache: ProceduralSurfaceCache,
-    unprojected_native_fields: bool,
+    dropped: Option<DroppedFields>,
+}
+
+/// Stored fields that a decoded construction does not hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DroppedFields {
+    /// The native fields of a blend.
+    Native,
+    /// The pcurve of a support that decodes with another parameter.
+    SupportPcurve,
 }
 
 #[derive(Clone)]
@@ -70,7 +78,7 @@ impl DecodedProceduralSurface {
         Self {
             definition,
             cache: ProceduralSurfaceCache::Legacy(cache_fit_tolerance),
-            unprojected_native_fields: false,
+            dropped: None,
         }
     }
 
@@ -78,17 +86,25 @@ impl DecodedProceduralSurface {
         Self {
             definition,
             cache: ProceduralSurfaceCache::Revision,
-            unprojected_native_fields: false,
+            dropped: None,
         }
     }
 
     pub(super) fn with_unprojected_native_fields(mut self) -> Self {
-        self.unprojected_native_fields = true;
+        self.dropped = Some(DroppedFields::Native);
         self
     }
 
-    pub(crate) fn has_unprojected_native_fields(&self) -> bool {
-        self.unprojected_native_fields
+    /// Take over the pcurve drop that the reader of this record met.
+    pub(super) fn with_dropped_pcurve(mut self, cur: &Cur<'_>) -> Self {
+        if cur.dropped_pcurve() {
+            self.dropped = Some(DroppedFields::SupportPcurve);
+        }
+        self
+    }
+
+    pub(crate) fn dropped(&self) -> Option<DroppedFields> {
+        self.dropped
     }
 
     /// Borrow the native construction definition.
@@ -754,7 +770,7 @@ fn g2_blend_spl_sur(
     let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if cur.at_revision() {
+    if cur.at_integer() {
         (name == "g2_blend_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let leading_parameters = [cur.take_f64()?, cur.take_f64()?];
@@ -811,7 +827,8 @@ fn g2_blend_spl_sur(
                     tail_extensions,
                 },
             )),
-        )));
+        )
+        .with_dropped_pcurve(&cur)));
     }
     let first = g2_side(&mut cur)?;
     let singularity = cur.take_enum()?;
@@ -864,12 +881,8 @@ fn g2_blend_spl_sur(
     for parameter in &mut trailing_parameters {
         *parameter = cur.take_f64()?;
     }
-    let (_, cache_end) = surface_block(span, cur.pos())?;
-    let cache_fit_tolerance = match span.get(cache_end) {
-        Some(Token::Double(value)) => Some(*value * LEN_TO_MM),
-        _ => None,
-    };
-    cur.set_pos(cache_end + usize::from(cache_fit_tolerance.is_some()));
+    cur.take_surface_block()?;
+    let cache_fit_tolerance = cur.take_fit_tolerance();
     let discontinuities = cur.take_float_arrays()?;
     Some(Ok(DecodedProceduralSurface::legacy(
         DecodedProceduralSurfaceDefinition::G2Blend(Box::new(EmbeddedG2Blend {
@@ -2074,7 +2087,8 @@ fn revision_loft(
                 [u_closure, v_closure],
             ),
         }),
-    )))
+    )
+    .with_dropped_pcurve(&cur)))
 }
 
 fn wrap_closure(cur: &mut Cur<'_>) -> Option<cadmpeg_ir::geometry::surface_payloads::LoftClosure> {
@@ -2108,7 +2122,7 @@ fn loft_spl_sur(
     let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if cur.at_revision() && name == "loft_spl_sur" {
+    if cur.at_integer() && name == "loft_spl_sur" {
         if let Some(decoded) = revision_loft(ctx, span, cur.pos(), resolver) {
             return Some(decoded);
         }
@@ -2312,7 +2326,8 @@ fn revision_compound_loft(
                 tail,
             },
         )),
-    )))
+    )
+    .with_dropped_pcurve(&cur)))
 }
 
 fn compound_loft_spl_sur(
@@ -2323,7 +2338,7 @@ fn compound_loft_spl_sur(
     let (_, _, scope) = toks::find_owned_subtype_scope(toks, &["cl_loft_spl_sur"])?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if cur.at_revision() {
+    if cur.at_integer() {
         return revision_compound_loft(ctx, span, resolver);
     }
     cur.take_surface_block()?;
@@ -2334,7 +2349,7 @@ fn compound_loft_spl_sur(
         compound_loft_scale(&mut cur)?.value(),
         compound_loft_scale(&mut cur)?.value(),
     ]);
-    let fifth_scale = if cur.at_revision() {
+    let fifth_scale = if cur.at_integer() {
         compound_loft_scale(&mut cur)?.value().map(Box::new)
     } else {
         None
@@ -2348,7 +2363,7 @@ fn compound_loft_spl_sur(
             let selector = cur.take_long()?;
             let direction = cur.take_vector3()?;
             let parameter_range = cur.take_range()?.0;
-            let (curve, _) = curve_block(span, cur.pos())?;
+            let curve = cur.take_curve_block()?;
             EmbeddedCompoundLoftTail::Six {
                 flags: tail_flags,
                 scale,
@@ -2487,7 +2502,7 @@ fn scaled_compound_loft_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurfa
     let first = cur.take_vector3()?;
     let second = cur.take_vector3()?;
     let tail_singularity = cur.take_enum()?;
-    let (tail_curve, _) = curve_block(span, cur.pos())?;
+    let tail_curve = cur.take_curve_block()?;
     Some(DecodedProceduralSurface::legacy(
         DecodedProceduralSurfaceDefinition::ScaledCompoundLoft(Box::new(
             EmbeddedScaledCompoundLoft {
@@ -2840,7 +2855,8 @@ fn revision_skin_spl_sur(
             discontinuities,
             tail_flag,
         })),
-    )))
+    )
+    .with_dropped_pcurve(cur)))
 }
 
 fn skin_spl_sur(
@@ -2861,7 +2877,7 @@ fn skin_spl_sur(
         )));
     }
     let mut cur = Cur::at(span, 2);
-    if cur.at_revision() {
+    if cur.at_integer() {
         let table = resolver?;
         return revision_skin_spl_sur(ctx, &mut cur, table);
     }
@@ -3115,7 +3131,7 @@ fn sweep_spl_sur(
     let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if cur.at_revision() {
+    if cur.at_integer() {
         (name == "sweep_sur").then_some(())?;
         return revision_sweep_sur(ctx, span, cur.pos(), resolver?);
     }
@@ -3173,7 +3189,7 @@ fn sweep_spl_sur(
             point[2] * LEN_TO_MM,
         );
         let directions: [_; 3] = take_vectors(&mut cur)?;
-        if cur.at_revision() {
+        if cur.at_integer() {
             let branch = cur.take_long()?;
             let trajectory_flag = cur.take_bool()?;
             let path = cur.take_curve_block()?;
@@ -3486,7 +3502,7 @@ fn taper_spl_sur(
         .find_map(|(candidate, kind)| (*candidate == name).then_some(*kind))?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if cur.at_revision() {
+    if cur.at_integer() {
         (name == "ortho_spl_sur").then_some(())?;
         let table = resolver?;
         let revision = PositiveI64::new(cur.take_long()?)?;
@@ -3532,7 +3548,8 @@ fn taper_spl_sur(
                     trailing_flags: Vec::new(),
                 }),
             },
-        )));
+        )
+        .with_dropped_pcurve(&cur)));
     }
     let EmbeddedSupport {
         surface: support,
@@ -3542,11 +3559,7 @@ fn taper_spl_sur(
     let pcurve = take_support_pcurve(&mut cur, Some(chart))?.value();
     let parameter = cur.take_f64()?;
     cur.take_surface_block()?;
-    let cache_fit_tolerance = if matches!(cur.peek(), Some(Token::Double(_))) {
-        Some(cur.take_f64()? * LEN_TO_MM)
-    } else {
-        None
-    };
+    let cache_fit_tolerance = cur.take_fit_tolerance();
     let take_draft = |cur: &mut Cur<'_>| {
         let draft = cur.take_vector3()?;
         Some(Vector3::new(draft[0], draft[1], draft[2]))
@@ -3596,11 +3609,7 @@ fn comp_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     cur.take_surface_block()?;
-    let cache_fit_tolerance = if matches!(cur.peek(), Some(Token::Double(_))) {
-        Some(cur.take_f64()? * LEN_TO_MM)
-    } else {
-        None
-    };
+    let cache_fit_tolerance = cur.take_fit_tolerance();
     let parameters = cur.take_float_array()?;
     let mut components = Vec::new();
     for parameter in parameters {
@@ -3708,7 +3717,7 @@ fn off_spl_sur(
     let modern = name == "off_spl_sur";
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if cur.at_revision() {
+    if cur.at_integer() {
         modern.then_some(())?;
         let table = resolver?;
         let revision = PositiveI64::new(cur.take_long()?)?;
@@ -3822,7 +3831,7 @@ fn rot_spl_sur(
     let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if cur.at_revision() {
+    if cur.at_integer() {
         (name == "rot_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let table = resolver?;
@@ -3956,7 +3965,7 @@ fn sum_spl_sur(
     let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if cur.at_revision() {
+    if cur.at_integer() {
         (name == "sum_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let table = resolver?;
@@ -4089,7 +4098,7 @@ fn exact_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let (_, name, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    if cur.at_revision() {
+    if cur.at_integer() {
         (name == "exact_spl_sur").then_some(())?;
         let revision = PositiveI64::new(cur.take_long()?)?;
         let RevisionSurfaceTail {
@@ -4210,7 +4219,7 @@ fn t_spl_sur(
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
     let (layout, type_code);
-    if cur.at_revision() {
+    if cur.at_integer() {
         let revision = PositiveI64::new(cur.take_long()?)?;
         let RevisionSurfaceTail {
             cache,
@@ -4430,7 +4439,7 @@ fn defm_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     let (_, _, scope) = toks::find_owned_subtype_scope(toks, &names)?;
     let span = scope.tokens();
     let mut cur = Cur::at(span, 2);
-    let (support, revision_form_head) = if cur.at_revision() {
+    let (support, revision_form_head) = if cur.at_integer() {
         let revision = PositiveI64::new(cur.take_long()?)?;
         let (StoredSupport::Carrier(support), support_bounds) = take_bounded_support(&mut cur)?
         else {
@@ -4501,7 +4510,7 @@ fn defm_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
             let native_id = cur.take_long()?;
             let flag = cur.take_bool()?;
             let first_parameter = cur.take_f64()?;
-            let version_value = cur.at_revision().then(|| cur.take_long()).flatten();
+            let version_value = cur.at_integer().then(|| cur.take_long()).flatten();
             let second_parameter = cur.take_f64()?;
             let curve = cur.take_curve_block()?;
             let frames = Box::new([

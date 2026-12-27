@@ -186,8 +186,8 @@ rewrite_enum!(InlineSurface, []; {
 });
 rewrite_record!(InlineTSplineSubtransform, []; {program, separator, values});
 rewrite_enum!(IntersectionAsm, []; {
-    ContextFirst {discontinuity_flag},
-    CacheFirst {form},
+    DiscontinuityFlag(field0),
+    CacheFirst(field0),
 });
 rewrite_record!(IntcurveSupportContext, []; {sides, parameter_range, discontinuities});
 rewrite_record!(IntcurveSupportSide, []; {surface, pcurve});

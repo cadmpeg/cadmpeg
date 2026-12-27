@@ -1610,9 +1610,7 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
     };
     assert!(matches!(
         asm,
-        Some(IntersectionAsm::ContextFirst {
-            discontinuity_flag: true
-        })
+        Some(IntersectionAsm::DiscontinuityFlag(true))
     ));
     let expected_geometries = context.sides().each_ref().map(|side| {
         result
@@ -1652,9 +1650,7 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
                 let context_parameter_range: &mut [f64; 2] = &mut range;
 
                 (*context_parameter_range) = [-1.0, 2.0];
-                *asm = Some(IntersectionAsm::ContextFirst {
-                    discontinuity_flag: false,
-                });
+                *asm = Some(IntersectionAsm::DiscontinuityFlag(false));
             };
             cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
                 sides,
@@ -1674,9 +1670,7 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
         regenerated.ir().geometry.procedural_curves[0].definition(),
         ProceduralCurveDefinition::Intersection {
             ref context,
-            asm: Some(IntersectionAsm::ContextFirst {
-                discontinuity_flag: false,
-            }),
+            asm: Some(IntersectionAsm::DiscontinuityFlag(false)),
         ..
     } if context.parameter_range().endpoints() == [-1.0, 2.0]
     ));
@@ -1705,9 +1699,7 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
     };
     assert!(matches!(
         asm,
-        Some(IntersectionAsm::ContextFirst {
-            discontinuity_flag: true
-        })
+        Some(IntersectionAsm::DiscontinuityFlag(true))
     ));
     for (side, expected) in context.sides().iter().zip(expected_geometries) {
         let actual = round_trip

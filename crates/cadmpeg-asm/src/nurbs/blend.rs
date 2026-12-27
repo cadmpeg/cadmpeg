@@ -53,7 +53,7 @@ pub(super) fn cyl_spl_sur(
     // and ends with the shared revision-gated surface tail, so its cache is
     // located by parsing that tail. The compact layout has no tail: its optional
     // final surface cache is the last surface block in the scope.
-    if cur.at_revision() {
+    if cur.at_integer() {
         let revision = PositiveI64::new(cur.take_long()?)?;
         let table = resolver?;
         // The stored sense belongs to the surface form, so the directrix keeps
@@ -120,13 +120,8 @@ pub(super) fn cyl_spl_sur(
             direction,
             native_position,
         } = compact_extrusion(&mut cur)?;
-        let cache_fit_tolerance = match solved_surface_block(span) {
-            Some((_, cache_end)) => match span.get(cache_end) {
-                Some(Token::Double(value)) => Some(*value * LEN_TO_MM),
-                _ => None,
-            },
-            None => None,
-        };
+        let cache_fit_tolerance = solved_surface_block(span)
+            .and_then(|(_, cache_end)| Cur::at(span, cache_end).take_fit_tolerance());
         Some(DecodedProceduralSurface::legacy(
             DecodedProceduralSurfaceDefinition::Extrusion {
                 directrix,
@@ -349,9 +344,8 @@ pub(super) fn read_rolling_ball_curve(
         }
         BaseCurve::Line(line) => {
             let direction = FiniteVector3::new(Vector3::from(line.direction))?;
-            // The carrier states a unit direction, so the bounds take the
-            // length of the stored one.
-            let scale = direction.as_raw().norm();
+            // The carrier has a unit direction and a millimetre origin.
+            let scale = direction.as_raw().norm() * LEN_TO_MM;
             parameter_range = parameter_range.map(|bound| bound.map(|value| value * scale));
             SolvedCurveGeometry::Line(
                 LineCurve::try_new(millimetres(line.origin), direction.unit_nonzero()?).ok()?,
@@ -468,7 +462,7 @@ fn variable_blend_value(
         return None;
     }
     let name = blend_value_name(cur)?;
-    let discriminator = if cur.at_revision() {
+    let discriminator = if cur.at_integer() {
         cur.take_long()?
     } else {
         1
@@ -768,6 +762,7 @@ pub(super) fn var_blend_spl_sur(
                     post_pcurve,
                 }),
             ))
+            .with_dropped_pcurve(&cur)
         });
     Some(Ok(ParsedVariableBlend {
         surface,
@@ -794,7 +789,7 @@ fn zero_revision_variable_blend(
         )?);
         match side {
             SideRead::Carried(side) => {
-                if side.curve.is_some() || side.pcurve.is_some() {
+                if side.curve.is_some() || side.pcurve.is_some() || cur.dropped_pcurve() {
                     return None;
                 }
                 *surface = Some(side.surface?.surface);
@@ -1020,7 +1015,8 @@ pub(super) fn vertex_blend_spl_sur(
             fit_tolerance,
         })),
         None,
-    )))
+    )
+    .with_dropped_pcurve(&cur)))
 }
 
 const ROLLING_BALL_NAMES: [&str; 6] = [
@@ -1119,7 +1115,8 @@ pub(super) fn full_rb_blend_spl_sur(
                 tail_extensions,
             })),
         },
-    )))
+    )
+    .with_dropped_pcurve(&cur)))
 }
 
 struct CompactRollingBallHead {
@@ -1169,11 +1166,7 @@ pub(super) fn compact_rb_blend_spl_sur(toks: &[Token]) -> Option<DecodedProcedur
     } = compact_rolling_ball_head(&mut cur)?;
     (cur.take_enum()? == -1).then_some(())?;
     cur.take_surface_block()?;
-    let cache_fit_tolerance = if matches!(cur.peek(), Some(Token::Double(_))) {
-        Some(cur.take_f64()? * LEN_TO_MM)
-    } else {
-        None
-    };
+    let cache_fit_tolerance = cur.take_fit_tolerance();
     cur.at_scope_end().then_some(())?;
 
     Some(DecodedProceduralSurface::legacy(

@@ -1195,7 +1195,7 @@ fn embedded_spring(
 ) -> Option<Result<EmbeddedSpring, cadmpeg_core::CodecError>> {
     let marker = toks::find_owned_intcurve_subtype(toks, "spring_int_cur")?;
     let mut cur = Cur::at(toks, marker + 2);
-    if !cur.at_revision() {
+    if !cur.at_integer() {
         return context_first_spring(&mut cur).map(|(spring, _)| Ok(spring));
     }
     let (context, fields) = stored_context(&mut cur)?;
@@ -1220,7 +1220,7 @@ pub(crate) struct SpringFields {
 pub(crate) fn spring_fields(toks: &[Token]) -> Option<SpringFields> {
     let marker = toks::find_owned_intcurve_subtype(toks, "spring_int_cur")?;
     let mut cur = Cur::at(toks, marker + 2);
-    if !cur.at_revision() {
+    if !cur.at_integer() {
         return context_first_spring(&mut cur).map(|(_, fields)| fields);
     }
     let (_, context) = stored_context(&mut cur)?;
@@ -1547,7 +1547,7 @@ enum StoredOffsetContext<'a> {
 fn stored_surface_offset(toks: &[Token]) -> Option<(StoredSurfaceOffset<'_>, SurfaceOffsetFields)> {
     let marker = toks::find_owned_intcurve_subtype(toks, "off_surf_int_cur")?;
     let cur = &mut Cur::at(toks, marker + 2);
-    let cache_first = cur.at_revision();
+    let cache_first = cur.at_integer();
     let (context, context_fields) = if cache_first {
         let (context, fields) = stored_context(cur)?;
         (StoredOffsetContext::CacheFirst(context), fields)
@@ -1725,7 +1725,7 @@ fn embedded_surface_curve(
 ) -> Option<Result<EmbeddedSurfaceCurve, cadmpeg_core::CodecError>> {
     let (position, family) = surface_curve_start(toks)?;
     let mut cur = Cur::at(toks, position);
-    if !cur.at_revision() {
+    if !cur.at_integer() {
         let (context, _) = context_first_context(&mut cur)?;
         let layout = EmbeddedSurfaceCurveLayout::ContextFirst(context);
         return embedded_surface_curve_from_parts(family, layout).map(Ok);
@@ -1744,7 +1744,7 @@ pub(crate) fn surface_curve_fields(
 )> {
     let (position, family) = surface_curve_start(toks)?;
     let mut cur = Cur::at(toks, position);
-    let fields = if cur.at_revision() {
+    let fields = if cur.at_integer() {
         stored_context(&mut cur)?.1
     } else {
         context_first_context(&mut cur)?.1
@@ -2121,7 +2121,7 @@ enum StatedCache {
 fn stated_cache(cur: &mut Cur<'_>) -> Option<StatedCache> {
     use cadmpeg_ir::geometry::revision_forms::RevisionCacheForm;
     let finite = |[low, high]: [f64; 2]| low.is_finite() && high.is_finite();
-    if cur.at_revision() {
+    if cur.at_integer() {
         return Some(match cache_first_form(cur)?.1 {
             CurveCacheForm::Summary(interval) => {
                 StatedCache::Summary(Some(interval).filter(|&interval| finite(interval)))
@@ -2414,13 +2414,13 @@ fn embedded_intersection(
     table: &SubtypeTable,
 ) -> Option<Result<(EmbeddedIntersection, Option<IntersectionAsm>), cadmpeg_core::CodecError>> {
     let mut cur = Cur::at(toks, intersection_start(toks)?);
-    if cur.at_revision() {
+    if cur.at_integer() {
         let context = propagate_resource!(cache_first_curve_context(ctx, &mut cur, table)?);
         let (context, form) = context.into_intersection(nurbs_curve_parameter_domain(solved)?);
         return Some(Ok((context, IntersectionAsm::cache_first(form))));
     }
     if let Some((context, discontinuity_flag, _)) = context_first_intersection(&mut cur.clone()) {
-        let asm = IntersectionAsm::ContextFirst { discontinuity_flag };
+        let asm = IntersectionAsm::DiscontinuityFlag(discontinuity_flag);
         return Some(Ok((context, Some(asm))));
     }
     let (context, solved_range, _) = unstamped_intersection(&mut cur)?;
@@ -2490,7 +2490,7 @@ fn context_first_context(cur: &mut Cur<'_>) -> Option<(EmbeddedIntersection, Con
 
 pub(crate) fn intersection_fields(toks: &[Token]) -> Option<ContextFields> {
     let mut cur = Cur::at(toks, intersection_start(toks)?);
-    if cur.at_revision() {
+    if cur.at_integer() {
         return stored_context(&mut cur).map(|(_, fields)| fields);
     }
     context_first_intersection(&mut cur.clone())
@@ -2599,12 +2599,16 @@ fn optional_supports(
 
 /// Consume a nullable pcurve on a support and restate it in the chart of the
 /// decoded surface. Without a chart, the decoded surface has another parameter
-/// than the pcurve, and the pcurve is not kept.
+/// than the pcurve, and the pcurve is dropped.
 pub(super) fn take_support_pcurve(
     cur: &mut Cur<'_>,
     chart: Option<SupportChart>,
 ) -> Option<Nullable<PcurveNurbs>> {
-    let (Nullable::Value(mut pcurve), Some(chart)) = (nullable_embedded_pcurve(cur)?, chart) else {
+    let Nullable::Value(mut pcurve) = nullable_embedded_pcurve(cur)? else {
+        return Some(Nullable::Null);
+    };
+    let Some(chart) = chart else {
+        cur.drop_pcurve();
         return Some(Nullable::Null);
     };
     chart.normalize(&mut pcurve)?;
@@ -2848,12 +2852,10 @@ pub(crate) fn compound_definition(toks: &[Token]) -> Option<(CompoundDefinition,
     cur.bump();
     let mut components = Vec::new();
     for parameter in component_parameters {
-        let (curve, end) = curve_block(toks, cur.pos())?;
         components.push(cadmpeg_ir::geometry::procedural_curves::CompoundComponent {
             parameter,
-            component: curve,
+            component: cur.take_curve_block()?,
         });
-        cur.set_pos(end);
     }
     let definition = CompoundDefinition {
         parameters,

@@ -254,14 +254,7 @@ fn compute_surface_unit_inner(
         let _depth = ctx.enter_nested("resolve ASM procedural surface reference")?;
     } else if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
         let procedural = procedural?;
-        if procedural.has_unprojected_native_fields()
-            && !carriers.procedural_surface_defs.contains_key(&slot)
-        {
-            count_kind(
-                &mut stats.other_record_kinds,
-                crate::brep::stats::SURFACE_FIELDS_UNPROJECTED,
-            );
-        }
+        stats.count_dropped_fields(&procedural);
         carriers.procedural_surface_defs.insert(slot, procedural);
     }
 

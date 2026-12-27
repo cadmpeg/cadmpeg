@@ -855,7 +855,7 @@ fn moved_cache_first_definition(
     match definition {
         ProceduralCurveDefinition::Intersection {
             context,
-            asm: Some(IntersectionAsm::CacheFirst { form }),
+            asm: Some(IntersectionAsm::CacheFirst(form)),
             cache: None,
         } => ProceduralCurveDefinition::Intersection {
             context: moved(context),
@@ -985,7 +985,7 @@ fn a_cache_first_intersection_keeps_its_form_through_decode_and_encode() {
         ),
     ));
     let ProceduralCurveDefinition::Intersection {
-        asm: Some(IntersectionAsm::CacheFirst { form }),
+        asm: Some(IntersectionAsm::CacheFirst(form)),
         cache: None,
         ..
     } = result.ir().geometry.procedural_curves[0].definition()

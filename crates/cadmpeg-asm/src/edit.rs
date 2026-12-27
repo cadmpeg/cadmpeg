@@ -1395,10 +1395,10 @@ fn patch_intersection_definition(
     let stored = crate::nurbs::proc_curve::intersection_fields(fields.tokens())
         .ok_or_else(|| fields.missing("intersection construction"))?;
     let (flag, form) = match asm {
-        Some(IntersectionAsm::ContextFirst { discontinuity_flag }) => {
+        Some(IntersectionAsm::DiscontinuityFlag(discontinuity_flag)) => {
             (Some(*discontinuity_flag), None)
         }
-        Some(IntersectionAsm::CacheFirst { form }) => (None, Some(form.to_raw())),
+        Some(IntersectionAsm::CacheFirst(form)) => (None, Some(form.to_raw())),
         None => (None, None),
     };
     patch_intcurve_context(fields, stored, context, flag, form, "intersection")

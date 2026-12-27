@@ -184,7 +184,7 @@ impl ProceduralCurveDefinition {
             Self::Spring(payload) => payload.legacy_cache_slot_mut(),
             Self::SurfaceOffset(payload) => payload.legacy_cache_slot_mut(),
             Self::Intersection {
-                asm: Some(IntersectionAsm::CacheFirst { .. }),
+                asm: Some(IntersectionAsm::CacheFirst(_)),
                 ..
             } => None,
             Self::Exact { cache }
@@ -570,32 +570,23 @@ pub enum DeformableCurveSource {
     },
 }
 
-/// Fields that an ASM intersection record states after its support context.
+/// The field that an ASM intersection record states beside its support context.
 ///
-/// An intersection states them only where the source did. A stated `false`
+/// An intersection states it only where the source did. A stated `false`
 /// stays `false`.
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Serialize,
-    cadmpeg_derive::DeserializeTagged,
-    cadmpeg_derive::StructuralOrd,
-)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(rename_all = "snake_case")]
 pub enum IntersectionAsm {
-    /// Layout whose support context precedes the solved cache.
-    ContextFirst {
-        /// Native boolean following the discontinuity arrays.
-        discontinuity_flag: bool,
-    },
-    /// Layout whose solved cache precedes the support context.
-    CacheFirst {
-        /// Cache-first serializer fields, with the solved-cache tolerance.
+    /// Native boolean following the discontinuity arrays, in the layout whose
+    /// support context precedes the solved cache.
+    DiscontinuityFlag(bool),
+    /// Serializer fields of the layout whose solved cache precedes the support
+    /// context, with the solved-cache tolerance.
+    CacheFirst(
         #[cfg_attr(feature = "schema", schemars(with = "CacheFirstCurveForm"))]
-        form: Box<CacheFirstCurveForm<FiniteReal>>,
-    },
+        Box<CacheFirstCurveForm<FiniteReal>>,
+    ),
 }
 
 impl IntersectionAsm {
@@ -603,9 +594,7 @@ impl IntersectionAsm {
     /// finite.
     #[must_use]
     pub fn cache_first(form: CacheFirstCurveForm) -> Option<Self> {
-        form.admit().map(|form| Self::CacheFirst {
-            form: Box::new(form),
-        })
+        form.admit().map(|form| Self::CacheFirst(Box::new(form)))
     }
 }
 
@@ -862,7 +851,7 @@ impl<'de> Deserialize<'de> for ProceduralCurveDefinition {
                 Err(serde::de::Error::custom(SURFACE_CURVE_ONE_FIT_HOME))
             }
             Self::Intersection {
-                asm: Some(IntersectionAsm::CacheFirst { .. }),
+                asm: Some(IntersectionAsm::CacheFirst(_)),
                 cache: Some(_),
                 ..
             } => Err(serde::de::Error::custom(
@@ -892,7 +881,7 @@ impl ProceduralCurveDefinition {
     ) -> Option<&RevisionCacheForm<CacheFirstCurveParameterization<FiniteReal>>> {
         match self {
             Self::Intersection {
-                asm: Some(IntersectionAsm::CacheFirst { form }),
+                asm: Some(IntersectionAsm::CacheFirst(form)),
                 ..
             } => Some(&form.cache),
             Self::SurfaceCurve { family, .. } => family.revision_cache(),
@@ -915,7 +904,7 @@ impl ProceduralCurveDefinition {
     ) -> RevisionCacheWrite {
         match self {
             Self::Intersection {
-                asm: Some(IntersectionAsm::CacheFirst { form }),
+                asm: Some(IntersectionAsm::CacheFirst(form)),
                 ..
             } => form.cache.write_fit_tolerance(write),
             Self::SurfaceCurve { family, .. } => family.write_revision_fit_tolerance(write),

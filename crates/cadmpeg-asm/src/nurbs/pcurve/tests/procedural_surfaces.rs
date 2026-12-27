@@ -184,9 +184,7 @@ fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
         .expect("valid support context");
         let definition = ProceduralCurveDefinition::Intersection {
             context,
-            asm: Some(IntersectionAsm::ContextFirst {
-                discontinuity_flag: false,
-            }),
+            asm: Some(IntersectionAsm::DiscontinuityFlag(false)),
             cache: None,
         };
         edits

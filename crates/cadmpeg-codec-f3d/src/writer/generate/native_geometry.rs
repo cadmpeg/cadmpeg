@@ -4742,10 +4742,10 @@ pub(crate) fn native_procedural_curve(
         bytes.push(0x0f);
         native_ident(bytes, "int_int_cur")?;
         let (discontinuity_flag, stored_form) = match asm {
-            Some(IntersectionAsm::ContextFirst { discontinuity_flag }) => {
+            Some(IntersectionAsm::DiscontinuityFlag(discontinuity_flag)) => {
                 (*discontinuity_flag, None)
             }
-            Some(IntersectionAsm::CacheFirst { form }) => (false, Some(form.to_raw())),
+            Some(IntersectionAsm::CacheFirst(form)) => (false, Some(form.to_raw())),
             None => (false, None),
         };
         if let Some(form) = stored_form {

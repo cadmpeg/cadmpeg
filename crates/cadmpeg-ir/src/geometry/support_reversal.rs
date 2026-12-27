@@ -28,7 +28,7 @@ impl ProceduralCurveDefinition {
         match self {
             Self::Intersection { context, asm, .. } => {
                 *context = context.reversed_about_zero()?;
-                if let Some(IntersectionAsm::CacheFirst { form }) = asm {
+                if let Some(IntersectionAsm::CacheFirst(form)) = asm {
                     reverse_cache_first_form(form);
                 }
             }

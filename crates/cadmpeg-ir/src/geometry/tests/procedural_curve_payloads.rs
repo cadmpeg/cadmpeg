@@ -223,9 +223,7 @@ fn an_intersection_without_an_asm_record_omits_that_record() {
     assert!(wire["context"].get("discontinuities").is_none());
     let stated = ProceduralCurveDefinition::Intersection {
         context,
-        asm: Some(IntersectionAsm::ContextFirst {
-            discontinuity_flag: false,
-        }),
+        asm: Some(IntersectionAsm::DiscontinuityFlag(false)),
         cache: None,
     };
     let mut stated_wire = json::to_value(&stated).unwrap();
@@ -235,6 +233,28 @@ fn an_intersection_without_an_asm_record_omits_that_record() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("asm"), "{error}");
+}
+
+#[test]
+fn an_intersection_without_a_cache_first_form_loads_and_writes_its_released_shape() {
+    let wire = cadmpeg_core::json!({
+        "kind": "intersection",
+        "context": {
+            "sides": [{}, {}],
+            "parameter_range": [0.0, 1.0]
+        },
+        "asm": {"discontinuity_flag": true},
+        "cache": {"fit_tolerance": 0.5}
+    });
+    let read: ProceduralCurveDefinition = json::from_value(wire.clone()).unwrap();
+    assert!(matches!(
+        &read,
+        ProceduralCurveDefinition::Intersection {
+            asm: Some(crate::geometry::procedural_curves::IntersectionAsm::DiscontinuityFlag(true)),
+            ..
+        }
+    ));
+    assert_eq!(json::to_value(&read).unwrap()["asm"], wire["asm"]);
 }
 
 #[test]
@@ -291,7 +311,7 @@ fn a_cache_first_intersection_states_its_tolerance_once_and_reverses_its_bounds(
     definition.reverse_support_contexts().unwrap();
     let ProceduralCurveDefinition::Intersection {
         context,
-        asm: Some(IntersectionAsm::CacheFirst { form }),
+        asm: Some(IntersectionAsm::CacheFirst(form)),
         ..
     } = definition
     else {
