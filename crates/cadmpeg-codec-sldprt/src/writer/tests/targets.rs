@@ -4,7 +4,7 @@
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::provenance::SourceMeta;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{RetainedSourceRecord, SourceFidelity};
 use std::io::Cursor;
 

@@ -10,9 +10,9 @@ use cadmpeg_ir::assets::{Asset, AssetId};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition};
-use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::classic::{self, ClassicThumbnail};

@@ -991,7 +991,7 @@ mod tests {
     use cadmpeg_ir::annotations::Annotations;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::hash::sha256_hex;
-    use cadmpeg_ir::provenance::SourceMeta;
+    use cadmpeg_ir::SourceMeta;
 
     use super::*;
     use crate::package::DOCUMENT_MEMBER;

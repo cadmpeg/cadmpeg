@@ -12,10 +12,10 @@ use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::SourceFidelity;
+use cadmpeg_ir::SourceMeta;
 
 use crate::loss::EdrawingsLossCode;
 use crate::package::Package;

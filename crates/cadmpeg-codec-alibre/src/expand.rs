@@ -37,13 +37,13 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{
     ExternalDocument, NestedOverride, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
-use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::reference::ReferenceRule;
 use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
+use cadmpeg_ir::SourceMeta;
 
 use crate::assembly::{
     self, Assembly, Constraint, Datum, DatumKind, Inclusion, MateKind, Placement, Target,

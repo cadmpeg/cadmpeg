@@ -21,10 +21,10 @@ use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
-use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{ContainerKind, ContainerSummary, SourceFidelity};
 use roxmltree::{Document, Node, ParsingOptions};
 

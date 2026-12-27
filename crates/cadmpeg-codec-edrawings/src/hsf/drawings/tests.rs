@@ -16,8 +16,8 @@ use cadmpeg_ir::drawings::{
 use cadmpeg_ir::pmi::{
     HorizontalAnchor, Placement, PmiDefinition, PresentationForm, VerticalAnchor,
 };
-use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::SourceMeta;
 
 use super::super::emit;
 use super::super::structure::Structure;

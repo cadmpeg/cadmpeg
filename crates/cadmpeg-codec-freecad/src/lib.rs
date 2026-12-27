@@ -61,7 +61,6 @@ use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::{NativeConvertError, NativeNamespace, NativeToken};
 use cadmpeg_ir::process::toolpath::ToolpathContent;
-use cadmpeg_ir::provenance::SourceMeta;
 use cadmpeg_ir::report::{
     check::{Check, Finding, RuleName},
     Severity as FindingSeverity,
@@ -69,6 +68,7 @@ use cadmpeg_ir::report::{
 use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::ContainerSummary;
+use cadmpeg_ir::SourceMeta;
 
 use native::EntryFacts as _;
 
