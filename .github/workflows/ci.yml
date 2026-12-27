@@ -192,6 +192,9 @@ jobs:
           # from the two registries. --check re-renders and compares byte for
           # byte, so a registry edit without a re-render fails here.
           python3 scripts/render-format-support.py --check
+          # The registry's descriptor rows and the format features of both
+          # manifests are written from crates/cadmpeg-codec-*/format.toml.
+          python3 scripts/format_manifests.py --check
           # Keep committed `corpus/` fixtures within the size budget; bulk
           # datasets and systematic control sets live in `cadmpeg/corpus`.
           python3 scripts/check-corpus-budget.py

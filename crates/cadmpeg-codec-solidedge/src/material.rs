@@ -391,26 +391,24 @@ fn material(
         cadmpeg_ir::identity_key!("root"),
     );
     ir.model.physical_materials.push(PhysicalMaterial {
-        id: id.clone(),
         name: Some(name),
-        density: None,
-        static_friction: None,
-        dynamic_friction: None,
-        restitution: None,
+        ..PhysicalMaterial::new(id.clone())
     });
     for (property, name, value) in properties {
         ir.model.attributes.push(SourceAttribute {
-            id: AttributeId::compose(
-                &cadmpeg_ir::identity_namespace!("solidedge", "model", "material-property"),
-                u64::from(property),
-            ),
-            target: AttributeTarget::Record {
-                arena: cadmpeg_core::nonblank_literal!("physical_materials"),
-                id: id.clone().into(),
-            }
-            .into(),
-            name: name.to_owned(),
             values: vec![Some(value)],
+            ..SourceAttribute::new(
+                AttributeId::compose(
+                    &cadmpeg_ir::identity_namespace!("solidedge", "model", "material-property"),
+                    u64::from(property),
+                ),
+                AttributeTarget::Record {
+                    arena: cadmpeg_core::nonblank_literal!("physical_materials"),
+                    id: id.clone().into(),
+                }
+                .into(),
+                name.to_owned(),
+            )
         });
     }
     Ok((Some(id), untyped))

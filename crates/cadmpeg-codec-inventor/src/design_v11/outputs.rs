@@ -90,7 +90,7 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult], bodies: &HashMa
             entity,
             NameEntry {
                 name: Some(TopoName::made_body((*feature).clone(), None)),
-                native: None,
+                ..NameEntry::new()
             },
         );
     }

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "xt"
+name = "Parasolid"
+scopes = ["xt"]
+codec = "XtCodec"
+extensions = ["x_b", "x_t"]
+
+[write]
+extensions = ["x_b"]
+binary = true
