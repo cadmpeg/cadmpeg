@@ -11,7 +11,7 @@ use cadmpeg_ir::transform::Transform;
 use serde::{ser::SerializeStruct, Serialize};
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, warn_direct_checksum, ArchiveVersion, BoundedReader,
+    checked_count_bytes, chunk_at, kept, warn_direct_checksum, ArchiveVersion, BoundedReader,
     FramingError,
 };
 use crate::class_wrapper::{
@@ -1147,62 +1147,59 @@ pub(crate) fn parse_definitions(
                 source_range: record.range.clone(),
                 given_up: None,
             }));
-        match parsed {
-            Ok((definition, userdata_degraded)) => {
-                if userdata_degraded {
-                    insert_opaque_index(&mut opaque_indices, source_order);
-                }
+        let Some((definition, userdata_degraded)) = kept(parsed, |error| {
+            result.scan.diagnostics.push(DefinitionDiagnostic {
+                diagnostic: RhinoDiagnostic {
+                    code: Some(RhinoLossCode::ContainerInstanceDefinitionDegraded),
+                    message: format!("instance definition retained: {error}"),
+                },
+                source_range: record.range.clone(),
+                given_up: Some((record.clone(), error.cause())),
+            });
+            insert_opaque_index(&mut opaque_indices, source_order);
+            Ok(())
+        })?
+        else {
+            continue;
+        };
+        if userdata_degraded {
+            insert_opaque_index(&mut opaque_indices, source_order);
+        }
 
-                result
-                    .scan
-                    .member_object_ids
-                    .extend(definition.members.iter().copied());
-                if let Some(&first) = seen.get(&definition.id) {
-                    insert_opaque_index(&mut opaque_indices, first);
-                    insert_opaque_index(&mut opaque_indices, source_order);
-                    let duplicate_message =
-                        || format!("duplicate instance definition UUID {}", definition.id);
-                    if !result.scan.ambiguous_ids.contains(&definition.id) {
-                        result.scan.ambiguous_ids.insert(definition.id);
+        result
+            .scan
+            .member_object_ids
+            .extend(definition.members.iter().copied());
+        if let Some(&first) = seen.get(&definition.id) {
+            insert_opaque_index(&mut opaque_indices, first);
+            insert_opaque_index(&mut opaque_indices, source_order);
+            let duplicate_message =
+                || format!("duplicate instance definition UUID {}", definition.id);
+            if !result.scan.ambiguous_ids.contains(&definition.id) {
+                result.scan.ambiguous_ids.insert(definition.id);
 
-                        result.scan.diagnostics.push(DefinitionDiagnostic {
-                            diagnostic: RhinoDiagnostic {
-                                code: Some(RhinoLossCode::ContainerInstanceDefinitionDegraded),
-                                message: duplicate_message(),
-                            },
-                            source_range: records[first].range.clone(),
-                            given_up: None,
-                        });
-                    }
-
-                    result.scan.diagnostics.push(DefinitionDiagnostic {
-                        diagnostic: RhinoDiagnostic {
-                            code: Some(RhinoLossCode::ContainerInstanceDefinitionDegraded),
-                            message: duplicate_message(),
-                        },
-                        source_range: record.range.clone(),
-                        given_up: None,
-                    });
-                } else {
-                    seen.insert(definition.id, source_order);
-
-                    result.scan.definitions.push(definition);
-                }
-            }
-            Err(FramingError::Resource(limit)) => {
-                return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
-            }
-            Err(error) => {
                 result.scan.diagnostics.push(DefinitionDiagnostic {
                     diagnostic: RhinoDiagnostic {
                         code: Some(RhinoLossCode::ContainerInstanceDefinitionDegraded),
-                        message: format!("instance definition retained: {error}"),
+                        message: duplicate_message(),
                     },
-                    source_range: record.range.clone(),
-                    given_up: Some((record.clone(), error.cause())),
+                    source_range: records[first].range.clone(),
+                    given_up: None,
                 });
-                insert_opaque_index(&mut opaque_indices, source_order);
             }
+
+            result.scan.diagnostics.push(DefinitionDiagnostic {
+                diagnostic: RhinoDiagnostic {
+                    code: Some(RhinoLossCode::ContainerInstanceDefinitionDegraded),
+                    message: duplicate_message(),
+                },
+                source_range: record.range.clone(),
+                given_up: None,
+            });
+        } else {
+            seen.insert(definition.id, source_order);
+
+            result.scan.definitions.push(definition);
         }
     }
     result

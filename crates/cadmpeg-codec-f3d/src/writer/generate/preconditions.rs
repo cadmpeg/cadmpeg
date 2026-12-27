@@ -8,166 +8,23 @@ use std::ops::ControlFlow;
 use cadmpeg_asm::brep::records::{EvaluatedToleranceSlot, TolerantEdgeTail, TolerantVertexTail};
 use cadmpeg_core::graph::follow;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::native::topology_faults::{topology_faults, TopologyFault};
 use cadmpeg_f3d_native::native::F3dNative;
 use cadmpeg_f3d_native::records::{
-    entity_header::SegmentType,
+    entity_header::{registered_row, SegmentType},
+    references::DesignClassTag,
     sketch_geometry::SketchCurveGeometry,
     sketch_links::faults::{design_link_faults, subentity_tag_faults, LinkFault},
 };
 use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, VertexId};
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::topology::edge_balance::Boundaries;
 
 use super::reduce::{DroppedRecords, Unwritable};
-pub(super) fn validate_source_less_procedural_carriers(target: &CadIr) -> Result<(), CodecError> {
-    let mut surface_owners = BTreeSet::new();
-    for procedural in &target.geometry.procedural_surfaces {
-        let mut owners =
-            target.geometry.surfaces.iter().filter(|surface| {
-                surface.geometry.procedural_construction() == Some(&procedural.id)
-            });
-        let (Some(surface), None) = (owners.next(), owners.next()) else {
-            return Err(CodecError::InvalidInput(format!(
-                "procedural surface {} has no unique carrier",
-                procedural.id
-            )));
-        };
-        let owner = &surface.id;
-        if !surface_owners.insert(owner) {
-            return Err(CodecError::InvalidInput(format!(
-                "surface {owner} has multiple procedural constructions"
-            )));
-        }
-        if surface.geometry.solved_cache().is_some_and(|geometry| {
-            !matches!(
-                geometry,
-                SolvedSurfaceGeometry::Nurbs(_) | SolvedSurfaceGeometry::Unknown { .. }
-            )
-        }) {
-            return Err(CodecError::NotImplemented(format!(
-                "source-less F3D procedural surface {} cannot retain its construction on analytic carrier {}",
-                procedural.id, surface.id
-            )));
-        }
-    }
-
-    let mut curve_owners = BTreeSet::new();
-    for procedural in &target.geometry.procedural_curves {
-        let mut owners = target
-            .geometry
-            .curves
-            .iter()
-            .filter(|curve| curve.geometry.procedural_construction() == Some(&procedural.id));
-        let (Some(curve), None) = (owners.next(), owners.next()) else {
-            return Err(CodecError::InvalidInput(format!(
-                "procedural curve {} has no unique carrier",
-                procedural.id
-            )));
-        };
-        let owner = &curve.id;
-        if !curve_owners.insert(owner) {
-            return Err(CodecError::InvalidInput(format!(
-                "curve {owner} has multiple procedural constructions"
-            )));
-        }
-        match curve.geometry.solved_cache() {
-            Some(SolvedCurveGeometry::Nurbs(_)) => {}
-            None if procedural.cache_fit_tolerance().is_none() => {}
-            None => {
-                return Err(CodecError::InvalidInput(format!(
-                    "cacheless procedural curve {} carries a cache-fit tolerance",
-                    procedural.id
-                )));
-            }
-            Some(_) => {
-                return Err(CodecError::NotImplemented(format!(
-                    "source-less F3D procedural curve {} cannot retain its construction on carrier {}",
-                    procedural.id, curve.id
-                )));
-            }
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn validate_source_less_topology_tolerances(
-    target: &CadIr,
-    native: &F3dNative,
-) -> Result<(), CodecError> {
-    if let Some(face) = target
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.tolerance.is_some())
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "source-less F3D cannot serialize face {} tolerance losslessly",
-            face.id
-        )));
-    }
-    let tolerant = native
-        .tolerant_coedge_parameters
-        .iter()
-        .filter(|parameters| {
-            matches!(
-                parameters.extension,
-                cadmpeg_asm::brep::records::TolerantCoedgeExtension::EmbeddedCurve {
-                    target: None,
-                    ..
-                }
-            )
-        })
-        .map(|parameters| parameters.coedge.as_str())
-        .collect::<std::collections::HashSet<_>>();
-    if let Some(coedge) = target
-        .geometry
-        .coedges
-        .iter()
-        .find(|coedge| coedge.use_curve.is_some() && !tolerant.contains(coedge.id.as_str()))
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "source-less F3D coedge {} use curve lacks a cache-local tolerant extension",
-            coedge.id
-        )));
-    }
-    Ok(())
-}
-
-pub(super) fn validate_source_less_auxiliary_geometry(target: &CadIr) -> Result<(), CodecError> {
-    if let Some(tessellation) = target.model.tessellations.first() {
-        return Err(CodecError::NotImplemented(format!(
-            "source-less F3D cannot serialize neutral tessellation {} losslessly",
-            tessellation.id
-        )));
-    }
-    if let Some(surface) = target
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.source_object.is_some())
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "source-less F3D cannot serialize source-object association on surface {} losslessly",
-            surface.id
-        )));
-    }
-    if let Some(curve) = target
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.source_object.is_some())
-    {
-        return Err(CodecError::NotImplemented(format!(
-            "source-less F3D cannot serialize source-object association on curve {} losslessly",
-            curve.id
-        )));
-    }
-    Ok(())
-}
 
 pub(super) fn validate_source_less_recipes(native: &F3dNative) -> Result<(), CodecError> {
     let mut group_counts = HashMap::new();
@@ -192,37 +49,6 @@ pub(super) fn validate_source_less_recipes(native: &F3dNative) -> Result<(), Cod
     Ok(())
 }
 
-fn source_less_design_record_type<'a>(
-    native: &'a F3dNative,
-    class_tag: &cadmpeg_f3d_native::records::references::DesignClassTag,
-    record_index: u32,
-    record_kind: &str,
-) -> Result<&'a SegmentType, CodecError> {
-    let type_ordinal = class_tag.dynamic_ordinal().ok_or_else(|| {
-        CodecError::InvalidInput(format!(
-            "F3D {record_kind} class tag {} is below the dynamic type range",
-            class_tag.as_str()
-        ))
-    })?;
-    let design_type = native.design_types.get(type_ordinal).ok_or_else(|| {
-        CodecError::InvalidInput(format!(
-            "F3D {record_kind} class tag {} is outside the Design type table",
-            class_tag.as_str()
-        ))
-    })?;
-    if !design_type
-        .entities
-        .values()
-        .any(|registered| *registered == u64::from(record_index))
-    {
-        return Err(CodecError::InvalidInput(format!(
-            "F3D {record_kind} {record_index} is not registered by class tag {}",
-            class_tag.as_str()
-        )));
-    }
-    Ok(design_type)
-}
-
 fn sketch_header_indices(native: &F3dNative) -> BTreeSet<u32> {
     native
         .design_entity_headers
@@ -238,106 +64,86 @@ fn sketch_header_indices(native: &F3dNative) -> BTreeSet<u32> {
         .collect()
 }
 
-pub(super) fn unreachable_record_headers(native: &F3dNative) -> Option<Unwritable> {
-    let mut reachable = sketch_header_indices(native);
-    for relation in &native.sketch_relations {
-        reachable.extend(relation.all_member_indices());
+struct SketchRecord<'a> {
+    id: &'a str,
+    byte_offset: u64,
+    class_tag: &'a DesignClassTag,
+    record_index: u32,
+    owner: Option<u32>,
+}
+
+/// The records of the four typed sketch arenas.
+fn sketch_records(native: &F3dNative) -> impl Iterator<Item = SketchRecord<'_>> {
+    macro_rules! rows {
+        ($arena:ident, |$row:ident| $owner:expr) => {
+            native.$arena.iter().map(|$row| SketchRecord {
+                id: $row.id.as_str(),
+                byte_offset: $row.byte_offset,
+                class_tag: &$row.class_tag,
+                record_index: $row.record_index,
+                owner: $owner,
+            })
+        };
     }
+    rows!(sketch_points, |row| row.owner_reference)
+        .chain(rows!(sketch_curve_identities, |row| row.owner_reference))
+        .chain(rows!(sketch_relations, |row| Some(row.owner_reference)))
+        .chain(rows!(sketch_texts, |row| Some(row.owner_reference)))
+}
+
+fn unwritable_foreign_headers(
+    native: &F3dNative,
+    reason: &str,
+    matches: impl Fn(u32) -> bool,
+) -> Option<Unwritable> {
     let own = own_record_headers(native);
     Unwritable::of(
-        "of Design record headers that no sketch header or sketch relation names (the source-less Design stream writes the headers of the sketch graph)",
+        reason,
         native
             .design_record_headers
             .iter()
-            .filter(|header| {
-                !reachable.contains(&header.record_index) && !own.contains(header.id.as_str())
-            })
+            .filter(|header| matches(header.record_index) && !own.contains(header.id.as_str()))
             .map(|header| header.id.clone())
             .collect(),
     )
 }
 
+pub(super) fn unreachable_record_headers(native: &F3dNative) -> Option<Unwritable> {
+    let mut reachable = sketch_header_indices(native);
+    for relation in &native.sketch_relations {
+        reachable.extend(relation.all_member_indices());
+    }
+    unwritable_foreign_headers(
+        native,
+        "of Design record headers that no sketch header or sketch relation names (the source-less Design stream writes the headers of the sketch graph)",
+        |index| !reachable.contains(&index),
+    )
+}
+
 pub(super) fn own_record_headers(native: &F3dNative) -> BTreeSet<&str> {
-    let prefixes = native
-        .sketch_points
-        .iter()
-        .map(|record| {
-            (
-                record.byte_offset,
-                record.class_tag.as_str(),
-                record.record_index,
-            )
-        })
-        .chain(native.sketch_curve_identities.iter().map(|record| {
-            (
-                record.byte_offset,
-                record.class_tag.as_str(),
-                record.record_index,
-            )
-        }))
-        .chain(native.sketch_relations.iter().map(|record| {
-            (
-                record.byte_offset,
-                record.class_tag.as_str(),
-                record.record_index,
-            )
-        }))
-        .chain(native.sketch_texts.iter().map(|record| {
-            (
-                record.byte_offset,
-                record.class_tag.as_str(),
-                record.record_index,
-            )
-        }))
+    let prefixes = sketch_records(native)
+        .map(|row| (row.byte_offset, row.class_tag.as_str(), row.record_index))
         .collect::<BTreeSet<_>>();
     native
         .design_record_headers
         .iter()
-        .filter(|header| {
-            prefixes.contains(&(
-                header.byte_offset,
-                header.class_tag.as_str(),
-                header.record_index,
-            ))
+        .filter(|row| {
+            prefixes.contains(&(row.byte_offset, row.class_tag.as_str(), row.record_index))
         })
         .map(|header| header.id.as_str())
         .collect()
 }
 
 pub(super) fn typed_sketch_indices(native: &F3dNative) -> BTreeSet<u32> {
-    native
-        .sketch_points
-        .iter()
-        .map(|record| record.record_index)
-        .chain(
-            native
-                .sketch_curve_identities
-                .iter()
-                .map(|record| record.record_index),
-        )
-        .chain(
-            native
-                .sketch_relations
-                .iter()
-                .map(|record| record.record_index),
-        )
-        .chain(native.sketch_texts.iter().map(|record| record.record_index))
-        .collect()
+    sketch_records(native).map(|row| row.record_index).collect()
 }
 
 pub(super) fn shadowing_record_headers(native: &F3dNative) -> Option<Unwritable> {
     let typed = typed_sketch_indices(native);
-    let own = own_record_headers(native);
-    Unwritable::of(
+    unwritable_foreign_headers(
+        native,
         "of Design record headers that use the record index of a typed sketch record (the Design stream writes the typed record at that index)",
-        native
-            .design_record_headers
-            .iter()
-            .filter(|header| {
-                typed.contains(&header.record_index) && !own.contains(header.id.as_str())
-            })
-            .map(|header| header.id.clone())
-            .collect(),
+        |index| typed.contains(&index),
     )
 }
 
@@ -348,33 +154,12 @@ pub(super) fn unowned_sketch_records(native: &F3dNative) -> Option<Unwritable> {
         .filter(|header| header.in_sketch_module())
         .map(|header| header.entity_id.suffix())
         .collect::<BTreeSet<_>>();
-    let owned = |owner: Option<u32>| owner.is_some_and(|owner| owners.contains(&u64::from(owner)));
-    let records = native
-        .sketch_points
-        .iter()
-        .filter(|point| !owned(point.owner_reference))
-        .map(|point| point.id.clone())
-        .chain(
-            native
-                .sketch_curve_identities
-                .iter()
-                .filter(|curve| !owned(curve.owner_reference))
-                .map(|curve| curve.id.clone()),
-        )
-        .chain(
-            native
-                .sketch_relations
-                .iter()
-                .filter(|relation| !owned(Some(relation.owner_reference)))
-                .map(|relation| relation.id.clone()),
-        )
-        .chain(
-            native
-                .sketch_texts
-                .iter()
-                .filter(|text| !owned(Some(text.owner_reference)))
-                .map(|text| text.id.clone()),
-        )
+    let records = sketch_records(native)
+        .filter(|row| {
+            row.owner
+                .is_none_or(|owner| !owners.contains(&u64::from(owner)))
+        })
+        .map(|row| row.id.to_owned())
         .collect();
     Unwritable::of(
         "of sketch records whose sketch owner the document does not hold (the written record names its owner, and no sketch header holds it)",
@@ -734,7 +519,8 @@ pub(super) fn unwritable_tolerant_coedges(
             .or_default()
             .push(parameters);
         match &parameters.extension {
-            TolerantCoedgeExtension::None {} | TolerantCoedgeExtension::Empty { target: None } => {}
+            TolerantCoedgeExtension::None {}
+            | TolerantCoedgeExtension::Empty { target: None, .. } => {}
             TolerantCoedgeExtension::EmbeddedCurve {
                 target: None,
                 parameter_range,
@@ -765,7 +551,9 @@ pub(super) fn unwritable_tolerant_coedges(
                     other_range.insert(id);
                 }
             }
-            TolerantCoedgeExtension::Empty { target: Some(_) }
+            TolerantCoedgeExtension::Empty {
+                target: Some(_), ..
+            }
             | TolerantCoedgeExtension::Reference { .. }
             | TolerantCoedgeExtension::EmbeddedCurve {
                 target: Some(_), ..
@@ -898,9 +686,9 @@ pub(super) fn unwritable_tolerant_tails(target: &CadIr, native: &F3dNative) -> O
 }
 
 pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable> {
-    let registered = |class_tag, record_index| {
-        source_less_design_record_type(native, class_tag, record_index, "sketch record").ok()
-    };
+    let types = native.design_types.iter().collect::<Vec<_>>();
+    let registered =
+        |class_tag, record_index| registered_row(&types, class_tag, u64::from(record_index));
     let mut unregistered = BTreeSet::new();
     let mut other_form = BTreeSet::new();
     let mut no_identity = BTreeSet::new();
@@ -911,51 +699,11 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
     let mut other_owner = BTreeSet::new();
     let typed = typed_sketch_indices(native);
     let shared_typed = cadmpeg_core::decode::repeated_keys(
-        native
-            .sketch_points
-            .iter()
-            .map(|record| record.record_index)
-            .chain(
-                native
-                    .sketch_curve_identities
-                    .iter()
-                    .map(|record| record.record_index),
-            )
-            .chain(
-                native
-                    .sketch_relations
-                    .iter()
-                    .map(|record| record.record_index),
-            )
-            .chain(native.sketch_texts.iter().map(|record| record.record_index)),
+        sketch_records(native).map(|record| record.record_index),
     );
-    let shared = |record_index: u32| shared_typed.contains(&record_index);
-    let shared_records = native
-        .sketch_points
-        .iter()
-        .filter(|record| shared(record.record_index))
-        .map(|record| record.id.clone())
-        .chain(
-            native
-                .sketch_curve_identities
-                .iter()
-                .filter(|record| shared(record.record_index))
-                .map(|record| record.id.clone()),
-        )
-        .chain(
-            native
-                .sketch_relations
-                .iter()
-                .filter(|record| shared(record.record_index))
-                .map(|record| record.id.clone()),
-        )
-        .chain(
-            native
-                .sketch_texts
-                .iter()
-                .filter(|record| shared(record.record_index))
-                .map(|record| record.id.clone()),
-        )
+    let shared_records = sketch_records(native)
+        .filter(|record| shared_typed.contains(&record.record_index))
+        .map(|record| record.id.to_owned())
         .collect::<BTreeSet<_>>();
     let own = own_record_headers(native);
     let stubs = native
@@ -1295,23 +1043,6 @@ pub(super) fn validate_source_less_history_graph(
             history.id
         )));
     }
-    for history in &native.asm_histories {
-        match history.preamble {
-            Some(preamble)
-                if history
-                    .states()
-                    .first()
-                    .is_some_and(|state| state.state_id == preamble.stream_size)
-                    && preamble.history_entry_count >= 0 => {}
-            Some(_) => {
-                return Err(CodecError::InvalidInput(format!(
-                    "F3D history {} requires head state_id == stream_size and nonnegative history_entry_count",
-                    history.id
-                )));
-            }
-            None => {}
-        }
-    }
     if native.asm_histories.iter().any(|history| {
         history.check_transitions().is_err() || !crate::history::graph_is_coherent(history)
     }) {
@@ -1322,113 +1053,29 @@ pub(super) fn validate_source_less_history_graph(
     Ok(())
 }
 
-pub(super) fn validate_source_less_design_links(
+pub(super) fn unwritable_topology_metadata(
     target: &CadIr,
     native: &F3dNative,
-) -> Result<(), CodecError> {
-    if let Some(sentinel) = native.mesh_surface_sentinels.first() {
-        return Err(CodecError::NotImplemented(format!(
-            "source-less F3D cannot serialize mesh-surface sentinel {} without its retained ASM record",
-            sentinel.id()
-        )));
-    }
-    let bodies = target
-        .geometry
-        .bodies
-        .iter()
-        .enumerate()
-        .map(|(ordinal, body)| (&body.id, (ordinal, body)))
-        .collect::<HashMap<_, _>>();
-    let topology_records = TopologyRecords::new(&target.geometry);
-    let body_of = |id: &BodyId| bodies.get(id).copied();
-    let face_of = |id: &FaceId| topology_records.faces(id.as_str());
-    let edge_of = |id: &EdgeId| topology_records.edges(id.as_str());
-    let vertex_of = |id: &VertexId| topology_records.vertices(id.as_str());
-    macro_rules! validate_unique_targets {
-        ($items:expr, $field:ident, $valid:expr, $label:literal) => {
-            validate_unique_targets!($items, $field, $valid, $label, [id()], |item, _target| {});
-        };
-        ($items:expr, $field:ident, $valid:expr, $label:literal,
-         [$($id:tt)+], |$item:ident, $target:pat_param| $validate:block) => {{
-            let mut seen = BTreeSet::new();
-            for $item in $items {
-                let $target = $valid(&$item.$field).ok_or_else(|| {
-                    CodecError::InvalidInput(format!(
-                        "F3D {} metadata {} targets missing entity {}",
-                        $label, $item.$($id)+, $item.$field
-                    ))
-                })?;
-                if !seen.insert(&$item.$field) {
-                    return Err(CodecError::InvalidInput(format!(
-                        "multiple F3D {} records target {}",
-                        $label, $item.$field
-                    )));
+) -> Option<Unwritable> {
+    topology_faults(&target.geometry, native)
+        .into_iter()
+        .find_map(|(fault, ids)| {
+            let reason = match fault {
+                TopologyFault::Target => {
+                    "of B-rep metadata records that name a record the document does not hold"
                 }
-                $validate
-            }
-        }};
-    }
-    validate_unique_targets!(&native.body_native_keys, body, body_of, "body-native-key");
-    validate_unique_targets!(
-        &native.transform_hints,
-        body,
-        body_of,
-        "transform-hint",
-        [id()],
-        |hints, (_, body)| {
-            if body.transform.is_none() {
-                return Err(CodecError::InvalidInput(format!(
-                    "F3D transform hints {} target a body without a transform",
-                    hints.id()
-                )));
-            }
-        }
-    );
-    validate_unique_targets!(&native.edge_continuities, edge, edge_of, "edge-continuity");
-    validate_unique_targets!(&native.edge_ownerships, edge, edge_of, "edge-ownership");
-    validate_unique_targets!(
-        &native.vertex_ownerships,
-        vertex,
-        vertex_of,
-        "vertex-ownership"
-    );
-    validate_unique_targets!(&native.face_sidedness, face, face_of, "face-sidedness");
-    let mut wire_record_indices = BTreeSet::new();
-    for wire in &native.wire_topologies {
-        let shell = topology_records
-            .shells(wire.shell.as_str())
-            .ok_or_else(|| {
-                CodecError::InvalidInput(format!(
-                    "F3D wire-topology metadata {} targets missing entity {}",
-                    wire.id(),
-                    wire.shell
-                ))
-            })?;
-        if !wire_record_indices.insert(wire.record_index) {
-            return Err(CodecError::InvalidInput(format!(
-                "multiple F3D wire-topology records use native index {}",
-                wire.record_index
-            )));
-        }
-        let member_form_is_valid = match &wire.members {
-            cadmpeg_asm::brep::records::WireMembers::Edges(edges) => {
-                !edges.is_empty()
-                    && edges
-                        .iter()
-                        .all(|edge| shell.wire_edges().any(|member| member == edge))
-            }
-            cadmpeg_asm::brep::records::WireMembers::Vertex(vertex) => {
-                shell.free_vertices().any(|member| member == vertex)
-            }
-        };
-        if !member_form_is_valid {
-            return Err(CodecError::InvalidInput(format!(
-                "F3D wire metadata {} has invalid edge-ring or isolated-vertex membership",
-                wire.id()
-            )));
-        }
-    }
-    Ok(())
+                TopologyFault::Shared => {
+                    "of B-rep metadata records that repeat an earlier record (the B-rep stream holds one for each native record)"
+                }
+                TopologyFault::Untransformed => {
+                    "of transform hints whose body has no transform"
+                }
+                TopologyFault::WireMembers => {
+                    "of wire metadata records that name edges or a vertex their shell does not hold"
+                }
+            };
+            Unwritable::of(reason, ids)
+        })
 }
 
 pub(super) fn validate_source_less_body_kinds(

@@ -430,29 +430,21 @@ fn mentions(tokens: &[TokenTree], name: &str) -> bool {
     })
 }
 
-fn declared(params: &[&Param]) -> String {
+fn param_list(params: &[&Param], with_bounds: bool) -> String {
     if params.is_empty() {
         return String::new();
     }
     let list: Vec<String> = params
         .iter()
         .map(|param| {
-            if param.bounds.is_empty() {
-                param.name.clone()
-            } else {
+            if with_bounds && !param.bounds.is_empty() {
                 format!("{}: {}", param.name, param.bounds)
+            } else {
+                param.name.clone()
             }
         })
         .collect();
     format!("<{}>", list.join(", "))
-}
-
-fn arguments(params: &[&Param]) -> String {
-    if params.is_empty() {
-        return String::new();
-    }
-    let names: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
-    format!("<{}>", names.join(", "))
 }
 
 fn reader(path: &str) -> String {
@@ -475,8 +467,8 @@ fn expand(enumeration: &Enumeration) -> String {
         variants,
     } = enumeration;
     let all: Vec<&Param> = params.iter().collect();
-    let declared_all = declared(&all);
-    let arguments_all = arguments(&all);
+    let declared_all = param_list(&all, true);
+    let arguments_all = param_list(&all, false);
     let impl_params = if params.is_empty() {
         "<'de>".to_owned()
     } else {
@@ -526,7 +518,7 @@ fn expand(enumeration: &Enumeration) -> String {
             if !used.is_empty() {
                 items.push("#[serde(bound = \"\")]\n".to_owned());
             }
-            items.push(format!("struct {shadow}{} {{\n", declared(&used)));
+            items.push(format!("struct {shadow}{} {{\n", param_list(&used, true)));
             for field in fields {
                 for attribute in &field.serde {
                     items.push(attribute.clone());
@@ -536,7 +528,7 @@ fn expand(enumeration: &Enumeration) -> String {
                 items.push(format!("{}: {ty},\n", field.name));
             }
             items.push("}\n".to_owned());
-            shadow_arguments = arguments(&used);
+            shadow_arguments = param_list(&used, false);
             let names: Vec<&str> = fields.iter().map(|field| field.name.as_str()).collect();
             destructure = format!(
                 "|{shadow} {{ {list} }}| {path} {{ {list} }}",

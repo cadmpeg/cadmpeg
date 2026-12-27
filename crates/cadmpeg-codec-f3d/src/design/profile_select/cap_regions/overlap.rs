@@ -4,7 +4,7 @@ use crate::design::sketches::{SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
 
-use super::{boundary_use_samples, clearance, ScanRing, CURVE_SAMPLES, MAX_SCANLINES};
+use super::{boundary_use_samples, clearance, ScanRing, CURVE_SAMPLES};
 use crate::design::geometry::{sketch_geometry_point, ProfileGeometryWork};
 use crate::design::profiles::SketchProfileRegion;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
@@ -178,8 +178,7 @@ pub(super) fn interiors_are_disjoint(
             heights.sort_by(f64::total_cmp);
             heights.dedup();
             let rows = heights.windows(2).map(|pair| 0.5 * (pair[0] + pair[1]));
-            let step = rows.len().div_ceil(MAX_SCANLINES).max(1);
-            for row in rows.step_by(step) {
+            for row in rows {
                 if row < overlap.min_v || row > overlap.max_v {
                     continue;
                 }

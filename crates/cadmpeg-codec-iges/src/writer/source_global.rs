@@ -53,11 +53,7 @@ impl GlobalRestatement {
         let source = crate::global::source_fields(&bytes);
         let resolved = crate::global::resolved(&bytes);
         let table = crate::version::VersionFlag::from_write_version(version).global_table();
-        let field_count = match version {
-            crate::IgesVersion::V4_0 => 24,
-            crate::IgesVersion::V5_0 => 25,
-            crate::IgesVersion::V5_1 | crate::IgesVersion::V5_2 | crate::IgesVersion::V5_3 => 26,
-        };
+        let field_count = table.global_field_count();
         let length_factor_mm = resolved
             .as_ref()
             .and_then(crate::global::ResolvedGlobal::length_context)

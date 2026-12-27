@@ -338,7 +338,7 @@ fn unreadable_global_metadata_suffix_keeps_geometry_and_exact_source() {
                         .any(|loss| loss.code == IgesLossCode::GlobalNoncanonicalFraming.kind()),
                     "field {field}: {value}"
                 );
-                assert!(cadmpeg_ir::validate_neutral(recovered.ir())
+                assert!(cadmpeg_check::validate::validate_neutral(recovered.ir())
                     .unwrap()
                     .is_ok());
             }

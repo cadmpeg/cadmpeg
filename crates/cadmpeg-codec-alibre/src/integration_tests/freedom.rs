@@ -16,14 +16,11 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::TopoName;
 use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind};
-use cadmpeg_ir::design::refs::{EntityRef, Member};
-use cadmpeg_ir::design::selection::{OrderedSelection, PickContext, PickTarget, Picks, StepRef};
-use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::design::refs::Member;
+use cadmpeg_ir::design::selection::{OrderedSelection, PickContext, Picks, StepRef};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::array::cross;
-use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::CadIr;
 
 use super::assembly::{
@@ -62,20 +59,19 @@ fn across(z: [f64; 3]) -> [[f64; 3]; 2] {
 }
 
 fn element(ir: &CadIr, connector: &JointConnector) -> Element {
-    let (selection, local) = match connector {
-        JointConnector::Entity(selection) => (selection, None),
+    let (selection, (origin, direction)) = match connector {
         JointConnector::Axis(axis) => {
             let value = axis.resolved.as_ref().expect("the value of the axis");
             (
                 picks(axis.inputs[0].reference.as_ref()),
-                Some((value.origin.get(), *value.direction.as_raw())),
+                (value.origin.get(), *value.direction.as_raw()),
             )
         }
         JointConnector::Plane(plane) => {
             let value = plane.resolved.as_ref().expect("the value of the plane");
             (
                 picks(plane.inputs[0].reference.as_ref()),
-                Some((value.origin.get(), *value.normal.as_raw())),
+                (value.origin.get(), *value.normal.as_raw()),
             )
         }
         other => panic!("a connector on picks, found {other:?}"),
@@ -84,12 +80,6 @@ fn element(ir: &CadIr, connector: &JointConnector) -> Element {
         panic!("named picks");
     };
     let pick = &members.as_slice()[0];
-    let (origin, direction) = local.unwrap_or_else(|| {
-        let PickTarget::Entity(name) = &pick.target else {
-            panic!("the name of a face, found {:?}", pick.target);
-        };
-        face(ir, name)
-    });
     let Some(PickContext::Occurrence(path)) = &pick.context else {
         panic!("a pick in an occurrence");
     };
@@ -126,44 +116,6 @@ fn picks(reference: Option<&InputReference>) -> &OrderedSelection {
     match reference {
         Some(InputReference::Picks(selection)) => selection,
         other => panic!("a construction on a selection, found {other:?}"),
-    }
-}
-
-fn face(ir: &CadIr, name: &TopoName) -> (Point3, Vector3) {
-    let found = ir
-        .design
-        .names
-        .entries()
-        .iter()
-        .filter_map(|(entity, entry)| match entity {
-            EntityRef::Face(id) if entry.name.as_ref() == Some(name) => Some(id),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let [id] = found.as_slice() else {
-        panic!("one face of the name {name:?}, found {found:?}");
-    };
-    let face = ir
-        .geometry
-        .faces
-        .iter()
-        .find(|face| face.id == **id)
-        .expect("the named face");
-    let surface = ir
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id == face.surface)
-        .and_then(|surface| surface.geometry.solved())
-        .expect("a solved surface");
-    match surface {
-        SolvedSurfaceGeometry::Plane(plane) => {
-            (plane.origin().get(), *plane.frame().axis().as_raw())
-        }
-        SolvedSurfaceGeometry::Cylinder(cylinder) => {
-            (cylinder.origin().get(), *cylinder.frame().axis().as_raw())
-        }
-        other => panic!("a plane or a cylinder, found {other:?}"),
     }
 }
 

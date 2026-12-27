@@ -109,7 +109,8 @@ fn a_mate_between_two_faces_of_two_components_is_a_joint_in_the_root_design() {
             .local_code()
             .to_string()
     ));
-    let validation = cadmpeg_ir::validate_neutral(&decoded.ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(&decoded.ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

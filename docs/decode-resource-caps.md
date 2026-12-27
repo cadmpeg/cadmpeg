@@ -104,6 +104,7 @@ Sites forwarding a `MAX_*` parameter (CATIA mesh-quotient face slice, zero-entit
 | `cadmpeg-codec-sldprt` | `src/tessellation.rs` | `TESSELLATION_OWNER_WORK` | `max(1 << 30, (1 << 17) * rows)` | Surface-owner trims/containment (`tessellation.owner-work-capped`). |
 | `cadmpeg-codec-sldprt` | `src/pmi.rs`, `src/pmi/patch_slots.rs` | `PMI_PARSE_WORK_PER_PAYLOAD_BYTE` | `16 * payload_len` | MessagePack PMI parse (`pmi.semantic-parse-capped`). |
 | `cadmpeg-codec-sldprt` | `src/swift.rs` | `SWIFT_FEATURE_WALK_WORK` | `max(1 << 24, 1024 * rows)` | SWIFT feature walks (`pmi.swift-feature-walk-capped`). |
+| `cadmpeg-codec-sldprt` | `src/resolved_features/endpoints.rs` | `POINT_SOLVER_STEPS` | `1_000_000` | Placement of omitted sketch points from distances, per connected group (`sketch.point-solver-work-capped`). |
 | `cadmpeg-codec-sldprt` | `src/history/configuration.rs` | `CONFIGURATION_PROJECTION_WORK` | `max(1 << 26, 64 * rows)` | Per-configuration history copy (`config.projection-work-capped`). |
 | `cadmpeg-ir` | `src/eval.rs` (2 sites) | `DEFAULT_NURBS_SURFACE_INVERSION_WORK` | `1_000_000` | Unbudgeted surface inversion entry points. |
 | `cadmpeg-ir` | `src/eval/admission.rs` | `parent.remaining()` | parent remainder | `within_work_slice` child (`consume_child` charges parent). |
@@ -136,6 +137,7 @@ Sites forwarding a `MAX_*` parameter (CATIA mesh-quotient face slice, zero-entit
 | JT | Shared `cadmpeg-jt` bounds (`MAX_ARITHMETIC_VALUES`, `MAX_ARITHMETIC_WORK`, `MAX_TOPOLOGY_ITEMS`, `MAX_TOPOLOGY_SLOTS`, `MAX_LZMA_DICTIONARY_BYTES`) and scene traversal (`MAX_JT_SCENE_VISITS`) emit `geometry.arithmetic-lane-bounded` and `scene.walk-bounded`; segment ZLIB and LZMA decompression expand through `begin_expand`, and retained tessellation lanes charge `retain_bytes`. |
 | Fusion (`.f3d`) | Recipe, pattern, spatial-profile, extrude-profile, and history-binding bounds emit losses naming their constant; history binding checks `retained_bytes_available()`. |
 | FreeCAD | Link-array occurrences admit against `max_entities` before building; sketch profile chaining uses one `WorkBudget` per sketch. |
+| BRep | Shared `cadmpeg-brep` bounds (`MAX_GEOMETRY_NESTING_DEPTH`, `MAX_LOCATION_WORK`, and `enter_nested`) cap recursive curves/surfaces and location identity expansion (`topology.location-identity-bounded`). |
 | Creo | Relation evaluation bounds text with `curve-expression.text-capped`; spline, plane-support, and section-sign caps skip individual items with losses. |
 | Inventor | Measures shared parameter expression nodes once, skipping past `MAX_EXPRESSION_TEXT_BYTES` (`parameter.expression-bounded`) and charging emitted text to `retain_bytes`. |
 | SAT/ASM | Defines no production `MAX_*` constants. |

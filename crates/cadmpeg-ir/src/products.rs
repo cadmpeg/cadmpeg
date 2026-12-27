@@ -22,6 +22,7 @@ crate::ids::id_type!(
     JointId, compose
 );
 
+pub mod placed;
 mod placements;
 pub use placements::{sole, Placements};
 
