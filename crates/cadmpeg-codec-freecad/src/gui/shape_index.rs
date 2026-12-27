@@ -9,9 +9,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::index::FastBuildHasher;
 
 use super::GuiSources;
+use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::brep::ShapePayloadMeta;
 use crate::native::PropertyRecord;
-use crate::topology_transfer::TopologyOccurrence;
 
 pub(super) fn unbound_topology(
     ctx: &DecodeContext<'_>,
@@ -355,7 +355,7 @@ mod tests {
     fn topology_color_indices_ignore_transfer_order_and_require_complete_prefix() {
         let property = shape_property("property");
         let payload = shape_payload("payload", "property");
-        let occurrence = |index, id: &str| crate::topology_transfer::TopologyOccurrence {
+        let occurrence = |index, id: &str| crate::brep::topology_transfer::TopologyOccurrence {
             property: "property".into(),
             indexed_name: "Face",
             source_index: index,
