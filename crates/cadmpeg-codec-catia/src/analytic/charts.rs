@@ -452,12 +452,6 @@ impl TorusChart {
     }
 }
 
-/// The start of a one-turn chart whose middle is the middle of `u_range`, in
-/// arc lengths on a cylinder with the radius `radius`.
-fn cylinder_range_origin(radius: f64, u_range: [f64; 2]) -> f64 {
-    (u_range[0] + u_range[1]) * 0.5 - PI * radius
-}
-
 /// A cylinder whose record omits the zero components of its two radial
 /// directions.
 #[derive(Debug, Clone, Copy)]
@@ -487,7 +481,8 @@ impl CylinderChart {
         let u = bounds[0].endpoints();
         let factor = match view.u8()? {
             3 => {
-                let expected = cylinder_range_origin(radius.get(), u);
+                // The start of a one-turn chart with the middle of the range.
+                let expected = (u[0] + u[1]) * 0.5 - PI * radius.get();
                 ((view.f64_le()? - expected).abs() <= RANGE_ORIGIN_MM).then_some(1.0)?
             }
             6 => PositiveReal::new(view.f64_le()?)?.get(),
