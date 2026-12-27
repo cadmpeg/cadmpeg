@@ -3691,7 +3691,15 @@ LocalBodies streams are present, the empty partition can stand without a
 own site, never a partition with its deltas. When `Contents/Config-<N>-Partition` holds geometry,
 each entry's `u32` state flag tells whether the partition stores that imported body: flag `1`
 marks an import input whose result is in the partition, and flag `0` marks an untouched imported
-body that stays in `LocalBodies` beside the partition bodies.
+body that stays in `LocalBodies` beside the partition bodies. A section that does not follow the
+entry layout states no flag: beside a partition with geometry its bodies are not decoded, and the
+decoder reports `geometry.imported-bodies-not-transferred` for the active configuration and
+`config.state-imported-bodies-not-transferred` for another.
+
+A face-bearing BODY of a partition or plain stream is identified by the BODY reference of a SHELL
+that has a FACE, or by that SHELL's REGION where the SHELL states no body; two non-null references
+must agree. The decoder reports `geometry.bodies-not-transferred` with the number of such bodies
+that it does not transfer.
 
 **Tolerance fields.** The FACE, EDGE and VERTEX `tolerance` fields hold the
 missing-tolerance sentinel of [`parasolid.md`](parasolid.md) §5.1 or a real
@@ -3754,6 +3762,8 @@ The deltas transmit also stores the states before the current mark. The deltas o
 - An imported body (`moBaseBody_c`) has no state of its own: its bodies merge into the delta of the next feature.
 
 The states before and after a feature also show how its result combines with the bodies. Where the record of a revolution, a sweep, a loft or a boundary feature that adds material states no Boolean operation, the decoder compares the bodies of the state after the last feature before it that can change a state with those of the state after it. A state that holds no further body is a join. A state that holds a further body, with every earlier body unchanged, is a new body. Where a state is not stored, or a further body appears while an earlier one changes or goes, these states do not settle the operation. A face that the state before states again with the shell, the sense and the loops that it has in the current state is no change of its body: only the record of its surface differs. A curve feature holds no body, and the state before a curve without a state of its own is the state before the feature after it. Where these states do not settle the operation, a feature that made every face of a body of the current state of the active configuration, where every name of each face names that feature, made that body: a join keeps faces of the bodies that it joins.
+
+An extrusion, revolution, sweep, loft, rib or hole whose target is unread, or is one body that no state resolves, targets every input body where exactly one solid exists before it. The decoder counts back from the solid bodies of the active configuration's partition, through the effect of each built step on the number of solids, up to the rollback position. A cut, hole or shell keeps one solid as one solid or splits it, and a fillet, chamfer, draft or flange keeps the count. A join, combine, body deletion or unread effect hides the count before it. The count is unread, and no target follows from it, where the state is stale, the rollback position is unread, a body of the file is not transferred, or a body has no single kind.
 
 The decoder states every base-body feature (`moBaseBody_c`) as an imported stored feature with no body binding, whatever its localized type token and whatever bodies the part holds: an imported body has no state of its own, and its bodies merge into the delta of the next feature. A multi-CAD import (`moMBimport_c`) and a reference surface (`moRefSurface_c`) are imports by their class, and the decoder states them in the same way. A reference surface whose type token is not `Surface-Imported`, as a localized token, is most likely an imported surface too: the decoder reads it so and charges `feature.imported-surface-assumed`.
 

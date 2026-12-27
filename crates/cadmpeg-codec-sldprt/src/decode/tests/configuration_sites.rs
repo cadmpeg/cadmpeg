@@ -737,6 +737,25 @@ fn a_partition_with_mixed_imported_bodies_merges_only_untouched_ones() {
 }
 
 #[test]
+fn an_unframed_local_bodies_section_beside_geometry_reports_loss() {
+    let mut source = sldprt_with_body(&triangle_body());
+    source.extend(local_bodies_block(0, &[triangle_body()]));
+
+    let decoded = decode(source);
+
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert_eq!(
+        untaken_imported_bodies(&decoded),
+        [(
+            "geometry.imported-bodies-not-transferred",
+            "configuration index 0: 1 imported body stream(s) of its Config-0-FeatureBodies \
+             lie in a section that does not follow the framed entry layout, alongside a \
+             populated partition, and are not decoded."
+        )]
+    );
+}
+
+#[test]
 fn a_partition_with_unknown_local_body_flag_reports_loss_without_merging() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(chained_local_bodies_block(
