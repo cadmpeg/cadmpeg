@@ -4033,7 +4033,7 @@ mod tests {
             );
         }
         assert!(result.report().losses.is_empty(), "{:?}", result.report());
-        let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+        let report = cadmpeg_check::validate::validate_neutral(result.ir())
             .expect("validate the neutral model");
         assert!(report.is_ok(), "{report:?}");
     }
@@ -4083,7 +4083,7 @@ mod tests {
                 "{value}: {nominals:?}"
             );
         }
-        let report = cadmpeg_ir::validate::validate_neutral(result.ir())
+        let report = cadmpeg_check::validate::validate_neutral(result.ir())
             .expect("validate the neutral model");
         assert!(report.is_ok(), "{report:?}");
     }

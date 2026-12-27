@@ -809,7 +809,7 @@ fn write_bound_parallel<R: Serialize + ?Sized>(
         ))
     }
     struct StreamCtx<'a, 'w> {
-        writer: &'a mut &'w mut dyn std::io::Write,
+        writer: &'w mut dyn std::io::Write,
         level: usize,
         has_field: bool,
         ends_with_newline: bool,
@@ -894,7 +894,7 @@ fn write_bound_parallel<R: Serialize + ?Sized>(
                     self.retained.kept().collect();
                 self.ends_with_newline = true;
                 return write_retained_records_streaming(
-                    *self.writer,
+                    self.writer,
                     field_level,
                     &entries,
                     128,
@@ -911,7 +911,7 @@ fn write_bound_parallel<R: Serialize + ?Sized>(
             if key == "fidelity" {
                 self.writer.write_all(&prefix).map_err(write_err)?;
                 return value.serialize(StreamCtx {
-                    writer: self.writer,
+                    writer: &mut *self.writer,
                     level: field_level,
                     has_field: false,
                     ends_with_newline: false,
@@ -925,7 +925,7 @@ fn write_bound_parallel<R: Serialize + ?Sized>(
                 self.writer.write_all(&prefix).map_err(write_err)?;
                 let prov: Vec<_> = self.annotations.provenance.iter().collect();
                 write_map_parallel(
-                    *self.writer,
+                    self.writer,
                     field_level + 1,
                     "provenance",
                     &prov,
@@ -937,7 +937,7 @@ fn write_bound_parallel<R: Serialize + ?Sized>(
                 drop(prov);
                 let exact: Vec<_> = self.annotations.exactness().iter().collect();
                 write_map_parallel(
-                    *self.writer,
+                    self.writer,
                     field_level + 1,
                     "exactness",
                     &exact,
@@ -972,7 +972,6 @@ fn write_bound_parallel<R: Serialize + ?Sized>(
         records: &fidelity.retained_records,
         left_out: (!fidelity.cadir_stubs.is_empty()).then_some(&fidelity.cadir_stubs),
     };
-    let mut out = writer;
     BoundSidecar {
         ir_sha256,
         report,
@@ -983,7 +982,7 @@ fn write_bound_parallel<R: Serialize + ?Sized>(
         },
     }
     .serialize(StreamCtx {
-        writer: &mut out,
+        writer,
         level: 0,
         has_field: false,
         ends_with_newline: false,

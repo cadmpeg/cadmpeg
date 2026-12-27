@@ -2621,53 +2621,8 @@ fn optional_ordered(range: &[Option<FiniteReal>; 2]) -> bool {
     }
 }
 
-impl CompoundSurfacePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
-        LegacyCacheSlot::Optional(&mut self.cache)
-    }
-}
-
-impl CompoundLoftSurfacePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
-        LegacyCacheSlot::Optional(&mut self.cache)
-    }
-}
-
-impl ScaledCompoundLoftSurfacePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
-        LegacyCacheSlot::Optional(&mut self.cache)
-    }
-}
-
-impl SkinSurfacePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
-        LegacyCacheSlot::Optional(&mut self.cache)
-    }
-}
+super::legacy_cache::owns_legacy_cache!(optional: CompoundSurfacePayload, CompoundLoftSurfacePayload, ScaledCompoundLoftSurfacePayload, SkinSurfacePayload, NetSurfacePayload, G2BlendSurfacePayload, SubsetSurfaceConstruction);
+super::legacy_cache::owns_legacy_cache!(contract: TaperSurfaceConstruction, ExtrusionSurfaceConstruction, RevolutionSurfaceConstruction, SumSurfaceConstruction, BlendSurfacePayload);
 
 impl LawSurfacePayload {
     /// Solved-cache fit contract the full tail states.
@@ -2686,94 +2641,6 @@ impl LawSurfacePayload {
             }
             _ => None,
         }
-    }
-}
-
-impl NetSurfacePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
-        LegacyCacheSlot::Optional(&mut self.cache)
-    }
-}
-
-impl G2BlendSurfacePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
-        LegacyCacheSlot::Optional(&mut self.cache)
-    }
-}
-
-impl SubsetSurfaceConstruction {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub const fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache
-    }
-
-    pub(super) const fn legacy_cache_slot_mut(&mut self) -> LegacyCacheSlot<'_> {
-        LegacyCacheSlot::Optional(&mut self.cache)
-    }
-}
-
-impl TaperSurfaceConstruction {
-    /// Solved-cache fit contract this construction states, absent when a
-    /// revision-gated form states it instead.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache.as_ref().and_then(CacheContract::legacy_cache)
-    }
-
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
-    }
-}
-
-impl ExtrusionSurfaceConstruction {
-    /// Solved-cache fit contract this construction states, absent when a
-    /// revision-gated form states it instead.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache.as_ref().and_then(CacheContract::legacy_cache)
-    }
-
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
-    }
-}
-
-impl RevolutionSurfaceConstruction {
-    /// Solved-cache fit contract this construction states, absent when a
-    /// revision-gated form states it instead.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache.as_ref().and_then(CacheContract::legacy_cache)
-    }
-
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
-    }
-}
-
-impl SumSurfaceConstruction {
-    /// Solved-cache fit contract this construction states, absent when a
-    /// revision-gated form states it instead.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache.as_ref().and_then(CacheContract::legacy_cache)
-    }
-
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
     }
 }
 
@@ -2875,18 +2742,6 @@ impl SweepSurfacePayload {
             .as_mut()
             .and_then(|construction| CacheContract::legacy_cache_home(&mut construction.cache))
             .map(LegacyCacheSlot::Optional)
-    }
-}
-
-impl BlendSurfacePayload {
-    /// Solved-cache fit contract this construction states.
-    #[must_use]
-    pub fn legacy_cache(&self) -> Option<LegacyCache> {
-        self.cache.as_ref().and_then(CacheContract::legacy_cache)
-    }
-
-    pub(super) fn legacy_cache_slot_mut(&mut self) -> Option<LegacyCacheSlot<'_>> {
-        CacheContract::legacy_cache_home(&mut self.cache).map(LegacyCacheSlot::Optional)
     }
 }
 

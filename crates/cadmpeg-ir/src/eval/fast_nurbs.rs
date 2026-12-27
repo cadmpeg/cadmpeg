@@ -1803,18 +1803,17 @@ pub(super) fn surface_point_only_hinted(
 }
 
 #[inline]
-pub(super) fn surface_point_lanes_hinted(
+pub(super) fn surface_point_lanes(
     surface: &NurbsSurface,
     at: [f64; 2],
-    span_hints: Option<[usize; 2]>,
     charged: bool,
 ) -> Option<SurfacePointLanes> {
     if surface.u_degree() <= 3 && surface.v_degree() <= 3 {
-        surface_point_with_support::<CUBIC_SUPPORT, 2, true>(surface, at, span_hints, charged)
+        surface_point_with_support::<CUBIC_SUPPORT, 2, true>(surface, at, None, charged)
     } else if surface.u_degree() <= 5 && surface.v_degree() <= 5 {
-        surface_point_with_support::<QUINTIC_SUPPORT, 2, true>(surface, at, span_hints, charged)
+        surface_point_with_support::<QUINTIC_SUPPORT, 2, true>(surface, at, None, charged)
     } else {
-        surface_point_with_support::<INLINE_SUPPORT, 2, true>(surface, at, span_hints, charged)
+        surface_point_with_support::<INLINE_SUPPORT, 2, true>(surface, at, None, charged)
     }
 }
 

@@ -326,7 +326,7 @@ fn blend_boundaries_extract_both_exact_rational_cache_rows() {
             Some(&cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(curve))
         );
         assert_eq!(decoded.stats.counts.nurbs_curves, 1);
-        let report = cadmpeg_ir::validate::validate_neutral(&decoded.ir).unwrap();
+        let report = cadmpeg_check::validate::validate_neutral(&decoded.ir).unwrap();
         assert!(!report.findings.iter().any(|finding| {
             finding.rule.as_str() == "carriers_parameterization.orphan-carrier"
                 && matches!(

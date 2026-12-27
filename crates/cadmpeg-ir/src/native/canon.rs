@@ -854,7 +854,7 @@ pub(super) struct CanonVariant<'a, T> {
     inner: T,
 }
 
-impl<'a, 'o> CanonText<'a, 'o> {
+impl<'a> CanonText<'a, '_> {
     fn open_variant_with<T>(
         mut self,
         variant: &'static str,

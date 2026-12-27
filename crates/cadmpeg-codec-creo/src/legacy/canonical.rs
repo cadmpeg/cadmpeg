@@ -220,7 +220,7 @@ fn canonical_record(
     obj.str("name", fields.name);
     obj.u64("offset", u64::try_from(fields.offset).ok()?);
     match fields.parent {
-        Some(parent) => obj.str("parent", &serialized_object_node_id(parent)),
+        Some(parent) => obj.str("parent", &serialized_object_node_id(parent).to_string()),
         None => obj.null("parent"),
     }
     payload.write_member(&mut obj, "payload");

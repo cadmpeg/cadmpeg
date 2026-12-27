@@ -13,6 +13,13 @@ pub(crate) struct Graph<'a> {
     edges: Vec<Vec<usize>>,
 }
 
+#[derive(Clone, Copy)]
+enum OwnerState {
+    Unknown,
+    None,
+    Body(usize),
+}
+
 impl<'a> Graph<'a> {
     pub(crate) fn add(&mut self, arena: &'static str, id: &'a str) {
         self.nodes.push((arena, id));
@@ -75,9 +82,11 @@ impl<'a> Graph<'a> {
         }
     }
 
-    fn owner(&self, index: usize, cache: &mut [Option<Option<usize>>]) -> Option<usize> {
-        if let Some(cached) = cache[index] {
-            return cached;
+    fn owner(&self, index: usize, cache: &mut [OwnerState]) -> Option<usize> {
+        match cache[index] {
+            OwnerState::Body(owner) => return Some(owner),
+            OwnerState::None => return None,
+            OwnerState::Unknown => {}
         }
         let result = match self.nodes[index].0 {
             "bodies" => Some(index),
@@ -96,12 +105,12 @@ impl<'a> Graph<'a> {
             }
             _ => None,
         };
-        cache[index] = Some(result);
+        cache[index] = result.map_or(OwnerState::None, OwnerState::Body);
         result
     }
 
     fn closure(&self, finding: &Finding) -> BTreeSet<String> {
-        let mut owners = vec![None; self.nodes.len()];
+        let mut owners = vec![OwnerState::Unknown; self.nodes.len()];
         let roots: BTreeSet<usize> = finding
             .entity
             .iter()

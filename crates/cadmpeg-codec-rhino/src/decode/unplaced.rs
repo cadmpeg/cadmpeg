@@ -4,8 +4,8 @@
 
 use std::collections::HashSet;
 
+use cadmpeg_check::draft::ModelCheckpoint;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::draft::ModelCheckpoint;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{
     BodyId, CurveId, EdgeId, IdentityKey, PointId, ProductDefinitionId, VertexId,
