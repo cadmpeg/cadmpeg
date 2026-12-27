@@ -26,6 +26,8 @@ fn only_used_vertices_are_numbered_in_first_use_order_per_face() {
     };
     let coarse = FaceMesh {
         refinement_exhausted: true,
+        fallback_normals: true,
+        sense_reversed: true,
         ..mesh.clone()
     };
     let prepared = [
@@ -41,6 +43,8 @@ fn only_used_vertices_are_numbered_in_first_use_order_per_face() {
     );
     assert!(faults.unmeshed.is_empty());
     assert_eq!(faults.coarse, [faces[1].to_string()]);
+    assert_eq!(faults.fallback_normals, [faces[1].to_string()]);
+    assert_eq!(faults.sense_reversed, [faces[1].to_string()]);
     let (body, ranges) = body.unwrap();
     assert_eq!(ranges, [(faces[0].clone(), 0..2), (faces[1].clone(), 2..4)]);
     assert_eq!(

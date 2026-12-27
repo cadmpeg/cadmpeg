@@ -10,10 +10,13 @@ use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, EditSupport, EncodeInput, EncoderBackend, ExportBody,
 };
 use cadmpeg_ir::codec::FormatId;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::ids::{BodyId, RegionId, ShellId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::native::NativeToken;
-use cadmpeg_ir::topology::shell_volume::turn_about;
+use cadmpeg_ir::topology::shell_volume::{
+    largest_triangle_center, point_containment, ShellContainment,
+};
 use cadmpeg_ir::topology::{Body, BodyKind, Region};
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::reason::UnavailableReason;
@@ -81,9 +84,22 @@ fn region_shells(ir: &CadIr) -> Vec<RegionShells> {
     if regions.is_empty() {
         return Vec::new();
     }
-    let measured = measure_shells(ir, regions.iter().flat_map(|(_, shells)| *shells));
-    let mut meshes = ShellMeshes::new(ir);
-    regions
+    let arena = DecodeArena::new();
+    let ctx = match DecodeContext::for_loaded_input(&arena, &DecodePolicy::service(), 0) {
+        Ok(ctx) => ctx,
+        Err(error) => {
+            return regions
+                .into_iter()
+                .map(|(region, _)| RegionShells {
+                    region: region.id.clone(),
+                    roles: ShellRoles::Undecided(format!("the shells were not measured: {error}")),
+                })
+                .collect();
+        }
+    };
+    let measured = measure_shells(ir, &ctx, regions.iter().flat_map(|(_, shells)| *shells));
+    let mut meshes = ShellMeshes::new(ir, &ctx);
+    let results: Vec<_> = regions
         .into_iter()
         .map(|(region, shells)| {
             let roles = match &measured {
@@ -95,48 +111,64 @@ fn region_shells(ir: &CadIr) -> Vec<RegionShells> {
                 roles: roles.unwrap_or_else(ShellRoles::Undecided),
             }
         })
-        .collect()
+        .collect();
+    drop(meshes);
+    if let Err(error) = ctx.finish_session() {
+        return results
+            .into_iter()
+            .map(|entry| RegionShells {
+                region: entry.region,
+                roles: ShellRoles::Undecided(format!("the shells were not measured: {error}")),
+            })
+            .collect();
+    }
+    results
 }
 
 const CHORD_RATIO: f64 = 1e-2;
-const MIN_CHORD: f64 = 1e-6;
-const INSIDE_TURN: f64 = 0.75;
-const OUTSIDE_TURN: f64 = 0.25;
 
 type ShellMesh = (Vec<[Point3; 3]>, Point3);
 
-struct ShellMeshes<'ir> {
+struct ShellMeshes<'a, 'ir> {
     ir: &'ir CadIr,
-    tessellator: Tessellator<'ir>,
+    admission: EvaluationAdmission<'a, 'a>,
     cache: BTreeMap<ShellId, Option<ShellMesh>>,
 }
 
-impl<'ir> ShellMeshes<'ir> {
-    fn new(ir: &'ir CadIr) -> Self {
+impl<'a, 'ir> ShellMeshes<'a, 'ir> {
+    fn new(ir: &'ir CadIr, ctx: &'a DecodeContext<'a>) -> Self {
         Self {
             ir,
-            tessellator: Tessellator::new(ir, TessellateOptions::default()),
+            admission: EvaluationAdmission::Write(ctx),
             cache: BTreeMap::new(),
         }
     }
 
-    fn get(&mut self, id: &ShellId, bounds: Option<(Point3, Point3)>) -> Option<&ShellMesh> {
+    fn get(
+        &mut self,
+        id: &ShellId,
+        bounds: Option<(Point3, Point3)>,
+    ) -> Result<Option<&ShellMesh>, String> {
         if !self.cache.contains_key(id) {
-            let built = self.build(id, bounds);
+            let built = self.build(id, bounds)?;
             self.cache.insert(id.clone(), built);
         }
-        self.cache.get(id).and_then(Option::as_ref)
+        Ok(self.cache.get(id).and_then(Option::as_ref))
     }
 
-    fn build(&mut self, id: &ShellId, bounds: Option<(Point3, Point3)>) -> Option<ShellMesh> {
-        let diag = bounds.map_or(1.0, |(min, max)| {
-            let (dx, dy, dz) = (max.x - min.x, max.y - min.y, max.z - min.z);
-            (dx * dx + dy * dy + dz * dz).sqrt().max(1.0)
-        });
-        self.tessellator.set_options(TessellateOptions {
-            chord: (diag * CHORD_RATIO).max(MIN_CHORD),
-            ..TessellateOptions::default()
-        });
+    fn build(
+        &mut self,
+        id: &ShellId,
+        bounds: Option<(Point3, Point3)>,
+    ) -> Result<Option<ShellMesh>, String> {
+        let Some((min, max)) = bounds else {
+            return Ok(None);
+        };
+        let (dx, dy, dz) = (max.x - min.x, max.y - min.y, max.z - min.z);
+        let diag = (dx * dx + dy * dy + dz * dz).sqrt();
+        if !diag.is_finite() || diag <= 0.0 {
+            return Ok(None);
+        }
         let faces: Vec<_> = self
             .ir
             .geometry
@@ -146,29 +178,39 @@ impl<'ir> ShellMeshes<'ir> {
             .map(|face| &face.id)
             .collect();
         if faces.is_empty() {
-            return None;
+            return Ok(None);
         }
+        let mut tessellator = Tessellator::new(
+            self.ir,
+            TessellateOptions {
+                chord: diag * CHORD_RATIO,
+                ..TessellateOptions::default()
+            },
+        )
+        .within(self.admission);
         let mut triangles = Vec::new();
-        let mut largest: Option<(f64, Point3)> = None;
-        for meshed in self.tessellator.faces(&faces) {
-            let mesh = meshed.ok()?;
+        for meshed in tessellator.faces(&faces) {
+            let mesh = match meshed {
+                Ok(mesh) => mesh,
+                Err(refusal) if refusal.is_resource_limit() => {
+                    return Err(refusal.reason().to_owned());
+                }
+                Err(_) => return Ok(None),
+            };
             for [a, b, c] in mesh.triangles {
                 let (pa, pb, pc) = (mesh.positions[a], mesh.positions[b], mesh.positions[c]);
-                let area = pb.vector_from(pa).cross(pc.vector_from(pa)).norm();
-                if largest.is_none_or(|(best, _)| area > best) {
-                    largest = Some((
-                        area,
-                        Point3::new(
-                            (pa.x + pb.x + pc.x) / 3.0,
-                            (pa.y + pb.y + pc.y) / 3.0,
-                            (pa.z + pb.z + pc.z) / 3.0,
-                        ),
-                    ));
-                }
-                triangles.push([pa, pb, pc]);
+                let tri = if mesh.sense_reversed {
+                    [pa, pc, pb]
+                } else {
+                    [pa, pb, pc]
+                };
+                triangles.push(tri);
             }
         }
-        Some((triangles, largest?.1))
+        let Some(center) = largest_triangle_center(triangles.iter().copied()) else {
+            return Ok(None);
+        };
+        Ok(Some((triangles, center)))
     }
 
     fn encloses(
@@ -177,18 +219,20 @@ impl<'ir> ShellMeshes<'ir> {
         outer: &MeasuredShell,
         inner_id: &ShellId,
         inner: &MeasuredShell,
-    ) -> Option<bool> {
-        let point = self.get(inner_id, Some((inner.min, inner.max)))?.1;
-        let triangles = &self.get(outer_id, Some((outer.min, outer.max)))?.0;
-        let turns: f64 = triangles.iter().map(|&tri| turn_about(tri, point)).sum();
-        let mag = turns.abs();
-        if mag > INSIDE_TURN {
-            Some(true)
-        } else if mag < OUTSIDE_TURN {
-            Some(false)
-        } else {
-            None
-        }
+    ) -> Result<ShellContainment, String> {
+        let Some(point) = self
+            .get(inner_id, Some((inner.min, inner.max)))?
+            .map(|mesh| mesh.1)
+        else {
+            return Ok(ShellContainment::Undetermined);
+        };
+        let Some(triangles) = self
+            .get(outer_id, Some((outer.min, outer.max)))?
+            .map(|mesh| &mesh.0)
+        else {
+            return Ok(ShellContainment::Undetermined);
+        };
+        Ok(point_containment(triangles.iter().copied(), point))
     }
 }
 
@@ -283,6 +327,7 @@ impl MeasuredShell {
 
 fn measure_shells<'ir>(
     ir: &CadIr,
+    ctx: &DecodeContext<'_>,
     shells: impl Iterator<Item = &'ir ShellId>,
 ) -> Result<BTreeMap<&'ir ShellId, Result<MeasuredShell, UncertainShell>>, MeasureError> {
     let mut records = ir.geometry.clone();
@@ -314,8 +359,6 @@ fn measure_shells<'ir>(
         }
     }
     let document = state_document(ir, records);
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::for_loaded_input(&arena, &DecodePolicy::service(), 0)?;
     let input = MeasureInput {
         ir: &document,
         fidelity: None,
@@ -325,8 +368,7 @@ fn measure_shells<'ir>(
         work: WorkProfile::Service,
         ..MeasureOptions::default()
     };
-    let report = Measurer::new(input, options).measure(&ctx, &Selection::default())?;
-    ctx.finish_session()?;
+    let report = Measurer::new(input, options).measure(ctx, &Selection::default())?;
     let rows: BTreeMap<&str, &BodyMeasures> = report
         .bodies()
         .iter()
@@ -341,7 +383,7 @@ fn measure_shells<'ir>(
 fn roles(
     shells: &[ShellId],
     measured: &BTreeMap<&ShellId, Result<MeasuredShell, UncertainShell>>,
-    meshes: &mut ShellMeshes<'_>,
+    meshes: &mut ShellMeshes<'_, '_>,
 ) -> Result<ShellRoles, String> {
     if let Some(solid) = around_every_void(shells, measured) {
         return Ok(ShellRoles::Solids(vec![solid]));
@@ -364,7 +406,7 @@ fn roles(
     if outer.is_empty() {
         return Err("no shell has a positive volume".to_owned());
     }
-    if let Some((inner, around)) = unseparated(&outer, &voids, meshes) {
+    if let Some((inner, around)) = unseparated(&outer, &voids, meshes)? {
         return Err(format!(
             "shell {inner} of positive volume lies in the box of shell {around} of positive volume, and no cavity shell separates them"
         ));
@@ -373,7 +415,9 @@ fn roles(
     for (id, void) in voids {
         let mut containers = Vec::new();
         for (shell, solid) in &mut outer {
-            if shell.contains(void) && meshes.encloses(&solid[0], shell, id, void) != Some(false) {
+            if shell.contains(void)
+                && meshes.encloses(&solid[0], shell, id, void)? != ShellContainment::Outside
+            {
                 containers.push((*shell, solid));
             }
         }
@@ -392,7 +436,7 @@ fn roles(
             [(_, solid), others @ ..] => {
                 if !others.is_empty() {
                     assumed.push(format!(
-                        "cavity shell {id} lies in the boxes of {} shells of positive volume and was given to the smallest",
+                        "cavity shell {id} is enclosed by {} shells of positive volume (or containment could not exclude them) and was given to the smallest",
                         others.len() + 1
                     ));
                 }
@@ -446,30 +490,40 @@ fn around_every_void(
 fn unseparated<'a>(
     outer: &'a [(&MeasuredShell, Vec<ShellId>)],
     voids: &[(&ShellId, &MeasuredShell)],
-    meshes: &mut ShellMeshes<'_>,
-) -> Option<(&'a ShellId, &'a ShellId)> {
+    meshes: &mut ShellMeshes<'_, '_>,
+) -> Result<Option<(&'a ShellId, &'a ShellId)>, String> {
     for (index, (inner, inner_ids)) in outer.iter().enumerate() {
-        let inner_id = inner_ids.first()?;
+        let Some(inner_id) = inner_ids.first() else {
+            return Ok(None);
+        };
         for (other, (shell, around_ids)) in outer.iter().enumerate() {
             if other == index || !shell.contains(inner) {
                 continue;
             }
-            let around_id = around_ids.first()?;
-            if meshes.encloses(around_id, shell, inner_id, inner) == Some(false) {
+            let Some(around_id) = around_ids.first() else {
+                return Ok(None);
+            };
+            if meshes.encloses(around_id, shell, inner_id, inner)? == ShellContainment::Outside {
                 continue;
             }
-            let separated = voids.iter().any(|(void_id, void)| {
-                shell.contains(void)
+            let mut separated = false;
+            for (void_id, void) in voids {
+                if shell.contains(void)
                     && void.contains(inner)
-                    && meshes.encloses(around_id, shell, void_id, void) != Some(false)
-                    && meshes.encloses(void_id, void, inner_id, inner) != Some(false)
-            });
+                    && meshes.encloses(around_id, shell, void_id, void)?
+                        != ShellContainment::Outside
+                    && meshes.encloses(void_id, void, inner_id, inner)? != ShellContainment::Outside
+                {
+                    separated = true;
+                    break;
+                }
+            }
             if !separated {
-                return Some((inner_id, around_id));
+                return Ok(Some((inner_id, around_id)));
             }
         }
     }
-    None
+    Ok(None)
 }
 
 #[cfg(test)]

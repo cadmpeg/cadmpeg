@@ -85,6 +85,63 @@ pub fn turn_about(triangle: [Point3; 3], point: Point3) -> f64 {
     half / (2.0 * std::f64::consts::PI)
 }
 
+/// Winding-number containment result for a point relative to a closed shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellContainment {
+    /// Winding number magnitude indicates the point is inside the shell.
+    Inside,
+    /// Winding number magnitude indicates the point is outside the shell.
+    Outside,
+    /// Winding number magnitude is near the surface or non-finite.
+    Undetermined,
+}
+
+const INSIDE_TURN: f64 = 0.75;
+const OUTSIDE_TURN: f64 = 0.25;
+
+/// The centroid of the largest triangle in `triangles`.
+#[must_use]
+pub fn largest_triangle_center(triangles: impl IntoIterator<Item = [Point3; 3]>) -> Option<Point3> {
+    triangles
+        .into_iter()
+        .map(|triangle| {
+            let [a, b, c] = triangle;
+            let area = b.vector_from(a).cross(c.vector_from(a)).norm();
+            (area, triangle)
+        })
+        .max_by(|left, right| left.0.total_cmp(&right.0))
+        .map(|(_, [a, b, c])| {
+            Point3::new(
+                (a.x + b.x + c.x) / 3.0,
+                (a.y + b.y + c.y) / 3.0,
+                (a.z + b.z + c.z) / 3.0,
+            )
+        })
+}
+
+/// Classifies whether `point` lies inside, outside, or ambiguously near the
+/// closed shell formed by `triangles`.
+#[must_use]
+pub fn point_containment(
+    triangles: impl IntoIterator<Item = [Point3; 3]>,
+    point: Point3,
+) -> ShellContainment {
+    let turns: f64 = triangles
+        .into_iter()
+        .map(|triangle| turn_about(triangle, point))
+        .sum();
+    let mag = turns.abs();
+    if !mag.is_finite() {
+        ShellContainment::Undetermined
+    } else if mag > INSIDE_TURN {
+        ShellContainment::Inside
+    } else if mag < OUTSIDE_TURN {
+        ShellContainment::Outside
+    } else {
+        ShellContainment::Undetermined
+    }
+}
+
 /// The mean of chart points on the sides of a face. The surface point there
 /// is an inside point of the face for [`ShellVolume::add_face`].
 #[must_use]
@@ -205,6 +262,20 @@ mod tests {
             assert!((turns(inside) - 1.0).abs() < 1.0e-12, "{inside:?}");
         }
         assert!(turns([2.0, 0.0, 0.0]).abs() < 1.0e-12);
+        let triangles = sides.map(|side| side.map(|corner| corners[corner]));
+        assert_eq!(
+            super::point_containment(triangles, Point3::new(0.0, 0.0, 0.0)),
+            super::ShellContainment::Inside
+        );
+        assert_eq!(
+            super::point_containment(triangles, Point3::new(2.0, 0.0, 0.0)),
+            super::ShellContainment::Outside
+        );
+        let face_center = super::largest_triangle_center(triangles).unwrap();
+        assert_eq!(
+            super::point_containment(triangles, face_center),
+            super::ShellContainment::Undetermined
+        );
     }
 
     #[test]

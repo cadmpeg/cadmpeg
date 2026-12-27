@@ -255,3 +255,58 @@ fn an_unranged_edge_whose_curve_misses_its_vertices_is_refused() {
         .expect_err("an edge whose curve lies 100 units from its vertices must be refused");
     assert!(err.reason().contains("off its curve"), "{}", err.reason());
 }
+
+#[test]
+fn a_closed_non_periodic_bspline_away_from_its_vertex_is_refused() {
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
+    use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
+    use cadmpeg_ir::units::FinitePoint3;
+
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let p0 = PointId::mint("test:model:point#0").unwrap();
+    let v0 = VertexId::mint("test:model:vertex#0").unwrap();
+    let curve_id = CurveId::mint("test:model:curve#closed").unwrap();
+    let edge_id = EdgeId::mint("test:model:edge#closed").unwrap();
+
+    // Closed quadratic B-spline centered around x = 100, far from vertex at origin.
+    let poles = vec![
+        Point3::new(100.0, 0.0, 0.0),
+        Point3::new(102.0, 2.0, 0.0),
+        Point3::new(100.0, 4.0, 0.0),
+        Point3::new(98.0, 2.0, 0.0),
+        Point3::new(100.0, 0.0, 0.0),
+    ];
+    let knots = vec![0.0, 0.0, 0.0, 0.33, 0.67, 1.0, 1.0, 1.0];
+    let nurbs = NurbsCurve::try_new(2, knots, poles, None).unwrap();
+
+    ir.geometry.points.push(Point::new(
+        p0.clone(),
+        FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+        None,
+    ));
+    ir.geometry.vertices.push(Vertex::new(v0.clone(), p0));
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+    ));
+    let mut edge = Edge::new(edge_id, EdgeCarrier::Curve(curve_id));
+    edge.ends = Some(EdgeEnds::new(v0.clone(), v0));
+    ir.geometry.edges.push(edge.clone());
+
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
+    let work = cadmpeg_core::decode::WorkBudget::new(1 << 20);
+    let options = crate::Options::default();
+    let sampler = Sampler {
+        index: &index,
+        work: &work,
+        admission: cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        chord: options.chord,
+        angle: options.angle,
+    };
+    let err = sampler
+        .range(&edge, edge.curve().unwrap())
+        .expect_err("a closed B-spline 100 units from its vertex must be refused");
+    assert!(err.reason().contains("off its curve"), "{}", err.reason());
+}

@@ -1,27 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Independent evaluations across worker threads, committed in input order.
 
-use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-
-pub(crate) fn dispatch<'a, T: Sync, R: Send, O: Send>(
-    schedule: Schedule,
-    admission: EvaluationAdmission<'a, 'a>,
-    items: &[T],
-    run: impl for<'c> Fn(EvaluationAdmission<'c, 'c>, &T) -> R + Sync,
-    wrap: impl Fn(R) -> O + Sync,
-    write: impl FnOnce(&'a DecodeContext<'a>, &[T]) -> Vec<O>,
-    fallback: impl FnOnce() -> Vec<O>,
-) -> Vec<O> {
-    match admission {
-        EvaluationAdmission::Write(context) => write(context, items),
-        EvaluationAdmission::Standard => schedule.map(items.len(), |at| {
-            wrap(run(EvaluationAdmission::Standard, &items[at]))
-        }),
-        _ => fallback(),
-    }
-}
 
 pub(crate) fn map<T: Sync, R: Send>(
     schedule: Schedule,
@@ -29,19 +10,17 @@ pub(crate) fn map<T: Sync, R: Send>(
     items: &[T],
     run: impl for<'a> Fn(EvaluationAdmission<'a, 'a>, &T) -> R + Sync,
 ) -> Vec<R> {
-    dispatch(
-        schedule,
-        admission,
-        items,
-        &run,
-        |value| value,
-        |context, items| {
+    match admission {
+        EvaluationAdmission::Write(context) => {
             context.map_ordered_with(schedule, items, |context, item| {
                 run(EvaluationAdmission::Write(context), item)
             })
-        },
-        || items.iter().map(|item| run(admission, item)).collect(),
-    )
+        }
+        EvaluationAdmission::Standard => schedule.map(items.len(), |at| {
+            run(EvaluationAdmission::Standard, &items[at])
+        }),
+        _ => items.iter().map(|item| run(admission, item)).collect(),
+    }
 }
 
 #[cfg(test)]

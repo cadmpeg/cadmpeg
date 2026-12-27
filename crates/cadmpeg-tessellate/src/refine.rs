@@ -351,8 +351,8 @@ impl Mesh {
                     let (first_side, second_side) = (sides[i], sides[j]);
                     if self.stretched() {
                         cmp_ranked(
-                            self.metric_sq(first_side, self.anisotropy),
-                            self.metric_sq(second_side, self.anisotropy),
+                            self.metric_sq(first_side, self.anisotropy).sqrt(),
+                            self.metric_sq(second_side, self.anisotropy).sqrt(),
                         )
                         .then_with(|| {
                             key(first_side.0, first_side.1).cmp(&key(second_side.0, second_side.1))

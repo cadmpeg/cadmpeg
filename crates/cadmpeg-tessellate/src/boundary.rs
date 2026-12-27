@@ -234,6 +234,17 @@ impl Sampler<'_, '_> {
         let period = model_curve_period(self.index, curve);
         let closed = ends.start == ends.end;
         if closed && period.is_none() {
+            let reach = self.edge_reach(edge, &ends.start);
+            let at_start = self
+                .curve_point(curve, domain[0])?
+                .is_some_and(|on| distance(on, start) <= reach);
+            let on_curve = at_start
+                || self
+                    .nearest(curve, start, domain)?
+                    .is_some_and(|(_, gap)| gap <= reach);
+            if !on_curve {
+                return Err(off("start"));
+            }
             return Ok(domain);
         }
         let conic = geometry.filter(|_| {
