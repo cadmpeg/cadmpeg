@@ -210,7 +210,7 @@ pub(crate) fn decode_source<'a>(
     let mut source_fidelity =
         SourceFidelity::with_annotations(annotations, Sha256Digest::digest(source.root.window()));
     if !ctx.container_only() {
-        let records = retained_records(ctx, &source, decodes_model.then_some(&unread))?;
+        let records = retained_records(ctx, source, decodes_model.then_some(&unread))?;
         source_fidelity.attach_native_unknown_records(&mut ir, FORMAT, records, ctx)?;
         if ctx.depth() == DecodeDepth::Design {
             let bytes =

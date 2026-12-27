@@ -333,6 +333,9 @@ fn curves_profile_decodes_as_entity_and_unreadable_sweep_counts_unread() {
 #[test]
 fn ring_sided_curves_profile_preserves_holes_on_round_trip() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
     let document = json!({"format": "solidcraft/87", "name": "Ring", "units": "mm",
     "params": [], "features": [
         {"id": 1, "name": "Sketch1", "suppressed": false, "type": "sketch",
@@ -357,25 +360,40 @@ fn ring_sided_curves_profile_preserves_holes_on_round_trip() {
     plan.write_to(&mut out).unwrap();
     let written: Value = cadmpeg_core::serde_erase::json::from_slice(&out).unwrap();
     assert_eq!(written["features"][1]["profiles"]["type"], "sided_curves");
-    let ops = features(&out);
+    let round_tripped = crate::test_support::design_ir(&written);
+    let FeatureOperation::Extrude(extrude) = &round_tripped.design.features[1].definition.operation
+    else {
+        panic!("expected extrude");
+    };
+    let Picks::Named(picks) = &extrude.profile.picks else {
+        panic!("expected named picks");
+    };
+    let PickTarget::SketchRegion { region, .. } = &picks.as_slice()[0].target else {
+        panic!("expected sketch_region: {:?}", picks.as_slice()[0].target);
+    };
+    let circle_radius = |entity_id: &cadmpeg_ir::design::ids::SketchEntityId| {
+        let entity = round_tripped
+            .design
+            .sketch_entities
+            .iter()
+            .find(|entity| &entity.id == entity_id)
+            .expect("region curve missing from decoded sketch");
+        let geometry = match &entity.definition {
+            EntityDefinition::Free(curve) => curve,
+            EntityDefinition::Defined { solved, .. } => solved.as_ref().expect("solved curve"),
+        };
+        match geometry {
+            PlanarCurve::Circle { radius, .. } => radius.get().get(),
+            other => panic!("expected circle, got {other:?}"),
+        }
+    };
+    assert_eq!(region.outer.len(), 1, "{region:?}");
+    assert_eq!(region.holes.len(), 1, "ring hole was dropped: {region:?}");
+    assert_eq!(region.holes[0].len(), 1, "{region:?}");
+    let outer_r = circle_radius(&region.outer[0].entity);
+    let hole_r = circle_radius(&region.holes[0][0].entity);
+    assert!((outer_r - 10.0).abs() < 1e-9, "outer radius {outer_r}");
+    assert!((hole_r - 4.0).abs() < 1e-9, "hole radius {hole_r}");
     let codes = loss_codes(&out);
-    let target =
-        &ops[1]["definition"]["operation"]["value"]["profile"]["picks"]["value"][0]["target"];
-    assert_eq!(target["kind"], "sketch_region", "{ops:?}");
-    let outer = target["value"]["region"]["outer"].as_array().unwrap();
-    let holes = target["value"]["region"]["holes"].as_array().unwrap();
-    assert_eq!(outer.len(), 1, "{target:?}");
-    assert!(
-        outer[0]["entity"].as_str().unwrap().ends_with("%3Ac_outer"),
-        "{target:?}"
-    );
-    assert_eq!(holes.len(), 1, "ring hole was dropped: {target:?}");
-    assert!(
-        holes[0][0]["entity"]
-            .as_str()
-            .unwrap()
-            .ends_with("%3Ac_inner"),
-        "{target:?}"
-    );
     assert_eq!(unread_selections(&codes), 0, "{codes:?}");
 }
