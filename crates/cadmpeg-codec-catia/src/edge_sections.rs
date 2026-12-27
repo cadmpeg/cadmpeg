@@ -1148,8 +1148,21 @@ fn stations(curve: &SolvedCurveGeometry, range: [f64; 2]) -> Vec<f64> {
 /// Whether the image of `curve` in the parameters of `surface` has a closed
 /// form: a line or a conic on an analytic surface.
 const fn has_closed_form(curve: &SolvedCurveGeometry, surface: &SolvedSurfaceGeometry) -> bool {
-    !matches!(curve, SolvedCurveGeometry::Nurbs(_))
-        && !matches!(surface, SolvedSurfaceGeometry::Nurbs(_))
+    matches!(
+        curve,
+        SolvedCurveGeometry::Line(_)
+            | SolvedCurveGeometry::Circle(_)
+            | SolvedCurveGeometry::Ellipse(_)
+            | SolvedCurveGeometry::Parabola(_)
+            | SolvedCurveGeometry::Hyperbola(_)
+    ) && matches!(
+        surface,
+        SolvedSurfaceGeometry::Plane(_)
+            | SolvedSurfaceGeometry::Cylinder(_)
+            | SolvedSurfaceGeometry::Cone(_)
+            | SolvedSurfaceGeometry::Sphere(_)
+            | SolvedSurfaceGeometry::Torus(_)
+    )
 }
 
 /// The images of the edge on the coedges that state none. An image that has a

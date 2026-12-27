@@ -423,11 +423,18 @@ pub(super) fn parameter_curve(
         }
         miss(uv, span.parameter(fraction))
     };
-    let (before, after) = parameters.split_at(parameters.len() / 2);
-    let Some((&first, after)) = after.split_first() else {
-        return Ok(None);
+    // An end can lie at a point without a foot, so the walk starts between them.
+    let (before, inside, after) = match parameters {
+        [low, high] => (&parameters[..1], 0.5 * (low + high), &parameters[1..]),
+        _ => {
+            let (before, rest) = parameters.split_at(parameters.len() / 2);
+            let Some((&inside, after)) = rest.split_first() else {
+                return Ok(None);
+            };
+            (before, inside, after)
+        }
     };
-    let Some((middle, foot, _)) = station(first, None, None)? else {
+    let Some((middle, foot, _)) = station(inside, None, None)? else {
         return Ok(None);
     };
     // Where a carrier shrinks to a point, no foot gives the parameters. They
