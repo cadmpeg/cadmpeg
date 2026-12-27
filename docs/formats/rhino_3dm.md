@@ -6920,7 +6920,7 @@ Length-unit codes are 0 none, 1 microns, 2 millimeters, 3 centimeters,
 4 meters, 5 kilometers, 6 microinches, 7 mils, 8 inches, 9 feet, and 10
 miles. CADIR reads the lengths as millimetres and charges
 `geometry.length-unit-assumed` where the code is 0 or unknown, or where the
-record does not read.
+record is absent or does not read.
 
 The version-1 reader also accepts these legacy presentation records:
 

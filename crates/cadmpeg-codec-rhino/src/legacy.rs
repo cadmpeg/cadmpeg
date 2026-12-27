@@ -2432,6 +2432,7 @@ pub(crate) fn decode_v1(
         given_up: Vec::new(),
         diagnostics: Vec::new(),
     };
+    let mut has_unit_record = false;
     let mut unit_losses = Vec::new();
     let mut brep_losses = Vec::new();
     let mut direct_losses = Vec::new();
@@ -2451,6 +2452,7 @@ pub(crate) fn decode_v1(
         let first_body = ir.geometry.bodies.len();
         let first_mesh = ir.model.tessellations.len();
         if chunk.typecode == TCODE_UNIT_AND_TOLERANCES && !chunk.short() {
+            has_unit_record = true;
             match v1_units(data, &chunk) {
                 Ok((unit, [linear, angular])) => {
                     if let Some(unit) = crate::settings::StandardUnit::from_value(unit) {
@@ -2683,6 +2685,12 @@ pub(crate) fn decode_v1(
             }
         }
         offset = chunk.next_offset();
+    }
+    if !has_unit_record {
+        unit_losses.push(
+            RhinoLossCode::GeometryLengthUnitAssumed
+                .note("the V1 document has no unit record; length values are read as millimetres"),
+        );
     }
     ir.model.presentation_layers =
         document::presentation_layers(ctx, &direct_records, items_on_layer)?;
@@ -3092,15 +3100,18 @@ mod tests {
         data
     }
 
+    fn unit_record(version: i32, unit: i32) -> Vec<u8> {
+        let mut units = version.to_le_bytes().to_vec();
+        units.extend(unit.to_le_bytes());
+        for tolerance in [0.01_f64, 0.02, 0.03] {
+            units.extend(tolerance.to_le_bytes());
+        }
+        chunk(TCODE_UNIT_AND_TOLERANCES, &units)
+    }
+
     fn v1_settings_archive() -> Vec<u8> {
-        let mut units = Vec::new();
-        units.extend(1_i32.to_le_bytes());
-        units.extend(4_i32.to_le_bytes());
-        units.extend(0.01_f64.to_le_bytes());
-        units.extend(0.02_f64.to_le_bytes());
-        units.extend(0.03_f64.to_le_bytes());
         let mut data = archive(&[]);
-        data.extend(chunk(TCODE_UNIT_AND_TOLERANCES, &units));
+        data.extend(unit_record(1, 4));
         for typecode in [
             super::document::NAMED_CPLANE,
             super::document::NAMED_VIEW,
@@ -4014,6 +4025,7 @@ mod tests {
     #[test]
     fn v1_preclass_curve_and_surface_give_neutral_geometry() {
         let mut bytes = archive(&[]);
+        bytes.extend(unit_record(1, 2));
         bytes.extend(rhinoio_line(
             true,
             &[&[0.0, 0.0, 0.0, 1.0], &[2.0, 4.0, 6.0, 2.0]],
@@ -4048,6 +4060,7 @@ mod tests {
     #[test]
     fn v1_preclass_brep_gives_neutral_topology() {
         let mut bytes = archive(&[]);
+        bytes.extend(unit_record(1, 2));
         bytes.extend(rhinoio_square_brep());
         let result = sealed_v1(&bytes, "V1 pre-class Brep");
         let geometry = &result.ir().geometry;
@@ -4567,29 +4580,20 @@ mod tests {
 
     #[test]
     fn v1_unknown_units_keep_the_geometry_and_charge_the_assumption() {
-        for (version, unit) in [(1_i32, 255_i32), (1, 26), (2, 4)] {
-            let mut units = version.to_le_bytes().to_vec();
-            units.extend(unit.to_le_bytes());
-            for tolerance in [0.01_f64, 0.02, 0.03] {
-                units.extend(tolerance.to_le_bytes());
-            }
+        for stated in [Some((1_i32, 255_i32)), Some((1, 26)), Some((2, 4)), None] {
+            let units = stated.map_or_else(Vec::new, |(version, unit)| unit_record(version, unit));
             let points = archive(&[[1.0, 2.0, 3.0]]);
             let body = archive(&[]).len();
-            let data = [
-                &points[..body],
-                &chunk(TCODE_UNIT_AND_TOLERANCES, &units),
-                &points[body..],
-            ]
-            .concat();
+            let data = [&points[..body], &units, &points[body..]].concat();
             let result = sealed_v1(&data, "a V1 file with unknown units");
-            assert_eq!(result.ir().geometry.points.len(), 1, "{version} {unit}");
+            assert_eq!(result.ir().geometry.points.len(), 1, "{stated:?}");
             assert!(
                 result
                     .report()
                     .losses
                     .iter()
                     .any(|loss| loss.code == RhinoLossCode::GeometryLengthUnitAssumed.kind()),
-                "{version} {unit}: {:?}",
+                "{stated:?}: {:?}",
                 result.report().losses
             );
         }
