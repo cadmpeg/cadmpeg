@@ -18,6 +18,15 @@ pub(super) type Version = [u8; 3];
 const COMPRESSED_STRUCTURE: Version = [0, 4, 0];
 const UNPADDED_RECORDS: Version = [0, 1, 0];
 pub(super) const FIELD_RUN_END: u32 = u32::MAX;
+
+/// Spec types (spec §9.5).
+pub(super) const ATTRIBUTE: u32 = 1;
+pub(super) const PRIM: u32 = 6;
+pub(super) const PSEUDO_ROOT: u32 = 7;
+pub(super) const RELATIONSHIP: u32 = 8;
+pub(super) const VARIANT: u32 = 10;
+pub(super) const VARIANT_SET: u32 = 11;
+
 const HAS_CHILD: u8 = 1;
 const HAS_SIBLING: u8 = 1 << 1;
 const IS_PROPERTY: u8 = 1 << 2;
@@ -54,7 +63,7 @@ pub(super) struct Structure<'a> {
     pub(super) specs: Vec<Spec>,
 }
 
-fn malformed(what: &str) -> CodecError {
+pub(super) fn malformed(what: &str) -> CodecError {
     CodecError::malformed(format_args!("corrupt USDC layer: {what}"))
 }
 
@@ -68,7 +77,11 @@ fn index(value: u64, what: &str) -> Result<usize, CodecError> {
     usize::try_from(value).map_err(|_| malformed(what))
 }
 
-fn count(view: &mut View<'_>, min_element_size: usize, what: &str) -> Result<usize, CodecError> {
+pub(super) fn count(
+    view: &mut View<'_>,
+    min_element_size: usize,
+    what: &str,
+) -> Result<usize, CodecError> {
     let value = view.req_u64_le()?;
     view.counted(value, min_element_size)
         .map(cadmpeg_core::decode::BoundedCount::get)

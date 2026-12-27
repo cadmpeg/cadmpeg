@@ -168,7 +168,12 @@ fn unchanged_corner_requires_complete_names_and_the_exact_control_branch() {
         .as_mut()
         .expect("source inventory")
         .clear();
-    operands.selection_sources.push(32);
+    operands
+        .selection_sources
+        .push(crate::feature::edge_selection::historical::EdgeKey {
+            item: 1,
+            source: 32,
+        });
     assert!(unchanged(&operands, 81, &names));
     operands.selection_sources.truncate(1);
     operands.corner_form = (8, 5);
@@ -541,7 +546,11 @@ impl Seam {
                         ))
                         .expect("name"),
                     };
-                    (("fixture".to_owned(), selector), Some(edge))
+                    let key = crate::feature::edge_selection::historical::EdgeKey {
+                        item: 7,
+                        source: selector,
+                    };
+                    (("fixture".to_owned(), key), Some(edge))
                 })
                 .into_iter()
                 .collect(),
