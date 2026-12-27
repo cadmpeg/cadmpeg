@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter Data assembly and count-driven token spans.
 
-use crate::attribute_table;
+pub(crate) mod attribute_table;
+
 use crate::card::{
     counted_string, right_justified_number, CardScan, CountedString, CountedStringFault,
     FramingDefect, FramingRecoveries, PhysicalLine, Section,
@@ -1427,7 +1428,7 @@ fn entity_primary_end_for_global_table_in(
         (410, 1) => Some(fixed_primary_end(record, 23)),
         (416, 0 | 2 | 4) => Some(fixed_primary_end(record, 3)),
         (416, 1 | 3) => Some(fixed_primary_end(record, 2)),
-        (106, form) if crate::entities::copious::expected_interpretation(form).is_some() => {
+        (106, form) if crate::copious_form::expected_interpretation(form).is_some() => {
             Some(copious_primary_end(record, form))
         }
         (110, 0..=2) => Some(7),
@@ -1954,8 +1955,7 @@ fn trimmed_surface_primary_end(record: &ParameterRecord) -> usize {
 }
 
 fn copious_primary_end(record: &ParameterRecord, form: i64) -> usize {
-    let Some(expected_interpretation) = crate::entities::copious::expected_interpretation(form)
-    else {
+    let Some(expected_interpretation) = crate::copious_form::expected_interpretation(form) else {
         return record.tokens.len();
     };
     let Some(interpretation) = record.integer(1) else {

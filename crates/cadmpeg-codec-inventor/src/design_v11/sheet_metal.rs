@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sheet-metal style defaults in the part scope.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -162,8 +160,8 @@ pub(super) fn project(
             rule.bend.relief = Some(Relief {
                 shape,
                 width,
-                width_ratio: None,
                 depth,
+                ..Relief::new()
             });
         }
         if let Some(active) = &active {
@@ -273,9 +271,10 @@ fn rules(
         let radius = length(style, style.bend_radius)
             .and_then(|radius| NonNegativeLength::try_from(radius).ok())
             .map(Dimension::Literal);
-        let id =
-            SheetMetalRuleId::mint(crate::feature::history_feature_id(&style.identity)?.as_str())
-                .map_err(CodecError::malformed)?;
+        let id = SheetMetalRuleId::mint(
+            crate::record_identity::history_feature_id(&style.identity)?.as_str(),
+        )
+        .map_err(CodecError::malformed)?;
         let allowance = match (active.is_some(), factor, style_factor(style)) {
             (_, Some(rule), StyleFactor::Absent) => Some(rule),
             (_, Some(rule), StyleFactor::Value(parameter)) if parameter == rule => Some(rule),
@@ -306,19 +305,17 @@ fn rules(
             (false, None, StyleFactor::Absent) | (true, None, _) => None,
         };
         rules.push(SheetMetalRule {
-            id,
-            scope: part.id.clone(),
-            name: None,
             thickness: literal(style.thickness),
-            bend: BendSpec {
-                radius,
-                radius_side: None,
-                relief: None,
-            },
             allowance: allowance.map(|value| BendAllowance::KFactor(Dimension::Literal(value))),
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
             native_ref: native_record_id(style.id()),
+            ..SheetMetalRule::new(
+                id,
+                part.id.clone(),
+                BendSpec {
+                    radius,
+                    ..BendSpec::new()
+                },
+            )
         });
     }
     Ok(rules)
@@ -447,8 +444,8 @@ pub(super) fn feature_reliefs(
         bend.relief = Some(Relief {
             shape,
             width: positive(*width),
-            width_ratio: None,
             depth: positive(*depth),
+            ..Relief::new()
         });
         for (key, reference) in [
             (

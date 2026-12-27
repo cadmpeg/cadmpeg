@@ -10,10 +10,11 @@
 //! Support: L9 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#iges)).
 //! <!-- /generated: capability iges -->
 
-mod attribute_table;
 mod binary;
 mod card;
 mod compressed;
+mod copious_form;
+mod depth;
 mod dialect;
 mod directory;
 mod entities;

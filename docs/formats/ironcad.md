@@ -705,9 +705,12 @@ without a value is `0`.
 
 **Anchor and placement.** In tables 5 and 6, slots `1` to `3` hold a
 translation, slots `4` to `6` an axis, and slot `7` a right-handed angle about
-that axis. A table is the map that turns by the angle about the axis through the
-origin and then moves by the translation. With `A` the anchor of a shape and `P`
-its placement, `P · A⁻¹` maps the frame of the shape to the frame of its part.
+that axis. In table 6, slot `9`, when set to `1`, reflects the local `x` axis
+before the rotation and translation; a value of `0` or an unset slot leaves it
+unchanged. A table is the map that applies that optional reflection, turns by
+the angle about the axis through the origin, and then moves by the translation. With `A`
+the anchor of a shape and `P` its placement, `P · A⁻¹` maps the frame of the
+shape to the frame of its part.
 Item 20 of a modern shape holds the same map: table 19 without a slot, four
 `u32` words, and sixteen f64 values in the form of the record matrix of §5. The
 placement of a profile maps the profile plane, `z = 0`, to the frame of its
@@ -785,6 +788,15 @@ the end of an empty node.
 **Edge treatment.** Table 17 holds `3` for a blend and `4` for a chamfer in slot
 `1`, and two sizes in slots `3` and `4`. The slot `1` can have no value.
 
+**Loft and shell.** In a legacy scene, item `30` of a loft starts with the
+`u32` words `1`, `1`, and the `u32` offset of its kernel record in `Brep Data`,
+followed by section data and parameter table `14` (marker `-3`), where slot
+`1` holds `1` if the loft removes material and has no value if it adds
+material. Item `32` of a shell starts with `1`, `1`, and the `u32` offset of
+its kernel record in `Brep Data`, followed by face data and parameter table
+`50` (marker `-3`), where slot `1` holds `1` and slot `57` holds the wall
+thickness in metres.
+
 ### 6.3 Feature history
 
 The decoder states an ordered body container for each part whose shapes read and
@@ -812,7 +824,14 @@ conditions hold:
 A nested part is a shape of its outer part where the faces of its own part result
 lie on faces of the outer part result in the same way. As the first shape it is
 a stored body. As a later shape it is a native operation with that solid as its
-tool body, because no field states whether it adds or removes material. A linked
+tool body, because no field states whether it adds or removes material. A loft
+with a recognized boolean sense in table `14` slot `1` is verified in the same
+way using that sense, and emitted as an unresolved loft with option
+`ironcad:removes` and its verified solid as its tool body. A shell after the
+first shape with `slot 1 = 1` and a positive wall thickness in table `50` slot
+`57` is verified against the outer part result with reversed normals, and
+emitted as an unresolved shell with option `ironcad:thickness` and its verified
+solid as its tool body. A linked
 shape has the profile, the sweep definition, and the kernel record of the shape
 that it repeats, and is typed under the same conditions where that shape is
 typed.

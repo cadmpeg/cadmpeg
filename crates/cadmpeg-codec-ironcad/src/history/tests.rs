@@ -539,3 +539,188 @@ fn a_linked_shape_is_the_sweep_that_it_repeats_at_its_own_place() {
     assert!(native(vec![boxed(1, block(), -25.0), linked(-25.0, 3)]));
     assert!(native(vec![boxed(5, Shape::Part, -25.0), linked(-25.0, 5)]));
 }
+
+#[test]
+fn a_linked_cut_at_index_zero_is_dropped() {
+    let mut cut = block();
+    if let Shape::Sweep {
+        swept: Some(swept), ..
+    } = &mut cut
+    {
+        swept.removes = true;
+    }
+    let linked = FeatureObject {
+        source: Some(1),
+        ..boxed(2, Shape::Other, -25.0)
+    };
+    let (ir, held) = history(vec![linked, boxed(1, cut, -25.0)]);
+    assert_eq!(held, None);
+    assert!(matches!(operation(&ir, 0), FeatureOperation::Native { .. }));
+}
+
+#[test]
+fn a_reflected_placement_keeps_the_sketch_frame_right_handed() {
+    let reflect_x = Transform::affine([
+        [-1.0, 0.0, 0.0, 25.0],
+        [0.0, 1.0, 0.0, -20.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .unwrap();
+    let mirrored_shape = FeatureObject {
+        placement: Some(reflect_x),
+        ..boxed(1, block(), 0.0)
+    };
+    let blend = boxed(
+        6,
+        Shape::EdgeTreatment {
+            kind: Some(3),
+            sizes: [None; 2],
+        },
+        0.0,
+    );
+    let (ir, _) = history(vec![mirrored_shape, blend]);
+    let FeatureOperation::Extrude(_) = operation(&ir, 0) else {
+        panic!("a reflected sweep is still an extrude");
+    };
+    let [sketch] = &ir.design.sketches[..] else {
+        panic!("one sketch");
+    };
+    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("placed sketch plane");
+    };
+    let frame = plane.resolved.as_ref().expect("resolved frame");
+    assert!(
+        frame.to_transform().is_proper_rigid(),
+        "sketch frame must be right-handed"
+    );
+    let x_max = ir
+        .design
+        .sketch_entities
+        .iter()
+        .filter_map(|entity| match &entity.definition {
+            EntityDefinition::Free(PlanarCurve::Line { start, end }) => {
+                Some(start.get().u.max(end.get().u))
+            }
+            _ => None,
+        })
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        x_max <= 0.0,
+        "mirrored sketch should live at negative u, got max u = {x_max}"
+    );
+}
+
+#[test]
+fn verified_loft_states_tool_solid_and_settles_record() {
+    let blend = boxed(
+        6,
+        Shape::EdgeTreatment {
+            kind: Some(3),
+            sizes: [None; 2],
+        },
+        0.0,
+    );
+    let loft = boxed(
+        8,
+        Shape::Loft {
+            removes: Some(false),
+        },
+        -25.0,
+    );
+    let (ir, held) = history(vec![blend, loft]);
+    assert!(held.is_some());
+    let FeatureOperation::Unresolved {
+        family: OperationFamily::Loft,
+        native_options,
+        ..
+    } = operation(&ir, 1)
+    else {
+        panic!("expected unresolved loft");
+    };
+    let removes: Vec<_> = native_options
+        .iter()
+        .map(|(key, value)| (key.as_str(), value))
+        .collect();
+    assert_eq!(
+        removes,
+        [(
+            "ironcad:removes",
+            &NativeOption::Bool(Dimension::Literal(false))
+        )]
+    );
+    assert_eq!(ir.design.evaluations.len(), 1);
+    assert!(matches!(
+        ir.design.evaluations[0].of,
+        Evaluated::Tool(ref id) if id.as_str() == "ironcad:design:feature#0-8"
+    ));
+}
+
+#[test]
+fn loft_without_sense_or_cut_loft_at_zero_stays_retained() {
+    let blend = boxed(
+        6,
+        Shape::EdgeTreatment {
+            kind: Some(3),
+            sizes: [None; 2],
+        },
+        0.0,
+    );
+    let (_, held) = history(vec![
+        blend.clone(),
+        boxed(8, Shape::Loft { removes: None }, -25.0),
+    ]);
+    assert_eq!(held, None);
+
+    let (_, held) = history(vec![
+        boxed(
+            8,
+            Shape::Loft {
+                removes: Some(true),
+            },
+            -25.0,
+        ),
+        blend,
+    ]);
+    assert_eq!(held, None);
+}
+
+#[test]
+fn shell_emits_thickness_and_stays_retained_when_unverified() {
+    let blend = boxed(
+        6,
+        Shape::EdgeTreatment {
+            kind: Some(3),
+            sizes: [None; 2],
+        },
+        0.0,
+    );
+    let (ir, held) = history(vec![
+        boxed(
+            3,
+            Shape::Shell {
+                thickness: Some(1.0),
+            },
+            -25.0,
+        ),
+        blend.clone(),
+    ]);
+    assert_eq!(held, None);
+    let FeatureOperation::Unresolved {
+        family: OperationFamily::Shell,
+        native_options,
+        ..
+    } = operation(&ir, 0)
+    else {
+        panic!("expected unresolved shell");
+    };
+    assert!(native_options
+        .iter()
+        .any(|(key, _)| key.as_str() == "ironcad:thickness"));
+
+    // At index != 0 without a thickness, a shell must not verify.
+    let (_, held) = history(vec![
+        blend,
+        boxed(3, Shape::Shell { thickness: None }, -25.0),
+    ]);
+    assert_eq!(held, None);
+}

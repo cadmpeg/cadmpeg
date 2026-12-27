@@ -254,14 +254,14 @@ pub(crate) fn body_map(
 
 pub(crate) struct ProducerRecords<'a> {
     sources: HashMap<String, Option<&'a super::PmDcFeature>>,
-    labels: HashMap<(&'a str, Option<u32>), Option<&'a super::PmDcFeatureLabel>>,
+    labels: HashMap<(&'a str, Option<u32>), Option<&'a crate::label::PmDcFeatureLabel>>,
     properties: HashMap<(&'a str, u32), Option<&'a PmDcFeatureProperty>>,
 }
 
 impl<'a> ProducerRecords<'a> {
     pub(crate) fn new(
         features: &'a [super::PmDcFeature],
-        labels: &'a [super::PmDcFeatureLabel],
+        labels: &'a [crate::label::PmDcFeatureLabel],
         properties: &'a [PmDcFeatureProperty],
     ) -> Self {
         Self {
@@ -498,7 +498,7 @@ pub(crate) fn name_bodies(
             }
         }
     }
-    let mut labels: HashMap<(&str, u32), Vec<&super::PmDcFeatureLabel>> = HashMap::new();
+    let mut labels: HashMap<(&str, u32), Vec<&crate::label::PmDcFeatureLabel>> = HashMap::new();
     for label in &inventory.labels {
         if let Some(owner) = label.header.owner.record_ordinal() {
             labels

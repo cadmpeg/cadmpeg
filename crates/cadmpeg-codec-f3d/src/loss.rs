@@ -196,6 +196,7 @@ pub(crate) enum F3dLossCode {
     SketchGeometryGroupMemberUnlisted,
     SketchGeometryGroupMemberUnbacklinked,
     ComponentInsertUnplaced,
+    ComponentInsertCurrentPoseAssumed,
     ComponentInsertOrderUnknown,
     ComponentInsertContainerAssumed,
     ComponentInsertLegacyFrameAssumed,
@@ -475,6 +476,8 @@ pub(crate) enum F3dLossCode {
     /// those of version 2.
     MeshCombineVersionAssumed,
     FeatureScopeEnvelopeSuperseded,
+    /// A record of a registered feature type has no admitted scope frame.
+    FeatureScopeEnvelopeUnparsed,
     ParameterUnprojected,
     ParameterTrailerFlagUninterpreted,
     /// Decoded parameters set the uninterpreted header flag at offset 21.
@@ -534,6 +537,7 @@ pub(crate) enum F3dLossCode {
     HistoryNewComponentUnread,
     HistoryNewComponentStepFlagAssumed,
     HistoryNewComponentFormAssumed,
+    HistoryExternalDeriveLayoutAssumed,
     HistoryStateUnread,
     HistoryStatesUnread,
     HistoryStateBodyOmitted,
@@ -630,6 +634,9 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeShapeTargetOrdinalAssumed,
     FeatureExtrudeOpaqueDistanceWordAssumed,
     FeatureExtrudeStartFaceAbsentAssumed,
+    /// An Extrude starts in the plane through the vertex or the sketch point
+    /// that its start group selects (DR-480).
+    FeatureExtrudeStartPointAssumed,
     FeatureExtrudeStartOffsetDirectionAssumed,
     /// An Extrude whose stored profile normal is opposite to its Sketch runs to
     /// the side of its stored caps, against its signed distance (DR-4697).
@@ -835,11 +842,11 @@ pub(crate) enum F3dLossCode {
     FeatureSplitToolFaceUnresolved,
     FeatureSplitSketchNormalAssumed,
     FeatureSelectionSketchOrBodyAssumed,
-    /// A `DerivedContext` record that a feature links is read in the form
-    /// that the version of its base type is assumed to select. The document
-    /// that it names is read as the source of its derive, and a body element
-    /// with the source identity of the root component element as a body in
-    /// it. Records are read as naming one
+    /// A derive record that a feature links is read in the form that the
+    /// version of its type, or of its base type, is assumed to select. The
+    /// document that it names is read as the source of its derive, and a body
+    /// element with the source identity of the root component element as a
+    /// body in it. Records are read as naming one
     /// document, one of several definitions as that document, or none.
     FeatureDerivedSourceAssumed,
     FeatureSurfaceExtendDistanceNonpositive,
@@ -997,6 +1004,12 @@ pub(crate) enum F3dLossCode {
     DesignIntentUndecoded,
     DesignIntentUnreadable,
     BodyDisplayNameAmbiguous,
+    BodyMapUnread,
+    BodyMapBlobUnmatched,
+    BodySelectorAmbiguous,
+    BodyOwnersUnread,
+    BodyPresentationUnread,
+    BodyVisibilityAmbiguous,
     BodyDisplayNameAssumed,
     BodyPresentationOwnerUnresolved,
     BodyPhysicalMaterialUnresolved,
@@ -1185,6 +1198,9 @@ impl F3dLossCode {
                 "sketch.geometry-group-member-unbacklinked"
             }
             Self::ComponentInsertUnplaced => "assembly.component-insert-unplaced",
+            Self::ComponentInsertCurrentPoseAssumed => {
+                "assembly.component-insert-current-pose-assumed"
+            }
             Self::ComponentInsertOrderUnknown => "assembly.component-insert-order-unknown",
             Self::ComponentInsertContainerAssumed => "assembly.component-insert-container-assumed",
             Self::ComponentDefinitionRevised => "assembly.component-definition-revised",
@@ -1493,6 +1509,7 @@ impl F3dLossCode {
             Self::FeatureChamferSetConflict => "feature.chamfer-set-conflict",
             Self::FeatureChamferSetLayoutAssumed => "feature.chamfer-set-layout-assumed",
             Self::FeatureScopeEnvelopeSuperseded => "feature.scope-envelope-superseded",
+            Self::FeatureScopeEnvelopeUnparsed => "feature.scope-envelope-unparsed",
             Self::FeaturePointDirectionInputsUnrepresented => {
                 "feature.point-direction-inputs-unrepresented"
             }
@@ -1593,6 +1610,7 @@ impl F3dLossCode {
             Self::HistoryNewComponentUnread => "history.new-component-unread",
             Self::HistoryNewComponentStepFlagAssumed => "history.new-component-step-flag-assumed",
             Self::HistoryNewComponentFormAssumed => "history.new-component-form-assumed",
+            Self::HistoryExternalDeriveLayoutAssumed => "history.external-derive-layout-assumed",
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStatesUnread => "history.states-unread",
             Self::HistoryStateBodyOmitted => "history.state-body-omitted",
@@ -1722,6 +1740,7 @@ impl F3dLossCode {
             Self::FeatureExtrudeStartFaceAbsentAssumed => {
                 "feature.extrude-start-face-absent-assumed"
             }
+            Self::FeatureExtrudeStartPointAssumed => "feature.extrude-start-point-assumed",
             Self::FeatureExtrudeStartOffsetDirectionAssumed => {
                 "feature.extrude-start-offset-direction-assumed"
             }
@@ -2200,6 +2219,12 @@ impl F3dLossCode {
             Self::DesignIntentUndecoded => "design.intent-undecoded",
             Self::DesignIntentUnreadable => "design.intent-unreadable",
             Self::BodyDisplayNameAmbiguous => "design.body-display-name-ambiguous",
+            Self::BodyMapUnread => "design.body-map-unread",
+            Self::BodyMapBlobUnmatched => "design.body-map-blob-unmatched",
+            Self::BodySelectorAmbiguous => "geometry.body-selector-ambiguous",
+            Self::BodyOwnersUnread => "design.body-owners-unread",
+            Self::BodyPresentationUnread => "design.body-presentation-unread",
+            Self::BodyVisibilityAmbiguous => "design.body-visibility-ambiguous",
             Self::BodyDisplayNameAssumed => "design.body-display-name-assumed",
             Self::BodyPresentationOwnerUnresolved => "design.body-presentation-owner-unresolved",
             Self::BodyPhysicalMaterialUnresolved => "design.body-physical-material-unresolved",
@@ -2449,6 +2474,7 @@ impl F3dLossCode {
             | Self::SketchGeometryGroupMemberUnlisted
             | Self::SketchGeometryGroupMemberUnbacklinked
             | Self::ComponentInsertUnplaced
+            | Self::ComponentInsertCurrentPoseAssumed
             | Self::ComponentInsertOrderUnknown
             | Self::ComponentInsertContainerAssumed
             | Self::ComponentInsertLegacyFrameAssumed
@@ -2649,6 +2675,7 @@ impl F3dLossCode {
             | Self::FeatureChamferSetConflict
             | Self::FeatureChamferSetLayoutAssumed
             | Self::FeatureScopeEnvelopeSuperseded
+            | Self::FeatureScopeEnvelopeUnparsed
             | Self::ParameterUnprojected
             | Self::ParameterOwnerUnparsed
             | Self::ParameterOwnerUnrecognized
@@ -2699,6 +2726,7 @@ impl F3dLossCode {
             | Self::HistoryNewComponentUnread
             | Self::HistoryNewComponentStepFlagAssumed
             | Self::HistoryNewComponentFormAssumed
+            | Self::HistoryExternalDeriveLayoutAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -2781,6 +2809,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
+            | Self::FeatureExtrudeStartPointAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
             | Self::FeatureExtrudeDirectionByCapsAssumed
             | Self::FeatureExtrudeOpposedNormalAssumed
@@ -3054,6 +3083,12 @@ impl F3dLossCode {
             | Self::ContainerDirectoryRecovered
             | Self::UnindexedRecordsRetained
             | Self::BodyDisplayNameAmbiguous
+            | Self::BodyMapUnread
+            | Self::BodyMapBlobUnmatched
+            | Self::BodySelectorAmbiguous
+            | Self::BodyOwnersUnread
+            | Self::BodyPresentationUnread
+            | Self::BodyVisibilityAmbiguous
             | Self::BodyDisplayNameAssumed
             | Self::WorkPlaneDisplayNameAmbiguous
             | Self::WorkPlaneDisplayNameUndecoded
@@ -3437,6 +3472,7 @@ impl F3dLossCode {
             | Self::FeatureChamferSetConflict
             | Self::FeatureChamferSetLayoutAssumed
             | Self::FeatureScopeEnvelopeSuperseded
+            | Self::FeatureScopeEnvelopeUnparsed
             | Self::ParameterUnprojected
             | Self::ParameterOwnerUnrecognized
             | Self::ParameterTrailerFlagUninterpreted
@@ -3471,6 +3507,7 @@ impl F3dLossCode {
             | Self::HistoryNewComponentUnread
             | Self::HistoryNewComponentStepFlagAssumed
             | Self::HistoryNewComponentFormAssumed
+            | Self::HistoryExternalDeriveLayoutAssumed
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
@@ -3548,6 +3585,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeShapeTargetOrdinalAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
+            | Self::FeatureExtrudeStartPointAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
             | Self::FeatureExtrudeDirectionByCapsAssumed
             | Self::FeatureExtrudeOpposedNormalAssumed
@@ -3824,6 +3862,7 @@ impl F3dLossCode {
             | Self::LocalOccurrenceExpansionLimit
             | Self::LocalOccurrenceUnplaced
             | Self::ComponentInsertUnplaced
+            | Self::ComponentInsertCurrentPoseAssumed
             | Self::ComponentInsertOrderUnknown
             | Self::ComponentInsertContainerAssumed
             | Self::ComponentInsertLegacyFrameAssumed
@@ -3877,6 +3916,12 @@ impl F3dLossCode {
             | Self::MeshAttributeNotTransferred
             | Self::TsplineRadialMapUnresolved
             | Self::BodyDisplayNameAmbiguous
+            | Self::BodyMapUnread
+            | Self::BodyMapBlobUnmatched
+            | Self::BodySelectorAmbiguous
+            | Self::BodyOwnersUnread
+            | Self::BodyPresentationUnread
+            | Self::BodyVisibilityAmbiguous
             | Self::BodyDisplayNameAssumed
             | Self::WorkPlaneDisplayNameAmbiguous
             | Self::WorkPlaneDisplayNameUndecoded => LossTaxonomy::AttributesNotTransferred,
@@ -3955,6 +4000,9 @@ impl F3dLossCode {
     const fn strict_floor(self) -> Option<Severity> {
         match self {
             Self::SketchOwnerConflict
+            | Self::BodyMapBlobUnmatched
+            | Self::BodyMapUnread
+            | Self::BodySelectorAmbiguous
             | Self::DesignIntentUnreadable
             | Self::ContainerDirectoryRecovered => Some(Severity::Warning),
             _ => None,
@@ -3994,7 +4042,10 @@ mod tests {
     use super::F3dLossCode;
     use std::collections::BTreeSet;
 
-    const FLOOR_CODES: [F3dLossCode; 3] = [
+    const FLOOR_CODES: [F3dLossCode; 6] = [
+        F3dLossCode::BodyMapBlobUnmatched,
+        F3dLossCode::BodyMapUnread,
+        F3dLossCode::BodySelectorAmbiguous,
         F3dLossCode::SketchOwnerConflict,
         F3dLossCode::DesignIntentUnreadable,
         F3dLossCode::ContainerDirectoryRecovered,
@@ -4170,6 +4221,7 @@ mod tests {
                 "sketch.geometry-group-member-unlisted",
                 "sketch.geometry-group-member-unbacklinked",
                 "assembly.component-insert-unplaced",
+                "assembly.component-insert-current-pose-assumed",
                 "assembly.component-insert-order-unknown",
                 "assembly.component-insert-container-assumed",
                 "assembly.legacy-insert-frame-assumed",
@@ -4412,6 +4464,7 @@ mod tests {
                 "feature.mesh-cut-side-assumed",
                 "feature.mesh-combine-version-assumed",
                 "feature.scope-envelope-superseded",
+                "feature.scope-envelope-unparsed",
                 "parameter.unprojected",
                 "parameter.trailer-flag-uninterpreted",
                 "parameter.header-flag-uninterpreted",
@@ -4468,6 +4521,7 @@ mod tests {
                 "history.new-component-unread",
                 "history.new-component-step-flag-assumed",
                 "history.new-component-form-assumed",
+                "history.external-derive-layout-assumed",
                 "history.state-unread",
                 "history.states-unread",
                 "history.state-body-omitted",
@@ -4552,6 +4606,7 @@ mod tests {
                 "feature.extrude-shape-target-ordinal-assumed",
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
+                "feature.extrude-start-point-assumed",
                 "feature.extrude-start-offset-direction-assumed",
                 "feature.extrude-direction-by-caps-assumed",
                 "feature.extrude-opposed-normal-assumed",
@@ -4884,6 +4939,12 @@ mod tests {
                 "design.intent-undecoded",
                 "design.intent-unreadable",
                 "design.body-display-name-ambiguous",
+                "design.body-map-unread",
+                "design.body-map-blob-unmatched",
+                "geometry.body-selector-ambiguous",
+                "design.body-owners-unread",
+                "design.body-presentation-unread",
+                "design.body-visibility-ambiguous",
                 "design.body-display-name-assumed",
                 "design.body-presentation-owner-unresolved",
                 "design.body-physical-material-unresolved",

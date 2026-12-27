@@ -17,12 +17,12 @@ use cadmpeg_container::ArchiveSnapshot;
 use cadmpeg_core::decode::{
     u64_from_index, DecodeArena, DecodeContext, DecodePolicy, ResourceLimits,
 };
-use cadmpeg_core::CodecError;
 use cadmpeg_ir::hash::sha256_hex;
 
-use super::container::{self, shell_quote, ContainerKind};
+use super::container::{self, shell_quote, Container, ContainerKind};
 use super::diff::{self, DiffSummary};
 use super::CountLimit;
+use crate::application::refusal::prefer_resource_limit;
 
 #[derive(Clone, Copy)]
 pub(super) struct Input<'a> {
@@ -31,17 +31,10 @@ pub(super) struct Input<'a> {
 }
 
 /// The container kind both inputs share, from their prefixes.
-///
-/// A ZIP archive starts with a local file header or, when empty, with the end
-/// record.
 pub(super) fn shared_container(a: &[u8], b: &[u8]) -> Option<ContainerKind> {
     let kind = |bytes: &[u8]| match container::detect(bytes) {
         ContainerKind::Cfb => Some(ContainerKind::Cfb),
-        ContainerKind::Zip
-            if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") =>
-        {
-            Some(ContainerKind::Zip)
-        }
+        ContainerKind::Zip if ArchiveSnapshot::starts_archive(bytes) => Some(ContainerKind::Zip),
         ContainerKind::Zip => None,
     };
     match (kind(a), kind(b)) {
@@ -170,7 +163,7 @@ fn runs_json(summary: &DiffSummary) -> Vec<serde_json::Value> {
 }
 
 fn report(payload: &serde_json::Value) -> Result<String> {
-    let mut rendered = crate::commands::reporting::command_report_json("inspect", payload)?;
+    let mut rendered = crate::reporting::command_report_json("inspect", payload)?;
     rendered.push('\n');
     Ok(rendered)
 }
@@ -387,10 +380,10 @@ fn load_members<'a>(
 ) -> Result<BTreeMap<String, Member<'a>>> {
     let policy = DecodePolicy { limits };
     let (ctx, root) = DecodeContext::from_root_bytes(input.bytes, arena, &policy)?;
-    let loaded = match kind {
-        ContainerKind::Cfb => cfb_members(&ctx, root),
-        ContainerKind::Zip => zip_members(&ctx, root),
-    };
+    let loaded = container::open(&ctx, root, kind).and_then(|container| match container {
+        Container::Cfb(snapshot) => cfb_members(&ctx, &snapshot),
+        Container::Zip(snapshot) => zip_members(&ctx, &snapshot),
+    });
     prefer_resource_limit(loaded, ctx.finish_session()).with_context(|| {
         format!(
             "reading {} as a {} container; `--bytes` compares the raw bytes",
@@ -402,56 +395,39 @@ fn load_members<'a>(
 
 fn cfb_members<'a>(
     ctx: &DecodeContext<'a>,
-    root: cadmpeg_core::decode::View<'a>,
+    snapshot: &CompoundSnapshot<'a>,
 ) -> Result<BTreeMap<String, Member<'a>>> {
-    let snapshot = CompoundSnapshot::new(ctx, root)
-        .map_err(|error| lift(error, "reading the CFB directory"))?;
     let mut members = BTreeMap::new();
     for entry in snapshot.entries() {
-        let name = entry.path().to_owned();
         let member = match entry {
             CompoundEntry::Storage(_) => Member {
                 kind: MemberKind::Storage,
                 bytes: None,
             },
-            CompoundEntry::Stream(stream) => {
-                let view = snapshot
-                    .open(ctx, stream)
-                    .map_err(|error| lift_member(error, "stream", stream.path()))?;
-                Member {
-                    kind: MemberKind::Stream,
-                    bytes: Some(view.window()),
-                }
-            }
+            CompoundEntry::Stream(stream) => Member {
+                kind: MemberKind::Stream,
+                bytes: Some(container::open_stream(ctx, snapshot, stream)?),
+            },
         };
-        insert_member(&mut members, name, member)?;
+        insert_member(&mut members, entry.path().to_owned(), member)?;
     }
     Ok(members)
 }
 
 fn zip_members<'a>(
     ctx: &DecodeContext<'a>,
-    root: cadmpeg_core::decode::View<'a>,
+    snapshot: &ArchiveSnapshot<'a>,
 ) -> Result<BTreeMap<String, Member<'a>>> {
-    let snapshot = ArchiveSnapshot::new(ctx, root)
-        .map_err(|error| lift(error, "reading the ZIP central directory"))?;
     if let Some(reason) = snapshot.recovery_reason() {
         bail!("reading the ZIP central directory: {reason}");
     }
     let mut members = BTreeMap::new();
     for entry in snapshot.entries() {
-        let name = entry.name.clone();
-        let view = snapshot
-            .open(ctx, &name)
-            .map_err(|error| lift_member(error, "entry", &name))?;
-        insert_member(
-            &mut members,
-            name,
-            Member {
-                kind: MemberKind::Entry,
-                bytes: Some(view.window()),
-            },
-        )?;
+        let member = Member {
+            kind: MemberKind::Entry,
+            bytes: Some(container::open_entry(ctx, snapshot, &entry.name)?),
+        };
+        insert_member(&mut members, entry.name.clone(), member)?;
     }
     Ok(members)
 }
@@ -470,29 +446,6 @@ fn insert_member<'a>(
             bail!("duplicate member name {}", shell_quote(slot.key()))
         }
     }
-}
-
-fn prefer_resource_limit<T>(loaded: Result<T>, finished: Result<(), CodecError>) -> Result<T> {
-    match (loaded, finished) {
-        (Err(error), _) if is_resource_limit(&error) => Err(error),
-        (_, Err(error @ CodecError::ResourceLimit(_))) => Err(error.into()),
-        (loaded, _) => loaded,
-    }
-}
-
-fn is_resource_limit(error: &anyhow::Error) -> bool {
-    matches!(
-        error.downcast_ref::<CodecError>(),
-        Some(CodecError::ResourceLimit(_))
-    )
-}
-
-fn lift(error: CodecError, context: &str) -> anyhow::Error {
-    anyhow::Error::from(error).context(context.to_owned())
-}
-
-fn lift_member(error: CodecError, kind: &str, name: &str) -> anyhow::Error {
-    anyhow::Error::from(error).context(format!("opening {kind} {}", shell_quote(name)))
 }
 
 fn partition(

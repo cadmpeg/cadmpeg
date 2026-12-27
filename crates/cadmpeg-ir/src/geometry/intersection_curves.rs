@@ -13,9 +13,18 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// One paired surface and parameter-space curve in an intcurve construction.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct IntcurveSupportSide {
     /// Supporting surface, absent for the native `null_surface` sentinel.
     #[serde(
@@ -106,6 +115,7 @@ impl IntcurveSupportSide {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "LawCurveVersionFormWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct LawCurveVersionForm {
     /// Serializer version stamp emitted after the subtype name.
     pub(super) stamp: i64,
@@ -174,6 +184,7 @@ impl LawCurveVersionForm {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[serde(try_from = "IntcurveSupportContextWire")]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct IntcurveSupportContext {
     pub(super) sides: [IntcurveSupportSide; 2],
     pub(super) parameter_range: crate::topology::ParameterInterval,
@@ -335,6 +346,7 @@ impl IntcurveSupportContext {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "TolerantIntersectionConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TolerantIntersectionConstruction {
     pub(super) supports: [SurfaceId; 2],
     pub(super) endpoints: [FinitePoint3; 2],
@@ -425,6 +437,7 @@ impl TolerantIntersectionConstruction {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "TolerantIntersectionParameterizationWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TolerantIntersectionParameterization {
     /// Coincident support charts in support order.
     pub pcurves: [PcurveGeometry; 2],

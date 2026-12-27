@@ -37,7 +37,7 @@ use crate::topology::EdgeCarrier;
 const STEPS: u8 = 16;
 
 /// The radius that a blend proves along its edge or chain.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, cadmpeg_derive::New)]
 pub struct ProvenRadius {
     /// How the radius runs over the length from the start to the end.
     pub law: Interpolation,

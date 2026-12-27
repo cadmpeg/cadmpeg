@@ -84,6 +84,29 @@ impl FeatureWalker<'_, '_> {
         }
     }
 
+    /// Whether the solved frame of `plane` lies midway between the two faces
+    /// that its one input selects.
+    pub(super) fn is_midway(&self, plane: &Construction<kinds::Plane>) -> bool {
+        let (Some(solved), [input]) = (&plane.resolved, plane.inputs.as_slice()) else {
+            return false;
+        };
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            return false;
+        };
+        let Picks::Named(members) = &selection.picks else {
+            return false;
+        };
+        let faces = members
+            .as_slice()
+            .iter()
+            .map(|pick| match pick.resolved.as_deref() {
+                Some([EntityRef::Face(face)]) => Some(face),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>();
+        faces.is_some_and(|faces| faces.len() == 2 && self.plane_fits(solved, input, &faces))
+    }
+
     fn settle_faces<K: ConstructionKind>(
         &mut self,
         construction: &mut Construction<K>,

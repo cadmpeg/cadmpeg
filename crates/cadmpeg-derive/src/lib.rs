@@ -10,10 +10,16 @@
 //!   reading payloads through `cadmpeg_core::tagged`.
 //! - `#[derive(StructuralOrd)]` derives
 //!   `cadmpeg_ir::structural_order::StructuralOrd` from the type declaration.
+//! - `#[derive(Identities)]` generates the walks over the identities and the
+//!   numbers of a CADIR record.
+//! - `#[derive(New)]` generates the constructor `new`, which takes the fields
+//!   that a record must state and leaves each optional field unstated.
 
 use proc_macro::{Delimiter, LexError, TokenStream, TokenTree};
 
 mod attrs;
+mod identities;
+mod new;
 mod structural;
 mod tagged;
 
@@ -52,6 +58,43 @@ pub fn structural_ord(input: TokenStream) -> TokenStream {
 #[proc_macro_derive(OneZero, attributes(one_zero))]
 pub fn one_zero(input: TokenStream) -> TokenStream {
     tokens(structural::derive_one_zero(input))
+}
+
+/// Derives the walks of `cadmpeg_ir` over the identities and the numbers of a
+/// record. `#[identities(none)]` on a type states that it holds no identity;
+/// its numbers then need `OneZero`. `#[identities(literal)]` on a field keeps
+/// the field's text when identities are renamed.
+#[proc_macro_derive(Identities, attributes(identities))]
+pub fn identities(input: TokenStream) -> TokenStream {
+    tokens(identities::derive(input))
+}
+
+/// Derives `new`, which takes each required field in declared order and leaves
+/// each optional one unstated.
+///
+/// ```
+/// #[derive(cadmpeg_derive::New)]
+/// struct Edge {
+///     id: u32,
+///     name: Option<String>,
+///     uses: Vec<u32>,
+/// }
+///
+/// let edge = Edge { uses: vec![1], ..Edge::new(7) };
+/// assert_eq!((edge.id, edge.name, edge.uses), (7, None, vec![1]));
+/// ```
+///
+/// A record without an optional field has no use for it:
+///
+/// ```compile_fail
+/// #[derive(cadmpeg_derive::New)]
+/// struct Point {
+///     x: f64,
+/// }
+/// ```
+#[proc_macro_derive(New)]
+pub fn new_record(input: TokenStream) -> TokenStream {
+    tokens(new::derive(input))
 }
 
 fn tokens(expanded: Result<String, String>) -> TokenStream {

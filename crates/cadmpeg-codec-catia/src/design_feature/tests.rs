@@ -8,13 +8,13 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 
-use crate::decode::ModelingGraphScope;
 use crate::native::named_records::NamedRecords;
 use crate::native::{
     CatiaDesignClass, CatiaDesignObject, CatiaDesignObjectRelation,
     CatiaDesignObjectRelationSource, CatiaNative, CatiaObjectOwner, CatiaObjectRecord,
     CatiaObjectRecordReferenceSource,
 };
+use crate::object_graph::ModelingGraphScope;
 use crate::object_graph::ObjectPayload;
 use crate::object_graph::PayloadField;
 use crate::operation::{Operation, Record};
@@ -219,7 +219,7 @@ fn compact_entity(
         body: crate::native::entity_record::CatiaEntityRecordBody::empty_nested(),
         definition_schema_selections: Vec::new(),
         compact_class: Some(crate::native::feature_tree::CatiaCompactClass {
-            token: crate::native::feature_tree::CatiaFieldToken::Tag(0x40),
+            token: crate::wire::tokens::CatiaFieldToken::Tag(0x40),
             ordinal: 12,
             entry: "class-entry".to_string(),
             name: class.to_string(),

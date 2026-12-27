@@ -1033,3 +1033,39 @@ fn revolve_without_stated_sketch_emits_extent_loss_and_marks_unstated() {
 }
 
 mod profile_side;
+
+#[test]
+fn a_protrusion_after_an_unreadable_feature_still_joins() {
+    use crate::feature_list::{Kind, Listed};
+    let entry = |object, kind| Listed {
+        object,
+        kind,
+        suppressed: Some(false),
+    };
+    let result = extrusion(EXTRUDE, 13.0, 1.0, Slot::Double(0.01));
+    let boolean_after = |before: Option<Listed>| {
+        let mut ir = result.ir().clone();
+        let feature = &mut ir.design.features[0];
+        let object = 10;
+        assert_eq!(feature.id, crate::feature_list::feature_id(object));
+        feature
+            .definition
+            .operation
+            .solid_output_mut()
+            .unwrap()
+            .boolean = Some(Boolean::Apply {
+            op: BooleanOp::Join,
+            targets: None,
+        });
+        let protrusion = entry(object, Kind::Function(Some(EXTRUDE.to_owned())));
+        let listed: Vec<Listed> = before.into_iter().chain([protrusion]).collect();
+        super::create_first_body(&listed, &mut ir);
+        let operation = &mut ir.design.features[0].definition.operation;
+        operation.solid_output_mut().unwrap().boolean.take()
+    };
+    assert_eq!(boolean_after(None), Some(Boolean::NewBody));
+    assert!(matches!(
+        boolean_after(Some(entry(9, Kind::Unreadable))),
+        Some(Boolean::Apply { .. })
+    ));
+}

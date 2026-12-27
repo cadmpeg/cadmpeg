@@ -103,12 +103,21 @@ pub struct SegmentTypeData {
 }
 
 impl SegmentTypeData {
-    /// Whether this row registers the type GUID, in any letter case, at
-    /// `version` from `module`.
-    pub fn is_registered_as(&self, (guid, version, module): (&str, u32, &str)) -> bool {
+    /// Whether this row registers the type GUID, in any letter case.
+    pub fn is_type(&self, guid: &str) -> bool {
         self.type_guid.as_str().eq_ignore_ascii_case(guid)
-            && self.version == version
-            && self.module == module
+    }
+
+    /// Whether this row names the base type GUID, in any letter case.
+    pub fn has_base(&self, guid: &str) -> bool {
+        self.base_type_guid
+            .value()
+            .is_some_and(|base| base.as_str().eq_ignore_ascii_case(guid))
+    }
+
+    /// Whether this row registers the type GUID at `version` from `module`.
+    pub fn is_registered_as(&self, (guid, version, module): (&str, u32, &str)) -> bool {
+        self.is_type(guid) && self.version == version && self.module == module
     }
 }
 

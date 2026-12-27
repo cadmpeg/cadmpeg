@@ -2,7 +2,6 @@
 //! Feature dependency graphs, affected ids, and link reconciliation.
 
 use super::super::surfaces::prototypes::unique_surface_prototype_associations;
-use super::super::uniqueness::exactly_one;
 use super::knit::surface_transition_dependencies;
 use crate::container::ContainerScan;
 use crate::decode::build::ir_features::refresh_feature_outputs;
@@ -11,6 +10,7 @@ use crate::decode::sketch_transfer::recipe::{
 };
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::feature::rows::agreed_feature_affected_ids;
+use crate::uniqueness::exactly_one;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;

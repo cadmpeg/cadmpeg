@@ -8,7 +8,7 @@ use cadmpeg_ir::ids::{AdmittedPrefix, Identity};
 use cadmpeg_ir::topology::Sense;
 
 use super::geometry::is_stream_delimiter;
-use super::FastMap;
+use crate::fast_hash::FastMap;
 use crate::ids::IdFormat;
 use crate::sab::{Record, Token, TokenSlice};
 
@@ -304,7 +304,7 @@ impl RecordTableView {
                 _ => {
                     let mut map = FastMap::with_capacity_and_hasher(
                         len,
-                        cadmpeg_ir::index::FastBuildHasher::default(),
+                        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
                     );
                     for (pos, &idx) in indices.iter().enumerate() {
                         let pos_u32 = u32::try_from(pos).map_err(|_| {
@@ -458,7 +458,7 @@ impl ReachableBits {
     #[cfg(test)]
     pub(super) fn from_reachable(view: &RecordTableView, reach: &super::Reachable) -> Self {
         let mut out = Self::new(view, reach.neutral);
-        let mark_set = |out: &mut Self, set: &super::FastSet<i64>, flag: u32| {
+        let mark_set = |out: &mut Self, set: &crate::fast_hash::FastSet<i64>, flag: u32| {
             for &idx in set {
                 if let Some(pos) = view.pos_of(idx) {
                     out.insert(pos, flag);

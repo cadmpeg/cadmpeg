@@ -5,7 +5,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::{Transform, Turn};
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::design::components::neutral_affine;
+use crate::design::components::neutral_motion;
 
 pub(crate) mod binding;
 
@@ -37,7 +37,7 @@ pub(crate) enum FaceMotion {
 pub(crate) fn move_face_motion(transform: &[[f64; 4]; 4]) -> Option<FaceMotion> {
     use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint3, ProperRigidTransform};
 
-    let transform = neutral_affine(*transform)?;
+    let transform = neutral_motion(*transform)?;
     let rows = transform.affine_rows();
     let translation = Vector3::new(rows[0][3], rows[1][3], rows[2][3]);
     let rotation = ProperRigidTransform::new(transform).and_then(|rigid| rigid.axis_angle());

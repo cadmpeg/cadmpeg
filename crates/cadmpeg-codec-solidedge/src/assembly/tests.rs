@@ -353,6 +353,27 @@ fn structure_list_with_a_truncated_node_states_nothing() {
     assert_eq!(count(&result, "assembly.visibility-unread"), 1);
 }
 
+#[test]
+fn a_structure_list_nested_past_the_depth_limit_keeps_the_occurrences() {
+    let limit = cadmpeg_core::decode::DecodePolicy::default()
+        .limits
+        .max_recursion_depth;
+    let mut item = structure_entry(SHOWN, 7, None);
+    for _ in 0..=limit {
+        item = structure_node(20, None, &[item]);
+    }
+    let result = pair(Some(structure_items(&[
+        item,
+        structure_entry(SHOWN, 22, None),
+    ])));
+    let occurrences = occurrences(&result);
+    assert_eq!(occurrences.len(), 2);
+    assert!(occurrences
+        .iter()
+        .all(|occurrence| occurrence.suppressed.is_none() && occurrence.visible.is_none()));
+    assert_eq!(count(&result, "assembly.visibility-unread"), 1);
+}
+
 fn member<'a>(name: &'a str, listed: &'a [u32], ids: &[u32]) -> MemberSpec<'a> {
     MemberSpec {
         name,
@@ -586,6 +607,21 @@ fn a_visibility_node_past_the_stream_states_no_visibility() {
 }
 
 #[test]
+fn a_visibility_node_nested_past_the_depth_limit_keeps_the_occurrences() {
+    let limit = cadmpeg_core::decode::DecodePolicy::default()
+        .limits
+        .max_recursion_depth;
+    let mut words = vec![1, 0x8000_0000, 0];
+    for _ in 0..=limit {
+        words.extend([1, 0x8000_0000, 20]);
+    }
+    words.push(0);
+    let result = three_with_visibility_words(&words);
+    assert_eq!(visible_states(&result), [None; 3]);
+    assert_eq!(count(&result, "assembly.visibility-unread"), 1);
+}
+
+#[test]
 fn a_path_count_past_the_stream_reads_no_path() {
     use crate::layout::file_moniker_extension;
     let count: u32 = 0x8000_0000;
@@ -653,11 +689,30 @@ fn occurrence_grounding_states_are_transferred() {
         let scopes = &result.ir().design.scopes;
         assert_eq!(scopes.len(), 1);
         assert_eq!(scopes[0].occurrences[&occurrence.id].grounded, expected);
+        let unstated = expected.is_none().then_some(Unstated::Members);
+        assert_eq!(scopes[0].unstated, unstated);
         assert_eq!(
             count(&result, "assembly.grounding-unread"),
             usize::from(expected.is_none())
         );
     }
+}
+
+#[test]
+fn an_occurrence_that_does_not_read_marks_the_root_and_its_scope() {
+    let specs = [
+        OccurrenceSpec::at_identity(20, SITE),
+        OccurrenceSpec::at_identity(21, 999),
+    ];
+    let result = decode(assembly_document(&[20, 21], &specs, &[site()]));
+    assert_eq!(count(&result, "assembly.occurrence-unread"), 1);
+    let ir = result.ir();
+    assert_eq!(occurrences(&result).len(), 1);
+    let root = ir.model.product_definitions.iter();
+    let root = root.filter(|definition| !definition.occurrences.is_empty());
+    let marks: Vec<_> = root.map(|definition| definition.unstated).collect();
+    assert_eq!(marks, [Some(Unstated::Members)]);
+    assert_eq!(ir.design.scopes[0].unstated, Some(Unstated::Members));
 }
 
 #[test]

@@ -21,7 +21,7 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity, Witness};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::geometry::InlineSurface;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
@@ -342,6 +342,9 @@ pub(super) fn mirror(
     stored: Option<&DesignMirrorConstruction>,
     source: &mut Source<'_>,
 ) -> Option<FeatureOperation> {
+    if stored.is_some_and(|stored| stored.count_record_index.is_none()) {
+        source.unstated("the count");
+    }
     let feature = stored
         .and_then(|stored| stored.seed_feature_scope_record_index.as_ref())
         .and_then(|reference| seed_scope(reference.value, source))
@@ -832,7 +835,7 @@ fn reflection(stored: &DesignMirrorConstruction, source: &mut Source<'_>) -> Mir
                 .plane_selection_record_index
                 .unwrap_or(stored.plane_group_record_index);
             let mut pick = source.read.pick(source.scope, record);
-            let mut resolved = stored.plane.and_then(solved_plane);
+            let mut resolved = stored.plane.map(solved_plane);
             if resolved.is_some() && source.read.is_foreign_origin_plane(source.scope, record) {
                 resolved = resolved.and_then(|plane| placed(plane, placement));
                 if placement.is_none() {
@@ -1057,22 +1060,13 @@ fn placed(plane: PlaneValue, placement: Option<Transform>) -> Option<PlaneValue>
     })
 }
 
-fn solved_plane(plane: DesignPlane) -> Option<PlaneValue> {
+fn solved_plane(plane: DesignPlane) -> PlaneValue {
     let normal = plane.normal();
-    let n = Vector3::from(normal);
-    let [x, y, z] = [n.x.abs(), n.y.abs(), n.z.abs()];
-    let along = if x >= y && x >= z {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else if y >= z {
-        Vector3::new(0.0, 0.0, 1.0)
-    } else {
-        Vector3::new(1.0, 0.0, 0.0)
-    };
-    Some(PlaneValue {
+    PlaneValue {
         origin: plane.origin(),
         normal,
-        x_axis: UnitVector3::normalized(along - n.scale(along.dot(n)))?,
-    })
+        x_axis: cadmpeg_ir::units::reference::ReferenceRule::F3D_SOLVED_PLANE.direction(normal),
+    }
 }
 
 pub(super) fn path(
@@ -1159,6 +1153,9 @@ pub(super) fn path(
                 "the stored distance to the first instance is read as the step between all instances from the start point",
             );
         }
+    }
+    if stored.is_some_and(|stored| stored.suppressed.is_some()) {
+        source.unstated("the suppressed instances");
     }
     for (held, operand) in [
         (count.is_some(), "the count"),

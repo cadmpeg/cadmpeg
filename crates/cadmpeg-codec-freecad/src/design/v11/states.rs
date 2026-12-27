@@ -34,7 +34,6 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
-use cadmpeg_ir::design::edit::{EditError, ExtentIndex};
 use cadmpeg_ir::design::evaluation::{BaseChain, Evaluation, StateBase, StateContent, StateDelta};
 use cadmpeg_ir::design::feature::{builds_tool_body, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
@@ -49,12 +48,13 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
     BodyId, EdgeId, FaceId, ProceduralCurveId, ProceduralSurfaceId, ProductDefinitionId, ShellId,
     VertexId,
 };
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::queries::{EditError, ExtentIndex};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::schema::ArenaRecord;
@@ -167,12 +167,9 @@ impl Design {
             if current.is_none() && *kind == OrderedKind::Body {
                 continue;
             }
-            let tip = match current.map(|current| &scope.current[current].at) {
-                Some(Position::After(Member::Feature(feature))) => {
-                    members.iter().position(|member| member == feature)
-                }
-                _ => None,
-            };
+            let tip = current
+                .and_then(|current| scope.current[current].at.feature())
+                .and_then(|feature| members.iter().position(|member| member == feature));
             for (index, member) in members.iter().enumerate() {
                 member_of.insert(member.clone(), (bodies.len(), index));
             }
@@ -420,9 +417,7 @@ pub(crate) fn state(
                     &current.bodies,
                 )?))
             };
-            let mut base = if current
-                .is_some_and(|current| matches!(current.at, Position::After(Member::Feature(_))))
-            {
+            let mut base = if current.is_some_and(|current| current.at.feature().is_some()) {
                 None
             } else {
                 current_base()?

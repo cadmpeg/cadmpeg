@@ -4,9 +4,10 @@
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_operand_history::historical_face_id;
 use super::topology_rows::surface_of_face;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 pub(super) fn bind_profile_face_group_cardinality(
     decode: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -68,7 +69,7 @@ pub(super) fn bind_profile_face_group_cardinality(
                     if let Some(transition) = state.transition.as_ref().filter(|transition| {
                         transition.previous_state_id == Some(previous_state_id)
                     }) {
-                        let mut preceding_faces = HashSet::new();
+                        let mut preceding_faces = FastSet::default();
                         for face in &topology.faces {
                             preceding_faces.insert(*face);
                         }
@@ -130,11 +131,11 @@ pub(super) fn bind_profile_face_group_cardinality(
 
 pub(super) fn profile_face_group_cardinality_candidates(
     topology: &AsmHistoricalTopology,
-    changed_faces: &HashSet<i64>,
+    changed_faces: &FastSet<i64>,
     member_count: usize,
 ) -> Option<Vec<i64>> {
     let preceding_faces = cadmpeg_f3d_native::history_records::FamilySlots::new(&topology.faces);
-    let mut faces_by_carrier = HashMap::<i64, Vec<i64>>::new();
+    let mut faces_by_carrier = FastMap::<i64, Vec<i64>>::default();
     for face in changed_faces
         .iter()
         .copied()

@@ -39,9 +39,9 @@ fn relation(out: &mut Vec<u8>, index: u32, scope: u32, owner: u32, marked_gap: b
 fn types() -> crate::design::decode::meta::StreamTypes<'static> {
     [
         (10, (OCCURRENCE_PLACEMENT_TYPE_GUID, 0)),
-        (11, (COMPONENT_TYPE, 0)),
-        (2, (COMPONENT_TYPE, 0)),
-        (3, (COMPONENT_TYPE, 0)),
+        (11, (COMPONENT_GUID, 0)),
+        (2, (COMPONENT_GUID, 0)),
+        (3, (COMPONENT_GUID, 0)),
         (5, (CONTEXT_TYPE, 0)),
         (6, (CONTEXT_TYPE, 0)),
         (7, (OWNER_TYPE, 0)),

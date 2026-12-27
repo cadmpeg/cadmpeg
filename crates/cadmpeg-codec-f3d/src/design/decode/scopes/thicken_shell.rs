@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact thicken and shell scope frames.
 
-use super::shared_frames::exact_fixed_scalar;
+use super::shared_frames::{exact_fixed_scalar, zero_run_end};
 use crate::design::decode::text::fixed_guid_end;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
@@ -331,15 +331,6 @@ fn wall_slot(bytes: &[u8], at: usize, typed: bool) -> Option<(Option<(u32, usize
         )),
         _ => None,
     }
-}
-
-fn zero_run_end(bytes: &[u8], at: usize, len: usize) -> Option<usize> {
-    let end = at.checked_add(len)?;
-    bytes
-        .get(at..end)?
-        .iter()
-        .all(|byte| *byte == 0)
-        .then_some(end)
 }
 
 fn auxiliary_references(bytes: &[u8], count_at: usize, typed: bool) -> Option<(Vec<u32>, usize)> {

@@ -4,6 +4,7 @@
 use super::face_sources::indexed_operand_headers;
 use crate::container::ContainerScan;
 use crate::design::decode::meta::StreamTypes;
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::design::decode::text::{design_record_id, unbraced_guid};
 use crate::layout::{
     coil_compact_face_selection_prefix as coil_face_sel,
@@ -468,14 +469,11 @@ pub(super) fn parse_work_point_sketch_point_frame(
                 )?),
             )
         } else if identity_at.checked_add(compact_identity::LEN)? == next_at {
-            if bytes
-                .get(
-                    identity_at + indexed_header::LEN
-                        ..identity_at + compact_identity::SKETCH_RECORD_INDEX,
-                )?
-                .iter()
-                .any(|byte| *byte != 0)
-            {
+            if !zeros_in(
+                bytes,
+                identity_at + indexed_header::LEN
+                    ..identity_at + compact_identity::SKETCH_RECORD_INDEX,
+            ) {
                 return None;
             }
             (

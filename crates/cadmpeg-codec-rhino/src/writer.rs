@@ -30,7 +30,7 @@ use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
+use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::tessellation::MeshProperty;
@@ -3240,7 +3240,7 @@ fn check_knot_roundtrip(
         )));
     }
     crate::surfaces::reconstruct_knots(stored, order, count).map_err(|error| match error {
-        crate::curves::GeometryError::Codec(CodecError::ResourceLimit(limit)) => {
+        crate::geometry_error::GeometryError::Codec(CodecError::ResourceLimit(limit)) => {
             CodecError::ResourceLimit(limit)
         }
         error => CodecError::NotImplemented(format!("{direction} {id}: {error}")),

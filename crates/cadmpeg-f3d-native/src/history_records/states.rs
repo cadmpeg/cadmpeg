@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History state lookup, state pairs, and state reachability.
 
+use std::collections::HashMap;
+
 use super::fast_map::FastMap;
 use crate::history_records::{AsmDeltaState, AsmHistory};
-use std::collections::HashMap;
 
 pub fn unique_history_state(
     histories: &[AsmHistory],
@@ -606,8 +607,11 @@ pub fn transition_or_header_previous_state_id(
     StateFollows::of(state, header_previous_state_id(history, state)).state()
 }
 
-pub fn history_state_index(history: &AsmHistory) -> HashMap<i64, Option<&AsmDeltaState>> {
-    let mut states = HashMap::new();
+pub fn history_state_index(history: &AsmHistory) -> FastMap<i64, Option<&AsmDeltaState>> {
+    let mut states = FastMap::with_capacity_and_hasher(
+        history.states().len(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+    );
     for state in history.states() {
         cadmpeg_core::decode::insert_unique(&mut states, state.state_id, state);
     }

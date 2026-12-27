@@ -266,7 +266,7 @@ fn family_for_segment(
     segment_id: &str,
     kind: &str,
     registry: &[SegmentRegistryRecord],
-) -> Option<super::Family> {
+) -> Option<crate::rse::Family> {
     let mut matching = registry
         .iter()
         .filter(|entry| entry.segment_id == segment_id);
@@ -274,18 +274,19 @@ fn family_for_segment(
     if matching.next().is_some() {
         return None;
     }
-    let family = super::Family::from_type_name(&entry.type_name)?;
+    let family = crate::rse::Family::from_type_name(&entry.type_name)?;
     (kind == family.type_name()).then_some(family)
 }
 
 fn finding(message: String, entity: Option<String>) -> Finding {
     Finding {
-        related: Vec::new(),
-        check: Check::NativeLinks,
-        rule: DRAWING_RECORDS,
-        severity: Severity::Error,
-        message,
         entity,
+        ..Finding::new(
+            Check::NativeLinks,
+            DRAWING_RECORDS,
+            Severity::Error,
+            message,
+        )
     }
 }
 

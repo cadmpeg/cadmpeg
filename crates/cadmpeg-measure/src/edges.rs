@@ -9,6 +9,9 @@
 //! An edge with no vertex admits its curve record's whole domain where the
 //! record is closed.
 
+use crate::boundary::EdgeGeometry;
+use crate::value::BoundaryBox;
+use crate::value::BoxValue;
 use std::sync::Arc;
 
 use cadmpeg_core::decode::ResourceLimit;
@@ -23,7 +26,6 @@ use crate::canonical::curve::{CurveChart, CurveShape};
 use crate::canonical::placement::Placement;
 use crate::canonical::{exactness, Carrier};
 use crate::context::{Eval, Work};
-use crate::face::box_value;
 use crate::failure::{settle, Measure, MeasureFailure, Missing, Outcome};
 use crate::geom::{combine, Aabb};
 use crate::length::{curve_length, Length};
@@ -35,20 +37,6 @@ use crate::report::{
 };
 use crate::tolerance::{allowance, model_tolerance};
 use crate::value::{measured, BoxKind, Errors, Method, Point, Quantity, Scalar, SourceField, Unit};
-
-pub(crate) struct EdgeGeometry<'ir> {
-    pub(crate) edge: &'ir Edge,
-    pub(crate) tau: f64,
-    pub(crate) curve: Outcome<Arc<CurveChart<'ir>>>,
-    pub(crate) interval: Outcome<[f64; 2]>,
-    pub(crate) length: Outcome<Length>,
-    pub(crate) bbox: Outcome<CurveBox>,
-    pub(crate) start: Option<Point3>,
-    pub(crate) end: Option<Point3>,
-    pub(crate) degenerate: bool,
-    pub(crate) placed: bool,
-    pub(crate) unplaced: Option<Missing>,
-}
 
 impl EdgeGeometry<'_> {
     pub(crate) fn closed(&self) -> bool {
@@ -649,6 +637,24 @@ fn curve_parameters(chart: &CurveChart<'_>) -> EdgeParameters {
             EdgeParameters::None {}
         }
     }
+}
+
+pub(crate) fn box_value(aabb: Aabb, kind: BoxKind, boundary: Option<Aabb>) -> Option<BoxValue> {
+    let min = Point::new(aabb.min_point())?.value;
+    let max = Point::new(aabb.max_point())?.value;
+    let boundary = match boundary {
+        Some(boundary) => Some(BoundaryBox {
+            min: Point::new(boundary.min_point())?.value,
+            max: Point::new(boundary.max_point())?.value,
+        }),
+        None => None,
+    };
+    Some(BoxValue {
+        min,
+        max,
+        kind,
+        boundary,
+    })
 }
 
 #[cfg(test)]

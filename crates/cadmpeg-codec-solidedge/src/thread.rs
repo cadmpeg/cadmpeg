@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Cosmetic thread features (`JMThreadFunction`, `docs/formats/solidedge.md` §7.2).
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -15,15 +13,15 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
-use crate::extents::{
-    double_object, typed_list1_slot, typed_one_slot, MARK_ALT, MARK_REF, MM_PER_M, TAG_LIST,
-    TAG_ONE,
-};
-use crate::features::{project_part_functions, Listed};
+use crate::extents::positive_length;
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::hole_prop_data;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, edge_selection, face_selection, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::slots::{
+    double_object, typed_list1_slot, typed_one_slot, MARK_ALT, MARK_REF, TAG_LIST, TAG_ONE,
+};
 
 pub(crate) const THREAD_FUNCTION: &str = "JMThreadFunction";
 const PROP_DATA_CLASS: &str = "CLSID_JMHolePropData";
@@ -336,8 +334,8 @@ fn read_thread(
         (parsed.depth_mode == Some(DEPTH_MODE_FULL)).then_some(ThreadLength::Full)
     } else if parsed.depth_mode == Some(DEPTH_MODE_BLIND) {
         double_object(cluster, types, depth_id)
-            .and_then(|metres| PositiveLength::new(metres * MM_PER_M))
-            .map(|len| ThreadLength::Blind(Dimension::Literal(len)))
+            .and_then(|metres| positive_length(metres, "depth").ok())
+            .map(ThreadLength::Blind)
     } else {
         None
     };
@@ -352,19 +350,14 @@ fn read_thread(
         standard: Some(standard),
         major_diameter: PositiveLength::new(parsed.thread.major_mm).map(Dimension::Literal),
         minor_diameter: PositiveLength::new(parsed.thread.minor_mm).map(Dimension::Literal),
-        pitch_diameter: None,
-        pitch: None,
-        hand: None,
         length,
-        modeled: None,
+        ..ThreadSpec::new()
     };
     Ok(ThreadRead {
         thread: Thread {
-            face,
             start,
-            spec,
             native_options,
-            source_settings: BTreeMap::new(),
+            ..Thread::new(face, spec)
         },
         selection_incomplete,
         standard_absent,
@@ -429,9 +422,8 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
-    use crate::extents::DOUBLE_CLASS;
-    use crate::features::feature_id;
     use crate::psm::SpaceMap;
+    use crate::slots::DOUBLE_CLASS;
     use crate::test_support::{cluster_and_map, part_body, type_table, Object as TestObject};
     use cadmpeg_ir::topology::Unstated;
 
@@ -600,30 +592,12 @@ mod tests {
         let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
         let listed = [Listed {
             object: 10,
-            kind: crate::features::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
+            kind: crate::feature_list::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
             suppressed: Some(false),
         }];
-        let mut ir = CadIr::empty();
-        ir.design
-            .features
-            .push(cadmpeg_ir::design::feature::Feature {
-                id: feature_id(10),
-                name: None,
-                suppressed: Some(Dimension::Literal(false)),
-                definition: cadmpeg_ir::design::feature::FeatureDefinition {
-                    operation: FeatureOperation::unresolved(
-                        cadmpeg_ir::design::feature::OperationFamily::Thread,
-                    ),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
-            });
+        let operation =
+            FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Thread);
+        let mut ir = crate::test_support::design_of([(10, operation)]);
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
         let FeatureOperation::Thread(thread) = &ir.design.features[0].definition.operation else {
@@ -749,30 +723,12 @@ mod tests {
         let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
         let listed = [Listed {
             object: 10,
-            kind: crate::features::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
+            kind: crate::feature_list::Kind::Function(Some(THREAD_FUNCTION.to_owned())),
             suppressed: Some(false),
         }];
-        let mut ir = CadIr::empty();
-        ir.design
-            .features
-            .push(cadmpeg_ir::design::feature::Feature {
-                id: feature_id(10),
-                name: None,
-                suppressed: Some(Dimension::Literal(false)),
-                definition: cadmpeg_ir::design::feature::FeatureDefinition {
-                    operation: FeatureOperation::unresolved(
-                        cadmpeg_ir::design::feature::OperationFamily::Thread,
-                    ),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
-            });
+        let operation =
+            FeatureOperation::unresolved(cadmpeg_ir::design::feature::OperationFamily::Thread);
+        let mut ir = crate::test_support::design_of([(10, operation)]);
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
         let FeatureOperation::Thread(thread) = &ir.design.features[0].definition.operation else {

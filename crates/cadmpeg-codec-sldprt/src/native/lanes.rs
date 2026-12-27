@@ -213,7 +213,7 @@ fn expected_lane_pairs_impl<'a>(
         for (expected, actual) in expected_lane.scalars.iter_mut().zip(&actual_lane.scalars) {
             expected.feature_ref.clone_from(&actual.feature_ref);
         }
-        finalize_lane_bindings(ctx, &native.feature_histories, expected_lane, linear)?;
+        finalize_lane_bindings(&native.feature_histories, expected_lane, linear)?;
     }
     Ok(native
         .feature_input_lanes

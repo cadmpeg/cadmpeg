@@ -3,8 +3,8 @@
   "entries": [
     {
       "attributes": {
-        "central_header_offset": "2741",
-        "crc32": "4900546e",
+        "central_header_offset": "3081",
+        "crc32": "74668c64",
         "data_offset": "39",
         "header_offset": "0"
       },
@@ -12,14 +12,14 @@
       "kind": "deflate",
       "name": "workspace",
       "role": "model-data",
-      "stored": 2594
+      "stored": 2934
     },
     {
       "attributes": {
-        "central_header_offset": "2796",
+        "central_header_offset": "3136",
         "crc32": "4b0e347c",
-        "data_offset": "2672",
-        "header_offset": "2633"
+        "data_offset": "3012",
+        "header_offset": "2973"
       },
       "expanded": 83,
       "kind": "deflate",

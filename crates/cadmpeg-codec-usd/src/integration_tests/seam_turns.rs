@@ -489,6 +489,44 @@ fn full_turn_cylinder_solid_with_seam_round_trips_and_measures() {
     assert_close(volume, PI * r * r * h, "cylinder volume");
 }
 
+/// A range of 20,000 turns needs more arc spans than one arc can have. The
+/// body keeps its exact B-rep then, without trim curves, and the report names it.
+#[test]
+fn a_body_whose_pcurve_turns_too_often_keeps_its_faces() {
+    let radius = 5.0;
+    let side = CylinderSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        radius,
+    );
+    let side = SolvedSurfaceGeometry::Cylinder(side.unwrap());
+    let mut ir = seamed_solid("Cylinder", side, [radius; 2], 12.0);
+    let is_circle = |pcurve: &&Pcurve| matches!(pcurve.geometry, PcurveGeometry::Circle(_));
+    let circle = ir.geometry.pcurves.iter().find(is_circle).unwrap();
+    let circle = circle.id.clone();
+    let uses = ir.geometry.coedges.iter_mut();
+    let turning = uses.flat_map(|coedge| &mut coedge.pcurves);
+    for turning in turning.filter(|turning| turning.pcurve == circle) {
+        turning.parameter_range = Some(DirectedParameterRange::new([0.0, 20_000.0 * TAU]).unwrap());
+    }
+    let (text, report) = crate::test_support::encode(&ir);
+    let named = |code: &str| {
+        let losses = report.losses.iter();
+        losses
+            .filter(|loss| loss.code.to_string().ends_with(code))
+            .count()
+    };
+    for (code, count) in [
+        ("export.brep-untrimmed", 1),
+        ("export.brep-not-written", 0),
+        ("export.face-not-written", 0),
+    ] {
+        assert_eq!(named(code), count, "{code}: {:?}", report.losses);
+    }
+    assert!(text.contains("def BrepArray"), "{text}");
+}
+
 #[test]
 fn full_turn_cone_frustum_solid_with_seam_round_trips_and_measures() {
     let (r0, r1, h): (f64, f64, f64) = (2.0, 6.0, 8.0);

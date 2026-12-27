@@ -550,7 +550,7 @@ pub(in crate::design_v11) fn states(
         }
         if let Some(feature) = joined.tip.take() {
             evaluation.of = Evaluated::State(Position::After(Member::Feature(feature)));
-        } else if let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of {
+        } else if let Some(feature) = evaluation.of.state().and_then(Position::feature) {
             joined.states.retain(|_, earlier| {
                 if earlier == feature {
                     joined.unread.feature(
@@ -1187,7 +1187,8 @@ impl Reader<'_, '_> {
                     .extend(found.hole_start_carriers);
                 output.between.corner_solids.extend(found.corner_solids);
             }
-            let mut held = HashSet::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
+            let mut held =
+                HashSet::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default());
             topology_ids(&content.delta.records, |record| {
                 held.insert(record.as_str());
             });

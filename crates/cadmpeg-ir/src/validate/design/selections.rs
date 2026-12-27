@@ -34,10 +34,10 @@ use super::evaluations::{check_resulting_position, is_stateless};
 use super::index::{DesignIndex, StateAt};
 use super::matching::Matchers;
 use super::ops::sketches::check_region_pick;
-use super::records::{DesignRecords, MemberKey, PositionKey};
 use super::states::{Extent, States};
 use super::walk::{with_limits, PicksView, SelectionView, TermView};
 use super::{error, record_finding, warning, Held, Holder};
+use crate::queries::design::{DesignRecords, MemberKey, PositionKey};
 
 #[derive(Clone, Copy)]
 pub(super) struct Site<'a> {

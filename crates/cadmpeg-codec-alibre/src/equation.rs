@@ -9,10 +9,10 @@ use cadmpeg_core::text::{number_length, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::bounds::MAX_EXPRESSION_DEPTH;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value, EvalError};
 use cadmpeg_ir::design::expr::{
     CanonicalText, Expression, ExpressionDialect, ExpressionToken, Neutral, Node,
 };
+use cadmpeg_ir::design::expr_eval::{cache_value, evaluate, kind_value, EvalError};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -20,8 +20,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::Tolerances;
 
-use crate::history::{Parameter, ParameterKind};
+use crate::history::Parameter;
 use crate::loss::AlibreLossCode;
+use crate::units::ParameterKind;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Equation {
@@ -106,10 +107,7 @@ fn operand_name<'a>(lexemes: &[Lexeme<'a>], at: usize) -> Option<&'a str> {
 type Names<'a> = BTreeMap<&'a str, Option<usize>>;
 
 fn reference(id: &ParameterId) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(id.clone()),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(id.clone()))
 }
 
 type Tree = Node<ParameterRef>;

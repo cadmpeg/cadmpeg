@@ -29,7 +29,6 @@
 //! column vector, so its linear rows are the columns of `R`.
 
 mod attachments;
-pub(crate) mod collection;
 mod mirror;
 mod pattern;
 mod visibility;
@@ -53,13 +52,13 @@ use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
 
 use crate::container::DocStreams;
-use crate::extents::MM_PER_M;
 use crate::layout::{
     assembly_reference, assembly_reference_early_tail, file_moniker, file_moniker_extension,
     link_stream_header, occurrence_structure_entry, occurrence_structure_header,
     occurrence_structure_node, occurrence_structure_property,
 };
 use crate::loss::SolidEdgeLossCode;
+use crate::placement::placement;
 use crate::psm::{Cluster, ClusterMapError, TypeTable};
 
 mod relations;
@@ -95,9 +94,6 @@ const STATE_GROUNDED: u32 = 2;
 /// The state words of an occurrence that is not grounded (§9.2).
 const STATES_FREE: [u32; 2] = [1, 4];
 
-const EPS_ORTHO: f64 = 1e-6;
-const EPS_UNIT: f64 = 1e-9;
-
 pub(crate) fn occurrence_id(object: u32) -> OccurrenceId {
     OccurrenceId::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "occurrence"),
@@ -105,30 +101,92 @@ pub(crate) fn occurrence_id(object: u32) -> OccurrenceId {
     )
 }
 
-pub(crate) fn site_definition(site: u32) -> ProductDefinitionId {
+fn site_definition(site: u32) -> ProductDefinitionId {
     ProductDefinitionId::compose(
         &cadmpeg_ir::identity_namespace!("solidedge", "model", "external-document"),
         site,
     )
 }
 
-/// The definition of the document that site object `site` names, with the path
-/// that the link stream of the site states (§9.3). A link that does not read
-/// marks the definition. A path that may be the short form adds a loss.
-pub(crate) fn site_document<'a>(
-    ctx: &DecodeContext<'a>,
-    streams: &DocStreams<'_, 'a>,
-    site: u32,
-    losses: &mut Vec<LossNote>,
-) -> Result<ProductDefinition, CodecError> {
-    ctx.charge_entities(1, "project Solid Edge referenced document")?;
-    let link = streams
-        .read(ctx, &format!("JSite{site}/\u{1}Ole"))?
-        .and_then(|link| link_path(link.window()));
-    if link.as_ref().is_some_and(|link| link.short_assumed) {
-        losses.push(short_path_loss(site));
+/// The external definitions of the documents that site objects name, one for
+/// each site.
+pub(crate) struct SiteDocuments {
+    /// Whether the document of each definition reads.
+    known: BTreeMap<ProductDefinitionId, bool>,
+    /// The `Attachments` table once it was asked for. It is empty when the
+    /// stream is absent or does not read.
+    attachments: Option<attachments::Attachments>,
+}
+
+impl SiteDocuments {
+    pub(crate) fn of(ir: &CadIr) -> Self {
+        let definitions = ir.model.product_definitions.iter();
+        Self {
+            known: definitions
+                .map(|definition| (definition.id.clone(), definition.unstated.is_none()))
+                .collect(),
+            attachments: None,
+        }
     }
-    Ok(external_document(site, link.map(|link| link.path)))
+
+    /// The definition of the document that site object `site` names, and
+    /// whether a path of it reads (§9.3). The first request adds the definition
+    /// to the model. A path that may be the short form adds a loss.
+    pub(crate) fn definition<'a>(
+        &mut self,
+        ctx: &DecodeContext<'a>,
+        streams: &DocStreams<'_, 'a>,
+        site: u32,
+        ir: &mut CadIr,
+        losses: &mut Vec<LossNote>,
+    ) -> Result<(ProductDefinitionId, bool), CodecError> {
+        let id = site_definition(site);
+        if let Some(read) = self.known.get(&id) {
+            return Ok((id, *read));
+        }
+        ctx.charge_entities(1, "project Solid Edge referenced document")?;
+        let link = streams
+            .read(ctx, &format!("JSite{site}/\u{1}Ole"))?
+            .and_then(|link| link_path(link.window()));
+        if link.as_ref().is_some_and(|link| link.short_assumed) {
+            losses.push(short_path_loss(site));
+        }
+        let path = match link {
+            Some(link) => Some(link.path),
+            None => self.attached_path(ctx, streams, site)?,
+        };
+        let read = path.is_some();
+        ir.model
+            .product_definitions
+            .push(external_document(site, path));
+        self.known.insert(id.clone(), read);
+        Ok((id, read))
+    }
+
+    /// The path that the `Attachments` stream states for `site`.
+    fn attached_path<'a>(
+        &mut self,
+        ctx: &DecodeContext<'a>,
+        streams: &DocStreams<'_, 'a>,
+        site: u32,
+    ) -> Result<Option<NonBlankString>, CodecError> {
+        if self.attachments.is_none() {
+            let stream = streams.read(ctx, attachments::STREAM)?;
+            let table = stream.and_then(|view| attachments::read(view.window()));
+            self.attachments = Some(table.unwrap_or_default());
+        }
+        let table = self.attachments.as_ref();
+        Ok(table.and_then(|table| table.path(site)).cloned())
+    }
+}
+
+/// Marks the root definition and its scope for an occurrence that is left out.
+fn mark_missing_occurrence(root: &ProductDefinitionId, ir: &mut CadIr) {
+    ir.scope_entry(root).unstated = Some(Unstated::Members);
+    let mut definitions = ir.model.product_definitions.iter_mut();
+    if let Some(definition) = definitions.find(|definition| definition.id == *root) {
+        definition.unstated = Some(Unstated::Members);
+    }
 }
 
 fn external_document(site: u32, path: Option<NonBlankString>) -> ProductDefinition {
@@ -144,11 +202,11 @@ fn external_document(site: u32, path: Option<NonBlankString>) -> ProductDefiniti
     definition
 }
 
-fn listing<'a>(cluster: &Cluster<'a>, types: &TypeTable) -> Option<collection::Listing<'a>> {
+fn listing<'a>(cluster: &Cluster<'a>, types: &TypeTable) -> Option<crate::collection::Listing<'a>> {
     cluster
         .objects()
         .find(|object| types.class_name(object.form, object.flags) == Some(COLLECTION_CLASS))
-        .map(|object| collection::listing(object.bytes))
+        .map(|object| crate::collection::listing(object.bytes))
 }
 
 fn occurrence_name(object: u32, text: &[u8], losses: &mut Vec<LossNote>) -> Option<String> {
@@ -169,41 +227,6 @@ struct Stored {
     shifted_tail: bool,
     grounded: Option<bool>,
     transform: Result<Transform, String>,
-}
-
-fn stored_matrix(
-    bytes: &[u8],
-    rotation: usize,
-    translation: usize,
-    unit: usize,
-) -> Result<Transform, String> {
-    let (Some(r), Some(t), Some([unit])) = (
-        View::finite_f64s_le_at::<9>(bytes, rotation),
-        View::finite_f64s_le_at::<3>(bytes, translation),
-        View::finite_f64s_le_at::<1>(bytes, unit),
-    ) else {
-        return Err("the rotation or translation holds a value that is not finite".into());
-    };
-    if (unit - 1.0).abs() > EPS_UNIT {
-        return Err("the word after the translation is not 1".into());
-    }
-    // CADIR rows are the columns of the stored rotation (§9.2).
-    let rows = std::array::from_fn(|j| [r[j], r[3 + j], r[6 + j], t[j] * MM_PER_M]);
-    Transform::affine(rows).ok_or_else(|| "the placement is not finite".into())
-}
-
-pub(super) fn rigid(stored: Transform) -> Option<Transform> {
-    stored.nearest_rigid(EPS_ORTHO).map(Transform::from)
-}
-
-pub(crate) fn placement(
-    bytes: &[u8],
-    rotation: usize,
-    translation: usize,
-    unit: usize,
-) -> Result<Transform, String> {
-    rigid(stored_matrix(bytes, rotation, translation, unit)?)
-        .ok_or_else(|| "the rotation is not orthonormal with determinant +1".into())
 }
 
 fn read_occurrence(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Result<Stored, String> {
@@ -652,6 +675,7 @@ pub(crate) fn project(
             "the cluster holds {sites} site object(s), but the references collection states no \
              occurrences or does not read; no occurrences are transferred"
         )));
+        mark_missing_occurrence(root, ir);
     }
     let Some(listing) = listing else {
         snapshot.charge_mismatch(&[], losses);
@@ -693,11 +717,10 @@ pub(crate) fn project(
             .collect()
     };
     snapshot.charge_mismatch(&ids, losses);
-    let mut definitions: BTreeMap<u32, ProductDefinitionId> = BTreeMap::new();
+    let mut documents = SiteDocuments::of(ir);
+    let mut unread_sites = BTreeSet::new();
     let mut placed = BTreeSet::new();
-    let mut new_definitions = Vec::new();
     let mut occurrences = Vec::new();
-    let mut attachments: Option<Option<attachments::Attachments>> = None;
     let mut placements = relations::Placements::new();
     let mut occurrence_designs = BTreeMap::new();
     for id in ids.into_iter().filter(|id| snapshot.lists(*id)) {
@@ -713,6 +736,7 @@ pub(crate) fn project(
                 losses.push(SolidEdgeLossCode::AssemblyOccurrenceUnread.note(format!(
                     "occurrence object {id:#x} does not read: {reason}; it is not transferred"
                 )));
+                mark_missing_occurrence(root, ir);
                 continue;
             }
         };
@@ -729,38 +753,14 @@ pub(crate) fn project(
             },
         );
         ctx.charge_entities(1, "project Solid Edge occurrence")?;
-        let prototype = match definitions.get(&stored.site) {
-            Some(prototype) => prototype.clone(),
-            None => {
-                let mut document = site_document(ctx, snapshot, stored.site, losses)?;
-                if document.unstated.is_some() {
-                    if attachments.is_none() {
-                        attachments = Some(
-                            snapshot
-                                .read(ctx, attachments::STREAM)?
-                                .and_then(|view| attachments::read(view.window())),
-                        );
-                    }
-                    let path = attachments
-                        .iter()
-                        .flatten()
-                        .find_map(|table| table.path(stored.site))
-                        .cloned();
-                    document = external_document(stored.site, path);
-                }
-                if document.unstated.is_some() {
-                    losses.push(SolidEdgeLossCode::AssemblyReferenceUnread.note(format!(
-                        "the link of site object {:#x} does not read; its occurrences are kept \
-                         without a document path",
-                        stored.site
-                    )));
-                }
-                let prototype = document.id.clone();
-                new_definitions.push(document);
-                definitions.insert(stored.site, prototype.clone());
-                prototype
-            }
-        };
+        let (prototype, read) = documents.definition(ctx, snapshot, stored.site, ir, losses)?;
+        if !read && unread_sites.insert(stored.site) {
+            losses.push(SolidEdgeLossCode::AssemblyReferenceUnread.note(format!(
+                "the link of site object {:#x} does not read; its occurrences are kept without a \
+                 document path",
+                stored.site
+            )));
+        }
         let transform = stored.transform.as_ref().ok().copied();
         let mut occurrence = Occurrence::new(occurrence_id(id), prototype, transform);
         placements.insert(
@@ -781,12 +781,15 @@ pub(crate) fn project(
         return Ok(());
     }
     let has_structure = snapshot.stream(STRUCTURE_STREAM).is_some();
-    let structure = match snapshot.read(ctx, STRUCTURE_STREAM)? {
-        Some(view) => structure_flags(ctx, view.window())?,
-        None => None,
-    };
+    let structure = ctx
+        .run_part(|| match snapshot.read(ctx, STRUCTURE_STREAM)? {
+            Some(view) => structure_flags(ctx, view.window()),
+            None => Ok(None),
+        })?
+        .unwrap_or(None);
     let hidden = if structure.is_none() {
-        hidden_occurrences(ctx, snapshot, losses)?
+        ctx.run_part(|| hidden_occurrences(ctx, snapshot, losses))?
+            .unwrap_or(None)
     } else {
         None
     };
@@ -840,7 +843,6 @@ pub(crate) fn project(
     if !occurrence_designs.is_empty() {
         ir.scope_entry(root).occurrences.extend(occurrence_designs);
     }
-    ir.model.product_definitions.extend(new_definitions);
     ir.model.occurrences.extend(occurrences);
     pattern::project(cluster, types, &stated, root, ir, losses);
     let mirrored_copies = mirror::project(cluster, types, &placements, root, ir);

@@ -5,6 +5,7 @@
 //! that the operand names, and its witness is the geometry of the entity that
 //! the operand resolves to in the state before the feature.
 
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::assets::{Asset, AssetContent};
@@ -103,13 +104,13 @@ type EdgeSlot = (Option<i64>, i64);
 pub(super) struct Index<'a> {
     pub(super) body_tails: Vec<crate::design::decode::body_reference_tails::TailBodyNodes>,
     assets: &'a [Asset],
-    combine_deletions: HashMap<String, bool>,
+    combine_deletions: FastMap<String, bool>,
     pub(super) face_operands: &'a [DesignFaceOperand],
     scopes: HashMap<(&'a str, u32), Option<&'a DesignParameterScope>>,
     entity_scopes: EntityScopes,
-    groups: HashMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
+    groups: FastMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
     faces: HashMap<OperandKey<'a>, Option<&'a DesignFaceOperand>>,
-    direct_faces: HashMap<(&'a str, u32), Vec<&'a DesignFaceOperand>>,
+    direct_faces: FastMap<(&'a str, u32), Vec<&'a DesignFaceOperand>>,
     entities: HashMap<OperandKey<'a>, Option<&'a DesignEntitySelectionOperand>>,
     body_recipes: HashMap<OperandKey<'a>, Option<&'a DesignBodyRecipeOperand>>,
     pub(super) design_types: &'a [SegmentType],
@@ -117,34 +118,34 @@ pub(super) struct Index<'a> {
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
     group_faces: HashMap<OperandKey<'a>, Option<(i64, i64)>>,
     edge_operands: HashMap<OperandKey<'a>, Option<&'a DesignEdgeOperand>>,
-    fillet_radius_groups: HashMap<(&'a str, u32), Vec<&'a DesignFilletRadiusGroup>>,
+    fillet_radius_groups: FastMap<(&'a str, u32), Vec<&'a DesignFilletRadiusGroup>>,
     scalar_owners: HashMap<OperandKey<'a>, Option<&'a DesignParameterOwner>>,
     pub(super) placements: &'a [DesignPlacementConstruction],
     sketch_placements: HashMap<(&'a str, u64), Option<&'a DesignSketchPlacement>>,
     sketch_placements_by_scope: HashMap<(&'a str, u32), Option<&'a DesignSketchPlacement>>,
-    curves: HashMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
-    curves_by_record: HashMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
+    curves: FastMap<(&'a str, u32, u64), Vec<&'a SketchCurveIdentity>>,
+    curves_by_record: FastMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
     points: HashMap<(&'a str, u64, u64), Option<&'a SketchPoint>>,
     origins: HashMap<&'a str, HashMap<u64, OriginEntity>>,
     component_origins: HashMap<&'a str, HashMap<String, HashMap<u64, OriginEntity>>>,
     root_component_uuids: HashMap<&'a str, String>,
     trim_cells: HashMap<(&'a str, u32), Option<&'a DesignSurfaceTrimOperation>>,
     settings: HashMap<(&'a str, u64), Option<&'a DesignSheetMetalSettings>>,
-    threads: HashMap<(&'a str, u32), Vec<(&'a DesignParameterScope, &'a DesignThreadConstruction)>>,
+    threads: FastMap<(&'a str, u32), Vec<(&'a DesignParameterScope, &'a DesignThreadConstruction)>>,
     face_sources: HashMap<(&'a str, u32), Option<&'a DesignFaceSourceGroup>>,
-    bodies: HashMap<&'a BodyId, &'a Body>,
-    cages: HashMap<&'a SubdId, &'a SubdSurface>,
+    bodies: FastMap<&'a BodyId, &'a Body>,
+    cages: FastMap<&'a SubdId, &'a SubdSurface>,
     procedural_surfaces: &'a [ProceduralSurface],
     body_rows: BodyRows<'a>,
-    meshes: HashMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
-    partial_meshes: HashSet<(&'a str, u32)>,
+    meshes: FastMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
+    partial_meshes: FastSet<(&'a str, u32)>,
     inline_meshes: HashMap<(&'a str, u32), Option<&'a DesignInlineMesh>>,
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
     decals: HashMap<(&'a str, u32), Option<&'a DesignDecalImage>>,
     derived_bases: HashMap<(&'a str, u32), Vec<&'a DesignParameterScope>>,
     derived_contexts: super::derived_context::Contexts<'a>,
     partly_captured: HashSet<(&'a str, u32)>,
-    work_points: HashMap<FeatureId, FinitePoint3>,
+    work_points: FastMap<FeatureId, FinitePoint3>,
     history: &'a [Feature],
     records: &'a Records,
     scope_histories: HashMap<String, String>,
@@ -153,8 +154,8 @@ pub(super) struct Index<'a> {
 /// The order of the features in the containers of a design (cadir-v11.md
 /// §5.3).
 pub(super) struct FeatureOrder {
-    features: HashMap<FeatureId, (usize, usize)>,
-    containers: cadmpeg_f3d_native::history_records::fast_map::FastMap<usize, (usize, usize)>,
+    features: FastMap<FeatureId, (usize, usize)>,
+    containers: FastMap<usize, (usize, usize)>,
     kinds: Vec<ContainerOrder>,
 }
 
@@ -166,14 +167,13 @@ enum ContainerOrder {
 
 impl FeatureOrder {
     pub(super) fn new(containers: &[Container]) -> Self {
-        let id_to_index: HashMap<&ContainerId, usize> = containers
+        let id_to_index: FastMap<&ContainerId, usize> = containers
             .iter()
             .enumerate()
             .map(|(index, container)| (container.id(), index))
             .collect();
-        let mut features = HashMap::new();
-        let mut container_places =
-            cadmpeg_f3d_native::history_records::fast_map::FastMap::default();
+        let mut features = FastMap::default();
+        let mut container_places = FastMap::default();
         let mut kinds = Vec::with_capacity(containers.len());
         for (index, container) in containers.iter().enumerate() {
             for (member_index, member) in container.members().into_iter().enumerate() {
@@ -269,11 +269,11 @@ pub(super) struct Read<'a> {
     scope: Scope<'a>,
     pub(super) unordered_sketches: BTreeSet<SketchId>,
     pub(super) unordered_profile_entities: BTreeSet<SketchEntityId>,
-    pub(super) sketch_components: HashMap<SketchId, ProductDefinitionId>,
+    pub(super) sketch_components: FastMap<SketchId, ProductDefinitionId>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     planar_entities: &'a [SketchEntity<Planar>],
-    sketch_planes: HashMap<&'a SketchId, Option<FrameValue>>,
-    spatial_entities_by_id: HashMap<&'a SpatialSketchEntityId, &'a SketchEntity<Spatial>>,
+    sketch_planes: FastMap<&'a SketchId, Option<FrameValue>>,
+    spatial_entities_by_id: FastMap<&'a SpatialSketchEntityId, &'a SketchEntity<Spatial>>,
     sketches: BTreeSet<&'a SketchId>,
     entity_ids: BTreeSet<&'a SketchEntityId>,
     spatial_sketches: BTreeSet<&'a SpatialSketchId>,
@@ -346,7 +346,7 @@ impl<'a> Index<'a> {
                 Some((scope.id.clone(), deleted))
             })
             .collect();
-        let mut groups = HashMap::<_, Vec<_>>::new();
+        let mut groups = FastMap::<_, Vec<_>>::default();
         for group in &records.design_construction_operand_groups {
             if let Some(stream) = native_stream(&group.id) {
                 groups
@@ -358,8 +358,8 @@ impl<'a> Index<'a> {
         for groups in groups.values_mut() {
             groups.sort_by_key(|group| group.scope_reference_ordinal);
         }
-        let mut by_owner = HashMap::<_, Vec<_>>::new();
-        let mut by_record = HashMap::<_, Option<&SketchCurveIdentity>>::new();
+        let mut by_owner = FastMap::<_, Vec<_>>::default();
+        let mut by_record = FastMap::<_, Option<&SketchCurveIdentity>>::default();
         for curve in &records.sketch_curve_identities {
             if let Some(stream) = native_stream(&curve.id) {
                 cadmpeg_core::decode::insert_unique(
@@ -375,7 +375,7 @@ impl<'a> Index<'a> {
                 }
             }
         }
-        let mut threads = HashMap::<_, Vec<_>>::new();
+        let mut threads = FastMap::<_, Vec<_>>::default();
         for scope in &records.design_parameter_scopes {
             let named = scope.thread_construction().and_then(|stored| {
                 let hole = stored.form.hole_reference()?;
@@ -388,8 +388,8 @@ impl<'a> Index<'a> {
                     .push((scope, stored));
             }
         }
-        let mut meshes = HashMap::<_, Vec<_>>::new();
-        let mut partial_meshes = HashSet::new();
+        let mut meshes = FastMap::<_, Vec<_>>::default();
+        let mut partial_meshes = FastSet::default();
         for feature in &records.design_mesh_features {
             let Some(stream) = native_stream(&feature.id) else {
                 continue;
@@ -470,7 +470,7 @@ impl<'a> Index<'a> {
         ) {
             edges.entry(key).or_insert(edge);
         }
-        let mut direct_faces = HashMap::<_, Vec<_>>::new();
+        let mut direct_faces = FastMap::<_, Vec<_>>::default();
         for operand in &records.design_face_operands {
             if let Some(stream) =
                 native_stream(&operand.id).filter(|_| operand.group_record_index().is_none())
@@ -484,7 +484,7 @@ impl<'a> Index<'a> {
         for faces in direct_faces.values_mut() {
             faces.sort_by_key(|operand| operand.scope_reference_ordinal);
         }
-        let mut fillet_radius_groups = HashMap::<_, Vec<_>>::new();
+        let mut fillet_radius_groups = FastMap::<_, Vec<_>>::default();
         for group in &records.design_fillet_radius_groups {
             if let Some(stream) = native_stream(&group.id) {
                 fillet_radius_groups
@@ -738,7 +738,7 @@ impl<'a> Read<'a> {
             scope,
             unordered_sketches: BTreeSet::new(),
             unordered_profile_entities: BTreeSet::new(),
-            sketch_components: HashMap::new(),
+            sketch_components: FastMap::default(),
             sketch_entities: unique_index(planar.chain(spatial)),
             planar_entities: &sketches.entities,
             sketch_planes: sketches
@@ -1154,11 +1154,7 @@ impl<'a> Read<'a> {
                 self.sole_type(&stream, selection.identity_record_index())
             })
             .is_some_and(|identity| {
-                identity.version == 0
-                    && identity
-                        .type_guid
-                        .as_str()
-                        .eq_ignore_ascii_case(TRACKED_ENTITY_IDENTITY_TYPE_GUID)
+                identity.version == 0 && identity.is_type(TRACKED_ENTITY_IDENTITY_TYPE_GUID)
             })
     }
 

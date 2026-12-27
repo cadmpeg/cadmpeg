@@ -7,9 +7,10 @@ use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
-    unique_owner, ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, OBJECT_COLLECTION_TYPE, SURFACE_BODY_TYPE,
+    unique_owner, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeatureReferenceFamily, OBJECT_COLLECTION_TYPE, SURFACE_BODY_TYPE,
 };
+use crate::label::ClassId;
 use crate::loss::InventorLossCode;
 use crate::pmdc::{type_id_string, PmDcReference};
 
@@ -111,7 +112,7 @@ fn property<'a>(
 fn tagging_label<'a>(
     inventory: &'a FeatureInventory,
     feature: &PmDcFeature,
-) -> Option<&'a super::PmDcFeatureLabel> {
+) -> Option<&'a crate::label::PmDcFeatureLabel> {
     if !unique_owner(&inventory.labels, feature) {
         return None;
     }
