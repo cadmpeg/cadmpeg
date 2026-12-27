@@ -510,11 +510,11 @@ fn derived_base_body(owner: u32) -> Vec<u8> {
     body.extend_from_slice(&2u32.to_le_bytes());
     for record in [31, 41] {
         push_reference_u64(&mut body, record);
-        body.extend_from_slice(&[0; 6]);
+        body.extend_from_slice(&[0; 4]);
     }
     body.extend_from_slice(&[1, 0, 0, 0, 0]);
     push_reference_u64(&mut body, u64::from(owner));
-    body.extend_from_slice(&[0; 6]);
+    body.extend_from_slice(&[0; 4]);
     body
 }
 

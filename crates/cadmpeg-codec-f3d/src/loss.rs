@@ -4827,6 +4827,7 @@ mod tests {
                 "feature.split-sketch-normal-assumed",
                 "feature.selection-sketch-or-body-assumed",
                 "feature.derived-source-assumed",
+                "feature.derived-base-owner-assumed",
                 "feature.surface-extend-distance-nonpositive",
                 "feature.surface-boundary-flag-record-assumed",
                 "feature.path-pattern-feature-seed-assumed",
