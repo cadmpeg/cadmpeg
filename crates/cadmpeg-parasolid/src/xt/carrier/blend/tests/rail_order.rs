@@ -447,11 +447,11 @@ fn a_spine_row_off_the_ball_by_less_than_the_spine_tolerance_gives_way_to_the_so
 }
 
 /// A blend whose supports meet the ball ten degrees apart, in rail order, on a
-/// spine that runs through the ball centres at its nodes 0, 1 and 2 and bulges
-/// away from the supports between them. The row of the spine on the offset of
+/// spine that runs through the ball centres at its nodes 0, 1 and 2 and bends
+/// towards the supports between them. The row of the spine on the offset of
 /// the second support names a point beyond the contact with the first. The
 /// face reaches from 0.5 to 1.5 along the spine.
-fn blend_on_a_bulging_spine() -> CadIr {
+fn blend_on_a_coarse_spine() -> CadIr {
     use cadmpeg_ir::geometry::nurbs::{
         NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
     };
@@ -519,9 +519,9 @@ fn blend_on_a_bulging_spine() -> CadIr {
             vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0],
             [
                 [RADIUS, 0.0],
-                [RADIUS + 0.4, 0.5],
+                [RADIUS - 0.4, 0.5],
                 [RADIUS, 1.0],
-                [RADIUS + 0.4, 1.5],
+                [RADIUS - 0.4, 1.5],
                 [RADIUS, 2.0],
             ]
             .map(|[y, z]| Point3::new(0.0, y, z))
@@ -569,7 +569,7 @@ fn beyond_the_first_contact() -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
 #[test]
 fn a_coarse_spine_states_the_rail_order_at_its_nodes() {
     crate::test_support::with_decode_context(|ctx| {
-        let mut ir = blend_on_a_bulging_spine();
+        let mut ir = blend_on_a_coarse_spine();
         let first = blend(&ir).supports()[0].clone();
         super::super::state_blend_supports_in_rail_order(
             ctx,
