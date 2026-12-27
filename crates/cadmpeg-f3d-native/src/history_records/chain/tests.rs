@@ -1693,3 +1693,38 @@ fn face_carrier_walker_matches_full_topology_identity_faces() {
         assert_eq!(history.materialized_state_count(), 0);
     }
 }
+
+#[test]
+fn memberships_apply_rejects_invalid_body_design_links() {
+    let mut absent = AsmHistoricalTransition::default();
+    absent.rows.body_design_links.removed.push(42);
+    let mut membership = membership::Memberships::default();
+    let mut topo = AsmHistoricalTopology::default();
+    assert!(absent.apply_topology_sorted(&mut topo).is_err());
+    assert_eq!(
+        membership.apply(&absent),
+        Err(AsmTransitionError::RemovedRowAbsent)
+    );
+
+    let mut unsorted = AsmHistoricalTransition::default();
+    unsorted.rows.body_design_links.set = vec![
+        AsmHistoricalBodyDesignLink {
+            body: 2,
+            design_id: "d2".to_owned(),
+            design_reference: 20,
+            length_assumed: false,
+        },
+        AsmHistoricalBodyDesignLink {
+            body: 1,
+            design_id: "d1".to_owned(),
+            design_reference: 10,
+            length_assumed: false,
+        },
+    ];
+    let mut topo = AsmHistoricalTopology::default();
+    assert!(unsorted.apply_topology_sorted(&mut topo).is_err());
+    assert_eq!(
+        membership.apply(&unsorted),
+        Err(AsmTransitionError::UnsortedFamily)
+    );
+}

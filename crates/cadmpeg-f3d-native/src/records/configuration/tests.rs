@@ -53,4 +53,46 @@ fn configuration_payload_is_retained_and_encoded_verbatim() {
     }
 }
 
+#[test]
+fn configuration_table_mutators_reject_duplicate_component_names() {
+    let cell = json!({
+        "columnId": {"typeName": "String", "value": "H"},
+        "data": {
+            "typeName": "autodesk.configuration:components.variant.expression-1.0.0",
+            "value": {"expression": {"typeName": "String", "value": "10 mm"}}
+        }
+    });
+    let row_data = json!({
+        "name": "rowData",
+        "type": "autodesk.configuration:components.rowData-1.0.0",
+        "properties": {
+            "rowCells": {"typeName": "map", "value": {"H": {"value": cell}}}
+        }
+    });
+    let mut payload = table_document(
+        "1",
+        &[("H", object_target("202", "UserParameterValue"))],
+        &[("r", "Row", vec![])],
+        &["r"],
+    )
+    .as_object()
+    .unwrap()
+    .clone();
+    payload["tables"][0]["rows"][0]["asset"]["components"]
+        .as_array_mut()
+        .unwrap()
+        .extend([row_data.clone(), row_data]);
+    assert!(super::table::AdmittedTables::admit(&payload)
+        .tables
+        .is_empty());
+    let before = payload.clone();
+    let changed = super::table::rewrite_expressions::<std::convert::Infallible>(
+        &mut payload,
+        |_, _, text| Ok(Some(format!("{text} * 2"))),
+    )
+    .unwrap();
+    assert!(!changed);
+    assert_eq!(payload, before);
+}
+
 mod admission;

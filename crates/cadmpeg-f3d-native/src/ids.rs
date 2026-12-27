@@ -860,4 +860,22 @@ mod tests {
             "dir@2/BulkStream.dat",
         ));
     }
+
+    #[test]
+    fn native_stream_stops_at_first_colon_after_scheme() {
+        assert_eq!(
+            super::native_stream("f3d:design:feature#1:2"),
+            super::record_stream("f3d:design:feature#1:2"),
+        );
+        assert_eq!(
+            super::native_stream("f3d:design:feature#1:2"),
+            Some("f3d:design"),
+        );
+        assert_eq!(
+            super::native_stream(
+                "f3d:appearance:face#face-guid:visual-guid:27:f3d%3Abrep/path%3Aface%2312"
+            ),
+            Some("f3d:appearance"),
+        );
+    }
 }
