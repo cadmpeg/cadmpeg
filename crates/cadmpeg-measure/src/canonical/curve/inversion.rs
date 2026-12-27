@@ -341,6 +341,54 @@ impl<'curve> CurveInverter<'curve> {
         Ok(Search::Witness(None))
     }
 
+    fn newton_exact_step(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        point: Point3,
+        tolerance: f64,
+        parameter: FiniteReal,
+        window: ParameterInterval,
+        upper: f64,
+    ) -> Result<std::ops::ControlFlow<Search, FiniteReal>, ResourceLimit> {
+        use std::ops::ControlFlow;
+        let Some(position) = self.position(ctx, parameter)? else {
+            return Ok(ControlFlow::Break(Search::Witness(None)));
+        };
+        let residual = Vector3::new(
+            position.x - point.x,
+            position.y - point.y,
+            position.z - point.z,
+        );
+        if residual.norm() <= tolerance {
+            return Ok(ControlFlow::Break(Search::Witness(Some(parameter))));
+        }
+        if self.curve.periodic() && parameter.get() == upper {
+            return Ok(ControlFlow::Break(Search::Stateless));
+        }
+        let Some(tangent) = finite_or_refusal(curve_tangent_solved(
+            EvaluationAdmission::Standard,
+            self.geometry,
+            parameter.get(),
+        ))?
+        else {
+            return Ok(ControlFlow::Break(Search::Witness(None)));
+        };
+        let tangent = tangent.get();
+        let denominator = tangent.dot(tangent);
+        if !denominator.is_finite() || denominator <= 0.0 {
+            return Ok(ControlFlow::Break(Search::Witness(None)));
+        }
+        let Some(next) = FiniteReal::new(parameter.get() - residual.dot(tangent) / denominator)
+        else {
+            return Ok(ControlFlow::Break(Search::Witness(None)));
+        };
+        let next = project(window, next);
+        if next == parameter {
+            return Ok(ControlFlow::Break(Search::Witness(None)));
+        }
+        Ok(ControlFlow::Continue(next))
+    }
+
     fn newton_exact_polish(
         &mut self,
         ctx: &DecodeContext<'_>,
@@ -351,42 +399,10 @@ impl<'curve> CurveInverter<'curve> {
         upper: f64,
     ) -> Result<Search, ResourceLimit> {
         for _ in 0..NEWTON_EXACT_POLISH_ITERATIONS {
-            let Some(position) = self.position(ctx, parameter)? else {
-                return Ok(Search::Witness(None));
-            };
-            let residual = Vector3::new(
-                position.x - point.x,
-                position.y - point.y,
-                position.z - point.z,
-            );
-            if residual.norm() <= tolerance {
-                return Ok(Search::Witness(Some(parameter)));
+            match self.newton_exact_step(ctx, point, tolerance, parameter, window, upper)? {
+                std::ops::ControlFlow::Break(search) => return Ok(search),
+                std::ops::ControlFlow::Continue(next) => parameter = next,
             }
-            if self.curve.periodic() && parameter.get() == upper {
-                return Ok(Search::Stateless);
-            }
-            let Some(tangent) = finite_or_refusal(curve_tangent_solved(
-                EvaluationAdmission::Standard,
-                self.geometry,
-                parameter.get(),
-            ))?
-            else {
-                return Ok(Search::Witness(None));
-            };
-            let tangent = tangent.get();
-            let denominator = tangent.dot(tangent);
-            if !denominator.is_finite() || denominator <= 0.0 {
-                return Ok(Search::Witness(None));
-            }
-            let Some(next) = FiniteReal::new(parameter.get() - residual.dot(tangent) / denominator)
-            else {
-                return Ok(Search::Witness(None));
-            };
-            let next = project(window, next);
-            if next == parameter {
-                return Ok(Search::Witness(None));
-            }
-            parameter = next;
         }
         Ok(Search::Witness(None))
     }
@@ -456,42 +472,10 @@ impl<'curve> CurveInverter<'curve> {
                 parameter = next;
                 continue;
             }
-            let Some(position) = self.position(ctx, parameter)? else {
-                return Ok(Search::Witness(None));
-            };
-            let residual = Vector3::new(
-                position.x - point.x,
-                position.y - point.y,
-                position.z - point.z,
-            );
-            if residual.norm() <= tolerance {
-                return Ok(Search::Witness(Some(parameter)));
+            match self.newton_exact_step(ctx, point, tolerance, parameter, window, upper)? {
+                std::ops::ControlFlow::Break(search) => return Ok(search),
+                std::ops::ControlFlow::Continue(next) => parameter = next,
             }
-            if self.curve.periodic() && parameter.get() == upper {
-                return Ok(Search::Stateless);
-            }
-            let Some(tangent) = finite_or_refusal(curve_tangent_solved(
-                EvaluationAdmission::Standard,
-                self.geometry,
-                parameter.get(),
-            ))?
-            else {
-                return Ok(Search::Witness(None));
-            };
-            let tangent = tangent.get();
-            let denominator = tangent.dot(tangent);
-            if !denominator.is_finite() || denominator <= 0.0 {
-                return Ok(Search::Witness(None));
-            }
-            let Some(next) = FiniteReal::new(parameter.get() - residual.dot(tangent) / denominator)
-            else {
-                return Ok(Search::Witness(None));
-            };
-            let next = project(window, next);
-            if next == parameter {
-                return Ok(Search::Witness(None));
-            }
-            parameter = next;
         }
         Ok(Search::Witness(None))
     }

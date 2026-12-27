@@ -154,7 +154,7 @@ fn decode_classifies_full_width_coordinate_and_opaque_variable_roles() {
         loss.code == CreoLossCode::SectionVariableScalarOpaque.kind()
             && loss.code.category() == cadmpeg_ir::report::loss::LossCategory::DesignIntent
             && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message == "1 full-width section variable lane(s) retain exact bytes without independently established numeric roles."
+            && loss.message.ends_with(" (1)")
     }));
 }
 
@@ -291,25 +291,16 @@ fn decode_reports_missing_declared_constraint_table_rows() {
         ),
         1
     );
-    for (code, message) in [
-        (
-            CreoLossCode::SectionRelationMissing,
-            "1 declared section relation row(s) did not decode",
-        ),
-        (
-            CreoLossCode::SectionIncidenceMissing,
-            "1 declared section incidence row(s) did not decode",
-        ),
-        (
-            CreoLossCode::SectionRelationJoinMissing,
-            "1 declared section relation-incidence join row(s) did not decode",
-        ),
+    for (code, missing) in [
+        (CreoLossCode::SectionRelationMissing, " (1 of 3)"),
+        (CreoLossCode::SectionIncidenceMissing, " (1 of 2)"),
+        (CreoLossCode::SectionRelationJoinMissing, " (1 of 3)"),
     ] {
         assert!(result.report().losses.iter().any(|loss| {
             loss.code == code.kind()
                 && loss.code.category() == cadmpeg_ir::report::loss::LossCategory::DesignIntent
                 && loss.severity == cadmpeg_ir::report::Severity::Warning
-                && loss.message.contains(message)
+                && loss.message.ends_with(missing)
         }));
     }
 }
@@ -335,8 +326,6 @@ fn decode_reports_malformed_relation_table_allocation_count() {
         loss.code == CreoLossCode::SectionRelationTableMalformed.kind()
             && loss.code.category() == cadmpeg_ir::report::loss::LossCategory::DesignIntent
             && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss
-                .message
-                .contains("use the invalid zero allocation count")
+            && loss.message.ends_with(" (1)")
     }));
 }

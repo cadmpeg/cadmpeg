@@ -16,6 +16,7 @@ use cadmpeg_ir::unknown::part::{
 use cadmpeg_ir::{CadIr, SourceFidelity, StreamName};
 
 use crate::directory::{stated_sequence, DirectoryEntry, QuarantinedDirectoryRecord};
+use crate::ids::DirectoryId;
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, QuarantinedParameterRecord};
 use crate::representation::Representation;
@@ -293,8 +294,7 @@ fn given_up_entity(loss: &LossNote) -> Option<u32> {
 
 fn marker(loss: &LossNote) -> Option<(&Identity, u32)> {
     let (record, needed) = needs(loss)?;
-    let directory = needed.as_str().strip_prefix("iges:entity:directory#")?;
-    Some((record, directory.parse().ok()?))
+    Some((record, DirectoryId::sequence(needed.as_str())?))
 }
 
 fn entity_tag(loss: &LossNote) -> Option<u32> {
@@ -579,7 +579,8 @@ fn settle_needs(
             }
         }
         unplaced.entry(at).or_default().push(format!(
-            "iges:entity:directory#{entity} (Type {})",
+            "{} (Type {})",
+            DirectoryId(entity),
             entry.entity_type
         ));
     }

@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::container::ContainerScan;
 use crate::feature::definitions::SolverSubtable;
+use crate::loss::CreoLossCode;
 use crate::surface::revolution::complete_rows;
 
 use super::super::coverage::{
@@ -451,6 +452,45 @@ pub(super) fn transfer_and_record_scanned_geometry(
         })
         .count();
     let curve_coverage = curve_transfer_coverage(&scan.curves.topology_rows, &ir.geometry.curves)?;
+    for (code, text, names) in [
+        (
+            CreoLossCode::VisibGeomSurfaceUntransferred,
+            "Unique VisibGeom surface rows were not transferred as carriers and remain structural \
+             namespace records",
+            &surface_coverage.names.untransferred(),
+        ),
+        (
+            CreoLossCode::VisibGeomSurfaceAmbiguous,
+            "VisibGeom surface ids that several rows use were not resolved to a single carrier",
+            &surface_coverage.names.ambiguous,
+        ),
+        (
+            CreoLossCode::VisibGeomCurveUntransferred,
+            "Unique VisibGeom curve-topology rows were not transferred as carriers and remain \
+             structural namespace records",
+            &curve_coverage.names.untransferred(),
+        ),
+        (
+            CreoLossCode::VisibGeomCurveAmbiguous,
+            "VisibGeom curve-topology ids that several rows use were not resolved to a single \
+             carrier",
+            &curve_coverage.names.ambiguous,
+        ),
+        (
+            CreoLossCode::SectionIncidenceNative,
+            "Active section incidence constraints of these sketches retain native operands because \
+             their neutral semantics or referenced geometry remain unresolved",
+            &skamp_constraint_coverage.active_native_names(),
+        ),
+        (
+            CreoLossCode::SectionRelationNative,
+            "Active section dimension relations of these sketches retain native operands because \
+             their neutral semantics, incidence join, or referenced geometry remain unresolved",
+            &relation_constraint_coverage.active_native_names(),
+        ),
+    ] {
+        transfer_losses.extend(code.notes_naming(text, names));
+    }
     {
         coverage.record(
             crate::coverage::UNIQUE_VISIBLE_SURFACE_ROW_COUNT,

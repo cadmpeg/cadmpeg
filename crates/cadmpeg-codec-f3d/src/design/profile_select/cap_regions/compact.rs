@@ -4,9 +4,9 @@
 use super::super::ResolvedProfileSelection;
 use super::{
     changed_planes_with_gaps, covered_regions, distance, face_cap, oriented_loops, outlines_agree,
-    parallel_plane, sample_regions, sides_of_middle, Agreement, Cap, CapPlane,
-    HistoricalTopologyIndex, ParallelPlane, PlaneFrame, PlaneSides, Step, PARALLEL_CAP,
-    SIDE_OFFSET,
+    parallel_plane, regions_where, sample_regions, sides_of_middle, Agreement, Cap, CapPlane,
+    HistoricalTopologyIndex, MaterialChange, NetOutline, ParallelPlane, PlaneFrame, PlaneSides,
+    Step, PARALLEL_CAP, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
 use crate::design::geometry::profile_notes::ProfileNotes;
@@ -99,10 +99,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
     else {
         return Ok(false);
     };
-    let Some(sampled) = sample_regions(&regions, tolerance, resolution.profile_work) else {
-        return Ok(false);
-    };
-    let points: Vec<_> = sampled.iter().map(|region| region.point).collect();
+    let sampled = sample_regions(&regions, tolerance, resolution.profile_work);
     let selected = match &current {
         ResolvedProfileSelection::Regions(regions)
             if regions.iter().any(|region| {
@@ -122,7 +119,7 @@ pub(in crate::design::profile_select) fn selection_agrees(
                 sketch,
                 resolution.entities,
                 &current,
-                &points,
+                &sampled,
                 tolerance,
                 &work,
             ) else {
@@ -152,9 +149,10 @@ pub(in crate::design::profile_select) fn selection_agrees(
             continue;
         }
         for index in covered {
-            let point = sampled[index].point;
             let at_floor = (plane.offset - far).abs() <= tolerance;
-            if plane.held(point) || (at_floor && plane.before.is_empty()) {
+            if sampled[index].lies_where(|point| plane.held(point))
+                || (at_floor && plane.before.is_empty())
+            {
                 witnessed.insert(index);
             } else if !at_floor {
                 return Ok(false);
@@ -211,17 +209,9 @@ fn changed_outline(
     if cap.pieces.is_empty() && covered.is_empty() {
         return Ok(Some(Vec::new()));
     }
-    if !matches!(
-        outlines_agree(
-            &cap,
-            sampled,
-            covered,
-            resolution.entities,
-            tolerance,
-            resolution.ctx
-        )?,
-        Agreement::Exact
-    ) {
+    let (entities, work) = (resolution.entities, resolution.profile_work);
+    let net = NetOutline::of(sampled, covered, entities, work, tolerance);
+    if outlines_agree(&cap, &net, entities, work, tolerance, resolution.ctx)? != Agreement::Exact {
         return Ok(None);
     }
     Ok(Some(cap.pieces))
@@ -284,17 +274,21 @@ fn inserted_sides_agree(
     let rows = StateRows::new(after);
     let index = HistoricalTopologyIndex::new(after);
     for face in faces {
-        let Some(binding) = after.face_surfaces.iter().find(|row| row.entity == *face) else {
-            return false;
-        };
-        if let ParallelPlane::At(point) = parallel_plane(&index, *face, frame.normal) {
-            let height = frame.height(point);
-            if height < travel.0 - tolerance || height > travel.1 + tolerance {
-                return false;
+        let surface = match (
+            parallel_plane(&index, *face, frame.normal),
+            index.face_surface(*face),
+        ) {
+            (ParallelPlane::At(point), _) => {
+                let height = frame.height(point);
+                if height < travel.0 - tolerance || height > travel.1 + tolerance {
+                    return false;
+                }
+                continue;
             }
-            continue;
-        }
-        if !lateral_carrier_agrees(after, binding.carrier, frame, outline, tolerance) {
+            (ParallelPlane::Elsewhere, Ok(Some(surface))) => surface,
+            _ => return false,
+        };
+        if !lateral_carrier_agrees(&index, surface, frame, outline, tolerance) {
             return false;
         }
         let Some(loops) = oriented_loops(&index, *face) else {
@@ -305,22 +299,10 @@ fn inserted_sides_agree(
         for (edge, start, end) in loops.into_iter().flatten() {
             if !edge_height_is_bounded(&index, frame, edge, start, end, tolerance)
                 && !bounded_lateral_ellipse(
-                    &index,
-                    binding.carrier,
-                    edge,
-                    frame,
-                    outline,
-                    travel,
-                    tolerance,
+                    &index, surface, edge, frame, outline, travel, tolerance,
                 )
                 && !bounded_lateral_cylinder_cap(
-                    &index,
-                    binding.carrier,
-                    edge,
-                    frame,
-                    start,
-                    travel,
-                    tolerance,
+                    &index, surface, edge, frame, start, travel, tolerance,
                 )
             {
                 return false;
@@ -491,19 +473,8 @@ pub(in crate::design::profile_select) fn removed_candidate(
     else {
         return Ok(None);
     };
-    let Some(sampled) = sample_regions(&regions, tolerance, resolution.profile_work) else {
-        return Ok(None);
-    };
-    let selected: Vec<_> = sampled
-        .iter()
-        .enumerate()
-        .filter(|(_, region)| {
-            planes
-                .iter()
-                .any(|plane| plane.held(region.point) && !plane.holds(region.point))
-        })
-        .map(|(index, _)| index)
-        .collect();
+    let sampled = sample_regions(&regions, tolerance, resolution.profile_work);
+    let selected = regions_where(&sampled, |point| MaterialChange::over(&planes, point).lost);
     let selected = if selected.is_empty() {
         floor_regions(
             &sampled,
@@ -550,12 +521,7 @@ fn floor_regions(
     let (Some(floor), None) = (floors.next(), floors.next()) else {
         return Vec::new();
     };
-    sampled
-        .iter()
-        .enumerate()
-        .filter(|(_, region)| floor.holds(region.point))
-        .map(|(index, _)| index)
-        .collect()
+    regions_where(sampled, |point| floor.holds(point))
 }
 
 pub(in crate::design::profile_select) fn added_candidate(
@@ -643,17 +609,19 @@ pub(super) fn blind_interval(travel: &ExtrudeTravel) -> Option<(f64, f64)> {
 }
 
 fn lateral_carrier_agrees(
-    topology: &AsmHistoricalTopology,
+    index: &HistoricalTopologyIndex<'_>,
     surface: i64,
     frame: &PlaneFrame,
     outline: &[PlanarSegment],
     tolerance: f64,
 ) -> bool {
-    if let Some(cylinder) = topology
-        .surface_cylinders
-        .iter()
-        .find(|row| row.surface == surface)
-    {
+    let (Ok(cylinder), Ok(plane)) = (
+        index.surface_cylinders.at_most_one(surface),
+        index.surface_plane(surface),
+    ) else {
+        return false;
+    };
+    if let Some(cylinder) = cylinder {
         let center = frame.project(cylinder.origin);
         return (cylinder.axis.dot(frame.normal).abs() - 1.0).abs() <= PARALLEL_CAP
             && outline.iter().any(|piece| {
@@ -661,11 +629,7 @@ fn lateral_carrier_agrees(
                 if same_circle((center, cylinder.radius), (*other, radius.get()), tolerance))
             });
     }
-    if let Some(plane) = topology
-        .surface_planes
-        .iter()
-        .find(|row| row.surface == surface)
-    {
+    if let Some(plane) = plane {
         return plane.normal.dot(frame.normal).abs() <= PERPENDICULAR_SIDE
             && outline.iter().any(|piece| match piece {
                 PlanarSegment::Line { start, end } => [start, end].iter().all(|point| {
@@ -698,11 +662,7 @@ fn bounded_lateral_cylinder_cap(
     tolerance: f64,
 ) -> bool {
     let topology = index.topology;
-    let Some(lateral) = topology
-        .surface_cylinders
-        .iter()
-        .find(|cylinder| cylinder.surface == surface)
-    else {
+    let Some(lateral) = index.surface_cylinders.sole(surface) else {
         return false;
     };
     let surfaces = edge_surfaces(index, edge);
@@ -756,11 +716,7 @@ fn bounded_lateral_ellipse(
     tolerance: f64,
 ) -> bool {
     let topology = index.topology;
-    let Some(plane) = topology
-        .surface_planes
-        .iter()
-        .find(|plane| plane.surface == surface)
-    else {
+    let Ok(Some(plane)) = index.surface_plane(surface) else {
         return false;
     };
     let tangent = frame.normal.cross(plane.normal);
@@ -818,13 +774,12 @@ fn edge_height_is_bounded(
     end: Point3,
     tolerance: f64,
 ) -> bool {
-    let topology = index.topology;
-    let axis = topology
-        .edge_curves
-        .iter()
-        .find(|row| row.entity == edge)
-        .and_then(|row| row.carrier)
-        .and_then(|curve| topology.curve_axes.iter().find(|row| row.curve == curve));
+    let Ok(axis) = index.edge_curve(edge).and_then(|row| {
+        row.and_then(|row| row.carrier)
+            .map_or(Ok(None), |curve| index.curve_axis(curve))
+    }) else {
+        return false;
+    };
     if let Some(axis) = axis {
         let chord = end.vector_from(start);
         let off_line = |point: Point3| {
@@ -859,18 +814,16 @@ fn intersect_agrees(
     removed: &FastSet<usize>,
     kept: &[usize],
 ) -> bool {
-    let removed_material = removed.iter().any(|index| {
-        let point = sampled[*index].point;
-        planes.iter().any(|plane| plane.holds(point))
-    });
-    let kept_gain = kept.iter().any(|index| {
-        let point = sampled[*index].point;
-        planes
-            .iter()
-            .filter(|plane| !plane.before.is_empty())
-            .any(|plane| !plane.held(point) && plane.holds(point))
-    });
-    !removed_material && !kept_gain
+    let any_plane = |index: usize, holds: &dyn Fn(&PlaneSides, Point2) -> bool| {
+        sampled[index].lies_where(|point| planes.iter().any(|plane| holds(plane, point)))
+    };
+    let gains = |plane: &PlaneSides, point| {
+        !plane.before.is_empty() && !plane.held(point) && plane.holds(point)
+    };
+    !removed
+        .iter()
+        .any(|index| any_plane(*index, &PlaneSides::holds))
+        && !kept.iter().any(|index| any_plane(*index, &gains))
 }
 
 fn plane_material(
@@ -894,33 +847,26 @@ fn plane_material(
     Some(caps)
 }
 
-fn fragment(
-    use_: &crate::design::profiles::SketchProfileBoundaryUse,
-) -> (&cadmpeg_ir::design::ids::SketchEntityId, [u64; 2]) {
-    let [first, second] = use_.parameter_range.endpoints();
-    (
-        &use_.entity,
-        [first.min(second).to_bits(), first.max(second).to_bits()],
-    )
-}
-
 fn profile_faces(
     sampled: &[super::Sampled<'_>],
     removed: &FastSet<usize>,
     named: &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
 ) -> Vec<usize> {
-    let mut across: HashMap<(&cadmpeg_ir::design::ids::SketchEntityId, [u64; 2]), Vec<usize>> =
-        HashMap::new();
+    let mut across: HashMap<_, Vec<usize>> = HashMap::new();
     for (index, region) in sampled.iter().enumerate() {
         for use_ in &region.region.boundary {
-            across.entry(fragment(use_)).or_default().push(index);
+            across
+                .entry(use_.sorted_interval_key())
+                .or_default()
+                .push(index);
         }
     }
     let mut inside: Vec<bool> = sampled
         .iter()
         .enumerate()
         .map(|(index, region)| {
-            !removed.contains(&index)
+            region.point.is_some()
+                && !removed.contains(&index)
                 && region
                     .region
                     .boundary
@@ -936,7 +882,7 @@ fn profile_faces(
             }
             let open = region.region.boundary.iter().any(|use_| {
                 !named.contains(&use_.entity)
-                    && !across[&fragment(use_)]
+                    && !across[&use_.sorted_interval_key()]
                         .iter()
                         .any(|other| *other != index && inside[*other])
             });
@@ -953,7 +899,7 @@ fn profile_faces(
     let mut bounding: HashSet<&cadmpeg_ir::design::ids::SketchEntityId> = HashSet::new();
     for &index in &faces {
         for use_ in &sampled[index].region.boundary {
-            if !across[&fragment(use_)]
+            if !across[&use_.sorted_interval_key()]
                 .iter()
                 .any(|other| *other != index && inside[*other])
             {
@@ -1056,21 +1002,15 @@ pub(in crate::design::profile_select) fn intersect_candidate(
     else {
         return Ok(None);
     };
-    let Some(sampled) = sample_regions(&regions, tolerance, resolution.profile_work) else {
-        return Ok(None);
-    };
+    let sampled = sample_regions(&regions, tolerance, resolution.profile_work);
     let mut removed = FastSet::default();
     let mut retained = Vec::new();
     for (index, region) in sampled.iter().enumerate() {
-        let (mut lost, mut held) = (false, false);
-        for plane in &planes {
-            match (plane.held(region.point), plane.holds(region.point)) {
-                (true, false) => lost = true,
-                (true, true) => held = true,
-                _ => {}
-            }
-        }
-        match (lost, held) {
+        let Some(point) = region.point else {
+            continue;
+        };
+        let change = MaterialChange::over(&planes, point);
+        match (change.lost, change.kept) {
             (true, true) => return Ok(None),
             (true, false) => {
                 removed.insert(index);
@@ -1088,7 +1028,7 @@ pub(in crate::design::profile_select) fn intersect_candidate(
         || retained.iter().any(|index| !kept_set.contains(index))
         || kept
             .iter()
-            .any(|index| sampled[*index].region.encloses_island)
+            .any(|index| sampled[*index].region.encloses_island())
     {
         return Ok(None);
     }

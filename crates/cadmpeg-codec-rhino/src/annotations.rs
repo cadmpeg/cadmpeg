@@ -330,11 +330,13 @@ fn decode_annotation(
     data: &[u8],
     range: std::ops::Range<usize>,
     archive: ArchiveVersion,
+    writer_version: Option<i64>,
     scale: MillimeterScale,
     leader: bool,
 ) -> Result<(crate::dimensions::Annotation, Vec<[FiniteReal; 2]>), FramingError> {
     let mut outer = anonymous(data, range.clone(), archive, i32::from(leader))?;
-    let mut annotation = crate::dimensions::annotation(ctx, data, &mut outer, archive)?;
+    let mut annotation =
+        crate::dimensions::annotation(ctx, data, &mut outer, archive, writer_version, scale)?;
     annotation.plane = annotation.plane.scaled(
         scale,
         range.start,
@@ -391,6 +393,10 @@ fn decode_legacy_annotation(
     archive: ArchiveVersion,
     scale: MillimeterScale,
 ) -> Result<crate::dimensions::LegacyAnnotation, FramingError> {
+    // The openNURBS archive-50 framing gate (`opennurbs_internal_V2_annotation.cpp:1062`:
+    // `Archive3dmVersion() >= 5 && ArchiveOpenNURBSVersion() >= 200710180`) does not
+    // apply here because `container.rs` refuses raw archive 5 and direct packed legacy
+    // reading runs only for `ArchiveVersion::V2..=V4`.
     if matches!(
         archive,
         ArchiveVersion::V2 | ArchiveVersion::V3 | ArchiveVersion::V4
@@ -801,6 +807,7 @@ pub(crate) fn install(
                         scan.data,
                         object.class_data_range.clone(),
                         scan.archive,
+                        scan.metadata.properties.writer_version,
                         scale,
                         leader,
                     ),

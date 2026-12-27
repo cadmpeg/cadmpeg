@@ -3,8 +3,8 @@
 //! target.
 
 use super::body_recipe_operands::{
-    bind_body_recipe_operand_history_candidates, body_link_length_assumed, recipe_identity,
-    recipes_by_id, LastBodyLinks,
+    bind_body_recipe_operand_history_candidates, body_link_length_assumed, design_link,
+    recipe_identity, recipes_by_id, LastBodyLinks,
 };
 use super::brep_source::{entity_slot, historical_brep_source, is_history_of_blob};
 use super::linked_states::inferred_history_losses;
@@ -150,7 +150,11 @@ pub(crate) fn bind_combine_tools(
                     if names_shared_body(rows, stream?, combine, &node) {
                         return None;
                     }
-                    node_body(rows, stream?, &node, &histories[history?])
+                    let history = &histories[history?];
+                    node_body(rows, stream?, &node, history).filter(|body| {
+                        design_link(operand, &recipes)
+                            .is_none_or(|link| !links_other_bodies(history, link, body.slot))
+                    })
                 });
                 separated.push((position, body));
                 elsewhere.push(position);
@@ -211,6 +215,20 @@ fn node_body(
         slot: entity_slot(row.body.as_ref()?.as_str())?,
         named_by_node: true,
     })
+}
+
+/// Whether states of `history` store the Design link for bodies other than
+/// `slot` alone.
+fn links_other_bodies(history: &AsmHistory, (design_id, selector): (&str, i64), slot: i64) -> bool {
+    let mut linked = history
+        .states()
+        .iter()
+        .filter_map(|state| state.transition.as_ref())
+        .flat_map(|transition| &transition.rows.body_design_links.set)
+        .filter(|link| link.design_id == design_id && link.design_reference == selector)
+        .map(|link| link.body)
+        .peekable();
+    linked.peek().is_some() && linked.all(|body| body != slot)
 }
 
 /// Whether `node` names the body that the node of the target or of a second tool

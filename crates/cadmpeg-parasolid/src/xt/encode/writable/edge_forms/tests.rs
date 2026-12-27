@@ -7,9 +7,10 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::DegenerateCurve;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CoedgeId, CurveId, EdgeId, VertexId};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{EdgeCarrier, LoopBoundary, LoopRing};
 
-use super::without_point_edges;
+use super::{exact_edge_pcurve_uses, without_point_edges};
 
 fn cube() -> CadIr {
     cadmpeg_ir::examples::unit_cube().expect("the example cube")
@@ -116,4 +117,31 @@ fn a_degenerate_edge_between_two_vertices_stays() {
     let (written, points) = without_point_edges(Cow::Borrowed(&ir));
     assert!(points.is_empty());
     assert_eq!(written.geometry, ir.geometry);
+}
+
+#[test]
+fn only_an_edge_with_a_curve_and_without_a_tolerance_is_exact() {
+    let ir =
+        crate::test_support::pcurve::offset_line_pcurve_cube(0.0).expect("a cube with one pcurve");
+    let coedge = &ir.geometry.coedges[0];
+    assert_eq!(
+        exact_edge_pcurve_uses(&ir).into_iter().collect::<Vec<_>>(),
+        [&coedge.id]
+    );
+    let of_edge = |change: fn(&mut cadmpeg_ir::topology::Edge)| {
+        let mut ir = ir.clone();
+        let edge = ir
+            .geometry
+            .edges
+            .iter_mut()
+            .find(|row| row.id == coedge.edge);
+        change(edge.expect("the edge of the coedge"));
+        ir
+    };
+    for ir in [
+        of_edge(|edge| edge.tolerance = PositiveLength::new(0.01)),
+        of_edge(|edge| edge.carrier = EdgeCarrier::Free),
+    ] {
+        assert!(exact_edge_pcurve_uses(&ir).is_empty());
+    }
 }

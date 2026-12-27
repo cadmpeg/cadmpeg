@@ -549,7 +549,8 @@ impl Browser {
                 bytes.split_off(layout::base_feature_browser_entry::DESIGN_RECORD_REPEAT);
             bytes.extend_from_slice(&listed.bytes);
             bytes.append(&mut rest);
-            out.primaries.push((entry.record, out.bytes.len()));
+            out.primaries
+                .push((u64::from(entry.record), out.bytes.len()));
             out.raw(&bytes);
         }
         out.templated(

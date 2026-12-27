@@ -193,8 +193,8 @@ presentation layer objects tagged with class GUID
 The decoder projects each layer as a neutral presentation layer with its name,
 optional non-empty description, and visibility flag under the remaining optional
 budget. Because other drafting styles in `Shared Objects` are not decoded, the
-stream remains charged with `ironcad/scene.decode-pending` (as decoded in part
-when layers were admitted).
+stream remains charged with `ironcad/scene.decode-pending`: as decoded in part
+when layers were admitted, or else as not decoded, with the reason.
 
 ### 1.8 VBA project (`Vba`, `apc`)
 
@@ -391,6 +391,14 @@ schema token has the form `SCH_<modeller>_<schema>_<base>`, for example
 
 The bodies of the transmit transfer by the rules of [`parasolid.md`](parasolid.md). Their neutral boundary is then completed as that of a SolidWorks partition ([`sldprt.md`](sldprt.md) §6, §7): a complete cylindrical, conical or spherical face receives its derived seam, a coedge whose face and edge carriers determine a parameter-space curve receives it, and a coedge that holds the pcurve of its FIN keeps only that pcurve. A vertexless ring EDGE also follows the partner rule of [`sldprt.md`](sldprt.md) §6.
 
+An intersection support pcurve whose ends miss the solved curve is removed and
+reported by `ironcad/body.parasolid-partial`. A spindle torus, whose minor radius
+is larger than its major radius, states the outer or the inner sheet that the
+boundaries of its faces select.
+`ironcad/surface.torus-sheet-assumed` reports a sheet that a boundary point does
+not fit in tolerance, and `ironcad/surface.torus-sheet-unresolved` a torus whose
+faces select no sheet.
+
 The attributes of the bodies, faces, loops, edges, and vertices of the transmit
 transfer as source attributes. The system colour attribute
 ([`parasolid.md`](parasolid.md) §10) states the colour of its FACE, and the
@@ -406,7 +414,10 @@ with the `End-of-ACIS-data` identifier. The save-format word is `3200`, and the
 header product string names `IronCAD`. Lengths are centimetres (`asm.md` §4). For a
 `helix_int_cur` record that stores the zero vector as its axis, the decoder
 states the axis of [`asm-open-items.md`](asm-open-items.md) GC-49 and reports
-`ironcad/geometry.helix-axis-assumed` with the count.
+`ironcad/geometry.helix-axis-assumed` with the count. For an edge without a
+stored curve on a closed intersection, where nothing states which way round it
+runs, the decoder takes the shorter way and reports
+`ironcad/geometry.intersection-way-assumed` with the count.
 
 ### 3.3 Legacy ACIS SAT records
 
@@ -453,8 +464,8 @@ matches the decoded part results, the decoder projects deduplicated
 each part's decoded bodies to its appearance under the remaining optional
 budget. Display facet caches stored ahead of each SmartPaint record remain
 undecoded, so `Public Access Data` remains charged with
-`ironcad/scene.decode-pending` (as decoded in part when SmartPaint bindings
-were admitted).
+`ironcad/scene.decode-pending`: as decoded in part when SmartPaint bindings
+were admitted, or else as not decoded, with the reason.
 
 ## 4. Units
 
@@ -467,7 +478,8 @@ entry state the scene units, and their f64 is the scale of the unit to the SI
 unit. A scene in millimetres stores `0.001`, `Millimeters`, and `mm`, then
 `π/180`, `Degrees`, and `deg`, then the second length entry, then `1.0` and
 `Kilograms`. A scene in inches stores `0.0254` and `Inches` in the first length
-entry. Parasolid kernel lengths are in metres.
+entry. Parasolid kernel lengths are in metres. The root definition states the
+scene units also when the scene transfers no body.
 
 Legacy `Document Data` streams open with a little-endian `u32` version word
 `0x11` or `0x14` followed by a 44-byte header, then four consecutive unit
@@ -532,7 +544,10 @@ A class `0x3de1004b` record is a **part copy record**. A version `2` part copy
 record holds the `ModelGUID` property, then a property set of class
 `0x3de1004a`, then the matrix. A version `1` part copy record holds the
 `ModelGUID` property and the matrix, and places one more occurrence of a part
-or an assembly. Scene object records of other classes come between feature
+or an assembly. The decoder reads a named part copy record of another version as
+a version `2` record and a class `0x3de1004a` record of another version as a
+version `2` or `3` record, and reports each with
+`ironcad/placement.record-version-unrecognized`. Scene object records of other classes come between feature
 records.
 
 The kind of the scene object of a record (§6) selects whether the record
@@ -939,6 +954,8 @@ The decoder gives up a part (CADIR §3.3) in these cases:
 | `stream` | `Brep Data`, `Public Access`, `Shape Contents`, or `Document Data` when its joined copy exceeds the remaining retained-byte budget. | `record.undecoded` |
 | `stream` | The `Document Data` stream, as its digest, when the stream does not open. The root definition then states no units (§4). | `record.unreadable` |
 | `stream` | An inventoried compound stream has a broken sector chain or a physically short extent. Its digest covers accessible bytes in chain order. | `record.unreadable` |
+| `stream` | Another stream that the scene can spare (§1.3 to §1.9, §3.4), as its digest, when it does not open in the budget left by the scene. | `record.undecoded` |
+| `kernel-record` | The kernel bytes of a record whose kernel tag is not that of ACIS or Parasolid (§3). `ironcad/record.kernel-unrecognized` states the tag. | `record.undecoded` |
 | `kernel-record` | The kernel bytes of an ACIS result record whose save stream does not frame. | `record.unreadable` |
 | `kernel-record` | The kernel bytes of an ACIS record whose header does not read, of a result record whose framed ACIS records or Parasolid transmit the decode does not read, or of a result record whose identities do not move into its record namespace. | `record.undecoded` |
 
