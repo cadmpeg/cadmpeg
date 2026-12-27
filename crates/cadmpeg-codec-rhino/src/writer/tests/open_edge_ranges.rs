@@ -172,11 +172,7 @@ fn with_pcurve(
             None,
         ),
     });
-    ir.geometry.coedges[index].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        pcurve: id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    ir.geometry.coedges[index].pcurves = vec![cadmpeg_ir::topology::PcurveUse::new(id)];
     ir.finalize();
     ir
 }

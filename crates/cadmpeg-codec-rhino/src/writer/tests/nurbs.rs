@@ -158,12 +158,11 @@ fn explicit_nurbs_pcurve_sheet(wrapped: bool) -> CadIr {
                 ),
             });
         ir.geometry.coedges[coedge].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-            pcurve: id,
-            isoparametric: None,
             parameter_range: wrapper_reversed.then(|| {
                 cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([5.0, 2.0])
                     .expect("finite fixture range")
             }),
+            ..cadmpeg_ir::topology::PcurveUse::new(id)
         }];
     }
     ir
@@ -304,11 +303,7 @@ fn joined_pcurves_keep_the_largest_fit_tolerance() {
                 fit.map(|fit| FitTolerance::try_new(fit).expect("a fit tolerance")),
             ),
         });
-        cadmpeg_ir::topology::PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range: None,
-        }
+        cadmpeg_ir::topology::PcurveUse::new(id)
     };
     let uses = vec![
         part(
@@ -365,11 +360,7 @@ fn inconsistent_explicit_pcurve_is_written_and_named_invalid() {
                 None,
             ),
         });
-    ir.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        pcurve: id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    ir.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse::new(id)];
     let (decoded, losses) = super::written(&ir);
     assert_eq!(decoded.geometry.bodies.len(), 1);
     assert!(
@@ -414,11 +405,7 @@ fn a_pcurve_use_on_another_surface_is_left_out_of_the_face() {
         });
     ir.geometry.coedges[0]
         .pcurves
-        .push(cadmpeg_ir::topology::PcurveUse {
-            pcurve: other,
-            isoparametric: None,
-            parameter_range: None,
-        });
+        .push(cadmpeg_ir::topology::PcurveUse::new(other));
 
     let (decoded, losses) = super::written(&ir);
     assert_eq!(decoded.geometry.faces.len(), 1, "{losses:?}");
@@ -471,11 +458,7 @@ fn explicit_line_pcurve_round_trips_as_native_c2() {
                 ),
             ),
         });
-    ir.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        pcurve: id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    ir.geometry.coedges[0].pcurves = vec![cadmpeg_ir::topology::PcurveUse::new(id)];
     for version in [
         RhinoArchiveVersion::V5,
         RhinoArchiveVersion::V6,

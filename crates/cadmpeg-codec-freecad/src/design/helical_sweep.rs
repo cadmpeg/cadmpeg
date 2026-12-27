@@ -56,7 +56,7 @@ pub(super) fn read(
         3 => ReadHelixMode::HeightTurnsGrowth,
         _ => return Ok(None),
     };
-    let linked = super::property(properties, "ReferenceAxis").filter(|property| {
+    let linked = crate::native::property(properties, "ReferenceAxis").filter(|property| {
         property
             .links()
             .iter()
@@ -108,7 +108,7 @@ pub(super) fn read(
     if height.get() == 0.0 && growth.get() == 0.0 {
         return Ok(None);
     }
-    let tolerance = match super::property(properties, "Tolerance") {
+    let tolerance = match crate::native::property(properties, "Tolerance") {
         Some(_) => Some(required!(PositiveReal::from_finite(required!(
             super::finite_float_selector(
                 ctx,

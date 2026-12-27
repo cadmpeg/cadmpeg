@@ -29,10 +29,7 @@ fn stream(parameter: &DesignParameter) -> Option<&str> {
 }
 
 fn reference(id: &ParameterId) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(id.clone()),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(id.clone()))
 }
 
 type Key<'a> = (&'a ProductDefinitionId, Option<&'a str>, &'a str);

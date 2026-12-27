@@ -213,7 +213,7 @@ fn decode_does_not_globalize_configuration_local_extrusion_termination() {
         let ends = crate::resolved_features::terminations::extrusion_end_specs(
             &native.feature_histories,
             std::slice::from_ref(lane),
-            &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+            &crate::design_read::WalkedStartTags::default(),
         );
         let end = ends
             .get(

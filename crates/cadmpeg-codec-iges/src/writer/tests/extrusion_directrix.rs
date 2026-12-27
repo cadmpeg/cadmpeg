@@ -21,12 +21,9 @@ fn extruded(
     let construction =
         ProceduralSurfaceId::mint("test:iges:procedural#extrusion").expect("identity grammar");
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(directrix),
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(curve.clone(), CurveGeometry::Solved(directrix)));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),
         ProceduralSurfaceDefinition::Extrusion(

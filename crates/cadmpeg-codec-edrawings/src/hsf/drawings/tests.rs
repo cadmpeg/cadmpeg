@@ -1198,6 +1198,73 @@ fn a_view_with_parallel_axes_keeps_its_direction() {
 }
 
 #[test]
+fn a_poly_polyline_part_without_a_line_is_charged() {
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "2dmodel");
+    s.push(0x10);
+    s.extend_from_slice(&0x1000_u16.to_le_bytes());
+    for count in [4_u32, 2, 2] {
+        s.extend_from_slice(&count.to_le_bytes());
+    }
+    for value in [0.0_f32, 0.0, 0.01, 0.0, 0.02, 0.02, 0.02, 0.02] {
+        s.extend_from_slice(&value.to_le_bytes());
+    }
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    s.push(b'z');
+    let (ir, losses, _) = decode_synthetic(&s);
+    let curves = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|drawing| match &drawing.definition {
+            DrawingDefinition::View(view) => Some(view.curves.len()),
+            _ => None,
+        });
+    assert_eq!(curves, Some(1));
+    assert!(has_loss(&losses, EdrawingsLossCode::DrawingsItemDropped));
+}
+
+#[test]
+fn a_3d_view_keeps_its_first_matrix_and_charges_another() {
+    let mut s = Vec::new();
+    push_open(&mut s, "sheet0");
+    push_open(&mut s, "view0");
+    push_open(&mut s, "3dmodel");
+    push_matrix(
+        &mut s,
+        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
+    );
+    push_matrix(
+        &mut s,
+        [0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    );
+    push_close(&mut s);
+    push_open(&mut s, "2dmodel");
+    push_close(&mut s);
+    push_close(&mut s);
+    push_close(&mut s);
+    s.push(b'z');
+    let (ir, losses, _) = decode_synthetic(&s);
+    let direction = ir
+        .model
+        .drawings
+        .iter()
+        .find_map(|drawing| match &drawing.definition {
+            DrawingDefinition::View(view) => view.direction.as_ref().map(|v| *v.as_raw()),
+            _ => None,
+        });
+    assert_eq!(direction, Some([0.0, 0.0, 1.0]));
+    assert!(has_loss(
+        &losses,
+        EdrawingsLossCode::StructurePlacementIgnored
+    ));
+}
+
+#[test]
 fn sheared_large_scale_nested_transform_rejects_circle_as_non_uniform() {
     let mut s = Vec::new();
     push_open(&mut s, "sheet0");

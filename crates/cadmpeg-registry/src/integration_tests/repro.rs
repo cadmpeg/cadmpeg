@@ -80,14 +80,13 @@ fn repro_shrink_budget_and_cancel_return_last_bundle() {
 fn repro_nonreproducing_cut_retains_rows_and_reason() {
     let document = cadmpeg_ir::examples::unit_cube().unwrap();
     let finding = cadmpeg_ir::report::check::Finding {
-        rule: cadmpeg_ir::rule_name!(
-            "registry/test.synthetic-finding-requiring-additional-context"
-        ),
-        check: Check::GeometricConsistency,
-        severity: cadmpeg_ir::report::Severity::Error,
         entity: Some(document.geometry.bodies[0].id.to_string()),
-        related: Vec::new(),
-        message: "synthetic finding requiring additional context".into(),
+        ..cadmpeg_ir::report::check::Finding::new(
+            Check::GeometricConsistency,
+            cadmpeg_ir::rule_name!("registry/test.synthetic-finding-requiring-additional-context"),
+            cadmpeg_ir::report::Severity::Error,
+            "synthetic finding requiring additional context".into(),
+        )
     };
     let bundle = cut(&document, &finding, &CutOptions::default()).unwrap();
     assert!(bundle.incomplete_reason.is_some());

@@ -958,6 +958,7 @@ pub(crate) fn parse_payloads(
 }
 
 pub(crate) mod pipeline;
+pub(crate) mod topology_transfer;
 
 pub(crate) fn parsed_carrier_census(
     ctx: &DecodeContext<'_>,
@@ -1541,13 +1542,11 @@ where
 }
 
 fn source_association(object_id: &str) -> Result<SourceObjectAssociation, CodecError> {
-    Ok(SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("fcstd"),
-        object_id: cadmpeg_core::text::NonBlankString::new(object_id.to_owned())
+    Ok(SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("fcstd"),
+        cadmpeg_core::text::NonBlankString::new(object_id.to_owned())
             .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
-        instance_path: Vec::new(),
-    })
+    ))
 }
 
 fn transfer_text_curves(
@@ -1710,7 +1709,7 @@ fn append_text_curve(
                 .geometry
                 .solved()
                 .and_then(|basis| {
-                    crate::topology_transfer::normalize_occt_curve_range(
+                    crate::brep::topology_transfer::normalize_occt_curve_range(
                         basis,
                         Some(*parameter_range),
                     )
@@ -1772,10 +1771,8 @@ fn append_text_curve(
     };
     let index = transfer.curves.len();
     transfer.curves.push(Curve {
-        parameter_range: None,
-        id,
-        geometry,
         source_object: Some((association).clone()),
+        ..Curve::new(id, geometry)
     });
     Ok(index)
 }
@@ -2090,9 +2087,8 @@ fn append_text_surface(
     };
     let index = transfer.surfaces.len();
     transfer.surfaces.push(Surface {
-        id,
-        geometry,
         source_object: Some((association).clone()),
+        ..Surface::new(id, geometry)
     });
     Ok(index)
 }

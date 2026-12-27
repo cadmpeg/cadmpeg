@@ -299,11 +299,7 @@ fn put_plane_pcurves(ir: &mut CadIr, domain: [f64; 2]) {
             geometry,
             metadata: PcurveMetadata::default(),
         });
-        ir.geometry.coedges[ordinal].pcurves = vec![PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range: None,
-        }];
+        ir.geometry.coedges[ordinal].pcurves = vec![PcurveUse::new(id)];
     }
 }
 
@@ -640,34 +636,26 @@ fn box_with_point_edge(point: Point3) -> CadIr {
         FinitePoint3::new(Point3::new(5.0, 5.0, 10.0)).unwrap(),
         None,
     ));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point: vertex_point,
-        tolerance: None,
-    });
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(DegenerateCurve::new(
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex.clone(), vertex_point));
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(DegenerateCurve::new(
             FinitePoint3::new(point).unwrap(),
         ))),
-        source_object: None,
-    });
+    ));
     ir.geometry.edges.push(Edge {
-        id: edge.clone(),
-        carrier: EdgeCarrier::new(Some(curve), None).unwrap(),
         ends: Some(EdgeEnds::new(vertex.clone(), vertex)),
-        tolerance: None,
+        ..Edge::new(edge.clone(), EdgeCarrier::new(Some(curve), None).unwrap())
     });
-    ir.geometry.coedges.push(Coedge {
-        id: coedge.clone(),
-        owner_loop: apex_loop.clone(),
+    ir.geometry.coedges.push(Coedge::new(
+        coedge.clone(),
+        apex_loop.clone(),
         edge,
-        radial_next: coedge.clone(),
-        sense: Sense::Forward,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
+        coedge.clone(),
+        Sense::Forward,
+    ));
     ir.geometry.loops.push(Loop {
         id: apex_loop,
         face: top,

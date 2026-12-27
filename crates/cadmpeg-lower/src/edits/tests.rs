@@ -20,10 +20,7 @@ fn parameter(name: &str) -> ParameterId {
 fn expression(text: &str, refs: &[&str]) -> Expression {
     let refs = refs
         .iter()
-        .map(|name| ParameterRef {
-            target: RefTarget::Parameter(parameter(name)),
-            through: None,
-        })
+        .map(|name| ParameterRef::new(RefTarget::Parameter(parameter(name))))
         .collect::<Vec<_>>();
     Expression::Neutral(Neutral(parse(text, &refs, &[]).unwrap()))
 }

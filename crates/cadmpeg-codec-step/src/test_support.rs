@@ -12,6 +12,9 @@ pub(crate) mod validated_part;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 
+/// The shortest detached CMS signature, as a SIGNATURE section holds it.
+pub(crate) const DETACHED_CMS: &str = "MFoGCSqGSIb3DQEHAqBNMEsCAQExDTALBglghkgBZQMEAgEwCwYJKoZIhvcNAQcBMSowKAIBATAFMAACAQEwCwYJYIZIAWUDBAIBMA0GCSqGSIb3DQEBAQUABAA=";
+
 pub(crate) fn write_context() -> &'static DecodeContext<'static> {
     let arena = Box::leak(Box::new(DecodeArena::new()));
     Box::leak(Box::new(DecodeContext::new(

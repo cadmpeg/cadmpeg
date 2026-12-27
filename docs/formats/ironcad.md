@@ -32,7 +32,8 @@ with this CLSID and these streams is an IronCAD scene. Legacy scenes without
 | `Document Data` | raw | Scene path and unit names (§4). |
 | `Preview` | raw | Windows bitmap file, starting with `BM`. |
 | `HSF` | raw | HOOPS Stream File. |
-| `View`, `Animation`, `MetaInfo` | raw | |
+| `View`, `MetaInfo` | raw | |
+| `Animation` | raw | Empty default animation container (§1.9). |
 | `PMIDraftDb` | raw | PMI draft database header and records (§1.5). |
 | `HSF_LIB`, `Public Access Cache` | raw | Empty. |
 | `Vba`, `apc/The VBA Project/...` | raw | VBA project (§1.8). |
@@ -189,7 +190,8 @@ tagged with class GUID `{3DE2D03F-922D-11CF-AC2E-00A024581E5C}`:
 The decoder projects each layer as a neutral presentation layer with its name,
 optional non-empty description, and visibility flag under the remaining optional
 budget. Because other drafting styles in `Shared Objects` are not decoded, the
-stream remains charged with `ironcad/scene.decode-pending`.
+stream remains charged with `ironcad/scene.decode-pending` (as decoded in part
+when layers were admitted).
 
 ### 1.8 VBA project (`Vba`, `apc`)
 
@@ -268,9 +270,54 @@ in each record, and the decoder admits only these values:
 | `0x01C2` | UTF-16LE | Path of the scene file when the project was saved. |
 | `0x01CC` | `u32` | Unknown (DR-4065C). |
 
-The decoder charges `ironcad/property.unread` for the value of `0x01CC`. The
-stream `Host Project Items` holds values without a known meaning (DR-4065C) and
-stays undecoded with `ironcad/scene.decode-pending`.
+The decoder charges `ironcad/property.unread` for the value of `0x01CC`.
+
+`Host Project Items` holds record `0x01F4` = `1` followed by seven records,
+each preceded by a 10-byte prefix `(u16 tag, u32 1, u32 cookie)` where
+`cookie` is a multiple of `16`:
+
+| Prefix tag | Record | Type | Value |
+|---|---|---|---|
+| `0x7B16` | `0x0208` | UTF-16LE | `ThisDocument` |
+| `0x7B2A` | `0x021C` | `u32` | `1` |
+| `0x7B35` | `0x021E` | UTF-16LE | `{3DE05005-922D-11CF-AC2E-00A024581E5C}` |
+| `0x7B37` | `0x0220` | UTF-16LE | `{3DE03008-922D-11CF-AC2E-00A024581E5C}` |
+| `0x7B39` | `0x0222` | `u16` | `3` |
+| `0x7B3B` | `0x0224` | `u16` | `0` |
+| `0x7B3D` | `0x0226` | `u32` | `0` |
+
+When every prefix and record matches this single-document-module layout with
+no trailing bytes, the decoder admits `Host Project Items` without loss; the
+16-byte-aligned prefix cookies are ignored as opaque serialization words
+(DR-4065C). Any other layout stays undecoded with
+`ironcad/scene.decode-pending`.
+
+### 1.9 Empty animation container (`Animation`)
+
+The `Animation` stream starts with a little-endian `u32` `version`. A default
+container holds no animation tracks or keyframes and stores class identifier
+`{0002C51D-0000-0000-C000-000000000046}`:
+
+- **Legacy form (`142` bytes, `version` `3` or `4`):** `f64 duration` at `4`,
+  8 padding bytes at `12`, `f64 fps` at `20`, `f64 frame_step` at `28`
+  (`fps × frame_step` within `1e-12` of `1`), zero bytes at `36..52`, `u32 2` at `52`, zero bytes
+  at `56..72`, `f64 1.0` at `72`, `f64 duration` at `80`, zero bytes at
+  `88..100`, an opaque `u32` word at `100`, the CLSID at `104`, zero bytes at
+  `120..132`, and `<u8 9>"Animation"` at `132`.
+- **Modern form (`214` bytes, `version` `7`):** `f64 duration` at `4`, 8
+  padding bytes at `12`, `f64 fps` at `20`, `f64 frame_step` at `28`
+  (`fps × frame_step` within `1e-12` of `1`), zero bytes at `36..60`, `u32 1` at `60`, fixed
+  identifier `{96D978F8-5C08-4DDB-8FB8-514164571DCE}` at `64`, zero bytes at
+  `80..88`, `u32 4096` at `88`, `u32 0` at `92`, `u32 2` at `96`, zero bytes at
+  `100..116`, `f64 1.0` at `116`, `f64 duration` at `124`, zero bytes at
+  `132..144`, `u32 1` at `144`, the CLSID at `148`, zero bytes at `164..176`,
+  the UTF-16LE record name `"Animation"` (§5) at `176`, and zero bytes at
+  `198..214`.
+
+The decoder admits an `Animation` stream of either exact form without loss.
+Any shorter stream, unknown version, unexpected length, inconsistent timing,
+nonzero reserved region, or differing identifier/name stays undecoded with
+`ironcad/scene.decode-pending`.
 
 ## 2. Compressed stream frame
 
@@ -403,7 +450,8 @@ matches the decoded part results, the decoder projects deduplicated
 each part's decoded bodies to its appearance under the remaining optional
 budget. Display facet caches stored ahead of each SmartPaint record remain
 undecoded, so `Public Access Data` remains charged with
-`ironcad/scene.decode-pending`.
+`ironcad/scene.decode-pending` (as decoded in part when SmartPaint bindings
+were admitted).
 
 ## 4. Units
 

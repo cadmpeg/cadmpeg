@@ -280,8 +280,7 @@ fn timeline_groups_are_folders_and_no_features() {
     assert_eq!(refs.len(), ir.design.features.len());
     let folder = |name: Option<&str>, first, last| cadmpeg_ir::design::container::Folder {
         name: name.map(str::to_owned),
-        first,
-        last,
+        ..cadmpeg_ir::design::container::Folder::new(first, last)
     };
     assert_eq!(
         folders,

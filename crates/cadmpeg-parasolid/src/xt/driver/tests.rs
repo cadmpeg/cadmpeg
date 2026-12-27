@@ -112,9 +112,9 @@ fn a_surface_curve_waits_for_a_support_that_a_later_pass_resolves() {
     assert!(maps.invalid.is_empty(), "a deferred pcurve stays valid");
 
     let surface_id = cadmpeg_ir::ids::SurfaceId::mint("xt:s0:surface#226").expect("a surface id");
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -122,8 +122,7 @@ fn a_surface_curve_waits_for_a_support_that_a_later_pass_resolves() {
             )
             .expect("a unit-axis plane"),
         )),
-        source_object: None,
-    });
+    ));
     maps.surfaces.insert(226, surface_id.clone());
     maps.bind(&mut ir, &view, super::SupportPass::Final);
     assert_eq!(maps.pcurves.get(&538), maps.pcurves.get(&544));
@@ -160,15 +159,14 @@ fn a_late_procedural_support_other_than_a_linear_sweep_drops_its_pcurve() {
     };
     maps.bind(&mut ir, &view, super::SupportPass::Defer);
     let surface_id = cadmpeg_ir::ids::SurfaceId::mint("xt:s0:surface#226").expect("a surface id");
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Procedural {
             construction: cadmpeg_ir::ids::ProceduralSurfaceId::mint("xt:s0:offset#226")
                 .expect("a construction id"),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     maps.surfaces.insert(226, surface_id);
     maps.bind(&mut ir, &view, super::SupportPass::Final);
     assert!(!maps.pcurves.contains_key(&538));
@@ -191,12 +189,10 @@ fn a_late_spun_support_binds_its_pcurve_as_the_angle_then_the_profile_parameter(
     };
     maps.bind(&mut ir, &view, super::SupportPass::Defer);
     let profile = cadmpeg_ir::ids::CurveId::mint("xt:s0:curve#227").expect("a curve id");
-    ir.geometry.curves.push(Curve {
-        id: profile.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        profile.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+    ));
     let construction =
         cadmpeg_ir::ids::ProceduralSurfaceId::mint("xt:s0:spun#226").expect("a construction id");
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
@@ -212,14 +208,13 @@ fn a_late_spun_support_binds_its_pcurve_as_the_angle_then_the_profile_parameter(
         None,
     ));
     let surface_id = cadmpeg_ir::ids::SurfaceId::mint("xt:s0:surface#226").expect("a surface id");
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     maps.surfaces.insert(226, surface_id.clone());
     maps.bind(&mut ir, &view, super::SupportPass::Final);
     assert_eq!(maps.pcurves.get(&538), maps.pcurves.get(&544));
@@ -351,11 +346,9 @@ fn blend_boundary_decode(
 
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let surface = SurfaceId::mint("xt:s0:surface#4").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry,
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(surface.clone(), geometry));
     super::XtDecode {
         ir,
         annotations: cadmpeg_ir::Annotations::default(),
@@ -389,23 +382,19 @@ fn add_blend_boundary_consumer(decoded: &mut super::XtDecode) {
     use cadmpeg_ir::topology::{Edge, EdgeCarrier};
 
     let consumer = CurveId::mint("xt:s0:consumer#1").unwrap();
-    decoded.ir.geometry.edges.push(Edge {
-        id: EdgeId::mint("xt:s0:edge#1").unwrap(),
-        carrier: EdgeCarrier::unbounded(Some(consumer.clone())),
-        ends: None,
-        tolerance: None,
-    });
-    decoded.ir.geometry.curves.push(Curve {
-        id: CurveId::mint("xt:s0:curve#unknown-3").unwrap(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        parameter_range: None,
-        source_object: None,
-    });
+    decoded.ir.geometry.edges.push(Edge::new(
+        EdgeId::mint("xt:s0:edge#1").unwrap(),
+        EdgeCarrier::unbounded(Some(consumer.clone())),
+    ));
+    decoded.ir.geometry.curves.push(Curve::new(
+        CurveId::mint("xt:s0:curve#unknown-3").unwrap(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+    ));
     decoded.ir.geometry.curves.insert(
         0,
-        Curve {
-            id: consumer,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+        Curve::new(
+            consumer,
+            CurveGeometry::Solved(SolvedCurveGeometry::Composite {
                 segments: vec![CompositeCurveSegment {
                     curve: CurveId::mint("xt:s0:curve#unknown-3").unwrap(),
                     same_sense: true,
@@ -415,9 +404,7 @@ fn add_blend_boundary_consumer(decoded: &mut super::XtDecode) {
                 .unwrap(),
                 self_intersect: None,
             }),
-            parameter_range: None,
-            source_object: None,
-        },
+        ),
     );
 }
 
@@ -430,9 +417,9 @@ fn spun_profile_bounds_are_local_to_the_surface() {
     let mut ir = cadmpeg_ir::CadIr::empty();
     let profile = CurveId::mint("test:model:curve#profile").unwrap();
     let bounded = CurveId::mint("test:model:curve#bounded").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: profile.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    ir.geometry.curves.push(Curve::new(
+        profile.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 1.0, 0.0),
@@ -441,9 +428,7 @@ fn spun_profile_bounds_are_local_to_the_surface() {
             )
             .unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     let range = [0.0, std::f64::consts::PI];
     super::bound_spun_profile(&mut ir, &profile, Some(&bounded), range).unwrap();
     assert_eq!(ir.geometry.curves[1].id, bounded);
@@ -497,8 +482,8 @@ fn chart_with_lane() -> (Curve, ProceduralCurve, ChartSamples) {
     )
     .expect("a lane");
     let side = |pcurve: Option<SupportPcurve>| IntcurveSupportSide {
-        surface: None,
         pcurve,
+        ..IntcurveSupportSide::new()
     };
     let context = IntcurveSupportContext::without_discontinuities(
         [
@@ -513,15 +498,13 @@ fn chart_with_lane() -> (Curve, ProceduralCurve, ChartSamples) {
     .expect("a context");
     let construction = ProceduralCurveId::mint("test:chart:construction#1").expect("an identity");
     (
-        Curve {
-            id: CurveId::mint("test:chart:curve#1").expect("an identity"),
-            geometry: CurveGeometry::Procedural {
+        Curve::new(
+            CurveId::mint("test:chart:curve#1").expect("an identity"),
+            CurveGeometry::Procedural {
                 construction: construction.clone(),
                 cache: Some(SolvedCurveGeometry::Nurbs(chart)),
             },
-            parameter_range: None,
-            source_object: None,
-        },
+        ),
         ProceduralCurve::new(
             construction,
             ProceduralCurveDefinition::Intersection {
@@ -639,19 +622,14 @@ fn a_trimmed_curve_on_a_turned_chart_with_chord_parameters_is_its_own_curve() {
     }];
     let bounded = |turned: BTreeSet<CurveId>| {
         let mut ir = cadmpeg_ir::CadIr::empty();
-        ir.geometry.curves.push(Curve {
-            id: basis.clone(),
-            geometry: CurveGeometry::Procedural {
+        ir.geometry.curves.push(Curve::new(
+            basis.clone(),
+            CurveGeometry::Procedural {
                 construction: construction.clone(),
                 cache: Some(SolvedCurveGeometry::Nurbs(chart.clone())),
             },
-            parameter_range: None,
-            source_object: None,
-        });
-        let side = || IntcurveSupportSide {
-            surface: None,
-            pcurve: None,
-        };
+        ));
+        let side = || IntcurveSupportSide::new();
         ir.geometry.procedural_curves.push(ProceduralCurve::new(
             construction.clone(),
             ProceduralCurveDefinition::Intersection {

@@ -4,19 +4,18 @@ use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry, Surface, Surfac
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 
-use super::placement::Placement;
 use super::{Carrier, Sources};
+use crate::cached_values::Placement;
 use crate::reason::UnavailableReason;
 use crate::report::{CarrierParameters, NormalDirection, PlacementClass};
 use crate::select::SurfaceKind;
 use crate::value::{Method, Quantity, Scalar, SourceExactness};
 
 fn surface(geometry: SolvedSurfaceGeometry) -> Surface {
-    Surface {
-        id: cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#s").unwrap(),
-        geometry: SurfaceGeometry::Solved(geometry),
-        source_object: None,
-    }
+    Surface::new(
+        cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#s").unwrap(),
+        SurfaceGeometry::Solved(geometry),
+    )
 }
 
 fn cylinder() -> SolvedSurfaceGeometry {

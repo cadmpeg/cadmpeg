@@ -495,11 +495,6 @@ fn unresolved_later_state_and_ambiguous_selections_stay_native_with_named_reason
     let mut later_topo = Topology::default();
     later_topo.faces.push(bare_face("f3d:brep:entity#99"));
     ir.design.evaluations.push(Evaluation {
-        id: EvaluationId::mint("f3d:eval:evaluation#after-3").unwrap(),
-        scope: scope_def.clone(),
-        of: Evaluated::State(Position::After(Member::Feature(f3_id))),
-        configuration: None,
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Evaluation(EvaluationId::mint("f3d:eval:evaluation#after-1").unwrap()),
             delta: StateDelta {
@@ -507,7 +502,12 @@ fn unresolved_later_state_and_ambiguous_selections_stay_native_with_named_reason
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            EvaluationId::mint("f3d:eval:evaluation#after-3").unwrap(),
+            scope_def.clone(),
+            Evaluated::State(Position::After(Member::Feature(f3_id))),
+            EvaluationStatus::Current,
+        )
     });
 
     let mut records = Records::default();

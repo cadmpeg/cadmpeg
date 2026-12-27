@@ -122,11 +122,6 @@ fn base_ir(
     ir.design.features = features;
     if let Some((after_feature, records)) = eval_after {
         ir.design.evaluations.push(Evaluation {
-            id: EvaluationId::mint("f3d:eval:evaluation#after-1").unwrap(),
-            scope: scope_def.clone(),
-            of: Evaluated::State(Position::After(Member::Feature(after_feature.clone()))),
-            configuration: None,
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta: StateDelta {
@@ -134,7 +129,12 @@ fn base_ir(
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                EvaluationId::mint("f3d:eval:evaluation#after-1").unwrap(),
+                scope_def.clone(),
+                Evaluated::State(Position::After(Member::Feature(after_feature.clone()))),
+                EvaluationStatus::Current,
+            )
         });
     }
     (ir, scope_def)
@@ -1589,11 +1589,6 @@ mod extrude_extents {
             edge.id = EdgeId::mint("f3d:brep:entity#17").unwrap();
             eval_topo.edges.push(edge);
             ir.design.evaluations.push(Evaluation {
-                id: EvaluationId::mint(format!("f3d:eval:evaluation#{idx}")).unwrap(),
-                scope: scope_def.clone(),
-                of: Evaluated::State(Position::After(Member::Feature(base_id))),
-                configuration: None,
-                status: EvaluationStatus::Current,
                 content: Some(StateContent {
                     base: StateBase::Empty,
                     delta: StateDelta {
@@ -1601,7 +1596,12 @@ mod extrude_extents {
                         ..StateDelta::default()
                     },
                 }),
-                native_ref: None,
+                ..Evaluation::new(
+                    EvaluationId::mint(format!("f3d:eval:evaluation#{idx}")).unwrap(),
+                    scope_def.clone(),
+                    Evaluated::State(Position::After(Member::Feature(base_id))),
+                    EvaluationStatus::Current,
+                )
             });
             records.design_parameter_scopes.push(scope);
             let f_slot = face_id
@@ -1720,11 +1720,6 @@ mod extrude_extents {
 
         let make_eval =
             |id: EvaluationId, of: Evaluated, base: StateBase, face: FaceId| Evaluation {
-                id,
-                scope: scope_def.clone(),
-                of,
-                configuration: None,
-                status: EvaluationStatus::Current,
                 content: Some(StateContent {
                     base,
                     delta: StateDelta {
@@ -1735,7 +1730,7 @@ mod extrude_extents {
                         ..StateDelta::default()
                     },
                 }),
-                native_ref: None,
+                ..Evaluation::new(id, scope_def.clone(), of, EvaluationStatus::Current)
             };
 
         let target_pos = Position::After(Member::Feature(f1.clone()));

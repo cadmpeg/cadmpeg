@@ -47,11 +47,6 @@ fn scope_states_uses_first_id_wins_and_respects_max_state_chain_depth() {
 
     let make_eval =
         |id: EvaluationId, of: Evaluated, base: StateBase, face: Option<FaceId>| Evaluation {
-            id,
-            scope: scope_def.clone(),
-            of,
-            configuration: None,
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base,
                 delta: StateDelta {
@@ -62,7 +57,7 @@ fn scope_states_uses_first_id_wins_and_respects_max_state_chain_depth() {
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..Evaluation::new(id, scope_def.clone(), of, EvaluationStatus::Current)
         };
 
     ir.design.evaluations.push(make_eval(

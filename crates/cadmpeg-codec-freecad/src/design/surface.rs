@@ -18,11 +18,11 @@ pub(super) fn read_face(
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Result<Option<ReadFace>, CodecError> {
-    let class = match super::property(properties, "FaceMakerClass") {
+    let class = match crate::native::property(properties, "FaceMakerClass") {
         Some(property) => super::string_property_value(ctx, property)?,
         None => None,
     };
-    let sources = required!(super::property(properties, "Sources"));
+    let sources = required!(crate::native::property(properties, "Sources"));
     if sources.links().is_empty() {
         return Ok(None);
     }
@@ -51,7 +51,7 @@ pub(super) fn read_ruled(
     links: &Links<'_>,
 ) -> Result<Option<ReadRuled>, CodecError> {
     let curve = |name: &str| {
-        super::property(properties, name)
+        crate::native::property(properties, name)
             .filter(|property| property.links().len() == 1)
             .map(|property| links.selection(property))
     };

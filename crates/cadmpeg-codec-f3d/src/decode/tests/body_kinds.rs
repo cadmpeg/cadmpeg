@@ -79,26 +79,20 @@ fn a_solid_with_a_collapsed_edge_loop_round_trips_as_a_solid() {
         FinitePoint3::new(Point3::new(5.0, 5.0, 10.0)).unwrap(),
         None,
     ));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
-        tolerance: None,
-    });
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex.clone(), point));
     ir.geometry.edges.push(Edge {
-        id: edge.clone(),
-        carrier: EdgeCarrier::Free,
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
-        tolerance: None,
+        ..Edge::new(edge.clone(), EdgeCarrier::Free)
     });
-    ir.geometry.coedges.push(Coedge {
-        id: coedge.clone(),
-        owner_loop: apex_loop.clone(),
+    ir.geometry.coedges.push(Coedge::new(
+        coedge.clone(),
+        apex_loop.clone(),
         edge,
-        radial_next: coedge.clone(),
-        sense: Sense::Forward,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
+        coedge.clone(),
+        Sense::Forward,
+    ));
     ir.geometry.loops.push(Loop {
         id: apex_loop,
         face: top,

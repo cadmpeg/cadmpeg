@@ -229,13 +229,13 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             }
                         }
                     }
-                    (kind @ (1 | 2), [item]) => {
-                        match section_skamp_oriented_line(definition, sketch, item, geometry) {
-                            Some(entity) if kind == 1 => SectionRelationKind::Horizontal { entity },
-                            Some(entity) => SectionRelationKind::Vertical { entity },
-                            None => native_constraint(),
-                        }
-                    }
+                    (1 | 2, [item]) => SectionAxis::from_incidence(skamp.kind)
+                        .zip(section_skamp_oriented_line(
+                            definition, sketch, item, geometry,
+                        ))
+                        .map_or_else(native_constraint, |(fixed, entity)| {
+                            SectionRelationKind::fixed_line(fixed, entity)
+                        }),
                     (4, [first, second]) => {
                         if let Some([first, second]) = section_skamp_tangent_loci(
                             definition,
@@ -328,17 +328,13 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
                             },
                         }
                     }
-                    (kind @ (12 | 13), [item])
+                    (12 | 13, [item])
                         if item.sense == 0 && section_skamp_is_arc(definition, item) =>
                     {
                         let entity = sketch_entity_id(sketch, item.entity_id)?;
                         let first = SketchLocus::Start(entity.clone());
                         let second = SketchLocus::End(entity);
-                        let axis = if kind == 12 {
-                            SectionAxis::V
-                        } else {
-                            SectionAxis::U
-                        };
+                        let axis = section_skamp_same_coordinate_axis(skamp)?;
                         SectionRelationKind::SameCoordinate {
                             relation: SameCoordinate::try_new(first, second, axis).ok()?,
                         }

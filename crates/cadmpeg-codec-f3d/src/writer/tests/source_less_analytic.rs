@@ -838,13 +838,10 @@ fn generated_source_less_reports_auxiliary_geometry_and_source_identity_it_drops
 
     let source = f3d_with_smbh(&synthetic_geometry_smbh());
     let mut source_less = into_source_less(decode_full(&source));
-    let association = SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("step"),
-        object_id: cadmpeg_core::text::NonBlankString::new("object-1")
-            .expect("nonempty source identity"),
-        instance_path: Vec::new(),
-    };
+    let association = SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("step"),
+        cadmpeg_core::text::NonBlankString::new("object-1").expect("nonempty source identity"),
+    );
 
     source_less.geometry.surfaces[0].source_object = Some(association.clone());
     crate::test_support::assert_written_with_loss(
@@ -861,18 +858,19 @@ fn generated_source_less_reports_auxiliary_geometry_and_source_identity_it_drops
         .geometry
         .curves
         .push(cadmpeg_ir::geometry::Curve {
-            parameter_range: None,
-            id: "generated:test:associated-curve#0"
-                .try_into()
-                .expect("valid identity"),
-            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Line(
-                cadmpeg_ir::geometry::analytic::LineCurve::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                )
-                .unwrap(),
-            )),
             source_object: Some(association),
+            ..cadmpeg_ir::geometry::Curve::new(
+                "generated:test:associated-curve#0"
+                    .try_into()
+                    .expect("valid identity"),
+                cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                    cadmpeg_ir::geometry::analytic::LineCurve::try_new(
+                        Point3::new(0.0, 0.0, 0.0),
+                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .unwrap(),
+                )),
+            )
         });
     crate::test_support::assert_written_with_loss(
         &source_less,
@@ -930,11 +928,10 @@ fn generated_source_less_planar_polygon_plans_dynamic_record_indices() {
     source_less
         .geometry
         .vertices
-        .push(cadmpeg_ir::topology::Vertex {
-            id: vertex_id.clone(),
-            point: point_id,
-            tolerance: None,
-        });
+        .push(cadmpeg_ir::topology::Vertex::new(
+            vertex_id.clone(),
+            point_id,
+        ));
     let first_vertex = source_less.geometry.edges[0]
         .ends
         .as_ref()
@@ -944,25 +941,24 @@ fn generated_source_less_planar_polygon_plans_dynamic_record_indices() {
     source_less.geometry.edges[2].ends.as_mut().unwrap().end = vertex_id.clone();
     let edge_id = EdgeId::mint("generated:test:edge#3").expect("identity grammar");
     source_less.geometry.edges.push(cadmpeg_ir::topology::Edge {
-        id: edge_id.clone(),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::new(None, Some([0.0, 1.0])).unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex_id, first_vertex)),
-        tolerance: None,
+        ..cadmpeg_ir::topology::Edge::new(
+            edge_id.clone(),
+            cadmpeg_ir::topology::EdgeCarrier::new(None, Some([0.0, 1.0])).unwrap(),
+        )
     });
     let coedge_id = CoedgeId::mint("generated:test:coedge#3").expect("identity grammar");
     let loop_id = source_less.geometry.loops[0].id.clone();
     source_less
         .geometry
         .coedges
-        .push(cadmpeg_ir::topology::Coedge {
-            id: coedge_id.clone(),
-            owner_loop: loop_id,
-            edge: edge_id,
-            radial_next: coedge_id.clone(),
-            sense: cadmpeg_ir::topology::Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        .push(cadmpeg_ir::topology::Coedge::new(
+            coedge_id.clone(),
+            loop_id,
+            edge_id,
+            coedge_id.clone(),
+            cadmpeg_ir::topology::Sense::Forward,
+        ));
     let mut coedges = source_less.geometry.loops[0].coedges().to_vec();
     coedges.push(coedge_id);
     let vertex_uses = source_less.geometry.loops[0]
@@ -1015,12 +1011,10 @@ fn generated_source_less_planar_face_writes_circle_edge_carrier() {
         )
         .unwrap(),
     ));
-    source_less.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: expected.clone(),
-        source_object: None,
-    });
+    source_less
+        .geometry
+        .curves
+        .push(Curve::new(curve_id.clone(), expected.clone()));
     source_less.geometry.edges[0]
         .set_curve(Some(curve_id))
         .unwrap();
@@ -1111,13 +1105,8 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
     ];
 
     source_less.geometry.bodies.push(Body {
-        id: body.clone(),
-        kind: BodyKind::Sheet,
-        transform: None,
         name: Some("closed cylinder band".into()),
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(body.clone(), BodyKind::Sheet)
     });
     source_less
         .geometry
@@ -1127,19 +1116,16 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
         .geometry
         .shells
         .push(Shell::new(shell.clone(), region));
-    source_less.geometry.faces.push(Face {
-        id: face.clone(),
+    source_less.geometry.faces.push(Face::new(
+        face.clone(),
         shell,
-        surface: surface.clone(),
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(loops.to_vec()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
-    source_less.geometry.surfaces.push(Surface {
-        id: surface,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        surface.clone(),
+        Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::unspecified(loops.to_vec()),
+    ));
+    source_less.geometry.surfaces.push(Surface::new(
+        surface,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -1148,8 +1134,7 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     for index in 0..2 {
         let z = f64_from_index(index).expect("fixture index is exact in f64") * 10.0;
         source_less.geometry.loops.push(Loop {
@@ -1160,36 +1145,34 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
                     .expect("fixture ring admission"),
             ),
         });
-        source_less.geometry.coedges.push(Coedge {
-            id: coedges[index].clone(),
-            owner_loop: loops[index].clone(),
-            edge: edges[index].clone(),
-            radial_next: coedges[index].clone(),
-            sense: if index == 0 {
+        source_less.geometry.coedges.push(Coedge::new(
+            coedges[index].clone(),
+            loops[index].clone(),
+            edges[index].clone(),
+            coedges[index].clone(),
+            if index == 0 {
                 Sense::Forward
             } else {
                 Sense::Reversed
             },
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ));
         source_less.geometry.edges.push(Edge {
-            id: edges[index].clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(curves[index].clone()),
-                Some([-std::f64::consts::PI, std::f64::consts::PI]),
-            )
-            .unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertices[index].clone(),
                 vertices[index].clone(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                edges[index].clone(),
+                cadmpeg_ir::topology::EdgeCarrier::new(
+                    Some(curves[index].clone()),
+                    Some([-std::f64::consts::PI, std::f64::consts::PI]),
+                )
+                .unwrap(),
+            )
         });
-        source_less.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curves[index].clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        source_less.geometry.curves.push(Curve::new(
+            curves[index].clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                 cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                     Point3::new(0.0, 0.0, z),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -1198,13 +1181,11 @@ fn generated_source_less_closed_cylinder_band_keeps_compact_periodic_topology() 
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
-        source_less.geometry.vertices.push(Vertex {
-            id: vertices[index].clone(),
-            point: points[index].clone(),
-            tolerance: None,
-        });
+        ));
+        source_less
+            .geometry
+            .vertices
+            .push(Vertex::new(vertices[index].clone(), points[index].clone()));
         source_less.geometry.points.push(Point::new(
             points[index].clone(),
             cadmpeg_ir::units::FinitePoint3::new(Point3::new(-5.0, 0.0, z))

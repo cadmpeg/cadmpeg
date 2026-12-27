@@ -271,11 +271,10 @@ fn decode_enforces_each_iges_session_resource_dimension() {
 #[test]
 fn an_invalid_projection_keeps_the_document_and_names_each_finding() {
     let mut ir = CadIr::empty();
-    ir.geometry.vertices.push(Vertex {
-        id: VertexId::mint("iges:model:vertex#invalid").expect("identity grammar"),
-        point: PointId::mint("iges:model:point#missing").expect("identity grammar"),
-        tolerance: None,
-    });
+    ir.geometry.vertices.push(Vertex::new(
+        VertexId::mint("iges:model:vertex#invalid").expect("identity grammar"),
+        PointId::mint("iges:model:point#missing").expect("identity grammar"),
+    ));
 
     let losses = crate::test_support::with_service_context(&[], |ctx| {
         crate::reader::invalid_semantic_ir(ctx, &ir)

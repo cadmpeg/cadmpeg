@@ -259,10 +259,10 @@ fn the_assembly_maps_to_products_placements_meshes_and_appearances() {
         [
             PvzLossCode::StructureBoundsNotTransferred.kind(),
             PvzLossCode::AttributeRecordsUndecoded.kind(),
-            PvzLossCode::AttributeAppearanceTail.kind(),
-            PvzLossCode::TessellationPatchFields.kind(),
             PvzLossCode::TessellationEdgesNotTransferred.kind(),
             PvzLossCode::GeometryPreambleUndecoded.kind(),
+            PvzLossCode::AttributeAppearanceTail.kind(),
+            PvzLossCode::TessellationPatchFields.kind(),
             cadmpeg_ir::unknown::part::record_unreadable_kind(),
         ]
     );

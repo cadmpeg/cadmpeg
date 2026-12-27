@@ -479,22 +479,12 @@ mod tests {
             unstated: None,
         });
         ir.design.parameters.push(DesignParameter {
-            id: ParameterId::mint("synthetic:test:parameter#depth").expect("valid parameter id"),
-            scope,
-            owner: None,
-            position: None,
             name: NonBlankString::new("D1"),
-            kind: None,
-            unit: None,
-            definition: ParameterDefinition::Unset,
-            value: None,
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
+            ..DesignParameter::new(
+                ParameterId::mint("synthetic:test:parameter#depth").expect("valid parameter id"),
+                scope,
+                ParameterDefinition::Unset,
+            )
         });
         ir
     }
@@ -617,24 +607,15 @@ mod tests {
             )
         } else {
             decoded.ir.design.features.push(Feature {
-                id: feature.clone(),
-                name: None,
-                suppressed: None,
-                definition: FeatureDefinition {
-                    operation: FeatureOperation::unresolved(OperationFamily::Extrude),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
                 native_ref: Some(
                     "test:native:object#Box"
                         .try_into()
                         .expect("valid native record id"),
                 ),
+                ..Feature::new(
+                    feature.clone(),
+                    FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Extrude)),
+                )
             });
             PmiTarget::Feature { feature }
         };
