@@ -116,6 +116,11 @@ cadmpeg_ir::loss_codes! {
     WriterFreeGeometryOmitted => "writer.free-geometry-omitted",
     WriterDuplicateCarrierOmitted => "writer.duplicate-carrier-omitted",
     WriterSupportGeometryNotRepresented => "writer.support-geometry-not-represented",
+    WriterAssemblyNameNotRepresented => "writer.assembly-name-not-represented",
+    WriterProductMetadataNotRepresented => "writer.product-metadata-not-represented",
+    WriterOccurrenceFlattened => "writer.occurrence-flattened",
+    WriterOccurrenceOmitted => "writer.occurrence-omitted",
+    WriterSuppressedOccurrenceOmitted => "writer.suppressed-occurrence-omitted",
     /// A body name cannot be encoded as a Type 406 Form 15 name.
     WriterBodyNameNotRepresented => "writer.body-name-not-represented",
     WriterBodyColorNotRepresented => "writer.body-color-not-represented",
@@ -125,10 +130,6 @@ cadmpeg_ir::loss_codes! {
     WriterAppearanceNotRepresented => "writer.appearance-not-represented",
     WriterFaceOmitted => "writer.face-omitted",
     WriterBodyOmitted => "writer.body-omitted",
-    /// The occurrences of an assembly do not resolve to placements.
-    WriterPlacementUnresolved => "writer.placement-unresolved",
-    /// A body that no occurrence shows, such as one of a suppressed component.
-    WriterUnplacedBodyOmitted => "writer.unplaced-body-omitted",
     WriterOpenShellUnjoined => "writer.open-shell-unjoined",
     WriterSolidUnjoined => "writer.solid-unjoined",
     WriterShellSplit => "writer.shell-split",
@@ -242,6 +243,10 @@ impl IgesLossCode {
             | Self::WriterSupportEdgeNotRepresented
             | Self::WriterFreeGeometryOmitted
             | Self::WriterDuplicateCarrierOmitted
+            | Self::WriterAssemblyNameNotRepresented
+            | Self::WriterProductMetadataNotRepresented
+            | Self::WriterOccurrenceFlattened
+            | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterBodyNameNotRepresented
             | Self::WriterBodyColorNotRepresented
             | Self::WriterBodyOpacityNotRepresented
@@ -257,8 +262,6 @@ impl IgesLossCode {
             | Self::WriterLoopClassificationOmitted
             | Self::WriterSplineClaimSampled
             | Self::WriterSplineClaimAssumed
-            | Self::WriterPlacementUnresolved
-            | Self::WriterUnplacedBodyOmitted
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
@@ -267,7 +270,9 @@ impl IgesLossCode {
             | Self::ProjectionInvalid
             | Self::FaceNameAmbiguous
             | Self::WriterFaceNameNotRepresented => Severity::Warning,
-            Self::WriterFaceOmitted | Self::WriterBodyOmitted => Severity::Error,
+            Self::WriterFaceOmitted | Self::WriterBodyOmitted | Self::WriterOccurrenceOmitted => {
+                Severity::Error
+            }
         }
     }
 
@@ -276,8 +281,6 @@ impl IgesLossCode {
             Self::WriterSupportEdgeNotRepresented
             | Self::WriterFaceOmitted
             | Self::WriterBodyOmitted
-            | Self::WriterPlacementUnresolved
-            | Self::WriterUnplacedBodyOmitted
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
             | Self::WriterShellSplit
@@ -374,7 +377,12 @@ impl IgesLossCode {
             Self::EdgePcurveAgreementSampled
             | Self::EdgePcurveSampledToBspline
             | Self::WriterSplineClaimSampled => LossTaxonomy::GeometryAgreementSampled,
+            Self::WriterOccurrenceOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::WriterMinimumResolutionAdjusted
+            | Self::WriterAssemblyNameNotRepresented
+            | Self::WriterProductMetadataNotRepresented
+            | Self::WriterOccurrenceFlattened
+            | Self::WriterSuppressedOccurrenceOmitted
             | Self::WriterGlobalFieldNotRestated
             | Self::WriterBodyNameNotRepresented
             | Self::WriterPcurveMetadataNotRepresented => LossTaxonomy::MetadataNotTransferred,
@@ -515,6 +523,11 @@ mod tests {
                 "writer.free-geometry-omitted",
                 "writer.duplicate-carrier-omitted",
                 "writer.support-geometry-not-represented",
+                "writer.assembly-name-not-represented",
+                "writer.product-metadata-not-represented",
+                "writer.occurrence-flattened",
+                "writer.occurrence-omitted",
+                "writer.suppressed-occurrence-omitted",
                 "writer.body-name-not-represented",
                 "writer.body-color-not-represented",
                 "writer.body-opacity-not-represented",
@@ -523,8 +536,6 @@ mod tests {
                 "writer.appearance-not-represented",
                 "writer.face-omitted",
                 "writer.body-omitted",
-                "writer.placement-unresolved",
-                "writer.unplaced-body-omitted",
                 "writer.open-shell-unjoined",
                 "writer.solid-unjoined",
                 "writer.shell-split",

@@ -34,18 +34,45 @@ impl Restated {
         incomplete: &mut BTreeSet<FeatureId>,
         cleared: &mut BTreeSet<FeatureId>,
     ) {
-        let omitted = F3dLossCode::FeatureDesignOperandOmitted.kind();
         for (id, remaining) in &self.0 {
             refresh_native_loss(losses, id, remaining);
-            let message =
-                format!("feature {id}: the design operation does not state {UNREAD_BODIES}.");
-            losses.retain(|loss| loss.code != omitted || loss.message != message);
-            incomplete.remove(id);
+            if !state_bodies(losses, id) {
+                incomplete.remove(id);
+            }
             if remaining.is_empty() {
                 cleared.insert(id.clone());
             }
         }
     }
+}
+
+/// Take the bodies out of the operands that the losses of `id` name as omitted,
+/// and return whether they name another one.
+fn state_bodies(losses: &mut Vec<LossNote>, id: &FeatureId) -> bool {
+    let omitted = F3dLossCode::FeatureDesignOperandOmitted;
+    let prefix = format!("feature {id}: the design operation does not state ");
+    let mut others = false;
+    losses.retain_mut(|loss| {
+        let named = loss
+            .message
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix('.'));
+        let Some(named) = named.filter(|_| loss.code == omitted.kind()) else {
+            return true;
+        };
+        let kept = named
+            .split(", ")
+            .filter(|operand| *operand != UNREAD_BODIES)
+            .collect::<Vec<_>>()
+            .join(", ");
+        if kept.is_empty() {
+            return false;
+        }
+        others = true;
+        *loss = omitted.note(format!("{prefix}{kept}."));
+        true
+    });
+    others
 }
 
 pub(in crate::design_v11) fn restate(
