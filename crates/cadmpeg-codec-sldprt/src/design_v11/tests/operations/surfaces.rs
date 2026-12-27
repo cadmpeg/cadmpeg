@@ -550,3 +550,24 @@ fn a_loft_takes_the_sections_that_its_object_lists() {
         );
     }
 }
+
+#[test]
+fn the_order_of_more_than_two_listed_sections_is_assumed() {
+    let group = || WalkedEntity::Group(vec![body(5), body(7)]);
+    for (sections, assumed) in [
+        (vec![body(5), body(7), group()], true),
+        (vec![body(5), body(7)], false),
+    ] {
+        surface(
+            "moBlend_c",
+            vec![sections],
+            None,
+            &[],
+            |operation, noted, _| {
+                assert!(matches!(operation, Operation::Loft(_)));
+                let order = SldprtLossCode::FeatureLoftSectionOrderAssumed;
+                assert_eq!(noted(order), assumed);
+            },
+        );
+    }
+}

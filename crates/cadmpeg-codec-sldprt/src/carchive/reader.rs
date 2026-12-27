@@ -2707,9 +2707,8 @@ impl<'b> Reader<'b> {
             self.references.insert(at, self.p);
         }
         if CURVE_CLASSES.contains(&&*class) {
-            let feature = value.get("fid").as_int();
-            let feature = feature.and_then(|feature| u32::try_from(feature).ok());
-            self.entities.insert(at, feature.map(WalkedEntity::Curve));
+            let curve = self.curve_feature(at, &value);
+            self.entities.insert(at, curve);
         }
         if &*class == GROUP_CLASS {
             let group = self.group(at);
@@ -2722,12 +2721,21 @@ impl<'b> Reader<'b> {
         Ok(Ptr::Obj { class, value })
     }
 
+    /// Whether the object read from `at` on names an entity of another part, through a context
+    /// component. Its feature number is then none of this part.
+    fn in_context(&self, at: usize) -> bool {
+        let mut read = self.trace.iter().rev().take_while(|object| object.at > at);
+        read.any(|object| &*object.class == "moContextChainComponent_c")
+    }
+
+    /// The sketch or the curve feature that the component `value`, read from `at` on, names.
+    fn curve_feature(&self, at: usize, value: &V) -> Option<WalkedEntity> {
+        let feature = u32::try_from(value.get("fid").as_int()?).ok()?;
+        (!self.in_context(at)).then_some(WalkedEntity::Curve(feature))
+    }
+
     fn entity(&self, class: &str, at: usize, value: &V) -> Option<WalkedEntity> {
-        let read = self.trace.iter().rev().take_while(|object| object.at > at);
-        if read
-            .into_iter()
-            .any(|object| &*object.class == "moContextChainComponent_c")
-        {
+        if self.in_context(at) {
             return None;
         }
         if matches!(class, PLANE_CLASS | "moCompRefAxis_c") {

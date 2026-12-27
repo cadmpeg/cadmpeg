@@ -677,15 +677,17 @@ fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
         );
         reader.out.lofts.sections.push((feature.clone(), clause));
     }
-    if sections.len() > usize::from(MIN_SECTIONS) {
-        reader
-            .out
-            .lofts
-            .order
-            .push((feature.clone(), sections.len()));
-    }
+    note_order(reader, &sections);
     let guides = stored_guides(reader, stored);
     Some((sections, guides))
+}
+
+/// Note the assumed order of the sections of a loft, where it has more than two.
+fn note_order(reader: &mut Reader<'_>, sections: &[Section]) {
+    if sections.len() > usize::from(MIN_SECTIONS) {
+        let feature = reader.feature.id.clone();
+        reader.out.lofts.order.push((feature, sections.len()));
+    }
 }
 
 /// The guides that the lanes of the loft store.
@@ -761,7 +763,12 @@ fn walked_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
         Some(section(reader.selection(picks)))
     });
     let sections = sections.collect::<Option<Vec<_>>>()?;
+    note_order(reader, &sections);
     let guides = if let Some(stored) = stored {
+        if stored.guide_short_form {
+            let feature = reader.feature.id.clone();
+            reader.out.lofts.short_forms.push(feature);
+        }
         stored_guides(reader, stored)
     } else {
         let reason = "the lanes of the loft state no guides".to_owned();
