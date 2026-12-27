@@ -677,6 +677,10 @@ fn a_stale_holder_is_corrected_before_its_leaf_carriers_are_matched() {
     ));
 }
 
+fn closing_references(path: &DesignComponentPath) -> Option<Vec<u64>> {
+    crate::xref::component_path_closing_chain(&path.frame_bytes)?.local_records()
+}
+
 fn closing_frame(mut path: DesignComponentPath, owners: &[u64]) -> (DesignComponentPath, usize) {
     let mut frame = Vec::new();
     frame.extend_from_slice(&3_u32.to_le_bytes());
@@ -777,18 +781,18 @@ fn closing_paths_must_agree_with_the_listed_owner() {
 #[test]
 fn closing_paths_bound_counts_and_require_local_references() {
     let (path, count_at) = closing_frame(bare(900, 200, pose(EYE, [2.0, 3.0, 4.0])), &[100, 200]);
-    assert!(super::super::closing_references(&path).is_some());
+    assert!(closing_references(&path).is_some());
     let mut excessive = path.clone();
     let mut bytes = excessive.frame_bytes.as_ref().to_vec();
     bytes[count_at..count_at + size_of::<u32>()].copy_from_slice(&u32::MAX.to_le_bytes());
     excessive.frame_bytes = bytes.into();
-    assert!(super::super::closing_references(&excessive).is_none());
+    assert!(closing_references(&excessive).is_none());
     let mut foreign = path;
     let mut bytes = foreign.frame_bytes.as_ref().to_vec();
     let flags = count_at + size_of::<u32>() + size_of::<u8>() + size_of::<u64>();
     bytes[flags] = 1;
     foreign.frame_bytes = bytes.into();
-    assert!(super::super::closing_references(&foreign).is_none());
+    assert!(closing_references(&foreign).is_none());
 }
 
 #[test]
@@ -807,12 +811,9 @@ fn closing_paths_read_typed_local_references_of_known_types_only() {
     };
     let typed = retyped("CE2913AA-CFE0-4F04-9102-24424ED3BCFA");
     for path in [&typed, &path] {
-        assert_eq!(super::super::closing_references(path), Some(vec![100, 200]));
+        assert_eq!(closing_references(path), Some(vec![100, 200]));
     }
-    assert!(
-        super::super::closing_references(&retyped("2ad641b3-9ea3-4e5f-a4da-926c3faeccae"))
-            .is_none()
-    );
+    assert!(closing_references(&retyped("2ad641b3-9ea3-4e5f-a4da-926c3faeccae")).is_none());
 }
 
 #[test]
@@ -827,7 +828,7 @@ fn versioned_joint_relations_preserve_saved_occurrence_poses() {
     };
     use cadmpeg_f3d_native::records::identity::Located;
     let (mut carriers, components) = nested_fixture();
-    let mut saved = super::super::IDENTITY;
+    let mut saved = crate::xref::IDENTITY_ROWS;
     saved[0][3] = 0.5;
     carriers[0].current_pose = Some(cadmpeg_f3d_native::records::xref::XrefCurrentPose {
         carrier_record_index: 900,

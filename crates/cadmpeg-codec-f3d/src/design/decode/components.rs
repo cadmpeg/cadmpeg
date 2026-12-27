@@ -401,7 +401,7 @@ fn occurrence_source_entities(
     meta.types
         .iter()
         .filter(|row| {
-            row.type_guid.as_str().eq_ignore_ascii_case(
+            row.is_type(
                 cadmpeg_f3d_native::records::feature::assembly_features::OCCURRENCE_SOURCE_TYPE_GUID,
             )
         })
@@ -745,6 +745,8 @@ where
     })
 }
 
+/// Keep the first of the frames that state one occurrence alike. Frames that
+/// state one occurrence key differently are no occurrence.
 fn drop_repeated_occurrence_keys<'s, F>(
     occurrences: &mut Vec<DesignComponentOccurrence>,
     out: &mut DroppedFrames<'_, F>,
@@ -755,13 +757,34 @@ where
     let key = |occurrence: &DesignComponentOccurrence| {
         occurrence.occurrence_guid.as_str().to_ascii_lowercase()
     };
-    let repeated = cadmpeg_core::decode::repeated_keys(occurrences.iter().map(key));
+    let mut first = std::collections::BTreeMap::<String, DesignComponentOccurrence>::new();
+    let mut contested = std::collections::BTreeSet::new();
+    let repeated = take_where(occurrences, |occurrence| {
+        use std::collections::btree_map::Entry;
+        match first.entry(key(occurrence)) {
+            Entry::Vacant(entry) => {
+                entry.insert(occurrence.clone());
+                false
+            }
+            Entry::Occupied(entry) if entry.get().states_as(occurrence) => true,
+            Entry::Occupied(entry) => {
+                contested.insert(entry.key().clone());
+                false
+            }
+        }
+    });
+    out.give_up(&repeated, Cause::Undecoded, |ids| {
+        format!(
+            "{} local component-occurrence frame(s) repeat an earlier frame of their Design stream, which stands: {ids}.",
+            repeated.len(),
+        )
+    })?;
     let dropped = take_where(occurrences, |occurrence| {
-        repeated.contains(&key(occurrence))
+        contested.contains(&key(occurrence))
     });
     out.give_up(&dropped, Cause::Undecoded, |ids| {
         format!(
-            "{} local component-occurrence frame(s) state an occurrence key that another frame of their Design stream also states, so none of them is an occurrence: {ids}.",
+            "{} local component-occurrence frame(s) state an occurrence key that another frame of their Design stream states otherwise, so none of them is an occurrence: {ids}.",
             dropped.len(),
         )
     })
@@ -798,8 +821,6 @@ pub(crate) fn superseded_occurrences_loss(
     })
 }
 
-// resource-cap: MAX_OCCURRENCE_ATTRIBUTES = 2
-const MAX_OCCURRENCE_ATTRIBUTES: usize = 16;
 #[cfg(test)]
 fn attributed_component_occurrence(
     bytes: &[u8],
@@ -879,9 +900,6 @@ fn parse_attributed_component_occurrence_frame(
     let component_record_index = component.0;
     let properties = PropertyBlock::read(frame, marker_at)?;
     let mut at = properties.end();
-    if properties.count() > MAX_OCCURRENCE_ATTRIBUTES {
-        return None;
-    }
     let mut attributes = ctx
         .alloc_filled(
             properties.count(),
@@ -897,21 +915,24 @@ fn parse_attributed_component_occurrence_frame(
             name: property.key.to_owned(),
             value: match property.value {
                 PropertyValue::Bool(value) => DesignOccurrenceAttributeValue::Bool(value),
-                PropertyValue::Text(text) => DesignOccurrenceAttributeValue::Text(
-                    std::str::from_utf8(text)
-                        .ok()
-                        .filter(|text| {
-                            text.bytes()
-                                .all(|byte| byte.is_ascii_graphic() || byte == b' ')
-                        })?
-                        .to_owned(),
-                ),
+                PropertyValue::Text(text) => std::str::from_utf8(text)
+                    .ok()
+                    .filter(|text| {
+                        text.bytes()
+                            .all(|byte| byte.is_ascii_graphic() || byte == b' ')
+                    })
+                    .map_or(DesignOccurrenceAttributeValue::Unread, |text| {
+                        DesignOccurrenceAttributeValue::Text(text.to_owned())
+                    }),
                 PropertyValue::WideText(text) => {
                     DesignOccurrenceAttributeValue::InternedText(text.to_owned_string())
                 }
-                PropertyValue::Unsigned(_) | PropertyValue::Real(_) | PropertyValue::Reference => {
-                    return None;
-                }
+                PropertyValue::Unsigned(value) => DesignOccurrenceAttributeValue::Unsigned(value),
+                PropertyValue::Real(value) => cadmpeg_ir::scalar::FiniteReal::new(value).map_or(
+                    DesignOccurrenceAttributeValue::Unread,
+                    DesignOccurrenceAttributeValue::Real,
+                ),
+                PropertyValue::Reference => DesignOccurrenceAttributeValue::Unread,
             },
         };
     }
@@ -1589,9 +1610,7 @@ fn component_reference<'a>(bytes: &'a [u8], at: &mut usize) -> Option<(u64, Opti
         return None;
     };
     if inline_type.is_some_and(|guid| {
-        !guid.eq_ignore_ascii_case(
-            cadmpeg_f3d_native::records::feature::occurrence_transfer::COMPONENT_TYPE,
-        )
+        !guid.eq_ignore_ascii_case(cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID)
     }) {
         return None;
     }
@@ -1957,9 +1976,9 @@ pub(crate) fn decode_local_components(
             frames
                 .iter()
                 .filter(|frame| {
-                    frame.design_type.type_guid.as_str().eq_ignore_ascii_case(
-                        cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID,
-                    )
+                    frame
+                        .design_type
+                        .is_type(cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID)
                 })
                 .map(|frame| {
                     (
@@ -1971,11 +1990,7 @@ pub(crate) fn decode_local_components(
         );
         let root_frames = frames.iter().filter(|frame| {
             frame.design_type.module == "Component"
-                && frame
-                    .design_type
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID)
+                && frame.design_type.is_type(OCCURRENCE_PLACEMENT_TYPE_GUID)
         });
         components.bind_roots(bytes, root_frames.map(|frame| (frame.start, frame.end)));
         let magic = scan.serializer_magic(&entry.name)?;
@@ -2684,13 +2699,12 @@ mod tests {
         assert_ne!(upper, sourced);
         let (offsets, _) = admitted(&[&upper, &plain], &[]);
         assert_eq!(offsets, [after_sourced]);
-        // Two frames of the other form still refuse each other.
+        // The first of two like frames of the other form stands.
         let (offsets, texts) = admitted(&[&plain, &sourced, &plain], &[]);
-        assert!(offsets.is_empty());
-        assert_eq!(texts.len(), 3);
+        assert_eq!((offsets, texts.len()), (vec![0], 2));
         // Sourced frames follow the key rules among themselves.
         let (offsets, _) = admitted(&[&sourced, &sourced], &[]);
-        assert!(offsets.is_empty());
+        assert_eq!(offsets, [0]);
         let (offsets, _) = admitted(&[&sourced, &sourced], &[21]);
         assert_eq!(offsets, [after_sourced]);
         // Another key leaves both frames, in the order of the stream.
@@ -2969,7 +2983,7 @@ mod tests {
         bytes.extend_from_slice(&[0; 8]);
         bytes.push(1);
         bytes.extend_from_slice(&1_u32.to_le_bytes());
-        let kind = cadmpeg_f3d_native::records::feature::occurrence_transfer::COMPONENT_TYPE;
+        let kind = cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
         typed_reference(&mut bytes, 10, kind);
         bytes.extend_from_slice(&[0; 5]);
         bytes.extend_from_slice(&1_u32.to_le_bytes());
