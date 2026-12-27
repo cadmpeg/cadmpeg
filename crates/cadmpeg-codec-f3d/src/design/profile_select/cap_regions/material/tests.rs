@@ -165,7 +165,10 @@ fn cells() -> Vec<SketchEntity> {
     ])
 }
 
-fn lines(lines: &[(&str, (f64, f64), (f64, f64))]) -> Vec<SketchEntity> {
+/// The name, the start, and the end of a line.
+type Line<'a> = (&'a str, (f64, f64), (f64, f64));
+
+fn lines(lines: &[Line<'_>]) -> Vec<SketchEntity> {
     let sketch = sketch();
     lines
         .iter()
