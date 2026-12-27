@@ -671,3 +671,32 @@ fn fetched_external_part_accepts_unpadded_configuration_and_checks_snapshot() {
         }
     }
 }
+
+#[test]
+fn an_absent_or_mismatched_component_file_is_a_loss_of_external_assembly_content() {
+    use cadmpeg_ir::report::loss::LossTaxonomy;
+    let absent =
+        json!({"documentId":"remote","elementId":"studio","versionId":"v","fetched":"external/1"});
+    let mismatched = json!({"documentId":"remote","elementId":"studio","versionId":"other","configuration":"YT0xO2I9Mg==","fetched":"external/0"});
+    for (entry, code) in [
+        (absent, "external.member-missing"),
+        (mismatched, "external.reference-mismatch"),
+    ] {
+        let mut report = Report::default();
+        let bytes = external_bundle(&entry, |row| row["documentVersion"] = json!("v"));
+        read_bytes(Path::new("synthetic.onshape-bundle"), &bytes, &mut report).unwrap();
+        let charged: Vec<_> = report
+            .losses()
+            .iter()
+            .filter(|loss| loss.code.local_code() == code)
+            .map(|loss| loss.code.taxonomy())
+            .collect();
+        assert!(!charged.is_empty(), "{code}: {:?}", report.losses());
+        assert!(
+            charged
+                .iter()
+                .all(|taxonomy| *taxonomy == LossTaxonomy::AssemblyComponentsExternal),
+            "{code}: {charged:?}"
+        );
+    }
+}

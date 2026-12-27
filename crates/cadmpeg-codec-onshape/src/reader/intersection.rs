@@ -137,3 +137,21 @@ fn cubic(c2: f64, c1: f64, c0: f64) -> Mapping<Vec<f64>> {
             .collect())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::roots;
+
+    #[test]
+    fn a_cubic_with_one_real_root_keeps_its_digits_beside_a_small_linear_term() {
+        for sign in [1.0, -1.0] {
+            let found = roots(&[sign, 0.001, 0.0, 1.0]).unwrap();
+            assert_eq!(found.len(), 1);
+            assert!(
+                (found[0] + sign * 0.999_666_777_8).abs() < 1e-6,
+                "{found:?}"
+            );
+        }
+        assert_eq!(roots(&[0.0, 1.0, 0.0, 1.0]).unwrap(), [0.0]);
+    }
+}

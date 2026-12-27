@@ -1345,3 +1345,118 @@ fn a_table_variable_keeps_a_true_zero() {
         Some(0.0)
     );
 }
+
+fn studio_reference(id: &str) -> Value {
+    json!({"featureId":id, "featureType":"variableStudioReference", "name":id,
+    "variableNames":["gap"],
+    "parameters":[
+        {"parameterId":"variableStudioReference","elementId":"studio_vars"},
+        {"parameterId":"entireVariableStudio","value":false}
+    ]})
+}
+
+#[test]
+fn a_later_refusal_of_a_name_ends_the_assignment_before_it() {
+    use crate::test_support::review::variable;
+    let studio = json!({"variables":[{"name":"gap","type":"ANY","value":"steel"}]});
+    for refused_again in [false, true] {
+        let bytes = edit_members(
+            &table_bundle(&json!({"variables":[]}), &studio, None),
+            |members| {
+                let path = "partstudios/studio/features.json";
+                let mut features: Value = json::from_slice(members.get(path).unwrap()).unwrap();
+                let mut steps = vec![
+                    studio_reference("first"),
+                    variable("gap", "assigned", "LENGTH", "3 mm"),
+                ];
+                if refused_again {
+                    steps.push(studio_reference("second"));
+                }
+                steps.push(variable("used", "user", "LENGTH", "#gap * 2"));
+                features["features"] = json!(steps);
+                members.insert(path.into(), json::to_vec(&features).unwrap());
+            },
+        );
+        let result = review::decode(&bytes);
+        let wire = json::to_value(&result.ir().design.parameters).unwrap();
+        let of = |name: &str| {
+            wire.as_array()
+                .unwrap()
+                .iter()
+                .find(|parameter| parameter["name"] == name)
+                .unwrap_or_else(|| panic!("{name}: {wire}"))
+        };
+        let assigned = of("gap")["id"].as_str().unwrap();
+        let bound = of("used")["definition"].to_string().contains(assigned);
+        assert_eq!(bound, !refused_again, "{wire}");
+        review::validate(result);
+    }
+}
+
+#[test]
+fn a_part_of_a_studio_without_names_selects_no_variable() {
+    let studio = json!({"variables":[{"name":"a","type":"LENGTH","value":0.003}]});
+    let bytes = edit_members(
+        &table_bundle(&json!({"variables":[]}), &studio, Some(&[])),
+        |members| {
+            let path = "partstudios/studio/features.json";
+            let mut features: Value = json::from_slice(members.get(path).unwrap()).unwrap();
+            features["features"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("variableNames");
+            members.insert(path.into(), json::to_vec(&features).unwrap());
+        },
+    );
+    let result = review::decode(&bytes);
+    assert_eq!(variables(&result), []);
+    let malformed = losses(&result, OnshapeLossCode::RecordMalformed);
+    assert_eq!(malformed.len(), 1, "{malformed:?}");
+    assert!(malformed[0].contains("variableNames"), "{malformed:?}");
+    review::validate(result);
+}
+
+#[test]
+fn an_unreadable_studio_variable_name_is_reported_beside_the_named_ones() {
+    let studio = json!({"variables":[
+        {"name":"a","type":"LENGTH","value":0.003},
+        {"name":"b","type":"LENGTH","value":0.004}
+    ]});
+    for unread in [json!(7), json!(" ")] {
+        let bytes = edit_members(
+            &table_bundle(&json!({"variables":[]}), &studio, Some(&["a"])),
+            |members| {
+                let path = "partstudios/studio/features.json";
+                let mut features: Value = json::from_slice(members.get(path).unwrap()).unwrap();
+                features["features"][0]["variableNames"] = json!(["a", unread]);
+                members.insert(path.into(), json::to_vec(&features).unwrap());
+            },
+        );
+        let result = review::decode(&bytes);
+        assert_eq!(variables(&result).len(), 1);
+        let malformed = losses(&result, OnshapeLossCode::RecordMalformed);
+        assert_eq!(malformed.len(), 1, "{malformed:?}");
+        assert!(malformed[0].contains("entry 1"), "{malformed:?}");
+        review::validate(result);
+    }
+}
+
+#[test]
+fn a_reference_that_binds_nothing_names_a_few_variables_and_counts_the_rest() {
+    let rows: Vec<_> = (0..100)
+        .map(|index| json!({"name":format!("lost_{index:03}"),"type":"ANY","value":"steel"}))
+        .collect();
+    let result = review::decode(&table_bundle(
+        &json!({"variables":[]}),
+        &json!({"variables":rows}),
+        None,
+    ));
+    let malformed = losses(&result, OnshapeLossCode::RecordMalformed);
+    let whole: Vec<_> = malformed
+        .iter()
+        .filter(|loss| loss.contains("binds none"))
+        .collect();
+    assert_eq!(whole.len(), 1, "{malformed:?}");
+    assert!(whole[0].matches("lost_").count() <= 8, "{whole:?}");
+    assert!(whole[0].contains("lost_000"), "{whole:?}");
+}

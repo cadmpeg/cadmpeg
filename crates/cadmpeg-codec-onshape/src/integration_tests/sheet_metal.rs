@@ -622,3 +622,37 @@ fn a_relief_style_without_a_neutral_shape_stays_a_native_option() {
         assert_eq!(design.contains("RECTANGULAR"), !projected, "{style}");
     }
 }
+
+#[test]
+fn a_sheet_metal_rule_takes_the_k_factor_only_where_it_is_the_bend_calculation() {
+    for (kind, stated) in [
+        (None, true),
+        (Some("K_FACTOR"), true),
+        (Some("BEND_ALLOWANCE"), false),
+        (Some("BEND_DEDUCTION"), false),
+    ] {
+        let mut rows = vec![
+            selection("parts"),
+            selection("faces"),
+            json!({"parameterId":"oppositeDirection","value":false}),
+            json!({"parameterId":"process","value":"CONVERT"}),
+            json!({"parameterId":"thickness","expression":"1 mm"}),
+            json!({"parameterId":"kFactor","expression":"0.4"}),
+        ];
+        rows.extend(kind.map(|kind| json!({"parameterId":"bendCalculationType","value":kind})));
+        let result = review::decode(&bundle("sheetMetalStart", rows));
+        let rule = json::to_value(&result.ir().design.sheet_metal_rules[0]).unwrap();
+        assert_eq!(rule.get("allowance").is_some(), stated, "{kind:?}: {rule}");
+        let unread = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| {
+                OnshapeLossCode::DesignParameterUnprojected.matches(loss)
+                    && loss.message.starts_with("parameter bendCalculationType ")
+            })
+            .count();
+        assert_eq!(unread, usize::from(!stated), "{kind:?}");
+        review::validate(result);
+    }
+}
