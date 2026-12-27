@@ -234,7 +234,7 @@ fn check_scope(index: &DesignRecords<'_>, scope: &DesignScope, findings: &mut Ve
         }
         let ids = design.arrangements.iter().filter_map(|a| match a {
             ArrangementRef::Local(local) => Some(local.as_str()),
-            _ => None,
+            ArrangementRef::Named(_) => None,
         });
         check_scope_arrangements(
             index,

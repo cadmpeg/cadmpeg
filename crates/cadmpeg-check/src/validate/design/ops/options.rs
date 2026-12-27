@@ -20,9 +20,11 @@ fn check_profile_or_path<O: cadmpeg_ir::design::selection::MemberOrder>(
     site: Site<'_, '_>,
     field: &str,
     selection: &cadmpeg_ir::design::selection::Selection<O>,
-    noun: &str,
-    empty_rule: &cadmpeg_ir::report::check::RuleName,
-    refused_rule: &cadmpeg_ir::report::check::RuleName,
+    (noun, empty_rule, refused_rule): (
+        &str,
+        &cadmpeg_ir::report::check::RuleName,
+        &cadmpeg_ir::report::check::RuleName,
+    ),
     allowed: impl Fn(Class) -> bool,
     findings: &mut Vec<Finding>,
 ) {
@@ -68,9 +70,7 @@ pub(super) fn check_profile(
         site,
         field,
         profile,
-        "profile",
-        &EMPTY,
-        &REFUSED,
+        ("profile", &EMPTY, &REFUSED),
         |class| {
             matches!(
                 class,
@@ -102,9 +102,7 @@ pub(super) fn check_path(
         site,
         field,
         path,
-        "path",
-        &EMPTY,
-        &REFUSED,
+        ("path", &EMPTY, &REFUSED),
         |class| {
             matches!(
                 class,

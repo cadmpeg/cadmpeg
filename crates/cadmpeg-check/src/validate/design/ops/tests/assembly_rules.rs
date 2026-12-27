@@ -315,7 +315,7 @@ fn a_place_constraint_does_not_match_occurrence_id_in_native_option() {
             .unwrap(),
         )),
     );
-    if let FeatureOperation::Place(placed) = &mut ir.design.features[1].definition.operation {
+    if let FeatureOperation::Place(placed) = &mut ir.design.features[0].definition.operation {
         placed.constraints.push(constraint);
     }
     assert_finding(&ir, "design.place-constraint-no-connector-picks");

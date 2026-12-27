@@ -395,7 +395,7 @@ impl LayoutCoordinates<'_> {
     fn circular(&mut self, layout: &CircularLayout) {
         self.coordinates.push(run_coordinate(&layout.angular));
         self.coordinates
-            .extend(layout.radial.iter().map(|radial| run_coordinate(radial)));
+            .extend(layout.radial.iter().map(run_coordinate));
     }
 
     fn mirror(&mut self) {
