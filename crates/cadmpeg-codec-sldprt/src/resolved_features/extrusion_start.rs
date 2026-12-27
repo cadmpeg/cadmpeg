@@ -13,6 +13,7 @@
 //! cannot be reported as the profile plane.
 
 use super::is_class_token;
+use crate::design_read::WalkedStartTags;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use std::collections::BTreeMap;
@@ -182,14 +183,6 @@ fn identified_starts(payload: &[u8], span: std::ops::Range<usize>) -> Vec<(usize
         .filter_map(|offset| start_at(payload, span.start + offset)),
     );
     starts
-}
-
-#[derive(Debug, Default, Clone, PartialEq)]
-pub(crate) struct WalkedStartTags {
-    tags: std::collections::HashMap<String, Vec<u16>>,
-    ends: std::collections::HashMap<String, Vec<crate::carchive::reader::WalkedEndSpec>>,
-    starts: std::collections::HashMap<String, Vec<crate::carchive::reader::WalkedStart>>,
-    types: std::collections::HashMap<String, Vec<(usize, u32)>>,
 }
 
 impl WalkedStartTags {

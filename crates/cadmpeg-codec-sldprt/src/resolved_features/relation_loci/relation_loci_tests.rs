@@ -1,13 +1,14 @@
 //! Tests for the `relation_loci` module.
 
 use super::{relation_contradicts_geometry, typed_relation_definition};
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
-    FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
-    FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
+    FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationInstance, SketchInputEntity,
+    SketchInputKind,
 };
 use crate::test_support::design::{line_entity, point_entity};
 use crate::test_support::sketch_records::unstated_marker;

@@ -25,7 +25,8 @@ fn hole_position_carrier_presence_requires_a_serialized_position_source() {
 
 #[test]
 fn position_sketch_index_matches_the_candidate_scan() {
-    use crate::classification::{classify, FeatureClass};
+    use crate::classification::FeatureClass;
+    use crate::records::classify;
     use crate::records::{FeatureHistory, FeatureInputLane};
     use crate::resolved_features::scalars::FeatureObjectNames;
 

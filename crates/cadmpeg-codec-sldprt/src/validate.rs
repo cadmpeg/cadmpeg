@@ -1,6 +1,6 @@
 //! Native lane validation findings.
 
-use super::assembly::is_supplemental_config_lane;
+use crate::resolved_features::assembly::is_supplemental_config_lane;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::native::NativeToken;

@@ -8,9 +8,10 @@ use cadmpeg_ir::scalar::{Angle, PositiveReal};
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::FinitePoint2;
 
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::design_read::sketches::Sketch;
 use crate::history::literals::parse_point3_mm;
+use crate::records::classify;
 use crate::records::feature_object_name;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
 use crate::resolved_features::reference_geometry::sketch_block_identity_normalization_origin;

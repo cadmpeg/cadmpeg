@@ -379,7 +379,7 @@ pub(crate) fn sketch_block_hosts<'a>(
                 if !listed
                     && objects
                         .get(end)
-                        .and_then(|(_, feature)| crate::classification::classify(feature))
+                        .and_then(|(_, feature)| crate::records::classify(feature))
                         != Some(crate::classification::FeatureClass::Extrude)
                     || objects
                         .get(index + 1)

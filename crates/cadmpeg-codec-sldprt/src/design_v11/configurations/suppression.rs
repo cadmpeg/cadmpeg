@@ -24,10 +24,11 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::Configurations;
 use crate::design_read::configurations::Configuration;
+use crate::design_read::WalkedFields;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::configuration_lane_assignments;
-use crate::resolved_features::suppression::{flags, Flag, WalkedFields};
+use crate::resolved_features::suppression::{flags, Flag};
 
 struct Record {
     object: Option<u32>,

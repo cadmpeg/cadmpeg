@@ -14,8 +14,9 @@ use super::reference_geometry::{
 };
 use super::scalars::{FeatureObjectNames, FeatureObjects, LaneObjects};
 use crate::carchive::reader::{PlaneObject, SketchPlanePointer};
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::design_read::nodes::Node;
+use crate::records::classify;
 use crate::records::feature_object_name;
 use crate::records::FeatureInputLane;
 use crate::sole::{sole, unanimous};

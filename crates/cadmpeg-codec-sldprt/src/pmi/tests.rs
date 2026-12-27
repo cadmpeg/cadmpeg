@@ -1203,7 +1203,7 @@ fn pmi_readings(ir: &cadmpeg_ir::CadIr) -> Vec<Parameter> {
     let native = sldprt_native(ir);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let datums = crate::resolved_features::datums::Datums::default();
-    let nodes = crate::design_read::nodes::read(
+    let nodes = crate::node_read::read(
         &native.feature_histories,
         &datums,
         &native.feature_input_lanes,

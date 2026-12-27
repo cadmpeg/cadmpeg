@@ -74,7 +74,7 @@ fn projected(
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
     let mut projected = ir.clone();
     let configurations = crate::configuration::read(&native.feature_histories).unwrap();
-    let nodes = crate::design_read::nodes::read(
+    let nodes = crate::node_read::read(
         &native.feature_histories,
         &crate::resolved_features::datums::Datums::default(),
         &native.feature_input_lanes,

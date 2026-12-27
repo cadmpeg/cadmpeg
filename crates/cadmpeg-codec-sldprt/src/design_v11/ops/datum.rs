@@ -30,10 +30,11 @@ use super::super::typed::named;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::carchive::reader::{PlaneRelation, PointPlace};
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::history::project::neutral_feature_id;
 use crate::loss::SldprtLossCode;
 use crate::records;
+use crate::records::classify;
 use crate::resolved_features::datums::{
     offset_frame, same_plane, AxesFrame, Axis, Offset, OffsetReference, Plane, PlaneFace,
     PlaneFaceIdentity, PlaneFrame,

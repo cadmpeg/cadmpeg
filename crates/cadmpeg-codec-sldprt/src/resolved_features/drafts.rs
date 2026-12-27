@@ -8,7 +8,8 @@ use super::selections::{
     compact_mixed_component_path, component_vector_at, component_vector_markers,
     component_vector_path_at, is_component_vector_selector,
 };
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
+use crate::records::classify;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Vector3;

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::carchive::reader::{WalkedEndSpec, WalkedEndTarget, WalkedEntity};
-use crate::resolved_features::extrusion_start::WalkedStartTags;
+use crate::design_read::WalkedStartTags;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::resolved_features::terminations::{
     after_end, end_spec, extrusion_end_specs, reversed_end_specs, single_face_reference,

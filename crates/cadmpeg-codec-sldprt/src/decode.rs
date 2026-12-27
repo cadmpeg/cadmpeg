@@ -991,8 +991,9 @@ fn unclassed_features_by_source<'a>(
 }
 
 fn unbound_feature_input_operation_objects(native: &crate::native::SldprtNative) -> usize {
-    use crate::classification::{classify, native_object_class};
-    use crate::records::FeatureInputClassRole;
+    use crate::classification::native_object_class;
+    use crate::classification::FeatureInputClassRole;
+    use crate::records::classify;
 
     let features = native
         .feature_histories
@@ -3046,8 +3047,7 @@ fn build_ir(
     } else {
         crate::pmi::dimensions(ctx, scan, native_annotations, &mut pmi_losses)?
     };
-    let walked_starts =
-        crate::resolved_features::extrusion_start::WalkedStartTags::of(&exact_profiles);
+    let walked_starts = crate::design_read::WalkedStartTags::of(&exact_profiles);
 
     let mut design_history = project_design_history(
         ctx,
@@ -4681,7 +4681,7 @@ struct DesignHistoryInput<'a> {
     supplemental_lanes: &'a [crate::records::FeatureInputLane],
     pmi_dimensions: &'a [crate::records::PmiDimension],
     design_classes: &'a crate::history::DesignClasses,
-    walked_starts: &'a crate::resolved_features::extrusion_start::WalkedStartTags,
+    walked_starts: &'a crate::design_read::WalkedStartTags,
 }
 
 #[derive(Default)]
@@ -4716,7 +4716,7 @@ fn project_design_history(
         let datums = crate::resolved_features::datums::Datums::default();
         return Ok(DesignHistory {
             read: DesignRead {
-                nodes: crate::design_read::nodes::read(histories, &datums, lanes)?,
+                nodes: crate::node_read::read(histories, &datums, lanes)?,
                 configurations: crate::configuration::read(histories)?,
                 parameters: crate::history::parameters::project_parameters(ctx, histories)?,
                 ..DesignRead::default()
@@ -4772,7 +4772,7 @@ fn project_design_history(
     crate::configuration::enrich_history_parameters_values_only(&mut parameter_projection, lanes);
     crate::resolved_features::holes::
         enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut parameter_projection, lanes, |_, _| {});
-    let nodes = crate::design_read::nodes::read(&semantic_projection, &datums, lanes)?;
+    let nodes = crate::node_read::read(&semantic_projection, &datums, lanes)?;
     crate::pmi::enrich_history_parameters_with_nodes(
         &mut parameter_projection,
         pmi_dimensions,

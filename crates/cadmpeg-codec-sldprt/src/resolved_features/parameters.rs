@@ -2,9 +2,10 @@
 
 use super::scalars::{value_only_value_offset, FeatureObjects};
 use super::{NAME_MARKER, VALUE_ONLY_SCALAR_HEADER};
+use crate::classification::FeatureInputRelationFamily;
 use crate::records::{
-    indexed_features, FeatureInputClass, FeatureInputLane, FeatureInputName,
-    FeatureInputRelationFamily, FeatureInputScalar, FeatureInputScalarRole,
+    indexed_features, FeatureInputClass, FeatureInputLane, FeatureInputName, FeatureInputScalar,
+    FeatureInputScalarRole,
 };
 use cadmpeg_core::decode::u64_from_index;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -372,7 +373,7 @@ fn scalar_unit_from_feature_parameter(
         return Some(ScalarUnit::Length);
     }
     let expression = feature.parameters.get(name)?;
-    let source_sketch_dimension = crate::classification::classify(feature)
+    let source_sketch_dimension = crate::records::classify(feature)
         == Some(crate::classification::FeatureClass::Sketch)
         && feature.content.iter().any(|content| {
             matches!(content, crate::records::FeatureContent::Dimension(dimension) if dimension == name)

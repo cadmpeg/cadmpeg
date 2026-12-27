@@ -1,4 +1,5 @@
 use super::{project_relation_point_geometry, RelationPointNotes};
+use crate::classification::FeatureInputRelationFamily;
 use crate::configuration::{
     align_configuration_parameter_kinds, project_configuration_design_states,
     project_configuration_sketch_states_with_cache,
@@ -11,8 +12,7 @@ use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
 use crate::records::{
     Configuration, Feature as NativeFeature, FeatureHistory, FeatureInputLane, FeatureInputOperand,
-    FeatureInputOperandKind, FeatureInputRelationFamily, FeatureInputRelationInstance,
-    FeatureSource,
+    FeatureInputOperandKind, FeatureInputRelationInstance, FeatureSource,
 };
 use crate::records::{SketchInputKind, SketchInputLink, SketchRelationKind};
 use crate::resolved_features::stream_readings::SolidEdges;
@@ -211,7 +211,7 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
     };
     let ir = cadmpeg_ir::CadIr::empty();
     let configurations = crate::configuration::read(&native.feature_histories).unwrap();
-    let nodes = crate::design_read::nodes::read(
+    let nodes = crate::node_read::read(
         &native.feature_histories,
         &crate::resolved_features::datums::Datums::default(),
         &native.feature_input_lanes,
@@ -248,7 +248,7 @@ fn a_configuration_write_with_a_subnormal_marker_goes_on_and_reports_the_point()
             pmi_dimensions: &[],
             part: crate::configuration::PartStatement::default(),
             nodes: &nodes,
-            walked_starts: &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+            walked_starts: &crate::design_read::WalkedStartTags::default(),
         },
     )
     .unwrap();

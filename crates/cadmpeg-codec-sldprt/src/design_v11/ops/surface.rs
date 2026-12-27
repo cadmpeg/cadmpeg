@@ -31,7 +31,8 @@ use cadmpeg_ir::units::UnitVector3;
 use super::picks;
 use super::sizes::{ANGLE, LENGTH, REAL};
 use super::Reader;
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
+use crate::records::classify;
 
 const CONTACT_AT_EDGE: u32 = 0x10;
 

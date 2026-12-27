@@ -35,7 +35,7 @@ mod solid_tests;
 
 use crate::design_read::configurations::Configuration;
 use crate::design_read::configurations::ConfigurationSamples;
-use crate::design_read::nodes::{self as design_nodes, Node, Plane, PlaneReference, Role};
+use crate::design_read::nodes::{Node, Plane, PlaneReference, Role};
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::{ConfigurationValues, DesignRead};
 use crate::history::project::neutral_configuration_id;
@@ -60,8 +60,8 @@ const EPS_CONFIGURATION_ALIGN_CONFIGURATION_PARAMETER_KINDS_E9: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
 pub(crate) enum HistoryEnrichment<'a> {
-    Read(&'a crate::resolved_features::extrusion_start::WalkedStartTags),
-    Write(&'a crate::resolved_features::extrusion_start::WalkedStartTags),
+    Read(&'a crate::design_read::WalkedStartTags),
+    Write(&'a crate::design_read::WalkedStartTags),
 }
 
 pub(crate) fn enrich_history_parameters_semantic(
@@ -213,7 +213,7 @@ pub(crate) struct ConfigurationSources<'a> {
     pub(crate) pmi_dimensions: &'a [crate::records::PmiDimension],
     pub(crate) part: PartStatement,
     pub(crate) nodes: &'a [Node],
-    pub(crate) walked_starts: &'a crate::resolved_features::extrusion_start::WalkedStartTags,
+    pub(crate) walked_starts: &'a crate::design_read::WalkedStartTags,
 }
 
 fn project_configuration_design_states_within(
@@ -326,7 +326,7 @@ fn project_configuration_design_states_within(
             HistoryEnrichment::Write(walked_starts),
             part,
         )?;
-        let mut configuration_nodes = design_nodes::read(&projection, &datums, scoped_lanes)?;
+        let mut configuration_nodes = crate::node_read::read(&projection, &datums, scoped_lanes)?;
         shared_planes.inherit(&mut configuration_nodes);
         result.nodes.insert(
             configurations[configuration_index].id.clone(),

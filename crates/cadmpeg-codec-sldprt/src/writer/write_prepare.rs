@@ -1,12 +1,12 @@
 //! The patch of a spatial sketch's records.
 
-use super::markers::{
-    marker_spatial_coordinate_offset, spatial_relation_marker_coordinates, spatial_vertex_offsets,
-};
-use super::scalars::FeatureObjects;
-use super::SPATIAL_VERTEX_PREFIX;
 use crate::design_read::spatial_sketches::SpatialSketchGeometryDefinition;
 use crate::design_read::DesignRead;
+use crate::resolved_features::markers::{
+    marker_spatial_coordinate_offset, spatial_relation_marker_coordinates, spatial_vertex_offsets,
+};
+use crate::resolved_features::scalars::FeatureObjects;
+use crate::resolved_features::SPATIAL_VERTEX_PREFIX;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::SpatialSketchId;
 use cadmpeg_ir::math::Point3;

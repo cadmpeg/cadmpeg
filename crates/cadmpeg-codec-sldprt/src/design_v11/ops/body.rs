@@ -29,8 +29,9 @@ use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::carchive::reader::{ScaleCenter, WalkedEntity, WalkedSplitForm};
 use crate::carchive::references::ReferenceList;
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::history::project::modify::body_retention_mode;
+use crate::records::classify;
 use crate::records::{self, BodyRetention, FeatureInputBodySelection};
 
 impl Reader<'_> {

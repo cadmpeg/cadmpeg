@@ -4,7 +4,6 @@ use super::component_paths::{
     component_feature_precedes, component_path_features, component_path_terminal_feature,
     is_profile_feature_object, same_component_path_semantics,
 };
-use super::extrusion_start::WalkedStartTags;
 use super::feature_sources::FeatureIndex;
 use super::is_class_token;
 use super::parameters::value_only_scalar_offset;
@@ -20,6 +19,7 @@ use crate::carchive::reader::{
 };
 use crate::carchive::rules::endspec::{up_to_vertex_handle_tail, POINT_BYTES};
 use crate::classification::{native_object_class, NativeClassKind};
+use crate::design_read::WalkedStartTags;
 use crate::layout::{extrusion_end_spec_header as end_spec, mfc_new_class_header};
 use crate::loss::SldprtLossCode;
 use crate::records::is_dissected_profile_feature;

@@ -113,6 +113,7 @@ mod layout;
 mod loss;
 mod metadata;
 mod native;
+mod node_read;
 mod parasolid;
 mod pmi;
 mod property_sections;
@@ -125,6 +126,7 @@ mod sheet_classes;
 mod sole;
 mod swift;
 mod tessellation;
+mod validate;
 mod writer;
 mod writer_transform;
 
@@ -451,7 +453,7 @@ impl CodecBackend for SldprtCodec {
         ir: &CadIr,
         _source: Option<&cadmpeg_ir::SourceFidelity>,
     ) -> Result<Vec<Finding>, CodecError> {
-        resolved_features::validate::validate_native(ctx, token, ir)
+        validate::validate_native(ctx, token, ir)
     }
 
     fn detect_impl(

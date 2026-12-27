@@ -4,11 +4,10 @@ use super::is_class_token;
 use super::operations::repeated_class_token;
 use super::profiles::ExactProfiles;
 use super::scalars::FeatureObjectNames;
+use crate::classification::FeatureInputClassRole;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::history::WalkedClasses;
-use crate::records::{
-    FeatureInputClass, FeatureInputClassRole, FeatureInputLane, FeatureInputName,
-};
+use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::u64_from_index;
 use std::borrow::Borrow;

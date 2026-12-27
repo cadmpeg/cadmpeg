@@ -29,8 +29,9 @@ use crate::axis_tail::AxisTail;
 use crate::carchive::reader::{
     ComponentPath, ForeignEntity, ForeignVertex, WalkedEntity, WalkedFaceHop, WalkedLine,
 };
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::records;
+use crate::records::classify;
 
 impl<'a> Reader<'a> {
     pub(super) fn edges<'e, O: MemberOrder>(

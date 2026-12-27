@@ -10,8 +10,9 @@ use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::Witnessed;
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::design_read::nodes::Node;
+use crate::records::classify;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
 use crate::resolved_features::axes::{revolution_inputs, RevolutionInputs};
 use crate::resolved_features::component_paths::adjacent_extrusion_profiles;
@@ -217,9 +218,7 @@ impl<'a> Objects<'a> {
             end_specs: extrusion_end_specs(
                 histories,
                 lanes,
-                &crate::resolved_features::extrusion_start::WalkedStartTags::of(
-                    witnessed.exact_profiles,
-                ),
+                &crate::design_read::WalkedStartTags::of(witnessed.exact_profiles),
             ),
             operations,
             lane_operations,

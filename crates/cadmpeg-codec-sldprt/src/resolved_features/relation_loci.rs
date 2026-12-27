@@ -20,14 +20,15 @@ use super::typed_relations::{
     line_endpoint_markers, relation_link_identifies_owner, relation_link_is_geometric_operand,
     relation_owner_markers, sketch_entity_contains_point,
 };
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::nodes::Node;
 use crate::design_read::parameters::{DimensionDisplay, Parameter};
 use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
-    FeatureInputLane, FeatureInputOperandKind, FeatureInputRelationFamily,
-    FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
+    FeatureInputLane, FeatureInputOperandKind, FeatureInputRelationInstance, SketchInputEntity,
+    SketchInputKind,
 };
 use crate::sole::{only_match, only_pair, sole};
 use cadmpeg_core::decode::{index_from_u64, DecodeContext};

@@ -271,7 +271,7 @@ pub(crate) fn assert_edit_declined(
 ) {
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decode_bytes(source));
     native::update_sldprt_native(&mut decoded.ir_mut(), edit);
-    assert!(crate::resolved_features::validate::validate_native(
+    assert!(crate::validate::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         cadmpeg_ir::codec::Codec::native_token(&SldprtCodec),
         decoded.ir()

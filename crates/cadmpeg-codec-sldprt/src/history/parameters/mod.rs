@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native Keywords parameter projection and equation evaluation.
 
-use crate::classification::{classify, FeatureClass, NativeClassKind, TreeNodeRole};
+use crate::classification::{FeatureClass, NativeClassKind, TreeNodeRole};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::equation::{self, Name, Naming, ParameterNames};
+use crate::records::classify;
 use crate::records::{Feature, FeatureHistory};
 use crate::sheet_classes::{BODY_CLASS, EDGE_FLANGE_CLASS, TEMPLATE_CLASS};
 use cadmpeg_core::decode::DecodeContext;

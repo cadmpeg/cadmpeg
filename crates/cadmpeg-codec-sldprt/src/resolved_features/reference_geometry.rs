@@ -10,13 +10,12 @@ use super::selections::{
     compact_component_path_end_at, component_face_reference_in_record, component_vector_markers,
 };
 use super::{is_class_token, CLASS_MARKER, NAME_MARKER};
-use crate::classification::{
-    classify, native_object_class, principal_plane_with_siblings, FeatureClass, NativeClassKind,
-};
+use crate::classification::{native_object_class, FeatureClass, NativeClassKind};
 use crate::history::literals::{
     parse_dimension_display_length, valid_direction, valid_plane_frame, DisplayNumber,
 };
 use crate::history::project::{source_lookup_key, unique_source_bindings};
+use crate::records::{classify, principal_plane_with_siblings};
 use crate::records::{
     indexed_features, Feature, FeatureHistory, FeatureInputClass, FeatureInputLane,
     FeatureInputName,

@@ -24,6 +24,7 @@ pub(crate) mod patch;
 mod reduce;
 mod stale;
 pub(crate) mod target;
+mod write_prepare;
 
 pub(crate) use accounting::{Held, Unwritten, UnwrittenAttributes};
 
@@ -2206,7 +2207,7 @@ const FEATURE_INPUT_OBJECT_NAME: TextCapacity =
 pub(crate) const CAPACITY_FIELDS: &[TextCapacity] = &[
     materials::MATERIAL_NAME,
     FEATURE_INPUT_OBJECT_NAME,
-    crate::resolved_features::write_prepare::GENERATED_NAME,
+    crate::writer::write_prepare::GENERATED_NAME,
 ];
 
 fn fit_feature_input_renames(renames: &mut Vec<patch::FeatureInputRename>, cut: &mut Vec<String>) {

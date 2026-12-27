@@ -845,10 +845,10 @@ fn sketch_block_placement_refuses_an_identity_flag_the_rows_contradict() {
 #[test]
 fn principal_plane_requires_the_reference_plane_native_class() {
     let mut plane = feature("plane", Some("2"), 0);
-    assert_eq!(crate::classification::principal_plane(&plane), None);
+    assert_eq!(crate::records::principal_plane(&plane), None);
     plane.input_class = Some("moRefPlane_c".into());
     assert_eq!(
-        crate::classification::principal_plane(&plane),
+        crate::records::principal_plane(&plane),
         Some(crate::classification::PrincipalPlane::Front)
     );
 }

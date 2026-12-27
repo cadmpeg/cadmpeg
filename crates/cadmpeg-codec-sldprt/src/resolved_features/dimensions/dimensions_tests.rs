@@ -1,13 +1,14 @@
 //! Tests for the `dimensions` module.
 
 use super::project_relation_point_dimensioned_circles;
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
-    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
-    FeatureInputRelationInstance, SketchInputKind, SketchInputLink, SketchRelationKind,
+    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationInstance,
+    SketchInputKind, SketchInputLink, SketchRelationKind,
 };
 use crate::test_support::design::front_sketch;
 use crate::test_support::history::bare_lane;

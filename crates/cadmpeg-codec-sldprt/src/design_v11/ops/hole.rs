@@ -26,7 +26,7 @@ use super::super::read::selections::Stored;
 use super::super::swept::Context;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::design_v11::sketch::{model_point, off_plane};
 use crate::frame::Frame;
 use crate::history::literals::{
@@ -34,6 +34,7 @@ use crate::history::literals::{
     valid_direction, DimensionText, DisplayNumber,
 };
 use crate::records;
+use crate::records::classify;
 use crate::resolved_features::hole_profile::{
     DrawnHole, HoleHead as Head, HoleTip, ProfileSizes, Shown,
 };

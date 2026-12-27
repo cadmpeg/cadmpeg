@@ -7,12 +7,13 @@ use super::scalars::named_scalars;
 use super::walked_patterns::WalkedPatterns;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_MARKER};
 use crate::carchive::rules::feature::FILLET_ZERO_BLOCK_UNTIL;
+use crate::classification::FeatureInputClassRole;
 use crate::container::{
     is_configuration, section_named, section_payload, section_stem, ContainerScan,
 };
 use crate::dialect::walk_version;
 use crate::loss::SldprtLossCode;
-use crate::records::{ArchiveParameterClass, FeatureInputClassRole, FeatureInputLane};
+use crate::records::{ArchiveParameterClass, FeatureInputLane};
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_ir::annotations::Annotations;

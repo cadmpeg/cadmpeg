@@ -65,6 +65,7 @@ use super::typed_relations::{
 };
 use super::{is_class_token, SKETCH_POINT_TOLERANCE};
 use crate::carchive::word::{CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
+use crate::classification::FeatureInputRelationFamily;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::relations::SketchConstraint;
@@ -73,9 +74,7 @@ use crate::design_read::sketches::{
     SketchGeometryKind, SketchPlacement, SketchTextSize,
 };
 use crate::history::project::sketch::{BlockInPlane, BlockPlane, BLOCK_PROFILE_SKETCH_KEY};
-use crate::records::{
-    FeatureInputLane, FeatureInputRelationFamily, SketchInputEntity, SketchInputKind,
-};
+use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use crate::sole;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -202,7 +201,7 @@ pub(crate) struct ExactProfiles {
     thread_values: HashMap<String, Vec<crate::carchive::reader::ThreadValues>>,
     flat_faces: HashMap<String, Vec<(String, Vec<u32>)>>,
     pub(crate) inputs: HashMap<String, Vec<(String, String)>>,
-    pub(crate) flag_fields: HashMap<String, super::suppression::WalkedFields>,
+    pub(crate) flag_fields: HashMap<String, crate::design_read::WalkedFields>,
 }
 
 fn one_word(words: &[(usize, u32)], span: &std::ops::Range<usize>) -> Option<u32> {
@@ -212,7 +211,7 @@ fn one_word(words: &[(usize, u32)], span: &std::ops::Range<usize>) -> Option<u32
 
 impl ExactProfiles {
     pub(crate) fn insert_flag_fields(&mut self, lane: &str, fields: Vec<(u32, usize)>) {
-        let mut walked = super::suppression::WalkedFields::new();
+        let mut walked = crate::design_read::WalkedFields::new();
         for (id, at) in fields {
             walked.entry(id).or_insert(at);
         }
@@ -5700,6 +5699,7 @@ mod detached_legacy_sketch_tests {
         HeldMarkerGeometry, MarkerSketchEntities, SketchBlockInstancePlacement,
         SketchBlockProfileInput, SortedOffsets,
     };
+    use crate::classification::FeatureInputRelationFamily;
     use crate::design_read::nodes::{Node, Role};
     use crate::design_read::sketches::Sketch;
     use crate::design_read::sketches::SketchEntity;
@@ -5712,9 +5712,7 @@ mod detached_legacy_sketch_tests {
     use crate::records::ObjectId;
     use crate::records::SketchInputEntity;
     use crate::records::SketchInputKind;
-    use crate::records::{
-        Feature, FeatureHistory, FeatureInputRelationFamily, FeatureInputRelationInstance,
-    };
+    use crate::records::{Feature, FeatureHistory, FeatureInputRelationInstance};
     use crate::test_support::history::bare_feature;
     use crate::test_support::history::bare_lane;
     use crate::test_support::records::feature_node;
