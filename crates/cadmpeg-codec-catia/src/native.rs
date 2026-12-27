@@ -6438,6 +6438,9 @@ impl CatiaNative {
         let held = projection.record_count();
         projection.retain_identities(|id| referenced.contains(id));
         store_projection(ctx, &projection, namespace)?;
+        namespace
+            .arenas_mut()
+            .retain(|_, records| !records.is_empty());
         Ok((projection.record_count(), held))
     }
 }

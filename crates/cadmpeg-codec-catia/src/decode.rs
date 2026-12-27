@@ -2555,7 +2555,11 @@ fn finish_decode(
         None
     } else {
         let referenced = cadmpeg_ir::native_refs::targets(&ir.model, &ir.design, &ir.process);
-        let (stored, held) = native.store_referenced(ctx, ir.native.own_mut(token), &referenced)?;
+        let namespace = ir.native.own_mut(token);
+        let (stored, held) = native.store_referenced(ctx, namespace, &referenced)?;
+        if namespace.arenas().is_empty() {
+            ir.native.own_remove(token);
+        }
         Some(format!(
             "a geometry-depth decode stores {stored} of the {held} `native.catia` records it \
              read: the records that the model names"
