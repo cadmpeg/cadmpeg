@@ -1545,3 +1545,84 @@ fn ruled_carrier_keeps_a_resource_refusal_out_of_the_loss_text() {
         "ruled rails do not have a finite exact NURBS carrier"
     );
 }
+
+#[test]
+fn closed_c1_type128_promotes_periodicity_while_c0_crease_does_not() {
+    // 5-control-point closed quartic Bézier loop in u (degree 4, knots [0..0, 1..1]):
+    //   C(0) = P0 = (1,0), C(1) = P4 = (1,0), C(0.5) = (-0.5, 0)
+    //   C'(0) = 4*(P1 - P0) = (0, 4), C'(1) = 4*(P4 - P3)
+    // For C1 continuity: P3 = (1, -1). For a C0-only crease: P3 = (2, -1).
+    let build = |p3: &str, with_seam_crossing_pcurve: bool| {
+        let mut entities = vec![OwnedTestEntity::new(
+            128,
+            0,
+            "CLOSED",
+            "00010000",
+            format!(
+                "128,4,1,4,1,1,0,1,0,0,\
+                 0,0,0,0,0,1,1,1,1,1,\
+                 0,0,1,1,\
+                 1,1,1,1,1,1,1,1,1,1,\
+                 1,0,0, 1,1,0, -3,0,0, {p3},0, 1,0,0,\
+                 1,0,1, 1,1,1, -3,0,1, {p3},1, 1,0,1,\
+                 0,1,0,1;"
+            ),
+        )];
+        if with_seam_crossing_pcurve {
+            entities.extend([
+                OwnedTestEntity::new(
+                    126,
+                    0,
+                    "P1",
+                    "00010500",
+                    "126,1,1,1,0,1,0,0,0,1,1,1,1,-0.25,0.2,0,0.25,0.2,0,0,1,0,0,1;",
+                ),
+                OwnedTestEntity::new(
+                    126,
+                    0,
+                    "P2",
+                    "00010500",
+                    "126,1,1,1,0,1,0,0,0,1,1,1,1,0.25,0.2,0,0.25,0.8,0,0,1,0,0,1;",
+                ),
+                OwnedTestEntity::new(
+                    126,
+                    0,
+                    "P3",
+                    "00010500",
+                    "126,1,1,1,0,1,0,0,0,1,1,1,1,0.25,0.8,0,-0.25,0.8,0,0,1,0,0,1;",
+                ),
+                OwnedTestEntity::new(
+                    126,
+                    0,
+                    "P4",
+                    "00010500",
+                    "126,1,1,1,0,1,0,0,0,1,1,1,1,-0.25,0.8,0,-0.25,0.2,0,0,1,0,0,1;",
+                ),
+                OwnedTestEntity::new(102, 0, "LOOP", "00010500", "102,4,3,5,7,9;"),
+                OwnedTestEntity::new(142, 0, "ONS", "00010000", "142,1,1,11,0,1;"),
+                OwnedTestEntity::new(144, 0, "TRM", "00000000", "144,1,1,0,13;"),
+            ]);
+        }
+        owned_test_file(&entities)
+    };
+
+    let smooth = decode(build("1,-1", true));
+    let surface = first_nurbs_surface(&smooth);
+    assert!(surface.u_periodic(), "smooth C1 closed seam should promote");
+    assert!(!surface.v_periodic(), "open v axis must stay non-periodic");
+    assert_eq!(
+        smooth.ir().geometry.faces.len(),
+        1,
+        "losses={:#?}",
+        smooth.report().losses
+    );
+    assert_valid_model(smooth.ir());
+
+    // P3 = (2, -1) breaks tangent matching at u=0 vs u=1 -> must stay non-periodic.
+    let crease = decode(build("2,-1", false));
+    let crease_surface = first_nurbs_surface(&crease);
+    assert!(
+        !crease_surface.u_periodic(),
+        "C0-only crease must not promote to periodic"
+    );
+}
