@@ -210,32 +210,33 @@ fn a_rigidly_placed_cylinder_keeps_its_faces_and_measure() {
 #[test]
 fn a_placed_cylinder_without_a_face_is_withheld() {
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: "test:model:surface#free"
-            .try_into()
-            .expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
-            PlacedSurface::try_new(
-                Box::new(SolvedSurfaceGeometry::Cylinder(
-                    cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
-                        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                        2.0,
-                    )
-                    .expect("a cylinder"),
-                )),
-                Transform::affine([
-                    [0.0, -1.0, 0.0, 1.0],
-                    [1.0, 0.0, 0.0, 2.0],
-                    [0.0, 0.0, 1.0, 3.0],
-                ])
-                .expect("a rigid motion"),
-            )
-            .expect("a placed surface"),
-        )),
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            "test:model:surface#free"
+                .try_into()
+                .expect("identity grammar"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+                PlacedSurface::try_new(
+                    Box::new(SolvedSurfaceGeometry::Cylinder(
+                        cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+                            cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                            cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                            2.0,
+                        )
+                        .expect("a cylinder"),
+                    )),
+                    Transform::affine([
+                        [0.0, -1.0, 0.0, 1.0],
+                        [1.0, 0.0, 0.0, 2.0],
+                        [0.0, 0.0, 1.0, 3.0],
+                    ])
+                    .expect("a rigid motion"),
+                )
+                .expect("a placed surface"),
+            )),
+        ));
     let (decoded, losses) = written(&ir);
     assert!(decoded.geometry.surfaces.is_empty(), "{losses:?}");
     assert!(

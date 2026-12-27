@@ -87,9 +87,8 @@ fn open_cylinder(side_curves: [(&str, [f64; 2], [f64; 2], f64); 4]) -> CadIr {
             .find(|coedge| keyed(coedge.id.as_str(), key))
             .expect("the side coedge")
             .pcurves = vec![PcurveUse {
-            pcurve: id.as_str().try_into().expect("valid identity"),
             isoparametric: Some(true),
-            parameter_range: None,
+            ..PcurveUse::new(id.as_str().try_into().expect("valid identity"))
         }];
     }
     ir.finalize();

@@ -1802,5 +1802,35 @@ class JsonSecondSerializerTests(TempSourceCase):
         self.assertEqual(self.findings("json_second_serializer"), [])
 
 
+class RecordLiteralTest(unittest.TestCase):
+    FULL = """fn f() -> Vertex {
+    Vertex {
+        id,
+        point,
+        tolerance: None,
+    }
+}
+"""
+
+    def scan(self, crate: str, source: str) -> list:
+        path = policy.ROOT / "crates" / crate / "src/example.rs"
+        return policy.scan_record_literals({path: source})
+
+    def test_a_literal_that_names_every_field_fails(self) -> None:
+        (finding,) = self.scan("cadmpeg-codec-step", self.FULL)
+        self.assertEqual((finding.rule, finding.line), ("record_literals", 2))
+        self.assertIn("names every field of Vertex", finding.message)
+
+    def test_a_literal_over_its_constructor_passes(self) -> None:
+        source = "fn f() -> Vertex { Vertex { tolerance, ..Vertex::new(id, point) } }"
+        self.assertEqual(self.scan("cadmpeg-codec-step", source), [])
+
+    def test_an_unfinished_crate_is_left_alone(self) -> None:
+        literals = policy._RECORD_LITERALS
+        crate = min(literals.UNFINISHED, default=None)
+        if crate is not None:
+            self.assertEqual(self.scan(crate, self.FULL), [])
+
+
 if __name__ == "__main__":
     unittest.main()

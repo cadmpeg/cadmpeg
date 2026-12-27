@@ -340,11 +340,10 @@ impl Readings {
                             .unwrap(),
                         None,
                     ));
-                    vertices.push(Vertex {
-                        id: VertexId::mint(format!("synthetic:test:id#vertex-{index}")).unwrap(),
+                    vertices.push(Vertex::new(
+                        VertexId::mint(format!("synthetic:test:id#vertex-{index}")).unwrap(),
                         point,
-                        tolerance: None,
-                    });
+                    ));
                 }
             }
         }

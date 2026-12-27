@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Operations and the modifiers that take their paths.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -131,43 +129,27 @@ pub(super) fn read<'a>(
         Cut::of(class.name)
     };
     let mut operation = Operation {
-        id: operation_id(object)?,
         name: Some(name),
-        comment: None,
-        kind: match inputs {
-            Some(taken) if !taken.operations.is_empty() => OperationKind::Modifier {
-                modifier: modifier::kind(class),
-                inputs: taken
-                    .operations
-                    .iter()
-                    .map(|input| operation_id(input))
-                    .collect::<Result<_, _>>()?,
-            },
-            _ => OperationKind::Machining {
-                class: cut.class(),
-                phase: None,
-            },
-        },
-        native_kind: native_name(&class.qualified())?,
-        tooling: None,
-        features: Vec::new(),
-        groups: Vec::new(),
-        geometry: Vec::new(),
-        heights: BTreeMap::new(),
-        radii: BTreeMap::new(),
-        axial: BTreeMap::new(),
-        technology: blank_technology(),
-        tool_frame: None,
-        tool_axis: None,
-        leads: None,
-        plunge: None,
-        linking: None,
-        cycle: None,
-        suppressed: None,
-        configuration_states: BTreeMap::new(),
-        optional: None,
-        unstated: None,
         native_ref: native_record_id(object.id().clone()),
+        ..Operation::new(
+            operation_id(object)?,
+            match inputs {
+                Some(taken) if !taken.operations.is_empty() => OperationKind::Modifier {
+                    modifier: modifier::kind(class),
+                    inputs: taken
+                        .operations
+                        .iter()
+                        .map(|input| operation_id(input))
+                        .collect::<Result<_, _>>()?,
+                },
+                _ => OperationKind::Machining {
+                    class: cut.class(),
+                    phase: None,
+                },
+            },
+            native_name(&class.qualified())?,
+            blank_technology(),
+        )
     };
     let mut fields = Fields::new(parameters, object);
     common(&mut fields, &mut operation)?;
@@ -206,19 +188,17 @@ pub(super) fn read<'a>(
             fields.charge("Path is unreadable");
         } else if let Some(record) = NonBlankString::new(path.id.as_str()) {
             let touched = object.attributes.get("Touched").map(String::as_str) == Some("1");
-            ir.process.toolpaths.push(Toolpath {
-                id: ToolpathId::mint(format!("fcstd:process:toolpath#{}", id_key(object.id())))
+            ir.process.toolpaths.push(Toolpath::new(
+                ToolpathId::mint(format!("fcstd:process:toolpath#{}", id_key(object.id())))
                     .map_err(CodecError::malformed)?,
-                operation: operation.id.clone(),
-                feature: None,
-                configuration: None,
-                status: if touched {
+                operation.id.clone(),
+                if touched {
                     EvaluationStatus::Stale
                 } else {
                     EvaluationStatus::Current
                 },
-                content: ToolpathContent::Native(record),
-            });
+                ToolpathContent::Native(record),
+            ));
         }
     }
     fields.rest();
@@ -259,6 +239,7 @@ fn common(fields: &mut Fields<'_, '_>, operation: &mut Operation) -> Result<(), 
                 Height {
                     from: Some(chosen(HeightFrom::Wcs)),
                     offset: Some(offset),
+                    ..Height::new()
                 },
             );
         }
@@ -276,6 +257,7 @@ fn common(fields: &mut Fields<'_, '_>, operation: &mut Operation) -> Result<(), 
         technology.finishing_stepdown = Some(FinishingSteps {
             count: Some(Dimension::Literal(1)),
             step: Some(step),
+            ..FinishingSteps::new()
         });
     }
     Ok(())
@@ -313,10 +295,8 @@ fn geometry(
 ) {
     let mut state = |role, source, slot: Option<&str>| {
         operation.geometry.push(ProcessGeometry {
-            role,
-            source,
             slot: slot.and_then(NonBlankString::new),
-            combine: None,
+            ..ProcessGeometry::new(role, source)
         });
     };
     let picked = fields
@@ -481,6 +461,7 @@ fn profile(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
         technology.compensation = Some(Choice {
             value: Some(side),
             parameters: fields.held(&["Direction", "Side", "UseComp"]),
+            ..Choice::new()
         });
     }
     if offset == Some(true) {
@@ -497,6 +478,7 @@ fn profile(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
         technology.finishing_stepover = Some(FinishingSteps {
             count: fields.needed("NumPasses", count),
             step: fields.needed("Stepover", step),
+            ..FinishingSteps::new()
         });
     }
 }
@@ -519,10 +501,7 @@ fn adaptive(fields: &mut Fields<'_, '_>, operation: &mut Operation) {
     if let Some(angle) = fields.dimension("HelixAngle", degrees) {
         operation.plunge = Some(PlungeStrategy {
             kind: Some(chosen(PlungeKind::Helix)),
-            angle: Some(angle),
-            helix_diameter: None,
-            helix_taper: None,
-            start_above: None,
+            ..PlungeStrategy::new(Some(angle), None, None, None)
         });
     }
     if let Some(lift) = fields.dimension("LiftDistance", nonnegative) {
@@ -546,6 +525,7 @@ fn deburr(fields: &mut Fields<'_, '_>, technology: &mut Technology) {
         technology.chamfer = Some(ChamferCut {
             width: fields.needed("Width", width),
             tip_offset: fields.needed("ExtraDepth", tip_offset),
+            ..ChamferCut::new()
         });
     }
 }
@@ -620,29 +600,17 @@ fn drilling(fields: &mut Fields<'_, '_>, cut: Cut, operation: &mut Operation) {
             fields.take("ExtraOffset");
             HoleDepth {
                 tip_through: Some(Dimension::Literal(through)),
-                break_through: None,
+                ..HoleDepth::new(None)
             }
         });
     operation.cycle = Some(CycleSettings {
         kind: Some(kind),
-        increment,
-        increment_reduction: None,
-        minimum_increment: None,
-        full_retract_after: None,
-        chip_break_retract: None,
         dwell,
         depth,
-        probe_at: None,
+        ..CycleSettings::new(increment, None, None, None, None)
     });
 }
 
 pub(super) fn blank_linking() -> Linking {
-    Linking {
-        stay_down: None,
-        stay_down_distance: None,
-        lift: None,
-        retract: None,
-        pull_out: None,
-        pass_clearance: None,
-    }
+    Linking::new(None, None, None)
 }

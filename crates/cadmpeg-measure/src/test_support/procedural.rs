@@ -26,14 +26,13 @@ pub(crate) fn curve_bounded_sample(implicit_outer: bool) -> (CadIr, BTreeMap<Str
         },
         None,
     ));
-    ir.geometry.surfaces.push(Surface {
-        id: support.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        support.clone(),
+        SurfaceGeometry::Procedural {
             construction: ruled,
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         bounded.clone(),
         ProceduralSurfaceDefinition::CurveBounded {

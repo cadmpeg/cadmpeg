@@ -58,27 +58,24 @@ fn history(mut current: CadIr, state: &Topology) -> CadIr {
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
         current: vec![CurrentState {
-            at: position("last"),
             bodies,
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(position("last"), EvaluationStatus::Current)
         }],
         unproduced: BTreeSet::new(),
         unstated: None,
     });
     let delta = StateDelta::between_topologies(state, &current.geometry);
     current.design.evaluations.push(Evaluation {
-        id: evaluation("earlier"),
-        scope: definition,
-        configuration: None,
-        of: Evaluated::State(position("earlier")),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Current(position("last")),
             delta,
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            evaluation("earlier"),
+            definition,
+            Evaluated::State(position("earlier")),
+            EvaluationStatus::Current,
+        )
     });
     current
 }
@@ -170,12 +167,9 @@ fn a_state_box_has_the_body_transform_and_no_pose() {
     let (mut moved, current) = lengthened_and_added();
     moved.geometry.bodies[0].transform = Some(shift(7.0));
     let mut ir = history(current, &moved.geometry);
-    let path = OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(
-            OccurrenceId::mint("test:design:occurrence#0".to_owned()).expect("id"),
-        ),
-        configuration: None,
-    }]);
+    let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+        OccurrenceId::mint("test:design:occurrence#0".to_owned()).expect("id"),
+    ))]);
     ir.design.evaluations[0]
         .content
         .as_mut()

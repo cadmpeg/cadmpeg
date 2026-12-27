@@ -500,20 +500,20 @@ fn build(
     let edges = selection(vec![edge_pick])?;
     Ok(Built {
         flange: Flange {
-            edges,
             height: Some(FlangeHeight::Distance(Dimension::Parameter(height.clone()))),
             angle: Some(Dimension::Parameter(angle.clone())),
             width: Some(width),
-            bend: BendSpec {
-                radius: Some(radius_dimension),
-                radius_side: Some(RadiusSide::Inside),
-                relief: None,
-            },
             rule: Some(picked.rule.id),
             height_datum: Some(datum),
             position: Some(position),
-            corner: None,
-            outline: None,
+            ..Flange::new(
+                edges,
+                BendSpec {
+                    radius: Some(radius_dimension),
+                    radius_side: Some(RadiusSide::Inside),
+                    ..BendSpec::new()
+                },
+            )
         },
     })
 }

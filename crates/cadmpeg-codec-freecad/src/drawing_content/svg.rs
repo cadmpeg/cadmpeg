@@ -282,13 +282,15 @@ fn text(node: Node<'_, '_>, height: f64, editable: &BTreeMap<&str, &str>) -> Opt
         (text, None)
     };
     Some(TemplateText {
-        text,
-        position: point(number(node, "x", None)?, number(node, "y", None)?, height)?,
         height: match node.attribute("font-size") {
             Some(_) => Some(PositiveLength::new(number(node, "font-size", None)?)?),
             None => None,
         },
         field,
+        ..TemplateText::new(
+            text,
+            point(number(node, "x", None)?, number(node, "y", None)?, height)?,
+        )
     })
 }
 
