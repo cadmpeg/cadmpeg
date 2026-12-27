@@ -12,7 +12,6 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::Unstated;
 
 use crate::body_records;
 use crate::feature_list::{apply, feature_id, feature_indices, Kind, Listed};
@@ -133,6 +132,7 @@ mod tests {
     use crate::test_support::{body_record, part_owner_bodies};
     use cadmpeg_ir::design::names::CodecName;
     use cadmpeg_ir::ids::BodyId;
+    use cadmpeg_ir::topology::Unstated;
 
     fn test_body(id: u32) -> BodyId {
         BodyId::compose(

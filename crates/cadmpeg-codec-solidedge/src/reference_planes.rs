@@ -13,7 +13,7 @@ use crate::psm::TypeTable;
 use crate::psm::{Cluster, Object};
 use crate::slots::{
     double_object, has_slot_header, is, scalar_object, single_side, typed_one_slot, unit_axes,
-    unit_axis, vec3_at, SIDE_AGAINST, SIDE_ALONG,
+    unit_axis, vec3_at,
 };
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
@@ -562,6 +562,7 @@ fn finite_point(at: Vector3) -> Result<FinitePoint3, String> {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    use crate::slots::{SIDE_AGAINST, SIDE_ALONG};
 
     fn write_slot(bytes: &mut [u8], header_at: usize, target: u32) {
         bytes[header_at..header_at + 4].copy_from_slice(&crate::slots::TAG_ONE.to_le_bytes());

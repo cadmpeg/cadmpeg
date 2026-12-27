@@ -6,7 +6,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::layout::double_value;
+use crate::layout::{assembly_ratio_value, double_value};
 use crate::psm::{Cluster, Object, TypeTable};
 
 use ScalarSlot::{Double, JDim, Measure};
@@ -128,8 +128,18 @@ pub(crate) fn scalar_value(
 ) -> Result<f64, String> {
     let (found, class) = named(cluster, types, id, what)?;
     match (class, kind) {
-        (DOUBLE_CLASS | JDOUBLE_CLASS | "JDoubleValue", Double | Measure) => {
-            real_at(&found, double_value::VALUE, what)
+        (class, Double | Measure)
+            if DOUBLE_CLASSES.contains(&class) || class == "JDoubleValue" =>
+        {
+            real_at(
+                &found,
+                if class == DOUBLE_CLASS {
+                    double_value::VALUE
+                } else {
+                    assembly_ratio_value::VALUE
+                },
+                what,
+            )
         }
         (DIMENSION_CLASS, JDim | Measure) => dimension_value(&found, what),
         _ => Err(format!("the {what} object is of class {class}")),
