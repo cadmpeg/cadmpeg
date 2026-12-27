@@ -44,46 +44,61 @@ use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use std::collections::HashSet;
 
+/// Whether each of `rows` names one of `groups` that no earlier row names and
+/// that `holds` with the row.
+fn hold_one_group_each<'a, Row>(
+    rows: &[Row],
+    groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
+    group_of: fn(&Row) -> u32,
+    holds: impl Fn(&DesignConstructionOperandGroup, &Row) -> bool,
+) -> bool {
+    let mut held = HashSet::new();
+    rows.iter().all(|row| {
+        let index = group_of(row);
+        let mut named = groups.clone().filter(|group| group.record_index == index);
+        let (Some(group), None) = (named.next(), named.next()) else {
+            return false;
+        };
+        held.insert(index) && group.frame.auxiliary_records.len() == 2 && holds(group, row)
+    })
+}
+
+fn is_sole_member(group: &DesignConstructionOperandGroup, record_index: u32) -> bool {
+    matches!(group.members(), [member] if member.value == record_index)
+}
+
 pub(super) fn extrude_limit_faces_hold<'a>(
     scope: &DesignParameterScope,
     groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
 ) -> bool {
-    let mut held = HashSet::new();
-    scope.extrude_limit_faces().iter().all(|limit| {
-        let mut named = groups
-            .clone()
-            .filter(|group| group.record_index == limit.group_record_index);
-        let (Some(group), None) = (named.next(), named.next()) else {
-            return false;
-        };
-        held.insert(limit.group_record_index)
-            && group.extrude_face_role().is_some()
-            && matches!(group.members(), [member] if member.value == limit.record_index)
-            && group.frame.auxiliary_records.len() == 2
-            && !limit.own.is_same_occurrence(&limit.target)
-            && limit.face.entity == DesignGroupEntity::Face
-    })
+    hold_one_group_each(
+        scope.extrude_limit_faces(),
+        groups,
+        |limit| limit.group_record_index,
+        |group, limit| {
+            group.extrude_face_role().is_some()
+                && is_sole_member(group, limit.record_index)
+                && !limit.own.is_same_occurrence(&limit.target)
+                && limit.face.entity == DesignGroupEntity::Face
+        },
+    )
 }
 
 pub(super) fn extrude_limit_vertices_hold<'a>(
     scope: &DesignParameterScope,
     groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
 ) -> bool {
-    let mut held = HashSet::new();
-    scope.extrude_limit_vertices().iter().all(|limit| {
-        let mut named = groups
-            .clone()
-            .filter(|group| group.record_index == limit.group_record_index);
-        let (Some(group), None) = (named.next(), named.next()) else {
-            return false;
-        };
-        held.insert(limit.group_record_index)
-            && group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
-            && matches!(group.members(), [member] if member.value == limit.record_index)
-            && group.frame.auxiliary_records.len() == 2
-            && !limit.own.is_same_occurrence(&limit.target)
-            && limit.slot >= 0
-    })
+    hold_one_group_each(
+        scope.extrude_limit_vertices(),
+        groups,
+        |limit| limit.group_record_index,
+        |group, limit| {
+            group.extrude_face_role() == Some(DesignExtrudeFaceRole::Termination)
+                && is_sole_member(group, limit.record_index)
+                && !limit.own.is_same_occurrence(&limit.target)
+                && limit.slot >= 0
+        },
+    )
 }
 
 pub(super) fn extrude_profile_places_hold<'a>(
@@ -141,19 +156,12 @@ fn places_hold<'a>(
     groups: &(impl Iterator<Item = &'a DesignConstructionOperandGroup> + Clone),
     selects: fn(&DesignConstructionOperandGroup) -> bool,
 ) -> bool {
-    let mut held = HashSet::new();
-    stored.iter().all(|places| {
-        let mut named = groups
-            .clone()
-            .filter(|group| group.record_index == places.group_record_index);
-        let (Some(group), None) = (named.next(), named.next()) else {
-            return false;
-        };
-        held.insert(places.group_record_index)
-            && selects(group)
-            && group.frame.auxiliary_records.len() == 2
-            && places.own.keys != places.source.keys
-    })
+    hold_one_group_each(
+        stored,
+        groups,
+        |places| places.group_record_index,
+        |group, places| selects(group) && places.own.keys != places.source.keys,
+    )
 }
 
 pub(super) fn ruled_surface_operation_valid(
