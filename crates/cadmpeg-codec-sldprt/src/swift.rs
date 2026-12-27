@@ -459,7 +459,7 @@ pub(crate) fn annotations(
         spherical_diameter_displays,
         presentation,
     } = match scan_root(ctx, scan)? {
-        RootScan::Found(root) => root,
+        RootScan::Found(root) => *root,
         RootScan::Ambiguous => {
             let mut classes = BTreeMap::new();
             classes.insert("GdtAnalysisGraphUnresolved".to_owned(), 1);
@@ -477,18 +477,24 @@ pub(crate) fn annotations(
         histories,
     )?;
     projection.append_losses(losses);
-    let unsupported = if root.annotations.references.len() != root.annotations.entities.len() {
-        let mut classes = BTreeMap::new();
-        classes.insert(
-            "GdtAnalysisIncompleteAnnotationRoster".to_owned(),
-            root.annotations
-                .references
-                .len()
-                .abs_diff(root.annotations.entities.len()),
-        );
-        classes
-    } else {
-        projection.unsupported
+    let unsupported = match root
+        .annotations
+        .references
+        .len()
+        .cmp(&root.annotations.entities.len())
+    {
+        std::cmp::Ordering::Equal => projection.unsupported,
+        _ => {
+            let mut classes = BTreeMap::new();
+            classes.insert(
+                "GdtAnalysisIncompleteAnnotationRoster".to_owned(),
+                root.annotations
+                    .references
+                    .len()
+                    .abs_diff(root.annotations.entities.len()),
+            );
+            classes
+        }
     };
     let mut projected = projection.annotations;
     let (presentations, unresolved_displays) = presentation::annotations(
@@ -592,9 +598,10 @@ fn positions_by_id_prefix<'a>(ids: impl Iterator<Item = &'a str>) -> HashMap<&'a
 enum RootScan {
     Absent,
     Ambiguous,
-    Found(ScannedRoot),
+    Found(Box<ScannedRoot>),
 }
 
+#[cfg(test)]
 pub(crate) fn unsupported_annotation_classes(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
@@ -604,7 +611,7 @@ pub(crate) fn unsupported_annotation_classes(
         rendered_dimensions,
         ..
     }) = (match scan_root(ctx, scan)? {
-        RootScan::Found(root) => Some(root),
+        RootScan::Found(root) => Some(*root),
         RootScan::Ambiguous => {
             let mut classes = BTreeMap::new();
             classes.insert("GdtAnalysisGraphUnresolved".to_owned(), 1);
@@ -663,7 +670,7 @@ fn scan_root(ctx: &DecodeContext<'_>, scan: &ContainerScan<'_>) -> Result<RootSc
         }
     }
     Ok(match root {
-        Some(root) => RootScan::Found(root),
+        Some(root) => RootScan::Found(Box::new(root)),
         None if saw_marker => RootScan::Ambiguous,
         None => RootScan::Absent,
     })
@@ -1051,6 +1058,7 @@ fn record_projection(
     }
 }
 
+#[cfg(test)]
 fn project_with_topology(
     ctx: &DecodeContext<'_>,
     root: &Entity,

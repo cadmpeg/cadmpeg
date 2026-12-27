@@ -128,7 +128,12 @@ pub(super) fn parse(archive: &[u8]) -> Archive {
     else {
         return Archive::unframed();
     };
-    let (starts, named, names, texts) = scan_archive(archive, gtol);
+    let ScannedArchive {
+        starts,
+        named,
+        names,
+        texts,
+    } = scan_archive(archive, gtol);
     if starts.len() != usize::from(count) {
         return Archive::unframed();
     }
@@ -313,15 +318,14 @@ fn head_declares_only(archive: &[u8], end: usize) -> bool {
         .eq(HEAD_CLASSES)
 }
 
-fn scan_archive(
-    archive: &[u8],
-    gtol: usize,
-) -> (
-    Vec<usize>,
-    Vec<NamedObject>,
-    HashMap<u32, Option<String>>,
-    Vec<Text>,
-) {
+struct ScannedArchive {
+    starts: Vec<usize>,
+    named: Vec<NamedObject>,
+    names: HashMap<u32, Option<String>>,
+    texts: Vec<Text>,
+}
+
+fn scan_archive(archive: &[u8], gtol: usize) -> ScannedArchive {
     let mut starts = vec![gtol];
     let mut objects = Vec::new();
     let mut names: HashMap<u32, Option<String>> = HashMap::new();
@@ -368,7 +372,12 @@ fn scan_archive(
             }
         }
     }
-    (starts, objects, names, texts)
+    ScannedArchive {
+        starts,
+        named: objects,
+        names,
+        texts,
+    }
 }
 
 fn feature_paths(archive: &[u8], names: &HashMap<u32, Option<String>>) -> Vec<Path> {

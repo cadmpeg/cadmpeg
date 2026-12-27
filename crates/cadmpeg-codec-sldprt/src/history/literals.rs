@@ -313,7 +313,7 @@ fn strip_dimension_fit(text: &str) -> Option<&str> {
         .then(|| nominal.trim_end())
 }
 
-/// A SolidWorks modifier mark that precedes a decimal number in rendered text.
+/// A `SolidWorks` modifier mark that precedes a decimal number in rendered text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mark {
     Diameter,

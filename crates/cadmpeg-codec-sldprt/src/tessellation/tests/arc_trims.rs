@@ -104,7 +104,7 @@ fn major_circular_arc_trim_uses_edge_parameter_range() {
             Point3::new(2.0, 0.0, 0.0),
             Point3::new(0.0, -2.0, 0.0),
             Point3::new(1.0, -1.0, 0.0),
-            Point3::new(2.0, 0.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
         ],
     );
     // Replace face loop with 2 edges: 270° arc (0..3*PI/2) and closing chord.
@@ -120,7 +120,7 @@ fn major_circular_arc_trim_uses_edge_parameter_range() {
     {
         cadmpeg_ir::topology::FaceBoundary::Unspecified([loop_id, ..])
         | cadmpeg_ir::topology::FaceBoundary::Classified { outer: loop_id, .. } => loop_id.clone(),
-        _ => panic!("expected loop"),
+        cadmpeg_ir::topology::FaceBoundary::Unspecified(_) => panic!("expected loop"),
     };
     let major_coedges: Vec<_> = ir
         .geometry
@@ -203,7 +203,7 @@ fn major_circular_arc_trim_uses_edge_parameter_range() {
             Point3::new(0.0, -2.0, 0.0),
             Point3::new(2.0, 0.0, 0.0),
             Point3::new(1.0, -1.0, 0.0),
-            Point3::new(0.0, -2.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
         ],
     );
     let minor_loop_id = match ir
@@ -218,7 +218,7 @@ fn major_circular_arc_trim_uses_edge_parameter_range() {
     {
         cadmpeg_ir::topology::FaceBoundary::Unspecified([loop_id, ..])
         | cadmpeg_ir::topology::FaceBoundary::Classified { outer: loop_id, .. } => loop_id.clone(),
-        _ => panic!("expected loop"),
+        cadmpeg_ir::topology::FaceBoundary::Unspecified(_) => panic!("expected loop"),
     };
     let minor_coedges: Vec<_> = ir
         .geometry

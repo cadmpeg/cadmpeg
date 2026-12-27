@@ -609,7 +609,12 @@ where
             }
         }
     }
-    if candidates.len() > 1
+    let distinct_axes = candidates
+        .iter()
+        .enumerate()
+        .all(|(i, a)| candidates[..i].iter().all(|b| b.axes != a.axes));
+    if distinct_axes
+        && candidates.len() > 1
         && candidates
             .iter()
             .any(|transform| transform.translation == (0, 0))

@@ -2153,6 +2153,7 @@ struct BoundaryTolerance {
     sampling_tolerance: f64,
 }
 
+#[cfg(test)]
 fn planar_boundary_samples(
     curve: &CurveGeometry,
     start: Point3,
@@ -2175,6 +2176,7 @@ fn planar_boundary_samples(
     )
 }
 
+#[derive(Clone, Copy)]
 struct BoundarySpan {
     param_range: Option<[f64; 2]>,
     sense: Sense,
@@ -2725,13 +2727,16 @@ fn ruled_revolved_trim(
                     return None;
                 }
                 let (c_ref, c_trans) = perpendicular_basis(circle_curve.frame());
-                Some(PlanarArc {
-                    center,
-                    first_direction: c_ref,
-                    second_direction: c_trans,
-                    first_radius: curve_radius,
-                    second_radius: curve_radius,
-                })
+                Some((
+                    PlanarArc {
+                        center,
+                        first_direction: c_ref,
+                        second_direction: c_trans,
+                        first_radius: curve_radius,
+                        second_radius: curve_radius,
+                    },
+                    *curve_axis,
+                ))
             }
             CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(ellipse_curve))
                 if half_angle.is_some() =>
@@ -2764,34 +2769,29 @@ fn ruled_revolved_trim(
                 {
                     return None;
                 }
-                Some(PlanarArc {
-                    center,
-                    first_direction: major_direction,
-                    second_direction: *ellipse_curve.frame().binormal().as_raw(),
-                    first_radius: major_radius,
-                    second_radius: minor_radius,
-                })
+                Some((
+                    PlanarArc {
+                        center,
+                        first_direction: major_direction,
+                        second_direction: *ellipse_curve.frame().binormal().as_raw(),
+                        first_radius: major_radius,
+                        second_radius: minor_radius,
+                    },
+                    *curve_axis,
+                ))
             }
             _ => return None,
         };
-        if let (Some(arc), Some(range)) = (arc_for_range, edge.param_range()) {
+        if let (Some((arc, curve_axis)), Some(range)) = (arc_for_range, edge.param_range()) {
             let [lower, upper] = range.get();
             let span = (upper - lower).abs();
             if span >= std::f64::consts::TAU - EPS_CYLINDER_ANGLE {
                 arc_sweeps.push((0.0, std::f64::consts::TAU));
             } else if span > EPS_CYLINDER_ANGLE {
                 let a_start = revolved_angle(arc.point_at(lower), origin, &frame, ratio.get())?;
-                let a_mid = revolved_angle(
-                    arc.point_at(0.5 * (lower + upper)),
-                    origin,
-                    &frame,
-                    ratio.get(),
-                )?;
-                let fwd = angle_in_sweep(a_mid, a_start, a_start + span, EPS_CYLINDER_ANGLE);
-                let bwd = angle_in_sweep(a_mid, a_start - span, a_start, EPS_CYLINDER_ANGLE);
-                if fwd && !bwd {
+                if curve_axis.dot(axis) >= 0.0 {
                     arc_sweeps.push((a_start, span));
-                } else if bwd && !fwd {
+                } else {
                     arc_sweeps.push(((a_start - span).rem_euclid(std::f64::consts::TAU), span));
                 }
             }
@@ -2857,11 +2857,11 @@ fn merge_arc_sweeps(sweeps: &[(f64, f64)]) -> Option<(f64, f64)> {
         }
     }
     match merged.as_slice() {
-        &[(start, end)] => Some((start, (end - start).min(tau))),
-        &[(start0, end0), (start1, end1)]
-            if start0 <= EPS_CYLINDER_ANGLE && end1 >= tau - EPS_CYLINDER_ANGLE =>
+        [(start, end)] => Some((*start, (*end - *start).min(tau))),
+        [(start0, end0), (start1, end1)]
+            if *start0 <= EPS_CYLINDER_ANGLE && *end1 >= tau - EPS_CYLINDER_ANGLE =>
         {
-            Some((start1, (tau - start1 + end0).min(tau)))
+            Some((*start1, (tau - *start1 + *end0).min(tau)))
         }
         _ => None,
     }

@@ -1617,9 +1617,9 @@ fn point_marker_at<'a>(
     })
 }
 
-pub(super) fn distinct_endpoints<'a>(
-    endpoints: [&'a SketchInputEntity; 2],
-) -> Option<[&'a SketchInputEntity; 2]> {
+pub(super) fn distinct_endpoints(
+    endpoints: [&SketchInputEntity; 2],
+) -> Option<[&SketchInputEntity; 2]> {
     (endpoints[0].id() != endpoints[1].id()
         && endpoints[0].coordinates_m != endpoints[1].coordinates_m)
         .then_some(endpoints)
