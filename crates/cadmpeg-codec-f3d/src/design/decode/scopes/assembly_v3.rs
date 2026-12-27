@@ -428,8 +428,7 @@ impl Fields<'_, '_> {
 
     fn guid(&mut self) -> Option<()> {
         let (guid, after) =
-            super::super::text::fixed_relaxed_guid_text(self.bytes, self.view.position())
-                .ok()??;
+            super::super::text::fixed_relaxed_guid_text(self.bytes, self.view.position())?;
         if guid.as_str().len() != 36 {
             return None;
         }
@@ -804,7 +803,7 @@ pub(super) fn alignment(
             offset: owner.evaluated_value_offset(),
         })
         .collect::<Vec<_>>();
-    let paths = exact_assembly_operand_paths(bytes, records, scope, types)?;
+    let paths = exact_assembly_operand_paths(bytes, records, scope, types);
     let paths_place_occurrences = paths.as_ref().is_some_and(|paths| {
         fixed_layout_reads(
             scope,

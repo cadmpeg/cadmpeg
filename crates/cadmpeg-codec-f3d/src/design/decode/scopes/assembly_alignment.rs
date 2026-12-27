@@ -288,7 +288,8 @@ fn legacy_assembly_alignment(
             use crate::layout::assembly_operand_path_locator_reference_run as locators;
             let start = usize::try_from(scope.byte_offset()).ok()?;
             let joint = scope.record_index.checked_sub(1)?;
-            let joint_reference = start.checked_add(frame::LOCATOR_COUNT + locators::LEN + shift)?;
+            let joint_reference =
+                start.checked_add(frame::LOCATOR_COUNT + locators::LEN + shift)?;
             if shift != 0 {
                 let mut property = View::over_retained(bytes);
                 property.seek(start.checked_add(shifted::PROPERTY_PRESENCE)?)?;
@@ -364,107 +365,109 @@ fn legacy_assembly_alignment(
             .ok()
             .map(Ok);
         }
-        let (angle, offset, owners) = {
-            if matches!(scope.frame_length(), 671 | 744 | 748)
-                && generation.operand_frame_variant().is_none()
+        let (angle, offset, owners) =
             {
-                return None;
-            }
-            if matches!(scope.frame_length(), 422 | 444)
-                && scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
-            {
-                return None;
-            }
-            let (alignment_start, alignment_end) = generation.alignment_lane_bounds(lanes.len())?;
-            let alignment_lanes = lanes.get(alignment_start..alignment_end)?;
-            let placement_ordered = crate::design::assembly::placement_ordered_as_built_scope(scope);
-            let (angle, offset) = match alignment_lanes {
-                [offset_x, offset_y, offset_z, angle] if placement_ordered => (
-                    angle.evaluated_value().get(),
-                    [
-                        offset_x.evaluated_value().get(),
-                        offset_y.evaluated_value().get(),
-                        offset_z.evaluated_value().get(),
-                    ],
-                ),
-                [angle, offset_x, offset_y, offset_z] => (
-                    angle.evaluated_value().get(),
-                    [
-                        offset_x.evaluated_value().get(),
-                        offset_y.evaluated_value().get(),
-                        offset_z.evaluated_value().get(),
-                    ],
-                ),
-                [angle, axial_offset] => (
-                    angle.evaluated_value().get(),
-                    [0.0, 0.0, axial_offset.evaluated_value().get()],
-                ),
-                [] if crate::design::assembly::rigid_as_built_scope(scope)
-                    || crate::design::assembly::ownerless_as_built_scope(scope) =>
-                {
-                    (0.0, [0.0; 3])
-                }
-                _ => return None,
-            };
-            let mut owners = Vec::new();
-            for owner in alignment_lanes {
-                owners.push(cadmpeg_f3d_native::records::identity::Located {
-                    value: owner.record_index(),
-                    offset: owner.evaluated_value_offset(),
-                });
-            }
-            if legacy_class_388 {
-                let owner_reference_order_matches = CLASS_388_OWNER_REFERENCE_ORDINALS
-                    .into_iter()
-                    .zip(lanes.iter())
-                    .all(|(scope_ordinal, owner)| {
-                        scope.reference_members().values().nth(scope_ordinal)
-                            == Some(&owner.record_index())
-                    });
-                if lanes
-                    .iter()
-                    .any(|owner| owner.class_tag().as_str() != "282" || owner.frame_length() != 103)
-                    || !owner_reference_order_matches
-                    || !scope
-                        .reference_members()
-                        .values()
-                        .skip(4)
-                        .take(4)
-                        .eq(owners.iter().map(|owner| &owner.value))
+                if matches!(scope.frame_length(), 671 | 744 | 748)
+                    && generation.operand_frame_variant().is_none()
                 {
                     return None;
                 }
-            } else if legacy_class_383 {
-                let owner_reference_order_matches = CLASS_383_OWNER_REFERENCE_ORDINALS
-                    .into_iter()
-                    .zip(lanes.iter())
-                    .all(|(scope_ordinal, owner)| {
-                        scope.reference_members().values().nth(scope_ordinal)
-                            == Some(&owner.record_index())
-                    });
-                if lanes
-                    .iter()
-                    .any(|owner| owner.class_tag().as_str() != "284" || owner.frame_length() != 103)
-                    || !owner_reference_order_matches
-                    || !scope
-                        .reference_members()
-                        .values()
-                        .skip(8)
-                        .take(4)
-                        .eq(owners.iter().map(|owner| &owner.value))
+                if matches!(scope.frame_length(), 422 | 444)
+                    && scope.kind()
+                        != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
                 {
                     return None;
                 }
-            } else if !placement_ordered
-                && !crate::design::assembly::rigid_as_built_scope(scope)
-                && crate::design::assembly::variable_reference_assembly_generation(
-                scope.class_tag.as_str(),
-                scope.paired_class_tag.as_str(),
-            ) {
-                if lanes
-                    .iter()
-                    .any(|owner| owner.class_tag().as_str() != "289" || owner.frame_length() != 103)
-                    || (0..scope.reference_members().len())
+                let (alignment_start, alignment_end) =
+                    generation.alignment_lane_bounds(lanes.len())?;
+                let alignment_lanes = lanes.get(alignment_start..alignment_end)?;
+                let placement_ordered =
+                    crate::design::assembly::placement_ordered_as_built_scope(scope);
+                let (angle, offset) = match alignment_lanes {
+                    [offset_x, offset_y, offset_z, angle] if placement_ordered => (
+                        angle.evaluated_value().get(),
+                        [
+                            offset_x.evaluated_value().get(),
+                            offset_y.evaluated_value().get(),
+                            offset_z.evaluated_value().get(),
+                        ],
+                    ),
+                    [angle, offset_x, offset_y, offset_z] => (
+                        angle.evaluated_value().get(),
+                        [
+                            offset_x.evaluated_value().get(),
+                            offset_y.evaluated_value().get(),
+                            offset_z.evaluated_value().get(),
+                        ],
+                    ),
+                    [angle, axial_offset] => (
+                        angle.evaluated_value().get(),
+                        [0.0, 0.0, axial_offset.evaluated_value().get()],
+                    ),
+                    [] if crate::design::assembly::rigid_as_built_scope(scope)
+                        || crate::design::assembly::ownerless_as_built_scope(scope) =>
+                    {
+                        (0.0, [0.0; 3])
+                    }
+                    _ => return None,
+                };
+                let mut owners = Vec::new();
+                for owner in alignment_lanes {
+                    owners.push(cadmpeg_f3d_native::records::identity::Located {
+                        value: owner.record_index(),
+                        offset: owner.evaluated_value_offset(),
+                    });
+                }
+                if legacy_class_388 {
+                    let owner_reference_order_matches = CLASS_388_OWNER_REFERENCE_ORDINALS
+                        .into_iter()
+                        .zip(lanes.iter())
+                        .all(|(scope_ordinal, owner)| {
+                            scope.reference_members().values().nth(scope_ordinal)
+                                == Some(&owner.record_index())
+                        });
+                    if lanes.iter().any(|owner| {
+                        owner.class_tag().as_str() != "282" || owner.frame_length() != 103
+                    }) || !owner_reference_order_matches
+                        || !scope
+                            .reference_members()
+                            .values()
+                            .skip(4)
+                            .take(4)
+                            .eq(owners.iter().map(|owner| &owner.value))
+                    {
+                        return None;
+                    }
+                } else if legacy_class_383 {
+                    let owner_reference_order_matches = CLASS_383_OWNER_REFERENCE_ORDINALS
+                        .into_iter()
+                        .zip(lanes.iter())
+                        .all(|(scope_ordinal, owner)| {
+                            scope.reference_members().values().nth(scope_ordinal)
+                                == Some(&owner.record_index())
+                        });
+                    if lanes.iter().any(|owner| {
+                        owner.class_tag().as_str() != "284" || owner.frame_length() != 103
+                    }) || !owner_reference_order_matches
+                        || !scope
+                            .reference_members()
+                            .values()
+                            .skip(8)
+                            .take(4)
+                            .eq(owners.iter().map(|owner| &owner.value))
+                    {
+                        return None;
+                    }
+                } else if !placement_ordered
+                    && !crate::design::assembly::rigid_as_built_scope(scope)
+                    && crate::design::assembly::variable_reference_assembly_generation(
+                        scope.class_tag.as_str(),
+                        scope.paired_class_tag.as_str(),
+                    )
+                {
+                    if lanes.iter().any(|owner| {
+                        owner.class_tag().as_str() != "289" || owner.frame_length() != 103
+                    }) || (0..scope.reference_members().len())
                         .filter(|&start| {
                             scope
                                 .reference_members()
@@ -475,58 +478,55 @@ fn legacy_assembly_alignment(
                         })
                         .count()
                         != 1
-                {
-                    return None;
-                }
-            } else if generation
-                .operand_frame_variant()
-                .is_some_and(crate::design::assembly::AssemblyOperandFrameVariant::is_wide_family)
-            {
-                if !scope
+                    {
+                        return None;
+                    }
+                } else if generation.operand_frame_variant().is_some_and(
+                    crate::design::assembly::AssemblyOperandFrameVariant::is_wide_family,
+                ) {
+                    if !scope
+                        .reference_members()
+                        .values()
+                        .take(owners.len())
+                        .eq(owners.iter().map(|owner| &owner.value))
+                    {
+                        return None;
+                    }
+                } else if placement_ordered {
+                    if !placement_ordered_owner_run(bytes, scope, &lanes, &owners) {
+                        return None;
+                    }
+                } else if !scope
                     .reference_members()
                     .values()
+                    .rev()
                     .take(owners.len())
-                    .eq(owners.iter().map(|owner| &owner.value))
+                    .eq(owners.iter().map(|owner| &owner.value).rev())
                 {
                     return None;
                 }
-            } else if placement_ordered {
-                if !placement_ordered_owner_run(bytes, scope, &lanes, &owners) {
-                    return None;
-                }
-            } else if !scope
-                .reference_members()
-                .values()
-                .rev()
-                .take(owners.len())
-                .eq(owners.iter().map(|owner| &owner.value).rev())
-            {
-                return None;
-            }
-            (angle, offset, owners)
-        };
+                (angle, offset, owners)
+            };
         let mut additional_members = Vec::new();
         let form = if scope.kind() == scope::DesignFeatureKind::AsBuilt {
-            let paths = match exact_assembly_operand_paths(bytes, records, scope, stream_types) {
-                Ok(paths) => paths,
-                Err(error) => return Some(Err(error)),
-            };
-            if let Some(leading) = paths.as_ref().filter(|_| {
-                crate::design::assembly::rigid_as_built_scope(scope)
-            }) {
-                let member_paths = match super::assembly_operand_paths::exact_rigid_group_member_paths(
+            let paths = exact_assembly_operand_paths(bytes, records, scope, stream_types);
+            if let Some(leading) = paths
+                .as_ref()
+                .filter(|_| crate::design::assembly::rigid_as_built_scope(scope))
+            {
+                let member_paths = super::assembly_operand_paths::exact_rigid_group_member_paths(
                     bytes,
                     records,
                     scope,
                     stream_types,
                     leading,
-                ) {
-                    Ok(member_paths) => member_paths?,
-                    Err(error) => return Some(Err(error)),
-                };
+                )?;
                 for path in member_paths {
                     let frame = super::assembly_operand_frames::exact_as_built_operand_frame(
-                        bytes, &path, scope, stream_types,
+                        bytes,
+                        &path,
+                        scope,
+                        stream_types,
                     )?;
                     additional_members.push(assembly::DesignQualifiedAssemblyOperand {
                         frame,
@@ -537,12 +537,7 @@ fn legacy_assembly_alignment(
             paths
                 .map(|paths| {
                     DesignAssemblyAlignmentForm::try_from(AsBuiltAlignmentDraft {
-                        frames: exact_as_built_operand_frames(
-                            bytes,
-                            &paths,
-                            scope,
-                            stream_types,
-                        ),
+                        frames: exact_as_built_operand_frames(bytes, &paths, scope, stream_types),
                         paths,
                     })
                 })
@@ -550,44 +545,35 @@ fn legacy_assembly_alignment(
                 .ok()?
         } else if let Some(frames) = exact_assembly_operand_frames(bytes, scope) {
             let qualifiers = if legacy_class_383 {
-                let paths = match exact_legacy_class_383_operand_paths(bytes, records, scope, &frames) {
-                    Ok(paths) => paths,
-                    Err(error) => return Some(Err(error)),
-                };
-                paths.map(|paths| paths.map(|path| DesignAssemblyOperandQualifier::OccurrencePath { path }))
+                let paths = exact_legacy_class_383_operand_paths(bytes, records, scope, &frames);
+                paths.map(|paths| {
+                    paths.map(|path| DesignAssemblyOperandQualifier::OccurrencePath { path })
+                })
             } else if legacy_class_388 {
-                let paths = match exact_legacy_class_388_operand_paths(bytes, records, scope) {
-                    Ok(paths) => paths,
-                    Err(error) => return Some(Err(error)),
-                };
+                let paths = exact_legacy_class_388_operand_paths(bytes, records, scope);
                 paths.map(|paths| {
                     paths.map(|path| DesignAssemblyOperandQualifier::OccurrencePath { path })
                 })
             } else if !crate::design::assembly::rigid_as_built_scope(scope)
                 && crate::design::assembly::variable_reference_assembly_generation(
-                scope.class_tag.as_str(),
-                scope.paired_class_tag.as_str(),
-            ) {
-                let direct = match super::assembly_carrier_paths::exact_variable_reference_operand_qualifiers(bytes, records, scope, &frames) {
-                    Ok(value) => value,
-                    Err(error) => return Some(Err(error)),
-                };
+                    scope.class_tag.as_str(),
+                    scope.paired_class_tag.as_str(),
+                )
+            {
+                let direct =
+                    super::assembly_carrier_paths::exact_variable_reference_operand_qualifiers(
+                        bytes, records, scope, &frames,
+                    );
                 if direct.is_some() {
                     direct
                 } else {
-                    let paths = match exact_assembly_operand_paths(bytes, records, scope, stream_types) {
-                        Ok(paths) => paths,
-                        Err(error) => return Some(Err(error)),
-                    };
+                    let paths = exact_assembly_operand_paths(bytes, records, scope, stream_types);
                     paths.map(|paths| {
                         paths.map(|path| DesignAssemblyOperandQualifier::OccurrencePath { path })
                     })
                 }
             } else {
-                let paths = match exact_assembly_operand_paths(bytes, records, scope, stream_types) {
-                    Ok(paths) => paths,
-                    Err(error) => return Some(Err(error)),
-                };
+                let paths = exact_assembly_operand_paths(bytes, records, scope, stream_types);
                 paths.map(|paths| {
                     paths.map(|path| DesignAssemblyOperandQualifier::OccurrencePath { path })
                 })
@@ -617,29 +603,40 @@ fn legacy_assembly_alignment(
                 Some(0) => Some(assembly::DesignJointFrameSense::Aligned),
                 _ => None,
             });
-        let additional_owner_run = if crate::design::assembly::placement_ordered_as_built_scope(scope)
-            || crate::design::assembly::ownerless_as_built_owner_count(scope).is_some_and(|count| count != 0) {
-            let start = usize::try_from(scope.byte_offset()).ok()?;
-            let shift = compact_placement_as_built_prefix_shift(scope).or_else(|| crate::design::assembly::wide_placement_as_built_layout(scope).map(|(_, shift)| shift)).unwrap_or_default();
-            let count_at = start + as_built::ADDITIONAL_OWNER_COUNT + shift;
-            let count = View::u32_le_at(bytes, count_at)?;
-            let references = (0..usize::try_from(count).ok()?).map(|ordinal| {
-                let at = start + as_built::ADDITIONAL_OWNER_REFERENCES + shift + 11 * ordinal;
-                Some(cadmpeg_f3d_native::records::identity::Located {
-                    value: super::shared_frames::marked_record_reference(bytes, at)?,
-                    offset: cadmpeg_core::decode::u64_from_index(at),
+        let additional_owner_run =
+            if crate::design::assembly::placement_ordered_as_built_scope(scope)
+                || crate::design::assembly::ownerless_as_built_owner_count(scope)
+                    .is_some_and(|count| count != 0)
+            {
+                let start = usize::try_from(scope.byte_offset()).ok()?;
+                let shift = compact_placement_as_built_prefix_shift(scope)
+                    .or_else(|| {
+                        crate::design::assembly::wide_placement_as_built_layout(scope)
+                            .map(|(_, shift)| shift)
+                    })
+                    .unwrap_or_default();
+                let count_at = start + as_built::ADDITIONAL_OWNER_COUNT + shift;
+                let count = View::u32_le_at(bytes, count_at)?;
+                let references = (0..usize::try_from(count).ok()?)
+                    .map(|ordinal| {
+                        let at =
+                            start + as_built::ADDITIONAL_OWNER_REFERENCES + shift + 11 * ordinal;
+                        Some(cadmpeg_f3d_native::records::identity::Located {
+                            value: super::shared_frames::marked_record_reference(bytes, at)?,
+                            offset: cadmpeg_core::decode::u64_from_index(at),
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some(assembly::DesignAssemblyOwnerRun {
+                    count: cadmpeg_f3d_native::records::identity::Located {
+                        value: count,
+                        offset: cadmpeg_core::decode::u64_from_index(count_at),
+                    },
+                    references,
                 })
-            }).collect::<Option<Vec<_>>>()?;
-            Some(assembly::DesignAssemblyOwnerRun {
-                count: cadmpeg_f3d_native::records::identity::Located {
-                    value: count,
-                    offset: cadmpeg_core::decode::u64_from_index(count_at),
-                },
-                references,
-            })
-        } else {
-            None
-        };
+            } else {
+                None
+            };
         DesignAssemblyAlignment::try_new(angle, offset, owners, form)
             .and_then(|mut alignment| {
                 alignment.additional_owner_run = additional_owner_run;

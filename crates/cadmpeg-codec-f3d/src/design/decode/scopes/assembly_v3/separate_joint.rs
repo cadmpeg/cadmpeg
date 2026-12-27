@@ -114,7 +114,7 @@ pub(in crate::design::decode::scopes) fn bind<'c>(
     if grammar.joint.checked_add(1) == Some(scope.record_index) || !grammar.paths_name_operands(3) {
         return Ok(());
     }
-    let Some(paths) = exact_assembly_operand_paths(bytes, records, scope, types)? else {
+    let Some(paths) = exact_assembly_operand_paths(bytes, records, scope, types) else {
         return Ok(());
     };
     let stream = native_stream(&scope.id);
