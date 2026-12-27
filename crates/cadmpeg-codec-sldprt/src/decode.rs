@@ -19,7 +19,6 @@
 use crate::assembly::root_definition_id;
 use crate::brep::site::append_topology_record_losses;
 use crate::brep::site::bind_opaque_geometry;
-use crate::codec_digests::brep_digest;
 use crate::container::active_configuration_position;
 use crate::container::order_partition_streams;
 use crate::native::SldprtNative;
@@ -69,6 +68,7 @@ use crate::parasolid::StreamHeader;
 use crate::records::{ObjectId, SketchInputEntity};
 use crate::resolved_features::scalars::FeatureObjectNames;
 use crate::resolved_features::stream_votes;
+use crate::writer::digests::{brep_digest, LocalDigest};
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
@@ -5043,20 +5043,10 @@ pub(crate) fn stamp_local_digests(
     ir: &mut CadIr,
 ) -> Result<(), CodecError> {
     ir.finalize();
-    let brep_hash = brep_digest(ctx, ir.tolerances, &mut ir.geometry, &ir.model)?;
-    let tolerance_hash = crate::writer::linear_tolerance_local_sha256(ir)?;
-    if let Some(source) = &mut ir.source {
-        source.attributes.insert(
-            cadmpeg_core::nonblank_literal!("brep_local_sha256"),
-            brep_hash,
-        );
-        source.attributes.insert(
-            cadmpeg_core::nonblank_const!(
-                crate::codec_digests::LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE
-            ),
-            tolerance_hash,
-        );
-    }
+    let mut stamped = vec![(
+        LocalDigest::Brep,
+        brep_digest(ctx, ir.tolerances, &mut ir.geometry, &ir.model)?,
+    )];
     let has_swobjects_semantics = ir.model.attributes.iter().any(|attribute| {
         attribute.id.as_str().starts_with("sldprt:metadata:")
             && !crate::metadata::is_saved_property_attribute(attribute)
@@ -5065,49 +5055,29 @@ pub(crate) fn stamp_local_digests(
         .appearances
         .iter()
         .any(|appearance| appearance.schema.as_deref() == Some("moVisualProperties_c"));
-    if has_swobjects_semantics {
-        match (
-            crate::writer::swobjects_local_sha256(ctx, ir),
-            crate::writer::swobjects_material_local_sha256(ctx, ir),
-        ) {
-            (Ok(swobjects_hash), Ok(material_hash)) => {
-                let identity_hash =
-                    crate::writer::swobjects_metadata_identity_local_sha256(ctx, ir)?;
-                if let Some(source) = &mut ir.source {
-                    source.attributes.insert(
-                        cadmpeg_core::nonblank_const!(
-                            crate::codec_digests::SWOBJECTS_LOCAL_DIGEST_ATTRIBUTE
-                        ),
-                        swobjects_hash,
-                    );
-                    source.attributes.insert(
-                        cadmpeg_core::nonblank_const!(
-                            crate::codec_digests::SWOBJECTS_MATERIAL_LOCAL_DIGEST_ATTRIBUTE
-                        ),
-                        material_hash,
-                    );
-                    source.attributes.insert(
-                        cadmpeg_core::nonblank_const!(
-                            crate::codec_digests::SWOBJECTS_METADATA_IDENTITY_LOCAL_DIGEST_ATTRIBUTE
-                        ),
-                        identity_hash,
-                    );
-                }
+    for digest in LocalDigest::ALL {
+        let states = match digest {
+            LocalDigest::Brep => false,
+            LocalDigest::LinearTolerance => true,
+            LocalDigest::Pmi => ir.model.pmi.iter().any(crate::swift::supplies),
+            LocalDigest::Swobjects
+            | LocalDigest::SwobjectsMaterial
+            | LocalDigest::SwobjectsMetadataIdentity => has_swobjects_semantics,
+        };
+        if states {
+            match digest.of(ctx, ir) {
+                Ok(hash) => stamped.push((digest, hash)),
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                // A record without a canonical form is one no patch can compare.
+                Err(_) => {}
             }
-            (Err(error @ CodecError::ResourceLimit(_)), _)
-            | (_, Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
-            _ => {}
         }
     }
-    if ir.model.pmi.iter().any(crate::swift::supplies) {
-        if let Ok(hash) = crate::writer::pmi_local_sha256(ir) {
-            if let Some(source) = &mut ir.source {
-                source.attributes.insert(
-                    cadmpeg_core::nonblank_const!(crate::codec_digests::PMI_LOCAL_DIGEST_ATTRIBUTE),
-                    hash,
-                );
-            }
-        }
+    if let Some(source) = &mut ir.source {
+        let stamped = stamped.into_iter();
+        source
+            .attributes
+            .extend(stamped.map(|(digest, hash)| (digest.key(), hash)));
     }
     Ok(())
 }
@@ -5145,7 +5115,7 @@ impl crate::writer::RetainedImage<'_> {
 
 #[cfg(test)]
 mod digest_tests {
-    use crate::codec_digests::brep_local_sha256;
+    use crate::writer::digests::{brep_digest, brep_local_sha256};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
@@ -5185,8 +5155,7 @@ mod digest_tests {
             DecodeContext::from_root_bytes(b"digest", &arena, &DecodePolicy::service()).unwrap();
         let mut ir = named_body_document();
         let original = ir.geometry.bodies[0].clone();
-        crate::codec_digests::brep_digest(&ctx, ir.tolerances, &mut ir.geometry, &ir.model)
-            .unwrap();
+        brep_digest(&ctx, ir.tolerances, &mut ir.geometry, &ir.model).unwrap();
         assert_eq!(ir.geometry.bodies[0], original);
     }
 
@@ -5207,8 +5176,7 @@ mod digest_tests {
         ));
         let original = ir.clone();
         let CodecError::ResourceLimit(limit) =
-            crate::codec_digests::brep_digest(&ctx, ir.tolerances, &mut ir.geometry, &ir.model)
-                .unwrap_err()
+            brep_digest(&ctx, ir.tolerances, &mut ir.geometry, &ir.model).unwrap_err()
         else {
             panic!("digest must refuse recursion");
         };
