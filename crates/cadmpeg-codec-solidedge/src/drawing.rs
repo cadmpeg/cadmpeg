@@ -11,7 +11,7 @@ use crate::layout::{
 };
 use crate::loss::SolidEdgeLossCode as Loss;
 use crate::psm::{open_document_maps, Cluster, TypeTable};
-use crate::slots::DIMENSION_CLASS;
+use crate::slots::{unit_axes, unit_axis, DIMENSION_CLASS};
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -22,7 +22,7 @@ use cadmpeg_ir::drawings::{
 use cadmpeg_ir::geometry::nurbs::homogeneous::{HomogeneousSpline, RANGE_ROUNDING};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::ids::ProductDefinitionId;
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
 use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
@@ -388,22 +388,11 @@ fn table_orientation(body: &[u8]) -> Option<(NonzeroVector<3>, NonzeroVector<3>)
     };
     let direction = read([ct::DIRECTION_X, ct::DIRECTION_Y, ct::DIRECTION_Z])?;
     let x = read([ct::X_DIRECTION_X, ct::X_DIRECTION_Y, ct::X_DIRECTION_Z])?;
-    let unit = |v: [f64; 3]| {
-        v.iter().all(|n| n.is_finite())
-            && (v.iter().map(|n| n * n).sum::<f64>().sqrt() - 1.0).abs() <= UNIT_LENGTH_TOLERANCE
-    };
-    if !unit(direction)
-        || !unit(x)
-        || direction
-            .iter()
-            .zip(x)
-            .map(|(a, b)| a * b)
-            .sum::<f64>()
-            .abs()
-            > ORTHOGONALITY_TOLERANCE
-    {
-        return None;
-    }
+    unit_axes(
+        [direction, x].map(Vector3::from),
+        UNIT_LENGTH_TOLERANCE,
+        ORTHOGONALITY_TOLERANCE,
+    )?;
     Some((NonzeroVector::new(direction)?, NonzeroVector::new(x)?))
 }
 
@@ -1164,10 +1153,8 @@ fn curve_records_end(body: &[u8], mut at: usize, count: u32, trailer: usize) -> 
     for _ in 0..count {
         let raw = body.get(at..)?;
         if raw.first() == Some(&0x67) {
-            let direction = View::f64_le_at(raw, cl::DX)?.hypot(View::f64_le_at(raw, cl::DY)?);
-            if (direction - 1.0).abs() > UNIT_LENGTH_TOLERANCE {
-                return None;
-            }
+            let (dx, dy) = (View::f64_le_at(raw, cl::DX)?, View::f64_le_at(raw, cl::DY)?);
+            unit_axis(Vector3::new(dx, dy, 0.0), UNIT_LENGTH_TOLERANCE)?;
         }
         let (size, _) = curve_record(raw)?;
         at = at.checked_add(size)?.checked_add(trailer)?;
@@ -1645,7 +1632,9 @@ fn annotation_text(class: &str, bytes: &[u8]) -> Option<String> {
         BALLOON_CLASS => {
             let size = usize::from(View::u16_le_at(bytes, balloon::COUNT)?).checked_mul(2)?;
             let raw = bytes.get(balloon::LEN..)?.get(..size)?;
-            let text = crate::utf16le(raw)?.strip_suffix('\0')?.to_owned();
+            let text = cadmpeg_core::decode::utf16le(raw)?
+                .strip_suffix('\0')?
+                .to_owned();
             if text.contains('\0') {
                 return None;
             }

@@ -24,6 +24,12 @@ const MAX_HOP_GAP: usize = 20;
 
 const VECTOR_TRAILER: [u8; 4] = [0; 4];
 
+/// The map index of the null object, which no class has (§2.2).
+const NO_CLASS: u16 = 0;
+
+/// The classes whose faces have the words of the hops of a tag, by tag.
+type Joins = HashMap<u16, BTreeSet<&'static str>>;
+
 /// The classes of a hop that wraps no other: the class, its code in a
 /// `FACE_ID_2001` list (§5), and its own words.
 const CLASSES: [(&str, u32, usize); 20] = [
@@ -342,7 +348,8 @@ impl<'a> Vectors<'a> {
             return Some((HopClass::Declared(name), end));
         }
         let tag = self.u16_at(at).filter(|&tag| is_class_token(tag))?;
-        Some((HopClass::Tag(tag & 0x7fff), at.checked_add(2)?))
+        let index = Some(tag & 0x7fff).filter(|&index| index != NO_CLASS)?;
+        Some((HopClass::Tag(index), at.checked_add(2)?))
     }
 
     fn hop(&self, at: usize) -> Option<Hop<'a>> {
@@ -411,8 +418,11 @@ impl<'a> Vectors<'a> {
     /// order, each declared before the tag's first use, and a tag that a join
     /// with a face names takes that class. A tag to which every such
     /// assignment gives one class has that class; any other has the class of
-    /// its join, where it has one. If no assignment exists, only singleton
-    /// joins constrain the declaration-order assignment.
+    /// its join, where it has one. Where several tags join only the same class,
+    /// the join is that of the one tag to which an assignment can give it. Each
+    /// such class is judged without the others, and all of these joins drop
+    /// where no assignment holds them together. If no assignment exists, only
+    /// singleton joins constrain the declaration-order assignment.
     fn classes<'c>(
         &self,
         declared: impl Iterator<Item = &'c str>,
@@ -440,8 +450,8 @@ impl<'a> Vectors<'a> {
             .filter(|(_, name)| name.ends_with(IDENTITY_CLASS_SUFFIX))
             .filter(|(_, name)| seen.insert(*name))
             .collect::<Vec<_>>();
-        let joined = self.joined(&hops, faces);
-        let fits = |token: usize, declaration: usize, singleton: bool| {
+        let (mut joined, contested) = self.joined(&hops, faces);
+        let fits = |joined: &Joins, token: usize, declaration: usize, singleton: bool| {
             let (tag, first_use) = tokens[token];
             let (at, name) = declarations[declaration];
             at.is_none_or(|at| at < first_use)
@@ -449,9 +459,28 @@ impl<'a> Vectors<'a> {
                     .get(&tag)
                     .is_none_or(|joined| (singleton && joined.len() != 1) || joined.contains(name))
         };
-        let fallback = !has_assignment(tokens.len(), declarations.len(), |t, d| fits(t, d, false));
+        let assigned = |joined: &Joins| {
+            has_assignment(tokens.len(), declarations.len(), |t, d| {
+                fits(joined, t, d, false)
+            })
+        };
+        let mut settled = joined.clone();
+        for (name, tags) in contested {
+            let possible = tags.into_iter().filter(|&tag| {
+                let mut held = joined.clone();
+                held.insert(tag, BTreeSet::from([name]));
+                assigned(&held)
+            });
+            if let Some(tag) = crate::sole::sole(possible) {
+                settled.insert(tag, BTreeSet::from([name]));
+            }
+        }
+        if assigned(&settled) {
+            joined = settled;
+        }
+        let fallback = !assigned(&joined);
         let only = only_assignments(tokens.len(), declarations.len(), |t, d| {
-            fits(t, d, fallback)
+            fits(&joined, t, d, fallback)
         });
         let mut contradicted = Vec::new();
         let mut classes = joined
@@ -469,11 +498,14 @@ impl<'a> Vectors<'a> {
         (classes, contradicted)
     }
 
+    /// The classes that the lists `faces` give each tag, and the tags of each
+    /// class that is the only one of several tags. The first part leaves those
+    /// tags out.
     fn joined<'f>(
         &self,
         hops: &BTreeMap<usize, Hop<'a>>,
         faces: impl Iterator<Item = &'f [u32]>,
-    ) -> HashMap<u16, BTreeSet<&'static str>> {
+    ) -> (Joins, BTreeMap<&'static str, BTreeSet<u16>>) {
         let mut by_stamp = HashMap::<(u32, u32), Vec<(&'static str, &[u32])>>::new();
         for list in faces {
             let &[code, producer, timestamp, 0, ref fields @ ..] = list else {
@@ -490,7 +522,7 @@ impl<'a> Vectors<'a> {
             }
         }
         let room = room(hops);
-        let mut votes = HashMap::<u16, BTreeSet<&'static str>>::new();
+        let mut votes = Joins::new();
         for hop in hops.values() {
             let HopClass::Tag(tag) = hop.class else {
                 continue;
@@ -511,12 +543,15 @@ impl<'a> Vectors<'a> {
             }
         }
         votes.retain(|_, names| !names.is_empty());
-        let single = votes.values().filter(|names| names.len() == 1);
-        let taken_once = cadmpeg_core::decode::unique_keys(single.flatten().copied());
-        votes.retain(|_, names| {
-            names.len() != 1 || names.iter().all(|name| taken_once.contains(name))
-        });
-        votes
+        let mut contested = BTreeMap::<&'static str, BTreeSet<u16>>::new();
+        for (&tag, names) in &votes {
+            if let (Some(&name), 1) = (names.first(), names.len()) {
+                contested.entry(name).or_default().insert(tag);
+            }
+        }
+        contested.retain(|_, tags| tags.len() > 1);
+        votes.retain(|tag, _| !contested.values().any(|tags| tags.contains(tag)));
+        (votes, contested)
     }
 
     fn words(&self, at: usize, count: usize) -> Option<Vec<u32>> {

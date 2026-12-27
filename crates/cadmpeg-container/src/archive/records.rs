@@ -1,12 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The records of a ZIP, each read from its first byte.
 
-use std::ops::Range;
+use std::ops::{Deref, Range};
 
 use cadmpeg_core::decode::View;
 
 use crate::layout::{
     central_header, digital_signature, end_record, local_header, zip64_end, zip64_locator,
+};
+
+pub(crate) fn is_encrypted(flags: u16, method: u16) -> bool {
+    flags & 1 != 0 || method == 99
+}
+
+const _: () = {
+    assert!(central_header::FLAGS == local_header::FLAGS + 2);
+    assert!(central_header::COMPRESSION == local_header::COMPRESSION + 2);
+    assert!(central_header::CRC32 == local_header::CRC32 + 2);
+    assert!(central_header::COMPRESSED_LENGTH == local_header::COMPRESSED_LENGTH + 2);
+    assert!(central_header::EXPANDED_LENGTH == local_header::EXPANDED_LENGTH + 2);
+    assert!(central_header::NAME_LENGTH == local_header::NAME_LENGTH + 2);
+    assert!(central_header::EXTRA_LENGTH == local_header::EXTRA_LENGTH + 2);
 };
 
 fn signed(bytes: &[u8], signature: [u8; 4], length: usize) -> Option<&[u8]> {
@@ -39,16 +53,60 @@ pub(crate) fn zip64_extra(mut extra: &[u8]) -> Result<Option<&[u8]>, ExtraFault>
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct CentralHeader {
+pub(crate) struct MemberHeader {
     pub(crate) flags: u16,
     pub(crate) method: u16,
     pub(crate) crc32: u32,
-    compressed: u32,
-    expanded: u32,
-    local: u32,
+    pub(crate) compressed: u32,
+    pub(crate) expanded: u32,
     name_length: u16,
     extra_length: u16,
+}
+
+impl MemberHeader {
+    pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
+        Some(Self {
+            flags: View::u16_le_at(bytes, local_header::FLAGS)?,
+            method: View::u16_le_at(bytes, local_header::COMPRESSION)?,
+            crc32: View::u32_le_at(bytes, local_header::CRC32)?,
+            compressed: View::u32_le_at(bytes, local_header::COMPRESSED_LENGTH)?,
+            expanded: View::u32_le_at(bytes, local_header::EXPANDED_LENGTH)?,
+            name_length: View::u16_le_at(bytes, local_header::NAME_LENGTH)?,
+            extra_length: View::u16_le_at(bytes, local_header::EXTRA_LENGTH)?,
+        })
+    }
+
+    pub(crate) fn is_encrypted(&self) -> bool {
+        is_encrypted(self.flags, self.method)
+    }
+
+    pub(crate) fn is_utf8(&self) -> bool {
+        self.flags & 0x800 != 0
+    }
+
+    fn name_after(&self, fixed_len: usize) -> Range<usize> {
+        fixed_len..fixed_len + usize::from(self.name_length)
+    }
+
+    fn extra_after(&self, fixed_len: usize) -> Range<usize> {
+        let start = fixed_len + usize::from(self.name_length);
+        start..start + usize::from(self.extra_length)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CentralHeader {
+    member: MemberHeader,
+    local: u32,
     comment_length: u16,
+}
+
+impl Deref for CentralHeader {
+    type Target = MemberHeader;
+
+    fn deref(&self) -> &Self::Target {
+        &self.member
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -62,25 +120,18 @@ impl CentralHeader {
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
         let record = signed(bytes, *b"PK\x01\x02", central_header::LEN)?;
         Some(Self {
-            flags: View::u16_le_at(record, central_header::FLAGS)?,
-            method: View::u16_le_at(record, central_header::COMPRESSION)?,
-            crc32: View::u32_le_at(record, central_header::CRC32)?,
-            compressed: View::u32_le_at(record, central_header::COMPRESSED_LENGTH)?,
-            expanded: View::u32_le_at(record, central_header::EXPANDED_LENGTH)?,
+            member: MemberHeader::read(&record[2..])?,
             local: View::u32_le_at(record, central_header::LOCAL_HEADER_POSITION)?,
-            name_length: View::u16_le_at(record, central_header::NAME_LENGTH)?,
-            extra_length: View::u16_le_at(record, central_header::EXTRA_LENGTH)?,
             comment_length: View::u16_le_at(record, central_header::COMMENT_LENGTH)?,
         })
     }
 
     pub(crate) fn name(&self) -> Range<usize> {
-        central_header::LEN..central_header::LEN + usize::from(self.name_length)
+        self.member.name_after(central_header::LEN)
     }
 
     pub(crate) fn extra(&self) -> Range<usize> {
-        let start = self.name().end;
-        start..start + usize::from(self.extra_length)
+        self.member.extra_after(central_header::LEN)
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -119,13 +170,15 @@ impl CentralHeader {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct LocalHeader {
-    pub(crate) flags: u16,
-    pub(crate) method: u16,
-    pub(crate) crc32: u32,
-    pub(crate) compressed: u32,
-    pub(crate) expanded: u32,
-    name_length: u16,
-    extra_length: u16,
+    member: MemberHeader,
+}
+
+impl Deref for LocalHeader {
+    type Target = MemberHeader;
+
+    fn deref(&self) -> &Self::Target {
+        &self.member
+    }
 }
 
 impl LocalHeader {
@@ -134,23 +187,16 @@ impl LocalHeader {
     pub(crate) fn read(bytes: &[u8]) -> Option<Self> {
         let record = signed(bytes, Self::SIGNATURE, local_header::LEN)?;
         Some(Self {
-            flags: View::u16_le_at(record, local_header::FLAGS)?,
-            method: View::u16_le_at(record, local_header::COMPRESSION)?,
-            crc32: View::u32_le_at(record, local_header::CRC32)?,
-            compressed: View::u32_le_at(record, local_header::COMPRESSED_LENGTH)?,
-            expanded: View::u32_le_at(record, local_header::EXPANDED_LENGTH)?,
-            name_length: View::u16_le_at(record, local_header::NAME_LENGTH)?,
-            extra_length: View::u16_le_at(record, local_header::EXTRA_LENGTH)?,
+            member: MemberHeader::read(record)?,
         })
     }
 
     pub(crate) fn name(&self) -> Range<usize> {
-        local_header::LEN..local_header::LEN + usize::from(self.name_length)
+        self.member.name_after(local_header::LEN)
     }
 
     pub(crate) fn extra(&self) -> Range<usize> {
-        let start = self.name().end;
-        start..start + usize::from(self.extra_length)
+        self.member.extra_after(local_header::LEN)
     }
 
     pub(crate) fn len(&self) -> usize {

@@ -575,7 +575,7 @@ pub(crate) mod offset_cns_2d_entry {
 
 /// Byte offsets for the `sketch_dim_header` record.
 ///
-/// Spec §5.5. Record length 13 B.
+/// Spec §5.5. Record length 16 B.
 pub(crate) mod sketch_dim_header {
     /// Offset of `kind` (`u8`). Spec §5.5.
     pub(crate) const KIND: usize = 8;
@@ -583,6 +583,8 @@ pub(crate) mod sketch_dim_header {
     pub(crate) const ORIENTATION: usize = 11;
     /// Offset of `radial_flag` (`u8`). Spec §5.5.
     pub(crate) const RADIAL_FLAG: usize = 12;
+    /// Offset of `diameter_form` (`u8`). Spec §5.5.
+    pub(crate) const DIAMETER_FORM: usize = 15;
 }
 
 /// Byte offsets for the `sketch_dim_operand` record.
@@ -1795,7 +1797,6 @@ pub(crate) mod part_copy {
     /// Offset of `double_3` (`u32`, little-endian). Spec §6.6.
     pub(crate) const DOUBLE_3: usize = 152;
     /// Offset of `optional_plane` (`u32`, little-endian). Spec §6.6.
-    #[cfg(test)]
     pub(crate) const OPTIONAL_PLANE: usize = 180;
     /// Offset of `double_4` (`u32`, little-endian). Spec §6.6.
     pub(crate) const DOUBLE_4: usize = 208;
@@ -2318,8 +2319,22 @@ pub(crate) mod contour_slots {
 /// Offsets are relative to the end of the function name.
 /// ```
 pub(crate) mod unfold_slots {
+    /// Offset of `fixed` (`u32`, little-endian). Spec §15.6.
+    pub(crate) const FIXED: usize = 68;
     /// Offset of `bends` (`u32`, little-endian). Spec §15.6.
     pub(crate) const BENDS: usize = 96;
+}
+
+/// Byte offsets for the `refold_slots` record.
+///
+/// Spec §15.6. Record length 72 B.
+///
+/// ```text
+/// Offsets are relative to the end of the function name.
+/// ```
+pub(crate) mod refold_slots {
+    /// Offset of `bends` (`u32`, little-endian). Spec §15.6.
+    pub(crate) const BENDS: usize = 68;
 }
 
 /// Byte offsets for the `bend_proxy` record.
@@ -2410,6 +2425,8 @@ pub(crate) mod bend_arc {
 /// Offsets are relative to the end of the function name.
 /// ```
 pub(crate) mod corner_slots {
+    /// Offset of `corner` (`u32`, little-endian). Spec §15.7.
+    pub(crate) const CORNER: usize = 68;
     /// Offset of `closure` (`u32`, little-endian). Spec §15.7.
     pub(crate) const CLOSURE: usize = 124;
     /// Offset of `relief` (`u32`, little-endian). Spec §15.7.
@@ -3462,4 +3479,43 @@ pub(crate) mod point_set {
     pub(crate) const LEN: usize = 412;
     /// Offset of `count` (`u32`, little-endian). Spec §12.1.
     pub(crate) const COUNT: usize = 408;
+}
+
+/// Byte offsets for the `older_body_box_long` record.
+///
+/// Spec §6.7. Record length 84 B.
+pub(crate) mod older_body_box_long {
+    /// Record length in bytes. Spec §6.7.
+    pub(crate) const LEN: usize = 84;
+    /// Stated value of `prefix` (`bytes[12]`). Spec §6.7.
+    pub(crate) const PREFIX_VALUE: [u8; 12] = [
+        0x00, 0x00, 0x00, 0x00, 0x88, 0x00, 0x00, 0x0b, 0x00, 0x00, 0x00, 0x00,
+    ];
+    /// Offset of `low` (`f64[3]`, little-endian). Spec §6.7.
+    pub(crate) const LOW: usize = 12;
+    /// Offset of `high` (`f64[3]`, little-endian). Spec §6.7.
+    pub(crate) const HIGH: usize = 36;
+    /// Stated value of `suffix` (`bytes[24]`). Spec §6.7.
+    pub(crate) const SUFFIX_VALUE: [u8; 24] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+}
+
+/// Byte offsets for the `older_body_box_short` record.
+///
+/// Spec §6.7. Record length 64 B.
+pub(crate) mod older_body_box_short {
+    /// Record length in bytes. Spec §6.7.
+    pub(crate) const LEN: usize = 64;
+    /// Stated value of `prefix` (`bytes[12]`). Spec §6.7.
+    pub(crate) const PREFIX_VALUE: [u8; 12] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    /// Offset of `low` (`f64[3]`, little-endian). Spec §6.7.
+    pub(crate) const LOW: usize = 12;
+    /// Offset of `high` (`f64[3]`, little-endian). Spec §6.7.
+    pub(crate) const HIGH: usize = 36;
+    /// Stated value of `suffix` (`bytes[4]`). Spec §6.7.
+    pub(crate) const SUFFIX_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
 }

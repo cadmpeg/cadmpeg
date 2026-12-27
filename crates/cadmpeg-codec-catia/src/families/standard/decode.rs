@@ -965,7 +965,7 @@ fn emit_standard_extrusion_definition(
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<ProceduralSurfaceDefinition, cadmpeg_core::CodecError> {
     if let Some(definition) = extrusion_definitions.get(&extrusion.surface_object_id) {
-        return Ok(copy_standard_extrusion_definition(definition));
+        return Ok(ProceduralSurfaceDefinition::Extrusion(definition.clone()));
     }
     let surface_object_id = extrusion.surface_object_id;
     let directrix_id = CurveId::compose(
@@ -1084,22 +1084,8 @@ fn emit_standard_extrusion_definition(
         None,
         None,
     );
-    let returned = copy_standard_extrusion_definition(&definition);
-    extrusion_definitions.insert(surface_object_id, definition);
-    Ok(returned)
-}
-
-fn copy_standard_extrusion_definition(
-    definition: &ExtrusionSurfaceConstruction,
-) -> ProceduralSurfaceDefinition {
-    let directrix = definition.directrix().clone();
-    ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
-        directrix,
-        definition.parameter_interval(),
-        *definition.direction(),
-        definition.native_position(),
-        None,
-    ))
+    extrusion_definitions.insert(surface_object_id, definition.clone());
+    Ok(ProceduralSurfaceDefinition::Extrusion(definition))
 }
 
 fn standard_freeform_e5_carrier_ids(data: &[u8]) -> HashMap<u32, u32> {
@@ -1190,88 +1176,6 @@ fn associate_standard_freeform_e5_surfaces(
         associated.insert(*tag, carrier.clone());
     }
     Ok(associated)
-}
-
-fn copy_standard_procedure(
-    procedure: &StandardSurfaceProcedure,
-) -> Result<StandardSurfaceProcedure, CodecError> {
-    Ok(match procedure {
-        StandardSurfaceProcedure::RollingBall {
-            carrier_object_id,
-            definition,
-            source,
-        } => StandardSurfaceProcedure::RollingBall {
-            carrier_object_id: *carrier_object_id,
-            definition: Box::new(
-                crate::families::b5::transfer::surfaces::copy_rolling_ball_definition(definition)?,
-            ),
-            source: *source,
-        },
-        StandardSurfaceProcedure::Offset {
-            carrier_object_id,
-            support_object_id,
-            support,
-            distance,
-            parameter_bounds,
-        } => {
-            let support = match support {
-                ResolvedOffsetSupport::Geometry(geometry) => {
-                    let geometry = match geometry {
-                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
-                            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs.clone()))
-                        }
-                        SurfaceGeometry::Solved(
-                            SolvedSurfaceGeometry::Plane(_)
-                            | SolvedSurfaceGeometry::Cylinder(_)
-                            | SolvedSurfaceGeometry::Cone(_)
-                            | SolvedSurfaceGeometry::Sphere(_)
-                            | SolvedSurfaceGeometry::Torus(_),
-                        ) => geometry.clone(),
-                        _ => {
-                            return Err(CodecError::malformed(
-                                "standard offset support has unexpected geometry",
-                            ))
-                        }
-                    };
-                    ResolvedOffsetSupport::Geometry(geometry)
-                }
-                ResolvedOffsetSupport::Extrusion(extrusion) => {
-                    ResolvedOffsetSupport::Extrusion(Box::new(
-                        crate::families::b5::transfer::copy_resolved_extrusion_surface(extrusion)?,
-                    ))
-                }
-            };
-            StandardSurfaceProcedure::Offset {
-                carrier_object_id: *carrier_object_id,
-                support_object_id: *support_object_id,
-                support,
-                distance: *distance,
-                parameter_bounds: *parameter_bounds,
-            }
-        }
-        StandardSurfaceProcedure::Extrusion(extrusion) => StandardSurfaceProcedure::Extrusion(
-            Box::new(crate::families::b5::transfer::copy_resolved_extrusion_surface(extrusion)?),
-        ),
-        StandardSurfaceProcedure::Revolution(revolution) => StandardSurfaceProcedure::Revolution(
-            Box::new(crate::families::b5::transfer::ResolvedRevolutionSurface {
-                directrix: revolution.directrix.clone(),
-                axis_origin: revolution.axis_origin,
-                axis_direction: revolution.axis_direction,
-                angular_interval: revolution.angular_interval,
-                angular_parameter_interval: revolution.angular_parameter_interval,
-                parameter_interval: revolution.parameter_interval,
-            }),
-        ),
-        StandardSurfaceProcedure::E5Swept {
-            carrier_object_id,
-            definition,
-            directrix,
-        } => StandardSurfaceProcedure::E5Swept {
-            carrier_object_id: *carrier_object_id,
-            definition: Box::new((**definition).clone()),
-            directrix: directrix.clone(),
-        },
-    })
 }
 
 /// Join standard freeform faces to exact E5 class-`0xd2`/`0xd3` swept surfaces.
@@ -2465,8 +2369,7 @@ fn try_decode_standard_population<'a>(
                 ));
                 admitted!(admission.charge());
                 surfaces.push(Surface { source_object: Some(admitted!(cgm_source( "carrier", *tag))), ..Surface::new(id.clone(), geometry) });
-                if let Some(procedure) = admitted!(freeform_procedural_surfaces.get(tag)
-                    .map(copy_standard_procedure).transpose()) {
+                if let Some(procedure) = freeform_procedural_surfaces.get(tag).cloned() {
                     procedural_surface_plans.push((i, id, *tag, procedure));
                 }
                 continue;
@@ -3632,30 +3535,16 @@ fn standard_object_evidence(
                 })
                 .or_insert(Some(pcurve));
         }
-        let mut surface_ids = HashSet::new();
-        for pcurve in pcurves.values().filter_map(Option::as_ref) {
-            surface_ids.insert(pcurve.support_id);
-        }
-        let targeted_surfaces = crate::families::b5::graph::targeted_surfaces_from_frames(
-            stream,
-            &surface_ids,
-            frames,
-            refusal,
-        )?;
         for (edge, references) in edge_pcurves {
             let sides = references.map(|reference| -> Result<_, cadmpeg_core::CodecError> {
-                let Some(pcurve) = pcurves.get(&reference).and_then(Option::as_ref) else {
-                    return Ok(None);
-                };
-                let Some(surface) = targeted_surfaces.get(&pcurve.support_id) else {
+                let (Some(pcurve), Some(graph)) = (
+                    pcurves.get(&reference).and_then(Option::as_ref),
+                    targeted_graph.as_ref(),
+                ) else {
                     return Ok(None);
                 };
                 crate::families::b5::transfer::resolved_object_stream_pcurve(
-                    ctx,
-                    pcurve,
-                    surface,
-                    targeted_graph.as_ref(),
-                    refusal,
+                    ctx, pcurve, graph, refusal,
                 )
             });
             let [left, right] = sides;
@@ -3682,9 +3571,9 @@ fn standard_object_evidence(
                 })
                 .or_insert(Some(evidence));
         }
-        let Some(graph) = crate::families::b5::graph::topology_carriers_from_frames(
-            ctx, stream, frames, refusal,
-        )?
+        let scope = crate::families::b5::graph::B5GraphScope::TopologyCarriers;
+        let Some(graph) =
+            crate::families::b5::graph::parse_from_frames(ctx, stream, frames, scope, refusal)?
         else {
             continue;
         };
@@ -5123,7 +5012,7 @@ fn emit_standard_topology(
 
     let mut edge_reversed = Vec::new();
     let mut sampled = Vec::with_capacity(supports.len());
-    let mut procedures = cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+    let mut procedures = cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
     let mut deferred_conics = Vec::<(usize, edge_geometry::DeferredConicFallback)>::new();
 
     for (edge_index, (support, &[start_point, end_point])) in

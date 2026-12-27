@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode local component-occurrence carriers and their stored placements.
 
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -1802,9 +1802,14 @@ pub(crate) struct StreamComponents {
 }
 
 impl StreamComponents {
+    /// The definition that the stream names as its root component.
+    pub(crate) fn stated_root(&self) -> Option<&ComponentDefinition> {
+        self.roots.get(&self.root_component?)
+    }
+
     pub(crate) fn root(&self) -> Option<&ComponentDefinition> {
         match self.root_component {
-            Some(root) => self.roots.get(&root),
+            Some(_) => self.stated_root(),
             None if self.roots.len() == 1 => self.roots.values().next(),
             None => None,
         }

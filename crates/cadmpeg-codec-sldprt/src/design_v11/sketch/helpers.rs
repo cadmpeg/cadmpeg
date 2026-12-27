@@ -1302,7 +1302,7 @@ mod tests {
             .unwrap();
         consumer.definition.operation = whole_sketch_hole(sketch);
         let centers = |ir: &cadmpeg_ir::CadIr| {
-            cadmpeg_ir::validate_neutral(ir)
+            cadmpeg_check::validate::validate_neutral(ir)
                 .unwrap()
                 .findings
                 .iter()

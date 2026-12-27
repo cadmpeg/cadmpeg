@@ -26,8 +26,8 @@ use super::{project, Design, ObjectBodies, Source};
 use crate::chunks::ArchiveVersion;
 use crate::settings::{MillimeterScale, Point3, Xform};
 use crate::test_support::test_dump::{
-    anonymous_chunk, class_wrapper, crc_chunk, crc_table, fixed_attributes, long_chunk,
-    minimal_document, nested_crc_chunk, point_payload, short_chunk, table, POINT_CLASS,
+    anonymous_chunk, class_wrapper, crc_chunk, crc_table, fixed_attributes, minimal_document,
+    nested_crc_chunk, point_payload, short_chunk, table, POINT_CLASS,
 };
 use crate::wire::Uuid;
 use cadmpeg_ir::ids::ProductDefinitionId;
@@ -45,16 +45,8 @@ fn id(value: u8) -> Uuid {
 
 fn point_object(object: Uuid, point: [f64; 3]) -> Vec<u8> {
     let object_type = short_chunk(ARCHIVE, 0x8200_0071, 1);
-    let mut uuid_body = POINT_CLASS.to_vec();
-    uuid_body.extend(crc32fast::hash(&POINT_CLASS).to_le_bytes());
-    let class_uuid = long_chunk(ARCHIVE, 0x0002_fffb, &uuid_body);
-    let class_data = crc_chunk(ARCHIVE, 0x0002_fffc, &point_payload(point));
-    let class_end = short_chunk(ARCHIVE, 0x8002_7fff, 0);
-    let class = long_chunk(
-        ARCHIVE,
-        0x0002_7ffa,
-        &[class_uuid, class_data, class_end].concat(),
-    );
+    let class =
+        crate::test_support::test_dump::class_wrapper(ARCHIVE, POINT_CLASS, &point_payload(point));
     let mut attributes = fixed_attributes(0, 0, Some(true));
     attributes[1..17].copy_from_slice(&object.to_wire());
     let attributes = crc_chunk(ARCHIVE, 0x0200_8072, &attributes);

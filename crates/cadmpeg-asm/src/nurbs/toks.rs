@@ -679,6 +679,33 @@ pub fn owned_construction_subtype(toks: &[Token]) -> Option<String> {
     OwnedDefs::collect(toks)?.construction_subtype()
 }
 
+pub(crate) fn construction_subtype_resolving_refs(
+    toks: &[Token],
+    table: &SubtypeTable,
+) -> Option<String> {
+    if let Some(kind) = owned_construction_subtype(toks) {
+        return Some(kind);
+    }
+    let mut seen = SmallSeen::default();
+    let mut pending = owned_subtype_refs(toks);
+    pending.reverse();
+    while let Some(index) = pending.pop() {
+        if !seen.insert(index) {
+            continue;
+        }
+        let Some(scope) = table.span(index) else {
+            continue;
+        };
+        if let Some(kind) = owned_construction_subtype(scope.tokens()) {
+            return Some(kind);
+        }
+        let mut references = owned_subtype_refs(scope.tokens());
+        references.reverse();
+        pending.extend(references);
+    }
+    None
+}
+
 /// The token span that carries `toks`'s cache, or `None` when the record
 /// states none.
 ///

@@ -736,7 +736,7 @@ fn a_circle_center_record_states_the_center_role_of_its_point() {
             .count(),
         2
     );
-    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+    let findings = cadmpeg_check::validate::validate_neutral(&ir)
         .expect("validation")
         .findings
         .into_iter()

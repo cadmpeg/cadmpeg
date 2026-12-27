@@ -9,12 +9,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::bounds::MAX_EXPRESSION_DEPTH;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral};
+use cadmpeg_ir::design::expr_eval::parameter_expression_matches;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::edit::parameter_expression_matches;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
@@ -111,6 +111,9 @@ fn kind_of(dimension: PmDcUnitDimension) -> ValueKind {
         PmDcUnitDimension::Length => Quantity::LENGTH,
         PmDcUnitDimension::Angle => Quantity::ANGLE,
         PmDcUnitDimension::Dimensionless => Quantity::REAL,
+        PmDcUnitDimension::Force => crate::design::FORCE_QUANTITY,
+        PmDcUnitDimension::Mass => crate::design::MASS_QUANTITY,
+        PmDcUnitDimension::Time => crate::design::TIME_QUANTITY,
     })
 }
 

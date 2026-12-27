@@ -58,6 +58,7 @@ use super::carrier::pcurves::{
 };
 use super::carrier::support_uv::{blend_check_reads_incomplete_lane, CompletionLedger};
 use super::carrier::SurfaceRefusal;
+use super::emitted::carrier::LINEAR_RESOLUTION_MM;
 use super::emitted::evaluate::analytic_surface_foot;
 use super::emitted::project::seams::{pole_allowance, sphere_poles};
 use super::give_up::{PartStream, PendingParts};
@@ -67,7 +68,9 @@ use super::node_kind::NodeKind;
 use super::policy::{
     label_for, write_exactness, write_fields, EmittedProjectionHost, XtProjectionSite,
 };
-use super::topology::{FaceFields, FaceLoopFailure, Graph, Node, OffsetSurface};
+use super::topology::{
+    FaceFields, FaceLoopFailure, Graph, Node, OffsetSurface, SurfaceCurve, TrimmedCurve,
+};
 use crate::geometry::Refusal;
 use left_out::LeftOut;
 
@@ -120,6 +123,8 @@ pub(crate) struct TopologyStream<'inputs> {
     pub(crate) reversed_curves: &'inputs BTreeSet<u32>,
     pub(crate) pcurves: &'inputs BTreeMap<u32, PcurveId>,
     pub(crate) pcurve_supports: &'inputs BTreeMap<u32, SurfaceId>,
+    pub(crate) trimmed_curves: &'inputs [TrimmedCurve],
+    pub(crate) surface_curves: &'inputs [SurfaceCurve],
     pub(crate) trim_ranges: &'inputs BTreeMap<u32, [f64; 2]>,
     pub(crate) chart_fit_tolerances: &'inputs BTreeMap<CurveId, f64>,
     pub(crate) source_stream: &'inputs cadmpeg_ir::annotations::StreamHandle,
@@ -164,6 +169,8 @@ pub(crate) struct TopologyProjection {
     pub(crate) reanchored_edge_intervals: usize,
     pub(crate) off_chart_edge_intervals: Option<(usize, f64)>,
     pub(crate) dropped_edge_intervals: usize,
+    pub(crate) ring_start_conflicts: Option<(usize, f64)>,
+    pub(crate) dropped_pcurve_intervals: usize,
     pub(crate) derived_body: Option<BodyId>,
     pub(crate) chart_edges: BTreeMap<EdgeId, Option<cadmpeg_ir::scalar::PositiveLength>>,
 }
@@ -203,7 +210,7 @@ pub(crate) fn emit_topology(
         part_stream,
     } = topology_losses;
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
 
     let &TopologyBudgets {
         exact_transfer: exact_transfer_budget,
@@ -225,6 +232,8 @@ pub(crate) fn emit_topology(
         reversed_curves,
         pcurves,
         pcurve_supports,
+        trimmed_curves,
+        surface_curves,
         trim_ranges,
         chart_fit_tolerances,
         source_stream,
@@ -791,6 +800,8 @@ pub(crate) fn emit_topology(
     let mut off_chart_edge_intervals: Option<(usize, f64)> = None;
     let mut chart_edges = BTreeMap::new();
     let mut dropped_edge_intervals = 0_usize;
+    let mut ring_start_conflicts = None;
+    let mut dropped_pcurve_intervals = 0_usize;
     let mut edges: BTreeMap<u32, EdgeId> = BTreeMap::new();
     let mut edges_against_source: BTreeSet<u32> = BTreeSet::new();
     let mut prepared_edges = Vec::new();
@@ -798,6 +809,17 @@ pub(crate) fn emit_topology(
     let mut ring_vertices = None;
     let mut first_fins = None;
     let source_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let trims = std::cell::OnceCell::new();
+    let trims_by_xmt = || -> HashMap<u32, &TrimmedCurve> {
+        trimmed_curves.iter().map(|trim| (trim.xmt, trim)).collect()
+    };
+    let surface_curve_index = std::cell::OnceCell::new();
+    let surface_curves_by_xmt = || -> HashMap<u32, &SurfaceCurve> {
+        surface_curves
+            .iter()
+            .map(|curve| (curve.xmt, curve))
+            .collect()
+    };
     let mut edge_inputs = Vec::new();
     for node in graph
         .of_kind(NodeKind::Edge)
@@ -872,6 +894,22 @@ pub(crate) fn emit_topology(
         let synthesizes_start = closed_edge
             && (host.ring_partners == RingPartners::Optional
                 || ring_partner_refusal(graph, fin.xmt(), &fin_fields).is_none());
+        let trim_points = curve_xmt
+            .filter(|_| synthesizes_start)
+            .and_then(|xmt| trims.get_or_init(trims_by_xmt).get(&xmt))
+            .and_then(|trim| {
+                let original_miss = surface_curve_index
+                    .get_or_init(surface_curves_by_xmt)
+                    .get(&trim.state.basis())
+                    .filter(|known| {
+                        known
+                            .state
+                            .original()
+                            .is_some_and(|xmt| curves.contains_key(&xmt))
+                    })
+                    .and_then(|known| decoded_tolerance(known.state.tolerance().get()));
+                RingTrimPoints::new(trim, original_miss)
+            });
         let mut procedural_start = None;
         let trim_unbound = curve.is_some()
             && param_range.is_none()
@@ -932,7 +970,7 @@ pub(crate) fn emit_topology(
             });
             if synthesizes_start && pole.and_then(FinitePoint3::new).is_none() {
                 if let Some((surface, pcurve, range, _)) = &lifted {
-                    procedural_start = lifted_curve_start(
+                    procedural_start = lifted_curve_point(
                         &source_index,
                         surface,
                         pcurve,
@@ -1004,7 +1042,7 @@ pub(crate) fn emit_topology(
             curve,
             param_range,
             closed_edge,
-            procedural_start,
+            (procedural_start, trim_points),
             trim_unbound,
             pole,
             lifted,
@@ -1021,7 +1059,7 @@ pub(crate) fn emit_topology(
         mut curve,
         mut param_range,
         closed_edge,
-        procedural_start,
+        (procedural_start, trim_points),
         trim_unbound,
         pole,
         lifted,
@@ -1166,7 +1204,7 @@ pub(crate) fn emit_topology(
             start
         } else {
             let tolerance = decoded_tolerance(fields.tolerance());
-            let position = match curve.as_ref().and_then(|curve| {
+            let on_curve = match curve.as_ref().and_then(|curve| {
                 curve_indices
                     .get(curve)
                     .map(|&index| (curve, &ir.geometry.curves[index].geometry))
@@ -1180,6 +1218,25 @@ pub(crate) fn emit_topology(
                     adaptive_geometry_budget.ctx,
                 )?,
             };
+            let allowed = [tolerance, trim_points.and_then(|trim| trim.original_miss)]
+                .into_iter()
+                .flatten()
+                .map(cadmpeg_ir::scalar::PositiveLength::get)
+                .fold(LINEAR_RESOLUTION_MM, f64::max)
+                + curve
+                    .as_ref()
+                    .and_then(|curve| chart_fit_tolerances.get(curve))
+                    .copied()
+                    .unwrap_or(0.0);
+            let position = on_curve.or_else(|| trim_points?.closed(allowed));
+            if let (Some(points), Some(point)) = (trim_points, on_curve) {
+                let gap = points.gap(point);
+                if gap > allowed {
+                    let (count, largest) = ring_start_conflicts.get_or_insert((0, gap));
+                    *count += 1;
+                    *largest = gap.max(*largest);
+                }
+            }
             match position {
                 Some(position) => {
                     let vertex = synthesize_closed_edge_vertex(
@@ -1991,17 +2048,22 @@ pub(crate) fn emit_topology(
             .and_then(|target| loop_surfaces.get(&u32::from(target)))
             .copied()
             .cloned();
-        let pcurve_use_range = fields.curve_xmt.and_then(|target| {
-            let range = *trim_ranges.get(&u32::from(target))?;
-            if graph
-                .get(NodeKind::TrimmedCurve, u32::from(target))
-                .is_some()
-            {
-                fin_trim_use_range(range)
-            } else {
-                ordered_parameter_range(range)
-            }
-        });
+        let stated_range = fields
+            .curve_xmt
+            .and_then(|target| trim_ranges.get(&u32::from(target)).copied());
+        let pcurve_use_range = fields
+            .curve_xmt
+            .zip(stated_range)
+            .and_then(|(target, range)| {
+                if graph
+                    .get(NodeKind::TrimmedCurve, u32::from(target))
+                    .is_some()
+                {
+                    fin_trim_use_range(range)
+                } else {
+                    ordered_parameter_range(range)
+                }
+            });
         let mut pcurve = if valid_pcurve_fins.contains(&node.xmt()) {
             fields
                 .curve_xmt
@@ -2037,6 +2099,9 @@ pub(crate) fn emit_topology(
                 None => range,
             })
         });
+        if pcurve.is_some() && stated_range.is_some() && attached_pcurve_use_range.is_none() {
+            dropped_pcurve_intervals += 1;
+        }
         if pcurve.is_none() {
             if let Some((_support, geometry, parameter_range, fit_tolerance)) =
                 fallback_pcurves.get(&fin_xmt)
@@ -2110,6 +2175,7 @@ pub(crate) fn emit_topology(
                     pcurve: carrier,
                     witness_range,
                     use_range,
+                    drops_interval: stated_range.is_some() && use_range.is_none(),
                     missed_before_completion: missed,
                 });
             } else if edge_curve.is_some()
@@ -2434,6 +2500,8 @@ pub(crate) fn emit_topology(
         reanchored_edge_intervals,
         off_chart_edge_intervals,
         dropped_edge_intervals,
+        ring_start_conflicts,
+        dropped_pcurve_intervals,
         derived_body,
         chart_edges,
     })
@@ -3114,7 +3182,6 @@ fn vertex_range_nurbs(
     [start_tolerance, end_tolerance]: [Option<f64>; 2],
     cache_fit_tolerance: Option<f64>,
 ) -> Result<Option<([f64; 2], bool)>, CodecError> {
-    use super::emitted::carrier::LINEAR_RESOLUTION_MM;
     use super::emitted::project::{
         nurbs_parameter_at_point, nurbs_vertex_range_ref, InverseResolution,
     };
@@ -3147,7 +3214,6 @@ fn vertex_range(
     [start, end]: [Option<(Point3, Option<f64>)>; 2],
     cache_fit_tolerance: Option<f64>,
 ) -> Result<Option<([f64; 2], bool)>, CodecError> {
-    use super::emitted::carrier::LINEAR_RESOLUTION_MM;
     use super::emitted::project::{conic_edge_range, looser_tolerance};
     let Some(geometry) = curve
         .and_then(|curve| curve_indices.get(curve))
@@ -3215,29 +3281,82 @@ fn surface_curve_start(
     if pcurve.parameter_range.is_some() {
         return Ok(None);
     }
-    lifted_curve_start(index, surface, &pcurve.geometry, start, vertex_budget)
+    lifted_curve_point(index, surface, &pcurve.geometry, start, vertex_budget)
 }
 
-fn lifted_curve_start(
+/// The two points of a `TRIMMED_CURVE` that bounds a ring edge. They are one
+/// point, where the ring starts (`parasolid.md` §6.4).
+#[derive(Clone, Copy)]
+struct RingTrimPoints {
+    /// The points at the lower and at the higher parameter.
+    points: [FinitePoint3; 2],
+    /// The tolerance to the original curve of the `SP_CURVE` below the trim,
+    /// where that curve carries the edge. The points are on the surface.
+    original_miss: Option<cadmpeg_ir::scalar::PositiveLength>,
+}
+
+impl RingTrimPoints {
+    /// `None` where the record states a null point.
+    fn new(
+        trim: &TrimmedCurve,
+        original_miss: Option<cadmpeg_ir::scalar::PositiveLength>,
+    ) -> Option<Self> {
+        let mut points = trim.state.points();
+        let [first, last] = trim.state.parameters();
+        if first > last {
+            points.reverse();
+        }
+        let null = super::driver::MISSING_TOLERANCE * 1000.0;
+        if points.as_flattened().contains(&null) {
+            return None;
+        }
+        let [Some(low), Some(high)] = points.map(|point| FinitePoint3::new(Point3::from(point)))
+        else {
+            return None;
+        };
+        Some(Self {
+            points: [low, high],
+            original_miss,
+        })
+    }
+
+    /// The one point that both are within `allowed`.
+    fn closed(self, allowed: f64) -> Option<FinitePoint3> {
+        let [low, high] = self.points;
+        (low.get().distance(high.get()) <= allowed).then_some(low)
+    }
+
+    /// The largest distance of `point` from the two points, or between them.
+    fn gap(self, point: FinitePoint3) -> f64 {
+        let [low, high] = self.points.map(FinitePoint3::get);
+        let point = point.get();
+        low.distance(high)
+            .max(point.distance(low))
+            .max(point.distance(high))
+    }
+}
+
+fn lifted_curve_point(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
     pcurve: &PcurveGeometry,
-    start: f64,
+    parameter: f64,
     vertex_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<FinitePoint3>, CodecError> {
     let admission = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(vertex_budget.ctx);
     let Some(uv) = finite_or_refusal(admission.within_work_slice(vertex_budget, |admission| {
-        cadmpeg_ir::eval::decode::pcurve_uv(admission, pcurve, start)
+        cadmpeg_ir::eval::decode::pcurve_uv(admission, pcurve, parameter)
     }))?
     else {
         return Ok(None);
     };
     let uv = uv.get();
+    let u = super::carrier::blend::parameter_in_closed_spine(index, surface, uv.u, vertex_budget)?;
     Ok(
         super::carrier::blend::decoded_surface_point_inner_with_budget(
             index,
             surface,
-            uv.u,
+            u,
             uv.v,
             0,
             vertex_budget,
@@ -3499,6 +3618,103 @@ fn model_normal_reversed(graph: &Graph, xmt: u32) -> bool {
 }
 
 const PCURVE_DOMAIN_SNAP_RELATIVE: f64 = 1.0e-6;
+
+/// Move the trim of each ring EDGE that lies whole widths of the knot domain
+/// outside its parameter-space curve into the domain, where the curve then runs
+/// between the two points of the `TRIMMED_CURVE` (`parasolid.md` §6.4). Any
+/// other trim keeps its interval: the parameters of the FINs beside it follow
+/// on from there.
+pub(crate) fn move_trims_into_pcurve_domains(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    view: &super::graph::StreamView<'_>,
+    pcurves: &BTreeMap<u32, PcurveId>,
+    supports: &BTreeMap<u32, SurfaceId>,
+    trim_ranges: &mut BTreeMap<u32, [f64; 2]>,
+) -> Result<(), CodecError> {
+    let index = std::cell::OnceCell::new();
+    let ring_curves = std::cell::OnceCell::new();
+    for trim in &view.trimmed_curves {
+        let (Some(pcurve), Some(support), Some(range)) = (
+            pcurves.get(&trim.xmt),
+            supports.get(&trim.xmt),
+            trim_ranges.get_mut(&trim.xmt),
+        ) else {
+            continue;
+        };
+        let index = index.get_or_init(|| cadmpeg_ir::index::ModelIndex::new_model_only(ir));
+        let Some(geometry) = index
+            .pcurves(pcurve.as_str(), cadmpeg_ir::index::StandardIndex)
+            .map(|pcurve| &pcurve.geometry)
+        else {
+            continue;
+        };
+        let Some(moved) = range_moved_into_domain(geometry, *range) else {
+            continue;
+        };
+        if !ring_curves
+            .get_or_init(|| curves_of_rings_alone(&view.graph))
+            .contains(&trim.xmt)
+        {
+            continue;
+        }
+        let budget = GeometryWorkBudget::from_context(ctx, MAX_CLOSED_EDGE_VERTEX_WORK);
+        let mut stated = true;
+        for (parameter, point) in moved.into_iter().zip(trim.state.points()) {
+            let on_curve = lifted_curve_point(index, support, geometry, parameter, &budget)?;
+            stated &= on_curve.is_some_and(|on_curve| {
+                on_curve.get().distance(Point3::from(point)) <= LINEAR_RESOLUTION_MM
+            });
+        }
+        if stated {
+            *range = moved;
+        }
+    }
+    Ok(())
+}
+
+/// The curves that FINs name, where each of those FINs is on a ring EDGE.
+fn curves_of_rings_alone(graph: &Graph) -> BTreeSet<u32> {
+    let mut rings = BTreeSet::new();
+    let mut others = BTreeSet::new();
+    for fin in graph.of_kind(NodeKind::Fin) {
+        let Some(fields) = graph.fin_fields_of(fin.xmt()) else {
+            continue;
+        };
+        let edge = fields
+            .edge
+            .and_then(|edge| graph.get(NodeKind::Edge, u32::from(edge)))
+            .and_then(|edge| edge.edge_fields()?.curve);
+        let on = if graph.closed_null_fin_edge(fin.xmt()) {
+            &mut rings
+        } else {
+            &mut others
+        };
+        on.extend(
+            [fields.curve_xmt, edge]
+                .into_iter()
+                .flatten()
+                .map(u32::from),
+        );
+    }
+    rings.retain(|curve| !others.contains(curve));
+    rings
+}
+
+/// `range` moved by whole widths of the knot domain of a curve that is not
+/// periodic. `None` where the range is in the domain or no move puts it there.
+fn range_moved_into_domain(geometry: &PcurveGeometry, range: [f64; 2]) -> Option<[f64; 2]> {
+    let PcurveGeometry::Nurbs { nurbs } = geometry else {
+        return None;
+    };
+    if nurbs.periodic() || snap_pcurve_use_range(geometry, range).is_some() {
+        return None;
+    }
+    let [lower, upper] = pcurve_parameter_range(geometry)?;
+    let width = upper - lower;
+    let widths = ((range[0].midpoint(range[1]) - lower) / width).floor();
+    snap_pcurve_use_range(geometry, range.map(|value| value - widths * width))
+}
 
 pub(crate) fn extend_linear_pcurve_domains(
     ir: &mut CadIr,
@@ -4043,7 +4259,7 @@ pub(crate) struct OffsetEmitter<'a> {
     pub(crate) ir: &'a mut CadIr,
     pub(crate) annotations: &'a mut AnnotationBuilder,
     pub(crate) surfaces_by_xmt: &'a mut BTreeMap<u32, SurfaceId>,
-    pub(crate) procedural_admission: &'a mut cadmpeg_ir::document::procedural::ProceduralAdmission,
+    pub(crate) procedural_admission: &'a mut cadmpeg_ir::document::procedural::ProceduralIndex,
     pub(crate) saved: &'a BTreeMap<u32, (SurfaceId, f64)>,
     pub(crate) counts: &'a mut XtCarrierCensus,
     pub(crate) scope: &'a XtIdScope,

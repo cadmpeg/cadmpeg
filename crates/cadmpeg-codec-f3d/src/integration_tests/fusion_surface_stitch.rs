@@ -9,7 +9,7 @@ use crate::test_support::design_facts::{bodies_after, feature, operation, picks,
 
 fn check_stitch(bytes: &'static [u8], makers: &[&str], kind: BodyKind) {
     let result = super::corpus_decode(bytes);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let [body] = result.ir().geometry.bodies.as_slice() else {
         panic!("one body: {}", result.ir().geometry.bodies.len());
@@ -54,7 +54,7 @@ fn a_stitch_of_surfaces_in_two_components_leaves_one_body() {
     let result = super::corpus_decode(include_bytes!(
         "../../../../corpus/f3d/stitch_two_components.f3d"
     ));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let [body] = result.ir().geometry.bodies.as_slice() else {
         panic!("one body: {}", result.ir().geometry.bodies.len());

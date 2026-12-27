@@ -60,6 +60,22 @@ pub(crate) enum PathCurve {
 }
 
 impl ProfileIndex<'_> {
+    pub(in crate::feature) fn curve_entity_id(
+        &self,
+        token: &str,
+        sketch_ordinal: u32,
+        sketch: &ReadSketch,
+        associative_id: i64,
+    ) -> Option<cadmpeg_ir::design::ids::SketchEntityId> {
+        let id = self
+            .curves
+            .get(&(token, sketch_ordinal, associative_id))?
+            .as_deref()?;
+        let entity = self.by_id.get(id)?;
+        (entity.sketch == sketch.id && !entity.is_construction() && !entity.is_point())
+            .then(|| entity.id.clone())
+    }
+
     pub(in crate::feature) fn whole_sketch(
         &self,
         token: &str,

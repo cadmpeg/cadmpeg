@@ -197,10 +197,10 @@ fn implicit_face_plane_is_independent_of_coplanar_bound_set_order() {
     assert_eq!(first_surface.geometry, reordered_surface.geometry);
     assert_eq!(first.ir().geometry.bodies.len(), 1);
     assert_eq!(reordered.ir().geometry.bodies.len(), 1);
-    assert!(cadmpeg_ir::validate_neutral(first.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(first.ir())
         .expect("validate the neutral model")
         .is_ok());
-    assert!(cadmpeg_ir::validate_neutral(reordered.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(reordered.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -521,7 +521,7 @@ fn duplicate_face_outer_bound_witnesses_recover_unspecified_loops_in_any_order()
         ));
         assert_eq!(decoded.ir().geometry.faces.len(), 1);
         assert_eq!(decoded.ir().geometry.loops.len(), 2);
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+        assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
             .unwrap()
             .findings
             .iter()
