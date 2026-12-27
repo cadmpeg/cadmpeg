@@ -49,11 +49,9 @@ fn make_construction(
     ))
     .unwrap();
     let geometry = ir.geometry.surfaces[index].geometry.clone();
-    ir.geometry.surfaces.push(Surface {
-        id: support.clone(),
-        source_object: None,
-        geometry,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(support.clone(), geometry));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),
         definition(support),
@@ -222,11 +220,9 @@ fn cacheless_offset_cuboid_preserves_flux_and_placement() {
                         construction: construction.clone(),
                         cache: None,
                     };
-                    ir.geometry.curves.push(Curve {
-                        id: profile.clone(),
-                        source_object: None,
-                        parameter_range: None,
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                    ir.geometry.curves.push(Curve::new(
+                        profile.clone(),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                             NurbsCurve::from_lanes(
                                 1,
                                 vec![-8.0, -8.0, 8.0, 8.0],
@@ -236,7 +232,7 @@ fn cacheless_offset_cuboid_preserves_flux_and_placement() {
                             )
                             .unwrap(),
                         )),
-                    });
+                    ));
                     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
                         construction,
                         ProceduralSurfaceDefinition::LinearSweep(

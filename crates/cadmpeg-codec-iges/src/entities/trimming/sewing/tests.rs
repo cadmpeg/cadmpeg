@@ -12,15 +12,13 @@ fn a_face_glued_to_itself_in_one_direction_has_one_side() {
         let edge = EdgeId::mint("test:model:edge#seam").expect("identity grammar");
         let uses = [("first", Sense::Forward), ("second", second)].map(|(key, sense)| {
             let id = CoedgeId::mint(format!("test:model:coedge#{key}")).expect("identity grammar");
-            Coedge {
-                radial_next: id.clone(),
+            Coedge::new(
+                id.clone(),
+                LoopId::mint("test:model:loop#outer").expect("identity grammar"),
+                edge.clone(),
                 id,
-                owner_loop: LoopId::mint("test:model:loop#outer").expect("identity grammar"),
-                edge: edge.clone(),
                 sense,
-                pcurves: Vec::new(),
-                use_curve: None,
-            }
+            )
         });
         let by_edge = BTreeMap::from([(
             edge.clone(),

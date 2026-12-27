@@ -155,51 +155,32 @@ fn a_block_instance_is_skipped() {
     use cadmpeg_ir::design::ops::sketch::{
         BlockInstance, EntityDefinition, EntityForm, SketchEntity,
     };
-    use cadmpeg_ir::design::options::NativeOptions;
-    let entity = SketchEntity {
-        id: id("instance"),
-        sketch: sketch(),
-        definition: EntityDefinition::Defined {
-            form: Box::new(EntityForm::BlockInstance(BlockInstance {
-                block: sketch(),
-                angle: None,
-                scale: None,
-                placement: None,
-            })),
+
+    let entity = SketchEntity::new(
+        id("instance"),
+        sketch(),
+        EntityDefinition::Defined {
+            form: Box::new(EntityForm::BlockInstance(BlockInstance::new(sketch()))),
             solved: None,
         },
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    };
+    );
     assert_eq!(
         super::curves(&sketch(), std::slice::from_ref(&entity)),
         Err(Unchecked::BlockInstance)
     );
     let mut entities = vec![entity];
     for (key, curve) in rectangle() {
-        entities.push(SketchEntity {
-            id: id(key),
-            sketch: sketch(),
-            definition: EntityDefinition::Defined {
+        entities.push(SketchEntity::new(
+            id(key),
+            sketch(),
+            EntityDefinition::Defined {
                 form: Box::new(EntityForm::Instanced {
                     instance: id("instance"),
                     of: id(key),
                 }),
                 solved: Some(curve),
             },
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        });
+        ));
     }
     let curves = super::curves(&sketch(), &entities).unwrap();
     let stored = vec![RECTANGLE.iter().map(|key| id(key)).collect()];

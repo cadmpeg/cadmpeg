@@ -296,3 +296,65 @@ fn a_repeated_model_identity_states_the_exact_structure_loss() {
         cadmpeg_ir::unknown::part::Cause::Unreadable,
     );
 }
+
+#[test]
+fn applying_assembly_repoints_cam_setup_scope_to_assembly_root() {
+    use cadmpeg_ir::codec::Codec;
+    use cadmpeg_ir::design::ids::SetupId;
+    use cadmpeg_ir::process::setup::Setup;
+    use cadmpeg_ir::process::stock::Wcs;
+
+    let bytes = crate::test_support::container::synthetic_sldprt();
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, root) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &bytes,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .expect("ctx");
+    let token = crate::SldprtCodec.native_token();
+    let mut decoded = crate::decode::decode_without_digests(&ctx, token, root).expect("decode");
+    let part_root = crate::assembly::root_definition_id();
+    decoded.ir.design.scopes.clear();
+    decoded.ir.process.setups.push(Setup {
+        id: SetupId::mint("sldprt:process:setup#1".to_owned()).expect("setup id"),
+        scope: part_root.clone(),
+        name: None,
+        job: None,
+        axes: None,
+        steps: Vec::new(),
+        workpieces: Vec::new(),
+        fixtures: None,
+        stock: None,
+        wcs: Wcs {
+            orientation: None,
+            origin: None,
+            placement: None,
+        },
+        work_offsets: Vec::new(),
+        machine: None,
+        unstated: Some(cadmpeg_ir::topology::Unstated::Members),
+        native_ref: None,
+    });
+
+    let projection = project_of(&reference("4", "8", IDENTITY), "");
+    let expected_root = projection
+        .definitions()
+        .iter()
+        .find(|d| d.is_root())
+        .expect("assembly root")
+        .id
+        .clone();
+    projection
+        .apply(&ctx, token, &mut decoded)
+        .expect("apply assembly");
+    crate::decode::repoint_assembly_cam_setups(&mut decoded);
+    assert_eq!(decoded.ir.process.setups[0].scope, expected_root);
+    assert_ne!(decoded.ir.process.setups[0].scope, part_root);
+    assert!(decoded
+        .ir
+        .design
+        .scopes
+        .iter()
+        .any(|scope| scope.definition == expected_root));
+}

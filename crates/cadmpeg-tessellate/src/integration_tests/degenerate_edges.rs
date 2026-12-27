@@ -155,10 +155,9 @@ fn a_face_whose_only_loop_is_one_point_meshes_its_whole_surface() {
     let curve = CurveId::mint("test:model:curve#pole").unwrap();
     let edge = EdgeId::mint("test:model:edge#pole").unwrap();
     let coedge = CoedgeId::mint("test:model:coedge#pole").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
             SphereSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -167,55 +166,44 @@ fn a_face_whose_only_loop_is_one_point_meshes_its_whole_surface() {
             )
             .unwrap(),
         )),
-    });
+    ));
     ir.geometry.points.push(Point::new(
         point.clone(),
         cadmpeg_ir::units::FinitePoint3::new(pole).unwrap(),
         None,
     ));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
-        tolerance: None,
-    });
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        source_object: None,
-        parameter_range: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex.clone(), point));
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
             DegenerateCurve::try_new(pole).unwrap(),
         )),
-    });
+    ));
     ir.geometry.edges.push(Edge {
-        id: edge.clone(),
-        carrier: EdgeCarrier::new(Some(curve), None).unwrap(),
         ends: Some(EdgeEnds::new(vertex.clone(), vertex)),
-        tolerance: None,
+        ..Edge::new(edge.clone(), EdgeCarrier::new(Some(curve), None).unwrap())
     });
-    ir.geometry.coedges.push(Coedge {
-        id: coedge.clone(),
-        owner_loop: loop_id.clone(),
+    ir.geometry.coedges.push(Coedge::new(
+        coedge.clone(),
+        loop_id.clone(),
         edge,
-        radial_next: coedge.clone(),
-        sense: Sense::Forward,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
+        coedge.clone(),
+        Sense::Forward,
+    ));
     ir.geometry.loops.push(Loop {
         id: loop_id.clone(),
         face: face.clone(),
         boundary: LoopBoundary::Ring(LoopRing::new(vec![coedge], Vec::new()).unwrap()),
     });
-    ir.geometry.faces.push(Face {
-        id: face.clone(),
-        shell: ShellId::mint("test:model:shell#sphere").unwrap(),
+    ir.geometry.faces.push(Face::new(
+        face.clone(),
+        ShellId::mint("test:model:shell#sphere").unwrap(),
         surface,
-        sense: Sense::Forward,
-        loops: FaceLoops::classified(loop_id, Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+        Sense::Forward,
+        FaceLoops::classified(loop_id, Vec::new()),
+    ));
     let mesh = Tessellator::new(&ir, Options::default())
         .face(&face)
         .unwrap();

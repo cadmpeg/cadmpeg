@@ -23,7 +23,8 @@ use crate::class_wrapper::{
     parse_class_wrapper, parse_class_wrapper_with_userdata, userdata_records, ClassUserdata,
     UserdataDescriptor, UserdataSource,
 };
-use crate::curves::{error, DecodedGeometry};
+use crate::curves::DecodedGeometry;
+use crate::geometry_error::error;
 use crate::geometry_error::GeometryError;
 use crate::settings::{
     bbox, interval, BoundingBox, CoordinateLane, Interval, MillimeterScale, Point3,
@@ -1629,7 +1630,7 @@ fn legacy_curve_shape(
         return Err(error(offset, "legacy Brep polycurve is not a curve"));
     };
     let domain = match curve {
-        crate::curves::DecodedCurve::Compound {
+        crate::decoded_curve::DecodedCurve::Compound {
             children,
             end_parameter,
             ..
@@ -1639,7 +1640,7 @@ fn legacy_curve_shape(
                 .ok_or_else(|| error(offset, "legacy Brep polycurve has no parameter range"))?;
             Interval(FiniteVector::from([first.0, *end_parameter]))
         }
-        crate::curves::DecodedCurve::Leaf { .. } => {
+        crate::decoded_curve::DecodedCurve::Leaf { .. } => {
             return Err(error(
                 offset,
                 "legacy Brep polycurve has no parameter range",
@@ -1651,11 +1652,11 @@ fn legacy_curve_shape(
 }
 
 fn legacy_decoded_curve_endpoints(
-    curve: &crate::curves::DecodedCurve,
+    curve: &crate::decoded_curve::DecodedCurve,
     offset: usize,
 ) -> Result<[[f64; 3]; 2], GeometryError> {
     let geometry = match curve {
-        crate::curves::DecodedCurve::Compound { children, .. } => {
+        crate::decoded_curve::DecodedCurve::Compound { children, .. } => {
             let first = children
                 .first()
                 .ok_or_else(|| error(offset, "legacy Brep polycurve has no first segment"))?;
@@ -1667,7 +1668,7 @@ fn legacy_decoded_curve_endpoints(
                 legacy_decoded_curve_endpoints(&last.1, offset)?[1],
             ]);
         }
-        crate::curves::DecodedCurve::Leaf { geometry, .. } => geometry,
+        crate::decoded_curve::DecodedCurve::Leaf { geometry, .. } => geometry,
     };
     match geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
@@ -3331,7 +3332,7 @@ mod tests {
     #[test]
     fn a_legacy_polycurve_domain_spans_its_admitted_parameters() {
         let point = |x: f64| {
-            crate::curves::DecodedCurve::leaf(
+            crate::decoded_curve::DecodedCurve::leaf(
                 CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
                     cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(
                         cadmpeg_ir::math::Point3::new(x, 0.0, 0.0),
@@ -3342,7 +3343,7 @@ mod tests {
             )
         };
         let finite = |value: f64| cadmpeg_ir::scalar::FiniteReal::new(value).unwrap();
-        let polycurve = crate::curves::DecodedCurve::Compound {
+        let polycurve = crate::decoded_curve::DecodedCurve::Compound {
             children: vec![(finite(-1.5), point(1.0)), (finite(2.0), point(2.0))],
             end_parameter: finite(6.25),
             scale: crate::settings::MillimeterScale::IDENTITY,

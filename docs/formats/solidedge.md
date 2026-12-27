@@ -1469,9 +1469,13 @@ The decoder assumes that the extent ends where the profile sweep meets the
 body and charges `feature.limit-body-assumed`. An identifier without a stored
 body charges `feature.selection-unread`. All forms charge
 `feature.limit-planes-assumed` for the limit reading and the native pick, except
-for two limit planes that the final body confirms. The final body confirms them
-when it holds, for each plane, a planar face that lies on that plane and names
-the feature as its producer (§12.1).
+for two limit planes that the final body confirms. The final body confirms a
+limit plane when it holds a planar face that names the feature as its producer
+(§12.1) and either lies on that plane, or also names a later draft feature
+(§7.8) whose cached planar pick witness lies on that limit plane while the
+resulting face contains the hinge line (the intersection of the witness plane
+and the draft neutral plane) and tilts from the witness plane by the draft
+angle.
 
 The side is a `Double Value Object`. Value `2` extends the feature along the
 profile normal `A` (§5.1), value `1` extends it against the normal, and
@@ -2442,7 +2446,9 @@ the navigator lists before the group stays unresolved and reports
 A reference plane stores a `Double Value Object` identifier at offset 438.
 The referenced scalar is the construction selector.
 Object identifiers at offsets 466, 494
-and 522 select construction parents. A parent can be a reference plane or
+and 522 select construction parents. Optional dimension or
+`Double Value Object` parameter, side, and mode scalar slots lie at offsets
+550, 578, and 606. A parent can be a reference plane or
 a topology proxy. Those offsets apply when the slot header `(0x10, 0x80000000)`
 lies at offset 430 (older releases). When the slot header lies at offset 433,
 the selector is at offset 441, the three parent slots are at offsets 469, 497
@@ -2456,7 +2462,7 @@ uses the stored X-axis when it is finite, unit length, and orthogonal to the
 normal within `1e-6`, and records the display width and height in millimetres
 as `solidedge:plane-width` and `solidedge:plane-height` in `source_settings`.
 
-In the offset-441 layout, selector `11` with a first parent, no second parent,
+In both layouts, selector `11` with a first parent, no second parent,
 no third parent, a finite offset parameter, and side `1` or `2` records
 `parallel-offset` in `solidedge:plane-construction-method`; selector `12` with
 a first parent, no third parent, and a finite angle parameter (modulo
