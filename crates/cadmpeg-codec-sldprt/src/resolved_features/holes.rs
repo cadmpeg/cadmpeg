@@ -12,10 +12,11 @@ use super::hole_profile::{
 use super::reference_geometry::{
     explicit_reference_plane_frame, reference_plane_frame_key, WalkedClasses,
 };
-use super::scalars::{feature_object_name, FeatureObjectNames, FeatureObjects, LaneObjects};
+use super::scalars::{FeatureObjectNames, FeatureObjects, LaneObjects};
 use crate::carchive::reader::{PlaneObject, SketchPlanePointer};
 use crate::classification::{classify, FeatureClass};
 use crate::design_read::nodes::Node;
+use crate::records::feature_object_name;
 use crate::records::FeatureInputLane;
 use crate::sole::{sole, unanimous};
 use cadmpeg_core::collections::insert_consistent;

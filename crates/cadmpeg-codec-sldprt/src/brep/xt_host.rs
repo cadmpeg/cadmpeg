@@ -187,7 +187,7 @@ pub(crate) fn decode_bodies_for_sketch(
             Ok(prefix) => prefix,
             Err(brep) => return Ok(brep),
         };
-        if crate::resolved_features::sketch_projection::kernel_snapshot_kind(
+        if crate::brep::xt_host::kernel_snapshot_kind(
             body.header,
             &prefix.decode.ir.geometry.bodies,
             prefix.extras.stats.synthetic_body_grouping,
@@ -757,7 +757,7 @@ impl XtHostHooks for SldprtXtHost {
 
     fn skip_lane_completion_for_bodies(&self, bodies: &[cadmpeg_ir::topology::Body]) -> bool {
         self.sketch_header.as_ref().is_some_and(|header| {
-            crate::resolved_features::sketch_projection::kernel_snapshot_kind(
+            crate::brep::xt_host::kernel_snapshot_kind(
                 header,
                 bodies,
                 self.extras.stats.synthetic_body_grouping,
@@ -1050,6 +1050,40 @@ fn blend_cache_loss(
         BlendCacheIssue::Unsolved { .. } => crate::loss::SldprtLossCode::GeometryBlendCacheUnsolved,
     };
     code.note(issue.to_string())
+}
+
+pub(crate) fn kernel_snapshot_kind(
+    header: &crate::parasolid::StreamHeader,
+    bodies: &[cadmpeg_ir::topology::Body],
+    synthetic_body_grouping: bool,
+) -> Option<cadmpeg_ir::topology::BodyKind> {
+    if !is_kernel_transmit_header(&header.description) || synthetic_body_grouping {
+        return None;
+    }
+    if bodies
+        .iter()
+        .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Solid)
+    {
+        Some(cadmpeg_ir::topology::BodyKind::Solid)
+    } else if is_numeric_kernel_schema(header.schema.value())
+        && bodies
+            .iter()
+            .any(|body| body.kind == cadmpeg_ir::topology::BodyKind::Sheet)
+    {
+        Some(cadmpeg_ir::topology::BodyKind::Sheet)
+    } else {
+        None
+    }
+}
+
+pub(crate) fn is_kernel_transmit_header(description: &str) -> bool {
+    description.starts_with(": TRANSMIT FILE")
+}
+
+fn is_numeric_kernel_schema(schema: &str) -> bool {
+    schema
+        .strip_prefix("SCH_")
+        .is_some_and(|rest| rest.as_bytes().first().is_some_and(u8::is_ascii_digit))
 }
 
 #[cfg(test)]

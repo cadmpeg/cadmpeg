@@ -92,7 +92,7 @@ pub(crate) fn repeats_sketch_record(
     let compatible_class = alias.input_class == base.input_class
         || (alias.input_class.is_none()
             && base.input_class.as_deref() == Some("moProfileFeature_c")
-            && crate::resolved_features::component_paths::is_dissected_profile_feature(alias));
+            && crate::records::is_dissected_profile_feature(alias));
     alias.xml_tag == base.xml_tag
         && compatible_class
         && alias.parameters == base.parameters

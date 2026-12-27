@@ -431,7 +431,7 @@ fn configuration_values_after_refinement(values: &[ParameterValue]) -> Vec<Param
         parameters: vec![parameter.clone()],
         ..Default::default()
     };
-    crate::history::configuration::convert_refined_configuration_values(&mut read, &refined);
+    crate::configuration::convert_refined_configuration_values(&mut read, &refined);
     ids.iter()
         .map(|id| read.values[id][&parameter.id].clone())
         .collect()

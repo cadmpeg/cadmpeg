@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter alias, equation, and configuration-index tests.
 
+use crate::configuration::configuration_lane_assignments;
 use crate::design_read::parameters::Parameter;
 use crate::design_read::parameters::ParameterValue;
-use crate::history::configuration::configuration_lane_assignments;
 use crate::history::parameters::parameter_names;
 use crate::history::parameters::parameters_with_unevaluable_expressions;
 use crate::history::parameters::project_parameters;

@@ -18,10 +18,10 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::text::{stored_scale, Text};
 use super::{Patcher, Unwritable};
+use crate::configuration::configuration_lane_assignments;
 use crate::design_read::configurations::Configuration;
 use crate::design_v11::parameters::typed_cache;
 use crate::equation;
-use crate::history::configuration::configuration_lane_assignments;
 use crate::history::literals::format_parameter_value;
 use crate::history::parameters::eval::exact_integer_f64;
 use crate::history::parameters::{evaluate_parameters, rewrite_parameter_expression};

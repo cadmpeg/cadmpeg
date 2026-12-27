@@ -9,12 +9,11 @@ use super::relation_geometry::{
 };
 use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjects;
-use super::selections::{
-    variable_fillet_control_references, variable_fillet_dimension_index_for_feature,
-};
+use super::selections::variable_fillet_control_references;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::design_read::sketches::{Sketch, SketchEntity, SketchGeometryDefinition};
+use crate::records::variable_fillet_dimension_index_for_feature;
 use crate::records::{
     FeatureInputEdgeSelection, FeatureInputLane, FeatureInputRelationFamily,
     FeatureInputRelationInstance, FeatureInputScalar, FeatureInputScalarRole,

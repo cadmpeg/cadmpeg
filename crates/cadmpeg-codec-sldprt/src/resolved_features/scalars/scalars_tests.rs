@@ -42,7 +42,8 @@ fn indexed_feature_names_preserve_precedence_and_ambiguity() {
 
 #[test]
 fn indexed_feature_objects_match_the_linear_scans() {
-    use super::{feature_object_name, FeatureObjects};
+    use super::FeatureObjects;
+    use crate::records::feature_object_name;
     use crate::records::{
         Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId,
     };

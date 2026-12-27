@@ -16,11 +16,11 @@ use cadmpeg_ir::CadIr;
 
 pub(crate) const KEYS: [&str; 6] = [
     "brep_local_sha256",
-    crate::writer::LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE,
-    crate::writer::PMI_LOCAL_DIGEST_ATTRIBUTE,
-    crate::writer::SWOBJECTS_LOCAL_DIGEST_ATTRIBUTE,
-    crate::writer::SWOBJECTS_MATERIAL_LOCAL_DIGEST_ATTRIBUTE,
-    crate::writer::SWOBJECTS_METADATA_IDENTITY_LOCAL_DIGEST_ATTRIBUTE,
+    crate::codec_digests::LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE,
+    crate::codec_digests::PMI_LOCAL_DIGEST_ATTRIBUTE,
+    crate::codec_digests::SWOBJECTS_LOCAL_DIGEST_ATTRIBUTE,
+    crate::codec_digests::SWOBJECTS_MATERIAL_LOCAL_DIGEST_ATTRIBUTE,
+    crate::codec_digests::SWOBJECTS_METADATA_IDENTITY_LOCAL_DIGEST_ATTRIBUTE,
 ];
 
 pub(crate) fn move_to_sidecar(decoded: &mut Decoded) -> Result<(), CodecError> {
@@ -54,3 +54,16 @@ fn sha256(key: &NonBlankString, value: String) -> Result<Sha256Digest, CodecErro
 pub(crate) fn baseline<'a>(digests: &'a CodecDigests, key: &str) -> Option<&'a str> {
     digests.get(key).map(Sha256Digest::as_str)
 }
+
+pub(crate) const SWOBJECTS_LOCAL_DIGEST_ATTRIBUTE: &str = "sldprt_swobjects_local_sha256";
+
+pub(crate) const SWOBJECTS_MATERIAL_LOCAL_DIGEST_ATTRIBUTE: &str =
+    "sldprt_swobjects_material_local_sha256";
+
+pub(crate) const SWOBJECTS_METADATA_IDENTITY_LOCAL_DIGEST_ATTRIBUTE: &str =
+    "sldprt_swobjects_metadata_identity_local_sha256";
+
+pub(crate) const PMI_LOCAL_DIGEST_ATTRIBUTE: &str = "sldprt_pmi_local_sha256";
+
+pub(crate) const LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE: &str =
+    "sldprt_linear_tolerance_local_sha256";

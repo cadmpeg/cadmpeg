@@ -13,8 +13,8 @@ use std::collections::HashMap;
 use cadmpeg_core::decode::View;
 
 use super::lane_objects::{from_object, scalar};
-use super::sheet_classes::{BODY_CLASS, GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sheet_classes::{BODY_CLASS, GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
 use crate::sole::unanimous;
 
 const RADIUS_NAME: &str = "D1";

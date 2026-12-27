@@ -315,7 +315,7 @@ fn patch_direct_curve_body(
     let (_, values) = cadmpeg_parasolid::xt::encode::curve_values(
         &curve,
         0.001,
-        crate::writer::XT_PRODUCT_LABEL,
+        crate::parasolid::XT_PRODUCT_LABEL,
     )?;
     if !patch.curve_values(request.carrier_attr, &values) {
         return Err(cadmpeg_core::CodecError::Malformed(
@@ -505,7 +505,7 @@ fn patch_direct_ellipse(
     let (_, values) = cadmpeg_parasolid::xt::encode::curve_values(
         &curve,
         0.001,
-        crate::writer::XT_PRODUCT_LABEL,
+        crate::parasolid::XT_PRODUCT_LABEL,
     )?;
     if !patch.curve_values(request.carrier_attr, &values) {
         return Err(cadmpeg_core::CodecError::Malformed(

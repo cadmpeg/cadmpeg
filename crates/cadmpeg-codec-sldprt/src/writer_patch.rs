@@ -419,7 +419,7 @@ fn patch_surfaces(
                     geometry,
                     cadmpeg_parasolid::xt::encode::surface_reference(solved),
                     scale,
-                    super::writer::XT_PRODUCT_LABEL,
+                    crate::parasolid::XT_PRODUCT_LABEL,
                 )?;
                 patch_record_values(payload, record_ends, offset, &values)
             }
@@ -450,7 +450,7 @@ fn patch_curves(
                 let (_, values) = cadmpeg_parasolid::xt::encode::curve_values(
                     geometry,
                     scale,
-                    super::writer::XT_PRODUCT_LABEL,
+                    crate::parasolid::XT_PRODUCT_LABEL,
                 )?;
                 patch_record_values(payload, record_ends, offset, &values)
             }

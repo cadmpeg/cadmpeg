@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_ir::design::feature::Feature;
 
 use super::{Patcher, Unwritable};
+use crate::configuration::configuration_lane_assignments;
 use crate::design_read::configurations::Configuration;
-use crate::history::configuration::configuration_lane_assignments;
 use crate::history::extrude_direction::{label, REVERSE};
 use crate::layout::extrusion_end_spec_header::REVERSAL;
 use crate::loss::SldprtLossCode;

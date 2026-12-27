@@ -73,8 +73,7 @@ fn projected(
     let (ctx, _) =
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
     let mut projected = ir.clone();
-    let configurations =
-        crate::design_read::configurations::read(&native.feature_histories).unwrap();
+    let configurations = crate::configuration::read(&native.feature_histories).unwrap();
     let nodes = crate::design_read::nodes::read(
         &native.feature_histories,
         &crate::resolved_features::datums::Datums::default(),
@@ -106,7 +105,7 @@ fn projected(
     super::project_configuration_sketch_states_with_cache(
         &ctx,
         &mut projected,
-        crate::history::configuration::ConfigurationSketchSources {
+        crate::configuration::ConfigurationSketchSources {
             read: &mut read,
             histories: &native.feature_histories,
             exact,

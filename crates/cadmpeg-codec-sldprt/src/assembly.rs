@@ -1552,5 +1552,12 @@ pub(crate) fn placement(text: &str) -> Option<Transform> {
     Transform::affine(rows)?.component_placement(EPS_PLACEMENT_SIMILARITY)
 }
 
+pub(crate) fn root_definition_id() -> ProductDefinitionId {
+    ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("sldprt", "model", "product-definition"),
+        cadmpeg_ir::identity_key!("root"),
+    )
+}
+
 #[cfg(test)]
 mod tests;

@@ -23,8 +23,8 @@ use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::Configurations;
+use crate::configuration::configuration_lane_assignments;
 use crate::design_read::configurations::Configuration;
-use crate::history::configuration::configuration_lane_assignments;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::suppression::{flags, Flag, WalkedFields};

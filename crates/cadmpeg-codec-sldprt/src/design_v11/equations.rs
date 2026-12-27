@@ -226,7 +226,7 @@ pub(super) fn active_slot(
             )
         })
         .collect::<Vec<_>>();
-    let active = crate::decode::active_configuration_position(source, &selectors)?;
+    let active = crate::container::active_configuration_position(source, &selectors)?;
     usize::try_from(configurations[active].source_index?).ok()
 }
 

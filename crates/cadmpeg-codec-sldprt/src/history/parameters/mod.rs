@@ -5,7 +5,7 @@ use crate::classification::{classify, FeatureClass, NativeClassKind, TreeNodeRol
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::equation::{self, Name, Naming, ParameterNames};
 use crate::records::{Feature, FeatureHistory};
-use crate::resolved_features::sheet_classes::{BODY_CLASS, EDGE_FLANGE_CLASS, TEMPLATE_CLASS};
+use crate::sheet_classes::{BODY_CLASS, EDGE_FLANGE_CLASS, TEMPLATE_CLASS};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
@@ -211,7 +211,7 @@ fn formatted_text_dimension_value<'a>(name: &str, expression: &'a str) -> Option
     (tags > 0 && !rest.contains('>')).then_some(expression)
 }
 
-pub(super) fn apply_evaluated_parameters(
+pub(crate) fn apply_evaluated_parameters(
     ctx: &DecodeContext<'_>,
     histories: &mut [FeatureHistory],
 ) -> Result<(), CodecError> {

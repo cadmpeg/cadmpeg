@@ -1,7 +1,6 @@
 //! Pattern, sweep and scalar operand lane binding.
 
 use super::assembly::is_supplemental_config_lane;
-use super::component_paths::is_dissected_profile_feature;
 use super::endpoints::{
     alternate_current_indexed_curve_endpoint_indices, compact_indexed_curve_endpoint_indices,
     compact_legacy_curve_endpoint_indices, extended_compact_indexed_curve_endpoint_indices,
@@ -25,6 +24,7 @@ use super::typed_relations::{
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::Node;
 use crate::history::classify::HistoryMetadata;
+use crate::records::is_dissected_profile_feature;
 use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind, SketchInputLink};
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};

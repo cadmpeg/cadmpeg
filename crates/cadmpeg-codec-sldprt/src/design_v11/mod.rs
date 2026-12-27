@@ -68,10 +68,10 @@ use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitio
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
+use crate::configuration::configuration_lane_assignments;
 use crate::container::ContainerScan;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::design_read::DesignRead;
-use crate::history::configuration::configuration_lane_assignments;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::assembly::ConfigurationMaps;
@@ -97,7 +97,7 @@ pub(crate) struct Part<'a> {
     pub(crate) read: &'a DesignRead,
     pub(crate) histories: &'a [FeatureHistory],
     pub(crate) parameter_histories: &'a [FeatureHistory],
-    pub(crate) configuration_samples: &'a crate::history::configuration::ConfigurationSamples,
+    pub(crate) configuration_samples: &'a crate::configuration::ConfigurationSamples,
     pub(crate) lanes: &'a [FeatureInputLane],
     pub(crate) form_padding: Option<usize>,
     pub(crate) witnessed: Witnessed<'a>,

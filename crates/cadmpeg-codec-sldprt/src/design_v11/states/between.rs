@@ -48,8 +48,9 @@ use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, StateBaseline};
 
 use super::{resolved_stateless, state_records, take_state, topology_ids, topology_len, Scope};
+use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::brep::attrib::NativeIdentity;
-use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
+use crate::container::{ContainerScan, Section};
 use crate::design_v11::break_corner::{carriers, prove, Carrier, JoinedCorners};
 use crate::design_v11::edge_flange::length_of;
 use crate::design_v11::names::{Names, Persistent};

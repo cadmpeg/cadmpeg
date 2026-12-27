@@ -7,6 +7,8 @@
 //! invariants, validates block CRC-32 values, inflates payloads, decodes stored
 //! section names, and extracts embedded Parasolid streams.
 
+use crate::ascii_case::contains_ascii_case_insensitive;
+use crate::parasolid::WRAPPED_PAYLOAD_MAGIC;
 use cadmpeg_core::container::{CompressionMethod, ContainerRole, EntryStorage, VerbatimLabel};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,7 +36,6 @@ use crate::layout::block_frame_header as block_hdr;
 use crate::layout::cache_cell_header as cache_hdr;
 use crate::layout::outer_header as outer_hdr;
 use crate::layout::tail_directory_entry as dir_ent;
-use crate::layout::zlb_wrapper_header as zlb_hdr;
 use crate::parasolid::ZlibFrame;
 
 pub(crate) const MARKER: [u8; 6] = block_hdr::MARKER_VALUE;
@@ -328,15 +329,6 @@ impl ContainerScan<'_> {
     pub(crate) fn is_configuration_body(&self, name: &str) -> bool {
         self.configuration_bodies && is_configuration_body_section(name)
     }
-}
-
-pub(crate) const WRAPPED_PAYLOAD_MAGIC: [u8; 16] = zlb_hdr::MAGIC_VALUE;
-
-pub(crate) fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
-    haystack
-        .as_bytes()
-        .windows(needle.len())
-        .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
 pub(crate) fn compound_paths_are_sldprt(
@@ -2083,6 +2075,50 @@ pub(crate) fn storage_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a 
             crate::dialect::SldprtDialect::from_declaration(Some(version)) == row
         }))
     .then_some(first)
+}
+
+pub(crate) fn active_configuration_position(
+    source: Option<&cadmpeg_ir::document::SourceMeta>,
+    configurations: &[(Option<&str>, Option<u32>)],
+) -> Option<usize> {
+    let attribute = |key: &str| source.and_then(|source| source.attributes.get(key));
+    let active_name = attribute("sw_configuration_name").map(String::as_str);
+    let active_index = attribute("active_parasolid_block")
+        .and_then(|section| crate::container::configuration_index(section));
+    let unique = |matches: &mut dyn Iterator<Item = usize>| {
+        matches.next().filter(|_| matches.next().is_none())
+    };
+    if let Some(name) = active_name {
+        return unique(
+            &mut configurations
+                .iter()
+                .enumerate()
+                .filter(|(_, (candidate, _))| {
+                    candidate.is_some_and(|candidate| {
+                        cadmpeg_core::text::attribute_text_checked(candidate)
+                            .0
+                            .as_deref()
+                            == Some(name)
+                    })
+                })
+                .map(|(position, _)| position),
+        );
+    }
+    if let Some(index) = active_index {
+        let index = u32::try_from(index).ok()?;
+        return unique(
+            &mut configurations
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, candidate))| *candidate == Some(index))
+                .map(|(position, _)| position),
+        )
+        .or_else(|| matches!(configurations, [(_, None)]).then_some(0));
+    }
+    if attribute("sldprt_active_partition_unresolved").map(String::as_str) == Some("true") {
+        return None;
+    }
+    (configurations.len() == 1).then_some(0)
 }
 
 #[cfg(test)]

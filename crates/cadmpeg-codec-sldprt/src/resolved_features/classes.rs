@@ -5,6 +5,7 @@ use super::operations::repeated_class_token;
 use super::profiles::ExactProfiles;
 use super::scalars::FeatureObjectNames;
 use crate::classification::{native_object_class, NativeClassKind};
+use crate::history::WalkedClasses;
 use crate::records::{
     FeatureInputClass, FeatureInputClassRole, FeatureInputLane, FeatureInputName,
 };
@@ -119,23 +120,6 @@ pub(super) fn declared_objects<'a>(
             ))
         })
         .collect()
-}
-
-/// The classes that the walk gives to the objects with a number.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct WalkedClasses {
-    pub(crate) by_object: HashMap<u32, String>,
-    /// The classes of the objects that share their number with one of another class, by the number
-    /// and the name.
-    pub(crate) shared: HashMap<(u32, String), String>,
-}
-
-impl WalkedClasses {
-    pub(crate) fn of(&self, feature: &Feature) -> Option<&String> {
-        let object = feature.source_value()?;
-        let shared = || self.shared.get(&(object, feature.name.clone()));
-        self.by_object.get(&object).or_else(shared)
-    }
 }
 
 pub(crate) fn walked_object_classes<'a>(

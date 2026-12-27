@@ -10,13 +10,13 @@ use cadmpeg_core::decode::View;
 
 use super::is_class_token;
 use super::lane_objects::{declared, from_object, DECLARATION_PREFIX};
-use super::sheet_classes::{BEND_CLASS, CORNER_RELIEF_CLASS};
 use crate::layout::{
     corner_relief_bend_component as component, corner_relief_round_parameters as round,
     corner_relief_round_parameters_long as round_long, corner_relief_square_parameters as square,
     corner_relief_tear_parameters as tear,
 };
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sheet_classes::{BEND_CLASS, CORNER_RELIEF_CLASS};
 
 const CORNER_CLASS: &str = "moOneCornerRelief_c";
 const BEND_END_CLASS: &str = "moOneBendEnd_c";

@@ -12,13 +12,13 @@ use crate::archive::compound_opening;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::feature_input_scalar_class_prefix as class_prefix;
 use crate::layout::feature_input_shifted_scalar_trailer as shifted_trailer;
+use crate::parasolid::MILLIMETRES_PER_METRE;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     ArchiveParameterClass, FeatureInputClass, FeatureInputLane, FeatureInputOperand,
     FeatureInputOperandKind, FeatureInputRelationFamily, FeatureInputRelationInstance,
     FeatureInputScalar, FeatureInputScalarRole,
 };
-use crate::writer::native::streams::MILLIMETRES_PER_METRE;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;

@@ -5,9 +5,9 @@ use super::scalars::FeatureObjects;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Role};
 use crate::layout::component_edge_type_signature as signature;
+use crate::records::is_dissected_profile_feature;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputEdgeSelection, FeatureInputLane};
 use cadmpeg_core::decode::View;
-use cadmpeg_core::text::is_decimal_digits;
 use std::collections::{HashMap, HashSet};
 
 fn component_source(component: &FeatureInputComponentPathEntry) -> Option<u32> {
@@ -438,15 +438,6 @@ pub(crate) fn sketch_block_hosts<'a>(
         .into_iter()
         .filter_map(|(instance, host)| Some((instance, host?)))
         .collect()
-}
-
-pub(crate) fn is_dissected_profile_feature(feature: &crate::records::Feature) -> bool {
-    feature.properties.get("Description") == Some(&feature.name)
-        && feature
-            .name
-            .rsplit_once('<')
-            .and_then(|(_, suffix)| suffix.strip_suffix('>'))
-            .is_some_and(is_decimal_digits)
 }
 
 pub(crate) fn project_dissected_sketches(

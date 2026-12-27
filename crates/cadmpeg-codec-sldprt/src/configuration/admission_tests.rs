@@ -54,7 +54,7 @@ fn configuration_projection_cap_leaves_later_configurations_empty() -> Result<()
         histories: &histories,
         lanes: &lanes,
         pmi_dimensions: &[],
-        part: crate::history::configuration::PartStatement::default(),
+        part: crate::configuration::PartStatement::default(),
         nodes: &[],
         walked_starts: &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
     };

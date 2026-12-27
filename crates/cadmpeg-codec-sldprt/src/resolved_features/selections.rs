@@ -26,6 +26,7 @@ use crate::classification::{
     classify_type_token, native_object_class, FeatureClass, NativeClassKind,
 };
 use crate::records::operand_tag::NativeOperandTag;
+use crate::records::variable_fillet_dimension_index_for_feature;
 use crate::records::{
     BodyRetention, FeatureInputBodySelection, FeatureInputComponentPathEntry,
     FeatureInputEdgeSelection, FeatureInputLane, FeatureInputOperandKind,
@@ -2177,24 +2178,6 @@ pub(super) fn variable_fillet_control_references(
         start = marker;
     }
     (!result.is_empty()).then_some(result)
-}
-
-pub(crate) fn variable_fillet_dimension_index_for_feature(
-    feature: &crate::records::Feature,
-    name: &str,
-) -> Option<usize> {
-    if name == "D1" && !feature.parameters.contains_key("D01") {
-        // SW2013-era lanes use D1 for the second variable-radius control.
-        return Some(1);
-    }
-    let suffix = name.strip_prefix("D0")?;
-    if suffix.is_empty() {
-        return Some(0);
-    }
-    if suffix.starts_with('0') || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    suffix.parse().ok()
 }
 
 pub(super) fn compact_component_path_end_at(payload: &[u8], marker: usize) -> Option<usize> {

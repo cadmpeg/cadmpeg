@@ -1,6 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Configuration-lane enrichment and design-state projection.
 
+pub(crate) fn read(histories: &[FeatureHistory]) -> Result<Vec<Configuration>, CodecError> {
+    histories
+        .iter()
+        .flat_map(|history| &history.configurations)
+        .map(|record| {
+            Ok(Configuration {
+                id: neutral_configuration_id(&record.id)?,
+                ordinal: record.ordinal,
+                active: false,
+                source_index: record.partition_index(),
+                name: Some(record.name.clone()),
+                material: record.material.clone(),
+                properties: record.properties.clone(),
+                bodies: None,
+                native_ref: Some(record.id.clone()),
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod admission_tests;
 
@@ -17,8 +37,10 @@ use crate::design_read::configurations::Configuration;
 use crate::design_read::nodes::{self as design_nodes, Node, Plane, PlaneReference, Role};
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::{ConfigurationValues, DesignRead};
+use crate::history::project::neutral_configuration_id;
 use crate::records::FeatureHistory;
 use cadmpeg_core::text::NamedCount;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{BTreeMap, HashMap, HashSet};

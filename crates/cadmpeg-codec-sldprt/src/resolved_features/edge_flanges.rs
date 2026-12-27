@@ -12,8 +12,8 @@ use cadmpeg_core::decode::View;
 use super::component_paths::is_profile_feature_object;
 use super::lane_objects::{before, from_object};
 use super::selections::component_vector_markers;
-use super::sheet_classes::{BEND_CLASS, EDGE_FLANGE_CLASS};
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sheet_classes::{BEND_CLASS, EDGE_FLANGE_CLASS};
 
 const EDGE_DATA_CLASS: &str = "moMultiEdgeFlangeDataPerEdge_c";
 const EDGE_GEOMETRY_CLASS: &str = "moLinearEdgeGeom_c";

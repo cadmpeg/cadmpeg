@@ -173,9 +173,9 @@ impl<'a> Objects<'a> {
                 continue;
             };
             let holders = || {
-                lanes.iter().filter(|lane| {
-                    crate::resolved_features::scalars::feature_object_name(record, lane).is_some()
-                })
+                lanes
+                    .iter()
+                    .filter(|lane| crate::records::feature_object_name(record, lane).is_some())
             };
             let exact = witnessed.exact_profiles;
             let mut targets = holders().map(|lane| exact.hole_target(&lane.id, object));

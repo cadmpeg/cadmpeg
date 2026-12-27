@@ -301,8 +301,11 @@ pub(super) struct HeldPmi<'a> {
 }
 
 fn pmi(ir: &mut CadIr, held: HeldPmi<'_>) -> Result<Vec<LossNote>, CodecError> {
-    let baseline = crate::codec_digests::baseline(held.digests, super::PMI_LOCAL_DIGEST_ATTRIBUTE)
-        .filter(|_| held.retained);
+    let baseline = crate::codec_digests::baseline(
+        held.digests,
+        crate::codec_digests::PMI_LOCAL_DIGEST_ATTRIBUTE,
+    )
+    .filter(|_| held.retained);
     let notes = if held.retained {
         crate::history::project::project_notes(held.histories)?
     } else {

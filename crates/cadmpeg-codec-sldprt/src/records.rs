@@ -2,6 +2,7 @@
 //! `SolidWorks` parametric construction-history records.
 #![deny(clippy::disallowed_methods)]
 
+use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use crate::brep::feature_source::FeatureSourceId;
@@ -2340,6 +2341,59 @@ impl SketchRelationKind {
             Self::SameCurveLength => 85,
         }
     }
+}
+
+pub(crate) fn is_dissected_profile_feature(feature: &crate::records::Feature) -> bool {
+    feature.properties.get("Description") == Some(&feature.name)
+        && feature
+            .name
+            .rsplit_once('<')
+            .and_then(|(_, suffix)| suffix.strip_suffix('>'))
+            .is_some_and(is_decimal_digits)
+}
+
+pub(crate) fn variable_fillet_dimension_index_for_feature(
+    feature: &crate::records::Feature,
+    name: &str,
+) -> Option<usize> {
+    if name == "D1" && !feature.parameters.contains_key("D01") {
+        // SW2013-era lanes use D1 for the second variable-radius control.
+        return Some(1);
+    }
+    let suffix = name.strip_prefix("D0")?;
+    if suffix.is_empty() {
+        return Some(0);
+    }
+    if suffix.starts_with('0') || !suffix.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    suffix.parse().ok()
+}
+
+pub(crate) fn feature_object_name<'a>(
+    feature: &Feature,
+    lane: &'a FeatureInputLane,
+) -> Option<&'a FeatureInputName> {
+    if let Some(source_id) = feature.source_value() {
+        let mut matches = lane
+            .names
+            .iter()
+            .filter(|name| name.object_id.and_then(ObjectId::value) == Some(source_id));
+        if let Some(first) = matches.next() {
+            let others = matches.collect::<Vec<_>>();
+            if others.is_empty() {
+                return Some(first);
+            }
+            let mut named = std::iter::once(first)
+                .chain(others)
+                .filter(|name| name.value == feature.name);
+            let found = named.next()?;
+            return named.next().is_none().then_some(found);
+        }
+    }
+    let mut matches = lane.names.iter().filter(|name| name.value == feature.name);
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
 }
 
 #[cfg(test)]

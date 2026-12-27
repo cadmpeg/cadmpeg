@@ -795,7 +795,7 @@ impl<'a> Entries<'a> {
     pub(super) fn mark_configuration_only(
         &mut self,
         active: Option<&cadmpeg_ir::design::ids::ConfigurationId>,
-        samples: &crate::history::configuration::ConfigurationSamples,
+        samples: &crate::configuration::ConfigurationSamples,
         decoded: &Decoded<'_>,
         lanes: &[FeatureInputLane],
     ) {
