@@ -286,13 +286,11 @@ pub(super) fn stored_thread(
                 .is_some_and(|(_, stored)| stored.complete || !complete)
         })
     };
-    let place =
-        first(&|_, stored| !stored.construction.groups_from_table() && !stored.owner_missing)
-            .or_else(|| first(&|_, stored| !stored.construction.groups_from_table()))
-            .or_else(|| first(&|layout, _| Some(layout) == version.layout()))
-            .or_else(|| last(true))
-            .or_else(|| last(false))
-            .ok_or(ThreadRefusal::Members)?;
+    let place = first(&|_, stored| !stored.construction.groups_from_table())
+        .or_else(|| first(&|layout, _| Some(layout) == version.layout()))
+        .or_else(|| last(true))
+        .or_else(|| last(false))
+        .ok_or(ThreadRefusal::Members)?;
     let (_, mut stored) = read
         .into_iter()
         .nth(place)
