@@ -500,6 +500,13 @@ fn square_hole_records(poles: bool) -> String {
 #21=FACE_BOUND('',#20,.T.);
 #22=EDGE_LOOP('',(#117,#217,#317,#417));
 #23=FACE_BOUND('',#22,.T.);
+#60=CLOSED_SHELL('',(#53,#127,#227,#327,#427));
+#61=MANIFOLD_SOLID_BREP('',#60);
+",
+    );
+    let bounds = if poles {
+        text.push_str(
+            "\
 #30=CARTESIAN_POINT('',(0.,0.,-3.));
 #31=VERTEX_POINT('',#30);
 #32=VERTEX_LOOP('',#31);
@@ -508,11 +515,12 @@ fn square_hole_records(poles: bool) -> String {
 #35=VERTEX_POINT('',#34);
 #36=VERTEX_LOOP('',#35);
 #37=FACE_BOUND('',#36,.T.);
-#60=CLOSED_SHELL('',(#53,#127,#227,#327,#427));
-#61=MANIFOLD_SOLID_BREP('',#60);
 ",
-    );
-    let bounds = if poles { "#33,#21,#37,#23" } else { "#21,#23" };
+        );
+        "#33,#21,#37,#23"
+    } else {
+        "#21,#23"
+    };
     writeln!(text, "#53=ADVANCED_FACE('sphere',({bounds}),#14,.T.);").unwrap();
     text.push_str(&solid_representation(1, 61));
     text
