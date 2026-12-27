@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native record writers for surfaces, curves, and pcurves.
 
+use cadmpeg_asm::nurbs::proc_surface::NO_RECORDED_RANGE;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
@@ -563,7 +564,7 @@ fn native_cached_procedural_surface(
                 }
                 bytes.push(native_bool(construction.discontinuity_flag()));
                 for range in construction.parameter_ranges() {
-                    let stored = range.map_or([1.0, 0.0], |range| {
+                    let stored = range.map_or(NO_RECORDED_RANGE, |range| {
                         range.endpoints().map(|bound| bound / LEN_TO_MM)
                     });
                     for value in stored {

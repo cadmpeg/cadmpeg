@@ -4128,7 +4128,7 @@ fn exact_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
 }
 
 /// The stored bounds of a parameter interval that records no range.
-const NO_RECORDED_RANGE: [f64; 2] = [1.0, 0.0];
+pub const NO_RECORDED_RANGE: [f64; 2] = [1.0, 0.0];
 
 fn t_spl_sur(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
