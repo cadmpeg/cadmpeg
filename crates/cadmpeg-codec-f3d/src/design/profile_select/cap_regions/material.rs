@@ -92,6 +92,9 @@ struct Sheet {
     bounds: Aabb2,
     /// The boxes of the edges that are read from samples alone.
     sampled: Vec<Aabb2>,
+    /// The boxes that hold both these edges and the pieces in their place. An
+    /// edge without a stored box can lie anywhere.
+    loose: Vec<Aabb2>,
 }
 
 enum Cover {
@@ -143,6 +146,17 @@ impl Cover {
                 }
             }
             _ => Meets::Beside,
+        }
+    }
+
+    /// As [`Self::meets`], where a sheet is read only at a point that no edge
+    /// read from samples can reach.
+    fn surely_meets(&self, point: Point2, tolerance: f64) -> Meets {
+        match self {
+            Self::Sheet(sheet) if sheet.loose.iter().any(|bounds| bounds.contains(point)) => {
+                Meets::Unread([sheet.height.at(point); 2])
+            }
+            _ => self.meets(point, tolerance),
         }
     }
 
@@ -341,7 +355,10 @@ impl<'a> State<'a> {
 
     /// The box of a face on the Sketch plane, and the heights of the face.
     fn face_box(&self, face: i64) -> Option<(Aabb2, Span)> {
-        let envelope = self.envelopes.get(&face).copied().flatten()?;
+        self.envelope_box(self.envelopes.get(&face).copied().flatten()?)
+    }
+
+    fn envelope_box(&self, envelope: &AsmHistoricalEnvelope) -> Option<(Aabb2, Span)> {
         let mut corners = Vec::with_capacity(8);
         let [mut low, mut high] = [f64::INFINITY, f64::NEG_INFINITY];
         for x in [envelope.low.x, envelope.high.x] {
@@ -363,6 +380,7 @@ impl<'a> State<'a> {
         let read = || {
             let mut pieces = Vec::new();
             let mut sampled = Vec::new();
+            let mut loose = Vec::new();
             for (edge, from, to) in oriented_loops(&self.index, face)?.into_iter().flatten() {
                 let (piece, points) = match self.circle_piece(edge, (from, to)) {
                     Some(piece) => (piece, None),
@@ -378,6 +396,14 @@ impl<'a> State<'a> {
                 if let Some(points) = points {
                     let chord = distance(*points.first()?, *points.last()?);
                     sampled.push(ring_bounds(&points)?.expanded(chord / 2.0));
+                    let envelope = self.edge_envelopes.get(&edge).copied().flatten();
+                    loose.push(
+                        envelope
+                            .and_then(|envelope| self.envelope_box(envelope))
+                            .map_or(EVERYWHERE, |(bounds, _)| {
+                                bounds.union(Aabb2::from(piece.bounds()).expanded(self.tolerance))
+                            }),
+                    );
                 }
                 pieces.push(piece);
             }
@@ -385,14 +411,15 @@ impl<'a> State<'a> {
                 .iter()
                 .map(|piece| Aabb2::from(piece.bounds()))
                 .fold(Aabb2::EMPTY, Aabb2::union);
-            (!pieces.is_empty()).then_some((pieces, bounds, sampled))
+            (!pieces.is_empty()).then_some((pieces, bounds, sampled, loose))
         };
         match read() {
-            Some((pieces, bounds, sampled)) => Cover::Sheet(Sheet {
+            Some((pieces, bounds, sampled, loose)) => Cover::Sheet(Sheet {
                 height,
                 pieces,
                 bounds,
                 sampled,
+                loose,
             }),
             None => self.unread(face, Some(height)),
         }
@@ -578,11 +605,19 @@ enum Over {
 
 /// The faces that the step leaves as they were over a point.
 struct Beside {
-    /// The heights of the faces that are read, and whether each points along
-    /// the Sketch normal.
-    read: Vec<(f64, Option<bool>)>,
-    /// The heights at which the other faces can meet the line.
+    read: Vec<Held>,
+    /// The heights at which the faces that are not surely read can meet the
+    /// line.
     unread: Vec<Span>,
+}
+
+/// A face that is read over a point.
+struct Held {
+    height: f64,
+    /// Whether it points along the Sketch normal.
+    up: Option<bool>,
+    /// Whether no edge read from samples can reach the point.
+    is_sure: bool,
 }
 
 /// One end of a changed span.
@@ -781,10 +816,19 @@ impl Change {
             unread: Vec::new(),
         };
         for face in self.after.faces() {
-            match face.cover.meets(point, tolerance) {
-                Meets::At(height) => beside.read.push((height, face.up)),
-                Meets::Unread(span) => beside.unread.push(span),
-                Meets::Beside => {}
+            let is_sure = match face.cover.surely_meets(point, tolerance) {
+                Meets::Unread(span) => {
+                    beside.unread.push(span);
+                    false
+                }
+                Meets::At(_) | Meets::Beside => true,
+            };
+            if let Meets::At(height) = face.cover.meets(point, tolerance) {
+                beside.read.push(Held {
+                    height,
+                    up: face.up,
+                    is_sure,
+                });
             }
         }
         Ok(Some(Over::Beside(beside)))
@@ -803,7 +847,7 @@ impl Change {
                     !without(&[reach], &air, tolerance).is_empty()
                 }
             }
-            Over::Beside(beside) => beside.read.iter().any(|&(height, up)| {
+            Over::Beside(beside) => beside.read.iter().any(|&Held { height, up, .. }| {
                 let [low, high] = reach;
                 up.is_some_and(|up| {
                     let below = up != self.adds;
@@ -828,22 +872,21 @@ impl Change {
         let [low, high] = reach;
         let is_under = |height: f64| height <= low + tolerance;
         let is_above = |height: f64| height >= high - tolerance;
-        let under = read
-            .iter()
-            .filter(|(height, _)| is_under(*height))
-            .max_by(|a, b| a.0.total_cmp(&b.0));
-        let above = read
-            .iter()
-            .filter(|(height, _)| is_above(*height))
-            .min_by(|a, b| a.0.total_cmp(&b.0));
-        let (Some((under, under_up)), Some((above, above_up))) = (under, above) else {
+        let sure = || read.iter().filter(|face| face.is_sure);
+        let under = sure()
+            .filter(|face| is_under(face.height))
+            .max_by(|a, b| a.height.total_cmp(&b.height));
+        let above = sure()
+            .filter(|face| is_above(face.height))
+            .min_by(|a, b| a.height.total_cmp(&b.height));
+        let (Some(under), Some(above)) = (under, above) else {
             return false;
         };
-        let clear = |[from, to]: Span| to <= under + tolerance || from >= above - tolerance;
-        read.iter()
-            .all(|(height, _)| is_under(*height) || is_above(*height))
-            && *under_up == Some(!self.adds)
-            && *above_up == Some(self.adds)
+        let clear =
+            |[from, to]: Span| to <= under.height + tolerance || from >= above.height - tolerance;
+        sure().all(|face| is_under(face.height) || is_above(face.height))
+            && under.up == Some(!self.adds)
+            && above.up == Some(self.adds)
             && unread.iter().copied().all(clear)
     }
 }

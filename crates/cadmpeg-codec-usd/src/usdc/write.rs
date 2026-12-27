@@ -8,34 +8,31 @@
 //! arrays of 16 or more elements are compressed (spec §9.7).
 
 mod encode;
-mod values;
+pub(super) mod values;
 
 type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 use cadmpeg_core::CodecError;
 
+use super::join_path;
+use super::sections::{
+    ATTRIBUTE, FIELD_RUN_END, PRIM, PSEUDO_ROOT, RELATIONSHIP, VARIANT, VARIANT_SET,
+};
+use super::value::ty;
 use crate::text::grammar::DOCUMENTATION_KEY;
 use crate::text::syntax::{
     AttributeField, AttributeSpec, AttributeValue, Dictionary, DictionaryValue, Layer, ListOp,
-    MetaItem, MetaValue, PathList, PrimBody, PrimSpec, PropertySpec, RelationshipField,
-    RelationshipSpec, Specifier, Value, Variability,
+    MetaItem, MetaValue, Numbers, Packed, PathList, PrimBody, PrimSpec, PropertySpec,
+    RelationshipField, RelationshipSpec, Specifier, Value, Variability,
 };
-use values::{rep, ty, ListItem};
+use crate::text::value::ValueType;
+use values::{rep, ListItem};
 
 pub(crate) const VERSION: [u8; 3] = [0, 8, 0];
 const IDENTIFIER: &[u8; 8] = b"PXR-USDC";
 const HEADER_LEN: usize = 88;
 const TOC_OFFSET: usize = 16;
 const EMPTY_PATH: u32 = 1;
-const RUN_END: u32 = u32::MAX;
-
-/// Spec types (spec §9.5).
-const ATTRIBUTE: u32 = 1;
-const PRIM: u32 = 6;
-const PSEUDO_ROOT: u32 = 7;
-const RELATIONSHIP: u32 = 8;
-const VARIANT: u32 = 10;
-const VARIANT_SET: u32 = 11;
 
 pub(super) fn unsupported(what: &str) -> CodecError {
     CodecError::NotImplemented(format!("{what} has no USDC 0.8.0 form in this writer"))
@@ -68,7 +65,7 @@ type PathItems = (Vec<u32>, Vec<i32>, Vec<i32>);
 
 type Fields = Vec<(String, u64)>;
 
-fn index(value: usize) -> Result<u32, CodecError> {
+fn table_index(value: usize) -> Result<u32, CodecError> {
     u32::try_from(value).map_err(|_| unsupported("a table above 2^32 entries"))
 }
 
@@ -96,18 +93,6 @@ fn elements(path: &str) -> Result<Vec<(String, bool)>, CodecError> {
         rest = &rest[end..];
     }
     Ok(out)
-}
-
-fn child_path(parent: &str, element: &str, property: bool) -> String {
-    if property {
-        format!("{parent}.{element}")
-    } else if parent == "/" {
-        format!("/{element}")
-    } else if element.starts_with('{') || parent.ends_with('}') {
-        format!("{parent}{element}")
-    } else {
-        format!("{parent}/{element}")
-    }
 }
 
 impl Crate {
@@ -187,7 +172,7 @@ impl Crate {
         let mut parent = 0_usize;
         let mut text = "/".to_owned();
         for (element, property) in elements(path)? {
-            text = child_path(&text, &element, property);
+            text = join_path(&text, &element, property);
             parent = match self.path_index.get(&text) {
                 Some(index) => usize::try_from(*index)
                     .map_err(|_| unsupported("a path table above the address space"))?,
@@ -200,12 +185,12 @@ impl Crate {
                         children: Vec::new(),
                     });
                     self.paths[parent].children.push(index);
-                    self.path_index.insert(text.clone(), index_value(index)?);
+                    self.path_index.insert(text.clone(), table_index(index)?);
                     index
                 }
             };
         }
-        index_value(parent)
+        table_index(parent)
     }
 
     fn field_set(&mut self, fields: Fields) -> Result<u32, CodecError> {
@@ -215,7 +200,7 @@ impl Crate {
             let field = match self.field_index.get(&(name, value)) {
                 Some(field) => *field,
                 None => {
-                    let field = index(self.fields.len())?;
+                    let field = table_index(self.fields.len())?;
                     self.fields.push((name, value));
                     self.field_index.insert((name, value), field);
                     field
@@ -226,9 +211,9 @@ impl Crate {
         if let Some(set) = self.field_set_index.get(&run) {
             return Ok(*set);
         }
-        let set = index(self.field_sets.len())?;
+        let set = table_index(self.field_sets.len())?;
         self.field_sets.extend_from_slice(&run);
-        self.field_sets.push(RUN_END);
+        self.field_sets.push(FIELD_RUN_END);
         self.field_set_index.insert(run, set);
         Ok(set)
     }
@@ -328,8 +313,8 @@ impl Crate {
             ("variantSets", _) => {
                 let parts: Vec<(Option<ListOp>, Vec<String>)> = group
                     .iter()
-                    .map(|item| (item.list_op, names(&item.value)))
-                    .collect();
+                    .map(|item| Ok((item.list_op, names(&item.value)?)))
+                    .collect::<Result<_, CodecError>>()?;
                 let borrowed = borrow(&parts, ListItem::String);
                 field(
                     "variantSetNames",
@@ -397,8 +382,8 @@ impl Crate {
             (_, MetaValue::Value(_)) if group.iter().any(|item| item.list_op.is_some()) => {
                 let parts: Vec<(Option<ListOp>, Vec<String>)> = group
                     .iter()
-                    .map(|item| (item.list_op, names(&item.value)))
-                    .collect();
+                    .map(|item| Ok((item.list_op, names(&item.value)?)))
+                    .collect::<Result<_, CodecError>>()?;
                 let borrowed = borrow(&parts, ListItem::Token);
                 field(key, self.list_op(ty::TOKEN_LIST_OP, &borrowed)?)
             }
@@ -417,17 +402,19 @@ impl Crate {
             "instanceable" | "active" | "hidden" => "bool",
             "displayName" | "displayGroup" | "documentation" | "comment" => "string",
             "elementSize" => "int",
-            "apiSchemas" | "allowedTokens" => {
-                return Ok(self.token_vector(&names(&MetaValue::Value(value.clone()))));
-            }
+            "apiSchemas" | "allowedTokens" => return Ok(self.token_vector(&list_names(value)?)),
             _ => match value {
                 Value::String(_) => "string",
                 Value::Asset(_) => "asset",
                 Value::Identifier(word) if word == "true" || word == "false" => "bool",
-                Value::Number(number) if number.integer.is_some() => "int",
-                Value::Number(_) => "double",
-                Value::List(_) => {
-                    return Ok(self.token_vector(&names(&MetaValue::Value(value.clone()))));
+                Value::Number(number) => number.integer.map_or("double", |integer| {
+                    integer_type(&[integer]).unwrap_or("double")
+                }),
+                Value::List(_) => return Ok(self.token_vector(&list_names(value)?)),
+                Value::Packed(packed) => {
+                    let name = array_type(packed)
+                        .ok_or_else(|| unsupported(&format!("the metadata `{key}`")))?;
+                    return self.typed_value(value, name, true);
                 }
                 _ => return Err(unsupported(&format!("the metadata `{key}`"))),
             },
@@ -451,7 +438,7 @@ impl Crate {
     }
 
     fn prim(&mut self, prim: &PrimSpec, parent: &str) -> Result<(), CodecError> {
-        let path = child_path(parent, &prim.name, false);
+        let path = join_path(parent, &prim.name, false);
         let specifier = match prim.specifier {
             Specifier::Def => 0,
             Specifier::Over => 1,
@@ -718,7 +705,7 @@ impl Crate {
         let mut jumps = Vec::new();
         for (at, node) in order.iter().enumerate() {
             let entry = &self.paths[*node];
-            indices.push(index_value(*node)?);
+            indices.push(table_index(*node)?);
             let token = i32::try_from(entry.element)
                 .map_err(|_| unsupported("a token table above 2^31 entries"))?;
             elements.push(if entry.property { -token } else { token });
@@ -765,7 +752,7 @@ impl Crate {
         let start = self.out.len();
         self.out.extend_from_slice(&size(self.fields.len()));
         let names: Vec<u32> = self.fields.iter().map(|(name, _)| *name).collect();
-        encode::indices(&names, &mut self.out)?;
+        encode::integers(&names, &mut self.out)?;
         let reps: Vec<u8> = self
             .fields
             .iter()
@@ -778,14 +765,14 @@ impl Crate {
 
         let start = self.out.len();
         self.out.extend_from_slice(&size(self.field_sets.len()));
-        encode::indices(&self.field_sets, &mut self.out)?;
+        encode::integers(&self.field_sets, &mut self.out)?;
         sections.push(("FIELDSETS", start, self.out.len() - start));
 
         let start = self.out.len();
         let (indices, elements, jumps) = self.path_items()?;
         self.out.extend_from_slice(&size(self.paths.len()));
         self.out.extend_from_slice(&size(indices.len()));
-        encode::indices(&indices, &mut self.out)?;
+        encode::integers(&indices, &mut self.out)?;
         encode::integers(&elements, &mut self.out)?;
         encode::integers(&jumps, &mut self.out)?;
         sections.push(("PATHS", start, self.out.len() - start));
@@ -795,9 +782,9 @@ impl Crate {
         let paths: Vec<u32> = self.specs.iter().map(|spec| spec.0).collect();
         let sets: Vec<u32> = self.specs.iter().map(|spec| spec.1).collect();
         let kinds: Vec<u32> = self.specs.iter().map(|spec| spec.2).collect();
-        encode::indices(&paths, &mut self.out)?;
-        encode::indices(&sets, &mut self.out)?;
-        encode::indices(&kinds, &mut self.out)?;
+        encode::integers(&paths, &mut self.out)?;
+        encode::integers(&sets, &mut self.out)?;
+        encode::integers(&kinds, &mut self.out)?;
         sections.push(("SPECS", start, self.out.len() - start));
 
         let toc = self.out.len();
@@ -816,23 +803,59 @@ impl Crate {
     }
 }
 
-fn index_value(value: usize) -> Result<u32, CodecError> {
-    index(value)
+/// The narrowest crate type that holds `integers`.
+fn integer_type(integers: &[i128]) -> Option<&'static str> {
+    ["int", "int64", "uint64"].into_iter().find(|name| {
+        ValueType::parse(name)
+            .is_some_and(|ty| integers.iter().all(|value| ty.component.holds(*value)))
+    })
 }
 
-fn names(value: &MetaValue) -> Vec<String> {
+/// The crate type of the elements of a numeric metadata array, whose text
+/// form states no type.
+fn array_type(packed: &Packed) -> Option<&'static str> {
+    let integers = match &packed.numbers {
+        Numbers::Integers(integers) | Numbers::Literals { integers, .. } => Some(integers),
+        _ => None,
+    };
+    let scalar = integers.map_or(Some("double"), |integers| integer_type(integers))?;
+    Some(match (packed.rows, packed.width, scalar) {
+        (Some(2), 4, _) => "matrix2d",
+        (Some(3), 9, _) => "matrix3d",
+        (Some(4), 16, _) => "matrix4d",
+        (None, 1, scalar) => scalar,
+        (None, 2, "int") => "int2",
+        (None, 3, "int") => "int3",
+        (None, 4, "int") => "int4",
+        (None, 2, "double") => "double2",
+        (None, 3, "double") => "double3",
+        (None, 4, "double") => "double4",
+        _ => return None,
+    })
+}
+
+fn names(value: &MetaValue) -> Result<Vec<String>, CodecError> {
     match value {
-        MetaValue::Names(names) => names.clone(),
-        MetaValue::Value(Value::List(items)) => items
-            .iter()
-            .filter_map(|item| match item {
-                Value::String(text) | Value::Identifier(text) => Some(text.clone()),
-                _ => None,
-            })
-            .collect(),
-        MetaValue::Value(Value::String(text)) => vec![text.clone()],
-        _ => Vec::new(),
+        MetaValue::Names(names) => Ok(names.clone()),
+        MetaValue::Value(value) => list_names(value),
+        _ => Ok(Vec::new()),
     }
+}
+
+fn list_names(value: &Value) -> Result<Vec<String>, CodecError> {
+    let items = match value {
+        Value::List(items) => items.as_slice(),
+        item => std::slice::from_ref(item),
+    };
+    let name = |item: &Value| match item {
+        Value::String(text) | Value::Identifier(text) => Some(text.clone()),
+        _ => None,
+    };
+    items
+        .iter()
+        .map(name)
+        .collect::<Option<_>>()
+        .ok_or_else(|| unsupported("a metadata list of values that are not names"))
 }
 
 fn borrow<'a>(
@@ -855,7 +878,10 @@ pub(crate) fn write(layer: &Layer) -> Result<(Vec<u8>, Vec<String>), CodecError>
 pub(crate) fn compress_indices(stored: &mut [crate::text::syntax::Value]) {
     use crate::text::syntax::{Numbers, Packed, Value};
     for value in stored {
-        let Value::Packed(Packed { width: 1, numbers }) = value else {
+        let Value::Packed(Packed {
+            width: 1, numbers, ..
+        }) = value
+        else {
             continue;
         };
         let Numbers::DirectU32(values) = numbers else {
@@ -867,7 +893,7 @@ pub(crate) fn compress_indices(stored: &mut [crate::text::syntax::Value]) {
             continue;
         }
         let mut body = Vec::new();
-        if encode::indices(values, &mut body).is_ok() {
+        if encode::integers(values, &mut body).is_ok() {
             *numbers = Numbers::DirectCompressedI32 {
                 len: values.len(),
                 body,

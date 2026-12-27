@@ -826,35 +826,91 @@ fn an_unread_face_between_the_read_faces_refuses_its_region() {
     }
 }
 
+const LOOSE_EDGE: i64 = 16_504;
+
 /// The step takes a part of the middle cell. The top of a slab over the last
-/// cell is a plane with an edge that is not read, or that is read from its
-/// samples, so the slab can end anywhere.
+/// cell from x `low` on is a plane. One edge of it has a sampled point off its
+/// chord, and an axis that this point contradicts, or no axis.
+fn beside_a_loose_edge(low: f64, heights: [f64; 2], has_axis: bool) -> [AsmHistoricalTopology; 2] {
+    let [bottom, top] = heights;
+    let mut rest = open_strip();
+    rest.push(block(16, [low, 3.0], bottom, top));
+    let interior = Point3::new(0.5 * (low + 3.0), 0.1, top);
+    part_of_the_middle(5.0, &rest).map(|mut topology| {
+        topology
+            .edge_samples
+            .push(edge_sample(LOOSE_EDGE, interior, None));
+        topology
+            .curve_axes
+            .retain(|axis| has_axis || axis.curve != LOOSE_EDGE + 100);
+        topology
+    })
+}
+
+/// Without a stored box the edge can lie anywhere, so the slab can too.
 #[test]
 fn a_plane_with_an_unread_edge_hides_only_its_own_height() {
-    for (bottom, top, expected) in [
-        (12.2, 12.5, Some(middle_cell())),
-        (2.2, 2.5, None),
-        (-3.0, -2.5, Some(middle_cell())),
+    for (heights, expected) in [
+        ([12.2, 12.5], Some(middle_cell())),
+        ([2.2, 2.5], None),
+        ([-3.0, -2.5], Some(middle_cell())),
     ] {
-        for has_axis in [true, false] {
-            let mut rest = open_strip();
-            rest.push(block(16, [2.0, 3.0], bottom, top));
-            let states = part_of_the_middle(5.0, &rest).map(|mut topology| {
-                let [edge, curve] = [16_504, 16_604];
-                topology
-                    .edge_samples
-                    .push(edge_sample(edge, Point3::new(2.5, 0.1, top), None));
-                topology
-                    .curve_axes
-                    .retain(|axis| has_axis || axis.curve != curve);
-                topology
-            });
-            assert_eq!(
-                picked_from(states, DesignExtrudeOperation::Cut),
-                expected,
-                "{bottom} to {top}, axis {has_axis}"
-            );
+        for low in [2.0, 2.6] {
+            for has_axis in [true, false] {
+                let states = beside_a_loose_edge(low, heights, has_axis);
+                assert_eq!(
+                    picked_from(states, DesignExtrudeOperation::Cut),
+                    expected,
+                    "{heights:?} from {low}, axis {has_axis}"
+                );
+            }
         }
+    }
+}
+
+#[test]
+fn the_box_of_an_edge_read_from_samples_bounds_where_its_plane_can_lie() {
+    for (reach, expected) in [(2.0, Some(middle_cell())), (1.9, None)] {
+        let states = beside_a_loose_edge(2.0, [2.2, 2.5], false).map(|mut topology| {
+            topology.edge_envelopes.push(AsmHistoricalEnvelope {
+                entity: LOOSE_EDGE,
+                boundary: Vec::new(),
+                low: Point3::new(reach, 0.0, 2.5),
+                high: Point3::new(3.0, 0.6, 2.5),
+            });
+            topology
+        });
+        assert_eq!(
+            picked_from(states, DesignExtrudeOperation::Cut),
+            expected,
+            "edge from {reach}"
+        );
+    }
+}
+
+/// The face under or above the reach has a short edge across the strip that is
+/// read from samples and has no box, so the face can end before the point.
+#[test]
+fn a_nearest_face_with_a_loose_edge_refuses_a_part_without_work_for_the_step() {
+    let near = |v, height| Point3::new(1.9, v, height);
+    for (edge, interior) in [
+        (14_504, near(0.01, -2.0)),
+        (14_506, near(0.99, -2.0)),
+        (15_501, near(0.99, 12.0)),
+        (15_503, near(0.01, 12.0)),
+    ] {
+        let states = part_of_the_middle(5.0, &open_strip()).map(|mut topology| {
+            topology.curve_axes.retain(|axis| axis.curve != edge + 100);
+            topology
+                .edge_samples
+                .push(edge_sample(edge, interior, None));
+            topology
+        });
+        assert_eq!(
+            picked_from(states, DesignExtrudeOperation::Cut),
+            None,
+            "edge {edge}"
+        );
     }
 }
 
