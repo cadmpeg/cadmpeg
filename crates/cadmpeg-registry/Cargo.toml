@@ -42,6 +42,7 @@ default = [
   "shapr3d",
   "skp",
   "sldprt",
+  "slvs",
   "solidcraft",
   "solidedge",
   "step",
@@ -81,6 +82,7 @@ scdoc = ["_reader", "dep:cadmpeg-codec-scdoc"]
 shapr3d = ["_reader", "dep:cadmpeg-codec-shapr3d"]
 skp = ["_reader", "dep:cadmpeg-codec-skp"]
 sldprt = ["_binary", "dep:cadmpeg-codec-sldprt"]
+slvs = ["_reader", "dep:cadmpeg-codec-slvs"]
 solidcraft = ["_binary", "dep:cadmpeg-codec-solidcraft"]
 solidedge = ["_reader", "dep:cadmpeg-codec-solidedge"]
 step = ["_writer", "dep:cadmpeg-codec-step"]
@@ -131,6 +133,7 @@ cadmpeg-codec-scdoc = { workspace = true, optional = true }
 cadmpeg-codec-shapr3d = { workspace = true, optional = true }
 cadmpeg-codec-skp = { workspace = true, optional = true }
 cadmpeg-codec-sldprt = { workspace = true, optional = true }
+cadmpeg-codec-slvs = { workspace = true, optional = true }
 cadmpeg-codec-solidcraft = { workspace = true, optional = true }
 cadmpeg-codec-solidedge = { workspace = true, optional = true }
 cadmpeg-codec-step = { workspace = true, optional = true }

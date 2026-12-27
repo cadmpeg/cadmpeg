@@ -172,16 +172,8 @@ impl<'a> Joins<'a> {
         scope: &'a Scope<'a>,
     ) -> Self {
         Self {
-            links: unique_index(links.iter().map(|link| {
-                (
-                    (
-                        link.identity.segment_token.as_str(),
-                        link.identity.record_ordinal,
-                    ),
-                    link,
-                )
-            })),
-            by_id: unique_index(links.iter().map(|link| (link.id(), link))),
+            links: crate::record_identity::record_index(links),
+            by_id: crate::record_identity::records_by_id(links),
             all: links,
             members: unique_index(
                 members
@@ -322,15 +314,7 @@ pub(crate) fn links(
     let Some(scope) = super::body_selection::scoped(ctx, document, design)? else {
         return Ok(joined);
     };
-    let properties = unique_index(inventory.properties.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
+    let properties = crate::record_identity::record_index(&inventory.properties);
     for label in inventory
         .labels
         .iter()
@@ -434,24 +418,8 @@ pub(crate) fn project(
     {
         return Ok(projection);
     }
-    let features = unique_index(inventory.features.iter().map(|feature| {
-        (
-            (
-                feature.identity.segment_token.as_str(),
-                feature.identity.record_ordinal,
-            ),
-            feature,
-        )
-    }));
-    let properties = unique_index(inventory.properties.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
+    let features = crate::record_identity::record_index(&inventory.features);
+    let properties = crate::record_identity::record_index(&inventory.properties);
     let joins = Joins::new(
         &inventory.kernel_entity_links,
         members,

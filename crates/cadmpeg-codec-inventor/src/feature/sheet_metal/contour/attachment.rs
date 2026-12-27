@@ -2,7 +2,8 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_asm::history::materialize_record_refs;
-use cadmpeg_core::decode::{unique_index, work_units, DecodeContext, WorkBudget};
+use cadmpeg_core::decode::{work_units, DecodeContext, WorkBudget};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 
 use super::{attachment_edges, AttachmentEdges};
@@ -10,10 +11,9 @@ use crate::feature::sheet_metal::flange::FlangeKind;
 use crate::feature::sheet_metal::open_history::{self, OpenHistory};
 use crate::feature::FeatureInventory;
 use crate::feature::{
-    edge_selection::historical,
-    history_states::{Cut, History, StateRef, Walked},
+    edge_selection::historical::{self, EdgeKey},
+    history_states::{Cut, History, StateReader, StateRef, Walked},
 };
-use crate::pmdc::PmDcReference;
 
 // resource-cap: MAX_ATTACHMENT_WORK = 4
 const MAX_ATTACHMENT_WORK: usize = 1 << 21;
@@ -56,15 +56,7 @@ pub(super) fn read(
     let Some(stream) = chain.stream() else {
         return Ok(resolved);
     };
-    let properties = unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            property,
-        )
-    }));
+    let properties = crate::record_identity::record_index(&inventory.properties);
     let work = WorkBudget::new(MAX_ATTACHMENT_WORK);
     let mut signatures = HashMap::new();
     let mut ambiguous = HashSet::new();
@@ -100,12 +92,10 @@ pub(super) fn read(
             let Some(selectors) = selectors.get(token) else {
                 continue;
             };
-            let selected =
-                match historical::selected(ctx, &table, stream.subtypes, selectors, schema) {
-                    Ok(selected) => selected,
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error.into()),
-                    Err(_) => continue,
-                };
+            let selected = historical::selected(ctx, &table, stream.subtypes, selectors, schema);
+            let Some(selected) = readable(selected)? else {
+                continue;
+            };
             let Some(mut attachment) = attachment_edges(
                 plate,
                 |reference| {
@@ -114,10 +104,7 @@ pub(super) fn read(
                         .as_ref()
                         .copied()
                 },
-                |item, source| {
-                    let edge = selected.get(&source)?;
-                    selected_owner(item, edge)
-                },
+                |item, source| selected_owner(selected.get(&EdgeKey::new(item, source)?)?),
             ) else {
                 continue;
             };
@@ -125,15 +112,14 @@ pub(super) fn read(
             if ambiguous.contains(&key) {
                 continue;
             }
+            for edge in &mut attachment.edges {
+                edge.sample = EdgeKey::new(edge.item, edge.selector_source)
+                    .and_then(|key| Some(selected.get(&key)?.geometry.clone()));
+            }
             let signature = attachment
                 .edges
                 .iter()
-                .map(|edge| {
-                    Some((
-                        *versions.get(&edge.entity_index)?,
-                        selected.get(&edge.selector_source)?.geometry.clone(),
-                    ))
-                })
+                .map(|edge| Some((*versions.get(&edge.entity_index)?, edge.sample.clone())))
                 .collect::<Option<Vec<_>>>();
             let Some(signature) = signature else {
                 continue;
@@ -159,13 +145,14 @@ pub(super) fn read(
         Ok(())
     })?;
     if walked == Walked::Bounded {
+        chain.note_cut(StateReader::ContourAttachments, plates.len());
         resolved.clear();
     }
     Ok(resolved)
 }
 
-pub(super) fn selected_owner(item: PmDcReference, edge: &historical::SelectedEdge) -> Option<i64> {
-    (edge.item == item.record_ordinal()? && edge.owners == 1).then_some(edge.owner)
+pub(super) fn selected_owner(edge: &historical::SelectedEdge) -> Option<i64> {
+    (edge.owners == 1).then_some(edge.owner)
 }
 
 fn candidate(first_output: Option<u32>, ordinal: u32) -> bool {

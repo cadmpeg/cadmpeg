@@ -85,13 +85,10 @@ fn removal_clears_only_pick_caches_that_name_deleted_geometry() {
     };
     let body = |key| EntityRef::Body(id("body", key));
     let pick = |name, resolved, resolution| Picked {
-        target: PickTarget::Native { within: None },
-        context: None,
         native: native_name(name).native,
-        domain: None,
-        witness: None,
         resolved,
         resolution,
+        ..Picked::new(PickTarget::Native { within: None })
     };
     let unresolved = |candidates| {
         Some(PickResolution::Unresolved(UnresolvedPick {

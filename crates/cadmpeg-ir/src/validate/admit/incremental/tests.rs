@@ -60,7 +60,7 @@ fn shared_references_and_rejected_identities_keep_combined_admission_guarantees(
         .try_admit_append(
             first,
             annotations.sparse_transaction(),
-            crate::RHINO_DRAFT,
+            crate::ANNOTATED_DRAFT,
             |report, _| {
                 assert!(report.unwrap().is_ok());
                 Ok(Ok::<_, ()>(()))
@@ -120,7 +120,7 @@ fn shared_references_and_rejected_identities_keep_combined_admission_guarantees(
             .try_admit_append(
                 candidate,
                 annotations.sparse_transaction(),
-                crate::RHINO_DRAFT,
+                crate::ANNOTATED_DRAFT,
                 |report, _| {
                     let report = report.unwrap();
                     if target == point_id {
@@ -157,7 +157,7 @@ fn source_link_mutation_is_checked_after_reusing_admitted_state() {
         .try_admit_append(
             asset_candidate(0),
             annotations.sparse_transaction(),
-            crate::RHINO_DRAFT,
+            crate::ANNOTATED_DRAFT,
             |report, _| {
                 assert!(report.unwrap().is_ok());
                 Ok(Ok::<_, ()>(()))
@@ -176,7 +176,7 @@ fn source_link_mutation_is_checked_after_reusing_admitted_state() {
         .try_admit_append(
             asset_candidate(1),
             annotations.sparse_transaction(),
-            crate::RHINO_DRAFT,
+            crate::ANNOTATED_DRAFT,
             |report, _| {
                 assert!(report.is_err());
                 Ok(Err::<(), _>(()))
@@ -209,7 +209,7 @@ fn native_annotation_field_paths_use_complete_source_records() {
             .field_exactness(source, "links.0", crate::Exactness::Derived)
             .unwrap();
         session
-            .try_admit_append(candidate, changes, crate::RHINO_DRAFT, |report, _| {
+            .try_admit_append(candidate, changes, crate::ANNOTATED_DRAFT, |report, _| {
                 let report = report.unwrap();
                 assert!(report.is_ok(), "{report:?}");
                 assert!(!report
@@ -236,12 +236,12 @@ fn instance_admission_does_not_certify_annotations_for_the_draft_route() {
     builder.exactness("test:model:asset#missing", crate::Exactness::Derived);
     let annotations = builder.build();
     assert!(session
-        .admit_appended(&annotations, crate::RHINO_INSTANCE)
+        .admit_appended(&annotations, crate::DRAFT_CORE)
         .unwrap()
         .unwrap()
         .is_ok());
     let report = session
-        .admit_appended(&annotations, crate::RHINO_DRAFT)
+        .admit_appended(&annotations, crate::ANNOTATED_DRAFT)
         .unwrap()
         .unwrap();
     assert!(report
@@ -253,7 +253,7 @@ fn instance_admission_does_not_certify_annotations_for_the_draft_route() {
         .try_admit_append(
             asset_candidate(1),
             annotations.sparse_transaction(),
-            crate::RHINO_DRAFT,
+            crate::ANNOTATED_DRAFT,
             |report, _| {
                 let report = report.unwrap();
                 assert!(report
@@ -282,7 +282,7 @@ fn sparse_deletion_replaces_invalid_base_annotations_in_combined_admission() {
         .try_admit_append(
             asset_candidate(0),
             changes,
-            crate::RHINO_DRAFT,
+            crate::ANNOTATED_DRAFT,
             |report, changes| {
                 assert!(report.unwrap().is_ok());
                 Ok(Ok::<_, ()>(changes.prepare()))
@@ -304,7 +304,7 @@ fn accounted_commit_does_not_hide_annotation_errors_from_the_next_candidate() {
         .try_admit_append(
             asset_candidate(0),
             annotations.sparse_transaction(),
-            crate::RHINO_DRAFT,
+            crate::ANNOTATED_DRAFT,
             |report, _| {
                 assert!(report.unwrap().is_ok());
                 Ok(Ok::<_, ()>(()))
@@ -321,7 +321,7 @@ fn accounted_commit_does_not_hide_annotation_errors_from_the_next_candidate() {
         .try_admit_append(
             asset_candidate(1),
             annotations.sparse_transaction(),
-            crate::RHINO_DRAFT,
+            crate::ANNOTATED_DRAFT,
             |report, _| {
                 let report = report.unwrap();
                 assert!(report.findings.iter().any(|finding| finding.check

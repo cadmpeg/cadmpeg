@@ -9,6 +9,7 @@ use crate::layout::mesh_operation_group_prefix as group;
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::paramesh_operation_member_prefix as member;
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::take_reference;
 use cadmpeg_f3d_native::records::feature::mesh_operation::{
@@ -85,19 +86,14 @@ pub(crate) fn read(
         let indexed = match streams.entry(entry) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(entry) => {
-                let meta = match crate::design::decode::meta::metadata_for_bulk_stream(
+                let meta = readable(crate::design::decode::meta::metadata_for_bulk_stream(
                     scan,
                     entry.key(),
-                ) {
-                    Ok(meta) => meta,
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(_) => None,
-                };
-                let frames = match super::meta::scan_cached_primary_frames(scan, entry.key()) {
-                    Ok(frames) => frames.unwrap_or_default(),
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                    Err(_) => std::sync::Arc::default(),
-                };
+                ))?
+                .flatten();
+                let frames = readable(super::meta::scan_cached_primary_frames(scan, entry.key()))?
+                    .flatten()
+                    .unwrap_or_default();
                 entry.insert(meta.map(|meta| MeshOperationRecords::index(bytes, meta, frames)))
             }
         };

@@ -2183,3 +2183,26 @@ refusal = "no-framing-grammar"
 reason = """
 `pln:unknown` means no Graphisoft ArchiCAD PLN/PLA header identity matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# slvs
+# --------------------------------------------------------------------------
+
+[format.slvs]
+level = 0
+scored = ["slvs:rev-a"]
+
+[[support]]
+dialect = "slvs:rev-a"
+read = "detected"
+write = "none"
+reason = "Content detection for SolveSpaceREVa, bounded Group/Param/Request/Entity/Constraint/Style/Surface/Curve record framing, metadata and external link asset extraction, analytic line/circle/arc entity curve validation in millimeters, and explicit pending losses. No committed fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "slvs:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`slvs:unknown` means no SolveSpaceREVa header identity matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""

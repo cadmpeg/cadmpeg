@@ -177,6 +177,13 @@ writable!(
     super::OutputPhysics::Binary,
     || Box::new(cadmpeg_codec_sldprt::SldprtCodec)
 );
+#[cfg(feature = "slvs")]
+reader!(
+    SLVS,
+    cadmpeg_ir::format_id!("slvs"),
+    &["slvs"],
+    || Box::new(cadmpeg_codec_slvs::SlvsCodec)
+);
 #[cfg(feature = "solidedge")]
 reader!(
     SOLIDEDGE,
@@ -272,6 +279,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &SKP,
     #[cfg(feature = "sldprt")]
     &SLDPRT,
+    #[cfg(feature = "slvs")]
+    &SLVS,
     #[cfg(feature = "solidcraft")]
     &super::SOLIDCRAFT,
     #[cfg(feature = "solidedge")]
