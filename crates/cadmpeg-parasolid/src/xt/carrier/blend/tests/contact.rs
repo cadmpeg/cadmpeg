@@ -1330,11 +1330,12 @@ fn a_seed_beside_the_wrong_leg_of_a_contact_pcurve_still_reaches_the_boundary() 
         .unwrap(),
     ));
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-        id: support.clone(),
-        geometry: plane.clone(),
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(cadmpeg_ir::geometry::Surface::new(
+            support.clone(),
+            plane.clone(),
+        ));
     let legs = test_pcurve(
         1,
         vec![0.0, 0.0, 1.0, 2.0, 3.0, 3.0],

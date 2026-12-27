@@ -3021,17 +3021,8 @@ pub(crate) fn project(
         .iter()
         .filter(|item| item.neutral && history.placement(item.record).is_none())
         .count();
-    let ordinal_counts = projected.iter().map(|item| item.node.ordinal).fold(
-        HashMap::<u64, usize>::new(),
-        |mut counts, ordinal| {
-            *counts.entry(ordinal).or_default() += 1;
-            counts
-        },
-    );
-    let duplicate_ordinals = ordinal_counts
-        .into_iter()
-        .filter_map(|(ordinal, count)| (count > 1).then_some(ordinal))
-        .collect::<HashSet<_>>();
+    let duplicate_ordinals =
+        cadmpeg_core::decode::repeated_keys(projected.iter().map(|item| item.node.ordinal));
     projected.retain(|item| {
         let keep = !duplicate_ordinals.contains(&item.node.ordinal);
         if !keep && item.neutral {

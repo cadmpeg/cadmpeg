@@ -124,7 +124,7 @@ pub struct StrippedUserFields {
 /// an established primary header, or does not frame cleanly to its terminator
 /// with `user_fields * 4` trailer bytes after each node.
 pub fn strip_user_fields(stream: &[u8]) -> Result<Option<StrippedUserFields>, CodecError> {
-    use crate::xt::stream::{read, DescriptionKind, TransmitForm};
+    use crate::stream::{read, DescriptionKind, TransmitForm};
     let Some(parsed) = read(stream, TransmitForm::Transmit) else {
         return Ok(None);
     };
@@ -135,7 +135,7 @@ pub fn strip_user_fields(stream: &[u8]) -> Result<Option<StrippedUserFields>, Co
         return Ok(None);
     };
     if !matches!(
-        crate::xt::stream::description_kind(description.as_bytes()),
+        crate::stream::description_kind(description.as_bytes()),
         DescriptionKind::Partition | DescriptionKind::Plain | DescriptionKind::Unresolved
     ) {
         return Ok(None);
@@ -207,15 +207,14 @@ pub fn strip_user_fields(stream: &[u8]) -> Result<Option<StrippedUserFields>, Co
 }
 
 pub(super) fn header(stream: &[u8], sequence: Sequence) -> HeaderRead {
-    use crate::xt::stream::DescriptionKind;
-    let Some(parsed) = crate::xt::stream::read(stream, crate::xt::stream::TransmitForm::Transmit)
-    else {
+    use crate::stream::DescriptionKind;
+    let Some(parsed) = crate::stream::read(stream, crate::stream::TransmitForm::Transmit) else {
         return HeaderRead::NotPrimary;
     };
     let Some(description) = std::str::from_utf8(parsed.description).ok() else {
         return HeaderRead::NotPrimary;
     };
-    let admitted = match crate::xt::stream::description_kind(description.as_bytes()) {
+    let admitted = match crate::stream::description_kind(description.as_bytes()) {
         DescriptionKind::Partition | DescriptionKind::Plain | DescriptionKind::Unresolved => {
             sequence == Sequence::Transmit
         }
@@ -756,6 +755,6 @@ mod edges;
 mod group;
 pub use edges::EdgeFrame;
 pub mod bare;
-mod node;
+pub(crate) mod node;
 pub use node::Node;
 mod membership;

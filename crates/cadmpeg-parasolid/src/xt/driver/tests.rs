@@ -185,11 +185,10 @@ fn a_trim_before_its_surface_curve_binds_while_other_curves_lose_their_pcurves()
         pos: 0,
     });
     let surface = cadmpeg_ir::ids::SurfaceId::mint("xt:s0:surface#226").expect("a surface id");
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(cadmpeg_test_support::model::xy_plane()),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(cadmpeg_test_support::model::xy_plane()),
+    ));
     let mut maps = BindingMaps {
         pcurves,
         surfaces: BTreeMap::from([(226, surface.clone())]),

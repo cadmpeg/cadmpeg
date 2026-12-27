@@ -1003,14 +1003,12 @@ fn restate_refined_chart_pcurves(
         .enumerate()
         .map(|(index, pcurve)| (&pcurve.id, index))
         .collect();
-    let mut uses: HashMap<usize, usize> = HashMap::default();
-    for coedge in &brep.coedges {
-        for pcurve_use in &coedge.pcurves {
-            if let Some(&index) = pcurves.get(&pcurve_use.pcurve) {
-                *uses.entry(index).or_default() += 1;
-            }
-        }
-    }
+    let once_used = cadmpeg_core::decode::unique_keys(
+        brep.coedges
+            .iter()
+            .flat_map(|coedge| &coedge.pcurves)
+            .filter_map(|pcurve_use| pcurves.get(&pcurve_use.pcurve).copied()),
+    );
     let mut candidates = Vec::new();
     for coedge in &brep.coedges {
         let Some(edge) = edges.get(&coedge.edge) else {
@@ -1059,7 +1057,7 @@ fn restate_refined_chart_pcurves(
             candidates.iter().enumerate()
         {
             let pcurve = &brep.pcurves[index];
-            let single_use = uses.get(&index) == Some(&1);
+            let single_use = once_used.contains(&index);
             scratch_key.clear();
             let keyed = (|| {
                 scratch_key.pcurve(&pcurve.geometry)?;
@@ -1124,7 +1122,7 @@ fn restate_refined_chart_pcurves(
                     (&brep.pcurves[index].geometry, pcurve_range),
                     surface,
                     (geometry, domain),
-                    uses.get(&index) == Some(&1),
+                    once_used.contains(&index),
                     f64::INFINITY,
                 )?;
                 Ok(Some((index, departure, replacement)))
@@ -4573,12 +4571,12 @@ pub(super) fn align_periodic_loop_pcurves(
                 .then_some((&surface.id, solved))
         })
         .collect();
-    let mut uses: HashMap<_, usize> = HashMap::default();
-    for coedge in &brep.coedges {
-        for used in &coedge.pcurves {
-            *uses.entry(used.pcurve.clone()).or_default() += 1;
-        }
-    }
+    let once_used = cadmpeg_core::decode::unique_keys(
+        brep.coedges
+            .iter()
+            .flat_map(|coedge| &coedge.pcurves)
+            .map(|used| used.pcurve.clone()),
+    );
     let faces: HashMap<_, _> = brep.faces.iter().map(|face| (&face.id, face)).collect();
     let coedges: HashMap<_, _> = brep
         .coedges
@@ -4651,7 +4649,7 @@ pub(super) fn align_periodic_loop_pcurves(
             }
             chain.push(Some(LoopUse {
                 slot,
-                movable: uses.get(&used.pcurve) == Some(&1)
+                movable: once_used.contains(&used.pcurve)
                     && matches!(
                         pcurve.geometry,
                         PcurveGeometry::Nurbs { .. } | PcurveGeometry::Line(_)

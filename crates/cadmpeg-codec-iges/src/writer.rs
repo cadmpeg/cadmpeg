@@ -1601,13 +1601,8 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     }) {
         return true;
     }
-    let mut edge_use_counts = BTreeMap::new();
-    for coedge in &ir.geometry.coedges {
-        *edge_use_counts
-            .entry(coedge.edge.as_str())
-            .or_insert(0_usize) += 1;
-    }
-    if edge_use_counts.values().any(|count| *count > 1) {
+    let used_edges = ir.geometry.coedges.iter().map(|coedge| &coedge.edge);
+    if !cadmpeg_core::decode::repeated_keys(used_edges).is_empty() {
         return true;
     }
     if ir.geometry.bodies.iter().any(|body| {
@@ -1620,11 +1615,8 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     }) {
         return true;
     }
-    let mut shell_face_counts = BTreeMap::new();
-    for face in &ir.geometry.faces {
-        *shell_face_counts.entry(&face.shell).or_insert(0_usize) += 1;
-    }
-    shell_face_counts.values().any(|count| *count > 1)
+    let face_shells = ir.geometry.faces.iter().map(|face| &face.shell);
+    !cadmpeg_core::decode::repeated_keys(face_shells).is_empty()
 }
 
 const NAMED_CARRIERS: usize = 3;

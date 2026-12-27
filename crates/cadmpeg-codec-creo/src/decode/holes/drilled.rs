@@ -121,7 +121,7 @@ fn split_patch_table_is_counterbore(
     let mut materialized_surface_ids = BTreeSet::new();
     let mut cylinder_ids_by_source = BTreeMap::<u32, Vec<u32>>::new();
     let mut plane_ids_by_source = BTreeMap::<u32, Vec<u32>>::new();
-    let mut rowless_counts_by_source = BTreeMap::<u32, usize>::new();
+    let mut rowless_sources = BTreeMap::<u32, Option<()>>::new();
     for entry in table.entries.iter().filter(|entry| entry.class_id() == 200) {
         let materialized = table.contains_surface_id(entry.entity_id);
         let rowless = is_rowless(entry);
@@ -135,12 +135,7 @@ fn split_patch_table_is_counterbore(
             return false;
         }
         if rowless {
-            match rowless_counts_by_source.entry(source_id) {
-                std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(1);
-                }
-            }
+            cadmpeg_core::decode::insert_unique(&mut rowless_sources, source_id, ());
             continue;
         }
         let Some(row) = crate::surface::unique_surface_row(rows, entry.entity_id)
@@ -186,7 +181,7 @@ fn split_patch_table_is_counterbore(
         && unique_cylinder_id_count == 4
         && plane_ids_by_source[&plane_source].len() == 1
         && !cylinder_ids_by_source.contains_key(&plane_source)
-        && rowless_counts_by_source.get(&plane_source) == Some(&1)
+        && rowless_sources.get(&plane_source) == Some(&Some(()))
         && cylinder_ids_by_source
             .values()
             .all(|surface_ids| surface_ids.len() == 2 && surface_ids[0] != surface_ids[1])

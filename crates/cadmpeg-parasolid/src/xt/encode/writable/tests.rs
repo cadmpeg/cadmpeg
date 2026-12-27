@@ -305,9 +305,9 @@ fn an_edge_on_the_offset_of_an_ellipse_states_a_fitted_curve() {
             };
         }
     }
-    ir.geometry.curves.push(Curve {
-        id: source.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
+    ir.geometry.curves.push(Curve::new(
+        source.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
             EllipseCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 axis,
@@ -317,9 +317,7 @@ fn an_edge_on_the_offset_of_an_ellipse_states_a_fitted_curve() {
             )
             .expect("an ellipse"),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         construction,
         ProceduralCurveDefinition::SpatialOffset(

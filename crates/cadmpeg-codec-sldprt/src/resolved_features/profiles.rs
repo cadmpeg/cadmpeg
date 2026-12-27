@@ -1423,9 +1423,8 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                                 SketchInputKind::Point | SketchInputKind::ConstrainedPoint
                             )
                     })
-                    .filter(|run| addresses.is_some_and(|addresses| run.len() == addresses.len()))
-                    .collect::<Vec<_>>();
-                let [run] = runs.as_slice() else {
+                    .filter(|run| addresses.is_some_and(|addresses| run.len() == addresses.len()));
+                let Some(run) = sole(runs) else {
                     continue;
                 };
                 run.to_vec()

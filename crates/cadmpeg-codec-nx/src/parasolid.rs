@@ -22,7 +22,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::xt::{file, XtKind};
 
 use crate::container::Container;
-use cadmpeg_parasolid::xt::stream::{
+use cadmpeg_parasolid::stream::{
     description_kind, mesh_file_after, read as read_transmit_header, DescriptionKind, TransmitForm,
 };
 

@@ -135,3 +135,63 @@ fn a_material_keeps_the_channel_of_each_uuid() {
         }])
     );
 }
+
+#[test]
+fn archive_60_packed_material_follows_first_byte_and_writer_cutoff() {
+    let bytes = legacy_material_bytes([5, 6, 7, 8], &[]);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+
+    // Archive 60 with writer version below 2348833910 uses the packed 2.0 form
+    // (opennurbs_material.cpp:226-232) and also applies the pre-2009 transparent
+    // substitution rule.
+    let mut old_losses = Vec::new();
+    let old_material = parse_material(
+        &ctx,
+        &bytes,
+        MaterialParseInput {
+            range: 0..bytes.len(),
+            archive: ArchiveVersion::V6,
+            writer_version: Some(2_348_833_909),
+            source_offset: 0,
+            physically_based: None,
+        },
+        &mut old_losses,
+    )
+    .expect("archive-60 packed material below cutoff");
+    assert_eq!(old_material.transparent, [128, 128, 128, 24]);
+    assert!(old_losses.is_empty(), "{old_losses:?}");
+
+    // Bad non-zero, non-0x20 outer byte is rejected in the packed branch.
+    let mut bad = bytes.clone();
+    bad[0] = 0x21;
+    assert!(parse_material(
+        &ctx,
+        &bad,
+        MaterialParseInput {
+            range: 0..bad.len(),
+            archive: ArchiveVersion::V6,
+            writer_version: Some(2_348_833_910),
+            source_offset: 0,
+            physically_based: None,
+        },
+        &mut Vec::new(),
+    )
+    .is_err());
+
+    // Archive 60 stamped at 2009-12-01 - 1 substitutes diffuse for obsolete
+    // transparent RGB [128, 128, 128] in the same packed branch.
+    let substituted = parse_material(
+        &ctx,
+        &bytes,
+        MaterialParseInput {
+            range: 0..bytes.len(),
+            archive: ArchiveVersion::V6,
+            writer_version: Some(200_912_009),
+            source_offset: 0,
+            physically_based: None,
+        },
+        &mut Vec::new(),
+    )
+    .expect("pre-2009 packed material");
+    assert_eq!(substituted.transparent, [5, 6, 7, 8]);
+}

@@ -24,3 +24,4 @@ authored against `docs/formats/step.md`.
 | `ap242_geometric_set.p21` | geometrically bounded surface representation with a curve-bounded sheet carrier |
 | `ap242_degree_cone.p21` | apex-zero conical surface with a conversion-based degree context |
 | `ap242_vertex_loop.p21` | spherical face with singleton vertex boundaries at surface singularities |
+| `ap242_e3_solid.p21` | AP242 edition 3 closed tetrahedral `MANIFOLD_SOLID_BREP` with millimetre/radian/steradian units and product definition |
