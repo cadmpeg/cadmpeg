@@ -416,7 +416,7 @@ fn crosses_travel(
 }
 
 pub(super) fn sweep_with_start(
-    travel: &crate::design::extrude_travel::Travel,
+    travel: &crate::design::extrude_travel::ExtrudeTravel,
     frame: &SketchFrame,
     before: &AsmHistoricalTopology,
     start_face: Option<i64>,
@@ -428,7 +428,7 @@ pub(super) fn sweep_with_start(
             return None;
         };
         let slot = start_face?;
-        let offset = along_face(before, slot, *offset, sweep, angular_tolerance);
+        let offset = along_face(before, slot, offset, sweep, angular_tolerance);
         Some(exact_plane(before, slot)?.origin.translated(sweep, offset))
     });
     Some((sweep, start))

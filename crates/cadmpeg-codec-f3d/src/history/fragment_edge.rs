@@ -20,7 +20,7 @@ fn common_edge(
     candidate_boundary_edges: &[i64],
     transition_deleted_edges: &[i64],
     required_edges: Option<&[i64]>,
-    mut lane: impl FnMut(usize) -> Option<BTreeMap<i64, BTreeSet<i64>>>,
+    lane: impl FnMut(usize) -> Option<BTreeMap<i64, BTreeSet<i64>>>,
 ) -> Option<super::edge_operand_history::SideOneEdge> {
     let ordinals = side_one_ordinals(structure)?;
     let lanes = ordinals

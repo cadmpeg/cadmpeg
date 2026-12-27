@@ -927,7 +927,7 @@ struct ResultRecords<'a> {
     placements: HashMap<(&'a str, u32), Option<&'a DesignSketchPlacement>>,
     foot_origin: &'a BTreeSet<String>,
     linear_tolerance: f64,
-    points: HashMap<(&'a str, u32), Option<&'a SketchPoint>>,
+    points: HashMap<(&'a str, u32), Option<(Option<u32>, cadmpeg_ir::math::Point2)>>,
     curves: HashMap<(&'a str, u32), Option<&'a SketchCurveIdentity>>,
 }
 
@@ -943,7 +943,10 @@ impl<'a> ResultRecords<'a> {
             foot_origin: inputs.foot_origins,
             linear_tolerance: inputs.linear_tolerance,
             points: unique_index(inputs.sketch_points.iter().filter_map(|point| {
-                Some(((native_stream(&point.id)?, point.record_index), point))
+                Some((
+                    (native_stream(&point.id)?, point.record_index),
+                    (point.owner_reference, point.coordinates()),
+                ))
             })),
             curves: unique_index(inputs.sketch_curves.iter().filter_map(|curve| {
                 Some(((native_stream(&curve.id)?, curve.record_index), curve))
@@ -967,8 +970,7 @@ impl<'a> ResultRecords<'a> {
             .flatten()
             .map(|record| {
                 if let Some(point) = self.points.get(&(stream, *record)) {
-                    let point = (*point)?;
-                    let at = point.coordinates();
+                    let (_, at) = (*point)?;
                     return Some(ResultGeometry::Point(Point3::new(at.u, at.v, 0.0)));
                 }
                 let curve = self.curves.get(&(stream, *record))?;
@@ -1005,7 +1007,7 @@ impl<'a> ResultRecords<'a> {
         let mut curves = Vec::new();
         for record_index in derivation.results.iter().flatten() {
             if let Some(point) = self.points.get(&(stream, *record_index)) {
-                if point.and_then(|point| point.owner_reference) != Some(sketch) {
+                if point.and_then(|(owner, _)| owner) != Some(sketch) {
                     return Ok(None);
                 }
                 continue;
@@ -1593,7 +1595,7 @@ fn placed_results(
 fn aux_occurrence_records<'a>(
     scan: &ContainerScan<'_>,
     (entry_name, bytes, stream): (&str, &'a [u8], &'a str),
-    group: &DesignConstructionOperandGroup,
+    group: &cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup,
     offsets_cache: &mut FastMap<&'a str, Option<Arc<IndexedRecordOffsets>>>,
     meta_types_cache: &mut FastMap<&'a str, Option<Vec<(String, u32)>>>,
 ) -> Option<OccurrenceLocators> {

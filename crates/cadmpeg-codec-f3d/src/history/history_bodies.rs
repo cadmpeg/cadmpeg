@@ -579,12 +579,12 @@ fn decode_kind_table(
 }
 
 fn record_history_body_result(
-    (position, want, record_count, version_count): (usize, &Want<'_>, usize, usize),
+    (position, want, record_count, version_count): (usize, &Want, usize, usize),
     (kinds, archives, work, losses): (
         &mut Vec<(usize, BodyKind)>,
         &mut FastSet<usize>,
         &WorkBudget,
-        &mut Vec<LossNote>,
+        &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     ),
     read_kind: impl FnOnce() -> Result<Result<BodyKind, Unbuilt>, CodecError>,
 ) -> Result<(), CodecError> {

@@ -1772,11 +1772,11 @@ pub(super) fn assumed_mirror_plane_scope(
     })
 }
 
-fn unique_state_topology<'a>(
-    histories: &'a [AsmHistory],
+fn unique_state_topology(
+    histories: &[AsmHistory],
     history_id: &str,
     state_id: i64,
-) -> Option<std::borrow::Cow<'a, AsmHistoricalTopology>> {
+) -> Option<std::sync::Arc<AsmHistoricalTopology>> {
     let history = cadmpeg_f3d_native::records::feature::scope_layout::sole(
         histories.iter().filter(|history| history.id == history_id),
     )?;
