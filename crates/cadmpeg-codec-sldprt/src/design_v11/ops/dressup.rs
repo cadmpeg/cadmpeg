@@ -9,13 +9,13 @@ use cadmpeg_core::text::decimal_number;
 use cadmpeg_ir::design::construction::{kinds, Construction};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::NameKind;
+use cadmpeg_ir::design::names::{CodecName, NameKind};
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Chamfer, ChamferSet, ChamferSize, ConicShape, Dome, Draft, DraftAngle,
     DraftSet, Emboss, EmbossEffect, EmbossMapping, FaceSide, Fillet, FilletProfile, FilletSection,
     FilletSet, FilletSize, RoundSide, ShellFeature, StationAt, Stations, ValueStation,
 };
-use cadmpeg_ir::design::options::{Targets, Thickness};
+use cadmpeg_ir::design::options::{NativeOption, Targets, Thickness};
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, OrderedSelection, Picked, Picks, RuleTerm, Selection,
     SelectionRule, SetSelection,
@@ -542,6 +542,10 @@ struct DraftParts {
     neutral: Option<Construction<kinds::Plane>>,
     parting: Option<SetSelection>,
     pull: Option<Construction<kinds::Direction>>,
+    /// The parting edges, where the faces beside them are not stated.
+    fixed: Option<SetSelection>,
+    /// The word of each parting edge.
+    sides: Vec<u16>,
 }
 
 /// The parts of a draft whose object the archive walk read. The plane or the
@@ -578,9 +582,18 @@ fn walked_draft(reader: &mut Reader<'_>, stored: Option<&DraftOperands>) -> Opti
         neutral: None,
         parting: None,
         pull: Some(pull),
+        fixed: None,
+        sides: Vec::new(),
     };
     if faces == 0 {
-        parts.faces = Some(stored_faces(reader, stored));
+        // The object states no face: the draft takes those beside its edges.
+        if stored.is_some_and(|stored| !stored.faces.is_empty()) {
+            parts.faces = Some(stored_faces(reader, stored));
+        } else {
+            parts.fixed = Some(members.clone());
+            parts.sides.clone_from(&walked.sides);
+            reader.out.draft_edges.push(reader.feature.id.clone());
+        }
         parts.parting = Some(members);
     } else {
         parts.faces = Some(members);
@@ -629,6 +642,8 @@ fn stored_draft(reader: &mut Reader<'_>, stored: Option<&DraftOperands>) -> Draf
         neutral,
         parting,
         pull,
+        fixed: None,
+        sides: Vec::new(),
     }
 }
 
@@ -651,21 +666,35 @@ pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
         neutral,
         parting,
         pull,
+        fixed,
+        sides,
     } = walked.unwrap_or_else(|| stored_draft(&mut reader, stored));
     let angle = if unread_outward {
         None
     } else {
         reader.size(&ANGLE, SlopeAngle::new, "the angle of a draft")
     };
+    let sides = sides.into_iter().map(|side| {
+        let side = i64::from(side);
+        NativeOption::Integer(Dimension::Literal(side))
+    });
+    let sides = Some(sides.collect::<Vec<_>>()).filter(|sides| !sides.is_empty());
+    let name = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), "edge_sides");
+    let native_options = name
+        .zip(sides.map(NativeOption::List))
+        .into_iter()
+        .collect();
     FeatureOperation::Draft(Box::new(Draft {
         sets: vec![DraftSet {
             faces,
             angle: angle.map(DraftAngle::One),
+            fixed,
             ..DraftSet::new()
         }],
         pull,
         neutral,
         parting,
+        native_options,
         ..Draft::new()
     }))
 }
