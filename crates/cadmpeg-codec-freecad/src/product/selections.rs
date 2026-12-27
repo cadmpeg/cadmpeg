@@ -84,7 +84,7 @@ fn read(
         .ok_or_else(|| CodecError::malformed("selected object has no unique Shape property"))?;
     let mut payload = brep::stored_payload(ctx, property, entries)?
         .ok_or_else(|| CodecError::malformed("selected object has no stored shape"))?;
-    let root = brep::selection::restrict(ctx, &mut payload, record.linked_subelements())?;
+    let root = cadmpeg_brep::selection::restrict(ctx, &mut payload, record.linked_subelements())?;
     let payload = ShapePayloadRecord {
         id: crate::native::native_child_id("shape-payload", &record.object, "selection"),
         property: property.id.clone(),

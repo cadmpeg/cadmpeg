@@ -12,7 +12,8 @@ fn decode(payload: &[u8]) -> DecodeResult {
             &DecodeOptions::default(),
         )
         .expect("the extrusion decodes");
-    let report = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let report =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "{report:?}");
     result
 }

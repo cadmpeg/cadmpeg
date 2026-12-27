@@ -14,6 +14,7 @@ use std::num::NonZeroI8;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{self, Expression, ExpressionDialect, Neutral, Node};
+use cadmpeg_ir::design::expr_eval::parameter_expression_matches;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
@@ -21,7 +22,6 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::edit::parameter_expression_matches;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::NativeConvertError;
 use cadmpeg_ir::native::{native_record_id, NativeToken};

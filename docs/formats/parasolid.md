@@ -1568,8 +1568,11 @@ feature. They have one cache, so its span covers the vertices of all of them,
 and each test below against FACE vertices applies to all of them. A cache that
 spans one of these FACEs can lie far from another. Where a
 station beyond that vertex span has no support foot, ball centre, or
-radius contact, the fit uses the vertex span without an added margin. The cache
-runs along the spine in `u`, which is the spine parameter `t`, and across
+radius contact, the fit uses the vertex span without an added margin.
+The cache omits an end margin where a contact that moves inside the FACE stops
+or reverses in that margin; the FACE span includes its edge stations, and a
+contact fixed inside that span keeps its section.
+The cache runs along the spine in `u`, which is the spine parameter `t`, and across
 each section in `v`, from the contact on the first serialized support at
 `v = 0` to the contact on the second at `v = 1`. At each `t`, its rails are the two contacts of the
 section at that `t`. Where `∂u × ∂v` points toward the ball centre, the cache states a

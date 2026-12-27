@@ -238,7 +238,7 @@ fn place(
         };
         let owners = tree.owner_records(&model.occurrences, position, None, |owner| {
             records.get(owner.native_ref.as_ref()?.as_str()).copied()
-        });
+        })?;
         let owner_world = tree.owner_world(&model.occurrences, position, None)?;
         if at_chain_pose(reference, occurrence, &owners) {
             let chain = reference

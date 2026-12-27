@@ -41,7 +41,7 @@ use crate::families::consolidated::parameter_representation::{
     b18_support, class25_representations,
 };
 use crate::families::consolidated::plane_record::plane_record;
-use crate::families::consolidated::records::class25::{self, Class25SourceRelation};
+use crate::families::consolidated::records::class25;
 use crate::families::spline_record::ChartSpline;
 use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
 use crate::wire::compact_unsigned::CompactUnsigned;
@@ -145,14 +145,9 @@ fn lifted_endpoint_allowance(
     cadmpeg_ir::units::binding_allowance(linear, &[edge_tolerance, vertex_tolerance])
 }
 
-fn curve_record<'a>(
-    journal: &AllocationJournal<'a>,
-    origin: usize,
-    value: u32,
-    encoding: AllocationReferenceEncoding,
-) -> Option<&'a ConsolidatedRecord> {
-    let record = journal.resolve_reference(origin, AllocationReference { value, encoding })?;
-    class25::is_class25_record(record).then_some(record)
+/// The ranges of the target and the source curve of `map`.
+fn map_ranges(map: &class25::Class25ParameterMap) -> [Option<[f64; 2]>; 2] {
+    [Some(map.target_range), map.source.range()].map(|range| Some(range?.endpoints()))
 }
 
 struct CompactEdgeEndpoints {
@@ -182,24 +177,7 @@ fn uncompressed_map_candidates<'a>(
         };
         refs.push(rep_ref);
     }
-    let mut ranges: [Option<[f64; 2]>; 2] = [None, None];
-    if matches!(
-        payload.get(at..at + 3),
-        Some([0x0a | 0x0b, 0x03 | 0x05, 0x00])
-    ) {
-        let mut view = cadmpeg_core::decode::View::over_retained(&payload[at + 3..]);
-        if let (Some(t0), Some(t1)) = (view.f64_le(), view.f64_le()) {
-            if t0.is_finite() && t1.is_finite() && t0 < t1 {
-                ranges[0] = Some([t0, t1]);
-            }
-        }
-        let _accuracy = view.f64_le();
-        if let (Some(s0), Some(s1)) = (view.f64_le(), view.f64_le()) {
-            if s0.is_finite() && s1.is_finite() && s0 < s1 {
-                ranges[1] = Some([s0, s1]);
-            }
-        }
-    }
+    let ranges = class25::parse(&payload).map_or([None; 2], |map| map_ranges(&map));
     for (slot, rep_ref) in refs.into_iter().enumerate() {
         if let Some(rep) = journal.resolve_reference(map_index, rep_ref) {
             out.push((rep, ranges.get(slot).copied().flatten()));
@@ -1279,12 +1257,14 @@ pub(in crate::families) fn attach_with_journal(
         if !((a == start_tag && b == end_tag) || (a == end_tag && b == start_tag)) {
             continue;
         }
-        let Some(map_record) = curve_record(
-            journal,
-            *node_index,
-            node.curve_ref,
-            node.reference_encodings[0],
-        ) else {
+        let curve = AllocationReference {
+            value: node.curve_ref,
+            encoding: node.reference_encodings[0],
+        };
+        let Some(map_record) = journal
+            .resolve_reference(*node_index, curve)
+            .filter(|record| class25::is_class25_record(record))
+        else {
             continue;
         };
         let Some(map_index) =
@@ -1293,16 +1273,10 @@ pub(in crate::families) fn attach_with_journal(
             continue;
         };
         let map_payload = map_record.payload_bytes(data, sources);
-        let parsed_map = map_payload.as_deref().and_then(|payload| {
-            if map_record.class() != 0x25 {
-                return None;
-            }
-            if map_record.family() == ConsolidatedFamily::A {
-                class25::parse_a(payload)
-            } else {
-                class25::parse(payload)
-            }
-        });
+        let parsed_map = map_payload
+            .as_deref()
+            .filter(|_| map_record.class() == 0x25)
+            .and_then(class25::parse);
         let Some(map) = parsed_map else {
             let candidates = collect_uncompressed_candidates(
                 data,
@@ -1349,14 +1323,7 @@ pub(in crate::families) fn attach_with_journal(
             continue;
         };
         let reps = class25_representations(journal, map_index, &map);
-        let ranges = [
-            Some(map.target_range.endpoints()),
-            match &map.source {
-                Class25SourceRelation::Affine { range, .. }
-                | Class25SourceRelation::Sampled { range, .. } => Some(range.endpoints()),
-                Class25SourceRelation::Absent => None,
-            },
-        ];
+        let ranges = map_ranges(&map);
         let occurrences = (|| {
             let [Some(first), Some(second)] = [reps.target, reps.source] else {
                 return None;

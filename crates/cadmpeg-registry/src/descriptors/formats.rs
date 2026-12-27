@@ -15,6 +15,13 @@ reader!(
     &["ad_prt", "ad_asm"],
     || Box::new(cadmpeg_codec_alibre::AlibreCodec)
 );
+#[cfg(feature = "brep")]
+reader!(
+    BREP,
+    cadmpeg_ir::format_id!("brep"),
+    &["brep", "brp"],
+    || Box::new(cadmpeg_codec_brep::BrepCodec)
+);
 #[cfg(feature = "catia")]
 reader!(
     CATIA,
@@ -29,6 +36,10 @@ reader!(
     &["model", "exp"],
     || Box::new(cadmpeg_codec_catiav4::CatiaV4Codec)
 );
+#[cfg(feature = "cgr")]
+reader!(CGR, cadmpeg_ir::format_id!("cgr"), &["cgr"], || Box::new(
+    cadmpeg_codec_cgr::CgrCodec
+));
 #[cfg(feature = "creo")]
 reader!(
     CREO,
@@ -234,10 +245,14 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &THREE_DXML,
     #[cfg(feature = "alibre")]
     &ALIBRE,
+    #[cfg(feature = "brep")]
+    &BREP,
     #[cfg(feature = "catia")]
     &CATIA,
     #[cfg(feature = "catiav4")]
     &CATIAV4,
+    #[cfg(feature = "cgr")]
+    &CGR,
     #[cfg(feature = "creo")]
     &CREO,
     #[cfg(feature = "dgn")]

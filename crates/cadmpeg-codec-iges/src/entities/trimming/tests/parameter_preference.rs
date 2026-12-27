@@ -63,7 +63,8 @@ fn a_preferred_parameter_curve_bounds_the_face_without_its_disagreeing_model_cur
             .expect("the start point");
         assert_eq!(start.position().get().x, 0.1);
     }
-    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -221,7 +222,8 @@ fn cubic_pcurve_with_interior_control_bulge_inside_domain_is_admitted() {
         ),
         0
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -353,7 +355,8 @@ fn type102_pcurve_with_reversed_child_pairs_with_clean_type102_model_curve() {
         reported_count(result.report(), IgesLossCode::BoundaryPcurveDisagrees),
         0
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -499,7 +502,8 @@ fn type102_model_curve_with_reversed_child_pairs_with_clean_type102_pcurve() {
         reported_count(result.report(), IgesLossCode::BoundaryPcurveDisagrees),
         0
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -577,7 +581,8 @@ fn preferred_pcurve_with_coincident_overshoot_on_revolution_support_recovers_fac
         ),
         0
     );
-    let validation = cadmpeg_ir::validate_neutral(kept.ir()).expect("validate neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(kept.ir()).expect("validate neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     // -0.05 in [0,1] on a 10 mm directrix moves the point by 0.5 mm >> 0.001 mm resolution -> refused.

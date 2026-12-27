@@ -356,8 +356,8 @@ fn composite_join_uses_global_resolution_and_reports_degradation() {
         loss.code == IgesLossCode::CompositeCarrierDegraded.kind()
             && loss.message.contains("Global minimum resolution")
     }));
-    let validation =
-        cadmpeg_ir::validate_neutral(outside_resolution.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(outside_resolution.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     let at_or_beyond_resolution = decode(composite_curve_with_join_gap(0.001_000_000_000_000_2));
@@ -469,7 +469,8 @@ fn decode_projects_mixed_degree_composite_pcurve() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

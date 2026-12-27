@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The stored objects and property values of a CAM document.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::design::selection::NativeOwner;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{FeatureId, SketchId};
+use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::design::names::Names;
+use crate::design::v11::sketches::frame_part;
 use crate::native::{
     id_key, parse_finite, EntryRecord, ObjectRecord, PropertyBody, PropertyRecord,
 };
@@ -51,6 +54,8 @@ pub(super) struct Graph<'a> {
     properties: HashMap<&'a str, Vec<&'a PropertyRecord>>,
     entries: HashMap<&'a str, &'a EntryRecord<'a>>,
     design: HashMap<String, NativeOwner>,
+    sketches: HashMap<FeatureId, SketchId>,
+    frames: HashSet<FeatureId>,
 }
 
 impl<'a> Graph<'a> {
@@ -62,21 +67,24 @@ impl<'a> Graph<'a> {
     ) -> Self {
         let mut graph = Self {
             names: Names::new(objects, properties),
-            properties: HashMap::new(),
+            properties: crate::native::properties_by_owner(properties),
             entries: entries
                 .iter()
                 .rev()
                 .map(|entry| (entry.name(), entry))
                 .collect(),
             design: HashMap::new(),
+            sketches: ir
+                .design
+                .features
+                .iter()
+                .filter_map(|feature| match &feature.definition.operation {
+                    FeatureOperation::Sketch(sketch) => Some((feature.id.clone(), sketch.clone())),
+                    _ => None,
+                })
+                .collect(),
+            frames: HashSet::new(),
         };
-        for property in properties {
-            graph
-                .properties
-                .entry(property.owner.as_str())
-                .or_default()
-                .push(property);
-        }
         for container in &ir.design.containers {
             graph.design.insert(
                 id_key(container.id().as_str()).to_owned(),
@@ -95,7 +103,24 @@ impl<'a> Graph<'a> {
                 NativeOwner::Feature(unfold.clone()),
             );
         }
+        graph.frames = objects
+            .iter()
+            .filter(|object| object.type_name == "PartDesign::CoordinateSystem")
+            .filter_map(|object| match graph.design(object)? {
+                NativeOwner::Feature(feature) => Some(feature.clone()),
+                _ => None,
+            })
+            .collect();
         graph
+    }
+
+    /// The typed axis or plane that `name` is of the sketch or coordinate
+    /// system `owner`.
+    pub(super) fn frame_part(&self, owner: Option<&NativeOwner>, name: &str) -> Option<PickTarget> {
+        let Some(NativeOwner::Feature(feature)) = owner else {
+            return None;
+        };
+        frame_part(self.sketches.get(feature), self.frames.get(feature), name)
     }
 
     pub(super) fn properties(&self, object: &ObjectRecord) -> &[&'a PropertyRecord] {
@@ -179,15 +204,6 @@ pub(super) fn integers(property: &PropertyRecord) -> Option<Vec<i64>> {
         .into_iter()
         .map(|text| text.parse().ok())
         .collect()
-}
-
-pub(super) fn options(property: &PropertyRecord) -> Vec<&str> {
-    elements(property, "Enum", "value")
-}
-
-pub(super) fn option(property: &PropertyRecord) -> Option<&str> {
-    let index = usize::try_from(integer(property)?).ok()?;
-    options(property).get(index).copied()
 }
 
 fn elements<'p>(property: &'p PropertyRecord, tag: &str, attribute: &str) -> Vec<&'p str> {

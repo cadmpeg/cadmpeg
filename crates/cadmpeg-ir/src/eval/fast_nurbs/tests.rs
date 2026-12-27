@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
-    curve_lanes, surface_bases, surface_first_lanes, surface_jet_lanes_hinted,
-    surface_point_lanes_hinted, CurveLanes, SurfaceJetLanes,
+    curve_lanes, surface_bases, surface_first_lanes, surface_jet_lanes_hinted, surface_point_lanes,
+    CurveLanes, SurfaceJetLanes,
 };
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::surface_local::nurbs_surface_parameters;
@@ -309,7 +309,7 @@ fn compare(seed: u64, count: usize, extent: f64, offset: f64) -> Comparison {
         else {
             continue;
         };
-        let lower0 = surface_point_lanes_hinted(&surface, at, None, true).unwrap();
+        let lower0 = surface_point_lanes(&surface, at, true).unwrap();
         assert_eq!(lower0.point, lanes.point, "{surface:?} at {at:?}");
         assert_eq!(lower0.point_work, lanes.point_work);
         let lower1 = surface_first_lanes(&surface, at, true).unwrap();
@@ -511,8 +511,8 @@ fn fast_surface_accepts_the_second_partials_of_a_ruled_patch() {
 #[test]
 fn fast_surface_refuses_cancellation_and_extreme_scales() {
     let centred = bicubic(|i, j| Point3::new(i - 1.5, j - 1.5, 0.0), None);
-    assert!(surface_point_lanes_hinted(&centred, [0.5, 0.5], None, true).is_none());
-    assert!(surface_point_lanes_hinted(&centred, [0.3, 0.5], None, true).is_some());
+    assert!(surface_point_lanes(&centred, [0.5, 0.5], true).is_none());
+    assert!(surface_point_lanes(&centred, [0.3, 0.5], true).is_some());
     for (scale, weight) in [
         (1.0e300, None),
         (1.0e-310, None),
@@ -524,7 +524,7 @@ fn fast_surface_refuses_cancellation_and_extreme_scales() {
             weight,
         );
         assert!(
-            surface_point_lanes_hinted(&surface, [0.3, 0.6], None, true).is_none(),
+            surface_point_lanes(&surface, [0.3, 0.6], true).is_none(),
             "{scale} {weight:?}"
         );
     }
@@ -977,7 +977,7 @@ fn fast_first_from_cached_is_bit_identical_to_surface_lanes_1() {
         ];
         let at = nurbs_surface_parameters(&surface, at[0], at[1]).unwrap();
         for charged in [false, true] {
-            let Some(lanes0) = surface_point_lanes_hinted(&surface, at, None, charged) else {
+            let Some(lanes0) = surface_point_lanes(&surface, at, charged) else {
                 continue;
             };
             let cache = lanes0.point_cache.unwrap();

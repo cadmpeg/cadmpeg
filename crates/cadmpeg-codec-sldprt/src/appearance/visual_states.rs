@@ -159,8 +159,7 @@ fn body_identity(bytes: &[u8]) -> Option<u32> {
             body_prefix::ZERO_PADDING
                 ..body_prefix::ZERO_PADDING + body_prefix::ZERO_PADDING_VALUE.len(),
         ) == Some(&body_prefix::ZERO_PADDING_VALUE)
-        && identity != 0
-        && identity != u32::MAX
+        && FeatureSourceId::try_from(identity).is_ok()
         && View::u32_le_at(bytes, body_prefix::IDENTITY_COPY) == Some(identity))
     .then_some(identity)
 }
@@ -200,9 +199,9 @@ fn identity_head(bytes: &[u8], head: usize) -> Option<(u32, u32)> {
         return None;
     }
     let producer = View::u32_le_at(bytes, head + hop::PRODUCER)
-        .filter(|value| *value != 0 && *value != u32::MAX)?;
+        .filter(|value| FeatureSourceId::try_from(*value).is_ok())?;
     let timestamp = View::u32_le_at(bytes, head + hop::TIMESTAMP)
-        .filter(|value| *value != 0 && *value != u32::MAX)?;
+        .filter(|value| FeatureSourceId::try_from(*value).is_ok())?;
     Some((producer, timestamp))
 }
 

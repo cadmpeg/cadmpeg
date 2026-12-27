@@ -2,6 +2,7 @@
 //! Decode Rhino metadata and retain object records for later geometry phases.
 
 use crate::loss::Diagnostics;
+use cadmpeg_check::draft::{DraftAccounting, ModelCheckpoint, ModelDraft};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::write_separated;
 use cadmpeg_core::CodecError;
@@ -9,7 +10,6 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::design::projection::project_layer;
 use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::draft::{DraftAccounting, ModelCheckpoint, ModelDraft};
 use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{
@@ -375,7 +375,7 @@ pub(crate) struct DecodeContext<'a> {
     token: NativeToken,
     scan: &'a Scan<'a>,
     expand: crate::mesh::MeshExpand<'a>,
-    session: cadmpeg_ir::draft::CommitSession<'a, CadIr>,
+    session: cadmpeg_check::draft::CommitSession<'a, CadIr>,
     annotations: cadmpeg_ir::Annotations,
     opaque_records: Vec<UnknownRecord>,
     statuses: Vec<Option<GeometryOutcome>>,
@@ -449,7 +449,7 @@ impl<'a> DecodeContext<'a> {
             token,
             scan,
             expand,
-            session: cadmpeg_ir::draft::CommitSession::new(ir, session, Some("rhino"))?,
+            session: cadmpeg_check::draft::CommitSession::new(ir, session, Some("rhino"))?,
             annotations: cadmpeg_ir::Annotations::default(),
             opaque_records: Vec::new(),
             statuses: Vec::new(),
@@ -625,7 +625,7 @@ impl<'a> DecodeContext<'a> {
         let appended = self.session.try_admit_append(
             candidate,
             annotations,
-            cadmpeg_ir::ANNOTATED_DRAFT,
+            cadmpeg_check::validate::admit::ANNOTATED_DRAFT,
             |validation, annotations| {
                 let validation = match validation {
                     Ok(report) => report,
@@ -1468,9 +1468,10 @@ impl<'a> DecodeContext<'a> {
         self.instance_selection = original_selection;
         let refusal = match outcome {
             Ok(value) => {
-                let validation = self
-                    .session
-                    .admit_appended(&self.annotations, cadmpeg_ir::DRAFT_CORE)?;
+                let validation = self.session.admit_appended(
+                    &self.annotations,
+                    cadmpeg_check::validate::admit::DRAFT_CORE,
+                )?;
                 if validation
                     .as_ref()
                     .is_ok_and(cadmpeg_ir::report::check::ValidationReport::is_ok)
@@ -4421,9 +4422,12 @@ pub(crate) fn stage_brep(
         )?);
     }
     if grouping.fallback {
-        staged.warnings.push(format_args!(
-            "Brep 3.3 region topology was not representable; incidence-derived shells used"
-        ));
+        staged.warnings.push_coded(
+            RhinoLossCode::TopologyBrepFallback,
+            format_args!(
+                "Brep 3.3 region topology was not representable; incidence-derived shells used"
+            ),
+        );
     }
     let mut face_ids = Vec::new();
     let mut pending_faces = Vec::new();
@@ -4446,14 +4450,7 @@ pub(crate) fn stage_brep(
         }?;
         pending_faces.push((
             id.clone(),
-            {
-                Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::ShellId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-                    key.clone()
-                        .then(cadmpeg_ir::identity_key!(".component-"))
-                        .then(component),
-                ))
-            }?,
+            brep_shell_id(&key, component, grouping.fallback),
             surface,
             face_sense(face.reversed_surface),
             face.color.map(color),
@@ -4589,22 +4586,8 @@ pub(crate) fn stage_brep(
 
     for (component, shell) in grouping.shells.iter().enumerate() {
         let region_label = shell.region;
-        let region_id = {
-            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::RegionId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
-                key.clone()
-                    .then(cadmpeg_ir::identity_key!(".slot-"))
-                    .then(region_label),
-            ))
-        }?;
-        let shell_id = {
-            Ok::<_, cadmpeg_core::CodecError>(cadmpeg_ir::ids::ShellId::compose(
-                &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
-                key.clone()
-                    .then(cadmpeg_ir::identity_key!(".component-"))
-                    .then(component),
-            ))
-        }?;
+        let region_id = brep_region_id(&key, region_label, grouping.fallback);
+        let shell_id = brep_shell_id(&key, component, grouping.fallback);
         let mut shell_faces = Vec::new();
         for index in &shell.faces {
             shell_faces.push(face_ids[*index].clone());
@@ -4662,33 +4645,66 @@ pub(crate) fn stage_brep(
         staged.links.push(format!("{}", surface.id));
     }
     staged.links.push(format!("{body_id}"));
-    let derived_ids = {
+    let (derived_ids, inferred_ids) = {
         let geometry = staged.draft.geometry();
-        let mut ids = Vec::new();
+        let mut derived = Vec::new();
+        let mut inferred = Vec::new();
         macro_rules! append_ids {
-            ($field:ident) => {
+            ($target:expr, $field:ident) => {
                 for value in &geometry.$field {
-                    ids.push(cadmpeg_ir::annotations::AnnotationKey::from(&value.id));
+                    $target.push(cadmpeg_ir::annotations::AnnotationKey::from(&value.id));
                 }
             };
         }
-        append_ids!(bodies);
-        append_ids!(regions);
-        append_ids!(shells);
-        append_ids!(faces);
-        append_ids!(loops);
-        append_ids!(coedges);
-        append_ids!(edges);
-        append_ids!(vertices);
-        append_ids!(points);
-        append_ids!(pcurves);
-        ids
+        append_ids!(derived, bodies);
+        if grouping.fallback {
+            append_ids!(inferred, regions);
+            append_ids!(inferred, shells);
+        } else {
+            append_ids!(derived, regions);
+            append_ids!(derived, shells);
+        }
+        append_ids!(derived, faces);
+        append_ids!(derived, loops);
+        append_ids!(derived, coedges);
+        append_ids!(derived, edges);
+        append_ids!(derived, vertices);
+        append_ids!(derived, points);
+        append_ids!(derived, pcurves);
+        (derived, inferred)
     };
     for id in derived_ids {
         staged.draft.exactness(id, Exactness::Derived);
     }
+    for id in inferred_ids {
+        staged.draft.exactness(id, Exactness::Inferred);
+    }
     scale_plane_pcurves(&mut staged, scale)?;
     Ok(staged)
+}
+
+fn brep_shell_id(key: &IdentityKey, component: usize, fallback: bool) -> cadmpeg_ir::ids::ShellId {
+    let prefix = if fallback {
+        cadmpeg_ir::identity_key!(".incidence-component-")
+    } else {
+        cadmpeg_ir::identity_key!(".component-")
+    };
+    cadmpeg_ir::ids::ShellId::compose(
+        &cadmpeg_ir::identity_namespace!("rhino", "object", "shell"),
+        key.clone().then(prefix).then(component),
+    )
+}
+
+fn brep_region_id(key: &IdentityKey, region: usize, fallback: bool) -> cadmpeg_ir::ids::RegionId {
+    let prefix = if fallback {
+        cadmpeg_ir::identity_key!(".incidence-")
+    } else {
+        cadmpeg_ir::identity_key!(".slot-")
+    };
+    cadmpeg_ir::ids::RegionId::compose(
+        &cadmpeg_ir::identity_namespace!("rhino", "object", "region"),
+        key.clone().then(prefix).then(region),
+    )
 }
 
 fn face_loops(

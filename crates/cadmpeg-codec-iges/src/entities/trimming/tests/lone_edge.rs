@@ -13,7 +13,8 @@ fn assert_one_valid_face(result: &DecodeResult) {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

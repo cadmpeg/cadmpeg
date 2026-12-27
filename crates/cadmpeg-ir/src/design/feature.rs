@@ -977,9 +977,8 @@ pub fn builds_tool_body(operation: &FeatureOperation) -> Option<bool> {
 }
 
 impl crate::document::Design {
-    pub(crate) fn feature_definitions(
-        &self,
-    ) -> impl Iterator<Item = (&str, &str, &FeatureDefinition)> {
+    #[doc(hidden)]
+    pub fn feature_definitions(&self) -> impl Iterator<Item = (&str, &str, &FeatureDefinition)> {
         let overrides = self
             .configurations
             .iter()
