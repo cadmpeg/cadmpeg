@@ -673,6 +673,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-slvs"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-test-features",
+ "cadmpeg-test-support",
+ "serde_json",
+]
+
+[[package]]
 name = "cadmpeg-codec-solidcraft"
 version = "0.7.17"
 dependencies = [
@@ -988,6 +999,7 @@ dependencies = [
  "cadmpeg-codec-shapr3d",
  "cadmpeg-codec-skp",
  "cadmpeg-codec-sldprt",
+ "cadmpeg-codec-slvs",
  "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",

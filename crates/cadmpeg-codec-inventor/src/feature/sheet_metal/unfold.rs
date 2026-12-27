@@ -200,16 +200,7 @@ pub(crate) fn admit(
     selections: &mut Vec<Selection>,
     issues: &mut Vec<RecordIssue>,
 ) -> Result<(), CodecError> {
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::PmApp {
-            continue;
-        }
-        let Some(version) = segment.version_major() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (segment, version, table) in document.record_tables(&[SegmentKind::PmApp]) {
         let token = segment.pair.token.key();
         for record in &table.records {
             let parsed = match record.type_id {
@@ -219,9 +210,8 @@ pub(crate) fn admit(
                             ctx,
                             rules,
                             rule,
-                            record.type_id,
                             token,
-                            record.ordinal,
+                            record,
                             "admit Inventor unfold rule",
                         )
                     }),
@@ -231,9 +221,8 @@ pub(crate) fn admit(
                             ctx,
                             selections,
                             selection,
-                            record.type_id,
                             token,
-                            record.ordinal,
+                            record,
                             "admit Inventor unfold-rule selection",
                         )
                     })
