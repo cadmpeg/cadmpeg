@@ -5,6 +5,7 @@
 mod boxes;
 pub(crate) mod cut;
 mod findings;
+mod frontier;
 
 use crate::body::Density;
 use crate::{fast_map, FastMap};
@@ -24,13 +25,13 @@ use crate::aggregate::{BoxUnion, ReadingSum};
 use crate::body::BodyInput;
 use crate::boundary::EdgeGeometry;
 use crate::budget::{ItemBudget, ItemKind, PassAllowance, WorkProfile};
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::canonical::surface::Chart;
 use crate::canonical::Carrier;
 use crate::checked_fit::CheckedFit;
 use crate::context::{Eval, Work};
 use crate::edges::measure_edge;
-use crate::face::{FaceInput, FaceResult, Verdict};
+use crate::face::{FaceInput, FaceNeeds, FaceResult, Verdict};
 use crate::failure::{settle, Missing, Outcome};
 use crate::geom::Aabb;
 use crate::loss::MeasureLossCode;
@@ -45,10 +46,7 @@ use crate::select::Selection;
 use crate::surface::SurfaceInput;
 use crate::value::{Quantity, Scalar, Unavailable, Unit};
 use crate::witness::WitnessInput;
-use cut::{
-    measure_witness_neighbourhood, measured_until, measured_until_weighted, BodyReads, Every,
-    FaceCut, MeasureRun,
-};
+use cut::{measure_witness_neighbourhood, BodyReads, FaceCut, MeasureRun};
 
 /// The document a measurement pass reads.
 #[derive(Clone, Copy)]
@@ -516,15 +514,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
         }
         for face in &needed_faces {
             if let Some(face) = self.owners.face(face) {
-                for loop_id in face.loops.stated() {
-                    if let Some(face_loop) = self.owners.loop_(loop_id.as_str()) {
-                        for coedge in face_loop.coedges() {
-                            if let Some(coedge) = self.owners.coedge(coedge.as_str()) {
-                                needed_edges.insert(coedge.edge.as_str());
-                            }
-                        }
-                    }
-                }
+                needed_edges.extend(self.owners.face_edges(face));
             }
         }
         (needed_faces, needed_edges)
@@ -908,11 +898,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
 
                 scope: Some(&empty_scope),
                 transform: &|body: &str| empty_composed.get(body).copied().flatten(),
-                placement: &|body: Option<&str>| {
-                    body.and_then(|body| empty_placements.get(body))
-                        .cloned()
-                        .unwrap_or(Ok(Placement::identity()))
-                },
+                placement: &|body: Option<&str>| placement_in(&empty_placements, body),
             };
             for id in selected_surfaces {
                 if !emitted_surfaces.contains(id) {
@@ -964,11 +950,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             edge_body_override,
             reads,
         } = input;
-        let placement_of = |body: Option<&str>| -> Outcome<Placement> {
-            body.and_then(|body| placements.get(body))
-                .cloned()
-                .unwrap_or(Ok(Placement::identity()))
-        };
+        let placement_of = |body: Option<&str>| placement_in(placements, body);
 
         let surfaces = SurfaceInput {
             owners: &self.owners,
@@ -991,23 +973,21 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             .into_iter()
             .filter_map(|edge_id| owners.edge(edge_id).map(|edge| (edge_id, edge)))
             .collect();
-        let measured_edges = measured_in_order(
+        let measured_edges = MeasureRun {
             ctx,
             pass,
-            ItemKind::Edge,
-            cadmpeg_core::parallelism(),
-            &needed_edges,
-            |ctx, slice, &(edge_id, edge)| {
-                let eval = Eval {
-                    ctx,
-                    index,
-                    work: slice,
-                };
-                let placement =
-                    placement_of(edge_body_override.or_else(|| owners.edge_body(edge_id)));
-                measure_edge(&eval, owners, edge, &placement, Work::Row)
-            },
-        )?;
+            kind: ItemKind::Edge,
+            workers: cadmpeg_core::parallelism(),
+        }
+        .measure_all(&needed_edges, |ctx, slice, &(edge_id, edge)| {
+            let eval = Eval {
+                ctx,
+                index,
+                work: slice,
+            };
+            let placement = placement_of(edge_body_override.or_else(|| owners.edge_body(edge_id)));
+            measure_edge(&eval, owners, edge, &placement, Work::Row)
+        })?;
         let mut edges: FastMap<&'ir str, EdgeGeometry<'ir>> =
             crate::fast_map_with_capacity(needed_edges.len());
         for (&(edge_id, _), (geometry, _)) in needed_edges.iter().zip(measured_edges) {
@@ -1050,7 +1030,7 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                     .filter(|_| need_flux)
                     .and_then(|body| flux_origins.get(body).copied()),
             };
-            input.measure(&eval, face)
+            input.measure(&eval, face, FaceNeeds::Report)
         };
         let workers = cadmpeg_core::parallelism();
         let mut faces: FastMap<&'ir str, FaceResult<'ir>> =
@@ -1069,12 +1049,15 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                 .filter_map(|face_id| owners.face(face_id).map(|face| (face_id, face)))
                 .collect();
             let cut = FaceCut::new(body_reads, owners, &edges, body, &body_faces);
-            let measured = measured_until(
+            let measured = MeasureRun {
                 ctx,
                 pass,
-                ItemKind::Face,
+                kind: ItemKind::Face,
                 workers,
+            }
+            .measure_until_weighted(
                 &body_faces,
+                |_| 0,
                 |ctx, slice, item| measure_face(cut.needs_flux(item.1), ctx, slice, item),
                 cut.clone(),
             )?;
@@ -1094,20 +1077,15 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                     cut.witnessed(),
                     &mut faces,
                     |missing| {
-                        let measured = measured_until_weighted(
-                            MeasureRun {
-                                ctx,
-                                pass,
-                                kind: ItemKind::Face,
-                                workers,
-                            },
-                            missing,
-                            |&(_, face)| face_weight(owners, face),
-                            |ctx, slice, item| {
-                                measure_face(cut.needs_flux(item.1), ctx, slice, item)
-                            },
-                            Every,
-                        )?;
+                        let measured = MeasureRun {
+                            ctx,
+                            pass,
+                            kind: ItemKind::Face,
+                            workers,
+                        }
+                        .measure_all(missing, |ctx, slice, item| {
+                            measure_face(cut.needs_flux(item.1), ctx, slice, item)
+                        })?;
                         Ok(measured.into_iter().map(|(result, _)| result).collect())
                     },
                 )?;
@@ -1123,13 +1101,17 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                             .is_some_and(|body| crate::face::can_open_shell(owners, face, body))
                     })
                     .collect();
-                let measured = measured_faces_in_order(
+                let measured = MeasureRun {
                     ctx,
                     pass,
+                    kind: ItemKind::Face,
                     workers,
+                }
+                .measure_until_weighted(
                     &remaining,
                     |&(_, face)| face_weight(owners, face),
                     |ctx, slice, item| measure_face(false, ctx, slice, item),
+                    cut::Every,
                 )?;
                 for (&(id, _), (result, _)) in remaining.iter().zip(measured) {
                     faces.insert(id, result);
@@ -1141,33 +1123,22 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
                 .into_iter()
                 .filter_map(|face_id| owners.face(face_id).map(|face| (face_id, face)))
                 .collect();
-        let measured_faces = measured_faces_in_order(
+        let measured_faces = MeasureRun {
             ctx,
             pass,
+            kind: ItemKind::Face,
             workers,
+        }
+        .measure_until_weighted(
             &needed_faces,
             |&(_, face)| face_weight(owners, face),
             |ctx, slice, item| measure_face(true, ctx, slice, item),
+            cut::Every,
         )?;
         for (&(face_id, _), (result, _)) in needed_faces.iter().zip(measured_faces) {
             faces.insert(face_id, result);
         }
-        let witness_slice = pass.face_slice();
-        WitnessInput {
-            owners: &self.owners,
-            edges: &edges,
-            pass,
-            eval: Eval {
-                ctx,
-                index: &self.owners.index,
-                work: &witness_slice,
-            },
-            placements,
-        }
-        .run(&mut faces)?;
-        if let Some(limit) = ctx.resource_refusal() {
-            return Err(limit.into());
-        }
+        self.run_witnesses(ctx, pass, &edges, placements, &mut faces)?;
 
         let face_out: Vec<FaceMeasures> = face_rows
             .iter()
@@ -1196,6 +1167,31 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             surface_out,
             faces,
         })
+    }
+
+    fn run_witnesses(
+        &self,
+        ctx: &DecodeContext<'_>,
+        pass: &PassAllowance,
+        edges: &FastMap<&'ir str, EdgeGeometry<'ir>>,
+        placements: &FastMap<&'ir str, Outcome<Placement>>,
+        faces: &mut FastMap<&'ir str, FaceResult<'ir>>,
+    ) -> Result<bool, ResourceLimit> {
+        let slice = pass.face_slice();
+        WitnessInput {
+            owners: &self.owners,
+            edges,
+            pass,
+            eval: Eval {
+                ctx,
+                index: &self.owners.index,
+                work: &slice,
+            },
+            placements,
+        }
+        .run(faces)?;
+        let exhausted = slice.exhausted();
+        ctx.resource_refusal().map_or(Ok(exhausted), Err)
     }
 
     fn finish_report(
@@ -1315,19 +1311,24 @@ impl<'a, 'ir> MeasureSession<'a, 'ir> {
             |aabb: Option<Aabb>, other: Aabb| Some(aabb.map_or(other, |aabb| aabb.union(other)));
         let mut aabb: Option<Aabb> = None;
         for edge in self.owners.body_edges(body) {
+            if self.owners.is_seam_edge(edge) {
+                continue;
+            }
             if let Some(Ok(curve_box)) = edges.get(edge).map(|geometry| &geometry.bbox) {
                 aabb = union(aabb, curve_box.aabb);
             }
         }
         if let Ok(placement) = placement {
-            for point in self.owners.body_vertex_points(body) {
-                aabb = union(aabb, Aabb::of_point(placement.point(point)));
-            }
             if aabb.is_none() {
                 for face in self.owners.body_faces(body) {
                     if let Some(carrier_box) = self.carrier_box(face, *placement) {
                         aabb = union(aabb, carrier_box);
                     }
+                }
+            }
+            if aabb.is_none() {
+                for point in self.owners.body_vertex_points(body) {
+                    aabb = union(aabb, Aabb::of_point(placement.point(point)));
                 }
             }
         }
@@ -1742,37 +1743,13 @@ fn faces_by_inverted_boundary<'ir>(
     order
 }
 
-fn measured_in_order<'i, I: Sync, T: Send>(
-    ctx: &DecodeContext<'_>,
-    pass: &PassAllowance,
-    kind: ItemKind,
-    workers: usize,
-    items: &'i [I],
-    measure: impl Fn(&DecodeContext<'_>, &ItemBudget<'_>, &'i I) -> Result<T, ResourceLimit> + Sync,
-) -> Result<Vec<(T, bool)>, ResourceLimit> {
-    measured_until(ctx, pass, kind, workers, items, measure, Every)
-}
-
-pub(super) fn measured_faces_in_order<'i, I: Sync, T: Send>(
-    ctx: &DecodeContext<'_>,
-    pass: &PassAllowance,
-    workers: usize,
-    items: &'i [I],
-    weigh: impl Fn(&I) -> u64,
-    measure: impl Fn(&DecodeContext<'_>, &ItemBudget<'_>, &'i I) -> Result<T, ResourceLimit> + Sync,
-) -> Result<Vec<(T, bool)>, ResourceLimit> {
-    measured_until_weighted(
-        MeasureRun {
-            ctx,
-            pass,
-            kind: ItemKind::Face,
-            workers,
-        },
-        items,
-        weigh,
-        measure,
-        Every,
-    )
+pub(super) fn placement_in(
+    placements: &FastMap<&str, Outcome<Placement>>,
+    body: Option<&str>,
+) -> Outcome<Placement> {
+    body.and_then(|body| placements.get(body))
+        .cloned()
+        .unwrap_or(Ok(Placement::identity()))
 }
 
 pub(super) fn face_weight(owners: &Owners<'_, '_>, face: &Face) -> u64 {

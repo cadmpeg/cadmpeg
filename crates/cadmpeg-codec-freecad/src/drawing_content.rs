@@ -5,7 +5,7 @@ mod dimension;
 mod reference;
 mod svg;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -14,11 +14,12 @@ use cadmpeg_ir::drawings::{DrawingDefinition, SheetSize, TitleBlockField};
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::loss::FreecadLossCode;
+use crate::native::stored_property;
 use crate::native::{ObjectRecord, PropertyRecord};
 
-pub(crate) use dimension::Measurement;
+use crate::annotation::pmi::Measurement;
 
-type Properties<'a> = BTreeMap<&'a str, Vec<&'a PropertyRecord>>;
+type Properties<'a> = HashMap<&'a str, Vec<&'a PropertyRecord>>;
 
 pub(super) fn transfer(
     ctx: &DecodeContext<'_>,
@@ -28,13 +29,7 @@ pub(super) fn transfer(
     entries: &BTreeMap<String, View<'_>>,
     losses: &mut Vec<LossNote>,
 ) -> Result<BTreeMap<String, Measurement>, CodecError> {
-    let mut indexed = Properties::new();
-    for record in properties {
-        indexed
-            .entry(record.owner.as_str())
-            .or_default()
-            .push(record);
-    }
+    let indexed = crate::native::properties_by_owner(properties);
     let properties = &indexed;
     for drawing in &mut ir.model.drawings {
         let Some(owner) = drawing
@@ -66,7 +61,7 @@ pub(super) fn transfer(
             }
         }
     }
-    dimension::measure(ctx, ir, objects, properties, entries, losses)
+    dimension::measure(ir, objects, properties, entries, losses)
 }
 
 fn template(
@@ -78,8 +73,8 @@ fn template(
     fields: &[TitleBlockField],
     losses: &mut Vec<LossNote>,
 ) -> Result<Option<cadmpeg_ir::drawings::TemplateGeometry>, CodecError> {
-    let result = property(properties, owner, "PageResult")?
-        .or(property(properties, owner, "Template")?)
+    let result = property(properties, owner, "PageResult")
+        .or(property(properties, owner, "Template"))
         .filter(|property| property.type_name == "App::PropertyFileIncluded")
         .ok_or_else(|| CodecError::malformed("no SVG PageResult"))?;
     let names = result.side_entries();
@@ -104,18 +99,6 @@ fn property<'a>(
     properties: &Properties<'a>,
     owner: &str,
     name: &str,
-) -> Result<Option<&'a PropertyRecord>, CodecError> {
-    let mut selected = properties
-        .get(owner)
-        .into_iter()
-        .flatten()
-        .copied()
-        .filter(|property| property.name == name);
-    let result = selected.next();
-    if selected.next().is_some() {
-        return Err(CodecError::malformed(format_args!(
-            "duplicate {owner}.{name}"
-        )));
-    }
-    Ok(result)
+) -> Option<&'a PropertyRecord> {
+    stored_property(properties.get(owner)?, name)
 }

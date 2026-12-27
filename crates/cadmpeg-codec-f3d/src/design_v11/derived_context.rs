@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The links of derived features to their source documents, and those that the
-//! decoder reads from a `DerivedContext` record (f3d.md §1.5) or from version `3`
-//! of an `ExternalDerived` record (f3d-open-items.md, DR-4548).
+//! decoder reads from a `DerivedContext` record (f3d.md §1.5) or from versions `0`
+//! to `3` of an `ExternalDerived` record (f3d-open-items.md, DR-4548 and DR-4764).
 
 use std::borrow::Cow;
 use std::collections::btree_map::Entry;
@@ -44,7 +44,7 @@ pub(super) const UNREAD_ASSOCIATIVITY: &str = "the associativity of the link";
 /// The reading of the record itself, on which each link rests.
 fn read_form(context: &DesignDerivedContext) -> &'static str {
     if context.external_derived {
-        "the derive record is read in the layout that version 3 of its type is assumed to select (DR-4548)"
+        "the derive record is read in the layout that its `history.external-derive-layout-assumed` loss states"
     } else {
         "the derive record is read in the form that the version of its base type is assumed to select"
     }
@@ -160,12 +160,7 @@ pub(crate) fn derived_origin(
     associative: Option<bool>,
     native_ref: Option<Identity>,
 ) -> StoredOrigin {
-    let document = |definition| {
-        Some(DefinitionRef {
-            definition,
-            configuration: None,
-        })
-    };
+    let document = |definition| Some(DefinitionRef::new(definition));
     let (source, document) = match source {
         LinkSource::Elements(source) => (Some(source), None),
         LinkSource::Document(definition) => (None, document(definition)),
@@ -181,11 +176,9 @@ pub(crate) fn derived_origin(
     StoredOrigin::Linked(Box::new(Link {
         source,
         document,
-        transform: None,
-        scale: None,
         associative,
-        state: None,
         native_ref,
+        ..Link::new()
     }))
 }
 
@@ -200,10 +193,9 @@ pub(crate) fn source_selection(
     definition: &ProductDefinitionId,
 ) -> Option<SetSelection> {
     let context = || {
-        Some(PickContext::Definition(DefinitionRef {
-            definition: definition.clone(),
-            configuration: None,
-        }))
+        Some(PickContext::Definition(DefinitionRef::new(
+            definition.clone(),
+        )))
     };
     let mut picks = Vec::with_capacity(bodies.len() + sketches.len());
     let mut seen_bodies = BTreeSet::new();
@@ -212,16 +204,12 @@ pub(crate) fn source_selection(
             continue;
         }
         picks.push(Picked {
-            target: PickTarget::Native { within: None },
             context: context(),
             native: Some(NativeName {
                 codec: cadmpeg_ir::codec_id!("f3d"),
                 value: NativeNameValue::Integers(vec![i64::try_from(*target).ok()?]),
             }),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         });
     }
     let mut seen_sketches = BTreeSet::new();
@@ -230,13 +218,8 @@ pub(crate) fn source_selection(
             continue;
         }
         picks.push(Picked {
-            target: PickTarget::Sketch(sketch.clone()),
             context: context(),
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Sketch(sketch.clone()))
         });
     }
     if picks.is_empty() {

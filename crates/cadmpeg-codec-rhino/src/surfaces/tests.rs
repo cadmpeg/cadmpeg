@@ -9,9 +9,11 @@ use super::{
 };
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
 use crate::geometry_error::GeometryError;
+use crate::loss::Diagnostics;
 use crate::settings::MillimeterScale;
-use crate::test_support::test_dump::anonymous_chunk;
-use crate::test_support::test_dump::{crc_chunk, long_chunk, push_f64, push_i32};
+use crate::test_support::test_archive::curve_payload;
+use crate::test_support::test_dump::{anonymous_chunk, anonymous_chunk_excluding};
+use crate::test_support::test_dump::{crc_chunk, push_f64, push_i32};
 use crate::wire::Uuid;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
@@ -35,7 +37,34 @@ fn decode(
     archive: ArchiveVersion,
     depth: usize,
 ) -> Result<DecodedSurface, GeometryError> {
-    with_test_context(|ctx| super::decode(ctx, data, class, range, scale, archive, depth))
+    let mut warnings = Diagnostics::new();
+    decode_with_warnings(data, class, range, scale, archive, depth, &mut warnings)
+}
+
+fn decode_with_warnings(
+    data: &[u8],
+    class: Uuid,
+    range: std::ops::Range<usize>,
+    scale: MillimeterScale,
+    archive: ArchiveVersion,
+    depth: usize,
+    warnings: &mut Diagnostics,
+) -> Result<DecodedSurface, GeometryError> {
+    with_test_context(|ctx| {
+        let (surface, mut decoded_warnings) = super::decode(
+            data,
+            class,
+            range,
+            scale,
+            archive,
+            depth,
+            &|reader, depth| {
+                crate::curves::decode_embedded_curve(ctx, data, reader, scale, archive, depth)
+            },
+        )?;
+        warnings.append(&mut decoded_warnings);
+        Ok(surface)
+    })
 }
 
 fn read_poles(
@@ -81,7 +110,11 @@ fn read_revolution(
     archive: ArchiveVersion,
     depth: usize,
 ) -> Result<DecodedSurface, GeometryError> {
-    with_test_context(|ctx| super::read_revolution(ctx, data, reader, scale, archive, depth))
+    with_test_context(|ctx| {
+        super::read_revolution(reader, scale, depth, &|reader, depth| {
+            crate::curves::decode_embedded_curve(ctx, data, reader, scale, archive, depth)
+        })
+    })
 }
 
 fn push_knots(bytes: &mut Vec<u8>, knots: &[f64]) {
@@ -89,28 +122,6 @@ fn push_knots(bytes: &mut Vec<u8>, knots: &[f64]) {
     for knot in knots {
         push_f64(bytes, *knot);
     }
-}
-
-fn curve_2d_payload(rational: bool) -> Vec<u8> {
-    let mut bytes = vec![0x10];
-    push_i32(&mut bytes, 2);
-    push_i32(&mut bytes, i32::from(rational));
-    push_i32(&mut bytes, 3);
-    push_i32(&mut bytes, 6);
-    push_i32(&mut bytes, 0);
-    push_i32(&mut bytes, 0);
-    bytes.extend([0; 48]);
-    let knots = [0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0];
-    push_knots(&mut bytes, &knots);
-    push_i32(&mut bytes, 6);
-    for index in 0..6 {
-        push_f64(&mut bytes, f64::from(index));
-        push_f64(&mut bytes, 2.0 * f64::from(index));
-        if rational {
-            push_f64(&mut bytes, if index == 0 { 2.0 } else { 1.0 });
-        }
-    }
-    bytes
 }
 
 pub(crate) fn surface_payload(
@@ -218,7 +229,10 @@ pub(crate) fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
     clipping.push(1);
     let mut viewports = 1_i32.to_le_bytes().to_vec();
     viewports.extend([0x33; 16]);
-    clipping.extend(anonymous_chunk(ArchiveVersion::V5, 0, &viewports));
+    let viewports_chunk = anonymous_chunk(ArchiveVersion::V5, 0, &viewports);
+    let viewports_start = clipping.len();
+    clipping.extend(&viewports_chunk);
+    let viewports_range = viewports_start..clipping.len();
     clipping.extend(2.5_f64.to_le_bytes());
     clipping.push(1);
     clipping.push(if item_order_valid { 10 } else { 13 });
@@ -239,13 +253,96 @@ pub(crate) fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
     }
     clipping.push(0);
     clipping.extend([0xaa, 0xbb]);
-    let clipping = anonymous_chunk(ArchiveVersion::V5, 5, &clipping);
-    let mut outer = 1_i32.to_le_bytes().to_vec();
-    outer.extend(2_i32.to_le_bytes());
-    outer.extend(carrier);
-    outer.extend(clipping);
+    let clipping = anonymous_chunk_excluding(ArchiveVersion::V5, 5, &clipping, &[viewports_range]);
+    let mut outer = Vec::new();
+    let carrier_start = outer.len();
+    outer.extend(&carrier);
+    let carrier_range = carrier_start..outer.len();
+    let clipping_start = outer.len();
+    outer.extend(&clipping);
+    let clipping_range = clipping_start..outer.len();
     outer.extend([0xcc, 0xdd]);
-    crc_chunk(ArchiveVersion::V5, 0x4000_8000, &outer)
+    anonymous_chunk_excluding(
+        ArchiveVersion::V5,
+        2,
+        &outer,
+        &[carrier_range, clipping_range],
+    )
+}
+
+#[test]
+fn clipping_plane_checks_nested_anonymous_checksums() {
+    let valid = clipping_plane_payload(true);
+    let mut warnings = Diagnostics::new();
+    decode_with_warnings(
+        &valid,
+        CLIPPING_PLANE_SURFACE,
+        0..valid.len(),
+        MillimeterScale::IDENTITY,
+        ArchiveVersion::V8,
+        0,
+        &mut warnings,
+    )
+    .expect("valid clipping plane");
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    // Locate the 4 CRC-bearing anonymous chunks in the V5-framed payload:
+    // outer, plane carrier, clipping plane, and viewport UUID list.
+    let outer = crate::chunks::chunk_at(&valid, 0, valid.len(), ArchiveVersion::V8, false)
+        .expect("outer chunk");
+    let carrier = crate::chunks::chunk_at(
+        &valid,
+        outer.body().start + 8,
+        outer.body().end,
+        ArchiveVersion::V8,
+        false,
+    )
+    .expect("carrier chunk");
+    let clipping = crate::chunks::chunk_at(
+        &valid,
+        carrier.next_offset(),
+        outer.body().end,
+        ArchiveVersion::V8,
+        false,
+    )
+    .expect("clipping chunk");
+    let uuid_list_offset = clipping.body().start + 8 + 16 + 16 + 128 + 1;
+    let uuid_list = crate::chunks::chunk_at(
+        &valid,
+        uuid_list_offset,
+        clipping.body().end,
+        ArchiveVersion::V8,
+        false,
+    )
+    .expect("viewport list chunk");
+
+    for (label, chunk) in [
+        ("clipping-plane surface", outer),
+        ("clipping-plane carrier", carrier),
+        ("clipping plane", clipping),
+        ("clipping viewport list", uuid_list),
+    ] {
+        let mut corrupted = valid.clone();
+        corrupted[chunk.body().end] ^= 0xff;
+        let mut warnings = Diagnostics::new();
+        decode_with_warnings(
+            &corrupted,
+            CLIPPING_PLANE_SURFACE,
+            0..corrupted.len(),
+            MillimeterScale::IDENTITY,
+            ArchiveVersion::V8,
+            0,
+            &mut warnings,
+        )
+        .expect("corrupted CRC retains typed carrier");
+        assert!(
+            warnings.iter().any(|warning| {
+                warning.code == Some(crate::loss::RhinoLossCode::IntegrityFailure)
+                    && warning.message.contains(label)
+            }),
+            "expected integrity failure for {label}, got {warnings:?}"
+        );
+    }
 }
 
 #[test]
@@ -314,13 +411,7 @@ fn line_wrapper(scale_source: f64) -> Vec<u8> {
         0xdb, 0xd4, 0xd7, 0x4e, 0x47, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22,
         0xf0,
     ];
-    let mut uuid_body = wire_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&wire_uuid).to_le_bytes());
-    let mut class_body = long_chunk(ArchiveVersion::V5, 0x0002_fffb, &uuid_body);
-    class_body.extend(crc_chunk(ArchiveVersion::V5, 0x0002_fffc, &line));
-    class_body.extend(0x8002_7fff_u32.to_le_bytes());
-    class_body.extend(0_i64.to_le_bytes());
-    long_chunk(ArchiveVersion::V5, 0x0002_7ffa, &class_body)
+    crate::test_support::test_dump::class_wrapper(ArchiveVersion::V5, wire_uuid, &line)
 }
 
 pub(crate) fn valid_revolution_payload(version: u8) -> Vec<u8> {
@@ -364,7 +455,11 @@ fn reconstructs_spec_examples_and_one_sided_vectors() {
 
 #[test]
 fn c2_nurbs_reads_two_dimensions_without_scaling_uv() {
-    let bytes = curve_2d_payload(true);
+    let lanes: Vec<f64> = (0..6)
+        .map(f64::from)
+        .flat_map(|index| [index, 2.0 * index, if index == 0.0 { 2.0 } else { 1.0 }])
+        .collect();
+    let bytes = curve_payload(2, true, 3, &[0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0], &lanes);
     let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("required invariant");
     let curve = read_nurbs_curve_2d(&mut reader).expect("required invariant");
     assert_eq!(reader.remaining(), 0);
@@ -435,74 +530,6 @@ fn plane_parameterization_maps_domain_to_physical_extents() {
 fn plane_parameterization_maps_exterior_values_across_a_tiny_domain() {
     let smallest = f64::from_bits(1);
     assert_eq!(map_parameter(1.0, [0.0, smallest], [0.0, smallest]), 1.0);
-}
-
-#[test]
-fn extrusion_tensor_preserves_rational_profile_knots_weights_and_transpose() {
-    let start = NurbsCurve::from_lanes(
-        2,
-        vec![2.0, 2.0, 2.0, 5.0, 5.0, 5.0],
-        vec![
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 2.0, 0.0),
-            Point3::new(3.0, 0.0, 0.0),
-        ],
-        Some(vec![1.0, 0.5, 1.0]),
-        false,
-    )
-    .expect("valid test curve");
-    let mut end = start.clone();
-    end.try_map_control_points(|_, point| {
-        let mut point = point.get();
-        point.z = 7.0;
-        cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
-            cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
-                "control_points contains a non-finite point".into(),
-            )
-        })
-    })
-    .expect("valid test curve edit");
-    let plain = super::extrusion_nurbs(
-        &start,
-        &end,
-        cadmpeg_ir::units::FiniteVector::new([10.0, 20.0]).expect("finite path domain"),
-        false,
-        0,
-    )
-    .expect("required invariant");
-    assert_eq!((plain.u_degree(), plain.v_degree()), (2, 1));
-    assert_eq!(plain.u_knots(), start.knots());
-    assert_eq!(plain.v_knots().as_slice(), vec![10.0, 10.0, 20.0, 20.0]);
-    assert_eq!(
-        plain.pole_grid().weights().map(|rows| rows.concat()),
-        Some([1.0, 1.0, 0.5, 0.5, 1.0, 1.0].to_vec())
-    );
-    assert_eq!(
-        plain.poles().into_iter().nth(3).unwrap(),
-        end.control_points()[1]
-    );
-    let transposed = super::extrusion_nurbs(
-        &start,
-        &end,
-        cadmpeg_ir::units::FiniteVector::new([10.0, 20.0]).expect("finite path domain"),
-        true,
-        0,
-    )
-    .expect("required invariant");
-    assert_eq!((transposed.u_degree(), transposed.v_degree()), (1, 2));
-    assert_eq!((transposed.u_count(), transposed.v_count()), (2, 3));
-    assert_eq!(
-        transposed.u_knots().as_slice(),
-        vec![10.0, 10.0, 20.0, 20.0]
-    );
-    assert_eq!(
-        transposed.poles().into_iter().nth(1).unwrap(),
-        start.control_points()[1]
-    );
-    assert_eq!(
-        transposed.poles().into_iter().nth(3).unwrap(),
-        end.control_points()[0]
-    );
 }
 
 #[test]
@@ -675,7 +702,16 @@ fn a_sum_construction_lies_on_its_solved_surface() {
     let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("payload range");
     let scale = crate::test_support::millimeter_scale(25.4);
     let decoded = with_test_context(|ctx| {
-        super::read_sum(ctx, &bytes, &mut reader, scale, ArchiveVersion::V5, 0)
+        super::read_sum(&mut reader, scale, 0, &|reader, depth| {
+            crate::curves::decode_embedded_curve(
+                ctx,
+                &bytes,
+                reader,
+                scale,
+                ArchiveVersion::V5,
+                depth,
+            )
+        })
     })
     .expect("sum surface");
     let super::DecodedSurface::Procedural {

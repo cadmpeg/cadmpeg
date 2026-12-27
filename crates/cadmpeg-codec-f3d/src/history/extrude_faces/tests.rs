@@ -53,17 +53,18 @@ fn fixture(nested: bool) -> Fixture {
     let mut other = faces[0].clone();
     other.id = FaceId::mint("f3d:brep:entity#11").unwrap();
     other.surface = cadmpeg_ir::ids::SurfaceId::mint("test:model:surface#other").unwrap();
-    let blank = |id: &cadmpeg_ir::ids::SurfaceId| Surface {
-        id: id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-            PlaneSurface::try_new(
-                Point3::new(0.0, 0.0, 0.0),
-                Vector3::new(0.0, 0.0, 1.0),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        )),
-        source_object: None,
+    let blank = |id: &cadmpeg_ir::ids::SurfaceId| {
+        Surface::new(
+            id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+            )),
+        )
     };
     let mut surfaces = vec![plane(&blank(&faces[0].surface), 2.0)];
     if !nested {

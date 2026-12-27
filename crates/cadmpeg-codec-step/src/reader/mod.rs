@@ -177,6 +177,9 @@ impl<'ctx, 'arena> StepDecodeSession<'ctx, 'arena> {
                 crate::parse::ParseDiagnosticKind::RecordOmitted => {
                     (StepLossCode::ParseRecordOmitted, "data_record")
                 }
+                crate::parse::ParseDiagnosticKind::SectionEntryOmitted => {
+                    (StepLossCode::ParseRecordOmitted, "section_entry")
+                }
                 crate::parse::ParseDiagnosticKind::PreambleOmitted => {
                     (StepLossCode::ParsePreambleOmitted, "preamble")
                 }
@@ -513,6 +516,7 @@ fn decode_exchange_mode(
             session.ctx,
         )?;
         session.charge_pending_ir_entities("step_validation_decode")?;
+        let mut counts = pmi::counts::decode(exchange, &product.value, &session.ir, session.ctx)?;
         let mut validation = validation::decode(
             exchange,
             &geometry.value,
@@ -520,7 +524,10 @@ fn decode_exchange_mode(
             &product.value.product_definition_ids_by_shape,
             &mut session.ir,
             session.ctx,
+            &counts.claims,
         )?;
+        validation.claims.append(counts.claims);
+        validation.losses.append(&mut counts.losses);
         let mut user_attributes = user_attributes::decode(
             exchange,
             &product.value,
@@ -574,7 +581,11 @@ fn decode_exchange_mode(
             exchange,
             &geometry.value,
             &product.value.product_definition_ids_by_shape,
-            &pmi.value.flat_items(),
+            &drawing::Items {
+                annotations: &pmi.value.flat_items(),
+                folded: &pmi.value.folded,
+                bodies: &topology.value.body_by_root,
+            },
             &mut session.ir,
             session.ctx,
         )?;
@@ -829,12 +840,12 @@ fn decode_exchange_mode(
             opaque,
             session.ctx,
         )?;
-        // discarded-value: each part's loss is reported when it is given up.
-        let _ = GivenUpPart::commit_all(
+        GivenUpPart::commit_all(
             given_up.into_iter().chain(instances),
             session.ctx,
             &mut session.ir,
             &mut source_fidelity,
+            &mut Vec::new(),
         )?;
     }
     let coverage = &mut session.body.coverage;
@@ -1361,12 +1372,10 @@ fn step_source_id(id: u64) -> cadmpeg_core::text::NonBlankString {
 }
 
 fn step_source_association(id: u64) -> SourceObjectAssociation {
-    SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
-        object_id: step_source_id(id),
-        instance_path: Vec::new(),
-    }
+    SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
+        step_source_id(id),
+    )
 }
 
 fn retains_carrier(identity: &str, removed_closure: &ClosureIds, protected: &ClosureIds) -> bool {

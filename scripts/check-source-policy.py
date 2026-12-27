@@ -58,6 +58,14 @@ if _LAYERS_SPEC is None or _LAYERS_SPEC.loader is None:
 _MODULE_LAYERS = importlib.util.module_from_spec(_LAYERS_SPEC)
 sys.modules[_LAYERS_SPEC.name] = _MODULE_LAYERS
 _LAYERS_SPEC.loader.exec_module(_MODULE_LAYERS)
+_LITERALS_SPEC = importlib.util.spec_from_file_location(
+    "source_policy_record_literals", Path(__file__).with_name("record_literals.py")
+)
+if _LITERALS_SPEC is None or _LITERALS_SPEC.loader is None:
+    raise SystemExit("cannot load the record literal rules")
+_RECORD_LITERALS = importlib.util.module_from_spec(_LITERALS_SPEC)
+sys.modules[_LITERALS_SPEC.name] = _RECORD_LITERALS
+_LITERALS_SPEC.loader.exec_module(_RECORD_LITERALS)
 CODEC_CRATE_PREFIX = _CODEC_FAMILIES.CODEC_CRATE_PREFIX
 CODEC_FORMATS = {
     owner.path.parts[1]: fmt for fmt, owner in _DIALECTS.GENERATED_ID_OWNERS.items()
@@ -487,6 +495,20 @@ def scan_module_layers(sources: dict[Path, str], crate_dirs: tuple[Path, ...] | 
     for crate in sorted(crates):
         findings += _MODULE_LAYERS.scan_crate(ROOT, crate, crates[crate])
     return [Finding("module_layers", *finding) for finding in findings]
+
+
+def scan_record_literals(sources: dict[Path, str], crate_dirs: tuple[Path, ...] | None = None) -> list[Finding]:
+    """Reject a literal that names every field of a record with optional ones."""
+    wanted = None if crate_dirs is None else {path.name for path in crate_dirs}
+    findings = []
+    for path, source in sources.items():
+        relative = relative_path(path)
+        parts = Path(relative).parts
+        if len(parts) < 3 or parts[0] != "crates" or (wanted is not None and parts[1] not in wanted):
+            continue
+        findings += [Finding("record_literals", relative, *finding)
+                     for finding in _RECORD_LITERALS.scan(source)]
+    return findings
 
 
 @cached_analysis
@@ -1010,6 +1032,7 @@ def scan_wrapping_arithmetic(path: Path, source: str, code: str) -> list[Finding
 
 
 PORTABLE_MATH_ROOTS = (
+    "crates/cadmpeg-check/src/",
     "crates/cadmpeg-codec-usd/src/",
     "crates/cadmpeg-ir/src/",
     "crates/cadmpeg-tessellate/src/",
@@ -2910,6 +2933,7 @@ def check_source(
                 tasks.append(("placement_bucket", c_paths))
                 tasks.append(("module_visibility_bucket", (crate_dir,)))
                 tasks.append(("module_layers_bucket", (crate_dir,)))
+                tasks.append(("record_literals_bucket", (crate_dir,)))
             if _TASK_NATIVE_BYTE_RG is not None:
                 for chunk in _lpt_path_chunks(sorted(_TASK_NATIVE_BYTE_RG & set(sources)), sources, min(workers, 4)):
                     tasks.append(("native_byte_chunk", chunk))
@@ -2923,7 +2947,7 @@ def check_source(
                 if key != "caps_bucket":
                     tasks.append((f"extra:{key}", ()))
             for name in SOURCE_SCANS:
-                if name in {"placement", "module_visibility", "module_layers", "evaluation_refusals", "native_byte_fields"}:
+                if name in {"placement", "module_visibility", "module_layers", "record_literals", "evaluation_refusals", "native_byte_fields"}:
                     continue
                 tasks.append((name, ()))
             gc.freeze()
@@ -2976,6 +3000,7 @@ SOURCE_SCANS = {
     "native_byte_fields": lambda sources: scan_native_byte_fields(sources),
     "module_visibility": lambda sources: scan_module_visibility(sources),
     "module_layers": lambda sources: scan_module_layers(sources),
+    "record_literals": lambda sources: scan_record_literals(sources),
     "authoring_paths": lambda sources: scan_authoring_paths(sources),
     "measurement_dependency": lambda sources: scan_measurement_dependency(),
     "json_reads": lambda sources: scan_json_reads(sources),
@@ -3003,6 +3028,8 @@ def run_scan_task(task: tuple[str, object]):
         return scan_module_visibility(_TASK_SOURCES, payload, _TASK_REEXPORT_RG)
     if name == "module_layers_bucket":
         return scan_module_layers(_TASK_SOURCES, payload)
+    if name == "record_literals_bucket":
+        return scan_record_literals(_TASK_SOURCES, payload)
     if name == "native_byte_chunk":
         return scan_native_byte_fields(_TASK_SOURCES, set(payload))
     if name == "eval_split":

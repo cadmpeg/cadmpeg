@@ -18,7 +18,7 @@ pub(super) fn generate(ir: &CadIr) -> serde_json::Value {
     cadmpeg_core::serde_erase::json::from_slice(&generated_bytes(ir)).unwrap()
 }
 
-pub(super) fn body_operation_ir(operation: &serde_json::Value) -> CadIr {
+pub(crate) fn body_operation_ir(operation: &serde_json::Value) -> CadIr {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::body::PatternSeeds;
     use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
@@ -38,22 +38,15 @@ pub(super) fn body_operation_ir(operation: &serde_json::Value) -> CadIr {
     );
     let mut ir = decoded.ir().clone();
     ir.source = None;
-    let selection = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
-            Members::new(vec![Picked {
-                target: PickTarget::FeatureResult(ir.design.features[0].id.clone()),
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }])
+    let selection = Selection::new(
+        Anchor::Input,
+        Picks::Named(
+            Members::new(vec![Picked::new(PickTarget::FeatureResult(
+                ir.design.features[0].id.clone(),
+            ))])
             .unwrap(),
         ),
-        native: None,
-    };
+    );
     match &mut ir.design.features[1].definition.operation {
         FeatureOperation::Pattern(pattern) => {
             let PatternSeeds::Bodies { bodies, .. } = &mut pattern.seeds else {
@@ -205,22 +198,17 @@ pub(super) fn scenario_b_ir() -> cadmpeg_ir::document::CadIr {
                 ..BoundaryUse::whole(edge.entity.clone())
             })
             .collect(),
-        holes: Vec::new(),
+        ..SketchRegion::new()
     };
     let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
         panic!()
     };
     extrude.loops = None;
     extrude.profile.picks = Picks::Named(
-        Members::new(vec![Picked {
-            target: PickTarget::SketchRegion { sketch, region },
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        }])
+        Members::new(vec![Picked::new(PickTarget::SketchRegion {
+            sketch,
+            region,
+        })])
         .unwrap(),
     );
     ir
@@ -242,8 +230,8 @@ fn divided_circle_selects_both_regions() {
         .unwrap()
         .faces()
         .iter()
-        .map(|face| Picked {
-            target: PickTarget::SketchRegion {
+        .map(|face| {
+            Picked::new(PickTarget::SketchRegion {
                 sketch: sketch.clone(),
                 region: SketchRegion {
                     outer: face
@@ -254,15 +242,9 @@ fn divided_circle_selects_both_regions() {
                             ..BoundaryUse::whole(edge.entity.clone())
                         })
                         .collect(),
-                    holes: Vec::new(),
+                    ..SketchRegion::new()
                 },
-            },
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            })
         })
         .collect();
     let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
@@ -301,18 +283,8 @@ fn selected_circle_curve_takes_both_faces() {
     let FeatureOperation::Extrude(extrude) = &mut ir.design.features[1].definition.operation else {
         panic!()
     };
-    extrude.profile.picks = Picks::Named(
-        Members::new(vec![Picked {
-            target: PickTarget::SketchEntity(circle),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        }])
-        .unwrap(),
-    );
+    extrude.profile.picks =
+        Picks::Named(Members::new(vec![Picked::new(PickTarget::SketchEntity(circle))]).unwrap());
     let result = generate(&ir);
     assert_eq!(
         result["features"][1]["profiles"]["loops"]
@@ -612,31 +584,20 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
         panic!()
     };
     plane.inputs.push(ConstructionInput {
-        role: None,
-        reference: Some(InputReference::Picks(Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
-                Members::new(vec![Picked {
-                    target: PickTarget::Entity(TopoName::Generated {
-                        kind: NameKind::Face,
-                        feature,
-                        role: Some(GenerationRole::End),
-                        generator: None,
-                        index: None,
-                    }),
-                    context: None,
-                    native: None,
-                    domain: None,
-                    witness: None,
-                    resolved: None,
-                    resolution: None,
-                }])
+        reference: Some(InputReference::Picks(Selection::new(
+            Anchor::Input,
+            Picks::Named(
+                Members::new(vec![Picked::new(PickTarget::Entity(TopoName::Generated {
+                    kind: NameKind::Face,
+                    feature,
+                    role: Some(GenerationRole::End),
+                    generator: None,
+                    index: None,
+                }))])
                 .unwrap(),
             ),
-            native: None,
-        })),
-        value: None,
-        reversed: None,
+        ))),
+        ..ConstructionInput::new()
     });
     if fillet {
         use cadmpeg_ir::design::dimension::Dimension;
@@ -682,14 +643,6 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
             index: None,
         };
         let pick = Picked {
-            target: PickTarget::Entity(TopoName::Bounded {
-                faces: [end.clone(), side].into_iter().collect(),
-                ends: std::collections::BTreeSet::new(),
-                index: None,
-            }),
-            context: None,
-            native: None,
-            domain: None,
             witness: Some(Witness {
                 point: Some(
                     cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
@@ -699,8 +652,11 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
                 ),
                 ..Witness::default()
             }),
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Entity(TopoName::Bounded {
+                faces: [end.clone(), side].into_iter().collect(),
+                ends: std::collections::BTreeSet::new(),
+                index: None,
+            }))
         };
         let outer_line = ir
             .design
@@ -727,14 +683,6 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
             index: None,
         };
         let outer = Picked {
-            target: PickTarget::Entity(TopoName::Bounded {
-                faces: [end, outer_side].into_iter().collect(),
-                ends: std::collections::BTreeSet::new(),
-                index: None,
-            }),
-            context: None,
-            native: None,
-            domain: None,
             witness: Some(Witness {
                 point: Some(
                     cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
@@ -744,8 +692,11 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
                 ),
                 ..Witness::default()
             }),
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Entity(TopoName::Bounded {
+                faces: [end, outer_side].into_iter().collect(),
+                ends: std::collections::BTreeSet::new(),
+                index: None,
+            }))
         };
         let cadmpeg_ir::design::feature::FeatureOperation::Fillet(value) =
             &mut ir.design.features[4].definition.operation
@@ -755,11 +706,10 @@ fn scenario_c_ir_inner(fillet: bool) -> cadmpeg_ir::document::CadIr {
         let FilletSet::Edges { edges, section, .. } = &mut value.sets[0] else {
             panic!()
         };
-        *edges = Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(Members::new(vec![pick, outer]).unwrap()),
-            native: None,
-        };
+        *edges = Selection::new(
+            Anchor::Input,
+            Picks::Named(Members::new(vec![pick, outer]).unwrap()),
+        );
         section.size = Some(FilletSize::Radius(Dimension::Parameter(radius)));
     }
     ir
@@ -822,22 +772,16 @@ pub(super) fn scenario_chamfer_ir() -> cadmpeg_ir::document::CadIr {
     let Picks::Named(picks) = &edges.picks else {
         panic!()
     };
-    let edges = Selection {
-        at: edges.at.clone(),
-        picks: Picks::Named(Members::new(picks.as_slice().to_vec()).unwrap()),
-        native: None,
-    };
+    let edges = Selection::new(
+        edges.at.clone(),
+        Picks::Named(Members::new(picks.as_slice().to_vec()).unwrap()),
+    );
     let chamfer = Chamfer {
         sets: vec![ChamferSet {
-            edges,
             size: Some(ChamferSize::Distance(radius.clone())),
-            reference: None,
-            flip: None,
-            measure: None,
+            ..ChamferSet::new(edges)
         }],
-        controls: fillet.controls.clone(),
-        native_options: std::collections::BTreeMap::new(),
-        source_settings: std::collections::BTreeMap::new(),
+        ..Chamfer::new(fillet.controls.clone())
     };
     ir.design.features[4].name = Some("Chamfer1".into());
     ir.design.features[4].definition.operation = FeatureOperation::Chamfer(Box::new(chamfer));
@@ -992,7 +936,7 @@ fn revolve_of(sketch: &serde_json::Value) -> CadIr {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::{Limit, Span};
     use cadmpeg_ir::design::ops::swept::Revolve;
-    use cadmpeg_ir::design::options::NativeOptions;
+
     use cadmpeg_ir::design::selection::{
         Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
     };
@@ -1020,28 +964,17 @@ fn revolve_of(sketch: &serde_json::Value) -> CadIr {
     };
     let axis = Construction {
         inputs: vec![ConstructionInput {
-            role: None,
-            reference: Some(InputReference::Picks(Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(
-                    Members::new(vec![Picked {
-                        target: PickTarget::Principal {
-                            entity: PrincipalEntity::YAxis,
-                            container: None,
-                        },
-                        context: None,
-                        native: None,
-                        domain: None,
-                        witness: None,
-                        resolved: None,
-                        resolution: None,
-                    }])
+            reference: Some(InputReference::Picks(Selection::new(
+                Anchor::Input,
+                Picks::Named(
+                    Members::new(vec![Picked::new(PickTarget::Principal {
+                        entity: PrincipalEntity::YAxis,
+                        container: None,
+                    })])
                     .unwrap(),
                 ),
-                native: None,
-            })),
-            value: None,
-            reversed: None,
+            ))),
+            ..ConstructionInput::new()
         }],
         after: vec![],
         solution: None,
@@ -1050,17 +983,12 @@ fn revolve_of(sketch: &serde_json::Value) -> CadIr {
         resolved_in: std::collections::BTreeMap::new(),
     };
     ir.design.features[1].definition.operation = FeatureOperation::Revolve(Box::new(Revolve {
-        profile: extrude.profile.clone(),
-        loops: None,
         axis: Some(axis),
         span: Some(Span::Between {
             start: Box::new(Limit::AtOrigin),
             end: Box::new(Limit::Amount(Dimension::Parameter(parameter))),
         }),
-        fit: None,
-        output: extrude.output.clone(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Revolve::new(extrude.profile.clone(), extrude.output.clone())
     }));
     ir
 }
@@ -1164,20 +1092,10 @@ pub(super) fn shell_ir() -> CadIr {
     let FeatureOperation::Shell(shell) = &mut ir.design.features[1].definition.operation else {
         panic!()
     };
-    shell.removed = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
+    shell.removed = Selection::new(
+        Anchor::Input,
+        Picks::Named(
             Members::new(vec![Picked {
-                target: PickTarget::Entity(TopoName::Generated {
-                    kind: NameKind::Face,
-                    feature: base,
-                    role: None,
-                    generator: None,
-                    index: None,
-                }),
-                context: None,
-                native: None,
-                domain: None,
                 witness: Some(Witness {
                     point: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                         10.0, 10.0, 20.0,
@@ -1185,13 +1103,17 @@ pub(super) fn shell_ir() -> CadIr {
                     direction: Some(cadmpeg_ir::units::UnitVector3::Z_AXIS),
                     ..Witness::default()
                 }),
-                resolved: None,
-                resolution: None,
+                ..Picked::new(PickTarget::Entity(TopoName::Generated {
+                    kind: NameKind::Face,
+                    feature: base,
+                    role: None,
+                    generator: None,
+                    index: None,
+                }))
             }])
             .unwrap(),
         ),
-        native: None,
-    };
+    );
     let Some(Thickness::OneSide { value, .. }) = &mut shell.thickness else {
         panic!()
     };
@@ -1536,25 +1458,19 @@ pub(super) fn isolated_fillet_ir() -> CadIr {
         let FilletSet::Edges { edges, .. } = &mut fillet.sets[0] else {
             panic!()
         };
-        *edges = Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
+        *edges = Selection::new(
+            Anchor::Input,
+            Picks::Named(
                 Members::new(vec![Picked {
-                    target: PickTarget::FeatureResult(target.clone()),
-                    context: None,
-                    native: None,
-                    domain: None,
                     witness: Some(Witness {
                         point: Some(FinitePoint3::new(Point3::from(point)).unwrap()),
                         ..Witness::default()
                     }),
-                    resolved: None,
-                    resolution: None,
+                    ..Picked::new(PickTarget::FeatureResult(target.clone()))
                 }])
                 .unwrap(),
             ),
-            native: None,
-        };
+        );
     }
     ir
 }

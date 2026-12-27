@@ -19,11 +19,9 @@ fn on_surface<R>(
 ) -> R {
     let surface_id = SurfaceId::mint("test:model:surface#surface").expect("valid identity");
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: surface,
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(surface_id.clone(), surface));
     let index = crate::index::ModelIndex::build(&ir);
     let pass = crate::eval::admission::ModelEvaluationPass::new();
     search(&SurfacePcurveContext {
@@ -163,11 +161,9 @@ fn untrimmed_cylindrical_pcurve_recovers_an_antipodal_vertex() {
     ));
     let surface_id = SurfaceId::mint("test:model:surface#cylinder".to_owned()).unwrap();
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: surface.clone(),
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(surface_id.clone(), surface.clone()));
     let index = crate::index::ModelIndex::build(&ir);
     let pass = crate::eval::admission::ModelEvaluationPass::new();
     let context = SurfacePcurveContext {

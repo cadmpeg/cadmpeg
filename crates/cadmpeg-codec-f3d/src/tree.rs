@@ -300,15 +300,26 @@ impl InstanceTree {
             .take(self.parents.len())
     }
 
+    /// The owners of an occurrence, innermost first, where they end.
+    pub(crate) fn owner_chain(
+        &self,
+        position: usize,
+    ) -> Result<impl Iterator<Item = usize> + '_, OwnerPoseError> {
+        if self.parents.len() == self.owners(position).count() {
+            return Err(OwnerPoseError::Cycle);
+        }
+        Ok(self.owners(position))
+    }
+
     pub(crate) fn owner_records<T>(
         &self,
         occurrences: &[Occurrence],
         position: usize,
         outer: Option<usize>,
         record: impl Fn(&Occurrence) -> Option<T>,
-    ) -> OwnerRecords<T> {
+    ) -> Result<OwnerRecords<T>, OwnerPoseError> {
         let mut owners = self
-            .owners(position)
+            .owner_chain(position)?
             .take_while(|&owner| Some(owner) != outer)
             .filter_map(|owner| occurrences.get(owner));
         let mut records = Vec::new();
@@ -321,7 +332,7 @@ impl InstanceTree {
                 None => break owner.native_ref.is_none() && owners.next().is_none(),
             }
         };
-        OwnerRecords { records, complete }
+        Ok(OwnerRecords { records, complete })
     }
 
     pub(crate) fn owner_world(
@@ -330,21 +341,14 @@ impl InstanceTree {
         position: usize,
         outer: Option<usize>,
     ) -> Result<Transform, OwnerPoseError> {
-        let mut chain = Vec::new();
-        for owner in self.owners(position) {
-            if Some(owner) == outer {
-                return world_pose(&chain);
-            }
-            chain.push(
-                occurrences
-                    .get(owner)
+        let chain = (self.owner_chain(position)?)
+            .take_while(|&owner| Some(owner) != outer)
+            .map(|owner| {
+                (occurrences.get(owner))
                     .and_then(|occurrence| occurrence.transform)
-                    .unwrap_or_default(),
-            );
-        }
-        if !chain.is_empty() && chain.len() == self.parents.len() {
-            return Err(OwnerPoseError::Cycle);
-        }
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>();
         world_pose(&chain)
     }
 }
@@ -451,6 +455,8 @@ struct Node {
 pub(crate) struct Owned {
     pub(crate) losses: Vec<LossNote>,
     pub(crate) folded: HashMap<String, String>,
+    /// The stated identity of each occurrence and definition that took another.
+    pub(crate) renamed: HashMap<String, String>,
 }
 
 #[derive(Default)]
@@ -480,6 +486,7 @@ pub(crate) fn own_once(
         return Ok(Owned {
             losses: Vec::new(),
             folded: HashMap::new(),
+            renamed: HashMap::new(),
         });
     }
     let definitions = &model.product_definitions;
@@ -720,13 +727,7 @@ pub(crate) fn own_once(
             Some(position) => position,
             None => {
                 let position = entries.len();
-                entries.push(NestedOverride {
-                    path,
-                    transform: None,
-                    suppressed: None,
-                    visible: None,
-                    representation: None,
-                });
+                entries.push(NestedOverride::new(path));
                 position
             }
         };
@@ -1059,6 +1060,7 @@ pub(crate) fn own_once(
     Ok(Owned {
         losses: notes,
         folded,
+        renamed: identity_map,
     })
 }
 

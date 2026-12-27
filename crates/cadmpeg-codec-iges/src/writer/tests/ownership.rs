@@ -12,6 +12,7 @@ use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, Su
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::{CadIr, SourceGeometryRole, SourceObjectAssociation};
+use cadmpeg_test_support::losses::charged_kind;
 
 fn rectangle() -> CadIr {
     let basis = NurbsSurface::from_lanes(
@@ -29,11 +30,10 @@ fn rectangle() -> CadIr {
     .unwrap();
     let mut ir = CadIr::empty();
     let id = "test:model:surface#rectangle".try_into().unwrap();
-    ir.geometry.surfaces.push(Surface {
+    ir.geometry.surfaces.push(Surface::new(
         id,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(basis)),
-        source_object: None,
-    });
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(basis)),
+    ));
     ir
 }
 
@@ -89,10 +89,11 @@ fn exact_surface_export_keeps_its_active_rectangle() {
 
 fn support_association() -> SourceObjectAssociation {
     SourceObjectAssociation {
-        format: cadmpeg_ir::codec_id!("step"),
         geometry_role: Some(SourceGeometryRole::Support),
-        object_id: cadmpeg_core::nonblank_literal!("support"),
-        instance_path: Vec::new(),
+        ..SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("step"),
+            cadmpeg_core::nonblank_literal!("support"),
+        )
     }
 }
 
@@ -167,7 +168,9 @@ fn face_owned_support_surface_remains_available_to_its_owner() {
             .geometry_role,
         Some(SourceGeometryRole::Support)
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
+        .unwrap()
+        .is_ok());
 }
 
 #[test]
@@ -302,7 +305,7 @@ fn topology_owned_curve_without_a_role_is_support_of_its_edge() {
 }
 
 #[test]
-fn free_points_and_vertices_on_brep_and_trimmed_sheet_paths_have_export_losses() {
+fn a_free_point_beside_faces_is_written_as_a_point() {
     for file in [
         crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file(),
         crate::test_support::test_surface_fixtures::trimmed_plane_file(),
@@ -359,15 +362,88 @@ fn free_points_and_vertices_on_brep_and_trimmed_sheet_paths_have_export_losses()
                     vec![vertex.id],
                 ));
         }
-        let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();
-        assert!(generated.losses.iter().any(|loss| {
-            loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind()
-                && loss.message.contains("vertex")
-        }));
-        assert!(generated.losses.iter().any(|loss| {
-            loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind()
-                && loss.message.contains("test:model:point#free")
-        }));
+        let expected = ir.geometry.points.last().unwrap().position();
+        let (report, bytes) = write_at(&ir, IgesVersion::V5_3);
+        assert!(
+            charged_kind(
+                &report.losses,
+                &IgesLossCode::WriterFreeGeometryOmitted.kind()
+            )
+            .is_empty(),
+            "{:#?}",
+            report.losses
+        );
+        assert!(
+            charged_kind(
+                &report.losses,
+                &IgesLossCode::WriterUnownedTopologyOmitted.kind()
+            )
+            .is_empty(),
+            "{:#?}",
+            report.losses
+        );
+        assert!(!directory_cards(&bytes, b"116").is_empty());
+        let read = decode(bytes);
+        assert!(read
+            .ir()
+            .geometry
+            .points
+            .iter()
+            .any(|point| point.position() == expected));
+    }
+}
+
+#[test]
+fn a_free_vertex_of_a_shell_with_faces_is_reported() {
+    for file in [
+        crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file(),
+        crate::test_support::test_surface_fixtures::trimmed_plane_file(),
+    ] {
+        for own_shell in [true, false] {
+            let mut ir = decode(file.clone()).ir().clone();
+            ir.native = cadmpeg_ir::native::Native::default();
+            let free = decode(crate::test_support::test_curves_and_surfaces::point_file());
+            let mut point = free.ir().geometry.points[0].clone();
+            point.id = "test:model:point#free".try_into().unwrap();
+            let mut vertex = free.ir().geometry.vertices[0].clone();
+            vertex.id = "test:model:vertex#free".try_into().unwrap();
+            vertex.point = point.id.clone();
+            ir.geometry.points.push(point);
+            let faced = ir.geometry.faces[0].shell.clone();
+            let shell = ir
+                .geometry
+                .shells
+                .iter_mut()
+                .find(|shell| shell.id == faced)
+                .unwrap();
+            let mut holding = cadmpeg_ir::topology::Shell::with_members(
+                shell.id.clone(),
+                shell.region.clone(),
+                Vec::new(),
+                vec![vertex.id.clone()],
+            );
+            if own_shell {
+                *shell = holding;
+            } else {
+                holding.id = "test:model:shell#beside".try_into().unwrap();
+                ir.geometry.shells.push(holding);
+            }
+            ir.geometry.vertices.push(vertex);
+            let (report, _) = write_at(&ir, IgesVersion::V5_3);
+            let reported = |kind, name: &str| {
+                charged_kind(&report.losses, &kind)
+                    .iter()
+                    .any(|message| message.contains(name))
+            };
+            assert!(
+                reported(
+                    IgesLossCode::WriterUnownedTopologyOmitted.kind(),
+                    "vertex#free"
+                ) || reported(IgesLossCode::WriterBodyOmitted.kind(), "body"),
+                "{own_shell} {:#?}",
+                report.losses
+            );
+        }
     }
 }
 
@@ -444,14 +520,12 @@ fn free_curve_duplicating_a_written_parameter_curve_has_an_export_loss() {
     )
     .unwrap();
     let curve_id: cadmpeg_ir::ids::CurveId = "test:model:curve#duplicate".try_into().unwrap();
-    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        id: curve_id.clone(),
-        geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+        curve_id.clone(),
+        cadmpeg_ir::geometry::CurveGeometry::Solved(
             cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(carrier),
         ),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     let topology_edge = ir.geometry.coedges[0].edge.clone();
     let mut duplicate = ir
         .geometry

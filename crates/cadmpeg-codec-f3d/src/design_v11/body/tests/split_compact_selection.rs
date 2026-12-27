@@ -55,19 +55,15 @@ pub(super) fn sketch_line(
         fixed: None,
     };
     let entity = SketchEntity {
-        id: SketchEntityId::mint(format!("synthetic:test:sketch-entity#{suffix}")).unwrap(),
-        sketch: SketchId::mint("synthetic:test:sketch#tool").unwrap(),
-        definition: EntityDefinition::Free(PlanarCurve::Line {
-            start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
-            end: FinitePoint2::new(Point2::new(5.0, 0.0)).unwrap(),
-        }),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
         native_ref: cadmpeg_ir::native::native_record_id(&native_id),
+        ..SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:sketch-entity#{suffix}")).unwrap(),
+            SketchId::mint("synthetic:test:sketch#tool").unwrap(),
+            EntityDefinition::Free(PlanarCurve::Line {
+                start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+                end: FinitePoint2::new(Point2::new(5.0, 0.0)).unwrap(),
+            }),
+        )
     };
     (identity, entity)
 }

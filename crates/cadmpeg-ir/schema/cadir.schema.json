@@ -2058,6 +2058,11 @@
         "entity"
       ]
     },
+    "Area": {
+      "description": "A finite area in square millimetres.",
+      "type": "number",
+      "format": "double"
+    },
     "AreaStation": {
       "description": "A section of a stated area placed along a loft's centerline.",
       "type": "object",
@@ -4004,7 +4009,7 @@
     "BlankText": {
       "description": "A text of white space only, the empty text included.",
       "type": "string",
-      "pattern": "^\\s*$"
+      "pattern": "^[\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*$"
     },
     "BlendControls": {
       "description": "The controls that a fillet's or a chamfer's sets share.",
@@ -14101,6 +14106,65 @@
             },
             "value": {
               "$ref": "#/$defs/ParamRef"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Dimension_Area_ParameterId": {
+      "description": "A value that a parameter can drive: a literal, or a binding to a\nparameter. A bound dimension stores no value.",
+      "oneOf": [
+        {
+          "description": "The value itself.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "literal"
+            },
+            "value": {
+              "$ref": "#/$defs/Area"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A binding to a parameter of the scope that holds the dimension.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "parameter"
+            },
+            "value": {
+              "$ref": "#/$defs/ParameterId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "A binding to a parameter with the opposite sign, or the complement\nwhere `T` is `bool`. It occurs only where `T` is a quantity or `bool`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "negated"
+            },
+            "value": {
+              "$ref": "#/$defs/ParameterId"
             }
           },
           "required": [
@@ -25777,18 +25841,19 @@
       ]
     },
     "IntersectionAsm": {
-      "description": "ASM intersection record: the boolean that follows the discontinuity arrays.\n\nAn intersection states it only where the source did. A stated `false`\nstays `false`.",
+      "description": "The field that an ASM intersection record states beside its support context.\n\nAn intersection states it only where the source did. A stated `false`\nstays `false`.",
       "type": "object",
       "properties": {
         "discontinuity_flag": {
-          "description": "Native boolean following the discontinuity arrays.",
+          "description": "Native boolean following the discontinuity arrays, in the layout whose\nsupport context precedes the solved cache.",
           "type": "boolean"
+        },
+        "cache_first": {
+          "description": "Serializer fields of the layout whose solved cache precedes the support\ncontext, with the solved-cache tolerance.",
+          "$ref": "#/$defs/CacheFirstCurveForm"
         }
       },
-      "additionalProperties": false,
-      "required": [
-        "discontinuity_flag"
-      ]
+      "additionalProperties": false
     },
     "IrVersion": {
       "description": "The current IR wire version.",
@@ -33919,6 +33984,24 @@
             },
             "value": {
               "$ref": "#/$defs/Dimension_Angle_ParameterId"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "An area.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "area"
+            },
+            "value": {
+              "$ref": "#/$defs/Dimension_Area_ParameterId"
             }
           },
           "required": [
@@ -45361,7 +45444,7 @@
               "$ref": "#/$defs/IntcurveSupportContext"
             },
             "asm": {
-              "description": "ASM intersection record, absent when the source states none.",
+              "description": "ASM record fields, absent when the source states none. A cache-first\nform excludes `cache`.",
               "$ref": "#/$defs/IntersectionAsm"
             },
             "cache": {
@@ -49350,7 +49433,7 @@
       ]
     },
     "Region": {
-      "description": "A connected region of a body.\n\nIts shell list is read through [`Region::stated_shells`] or\n[`crate::document::Topology::complete_shells`], so every reader states\nwhether it accepts a region whose shells are not all stated.",
+      "description": "A connected region of a body.\n\nIts shell list is read through [`Region::stated_shells`] or\n[`ChildLists::complete_shells`], so every reader states\nwhether it accepts a region whose shells are not all stated.",
       "type": "object",
       "properties": {
         "id": {
@@ -51704,7 +51787,7 @@
           "$ref": "#/$defs/CurveId"
         },
         "slice_range": {
-          "description": "Optional native slice-curve parameter endpoints.",
+          "description": "Optional parameter endpoints of the slice curve.",
           "type": "array",
           "items": {
             "type": [
@@ -52072,7 +52155,7 @@
           "$ref": "#/$defs/CurveId"
         },
         "parameter_range": {
-          "description": "Optional native parameter endpoints.",
+          "description": "Optional endpoints in the parameter of `curve`. On a line, they are\ndistances in millimetres from its origin.",
           "type": "array",
           "items": {
             "type": [
@@ -69017,7 +69100,7 @@
           "$ref": "#/$defs/CurveId"
         },
         "slice_range": {
-          "description": "Optional native slice-curve parameter endpoints.",
+          "description": "Optional parameter endpoints of the slice curve.",
           "type": "array",
           "items": {
             "type": [

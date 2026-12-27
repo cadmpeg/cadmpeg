@@ -19,13 +19,13 @@ use crate::area::loop_shape_with_bases;
 use crate::boundary::declared_normal;
 use crate::boundary::EdgeGeometry;
 use crate::boundary::{FaceFrame, LoopKind, ResolvedFace, ResolvedLoop};
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::canonical::surface::{Chart, FaceSpanBases};
 use crate::canonical::{Carrier, Sources};
 use crate::context::{Eval, Work};
 use crate::extent::{
     angular_sweep, axial_range, boundary_parameter_ranges, parameter_ranges, sphere_extent,
-    torus_sweep,
+    torus_sweep, ExtentTarget,
 };
 use crate::failure::{settle, Measure, Missing, Outcome};
 use crate::flux::{
@@ -281,14 +281,6 @@ pub(crate) fn can_open_shell(owners: &Owners<'_, '_>, face: &Face, placement: Pl
 
 impl<'ir> FaceInput<'_, 'ir> {
     pub(crate) fn measure(
-        &self,
-        eval: &Eval<'_, '_>,
-        face: &'ir Face,
-    ) -> Result<FaceResult<'ir>, ResourceLimit> {
-        self.measure_for(eval, face, FaceNeeds::Report)
-    }
-
-    pub(super) fn measure_for(
         &self,
         eval: &Eval<'_, '_>,
         face: &'ir Face,
@@ -612,7 +604,7 @@ impl<'ir> FaceInput<'_, 'ir> {
                 },
             ),
             (chart, region) => {
-                let boundary_edges = self.boundary_aabb(&coedges, &boundary);
+                let boundary_edges = self.boundary_aabb(face, &coedges, &boundary);
                 let mut samples = [None, None];
                 let mut dual = false;
                 if let (Ok(chart @ Chart::Nurbs(_)), Ok(region), Ok(boundary), Ok((edges, error))) =
@@ -703,38 +695,15 @@ impl<'ir> FaceInput<'_, 'ir> {
         let loops = self.loops(face, &boundary, region.as_ref().ok(), &mut caveats);
         caveats.sort();
 
-        let boundary_length = match &lengths.failure {
-            None => measured(
-                Scalar::new(lengths.boundary),
-                Unit::Millimeter,
-                lengths.method,
-                Errors::new(
-                    lengths.boundary_error,
-                    lengths.boundary_model + placement_term(1, lengths.boundary),
-                ),
-                id,
-            ),
-            Some(missing) => missing.quantity(),
-        };
-        let seam_length = match &lengths.failure {
-            None => measured(
-                Scalar::new(lengths.seam),
-                Unit::Millimeter,
-                lengths.seam_method,
-                Errors::new(
-                    lengths.seam_error,
-                    lengths.seam_model + placement_term(1, lengths.seam),
-                ),
-                id,
-            ),
-            Some(missing) => missing.quantity(),
-        };
+        let (boundary_length, seam_length) = lengths.quantities(id, placement_term);
 
         let extents = if row_work {
             extent_quantities(
                 eval,
                 &ExtentInput {
                     id,
+                    owners,
+                    face,
                     chart: &chart,
                     boundary: &boundary,
                     region: &region,
@@ -1140,6 +1109,7 @@ impl<'ir> FaceInput<'_, 'ir> {
 
     fn boundary_aabb(
         &self,
+        face: &Face,
         coedges: &[&'ir cadmpeg_ir::topology::Coedge],
         boundary: &Outcome<Boundary<'ir>>,
     ) -> Result<(Option<Aabb>, f64), Missing> {
@@ -1149,6 +1119,9 @@ impl<'ir> FaceInput<'_, 'ir> {
             aabb = Some(aabb.map_or(other, |aabb| aabb.union(other)));
         };
         for coedge in coedges {
+            if FaceFrame::is_seam(self.owners, face, coedge) {
+                continue;
+            }
             let Some(edge) = self.edges.get(coedge.edge.as_str()) else {
                 continue;
             };
@@ -1188,7 +1161,7 @@ impl<'ir> FaceInput<'_, 'ir> {
             tau_b,
             alpha,
         } = basis;
-        let (edges, numeric_error) = match self.boundary_aabb(coedges, boundary) {
+        let (edges, numeric_error) = match self.boundary_aabb(face, coedges, boundary) {
             Ok(found) => found,
             Err(missing) => return (Readings::single(missing.quantity()), [None, None]),
         };
@@ -1259,34 +1232,10 @@ impl<'ir> FaceInput<'_, 'ir> {
         basis: BoxBasis,
     ) -> (Quantity<BoxValue>, Option<Aabb>) {
         let id = face.id.as_str();
-        let mut aabb: Option<Aabb> = None;
-        let mut numeric_error: f64 = 0.0;
-        let mut include = |other: Aabb| {
-            aabb = Some(aabb.map_or(other, |aabb| aabb.union(other)));
+        let (aabb, numeric_error) = match self.boundary_aabb(face, coedges, boundary) {
+            Ok(found) => found,
+            Err(missing) => return (missing.quantity(), None),
         };
-        for coedge in coedges {
-            let Some(edge) = self.edges.get(coedge.edge.as_str()) else {
-                continue;
-            };
-            match &edge.bbox {
-                Ok(curve_box) => {
-                    include(curve_box.aabb);
-                    numeric_error = numeric_error.max(curve_box.numeric_error);
-                }
-                Err(missing) => return (missing.quantity(), None),
-            }
-        }
-        if let Ok(boundary) = boundary {
-            for resolution in &boundary.resolved.loops {
-                if let Ok(ResolvedLoop {
-                    kind: LoopKind::Vertex(point),
-                    ..
-                }) = &resolution.outcome
-                {
-                    include(Aabb::of_point(*point));
-                }
-            }
-        }
         let Some(aabb) = aabb else {
             return (
                 unavailable(
@@ -1467,6 +1416,8 @@ struct BoxBasis {
 
 struct ExtentInput<'a, 'ir> {
     id: &'a str,
+    owners: &'a Owners<'a, 'ir>,
+    face: &'ir Face,
     chart: &'a Outcome<Chart<'ir>>,
     boundary: &'a Outcome<Boundary<'ir>>,
     region: &'a Outcome<Region>,
@@ -1689,10 +1640,10 @@ fn extent_quantities(
     Ok(extents)
 }
 
-fn sphere_readings(
+fn sphere_readings<'ir>(
     eval: &Eval<'_, '_>,
-    input: &ExtentInput<'_, '_>,
-    chart: &Chart<'_>,
+    input: &ExtentInput<'_, 'ir>,
+    chart: &Chart<'ir>,
     radius: f64,
 ) -> Result<(Readings<Range>, Readings<Sweep>), ResourceLimit> {
     let id = input.id;
@@ -1720,11 +1671,15 @@ fn sphere_readings(
         let found = settle(
             sphere_extent(
                 eval,
-                chart,
-                &boundary.resolved,
-                &closed.membership,
-                complement,
-                tolerance,
+                &ExtentTarget {
+                    owners: input.owners,
+                    face: input.face,
+                    chart,
+                    resolved: &boundary.resolved,
+                    membership: &closed.membership,
+                    complement,
+                    tolerance,
+                },
             )
             .map_err(|failure| failure.at(id)),
         )?;
@@ -1773,10 +1728,10 @@ fn sphere_readings(
     ))
 }
 
-fn torus_readings(
+fn torus_readings<'ir>(
     eval: &Eval<'_, '_>,
-    input: &ExtentInput<'_, '_>,
-    chart: &Chart<'_>,
+    input: &ExtentInput<'_, 'ir>,
+    chart: &Chart<'ir>,
     major: f64,
     minor: f64,
 ) -> Result<Readings<Sweep>, ResourceLimit> {
@@ -1799,11 +1754,15 @@ fn torus_readings(
             match settle(
                 torus_sweep(
                     eval,
-                    chart,
-                    &boundary.resolved,
-                    &closed.membership,
-                    complement,
-                    tolerance,
+                    &ExtentTarget {
+                        owners: input.owners,
+                        face: input.face,
+                        chart,
+                        resolved: &boundary.resolved,
+                        membership: &closed.membership,
+                        complement,
+                        tolerance,
+                    },
                 )
                 .map_err(|failure| failure.at(id)),
             )? {
@@ -1840,6 +1799,39 @@ struct Lengths {
     seam_model: f64,
     seam_method: Method,
     failure: Option<Missing>,
+}
+
+impl Lengths {
+    pub(super) fn quantities(
+        &self,
+        id: &str,
+        placement_term: impl Fn(u8, f64) -> f64,
+    ) -> (Quantity<Scalar>, Quantity<Scalar>) {
+        let one = |value, error, model, method| match &self.failure {
+            None => measured(
+                Scalar::new(value),
+                Unit::Millimeter,
+                method,
+                Errors::new(error, model + placement_term(1, value)),
+                id,
+            ),
+            Some(missing) => missing.quantity(),
+        };
+        (
+            one(
+                self.boundary,
+                self.boundary_error,
+                self.boundary_model,
+                self.method,
+            ),
+            one(
+                self.seam,
+                self.seam_error,
+                self.seam_model,
+                self.seam_method,
+            ),
+        )
+    }
 }
 
 impl Default for Lengths {

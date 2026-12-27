@@ -11,9 +11,11 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::curve_cells::{is_identity, marker_locus, Locus};
+use super::endpoints::sorted_markers;
 use super::sketch_lists::{curve_list_header, curve_side_tail, CurveSideTail, SketchRecordLists};
-use crate::carchive::word::CLASS_TAG_BIT;
 use crate::layout::profile_line_side_words as side_words;
+use crate::word::CLASS_TAG_BIT;
 use cadmpeg_core::decode::View;
 
 use crate::design_read::nodes::{Profile, Role};
@@ -433,8 +435,7 @@ fn curve_endpoints(
 }
 
 fn tail_line_sides(tail: CurveSideTail) -> LineSides {
-    let direct_form =
-        tail.next_side == DIRECT_FORM_FACE && tail.identity != 0 && tail.identity != u32::MAX;
+    let direct_form = tail.next_side == DIRECT_FORM_FACE && is_identity(tail.identity);
     LineSides {
         state: tail.state,
         next_side: (!direct_form).then_some(tail.next_side),
@@ -465,7 +466,7 @@ fn record_lane<'l>(
 
 fn zero_tail_geometry_line(payload: &[u8], offset: usize) -> bool {
     super::markers::marker_native_code(payload, offset) == Some(1)
-        && super::markers::marker_is_geometry_locus(payload, offset)
+        && marker_locus(payload, offset) == Some(Locus::Geometry)
         && [
             side_words::LINE_STATE,
             side_words::NEXT_SIDE,
@@ -620,35 +621,28 @@ impl SideGenerators {
             .iter()
             .filter_map(|entity| Some((entity.native_ref.as_deref()?, *entity)))
             .collect::<HashMap<_, _>>();
-        let mut stream = lane
-            .sketch_entities
-            .iter()
-            .filter(|marker| {
-                marker.feature_ref.as_deref() == Some(owner)
-                    && matches!(
-                        marker.kind(),
-                        SketchInputKind::LineOrCircle | SketchInputKind::Arc
-                    )
-                    && (marker.line_sides().is_some()
-                        || usize::try_from(marker.offset()).ok().is_some_and(|offset| {
-                            super::endpoints::current_extended_zero_tail_92_profile_curve(
-                                &lane.native_payload,
-                                offset,
-                            ) || curve_side_tail(&lane.native_payload, offset).is_some()
-                        })
-                        || by_marker.get(marker.id()).is_some_and(|entity| {
-                            matches!(
-                                entity.geometry.definition(),
-                                SketchGeometryDefinition::Line { .. }
-                                    | SketchGeometryDefinition::Arc { .. }
-                            ) && usize::try_from(marker.offset()).ok().is_some_and(|offset| {
-                                zero_tail_geometry_line(&lane.native_payload, offset)
-                            })
-                        }))
-                    && !by_marker.get(marker.id()).is_some_and(&excluded)
-            })
-            .collect::<Vec<_>>();
-        stream.sort_unstable_by_key(|marker| marker.offset());
+        let stream = sorted_markers(&lane.sketch_entities, Some(owner), |marker| {
+            matches!(
+                marker.kind(),
+                SketchInputKind::LineOrCircle | SketchInputKind::Arc
+            ) && (marker.line_sides().is_some()
+                || usize::try_from(marker.offset()).ok().is_some_and(|offset| {
+                    super::endpoints::current_extended_zero_tail_92_profile_curve(
+                        &lane.native_payload,
+                        offset,
+                    ) || curve_side_tail(&lane.native_payload, offset).is_some()
+                })
+                || by_marker.get(marker.id()).is_some_and(|entity| {
+                    matches!(
+                        entity.geometry.definition(),
+                        SketchGeometryDefinition::Line { .. }
+                            | SketchGeometryDefinition::Arc { .. }
+                    ) && usize::try_from(marker.offset())
+                        .ok()
+                        .is_some_and(|offset| zero_tail_geometry_line(&lane.native_payload, offset))
+                }))
+                && !by_marker.get(marker.id()).is_some_and(&excluded)
+        });
         let record_ids = stream.iter().map(|marker| marker.id()).collect::<Vec<_>>();
         for entity in entities.iter().filter(|entity| !excluded(entity)) {
             let admitted = match entity.geometry.definition() {
@@ -765,7 +759,7 @@ impl SideGenerators {
                 by_offset.entry(offset).or_default().push(*entity);
             }
         }
-        let (Some(&list_index), true) = (list_indices.first(), list_indices.len() == 1) else {
+        let Some(&list_index) = sole(&list_indices) else {
             return false;
         };
         let raw_offsets = lists.curves_of(list_index);
@@ -825,9 +819,8 @@ impl SideGenerators {
                     .and_then(|(first_side, first_id)| {
                         (first_side != 0
                             && sides.contains(&first_side)
-                            && (first_side != DIRECT_FORM_FACE
-                                || (first_id != 0 && first_id != u32::MAX)))
-                            .then_some(StatedFace::Explicit(first_side))
+                            && (first_side != DIRECT_FORM_FACE || is_identity(first_id)))
+                        .then_some(StatedFace::Explicit(first_side))
                     })
             });
         }

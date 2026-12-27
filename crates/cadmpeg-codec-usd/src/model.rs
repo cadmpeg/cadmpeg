@@ -819,7 +819,9 @@ impl Builder<'_, '_, '_, '_> {
                 self.curves(prim, key, curves, since)?
             }
             Role::NurbsPatch => self.patch(prim, key)?,
-            Role::Intrinsic => match crate::intrinsic::records(prim, &mut self.issues) {
+            Role::Intrinsic => match crate::schema::intrinsic::read(prim, &mut self.issues)
+                .and_then(crate::intrinsic::records)
+            {
                 Ok(records) => match self.brep_body(prim, key, &records)? {
                     Ok(body) => Some(body),
                     Err(reason) => {
@@ -900,13 +902,9 @@ impl Builder<'_, '_, '_, '_> {
     fn body(&mut self, prim: &Prim<'_>, key: &str, kind: BodyKind) {
         let color = self.display_color(prim);
         self.ir.geometry.bodies.push(Body {
-            id: crate::ids::body(key),
-            kind,
-            transform: None,
             name: Some(definition_name(prim, key).to_owned()),
             color,
-            visible: None,
-            unstated: None,
+            ..Body::new(crate::ids::body(key), kind)
         });
     }
 
@@ -1126,24 +1124,26 @@ impl Builder<'_, '_, '_, '_> {
                     .collect::<Option<_>>()
                     .ok_or("a texture coordinate is not finite")?;
                 Ok(TextureCoordinates {
-                    name,
-                    addressing: if set.per_vertex {
-                        TextureCoordinateAddressing::Vertex
-                    } else {
-                        TextureCoordinateAddressing::Corner
-                    },
                     values,
+                    ..TextureCoordinates::new(
+                        name,
+                        if set.per_vertex {
+                            TextureCoordinateAddressing::Vertex
+                        } else {
+                            TextureCoordinateAddressing::Corner
+                        },
+                    )
                 })
             })
             .collect::<Result<Vec<_>, &str>>()?;
         let colors = match (mesh.colors.as_ref(), space) {
             (Some((addressing, values)), Some(space)) => Some(MeshColors {
-                addressing: *addressing,
                 values: values
                     .iter()
                     .map(|value| color_from_values(*value, Some(space)))
                     .collect::<Option<_>>()
                     .ok_or("a color is not a unit fraction")?,
+                ..MeshColors::new(*addressing)
             }),
             _ => None,
         };
@@ -1336,11 +1336,9 @@ impl Builder<'_, '_, '_, '_> {
                     )?,
                     Resource::Located(_) | Resource::Unlocated => {
                         NonBlankString::new(path).map(|uri| Asset {
-                            id: asset.clone(),
                             name: name.and_then(NonBlankString::new),
                             media_type: media_type.and_then(NonBlankString::new),
-                            content: AssetContent::External { uri },
-                            native_ref: None,
+                            ..Asset::new(asset.clone(), AssetContent::External { uri })
                         })
                     }
                 };
@@ -1367,34 +1365,30 @@ impl Builder<'_, '_, '_, '_> {
             };
             let real = |value: f64| FiniteReal::new(value).unwrap_or(FiniteReal::ZERO);
             out.push(TextureRef {
-                asset_guid: TextureAssetId::Asset(asset),
-                slot: slot_name,
-                schema: texture.node.clone(),
                 paths: vec![texture.file.clone()],
-                urn: None,
-                mapping: TextureMap2d {
-                    map_channel: None,
-                    uvw_source: None,
-                    u_offset: Some(real(texture.transform.translation[0])),
-                    v_offset: Some(real(texture.transform.translation[1])),
-                    u_scale: Some(real(texture.transform.scale[0])),
-                    v_scale: Some(real(texture.transform.scale[1])),
-                    rotation: Some(
-                        Angle::new(texture.transform.rotation.to_radians()).unwrap_or(Angle::ZERO),
-                    ),
-                    repeat_u: Some(texture.repeat[0]),
-                    repeat_v: Some(texture.repeat[1]),
-                    real_world_offset_x: None,
-                    real_world_offset_y: None,
-                    real_world_scale_x: None,
-                    real_world_scale_y: None,
-                    coordinates: texture.coordinates.clone().and_then(NonBlankString::new),
-                },
                 bump: (slot.kind == SlotKind::Normal).then_some(BumpMap {
                     normal_map: Some(true),
-                    depth: None,
-                    normal_scale: None,
+                    ..BumpMap::new()
                 }),
+                ..TextureRef::new(
+                    TextureAssetId::Asset(asset),
+                    slot_name,
+                    texture.node.clone(),
+                    TextureMap2d {
+                        u_offset: Some(real(texture.transform.translation[0])),
+                        v_offset: Some(real(texture.transform.translation[1])),
+                        u_scale: Some(real(texture.transform.scale[0])),
+                        v_scale: Some(real(texture.transform.scale[1])),
+                        rotation: Some(
+                            Angle::new(texture.transform.rotation.to_radians())
+                                .unwrap_or(Angle::ZERO),
+                        ),
+                        repeat_u: Some(texture.repeat[0]),
+                        repeat_v: Some(texture.repeat[1]),
+                        coordinates: texture.coordinates.clone().and_then(NonBlankString::new),
+                        ..TextureMap2d::new()
+                    },
+                )
             });
         }
         Ok(out)
@@ -1474,10 +1468,11 @@ impl Builder<'_, '_, '_, '_> {
                 .range
                 .and_then(cadmpeg_ir::topology::IncreasingParameterInterval::new);
             self.ir.geometry.curves.push(Curve {
-                id: curve_id,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
                 parameter_range,
-                source_object: None,
+                ..Curve::new(
+                    curve_id,
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+                )
             });
             let start_vertex = crate::ids::vertex(key, ordinal, 0);
             let end_vertex = if closed {
@@ -1496,21 +1491,15 @@ impl Builder<'_, '_, '_, '_> {
                     .geometry
                     .points
                     .push(Point::new(point.clone(), position, None));
-                self.ir.geometry.vertices.push(Vertex {
-                    id: vertex,
-                    point,
-                    tolerance: None,
-                });
+                self.ir.geometry.vertices.push(Vertex::new(vertex, point));
             }
             let edge = crate::ids::edge(key, ordinal);
             self.ir.geometry.edges.push(Edge {
-                id: edge.clone(),
-                carrier,
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     start_vertex,
                     end_vertex,
                 )),
-                tolerance: None,
+                ..Edge::new(edge.clone(), carrier)
             });
             edges.push(edge);
             self.admit("usd_curve")?;
@@ -1619,28 +1608,24 @@ impl Builder<'_, '_, '_, '_> {
         surface: NurbsSurface,
     ) -> Result<Option<cadmpeg_ir::ids::BodyId>, CodecError> {
         let surface_id = crate::ids::surface(key);
-        self.ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-            source_object: None,
-        });
+        self.ir.geometry.surfaces.push(Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+        ));
         let face = crate::ids::face(key);
         let region = crate::ids::region(key);
         let shell = crate::ids::shell(key);
-        self.ir.geometry.faces.push(Face {
-            id: face.clone(),
-            shell: shell.clone(),
-            surface: surface_id,
-            sense: if patch.left_handed {
+        self.ir.geometry.faces.push(Face::new(
+            face.clone(),
+            shell.clone(),
+            surface_id,
+            if patch.left_handed {
                 Sense::Reversed
             } else {
                 Sense::Forward
             },
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            FaceLoops::unspecified(Vec::new()),
+        ));
         let shell_record = Shell::new(shell.clone(), region.clone());
         self.ir.geometry.shells.push(shell_record);
         self.ir.geometry.regions.push(Region::new(

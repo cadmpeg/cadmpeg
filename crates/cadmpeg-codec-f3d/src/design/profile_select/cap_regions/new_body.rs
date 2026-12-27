@@ -14,7 +14,6 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use super::placed::sections;
 use super::{cap_profile_selection, CapPlane, HistoricalTopologyIndex, PlaneFrame, Step};
 use crate::design::extrude_travel::ExtrudeTravel;
-use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{ResolvedProfileSelection, ScopedExtrudeProfileResolution};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::sketches::Sketch;
@@ -62,15 +61,8 @@ pub(in crate::design::profile_select) fn section_regions(
     {
         return Ok(None);
     }
-    keep_assumptions(&work, resolution.profile_work);
+    resolution.profile_work.note(work.assumed());
     Ok(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok())
-}
-
-/// Add the assumptions of `isolated` to those of `work`.
-pub(super) fn keep_assumptions(isolated: &ProfileGeometryWork, work: &ProfileGeometryWork) {
-    let assumed = isolated.assumed_flags();
-    let before = work.assumed_flags();
-    work.set_assumed_flags(std::array::from_fn(|flag| before[flag] || assumed[flag]));
 }
 
 /// The heights of the two ends of the new body over the Sketch plane. `None`

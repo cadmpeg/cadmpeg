@@ -27,14 +27,13 @@ pub(crate) fn derived_model(
         definition,
         None,
     ));
-    ir.geometry.surfaces.push(Surface {
-        id: surface,
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface,
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir
 }
 
@@ -57,14 +56,13 @@ pub(crate) fn cyclic_offset_model(distance: f64) -> (CadIr, [SurfaceId; 2]) {
         let construction =
             ProceduralSurfaceId::mint(format!("test:model:entity#cycle-construction-{index}"))
                 .expect("identity grammar");
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction,
             ProceduralSurfaceDefinition::Offset(

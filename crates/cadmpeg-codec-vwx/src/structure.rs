@@ -492,10 +492,8 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
         self.ctx.charge_entities(1, "vwx.attribute")?;
         let id = self.next_attr_id(scope);
         self.ir.model.attributes.push(SourceAttribute {
-            id,
-            target: target.into(),
-            name: name.into(),
             values,
+            ..SourceAttribute::new(id, target.into(), name.into())
         });
         Ok(())
     }
@@ -513,10 +511,8 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             dh.primary_units
                 .to_length_symbol()
                 .map(|length| UnitSystem {
-                    length,
                     angle: dh.angle_unit.to_unit_symbol(),
-                    mass: None,
-                    time: None,
+                    ..UnitSystem::new(length)
                 })
         });
         if let Some(existing_idx) = self
@@ -867,30 +863,12 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                     .insert(cadmpeg_core::nonblank_const!("brightness"), br);
             }
             if let Some(asset_id) = image_asset {
-                appearance.textures.push(TextureRef {
-                    asset_guid: TextureAssetId::Asset(asset_id),
-                    slot: "diffuse".to_owned(),
-                    schema: "NNAMaxon Image Color".to_owned(),
-                    paths: Vec::new(),
-                    urn: None,
-                    mapping: TextureMap2d {
-                        map_channel: None,
-                        uvw_source: None,
-                        u_offset: None,
-                        v_offset: None,
-                        u_scale: None,
-                        v_scale: None,
-                        rotation: None,
-                        repeat_u: None,
-                        repeat_v: None,
-                        real_world_offset_x: None,
-                        real_world_offset_y: None,
-                        real_world_scale_x: None,
-                        real_world_scale_y: None,
-                        coordinates: None,
-                    },
-                    bump: None,
-                });
+                appearance.textures.push(TextureRef::new(
+                    TextureAssetId::Asset(asset_id),
+                    "diffuse".to_owned(),
+                    "NNAMaxon Image Color".to_owned(),
+                    TextureMap2d::new(),
+                ));
             }
 
             self.ctx.charge_entities(1, "vwx.appearance")?;
@@ -982,13 +960,9 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
             };
             self.ctx.charge_entities(1, "vwx.layer")?;
             self.ir.model.presentation_layers.push(PresentationLayer {
-                id: id.clone(),
-                name: layer_name,
-                parent: None,
                 description,
                 visible,
-                items: BTreeSet::new(),
-                native_ref: None,
+                ..PresentationLayer::new(id.clone(), layer_name)
             });
             self.design_layer_id.insert(layer.record_index, id.clone());
 
@@ -1083,13 +1057,9 @@ impl<'a, 'ctx> StructureBuilder<'a, 'ctx> {
                 .unwrap_or_else(|| format!("class-{}", class.ref_num));
             self.ctx.charge_entities(1, "vwx.class")?;
             self.ir.model.presentation_layers.push(PresentationLayer {
-                id: id.clone(),
-                name,
-                parent: None,
                 description,
                 visible,
-                items: BTreeSet::new(),
-                native_ref: None,
+                ..PresentationLayer::new(id.clone(), name)
             });
             self.class_layer_id.insert(class.ref_num, id.clone());
 
@@ -2562,7 +2532,12 @@ pub(crate) fn collect_record_formats(
             else {
                 break;
             };
-            let name = read_nul_terminated_utf16(ctx, name_buf)?;
+            let name = ctx.utf16le_lossy_text(
+                name_buf,
+                name_buf.len() / 2,
+                true,
+                "vwx.format-field-name",
+            )?;
             field_name_bytes = field_name_bytes
                 .checked_add(u64::try_from(name.len()).unwrap_or(0))
                 .unwrap_or(field_name_bytes);
@@ -2679,17 +2654,6 @@ fn record_key(rec: Record<'_>) -> String {
         return format!("r{}", rec.ref_num());
     }
     format!("o{}", rec.index())
-}
-
-fn read_nul_terminated_utf16(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<String, CodecError> {
-    let mut end = bytes.len() - (bytes.len() % 2);
-    for i in (0..end).step_by(2) {
-        if bytes[i] == 0 && bytes[i + 1] == 0 {
-            end = i;
-            break;
-        }
-    }
-    ctx.utf16le_lossy_text(&bytes[..end], end / 2, false, "vwx.format-field-name")
 }
 
 fn extract_bom_utf16_at(
@@ -3026,6 +2990,7 @@ fn scale_texture_rgb(r: i64, g: i64, b: i64, wide_count: &mut u64) -> Option<[f6
 mod tests {
     use std::io::Cursor;
 
+    use cadmpeg_check::validate::validate_neutral;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
     use cadmpeg_ir::appearance::AppearanceTarget;
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
@@ -3033,7 +2998,6 @@ mod tests {
     use cadmpeg_ir::ids::{BodyId, Identity, IdentityKey};
     use cadmpeg_ir::presentation::PresentationItem;
     use cadmpeg_ir::products::ProductDefinitionKind;
-    use cadmpeg_ir::validate::validate_neutral;
     use cadmpeg_ir::CadIr;
 
     use super::{

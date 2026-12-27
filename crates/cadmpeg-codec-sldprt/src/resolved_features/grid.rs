@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Quantized identity and checked integer-grid admission.
 
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::convert::{f64_from_i64, truncate_f64_to_i64};
 use cadmpeg_ir::math::Point2;
+
+/// The grid of sketch coordinates, in millimetres.
+pub(super) const QUANTUM: f64 = 1.0e-8;
 
 const I64_MIN_F64: f64 = -9_223_372_036_854_775_808.0;
 const I64_END_F64: f64 = 9_223_372_036_854_775_808.0;
@@ -51,6 +55,20 @@ impl GridPoint {
             _ => None,
         }
     }
+    /// The cell and the eight cells around it.
+    pub(super) fn near(self) -> impl Iterator<Item = Self> {
+        let around = self.cells().into_iter().flat_map(|(u, v)| {
+            let steps = (-1..=1).flat_map(|du| (-1..=1).map(move |dv| (du, dv)));
+            steps.filter_map(move |(du, dv)| Some((u.checked_add(du)?, v.checked_add(dv)?)))
+        });
+        std::iter::once(self).chain(around.map(Self::from))
+    }
+
+    /// Whether the two cells can hold one point that was rounded twice.
+    pub(super) fn touches(self, other: Self) -> bool {
+        self.near().any(|cell| cell == other)
+    }
+
     pub(super) fn point(self, quantum: f64) -> Option<Point2> {
         Some(Point2::new(
             self.0.coordinate(quantum)?,
@@ -76,6 +94,16 @@ pub(super) fn quantize(point: Point2, quantum: f64) -> GridPoint {
         GridCoordinate::new(point.u, quantum),
         GridCoordinate::new(point.v, quantum),
     )
+}
+
+/// The cell of a sketch point that a stream states in metres.
+pub(super) fn native_cell([u, v]: [f64; 2]) -> GridPoint {
+    quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM)
+}
+
+/// The sketch point of a cell, in millimetres.
+pub(super) fn located(cell: (i64, i64)) -> Option<Point2> {
+    GridPoint::from(cell).point(QUANTUM)
 }
 
 #[cfg(test)]

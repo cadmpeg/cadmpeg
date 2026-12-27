@@ -5,6 +5,7 @@ use super::super::super::reader::{
     Ptr, Reader, WalkedSweep, WalkedSweepCurve, WalkedSweepOptions, V,
 };
 use crate::layout::sweep_options as options;
+use crate::sole::unanimous;
 
 const LEADS: [usize; 2] = [0, 6];
 
@@ -76,14 +77,12 @@ pub(super) fn note_sweep(
     let chosen = reader.contours.iter().any(|(end, _)| *end > path_at);
     let linked = reader.sketch_chains.iter().any(|chain| chain.end > path_at);
     let partial = chosen || linked;
-    let mut chains = reader
+    let chains = reader
         .sketch_chains
         .iter()
         .filter(|chain| chain.end > path_at)
         .map(|chain| &chain.curves);
-    let chain = chains
-        .next()
-        .filter(|first| !first.is_empty() && chains.all(|chain| chain == *first));
+    let chain = unanimous(chains).filter(|chain| !chain.is_empty());
     let chain = chain.cloned();
     reader.sweeps.push(WalkedSweep {
         name: name.clone(),

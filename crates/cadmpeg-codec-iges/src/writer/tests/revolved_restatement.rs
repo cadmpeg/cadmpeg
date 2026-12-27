@@ -16,6 +16,7 @@ use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solv
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, SphereSurface, TorusSurface,
 };
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
@@ -60,11 +61,10 @@ struct Sheet {
 impl Sheet {
     fn new(surface: SolvedSurfaceGeometry) -> Self {
         let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: id(SurfaceId::mint, "surface", "face"),
-            geometry: SurfaceGeometry::Solved(surface),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            id(SurfaceId::mint, "surface", "face"),
+            SurfaceGeometry::Solved(surface),
+        ));
         Self { ir }
     }
 
@@ -75,15 +75,13 @@ impl Sheet {
     fn finished(mut self, ring: &[(&str, Sense)]) -> CadIr {
         let geometry = &mut self.ir.geometry;
         for (edge, sense) in ring {
-            geometry.coedges.push(Coedge {
-                id: id(CoedgeId::mint, "coedge", edge),
-                owner_loop: id(LoopId::mint, "loop", "face"),
-                edge: id(EdgeId::mint, "edge", edge),
-                radial_next: id(CoedgeId::mint, "coedge", edge),
-                sense: *sense,
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+            geometry.coedges.push(Coedge::new(
+                id(CoedgeId::mint, "coedge", edge),
+                id(LoopId::mint, "loop", "face"),
+                id(EdgeId::mint, "edge", edge),
+                id(CoedgeId::mint, "coedge", edge),
+                *sense,
+            ));
         }
         geometry.loops.push(Loop {
             id: id(LoopId::mint, "loop", "face"),
@@ -106,16 +104,13 @@ impl Sheet {
 
     fn faced(mut self, loops: FaceLoops) -> CadIr {
         let geometry = &mut self.ir.geometry;
-        geometry.faces.push(Face {
-            id: id(FaceId::mint, "face", "face"),
-            shell: id(ShellId::mint, "shell", "sheet"),
-            surface: id(SurfaceId::mint, "surface", "face"),
-            sense: Sense::Forward,
+        geometry.faces.push(Face::new(
+            id(FaceId::mint, "face", "face"),
+            id(ShellId::mint, "shell", "sheet"),
+            id(SurfaceId::mint, "surface", "face"),
+            Sense::Forward,
             loops,
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ));
         geometry.shells.push(Shell::new(
             id(ShellId::mint, "shell", "sheet"),
             id(RegionId::mint, "region", "sheet"),
@@ -125,15 +120,10 @@ impl Sheet {
             id(BodyId::mint, "body", "sheet"),
             vec![id(ShellId::mint, "shell", "sheet")],
         ));
-        geometry.bodies.push(Body {
-            id: id(BodyId::mint, "body", "sheet"),
-            kind: BodyKind::Sheet,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        geometry.bodies.push(Body::new(
+            id(BodyId::mint, "body", "sheet"),
+            BodyKind::Sheet,
+        ));
         self.ir.finalize();
         self.ir
     }
@@ -639,9 +629,8 @@ fn cut_cylinder_sector(sweep: f64, bottom_pcurve: bool) -> CadIr {
             .find(|coedge| coedge.id == id(CoedgeId::mint, "coedge", "bottom"))
             .expect("the bottom coedge")
             .pcurves = vec![PcurveUse {
-            pcurve,
             isoparametric: Some(true),
-            parameter_range: None,
+            ..PcurveUse::new(pcurve)
         }];
         ir.finalize();
     }
@@ -942,9 +931,8 @@ fn parameter_line(
         metadata: PcurveMetadata::general(None, FiniteVector::new([0.0, length]), None),
     });
     PcurveUse {
-        pcurve,
         isoparametric: Some(true),
-        parameter_range: None,
+        ..PcurveUse::new(pcurve)
     }
 }
 
@@ -969,14 +957,18 @@ fn sphere_lune_with_pole_uses(sweep: f64) -> CadIr {
     ];
     let vertex_uses = vec![
         AnchoredVertexUse {
-            vertex: id(VertexId::mint, "vertex", "north"),
-            after: id(CoedgeId::mint, "coedge", "end"),
             pcurves: vec![north],
+            ..AnchoredVertexUse::new(
+                id(VertexId::mint, "vertex", "north"),
+                id(CoedgeId::mint, "coedge", "end"),
+            )
         },
         AnchoredVertexUse {
-            vertex: id(VertexId::mint, "vertex", "south"),
-            after: id(CoedgeId::mint, "coedge", "start"),
             pcurves: vec![south],
+            ..AnchoredVertexUse::new(
+                id(VertexId::mint, "vertex", "south"),
+                id(CoedgeId::mint, "coedge", "start"),
+            )
         },
     ];
     ir.geometry.loops[0].boundary =
@@ -997,19 +989,18 @@ fn sphere_lune_with_pole_edges(sweep: f64) -> CadIr {
         .zip([("north", Sense::Forward), ("south", Sense::Reversed)])
     {
         ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, "edge", key),
-            carrier: EdgeCarrier::unbounded(None),
             ends: Some(EdgeEnds::new(use_.vertex.clone(), use_.vertex)),
-            tolerance: None,
+            ..Edge::new(id(EdgeId::mint, "edge", key), EdgeCarrier::unbounded(None))
         });
         ir.geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, "coedge", key),
-            owner_loop: id(LoopId::mint, "loop", "face"),
-            edge: id(EdgeId::mint, "edge", key),
-            radial_next: id(CoedgeId::mint, "coedge", key),
-            sense,
             pcurves: use_.pcurves,
-            use_curve: None,
+            ..Coedge::new(
+                id(CoedgeId::mint, "coedge", key),
+                id(LoopId::mint, "loop", "face"),
+                id(EdgeId::mint, "edge", key),
+                id(CoedgeId::mint, "coedge", key),
+                sense,
+            )
         });
         ring.extend([use_.after, id(CoedgeId::mint, "coedge", key)]);
     }
@@ -1029,6 +1020,78 @@ fn an_edge_without_a_curve_at_a_pole_is_written_as_a_use_of_its_vertex() {
         let read = read_back(sphere_lune_with_pole_edges(SECTOR), stretch);
         assert_eq!(read.geometry.loops[0].anchored_vertex_uses().len(), 2);
         assert_lune_boundary(&read, stretch);
+    }
+}
+
+#[test]
+fn a_pole_edge_within_a_tolerance_in_force_is_written_as_a_use_of_its_vertex() {
+    type Widen = fn(&mut CadIr, cadmpeg_ir::scalar::PositiveLength);
+    const OFF_POLE: f64 = 0.02;
+    const WIDE: f64 = 0.05;
+    let mut ir = sphere_lune_with_pole_edges(SECTOR);
+    ir.geometry
+        .pcurves
+        .retain(|pcurve| pcurve.id != id(PcurveId::mint, "pcurve", "north"));
+    let latitude = PI / 2.0 - OFF_POLE / SPHERE_RADIUS;
+    parameter_line(&mut ir, "north", [SECTOR, latitude], [-1.0, 0.0], SECTOR);
+    ir.finalize();
+    let (losses, _) = written_under(ir.clone(), UNMOVED, &[]);
+    assert_eq!(charged(&losses, "iges/writer.face-omitted").len(), 1);
+
+    let wide = cadmpeg_ir::scalar::PositiveLength::new(WIDE);
+    let widened: [(&str, Widen); 5] = [
+        ("document", |ir, wide| ir.tolerances.linear = wide),
+        ("face", |ir, wide| {
+            ir.geometry.faces[0].tolerance = Some(wide);
+        }),
+        ("edge", |ir, wide| {
+            for edge in &mut ir.geometry.edges {
+                if edge.curve().is_none() {
+                    edge.tolerance = Some(wide);
+                }
+            }
+        }),
+        ("vertex", |ir, wide| {
+            for vertex in &mut ir.geometry.vertices {
+                vertex.tolerance = Some(wide);
+            }
+        }),
+        ("parameter curve", |ir, wide| {
+            let north = ir
+                .geometry
+                .pcurves
+                .iter_mut()
+                .find(|pcurve| pcurve.id == id(PcurveId::mint, "pcurve", "north"))
+                .expect("the north line");
+            north.metadata = PcurveMetadata::general(
+                None,
+                north.parameter_range(),
+                Some(FitTolerance::try_new(wide.get()).expect("a tolerance")),
+            );
+        }),
+    ];
+    for (owner, widen) in widened {
+        let mut ir = ir.clone();
+        widen(&mut ir, wide.expect("a tolerance"));
+        let (losses, read) = written_under(ir, UNMOVED, &[]);
+        assert!(
+            charged(&losses, "iges/writer.face-omitted").is_empty(),
+            "{owner}: {losses:#?}"
+        );
+        assert_eq!(
+            read.geometry.loops[0].anchored_vertex_uses().len(),
+            2,
+            "{owner}"
+        );
+        // The tolerance of one face or curve does not raise Global field 19,
+        // so the vertex use goes without the curve that needs it.
+        let covered = !matches!(owner, "face" | "parameter curve");
+        assert_eq!(read.tolerances.linear.get() >= WIDE, covered, "{owner}");
+        assert_eq!(
+            charged(&losses, "iges/writer.pcurve-omitted").is_empty(),
+            covered,
+            "{owner}: {losses:#?}"
+        );
     }
 }
 
@@ -1068,10 +1131,11 @@ fn cap_within_an_edge_without_a_curve(latitude: f64) -> CadIr {
     push_vertex(&mut sheet.ir, "rim", Point3::new(radius, 0.0, height));
     let rim = id(VertexId::mint, "vertex", "rim");
     sheet.ir.geometry.edges.push(Edge {
-        id: id(EdgeId::mint, "edge", "rim"),
-        carrier: EdgeCarrier::unbounded(None),
         ends: Some(EdgeEnds::new(rim.clone(), rim)),
-        tolerance: None,
+        ..Edge::new(
+            id(EdgeId::mint, "edge", "rim"),
+            EdgeCarrier::unbounded(None),
+        )
     });
     let mut ir = sheet.finished(&[("rim", Sense::Forward)]);
     let line = parameter_line(&mut ir, "rim", [0.0, latitude], [1.0, 0.0], TAU);
@@ -1217,13 +1281,14 @@ fn torus_band_across_the_seam() -> CadIr {
     ] {
         let geometry = &mut sheet.ir.geometry;
         geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, "coedge", key),
-            owner_loop: id(LoopId::mint, "loop", key),
-            edge: id(EdgeId::mint, "edge", key),
-            radial_next: id(CoedgeId::mint, "coedge", key),
-            sense,
             pcurves: vec![pcurve],
-            use_curve: None,
+            ..Coedge::new(
+                id(CoedgeId::mint, "coedge", key),
+                id(LoopId::mint, "loop", key),
+                id(EdgeId::mint, "edge", key),
+                id(CoedgeId::mint, "coedge", key),
+                sense,
+            )
         });
         geometry.loops.push(Loop {
             id: id(LoopId::mint, "loop", key),
@@ -1380,13 +1445,14 @@ fn ring_loop(
 ) -> LoopId {
     let geometry = &mut ir.geometry;
     geometry.coedges.push(Coedge {
-        id: id(CoedgeId::mint, "coedge", key),
-        owner_loop: id(LoopId::mint, "loop", key),
-        edge: id(EdgeId::mint, "edge", edge),
-        radial_next: id(CoedgeId::mint, "coedge", key),
-        sense,
         pcurves: vec![pcurve],
-        use_curve: None,
+        ..Coedge::new(
+            id(CoedgeId::mint, "coedge", key),
+            id(LoopId::mint, "loop", key),
+            id(EdgeId::mint, "edge", edge),
+            id(CoedgeId::mint, "coedge", key),
+            sense,
+        )
     });
     geometry.loops.push(Loop {
         id: id(LoopId::mint, "loop", key),

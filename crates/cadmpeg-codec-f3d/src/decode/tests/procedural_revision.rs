@@ -765,7 +765,7 @@ fn decode_retains_generated_translational_extrusion_and_fit_contract() {
     };
     assert_eq!(*direction, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 20.0));
     assert_eq!(
-        parameter_interval.map(cadmpeg_ir::units::FiniteVector::get),
+        parameter_interval.map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
         Some([0.25, 0.75])
     );
     assert_eq!(
@@ -809,7 +809,7 @@ fn decode_retains_versioned_nested_translational_extrusion() {
     let parameter_interval = definition_payload.parameter_interval();
     let native_position = definition_payload.native_position();
     assert_eq!(
-        parameter_interval.map(cadmpeg_ir::units::FiniteVector::get),
+        parameter_interval.map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
         Some([0.25, 0.75])
     );
     assert_eq!(*direction, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 20.0));
@@ -858,7 +858,7 @@ fn generated_f3d_rewrites_translational_extrusion_header() {
         };
         let mut parameter_interval_value = definition_payload
             .parameter_interval()
-            .map(cadmpeg_ir::units::FiniteVector::get);
+            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
         let parameter_interval = &mut parameter_interval_value;
         let mut direction_value = definition_payload.direction().get();
         let direction = &mut direction_value;
@@ -905,7 +905,7 @@ fn generated_f3d_rewrites_translational_extrusion_header() {
     let direction = definition_payload.direction();
     let native_position = definition_payload.native_position();
     assert_eq!(
-        parameter_interval.map(cadmpeg_ir::units::FiniteVector::get),
+        parameter_interval.map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
         Some([-0.5, 1.25])
     );
     assert_eq!(*direction, cadmpeg_ir::math::Vector3::new(5.0, -10.0, 30.0));
@@ -1342,7 +1342,7 @@ fn generated_revision_offset_over_an_uncached_helix_surface_round_trips() {
     let (distance, helix) = offset_over_helix(decoded.ir());
     assert!((distance - 0.2).abs() < EPS_SAME_DISTANCE);
     assert_eq!(helix.angle_range().get(), [-0.5, 0.5]);
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir()).unwrap();
     assert!(
         !validation.findings.iter().any(|finding| finding
             .entity
@@ -1468,7 +1468,7 @@ fn source_less_offset_over_a_circular_helix_surface_is_reduced() {
         &crate::loss::F3dLossCode::WriterProceduralReduced
             .kind()
             .to_string(),
-        "embeddable analytic or spline support",
+        "no solved geometry",
     );
 }
 
@@ -1607,7 +1607,7 @@ fn a_decoded_offset_over_a_helix_surface_evaluates_onto_its_solved_cache() {
         .iter()
         .find(|surface| surface.geometry.procedural_construction() == Some(&construction.id))
         .expect("offset carrier");
-    let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(ir).unwrap();
     assert!(
         !validation.findings.iter().any(|finding| {
             finding.entity.as_deref().is_some_and(|entity| {

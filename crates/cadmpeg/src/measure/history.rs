@@ -29,6 +29,7 @@ use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalSt
 use crate::design_projection::{
     position_text, select_configuration, select_evaluation, select_scope,
 };
+use cadmpeg_check::edit::Editor;
 
 /// The state `measure` reports under `measure.state`.
 #[derive(Debug, Serialize)]
@@ -234,9 +235,7 @@ fn configuration_state(
         let exchanged = content_positions(&loaded.ir, &scope, &config, &view.positions);
         let status_only = take_status_only(&mut loaded.ir, &scope, &config, &view.positions);
         no_match_at_current = exchanged.is_empty() && status_only.is_empty();
-        loaded
-            .ir
-            .edit(&Strictness::default())
+        Editor::new(&mut loaded.ir, &Strictness::default())
             .map_err(edit_error)?
             .set_active_configuration(&scope, &config)
             .map_err(edit_error)?;
@@ -693,11 +692,8 @@ fn apply_poses(ir: &mut CadIr, poses: &BTreeMap<OccurrencePath, Transform>) {
         } else {
             positions.insert(nested.clone(), occurrence.overrides.len());
             occurrence.overrides.push(NestedOverride {
-                path: nested,
                 transform: Some(*transform),
-                suppressed: None,
-                visible: None,
-                representation: None,
+                ..NestedOverride::new(nested)
             });
         }
     }

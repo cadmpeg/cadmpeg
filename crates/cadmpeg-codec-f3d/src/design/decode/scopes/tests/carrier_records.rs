@@ -274,3 +274,52 @@ fn a_cut_paste_reads_a_removal_that_its_item_tail_ends() {
         (Some(source_owner.component), (None, None))
     );
 }
+
+#[test]
+fn a_component_paste_reads_the_identity_placement_and_one_relation() {
+    let (bytes, native) = save(include_bytes!(
+        "../../../../../../../corpus/f3d/occurrence_moved_second_instance.f3d"
+    ));
+    let scope = scope_of_kind(&native, "CopyPaste");
+    let read = |bytes: &[u8], scope: &DesignParameterScope| {
+        super::super::component_constructions::exact_copy_paste_component_operation(
+            bytes,
+            &indexed_record_offsets_for_test(bytes),
+            scope,
+            &native.design_component_occurrences,
+        )
+        .unwrap()
+    };
+    let stored = read(&bytes, &scope).expect("the stored paste");
+
+    let records = indexed_record_offsets_for_test(&bytes);
+    let (start, end) = records
+        .frames(stored.relation_record_index)
+        .next()
+        .expect("the relation");
+    let copy = bytes[start..end + 11].to_vec();
+    let mut repeated = bytes.clone();
+    repeated.splice(end + 11..end + 11, copy.iter().copied());
+    let grown = i64::try_from(copy.len()).unwrap();
+    assert_eq!(read(&repeated, &moved(&scope, end + 10, grown)), None);
+
+    let types = stream_types_by_entity(&native.design_types, DESIGN);
+    let transfer = occurrence_transfer::exact_occurrence_transfer(&bytes, &records, &scope, &types)
+        .expect("the stored transfer");
+    let cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransferSource::Copy {
+        source_transform_offset: Some(at),
+        ..
+    } = transfer.source
+    else {
+        panic!("a copy with a source matrix: {:?}", transfer.source)
+    };
+    let at = usize::try_from(at).unwrap();
+    let mut identity = bytes.clone();
+    identity.splice(at - 1..at + 128, [1]);
+    let paste = read(&identity, &moved(&scope, at, -128)).expect("the identity form");
+    assert_eq!(
+        paste.source_transform,
+        cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY
+    );
+    assert_eq!(paste.copied_transform, stored.copied_transform);
+}

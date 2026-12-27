@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact dimension measurements from persisted reference geometry.
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
 use cadmpeg_ir::drawings::DrawingDefinition;
@@ -16,21 +16,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::reference::{near, Projection, POINT_TOLERANCE};
 use super::{property, Properties};
-use crate::annotation::{dimension_type, enumeration_entry, enumeration_property, DimensionType};
-use crate::brep::{
-    parse_shape_payload, Tables, TextCurve, TextEdgeRepresentation, TextTShapeGeometry,
-};
+use crate::annotation::pmi::Measurement;
+use crate::annotation::{dimension_type, DimensionType};
+use crate::brep::parse_shape_payload;
+use crate::enumeration::Enumeration;
 use crate::facts::attribute;
 use crate::loss::FreecadLossCode;
 use crate::native::{AnnotationRuntimeType, ObjectRecord};
-
-pub(crate) struct Measurement {
-    pub(crate) value: Option<FiniteReal>,
-    pub(crate) anchors: Vec<FiniteVector<2>>,
-}
+use cadmpeg_brep::{Tables, TextCurve, TextEdgeRepresentation, TextTShapeGeometry};
 
 pub(super) fn measure(
-    ctx: &DecodeContext<'_>,
     ir: &cadmpeg_ir::CadIr,
     objects: &[ObjectRecord],
     properties: &Properties<'_>,
@@ -48,7 +43,7 @@ pub(super) fn measure(
     if dimensions.is_empty() {
         return Ok(measurements);
     }
-    let measures = measure_views(ir, objects, properties)?;
+    let measures = measure_views(ir, objects, properties);
     let sources = super::reference::Sources::new(
         &ir.geometry.curves,
         &ir.geometry.edges,
@@ -63,7 +58,7 @@ pub(super) fn measure(
     );
     for object in dimensions {
         let owner = object.id().as_str();
-        if property(properties, owner, "SavedGeometry")?
+        if property(properties, owner, "SavedGeometry")
             .is_some_and(|saved| empty_cache(saved, entries))
         {
             continue;
@@ -77,8 +72,8 @@ pub(super) fn measure(
             continue;
         }
         let owned = properties.get(owner).map_or(&[][..], Vec::as_slice);
-        let kind = dimension_type(ctx, owned)?;
-        match exact_reference(ctx, &measures, properties, owner, entries, &kind, &sources) {
+        let kind = dimension_type(owned);
+        match exact_reference(&measures, properties, owner, entries, &kind, &sources) {
             Ok(Some(measurement)) => {
                 measurements.insert(owner.to_owned(), measurement);
             }
@@ -244,7 +239,7 @@ fn measure_views(
     ir: &cadmpeg_ir::CadIr,
     objects: &[ObjectRecord],
     properties: &Properties<'_>,
-) -> Result<BTreeMap<String, MeasureView>, CodecError> {
+) -> BTreeMap<String, MeasureView> {
     let parts = objects
         .iter()
         .filter(|object| object.type_name == "TechDraw::DrawViewPart")
@@ -264,7 +259,7 @@ fn measure_views(
         if !parts.contains(object) {
             continue;
         }
-        let rotation = property(properties, object, "Rotation")?
+        let rotation = property(properties, object, "Rotation")
             .and_then(|property| attribute(property, "Float"))
             .and_then(|text| text.parse::<f64>().ok());
         views.insert(
@@ -276,11 +271,10 @@ fn measure_views(
             },
         );
     }
-    Ok(views)
+    views
 }
 
 fn exact_reference(
-    ctx: &DecodeContext<'_>,
     measures: &BTreeMap<String, MeasureView>,
     properties: &Properties<'_>,
     owner: &str,
@@ -289,11 +283,11 @@ fn exact_reference(
     sources: &super::reference::Sources<'_>,
 ) -> Result<Option<Measurement>, CodecError> {
     let owned = properties.get(owner).map_or(&[][..], Vec::as_slice);
-    let measure = enumeration_property(ctx, owned, "MeasureType")?;
-    if enumeration_entry(measure.as_ref(), &["True", "Projected"]) != Some("Projected") {
+    let measure = Enumeration::named(owned, "MeasureType");
+    if measure.and_then(|measure| measure.entry(&["True", "Projected"])) != Some("Projected") {
         return Ok(None);
     }
-    let Some(reference) = property(properties, owner, "References2D")? else {
+    let Some(reference) = property(properties, owner, "References2D") else {
         return Ok(None);
     };
     let admitted_references = match kind {
@@ -328,10 +322,10 @@ fn exact_reference(
     let Some(view) = measures.get(object) else {
         return Ok(None);
     };
-    if !is_false(properties, object, "Perspective")? {
+    if !is_false(properties, object, "Perspective") {
         return Ok(None);
     }
-    let Some(saved) = property(properties, owner, "SavedGeometry")? else {
+    let Some(saved) = property(properties, owner, "SavedGeometry") else {
         return Ok(None);
     };
     if saved.type_name != "Part::PropertyTopoShapeList" {
@@ -398,7 +392,7 @@ fn exact_reference(
             _ => return Ok(None),
         });
     }
-    let Some(source) = property(properties, object, "Source")? else {
+    let Some(source) = property(properties, object, "Source") else {
         return Ok(None);
     };
     let Some(owners) = source
@@ -537,14 +531,14 @@ fn exact_reference(
     Ok(measured.filter(|measured| measured.value.is_some() || !measured.anchors.is_empty()))
 }
 
-fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> Result<bool, CodecError> {
-    let Some(property) = property(properties, owner, name)? else {
-        return Ok(false);
+fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> bool {
+    let Some(property) = property(properties, owner, name) else {
+        return false;
     };
     let [value] = property.values() else {
-        return Ok(false);
+        return false;
     };
-    Ok(property.type_name == "App::PropertyBool"
+    property.type_name == "App::PropertyBool"
         && value.tag == "Bool"
         && value.attributes.len() == 1
         && value
@@ -554,5 +548,5 @@ fn is_false(properties: &Properties<'_>, owner: &str, name: &str) -> Result<bool
         && value
             .text
             .as_ref()
-            .is_none_or(|text| text.trim().is_empty()))
+            .is_none_or(|text| text.trim().is_empty())
 }

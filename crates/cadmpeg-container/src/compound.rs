@@ -446,14 +446,6 @@ impl CompoundStreamEntry {
             StreamData::Empty(_) | StreamData::Allocated { .. } => None,
         }
     }
-
-    fn sectors(&self) -> impl Iterator<Item = &u32> {
-        let (first, rest): (Option<&u32>, &[u32]) = match &self.data {
-            StreamData::Empty(_) | StreamData::Broken { .. } => (None, &[]),
-            StreamData::Allocated { chain, .. } => (Some(&chain.first), &chain.rest),
-        };
-        first.into_iter().chain(rest)
-    }
 }
 
 /// A typed CFB directory entry.
@@ -897,22 +889,12 @@ impl<'a> CompoundSnapshot<'a> {
         ctx: &DecodeContext<'a>,
         entry: &CompoundStreamEntry,
     ) -> Result<Option<View<'a>>, CodecError> {
-        let views: Vec<_> = self.located_chunks(entry)?.collect();
+        let views: Vec<_> = self.physical_chunks(entry, false)?.collect();
         match views.as_slice() {
             [] => Ok(None),
             [view] => Ok(Some(*view)),
             views => ctx.concat_views(views).map(Some),
         }
-    }
-
-    /// Borrows the located bytes of a broken stream in chain order, up to
-    /// its logical size and through the last physical extent the input holds.
-    /// An allocated stream or a chain without a located prefix yields no bytes.
-    pub fn located_chunks<'s>(
-        &'s self,
-        entry: &'s CompoundStreamEntry,
-    ) -> Result<impl Iterator<Item = View<'a>> + 's, CodecError> {
-        self.physical_chunks(entry, false)
     }
 
     /// Borrows the accessible logical stream bytes. Broken and short
@@ -1387,32 +1369,52 @@ impl CompoundState {
                 return malformed("CFB regular sector has duplicate structural ownership");
             }
         }
-        if stream_deviations(entries).next().is_some() {
-            return Ok(());
-        }
+        let regular_fat = &self.fat[..self.sector_count.min(self.fat.len())];
         let mut mini_used = BTreeSet::<u32>::new();
+        let (mut broken_regular, mut broken_mini) = (false, false);
         for entry in entries {
-            if let CompoundEntry::Stream(stream) = entry {
-                match stream.allocation() {
-                    Some(CompoundAllocation::Regular) => used.extend(stream.sectors().copied()),
-                    Some(CompoundAllocation::Mini) => mini_used.extend(stream.sectors().copied()),
-                    None => {}
+            let CompoundEntry::Stream(stream) = entry else {
+                continue;
+            };
+            let (table, sectors, broken) = match stream.allocation() {
+                Some(CompoundAllocation::Regular) => (regular_fat, &mut used, &mut broken_regular),
+                Some(CompoundAllocation::Mini) => {
+                    (self.mini_fat.as_slice(), &mut mini_used, &mut broken_mini)
                 }
+                None => continue,
+            };
+            match &stream.data {
+                StreamData::Allocated {
+                    chain,
+                    unterminated,
+                    ..
+                } => {
+                    sectors.extend(chain.iter().copied());
+                    if *unterminated {
+                        let mut current = chain.rest.last().copied().unwrap_or(chain.first);
+                        while let Some(&next) = table.get(index_from_u32(current)) {
+                            if index_from_u32(next) >= table.len()
+                                || matches!(
+                                    next,
+                                    FREE_SECTOR | END_OF_CHAIN | FAT_SECTOR | DIFAT_SECTOR
+                                )
+                                || !sectors.insert(next)
+                            {
+                                break;
+                            }
+                            current = next;
+                        }
+                    }
+                }
+                StreamData::Broken { .. } => *broken = true,
+                StreamData::Empty(_) => {}
             }
         }
-        for (sector, marker) in self.mini_fat.iter().enumerate() {
-            let sector = u32::try_from(sector)
-                .map_err(|_| CodecError::Malformed("CFB mini-sector id exceeds u32".into()))?;
-            if !mini_used.contains(&sector) && *marker != FREE_SECTOR {
-                return malformed("unowned CFB mini sector is not marked free");
-            }
+        if !broken_mini {
+            check_unowned(&self.mini_fat, &mini_used, "mini ")?;
         }
-        for (sector, marker) in self.fat.iter().take(self.sector_count).enumerate() {
-            let sector = u32::try_from(sector)
-                .map_err(|_| CodecError::Malformed("CFB sector id exceeds u32".into()))?;
-            if !used.contains(&sector) && *marker != FREE_SECTOR {
-                return malformed("unowned CFB sector is not marked free");
-            }
+        if !broken_regular {
+            check_unowned(regular_fat, &used, "")?;
         }
         Ok(())
     }
@@ -1542,34 +1544,30 @@ impl CompoundPrefixProbe {
         }
         allocation.check_roles(&fat)?;
         let fat_is_complete = fat.len() == header.fat_count * (sector_size / 4);
-        let mut directory_chain = Vec::new();
-        let mut seen_directory = BTreeSet::new();
-        let mut current = header.directory_start;
-        while current != END_OF_CHAIN {
-            if current >= DIFAT_SECTOR {
-                return malformed("CFB directory chain has an invalid terminator");
-            }
-            if !seen_directory.insert(current) {
-                return malformed("CFB directory chain is cyclic");
-            }
-            if input.sector(ctx, sector_size, current)?.is_none() {
-                return Ok(None);
-            }
-            directory_chain.push(current);
-            let Some(&next) = fat.get(index_from_u32(current)) else {
-                if fat_is_complete {
-                    return malformed("CFB FAT does not address the directory sector");
-                }
-                return Ok(None);
-            };
-            current = next;
-        }
-        if header
+        let directory_length = header
             .directory_count
-            .is_some_and(|count| count.get() != directory_chain.len())
-        {
-            return malformed("CFB directory chain length does not match the header");
-        }
+            .map_or(ChainLength::Unbounded, ChainLength::Declared);
+        let Some(directory_chain) = follow_chain(
+            header.directory_start,
+            directory_length,
+            None,
+            ChainRole::Directory,
+            |id| {
+                if input.sector(ctx, sector_size, id)?.is_none() {
+                    return Ok(None);
+                }
+                match fat.get(index_from_u32(id)) {
+                    Some(&next) => Ok(Some(next)),
+                    None if fat_is_complete => {
+                        malformed("CFB FAT does not address the directory sector")
+                    }
+                    None => Ok(None),
+                }
+            },
+        )?
+        else {
+            return Ok(None);
+        };
         let prefix = input.bytes();
         let available = (prefix.len() - sector_size) / sector_size;
         let directory_bytes = join_sectors(prefix, sector_size, available, directory_chain.iter())?;
@@ -1948,26 +1946,30 @@ impl ChainRole {
     }
 }
 
-fn chain(
-    fat: &[u32],
-    sector_count: usize,
+fn check_unowned(table: &[u32], used: &BTreeSet<u32>, kind: &str) -> Result<(), CodecError> {
+    for (sector, marker) in table.iter().enumerate() {
+        let sector = u32::try_from(sector)
+            .map_err(|_| CodecError::malformed(format_args!("CFB {kind}sector id exceeds u32")))?;
+        if !used.contains(&sector) && *marker != FREE_SECTOR {
+            return malformed(format!("unowned CFB {kind}sector is not marked free"));
+        }
+    }
+    Ok(())
+}
+
+fn follow_chain(
     start: u32,
-    length: Option<ChainLength>,
+    length: ChainLength,
+    max_sectors: Option<usize>,
     role: ChainRole,
+    mut step: impl FnMut(u32) -> Result<Option<u32>, CodecError>,
 ) -> Result<Option<SectorChain>, CodecError> {
-    let accepts_free = matches!(role, ChainRole::RootMiniStream);
     let role = role.name();
     let expected = match length {
-        None => {
-            if start == END_OF_CHAIN || (accepts_free && start == FREE_SECTOR) {
-                return Ok(None);
-            }
-            return malformed(format!("empty CFB {role} has an invalid start sector"));
-        }
-        Some(ChainLength::Declared(count)) => Some(count),
-        Some(ChainLength::Unbounded) => None,
+        ChainLength::Declared(count) => Some(count),
+        ChainLength::Unbounded => None,
     };
-    let limit = expected.map_or(sector_count, NonZeroUsize::get);
+    let limit = expected.map(NonZeroUsize::get).or(max_sectors);
     if start == END_OF_CHAIN {
         return if expected.is_some() {
             malformed(format!(
@@ -1984,12 +1986,13 @@ fn chain(
     let mut seen = BTreeSet::new();
     let mut current = start;
     while current != END_OF_CHAIN {
-        if index_from_u32(current) >= sector_count || seen.len() == limit {
-            return malformed(format!(
-                "CFB {role} chain is cyclic, overlong, or out of range"
-            ));
+        if matches!(current, FREE_SECTOR | FAT_SECTOR | DIFAT_SECTOR) {
+            return malformed(format!("CFB {role} chain enters a reserved sector role"));
         }
-        if !seen.insert(current) {
+        if max_sectors.is_some_and(|count| index_from_u32(current) >= count)
+            || limit.is_some_and(|limit| seen.len() == limit)
+            || !seen.insert(current)
+        {
             return malformed(format!(
                 "CFB {role} chain is cyclic, overlong, or out of range"
             ));
@@ -1997,12 +2000,10 @@ fn chain(
         if current != start {
             output.rest.push(current);
         }
-        current = *fat
-            .get(index_from_u32(current))
-            .ok_or_else(|| CodecError::malformed(format_args!("CFB {role} FAT link is absent")))?;
-        if matches!(current, FREE_SECTOR | FAT_SECTOR | DIFAT_SECTOR) {
-            return malformed(format!("CFB {role} chain enters a reserved sector role"));
-        }
+        let Some(next) = step(current)? else {
+            return Ok(None);
+        };
+        current = next;
     }
     if expected.is_some_and(|count| output.len() != count.get()) {
         return malformed(format!(
@@ -2010,6 +2011,32 @@ fn chain(
         ));
     }
     Ok(Some(output))
+}
+
+fn chain(
+    fat: &[u32],
+    sector_count: usize,
+    start: u32,
+    length: Option<ChainLength>,
+    role: ChainRole,
+) -> Result<Option<SectorChain>, CodecError> {
+    let Some(length) = length else {
+        let accepts_free = matches!(role, ChainRole::RootMiniStream);
+        if start == END_OF_CHAIN || (accepts_free && start == FREE_SECTOR) {
+            return Ok(None);
+        }
+        return malformed(format!(
+            "empty CFB {} has an invalid start sector",
+            role.name()
+        ));
+    };
+    let name = role.name();
+    follow_chain(start, length, Some(sector_count), role, |id| {
+        fat.get(index_from_u32(id))
+            .copied()
+            .map(Some)
+            .ok_or_else(|| CodecError::malformed(format_args!("CFB {name} FAT link is absent")))
+    })
 }
 
 fn stream_chain(
@@ -3251,6 +3278,26 @@ mod tests {
             CompoundSnapshot::new(&ctx, root),
             Err(CodecError::Malformed(detail)) if detail.contains("unowned CFB sector")
         ));
+    }
+
+    #[test]
+    fn rejects_unowned_sector_when_another_stream_is_unterminated_or_broken() {
+        let mut regular = fixture();
+        put_u32(sector_mut(&mut regular, 11), 9 * 4, 0xdead_beef);
+        regular.resize(regular.len() + SECTOR_SIZE, 0);
+        put_u32(sector_mut(&mut regular, 11), 12 * 4, END_OF_CHAIN);
+        assert_snapshot_malformed(&regular);
+
+        let mut mini = fixture();
+        put_u32(sector_mut(&mut mini, 10), 0, 0x0bad_f00d);
+        put_u32(sector_mut(&mut mini, 10), 4, END_OF_CHAIN);
+        assert_snapshot_malformed(&mini);
+
+        let mut cross_table = fixture();
+        sector_mut(&mut cross_table, 0)[3 * 128 + 120..4 * 128]
+            .copy_from_slice(&4608_u64.to_le_bytes());
+        put_u32(sector_mut(&mut cross_table, 10), 4, END_OF_CHAIN);
+        assert_snapshot_malformed(&cross_table);
     }
 
     #[test]

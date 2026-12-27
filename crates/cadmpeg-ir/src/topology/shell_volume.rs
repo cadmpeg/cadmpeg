@@ -3,6 +3,7 @@
 
 use cadmpeg_core::convert::f64_from_index;
 
+use crate::math::portable::Portable;
 use crate::math::{Point2, Point3};
 
 /// A volume of at most this part of the largest volumes that its triangles can
@@ -57,16 +58,103 @@ impl ShellVolume {
 
     /// Whether the faces enclose nothing beyond the rounding of the sum, as two
     /// faces on one ring do that have no inside points.
-    #[must_use]
-    pub fn is_flat(&self) -> bool {
+    fn is_flat(&self) -> bool {
         self.six_volume.abs() <= FLAT_PART * self.six_volume_bound
     }
 
     /// The enclosed volume: positive where the rings run counterclockwise
-    /// seen from outside the shell. `None` where the sum is not finite.
+    /// seen from outside the shell. `None` where the faces enclose nothing or
+    /// the sum is not finite.
     #[must_use]
     pub fn signed(&self) -> Option<f64> {
-        self.six_volume.is_finite().then_some(self.six_volume / 6.0)
+        (self.six_volume.is_finite() && !self.is_flat()).then_some(self.six_volume / 6.0)
+    }
+}
+
+/// The part of a full turn that `triangle` takes of the view from `point`:
+/// positive where the triangle runs counterclockwise seen from the far side.
+/// The parts of a closed shell add up to one full turn at a point inside it,
+/// and to none at a point outside.
+#[must_use]
+pub fn turn_about(triangle: [Point3; 3], point: Point3) -> f64 {
+    let [a, b, c] = triangle.map(|corner| corner.vector_from(point));
+    let [la, lb, lc] = [a.norm(), b.norm(), c.norm()];
+    let half = a
+        .dot(b.cross(c))
+        .portable_atan2(la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb);
+    half / (2.0 * std::f64::consts::PI)
+}
+
+/// Winding-number containment result for a point relative to a closed shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShellContainment {
+    /// Winding number magnitude indicates the point is inside the shell.
+    Inside,
+    /// Winding number magnitude indicates the point is outside the shell.
+    Outside,
+    /// Winding number magnitude is near the surface or non-finite.
+    Undetermined,
+}
+
+const INSIDE_TURN: f64 = 0.75;
+const OUTSIDE_TURN: f64 = 0.25;
+const ON_SURFACE_RATIO: f64 = 1e-12;
+
+fn turn_or_on_surface(triangle: [Point3; 3], point: Point3) -> Option<f64> {
+    let [a, b, c] = triangle.map(|corner| corner.vector_from(point));
+    let [la, lb, lc] = [a.norm(), b.norm(), c.norm()];
+    let num = a.dot(b.cross(c));
+    let den = la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb;
+    let scale = la * lb * lc;
+    if scale == 0.0 || (den <= 0.0 && num.abs() <= ON_SURFACE_RATIO * scale) {
+        return None;
+    }
+    Some(num.portable_atan2(den) / (2.0 * std::f64::consts::PI))
+}
+
+/// The centroid of the largest triangle in `triangles`.
+#[must_use]
+pub fn largest_triangle_center(triangles: impl IntoIterator<Item = [Point3; 3]>) -> Option<Point3> {
+    triangles
+        .into_iter()
+        .map(|triangle| {
+            let [a, b, c] = triangle;
+            let area = b.vector_from(a).cross(c.vector_from(a)).norm();
+            (area, triangle)
+        })
+        .max_by(|left, right| left.0.total_cmp(&right.0))
+        .map(|(_, [a, b, c])| {
+            Point3::new(
+                (a.x + b.x + c.x) / 3.0,
+                (a.y + b.y + c.y) / 3.0,
+                (a.z + b.z + c.z) / 3.0,
+            )
+        })
+}
+
+/// Classifies whether `point` lies inside, outside, or ambiguously near the
+/// closed shell formed by `triangles`.
+#[must_use]
+pub fn point_containment(
+    triangles: impl IntoIterator<Item = [Point3; 3]>,
+    point: Point3,
+) -> ShellContainment {
+    let mut turns = 0.0;
+    for triangle in triangles {
+        let Some(turn) = turn_or_on_surface(triangle, point) else {
+            return ShellContainment::Undetermined;
+        };
+        turns += turn;
+    }
+    let mag = turns.abs();
+    if !mag.is_finite() {
+        ShellContainment::Undetermined
+    } else if mag > INSIDE_TURN {
+        ShellContainment::Inside
+    } else if mag < OUTSIDE_TURN {
+        ShellContainment::Outside
+    } else {
+        ShellContainment::Undetermined
     }
 }
 
@@ -94,7 +182,7 @@ fn mean_point(points: &[Point3]) -> Option<Point3> {
 
 #[cfg(test)]
 mod tests {
-    use super::{mean_chart_point, ShellVolume};
+    use super::{mean_chart_point, turn_about, ShellVolume};
     use crate::math::{Point2, Point3};
 
     fn square() -> Vec<Point3> {
@@ -141,13 +229,13 @@ mod tests {
             let mut volume = ShellVolume::default();
             volume.add_face(std::slice::from_ref(&ring), None).unwrap();
             volume.add_face(&[turned(ring)], None).unwrap();
-            assert!(volume.is_flat(), "{volume:?}");
+            assert_eq!(volume.signed(), None, "{volume:?}");
         }
         let mut volume = ShellVolume::default();
         let above = |z| Some(Point3::new(0.0, 0.0, z));
         volume.add_face(&[square()], above(1.0e-3)).unwrap();
         volume.add_face(&[turned(square())], above(0.0)).unwrap();
-        assert!(!volume.is_flat());
+        assert!(volume.signed().is_some());
     }
 
     #[test]
@@ -168,6 +256,42 @@ mod tests {
         let ring = square().into_iter().take(2).collect::<Vec<_>>();
         assert_eq!(volume.add_face(&[square(), ring], None), None);
         assert_eq!(volume.add_face::<Vec<Point3>>(&[], None), None);
+    }
+
+    #[test]
+    fn the_triangles_of_a_closed_shell_make_one_turn_about_a_point_inside() {
+        let corners = [
+            [1.0, 1.0, 1.0],
+            [1.0, -1.0, -1.0],
+            [-1.0, 1.0, -1.0],
+            [-1.0, -1.0, 1.0],
+        ]
+        .map(Point3::from);
+        let sides = [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]];
+        let turns = |point: [f64; 3]| {
+            sides
+                .iter()
+                .map(|side| turn_about(side.map(|corner| corners[corner]), point.into()))
+                .sum::<f64>()
+        };
+        for inside in [[0.0; 3], [0.5, 0.4, 0.4]] {
+            assert!((turns(inside) - 1.0).abs() < 1.0e-12, "{inside:?}");
+        }
+        assert!(turns([2.0, 0.0, 0.0]).abs() < 1.0e-12);
+        let triangles = sides.map(|side| side.map(|corner| corners[corner]));
+        assert_eq!(
+            super::point_containment(triangles, Point3::new(0.0, 0.0, 0.0)),
+            super::ShellContainment::Inside
+        );
+        assert_eq!(
+            super::point_containment(triangles, Point3::new(2.0, 0.0, 0.0)),
+            super::ShellContainment::Outside
+        );
+        let face_center = super::largest_triangle_center(triangles).unwrap();
+        assert_eq!(
+            super::point_containment(triangles, face_center),
+            super::ShellContainment::Undetermined
+        );
     }
 
     #[test]

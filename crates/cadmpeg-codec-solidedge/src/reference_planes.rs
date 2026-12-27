@@ -10,8 +10,8 @@ use crate::loss::SolidEdgeLossCode;
 use crate::psm::TypeTable;
 use crate::psm::{Cluster, Object};
 use crate::slots::{
-    double_object, has_slot_header, is, scalar_object, typed_one_slot, vec3_at, SIDE_AGAINST,
-    SIDE_ALONG,
+    double_object, has_slot_header, is, scalar_object, typed_one_slot, unit_axes, unit_axis,
+    vec3_at, SIDE_AGAINST, SIDE_ALONG,
 };
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
@@ -34,7 +34,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::reference::ReferenceRule;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::FinitePoint3;
 use std::collections::BTreeMap;
 
 pub(crate) const REF_PLANE_CLASS: &str = "ReferencePlaneObject";
@@ -45,8 +45,13 @@ const EPS_RECT_CLOSED: f64 = 1e-9;
 /// Five-point closed display rectangle (`f64[3]` stride 24) (§8.2).
 const RECT_POINTS: usize = 5;
 const RECT_POINT_BYTES: usize = 24;
-/// Slot header `(0x10, 0x8000_0000)` offset for older construction slots (§8.2).
+/// Slot header `(0x10, 0x8000_0000)` and trailing scalar slot offsets for older
+/// construction slots (§8.2). Kept outside `layout.rs` so the generated layout
+/// table stays synchronized with `docs/layouts/solidedge.toml`.
 const OLDER_SLOT_HEADER: usize = 430;
+const OLDER_VALUE_OFFSET: usize = 550;
+const OLDER_SIDE_OFFSET: usize = 578;
+const OLDER_OPTION_OFFSET: usize = 606;
 const SLOT_HEADER_BYTES: usize = 8;
 const SELECTOR_PARALLEL_OFFSET: f64 = 11.0;
 const SELECTOR_ANGLE: f64 = 12.0;
@@ -74,14 +79,15 @@ fn construction_offsets(bytes: &[u8]) -> Option<ConstructionOffsets> {
             option: Some(reference_plane_construction_current::OPTION),
         })
     } else if has_slot_header(bytes, OLDER_SLOT_HEADER) {
+        let has_tail = bytes.len() > OLDER_VALUE_OFFSET - SLOT_HEADER_BYTES;
         Some(ConstructionOffsets {
             kind: reference_plane_construction::KIND,
             first_parent: reference_plane_construction::FIRST_PARENT,
             second_parent: reference_plane_construction::SECOND_PARENT,
             third_parent: reference_plane_construction::THIRD_PARENT,
-            value: None,
-            side: None,
-            option: None,
+            value: has_tail.then_some(OLDER_VALUE_OFFSET),
+            side: has_tail.then_some(OLDER_SIDE_OFFSET),
+            option: has_tail.then_some(OLDER_OPTION_OFFSET),
         })
     } else {
         None
@@ -95,23 +101,19 @@ pub(crate) fn plane(object: &Object<'_>) -> Result<Construction<kinds::Plane>, S
     let normal = vec3_at(object.bytes, reference_plane::NORMAL).ok_or_else(|| {
         "the reference-plane normal slot 37 does not hold a finite value".to_owned()
     })?;
-    if (normal.norm() - 1.0).abs() > EPS_NORMAL_UNIT {
-        return Err("the reference-plane normal slot 37 is not a unit vector".to_owned());
-    }
     let origin = finite_point(Vector3::new(
         point.x * MM_PER_M,
         point.y * MM_PER_M,
         point.z * MM_PER_M,
     ))?;
-    let normal = UnitVector3::normalized(normal)
-        .ok_or_else(|| "the reference-plane normal slot 37 is not a unit vector".to_owned())?;
     let stored_x = vec3_at(object.bytes, reference_plane_display::X_AXIS)
-        .filter(|candidate| {
-            (candidate.norm() - 1.0).abs() <= EPS_NORMAL_UNIT
-                && candidate.dot(*normal.as_raw()).abs() <= EPS_NORMAL_UNIT
-        })
-        .and_then(|candidate| normal.perpendicular_direction(candidate));
-    let x_axis = stored_x.unwrap_or_else(|| ReferenceRule::SOLID_EDGE_PLANE.direction(normal));
+        .and_then(|x| unit_axes([normal, x], EPS_NORMAL_UNIT, EPS_NORMAL_UNIT));
+    let normal = unit_axis(normal, EPS_NORMAL_UNIT)
+        .ok_or_else(|| "the reference-plane normal slot 37 is not a unit vector".to_owned())?;
+    let x_axis = stored_x.map_or_else(
+        || ReferenceRule::SOLID_EDGE_PLANE.direction(normal),
+        |[_, x_axis]| x_axis,
+    );
     Ok(Construction::<kinds::Plane> {
         resolved: Some(PlaneValue {
             origin,
@@ -573,11 +575,20 @@ mod tests {
         use crate::psm::SpaceMap;
         use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
 
-        let mut old_body = vec![0_u8; 560];
+        let mut old_body = vec![0_u8; 640];
         write_slot(&mut old_body, 430, 20);
         write_slot(&mut old_body, 430 + 28, 30);
         write_slot(&mut old_body, 430 + 56, 31);
         write_slot(&mut old_body, 430 + 84, 0);
+        write_slot(&mut old_body, 430 + 112, 24);
+        write_slot(&mut old_body, 430 + 140, 25);
+        write_slot(&mut old_body, 430 + 168, 26);
+
+        let mut short_old_body = vec![0_u8; 560];
+        write_slot(&mut short_old_body, 430, 20);
+        write_slot(&mut short_old_body, 430 + 28, 30);
+        write_slot(&mut short_old_body, 430 + 56, 31);
+        write_slot(&mut short_old_body, 430 + 84, 0);
 
         let mut angle_body = vec![0_u8; 640];
         let header = reference_plane_construction_current::SLOT_TAG;
@@ -603,6 +614,12 @@ mod tests {
                 body: angle_body[8..].to_vec(),
             },
             TestObject {
+                id: 12,
+                form: 0,
+                flags: 0,
+                body: short_old_body[8..].to_vec(),
+            },
+            TestObject {
                 id: 20,
                 form: 1,
                 flags: 0,
@@ -620,6 +637,18 @@ mod tests {
                 flags: 0,
                 body: double_body(std::f64::consts::FRAC_PI_4),
             },
+            TestObject {
+                id: 25,
+                form: 1,
+                flags: 0,
+                body: double_body(SIDE_ALONG),
+            },
+            TestObject {
+                id: 26,
+                form: 1,
+                flags: 0,
+                body: double_body(3.0),
+            },
         ];
         let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
         let map = SpaceMap::parse(&map_bytes).unwrap();
@@ -632,6 +661,25 @@ mod tests {
         .unwrap();
         assert!(unread_construction(&cluster, &types, 10).is_empty());
         assert!(unread_construction(&cluster, &types, 11).is_empty());
+        assert_eq!(
+            unread_construction(&cluster, &types, 12),
+            vec!["parameter value slot", "side slot", "option slot"]
+        );
+        let old_options = stored_options(&cluster, &types, 10);
+        for (name, expected) in [
+            ("plane-construction-value", std::f64::consts::FRAC_PI_4),
+            ("plane-construction-side", SIDE_ALONG),
+            ("plane-construction-option", 3.0),
+        ] {
+            let key = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name).unwrap();
+            assert_eq!(
+                old_options.get(&key),
+                Some(&NativeOption::Real(Dimension::Literal(
+                    FiniteReal::new(expected).unwrap()
+                ))),
+                "{name}"
+            );
+        }
         let method_key = CodecName::new(
             &cadmpeg_ir::codec_id!("solidedge"),
             "plane-construction-method",

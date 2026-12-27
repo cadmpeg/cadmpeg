@@ -602,7 +602,7 @@ Each record grammar defines the DICT lane for its scalar slots. A decoder must n
 
 #### World-coordinate tokens
 
-World-coordinate tokens normally occupy eight bytes. Their final seven bytes hold the IEEE mantissa and low exponent. In the chart bounds, outline corners and local-system origin of positional plane and cylinder rows, `2d <tail7>` reconstructs `40 <tail7>` and `46 <tail7>` reconstructs `c0 <tail7>`, the same signs as in `crv_array` pcurve bodies (§4.1). A field-specific compact world lane stores a negative coordinate as `2d <tail6>`, reconstructed as `C0 <tail6> 00`. The enclosing field frame distinguishes the seven-byte and eight-byte forms; the surface family does not.
+World-coordinate tokens normally occupy eight bytes. Their final seven bytes hold the IEEE mantissa and low exponent. In the chart bounds, outline corners and local-system origin of positional plane, cylinder and cone rows, `2d <tail7>` reconstructs `40 <tail7>` and `46 <tail7>` reconstructs `c0 <tail7>`, the same signs as in `crv_array` pcurve bodies (§4.1). A field-specific compact world lane stores a negative coordinate as `2d <tail6>`, reconstructed as `C0 <tail6> 00`. The enclosing field frame distinguishes the seven-byte and eight-byte forms; the surface family does not.
 
 #### Constants and cache references
 
@@ -705,6 +705,11 @@ the streams are read (CADIR §2.2). Each later row is read and not stated, and
 is charged one `creo/container.surface-row-repeated` loss that names the row
 id and gives the row's stream and offset. The repeated id still types
 no positional surface from either row.
+In one stream, bytes inside a row body can also read as a row header with the
+`geom_id` of a row. A row starts at the start of its frame or after an `e3`, so
+the one reading that starts there is the row. Where two or more readings with
+one `geom_id` start there, none of them defines a row, and the frame is charged
+one `creo/container.surface-row-repeated` loss.
 A nonzero `next_geom_ptr` may reference a rowless face use, so materialization of
 its target is not a row-acceptance condition.
 Plane envelope and post-envelope local-system bodies use the same grammar for
@@ -856,7 +861,7 @@ A decoder must not infer the kind of a row without a materialized parameter row 
 
 ### 3.2 Surface prototypes
 
-`srf_prim_ptr` records contain the surface prototype fields. The prototype block closes with `f1 f7 <entity_ref> e3`. Positional rows can follow a cylinder prototype close when `local_sys` is its last field. An `f9` scalar field body ends before that structural close, and a scalar field ending with bare `18` before it stores zero.
+`srf_prim_ptr` records contain the surface prototype fields. The prototype block closes with `f1 f7 <entity_ref> e3`. The close ends the prototype, not the surface row: the envelope, the row tail and the positional rows after it belong to the enclosing `srf_array`, also when `local_sys` is the last field of the prototype. The last `f9` field ends at the first close whose reference is nonzero, also when the field holds a scalar that has no reading. An `f9` scalar field body ends before that structural close, and a scalar field ending with bare `18` before it stores zero.
 In a named analytic surface-radius field, prefix `28` stores a positive
 eight-byte scalar: `3f` is the implicit first IEEE-754 byte and the seven bytes
 after the prefix are bytes one through seven. Prefix `2d` stores the positive
@@ -1437,8 +1442,7 @@ extent interval lies inside the carrier coordinate extrema within scaled
 `1e-4` tolerance; a coordinate parallel to the carrier axis has stored
 endpoints equal to the carrier endpoints within scaled `1e-9` tolerance. A frame
 either production admits is admitted, and the complete-rotation frame wins
-when both do. A frame neither admits is refused, and each production that
-recognized the body records its own loss. An inline body that the
+when both do. A frame neither admits is refused, with one loss for the row. An inline body that the
 complete-rotation production refuses is still given to the coordinate-axis
 production. A quarter-turn or positive-lower-bound bend envelope followed by
 such a matrix is read first by its own production; a frame that production
@@ -1603,7 +1607,9 @@ seven-scalar second-diameter-and-extent frame. The selector and auxiliary value
 do not contribute geometry. The prefixed-control form begins with the five-byte
 control field `eb ba <payload3>`, followed by the one-scalar first-diameter
 frame, literal `12`, and the seven-scalar second-diameter-and-extent frame. The
-control field does not contribute geometry. A replay body may append one
+control field does not contribute geometry. It exists only as part of this
+complete layout. In any other body the next scalar can follow `eb ba`, `ec ba`
+or `ed ba` directly. A replay body may append one
 complete reference encoded as `f7 <reference-id>` after the last scalar frame;
 that reference does not alter the envelope. The diameter endpoints are distinct. Exactly one
 coordinate span between the extent endpoints equals their absolute difference.
@@ -1736,17 +1742,12 @@ square-radial invariants do not also hold. If both the single-diameter and
 square-radial forms satisfy their invariants, neither form defines the carrier.
 
 Cylinder prototype local systems are parameter templates; their terminal
-triples do not establish model-space origins. A named cone prototype whose
-`local_sys` field contains the complete support-apex body and whose
-`half_angle` field contains exactly one positive angle is different. Its
-support directions, apex coordinate, axis sign, reference direction, and
-half-angle have the same model-space semantics as the positional cone suffix
-below. The named prototype therefore defines the carrier of its uniquely
-associated first surface row. A standard named cone prototype with a complete
-twelve-slot `local_sys f9 04 03` body also defines that carrier: columns zero,
+triples do not establish model-space origins. A named cone prototype with a
+complete twelve-slot `local_sys f9 04 03` body and exactly one `half_angle`
+defines the carrier of its uniquely associated first surface row: columns zero,
 one, and two are the reference, transverse, and signed axis directions of a
 right-handed orthonormal frame, slots nine through eleven are the apex, and the
-unique positive finite `half_angle` in `(0, pi/2)` is the cone half-angle.
+positive finite `half_angle` in `(0, pi/2)` is the cone half-angle.
 Other cylinder and cone prototypes require a positional construction or feature
 placement.
 
@@ -1772,15 +1773,10 @@ complete admitted construction. An unresolved origin image does not select
 model zero or a point on a principal axis. Multiple distinct complete
 constructions do not define one carrier.
 
-A support-apex cone operand stores nine support scalar slots, one signed
-axis-coordinate scalar, one complete model-reference image, three opaque
-bytes, one seven-byte positive-DICT half-angle in radians, and `e3`, in that
-order. The half-angle terminates this operand, not necessarily the surface
-row. Scalar and reference images own any `e3` within their payloads. A scalar
-immediately before `e3` does not select this production without all preceding
-operand fields. The complete support and apex construction must define one
-placed carrier. Distinct complete readings must agree on that carrier; angle
-agreement alone does not establish it.
+The half-angle terminates the local-system operand, not necessarily the
+surface row. A scalar immediately before `e3` is no half-angle without all
+preceding operand fields. The axis sense is the stored third direction; the
+sign of an apex coordinate does not select it.
 
 A planar-envelope positional cone has an axis parallel to model Y and a
 reference direction along positive model X. It stores positive outer and inner
@@ -1945,7 +1941,12 @@ as native data and does not create an analytic carrier.
 When one scalar image has several lane interpretations, apply these envelope
 and outline tests to every interpretation. Discard interpretations that fail
 the carrier witness. Admit the carrier only when the surviving interpretations
-produce one equivalent carrier.
+produce one equivalent carrier. A frame that is not orthonormal or whose radius
+or half-angle is not in its domain is not an interpretation.
+CADIR decision: the decoder tests a bounded number of interpretations of one
+row. When it stops at that bound, a later interpretation could disagree, so the
+row keeps its bytes as native data and charges
+`creo/geometry.inline-frame-readings-capped`.
 
 The local-system-suffix form has no envelope witness. Its stored origin,
 normalized first direction, normalized frame axis, and family suffix define
@@ -2951,6 +2952,11 @@ parameter origins leave the native chart unresolved. This witness establishes
 the axis placement; the circle's angular parameter sign does not select the
 axial direction.
 
+A cap circle and a reference circle of the same curve can place one cylinder at
+two positions. The position that touches more adjacent planes is used. When the
+count is equal, the cap circle is used and the loss
+`geometry.cylinder-position-assumed` names the cylinder.
+
 In a support-triple body, the slots are:
 
 ```text
@@ -3044,7 +3050,8 @@ normal = normalize(cross(first, second))
 The remaining support triple can be zero or nonzero. A second equal-scale
 orthogonal pair makes the frame ambiguous. A residual magnitude between
 `1e-9` and `1e-6` is not a zero triple and leaves the frame unresolved.
-`outline f9 02 03` stores two XYZ corners. In these positional scalar lanes,
+`outline f9 02 03` stores two XYZ corners. It supplies the extent of a plane
+row whose positional body has no complete envelope. In these positional scalar lanes,
 `73` and `bb` each begin a seven-byte scalar token. Equal six-byte tails
 give opposite values with equal magnitude. A preceding standalone `18` leaves
 the complete scalar token unread.
@@ -3066,9 +3073,13 @@ axis collapses the nominal outline to a line; it does not define a competing
 plane equation because the support-frame normal has already selected the plane
 axis.
 
-When exactly one coordinate is held constant across both corners, its axis is the positive basis normal and its value is the model-space plane offset. The other two coordinate pairs need only be known to be distinct; their magnitudes are not required. In the absence of a complete local-system chart, the first positive basis direction perpendicular to the normal is the neutral parameter reference direction. A complete local-system chart takes precedence. For the first instance of a named plane prototype, a complete prototype `local_sys` that places the same plane is that chart. Zero or multiple held coordinates do not establish a plane equation from the outline.
+When exactly one coordinate is held constant across both corners, its axis is the positive basis normal and its value is the model-space plane offset. The other two coordinate pairs need only be known to be distinct; their magnitudes are not required. In the absence of a complete local-system chart, the first positive basis direction perpendicular to the normal is the neutral parameter reference direction. The neutral reference direction supplies an export chart. Native pcurve
+coordinates require a complete stored local-system chart. A complete local-system chart takes precedence. For the first instance of a named plane prototype, a complete prototype `local_sys` that places the same plane is that chart. When it places another plane, the outline gives the plane and the loss `geometry.plane-outline-assumed` names it. Zero or multiple held coordinates do not establish a plane equation from the outline.
 The held coordinate establishes only the plane equation. It does not establish
-the parameter-chart origin or either parameter direction.
+the parameter-chart origin or either parameter direction. The same limit holds
+for two positional outline corners without a complete local system, and for a
+plane whose equation comes from the solved vertices and curves of its boundary.
+A pcurve or two-chart sample path on such a plane gives no model point.
 
 A compound-close positional plane body can carry the two model-space outline
 corners as one contiguous six-scalar frame immediately after `00 0c 9a`, even
@@ -3216,8 +3227,9 @@ first station count is accepted when every stored sample agrees with the
 spline within the scaled model tolerance and every interval midpoint lies on
 both cylinders within `1e-10` scaled by the midpoint coordinates. Both
 cylindrical polar pcurves must project successfully; a pole on the negative
-radial seam is kept when the arc's poles stay on one sign side. A refused pair
-or sample path leaves the edge carrier unresolved.
+radial seam is kept when the arc's poles stay on one sign side. A pair or a
+sample path that does not meet these conditions has no root-branch carrier. The
+edge then takes the sampled carrier of a placed face pair, described below.
 
 A placed circular cone and a placed cylinder with parallel axes can meet on a
 sampled carrier selected from a complete two-chart path. The cone must have
@@ -3234,8 +3246,9 @@ stations, with endpoint tangents scaled by the angle span. The first station
 count is accepted when every stored sample agrees with the spline within the
 scaled model tolerance and every interval midpoint lies on the cylinder and
 the cone within `1e-10` scaled by the midpoint coordinates. Both polar surface
-pcurves must project successfully; a refused pair or sample path leaves the
-edge carrier unresolved.
+pcurves must project successfully. A pair or a sample path that does not meet
+these conditions has no root-branch carrier. The edge then takes the sampled
+carrier of a placed face pair.
 
 A placed NURBS or analytic face pair with a complete two-chart path selects a
 sampled carrier when both charts map every stored sample to one point within
@@ -3484,8 +3497,9 @@ establishes a geometric plane.
 A direct curve body consisting of exactly eight scalar slots and no references
 has the layout below. In its stateful scalar language, `18` is zero, `12` is
 positive pi/2, `0f` is positive one, `10` is negative one, and `0e` is
-positive one half. `e4`, `e5`, and `e6` repeat the preceding scalar one,
-two, and three times. `e7 <count>` repeats it a positive compact-integer
+positive one half. A token-boundary `0d` is positive one quarter and replaces
+the value inherited by subsequent repeats. `e4`, `e5`, and `e6` repeat the
+preceding scalar one, two, and three times. `e7 <count>` repeats it a positive compact-integer
 number of times. The count occupies no scalar slot.
 The first value is a literal; no value is inherited from another record.
 A repeat cannot exceed the remaining slots. Explicit coordinates use the signed
@@ -3610,12 +3624,14 @@ matches only a reference's low byte does not change that boundary. Multiple
 complete counted-body suffix readings leave the boundary unresolved.
 
 A compact reference of two bytes can also give a second suffix start at its low
-byte. When the materialized face identifiers do not select one start, a row of
-raw type `00`, `01`, `06`, or `08` takes the one competing start whose preceding
-body is one complete eight-slot endpoint scalar frame. Its nonzero faces exist,
-and each other start is at the low byte of its two-byte first reference.
-Otherwise, and when no start or more than one start has such a body, the
-boundary is unresolved.
+byte. When face identifiers do not select a start, a row of raw type `00`,
+`01`, `06`, or `08` takes the unique start whose preceding body is a complete
+eight-slot endpoint frame or two or more complete four-column samples. Each
+scalar and bounded repeat must consume the body through its final byte.
+This boundary does not require materialized surface rows. Zero or multiple
+complete starts leave the boundary unresolved. A body extent establishes the
+suffix boundary; its surface charts and stored path still control geometry
+admission and arc interval selection.
 
 For raw curve type `08`, a complete named `crv_pnt_arr f9 <rows> 04`
 matrix or a complete `fc <rows>` matrix declares a four-column extent.
@@ -3640,15 +3656,15 @@ and `13` as positive two pi. The pcurve, two-chart, and cylinder-rotation
 scalar streams also read the nine-byte section full-width scalar `ed <tail8>`
 as a big-endian binary64 value; the opener is not part of the IEEE word and a
 non-finite value is refused. The three-byte form `00 K B`, with
-`K` in `0e`, `0f`, `10`, `11`, `12`, or `13`, replaces the low IEEE-754 byte
-of the corresponding constant with `B`. Those constants are positive one
-half, positive one, negative one, positive pi, positive pi/2, and positive
-two pi. The three-byte scalar `1b X Y` reconstructs IEEE-754 bytes
+`K` in `0d`, `0e`, `0f`, `10`, `11`, `12`, or `13`, replaces the low IEEE-754
+byte of the corresponding constant with `B`. Those constants are positive one
+quarter, positive one half, positive one, negative one, positive pi, positive
+pi/2, and positive two pi. The three-byte scalar `1b X Y` reconstructs IEEE-754 bytes
 `3c X Y 00 00 00 00 00`; `34 X Y` reconstructs
 `bc X Y 00 00 00 00 00`. A bare `04` token is the largest double below one
 in the angular, legacy two-chart, revolution-endpoint, and pcurve streams. A
-bare `0d` token is positive one quarter in the stateful plane and
-cylinder-rotation streams.
+bare `0d` token is positive one quarter in the stateful plane,
+cylinder-rotation, endpoint-pcurve, and two-chart streams.
 These forms occupy one scalar slot and replace the preceding value used by
 subsequent repeats. Cylinder-rotation repeats
 use `e4`, `e5`, and `e6`; pcurve streams also admit the counted `e7` form.
@@ -3656,7 +3672,7 @@ use `e4`, `e5`, and `e6`; pcurve streams also admit the counted `e7` form.
 The scalar stream uses the direct eight-slot pcurve literals and bounded
 repeats, including `12` positive pi/2 and `e7 <count>`. The first scalar is
 a literal. A counted body also reads constant-replacement heads `00..=02`
-with selector `04` (largest double below one), `0e`, `0f`, `10`, `11..=16`
+with selector `04` (largest double below one), `0d`, `0e`, `0f`, `10`, `11..=16`
 (angular literals), or `18` (zero) and `n + 1` low-byte replacements, and
 the grouped lattice prefixes `19..=4a` of §9.1 (forms 0, 1, 2, and 4 as listed;
 form 3 as the four-byte `lead x y z 00 00 00 00` image). Prefix
@@ -3674,7 +3690,8 @@ that in the legacy two-chart production a second-coordinate
 `3f c5 <tail6>`. In the angular stream, these bodies, and the legacy and
 angular two-chart productions, `41 <tail7>` gives `bf <tail7>`, and
 `58 <tail6>`, `59 <tail6>`, and `5a <tail6>` give `3f cc <tail6>`,
-`3f cd <tail6>`, and `3f cf <tail6>` in every chart-coordinate slot.
+`3f cd <tail6>`, and `3f cf <tail6>` in every chart-coordinate slot. A two-row
+body that contains a `19 <tail7>` scalar uses the same four forms.
 A repeat carries across chart and sample boundaries but cannot exceed
 `4 * count` slots. In the legacy two-chart production, either chart's first
 coordinate slot defines `32 <tail7>`
@@ -3689,8 +3706,8 @@ its stored affine `(u, v)` frame. An extrusion uses profile parameter followed
 by sweep coordinate. Other surface families use their stored surface chart.
 
 An angular two-chart scalar stream contains at least one standalone angle
-literal from `11 = pi`, `13 = 2*pi`, `14 = 3*pi/2`, `15 = -pi`, or `16 = -pi/2`
-at a token boundary. `12` retains its positive pi/2 value. The stream uses the
+literal from `11 = pi`, `13 = 2*pi`, `14 = 3*pi/2`, `15 = -pi`, or `16 = -pi/2`,
+or an `ec` or `ee` token, at a token boundary. `12` retains its positive pi/2 value. The stream uses the
 bounded preceding-scalar repeats and signed first-coordinate explicit values.
 Its tiny forms reconstruct IEEE-754 bytes as follows: `19 <tail7>` gives `3c
 <tail7>`, `32 <tail7>` gives `bc <tail7>`, `1a B C` gives `3c B C C C C C C`,
@@ -3699,7 +3716,11 @@ Its tiny forms reconstruct IEEE-754 bytes as follows: `19 <tail7>` gives `3c
 `3c <tail6> 00`; the eight-byte form `1e <tail7>` gives `3d <tail7>`. The
 four-byte form `ea B0 B1 B2` gives `B0 B1 B2 00 00 00 00 00`, as in the frame-slot
 lane (§9.1). The legacy two-chart and pcurve stateful streams also read this
-four-byte form. Each occupies one scalar slot. The form `00 <literal> <low>`
+four-byte form. The angular stream also reads the eight-byte form `ec <tail7>`
+as `<tail7> 00` and the four-byte form `ee B0 B1 B2` with `B2` in `{99, ff}` as
+`B0 B1 B2 B2 B2 B2 B2 B2`; either token marks a counted two-chart frame as
+angular even when its only standalone angle literal is `12`. Each occupies one
+scalar slot. The form `00 <literal> <low>`
 replaces the literal's low IEEE byte with `low`; the literal is an angle or one
 of `04`, `0e`, `0f`, `10`, and `18`. For this replacement, `04` has IEEE image
 `3f ef ff ff ff ff ff ff`. The replacement supplies the value used by following
@@ -3787,9 +3808,10 @@ incident carriers do not provide a unique supported join, retain the complete
 face paths and require their mapped endpoint pairs to agree. Positional
 endpoint paths and analytic vertex-domain intersections agree at the stored
 positional sample precision of `1e-7` relative. In the analytic vertex solver,
-the fixed-point candidate, endpoint-ambiguity, and analytic-candidate dedupe
-gates keep the strict `1e-9` relative comparison, while the fixed-endpoint
-conflict gate uses `1e-7` relative.
+the fixed-point candidate and endpoint-ambiguity gates compare stored chart
+samples and use the `1e-5` relative tolerance of those samples (§4.2). The
+analytic-candidate dedupe gate keeps the strict `1e-9` relative comparison, and
+the fixed-endpoint conflict gate uses `1e-7` relative.
 
 ### 4.2 `fc` curve bodies
 
@@ -3958,13 +3980,18 @@ a loop inside this segment uses the inscribed polygon. Containment of this
 segment inside another loop uses the circumscribed polygon. A disjoint segment
 loop is an outer region of its planar face.
 
-Build the B-rep half-edge graph from the `crv_array` suffixes. A single-loop face has an outer boundary by topology. A two-edge loop is admissible only when its distinct edge carriers have typed non-linear geometry (circle, ellipse, parabola, hyperbola, or solved NURBS), or one bounded circle arc and one line chord meeting the planar circular-segment conditions, its boundary closes in traversal order from complete native pcurve endpoint paths, proved planar-cap parameter paths, or solved boundary vertices with analytic carrier geometry, and the resulting boundary is otherwise ordered by the same face rules. For multiple two-edge circular loops on a plane, complete circle carriers with a common center and distinct radii provide the outer-to-inner order. Two-edge line-only loops, unbounded circle-line loops, and ambiguous circular loop sets remain native. Multi-loop faces otherwise require parameter-space containment to distinguish outer from inner loops. When a face loop's start-vertex polygon is degenerate, complete two-chart sample paths supply the chart polygons for the same containment test. When no placed surface chart is available, complete solved boundary vertices must prove one common plane before the same containment rule is applied. A complete two-chart sample path over any solved surface pair supplies a cubic NURBS intersection curve and both chart pcurves when the chart images agree at `2e-5` relative to the larger chart or model coordinate scale and the chart-mapped NURBS paths agree with the 3D curve at `1e-4`. In legacy ASCII persistence, a sample path on one placed surface supplies the same curve and the pcurve of that surface when the other face has no placed surface. Two paths that part by more than `2e-5` also supply the curve when the parts and both path ends stay within the stated part accuracy; the edge tolerance is then the largest measured distance between the curve and its paths. A polar cylinder pcurve that crosses the negative chart branch uses the complete sampled chart pcurve instead. A stored chart path supplies the pcurve of an edge whose curve comes from another carrier only when both path ends lie within `0.01 mm` of the edge vertices on the face surface. A path that ends farther away stays out of the coedge, and the coedge takes the path that another carrier states, if there is one. A coedge that is left without a path charges `geometry.visibgeom-curve-untransferred` with the measured distance. The edge keeps its curve and its vertices. A periodic conic edge whose stored two-chart sample path contains an interior point selects the directed arc that contains that point; the carrier reverses its parameter when that arc starts at the end vertex, and an endpoint within the stored-sample tolerance of the arc end matches that end. A face whose loop polygons are simple and pairwise disjoint, with no containment between them and no crossings except shared endpoints, splits into one region per loop. A non-planar face whose simple parameter-domain loop polygons group into two or more disjoint outer regions with nested opposite-winding holes likewise splits by outer region when any periodic parameter axis stays unwrapped without wrap-around overlap. On a planar face, a two-edge loop of distinct non-crossing bounded circular arcs forms a curved outer region, and a set of two or more disjoint or strictly nested full-circle loops splits into one region per even-depth outer circle with its immediately enclosed odd-depth inner circles as holes. A pair of simple loop polygons that shares a vertex is classified from the unshared vertices and edge midpoints of each loop against the other: the pair is containment when one loop's test points all lie inside the other, and disjoint only when they all lie outside. On a planar face whose loop polygons are simple and non-crossing, the loop with the largest absolute area fixes the outer winding; a same-winding loop enclosed by another same-winding loop is split into its own region only when an opposite-winding loop lies between them. Otherwise the existing loop ordering decides. Each opposite-winding loop belongs to the smallest containing same-winding loop. For a planar face a curved loop edge follows its stored two-chart samples; a line or an edge without samples uses its solved vertex chord. For a solved analytic surface without native pcurve paths or stored two-chart paths, each loop edge samples its solved curve carrier at 24 uniform parameter stations (a line uses its endpoints), maps each station to the surface chart at `1e-6` relative to the surface image, keeps each successive periodic-U station on the branch nearest the previous one, and uses the resulting polygons for the same containment and pairwise-disjoint region rules; a station off the surface or a non-simple polygon leaves the face native. Native body components follow connected components of nonzero face references. In a legacy ASCII layout, a component is eligible for neutral admission when it contains at least one face whose visible surface carrier, boundary loops, edge carriers, and solved vertices all pass the admission gates. Only those eligible faces and edges enter the neutral body; references in the same component that do not pass the gates remain native. A component with no eligible visible face remains native. Neutral shells follow connected components of admitted face topology through shared edges or vertices.
+Build the B-rep half-edge graph from the `crv_array` suffixes. A single-loop face has an outer boundary by topology. A two-edge loop is admissible only when its distinct edge carriers have typed non-linear geometry (circle, ellipse, parabola, hyperbola, or solved NURBS), or one bounded circle arc and one line chord meeting the planar circular-segment conditions, its boundary closes in traversal order from complete native pcurve endpoint paths, proved planar-cap parameter paths, or solved boundary vertices with analytic carrier geometry, and the resulting boundary is otherwise ordered by the same face rules. For multiple two-edge circular loops on a plane, two complete circle carriers with a common center and distinct radii provide the outer-to-inner order. Three or more such loops split by even depth, as full-circle loops do. Two-edge line-only loops, unbounded circle-line loops, and ambiguous circular loop sets remain native. Multi-loop faces otherwise require parameter-space containment to distinguish outer from inner loops. When a face loop's start-vertex polygon is degenerate, complete two-chart sample paths supply the chart polygons for the same containment test. When no placed surface chart is available, complete solved boundary vertices must prove one common plane before the same containment rule is applied. A complete two-chart sample path over any solved surface pair supplies a cubic NURBS intersection curve and both chart pcurves when the chart images agree at `2e-5` relative to the larger chart or model coordinate scale and the chart-mapped NURBS paths agree with the 3D curve at `1e-4`. In legacy ASCII persistence, a sample path on one placed surface supplies the same curve and the pcurve of that surface when the other face has no placed surface. With two placed surfaces in binary or ASCII persistence, two paths that part by more than `2e-5` also supply the curve when the parts and both path ends stay within the stated part accuracy; the edge tolerance is then the largest measured distance between the curve and its paths. A polar cylinder pcurve that crosses the negative chart branch uses the complete sampled chart pcurve instead. A stored chart path supplies the pcurve of an edge whose curve comes from another carrier only when both path ends lie within `0.01 mm` of the edge vertices on the face surface. A path that ends farther away stays out of the coedge, and the coedge takes the path that another carrier states, if there is one. A coedge that is left without a path charges `geometry.visibgeom-curve-untransferred` with the measured distance. The edge keeps its curve and its vertices. A periodic conic edge whose stored two-chart sample path contains an interior point selects the directed arc that contains that point; the carrier reverses its parameter when that arc starts at the end vertex, and an endpoint within the stored-sample tolerance of the arc end matches that end. A face whose loop polygons are simple and pairwise disjoint, with no containment between them and no crossings except shared endpoints, splits into one region per loop. A non-planar face whose simple parameter-domain loop polygons group into two or more disjoint outer regions with nested opposite-winding holes likewise splits by outer region. Along a periodic parameter axis a loop polygon states its position only up to whole periods, so each loop is first moved by whole periods into the loop that encloses it. Two outer loops must stay apart for every whole-period offset. A loop that lies inside a hole is an outer region of its own on a planar and on a curved face. On a planar face, a two-edge loop of distinct non-crossing bounded circular arcs forms a curved outer region, and a set of two or more disjoint or strictly nested full-circle loops splits into one region per even-depth outer circle with its immediately enclosed odd-depth inner circles as holes. A pair of simple loop polygons that shares a vertex is classified from the unshared vertices and edge midpoints of each loop against the other: the pair is containment when one loop's test points all lie inside the other, and disjoint only when they all lie outside. On a planar face whose loop polygons are simple and non-crossing, the loop with the largest absolute area fixes the outer winding; a same-winding loop enclosed by another same-winding loop is split into its own region only when an opposite-winding loop lies between them. Otherwise the existing loop ordering decides. Each opposite-winding loop belongs to the smallest containing same-winding loop. For a planar face a curved loop edge follows its stored two-chart samples; a line or an edge without samples uses its solved vertex chord. For a solved analytic surface without native pcurve paths or stored two-chart paths, each loop edge samples its solved curve carrier at 24 uniform parameter stations (a line uses its endpoints), maps each station to the surface chart at `1e-6` relative to the surface image, keeps each successive periodic-U station on the branch nearest the previous one, and uses the resulting polygons for the same containment and pairwise-disjoint region rules; a station off the surface or a non-simple polygon leaves the face native. Native body components follow connected components of nonzero face references. In a legacy ASCII layout, a component is eligible for neutral admission when it contains at least one face whose visible surface carrier, boundary loops, edge carriers, and solved vertices all pass the admission gates. Only those eligible faces and edges enter the neutral body; references in the same component that do not pass the gates remain native. A component with no eligible visible face remains native. Neutral shells follow connected components of admitted face topology through shared edges or vertices.
 
-The legacy `Sld_BasicData` object states the accuracy of the stored geometry.
+The ASCII `Sld_BasicData` object and binary `BasBasData` section state the
+accuracy of the stored geometry. The binary section begins with
+`e0 00 Sld_BasBasData 00 e3`. Its unique named type-2 fields `rel_part_eps`
+and `max_part_size` hold finite scalars; a scalar ends at the next named field.
+Its unique type-1 `fixed_model_eps` value selects relative accuracy when zero.
 The type-2 scalar `rel_part_eps` is the accuracy relative to the part size, and
 the type-2 scalar `max_part_size` is that size in the source length unit. Their
 product is the part accuracy when `max_part_size` is positive and the type-1
-scalar `fixed_model_eps` is zero or absent. The images of one vertex in the
+scalar `fixed_model_eps` is zero; ASCII persistence also permits an absent
+flag. The images of one vertex in the
 charts of its incident faces agree within the part accuracy, not within the
 precision of the stored numbers. A carrier intersection does not place a vertex
 that has an image farther than the part accuracy from the intersection. This
@@ -3977,7 +4004,9 @@ images when these conditions hold:
   the part accuracy.
 - The other end of each contributing path is within the part accuracy of its
   vertex when that vertex is solved.
-- Each contributing path between two vertices is longer than the part accuracy.
+- Each contributing path between two vertices separates the selected endpoint
+  images by more than the sum of their measured endpoint spreads. Each spread
+  is the largest distance from that selected image to its stored images.
 
 The vertex tolerance is then the largest distance from the vertex to its
 images. A line or an open spline edge whose vertices are off the curve, but
@@ -3988,6 +4017,30 @@ place. The tolerance of each such vertex includes its distance from the curve.
 The intersection line of two planes stays the carrier of an edge when it passes
 the vertices of that edge within the largest distance from such a vertex to its
 images.
+
+The direction bytes of a curve row state the direction of its stored paths.
+With `01 f6`, the paths run from the start vertex of the first half-edge to the
+start vertex of the second half-edge. With `f6 01`, they run in the opposite
+direction. The ends of a path can match the two vertices of a short edge in
+both orders within the part accuracy. The stored direction then selects the
+order. Without one of these two values, the path stays unassigned.
+
+A face can store two or more loops on one plane or cylinder. Each loop bounds a
+separate region of the surface when these conditions hold:
+
+- One stored path on the face represents each edge of each loop. The path ends
+  within the part accuracy of the edge vertices.
+- No loop makes a turn round the cylinder.
+- The parameter extents of each pair of loops are apart by more than two times
+  the part accuracy in at least one parameter. An angle is measured as an arc
+  length on the cylinder.
+
+A complete straight endpoint pcurve on a plane defines a model-space line
+between its independently solved boundary vertices when both vertices satisfy
+the plane equation. This construction uses the native pcurve's straightness
+and the placed vertices; a native chart origin or reference direction is not
+required. Coincident vertices and vertices off the plane leave the carrier
+unresolved. Its exported pcurve uses the neutral plane chart.
 
 A vertex whose own endpoint evidence contradicts itself stays open. That
 contradiction does not remove the endpoint evidence of an adjacent vertex when
@@ -4171,7 +4224,9 @@ relation operands, a dimension, an equation, or a formula entry. A unique
 complete `triples_ptr` join from the relation identifier to a `skamp_ptr` row
 supplies activity from that row's status low bit. A set low bit means active;
 a clear low bit means inactive. An absent or ambiguous join leaves activity
-unspecified, independently of `used`.
+unspecified, independently of `used`. The same join supplies the activity of a
+section equation. Only a row that is stated inactive is left out of the section
+solution; a row of unspecified activity takes part.
 
 The `skamp_ptr` and `triples_ptr` array headers retain their declared counts,
 table-class references, and source offsets independently of the number of rows
@@ -5594,6 +5649,20 @@ of the extrusion is unstated, and the solid still lies between the caps. When th
 section has no placement, or its normal is not parallel to the travel, the pair
 states direction and extent only.
 
+When the class-204 start face is absent, the class-203 end cap can settle
+the travel of a stored blind or symmetric extrusion. Its complete plane
+envelope must have exactly one constant model coordinate. Exactly one
+section transform must belong to the feature, and its normal must be
+parallel to that coordinate axis. The absolute distance from section origin
+to end-cap station must equal the stored blind depth or half the stored
+symmetric total. The signed displacement selects the travel. An available
+start-cap envelope must lie at the section origin for a blind sweep or at
+the opposite half-depth station for a symmetric sweep. A missing or
+conflicting end station supplies no direction. A direction that the generated
+faces state stays when they state no length, or when their length equals the
+stored depth. A different length withdraws it. This geometric rule supplies
+no default relation between native sense flags and a reconstructed normal.
+
 A material creation recipe and its stored feature class must agree: `prot`
 requires class 917, and `cut` requires class 916. A present current modeling
 row must agree with that material class. An incompatible creation recipe does
@@ -5614,6 +5683,28 @@ body for subsequent Boolean classification.
 
 In a class-916 or class-917 positional feature row, feature form `1` selects a
 linear section sweep and feature form `2` selects a rotational section sweep.
+The linear row's positional `param_choice_ptr` body begins after
+`83 df f6 e3`. Its first three integer words are `blend_choice`,
+`depth_choice`, and `angle_choice`. With zero blend and angle words, the depth
+word selects these modes:
+
+| Depth word | Start and termination |
+| --- | --- |
+| `c4 10 00` (`0x00041000`) | Profile-plane start and one blind depth |
+| `eb 10 00 10 00` (`0x10001000`) | Profile-plane origin and symmetric total depth |
+| `d0 10 00` (`0x00101000`) | Profile-plane start and through all target bodies |
+
+The magnitude of a blind or symmetric depth is the positive value of the
+feature's unique `dim_array` element with `dim_type = 62` and matching
+`feat_id`. Other dimension types do not select a depth. A missing, unread,
+nonpositive, or duplicate depth element leaves the magnitude unread. A
+through-all choice does not use a depth magnitude. These choices retain the
+construction's termination when later features trim its generated faces.
+An unrecognized depth word, including `c4 08 00`, leaves the start and
+termination unread and retains the source words and dimension records.
+The decoder reports `feature.extrude-extent-unresolved` for an unread
+termination. Direction and start losses apply independently.
+
 The rotational row's `param_choice_ptr` body begins after
 `83 df f6 e3` and stores the choices in the labelled prototype order. The
 `angle_choice` lane contains a termination-mode bit mask. For this lane,
@@ -6110,23 +6201,17 @@ nonzero and perpendicular. The local z axis is the datum normal, the local x
 axis is its in-plane reference direction, and the stored origin is the datum
 origin. Incomplete sibling `local_sys` fields do not compete with the complete
 frame.
-A class-923 feature that no rule above places instead uses its owned plane row
-of the `NovisGeom` namespace. The feature owns exactly one `NovisGeom` plane row
-whose identifier is unique in that namespace. A complete counted `srf_array`
-frame bounds the prototype's owning row.
-The prototype lies within that row's span, before the next row or frame end.
-A binding requires a complete counted frame and exactly one prototype in the row. The complete plane
-`local_sys` of the bound prototype supplies the datum origin, normal, and
-in-plane reference direction by the same rule as a visible first-instance
-plane row; a local system that this rule does not admit states no plane. A
-`NovisGeom` plane row without a prototype states only two scalar slots and no
-frame; the feature then states no plane. A `parent_table` of the feature, with
-its `creo:parents` option, names the parent features. It does not state how the plane depends on
-them, so the picks of the datum input stay unread.
+A class-923 feature that no rule above places uses its unique owned plane row
+of the `NovisGeom` namespace when the complete counted row stores one admitted
+frame and an agreeing envelope. Named and positional frames use the
+construction-plane rules below. A separately decoded prototype frame must
+state the same plane. A zero outline with a frame origin outside its plane
+leaves placement unresolved. A `parent_table` with the `creo:parents` option
+names parent features; its datum placement instructions remain unread.
 A class-923 feature that states no plane by these rules carries the loss
 `feature.datum-plane-unplaced`.
 
-For a linear section sweep, generated plane carriers parallel to the section normal bound the sweep axially. Their signed offsets are measured from the section origin along the section normal. The extreme nonzero offset on one side defines a blind extrusion from offset zero to that offset; its sign determines the sweep direction. Extreme offsets on opposite sides define a two-sided extrusion. Equal magnitudes select the symmetric form with total length equal to the sum of the magnitudes. Interior axis-normal planes do not shorten the sweep. When no complete section transform or ordered cap equations are available, a rectilinear plane-family carrier chart uses the uniquely owned `gsec3d_ptr` record with a resolved sketch-plane identifier. Its start-cap `orient` reversal is the parity of set `plane_flip` and set section `flip`; each field independently negates the sketch normal. `flip_flag` and the feature Boolean operation do not select cap polarity. Without that section flag witness, the direction and extent remain unresolved. The section-definition identifier is the profile reference; it denotes a neutral sketch profile only when the sketch contains a resolved profile chain. The first resolved section sweep in feature-definition order forms the base body. Feature-definition order is increasing absolute byte offset of the bounded definition record, not current operation-state order. A material feature enters this resolved sweep order only when exactly one section transform joins exactly one bounded definition; a duplicate or missing join cannot select the base body. A later sweep requires its Boolean operation before it can be committed as an independent body. A section-sweep definition is solid when its evaluated closed-profile topology produces a solid body. An absent evaluated body does not define a nonsolid sweep.
+For a linear section sweep, generated plane carriers parallel to the section normal bound the sweep axially. Their signed offsets are measured from the section origin along the section normal. The extreme nonzero offset on one side defines a blind extrusion from offset zero to that offset; its sign determines the sweep direction. Extreme offsets on opposite sides define a two-sided extrusion. Equal magnitudes select the symmetric form with total length equal to the sum of the magnitudes. Interior axis-normal planes do not shorten the sweep. A plane row of the feature that has no placed plane can be a cap, so the rectilinear family then states no extent. When the frames of the generated arc cylinders and the cap planes state different lengths, the frames define the extent, and the disagreement is reported. When no complete section transform or ordered cap equations are available, a rectilinear plane-family carrier chart uses the uniquely owned `gsec3d_ptr` record with a resolved sketch-plane identifier. Its start-cap `orient` reversal is the parity of set `plane_flip` and set section `flip`; each field independently negates the sketch normal. `flip_flag` and the feature Boolean operation do not select cap polarity. Without that section flag witness, the direction and extent remain unresolved. The section-definition identifier is the profile reference; it denotes a neutral sketch profile only when the sketch contains a resolved profile chain. The first resolved section sweep in feature-definition order forms the base body. Feature-definition order is increasing absolute byte offset of the bounded definition record, not current operation-state order. A material feature enters this resolved sweep order only when exactly one section transform joins exactly one bounded definition; a duplicate or missing join cannot select the base body. A later sweep requires its Boolean operation before it can be committed as an independent body. A section-sweep definition is solid when its evaluated closed-profile topology produces a solid body. An absent evaluated body does not define a nonsolid sweep.
 One or more uniquely decoded positional cylinder frames joined from section arcs
 to same-feature generated cylinder rows independently define a blind extent when
 their axes, positive lengths, and section-plane origins agree. Generated arc
@@ -6165,7 +6250,9 @@ retained cap, so that the transverse corners of the two caps differ. The cap
 stations still define the direction and distance when a source-linked
 nonvisible plane side lies inside both cap envelopes and reaches both
 stations. Without such a side, a class-`29` side that lies inside the caps
-proves only the direction. When these retained cap
+proves only the direction. Another proof of the extent must then agree with
+that direction: a span that starts on the section plane and runs the other way
+is not the extent. When these retained cap
 uses are present, an unlinked visible cylinder alone does not establish the
 original sweep extent.
 When a class-`29` table has one linked side and one unlinked cylinder, the
@@ -6233,6 +6320,9 @@ line carrier. A linear pcurve with constant `u` through a cylindrical or
 conical face chart defines an exact generator line. Every positional and
 labeled path for that curve which maps through a placed face chart must produce
 the same ordered model-space endpoint pair and the same analytic carrier.
+When these carriers agree only within the precision of the stored samples, the
+path of a planar face gives the carrier. The stored angle of a curved face has
+an error that grows with the radius.
 A constant-`v` cylindrical path defines a circle. A constant-`v` conical path
 defines a circle for equal radial scales and an ellipse for unequal radial
 scales. Constant-`u` spherical paths define meridian circles and constant-`v`
@@ -6358,7 +6448,10 @@ minor radius; its center fixes the constant-`u` radial direction. The signed
 phase from that radial direction toward the surface axis fixes the pcurve `v`
 origin, and circle-frame handedness fixes a `v` direction of `+1` or `-1`.
 This affine pcurve retains the circle's native angle parameter and the edge
-parameter interval, including a full sphere meridian through both poles. A
+parameter interval, including a full sphere meridian through both poles. An
+edge interval that passes a sphere pole gives one pcurve for each part between
+the poles, in coedge order. Beyond a pole, the constant `u` changes by pi and
+the `v` direction reverses, so that `v` stays from `-pi/2` to `pi/2`. A
 displaced center, unequal radius, or misaligned meridian plane does not define
 this pcurve.
 
@@ -6738,36 +6831,66 @@ The positional row scalar `0e` encodes `-0.5`.
 
 Positional `ActDatums` plane rows contain flat `envlp(2x2)` and `outline(2x3)` scalar sequences without `f9` array openers. Their outlines use the held-coordinate plane rule of named rows. The datum-plane set includes the named datum row and positional `geom_type = 0x22` rows.
 
-Named `srf_array` plane rows store `outline\0 f9 02 03` followed by two
-model-space corner triples. The scalar lane resolves `18 <index>` through the
-section-local dictionary of distinct `46` tokens. The six slot encodings are
-contiguous and consume the bounded field body. A complete outline with
-exactly one equal coordinate pair defines the corresponding axis-aligned plane
-and offset.
+Named `srf_array` plane rows store `envlp\0 f9 02 02`, four parameter
+limits, `outline\0 f9 02 03`, and two model-space corner triples. Their
+`srf_prim_ptr(plane)` record stores `local_sys\0 f9 04 03` and twelve scalars.
+Positional plane bodies store the four parameter limits and six outline
+coordinates, an optional class reference, `e3`, twelve frame scalars, an optional
+`e1` null contour pointer, an optional class reference, and `e3`. A non-null
+contour record follows the frame close. The contour record does not change the
+frame's twelve slots.
 
-Named and positional datum outlines use the same bounded model-coordinate
-lane. In this lane, `73 <tail6>` reconstructs
-`[3f e8 <tail6>]`, `bb <tail6>` reconstructs `[bf e8 <tail6>]`,
-`a5 <tail6>` reconstructs `[bf d0 <tail6>]`, and `9f <tail6>` reconstructs
-`[40 14 <tail6>]`.
+Construction-plane envelopes and frames use the `fillet_srf` scalar stream.
+The constant selectors `0b` and `0c` supply 0.06 and 0.1. Selectors `11..17`
+supply pi, pi/2, 2*pi, 3*pi/2, -pi, -pi/2, and -2*pi. Prefixes `00`, `01`, and
+`02` replace the low one, two, or three IEEE bytes of their selected constant.
+`eb <bytes4>` stores the first four IEEE bytes and four zero low bytes.
+`18` is zero, `0f` is +1, `10` is -1, `2d <tail7>` reconstructs
+`[40 <tail7>]`, and `46 <tail7>` reconstructs `[c0 <tail7>]`. The grouped
+`41 <tail7>` form reconstructs `[bf <tail7>]`; `45 <tail6>` reconstructs
+`[bf <tail6> 00]`; `5c <tail6>` reconstructs `[3f d1 <tail6>]`. Repeats expand
+within their owning field: `e4`, `e5`, and `e6` add one, two, and three copies of
+the previous scalar; `e7 <count>` adds the stated positive count. A run that
+exceeds the field count leaves the field unread.
 
-In a named datum outline, exactly one pair of standalone-zero slots at
-positions `k` and `k+3` identifies coordinate axis `k` and plane offset zero.
-Zero pairs or multiple pairs do not define a plane equation.
-Datum-outline nonzero coordinates use the bounded model-coordinate DICT lane. `5e..a3`
-set the two-byte IEEE prefix to `0x3f75 + prefix`; `a4..a6`,
-`a7..b2`, `b3..cf`, `d0..dc`, `dd`, and `de..df` set it to
-`0xbf2b + prefix`, `0xbf2c + prefix`, `0xbf2d + prefix`, `0xbf2e + prefix`,
-`0xbf2f + prefix`, and `0xbf32 + prefix`, respectively. Each prefix is
-followed by `tail6`.
-The `28` and `41` forms reconstruct `[3f, tail7]`; the fixed `2c`, `4c..4d`,
-`50`, and `54` forms reconstruct
-`[3f, tail6, 00]`. The `2d` and `46` forms retain their eight-byte
-`[40, tail7]` and `[c0, tail7]` forms, respectively. Each complete token consumes one
-coordinate slot; a missing or incomplete token leaves the outline unresolved.
-The `41` scalar form therefore occupies eight bytes: the prefix followed by
-seven payload bytes. The seven-byte `45` and `5c` tokens consume one slot but
-retain an unresolved numeric value.
+The frame matrix stores its axes in columns. Slots 0, 3, 6 form local x;
+slots 1, 4, 7 form local y; slots 2, 5, 8 form local z. Slots 9 to 11 store the
+origin. The matrix is orthonormal and right-handed. Local z is the plane
+normal and local x is its parameter reference direction.
+
+An active datum outline has exactly one equal coordinate pair. The frame
+normal must be parallel to that coordinate axis and both outline corners
+must lie in the frame plane. Its parameter rectangle reproduces the outline
+box by the same rule as a hidden plane. The held coordinate retains its stored sign.
+The neutral carrier keeps the stored frame origin, normal and reference
+direction. The datum-geometry record retains the held-coordinate equation.
+
+A hidden plane with distinct outline corners stores a bounding box. The four
+parameter-rectangle corners, mapped through the stored frame, reproduce the
+coordinate minima and maxima of that box. The limits are increasing in both
+parameter directions. This rule applies to tilted planes as well as planes
+parallel to a model coordinate plane. A one-point outline supplies no extent;
+its point lies in the stored frame plane. The complete frame supplies the
+plane equation and parameter axes.
+
+A stored construction frame requires a complete counted row.
+Each materialized plane row in an incomplete counted array reports
+`geometry.construction-plane-unread`. An incomplete frame, an invalid matrix,
+or disagreement between the frame and outline also reports this code and
+leaves the stored frame unread. Every decoded complete `local_sys` of
+an owned datum-plane feature definition must state the same plane; disagreement leaves the
+construction carrier unread with the same code. The disagreement note names the stored
+local frame and stored outline. Hidden and active-datum planes supply reference
+carriers. Their section namespace does not grant them solid-face ownership.
+
+CADIR assumption: when a positional hidden row has no admitted complete stored row,
+two complete outline corners with exactly one held coordinate define an
+axis-aligned reference plane at that coordinate. The other two coordinates
+must differ. The carrier retains the first outline corner as its origin and
+uses a neutral parameter reference direction. Each transferred carrier on this
+path reports `geometry.construction-plane-envelope-assumed`. A complete stored
+row takes precedence over this assumption. A one-point outline cannot supply
+the assumed plane.
 
 A `gsec3d_ptr.ref_planes` row stores a typed model reference. Its first four
 fields are `plane_id`, `ref_type`, `ext_ref_id`, and `known_ext_id`; the last
@@ -7319,7 +7442,7 @@ connectivity uses the first and last evaluated control points.
 
 A native curve-expression record states `entity_type: crv_fr_eqn` and whether the source record is a backup.
 
-A curve-from-equation entity stores `expression f8 <count>` followed by exactly `count` NUL-terminated UTF-8 source lines. `entity(crv_fr_eqn)` is the active equation record and `backup_ents(crv_fr_eqn)` is its separately identified backup record. Source-line order is significant. Lines beginning with `/*` are comments. Executable lines use `identifier = expression`; identifiers referenced on the right-hand side are expression dependencies. Identifier binding is ASCII case-insensitive while source spelling is retained. A dependency symbol may carry one or more colon-delimited alphanumeric or underscore scope segments; the complete scoped symbol is one dependency. Numeric literals, quoted UTF-8 string literals, previously assigned identifiers, the reserved immutable geometric constant `PI`, and parentheses form expressions. Literal contents are not dependencies. `PI` has the value π and is not a dependency. Operator precedence from highest to lowest is grouping and function calls, right-associative exponentiation `^`, unary `+`, `-`, `!`, and `~`, multiplication and division, addition and subtraction, one comparison, logical AND `&`, and logical OR `|`. Numeric `+` adds; string `+` concatenates. Comparisons are `==`, `>`, `>=`, `<`, `<=`, and the equivalent not-equal forms `!=`, `<>`, and `~=`. Strings admit equality and inequality comparisons. Comparisons and logical operators return numeric one or zero; zero is false and every nonzero scalar is true. Function names followed by an argument list are operators rather than dependencies. The scalar function set is `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `sign`, `mod`, `if`, `bound`, `dead`, `near`, `min`, `max`, `log`, `ln`, `exp`, `pow`, `sqrt`, `abs`, `ceil`, `floor`, and `dbl_in_tol`. Deterministic string functions are `itos`, `rtos`, `search`, `extract`, `string_length`, `string_starts`, `string_ends`, `string_match`, and `string_pattern`; function names are case-insensitive. `itos` rounds its numeric argument to an integer. `rtos(real)` uses the real's decimal representation, `rtos(real, decimals)` emits the requested fixed number of decimal places, and a true third argument selects scientific notation. Scientific exponents contain at least two digits and omit a leading plus sign. Both conversion functions return an empty string for zero. `search` returns the one-based character position of the first substring occurrence or zero. `extract` uses a one-based character position and character count. `string_match` tests exact whole-string equality. `string_pattern` applies its regular-expression pattern to the complete string; an invalid or resource-exceeding pattern remains unresolved. `rel_model_name()` returns the current model name from the unique counted part filename; `rel_model_type()` returns `part` for a part document. `exists(string)` returns true when the case-insensitive string names an identifier declared by any assignment in the same complete program, independent of source order or conditional activation, or a decoded section dimension identified by `d<external_id>`. A decoded section dimension initializes `d<external_id>` with its value when every occurrence of that identifier has one equal decoded value. Linear and schema-defined values retain their stored scalar; angular values convert from stored radians to relation degrees. An unresolved or conflicting occurrence leaves the value unresolved while preserving existence. A name absent from those decoded namespaces remains unresolved. Circular trigonometric arguments and inverse-trigonometric results use degrees. `log` is base ten and `ln` is natural logarithm. A right-hand reference to a uniquely assigned program identifier binds to that assignment independent of source order. Evaluate assignments in source order; an assignment remains symbolic when a dependency has not yet acquired a value or an operation is outside its domain. Reassigning an identifier in any letter case replaces its preceding value; an unresolved reassignment leaves the identifier unresolved for following lines.
+A curve-from-equation entity stores `expression f8 <count>` followed by exactly `count` NUL-terminated UTF-8 source lines. When a line holds bytes that are not UTF-8, U+FFFD replaces them, the other lines keep their values, and the loss `curve-expression.text-not-unicode` names the entity. `entity(crv_fr_eqn)` is the active equation record and `backup_ents(crv_fr_eqn)` is its separately identified backup record. Source-line order is significant. Lines beginning with `/*` are comments. Executable lines use `identifier = expression`; identifiers referenced on the right-hand side are expression dependencies. Identifier binding is ASCII case-insensitive while source spelling is retained. A dependency symbol may carry one or more colon-delimited alphanumeric or underscore scope segments; the complete scoped symbol is one dependency. Numeric literals, quoted UTF-8 string literals, previously assigned identifiers, the reserved immutable geometric constant `PI`, and parentheses form expressions. Literal contents are not dependencies. `PI` has the value π and is not a dependency. Operator precedence from highest to lowest is grouping and function calls, right-associative exponentiation `^`, unary `+`, `-`, `!`, and `~`, multiplication and division, addition and subtraction, one comparison, logical AND `&`, and logical OR `|`. Numeric `+` adds; string `+` concatenates. Comparisons are `==`, `>`, `>=`, `<`, `<=`, and the equivalent not-equal forms `!=`, `<>`, and `~=`. Strings admit equality and inequality comparisons. Comparisons and logical operators return numeric one or zero; zero is false and every nonzero scalar is true. Function names followed by an argument list are operators rather than dependencies. The scalar function set is `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `sign`, `mod`, `if`, `bound`, `dead`, `near`, `min`, `max`, `log`, `ln`, `exp`, `pow`, `sqrt`, `abs`, `ceil`, `floor`, and `dbl_in_tol`. Deterministic string functions are `itos`, `rtos`, `search`, `extract`, `string_length`, `string_starts`, `string_ends`, `string_match`, and `string_pattern`; function names are case-insensitive. `itos` rounds its numeric argument to an integer. `rtos(real)` uses the real's decimal representation, `rtos(real, decimals)` emits the requested fixed number of decimal places, and a true third argument selects scientific notation. Scientific exponents contain at least two digits and omit a leading plus sign. Both conversion functions return an empty string for zero. `search` returns the one-based character position of the first substring occurrence or zero. `extract` uses a one-based character position and character count. `string_match` tests exact whole-string equality. `string_pattern` applies its regular-expression pattern to the complete string; an invalid or resource-exceeding pattern remains unresolved. `rel_model_name()` returns the current model name from the unique counted part filename; `rel_model_type()` returns `part` for a part document. `exists(string)` returns true when the case-insensitive string names an identifier declared by any assignment in the same complete program, independent of source order or conditional activation, or a decoded section dimension identified by `d<external_id>`. A decoded section dimension initializes `d<external_id>` with its value when every occurrence of that identifier has one equal decoded value. Linear and schema-defined values retain their stored scalar; angular values convert from stored radians to relation degrees. An unresolved or conflicting occurrence leaves the value unresolved while preserving existence. A name absent from those decoded namespaces remains unresolved. Circular trigonometric arguments and inverse-trigonometric results use degrees. `log` is base ten and `ln` is natural logarithm. A right-hand reference to a uniquely assigned program identifier binds to that assignment independent of source order. Evaluate assignments in source order; an assignment remains symbolic when a dependency has not yet acquired a value or an operation is outside its domain. Reassigning an identifier in any letter case replaces its preceding value; an unresolved reassignment leaves the identifier unresolved for following lines.
 
 Tangent is undefined at angles congruent to 90 degrees modulo 180 degrees. `atan2` is undefined when both arguments are zero.
 Hyperbolic functions use their real domains; a finite input is evaluated, and a result that is not finite remains unresolved.
@@ -7378,6 +7501,8 @@ its `SOLVE` line through its `FOR` line, or through the end of the program when
 unterminated; no bounded line is interpreted as a sequential assignment.
 
 `itos` and `rtos` accept every non-string scalar in canonical relation units.
+`itos` gives the nearest integer. A zero result of `itos` and a zero argument of
+`rtos` give the empty string.
 The `rtos` decimal count and scientific selector are dimensionless.
 
 The context-dependent function names `cable_len`, `cable_thick`,
@@ -7529,7 +7654,7 @@ Parameter dependencies precede their consumers when the unique dependency
 graph is acyclic. A cyclic edge remains source metadata instead of forming an
 invalid neutral dependency order.
 
-The identifiers `r`, `theta`, and `z` define cylindrical curve coordinates over the normalized parameter `t` from zero through one. `theta` is in degrees. Constant positive `r` with affine `theta(t)` and affine `z(t)` is a circular helix: its angular travel divided by 360 is the signed revolution count, `z(1) - z(0)` is its signed axial rise, and `theta(0)` is its start angle. The source curve-equation entity retains its native placement axis as source data.
+The identifiers `r`, `theta`, and `z` define cylindrical curve coordinates over the normalized parameter `t` from zero through one. `theta` is in degrees, and a plain number that is added to an angle, or subtracted from it, in the program is in degrees also. `r` and `z` are plain numbers or lengths, and `theta` is a plain number or an angle; a program that gives one of them another dimension is not a helix. Constant positive `r` with affine `theta(t)` and affine `z(t)` is a circular helix: its angular travel divided by 360 is the signed revolution count, `z(1) - z(0)` is its signed axial rise, and `theta(0)` is its start angle. The source curve-equation entity retains its native placement axis as source data.
 
 A curve-equation entity carries its placement in `local_sys f9 <dimensions> <count> <body>`. The scalar body is bounded by the following named field and uses the stateful local-system lane; it is part of the equation entity rather than a reference to a separate coordinate-system entity. For `f9 04 03`, twelve explicit slots form four stored triples: slots 0 through 2 are the first radial direction, slots 3 through 5 are the zero rank marker, slots 6 through 8 are the second radial direction, and slots 9 through 11 are the origin. The explicit slot language includes the `18 e5` basis-vector triple and the standalone-zero forms defined for feature-definition local systems. Orthogonal equal-scale nonzero radial directions define the unit axis by their normalized cross product. The cylindrical coordinates map through this frame as `origin + u*r*cos(theta) + v*r*sin(theta) + axis*z`. When this frame is complete and the program is a circular helix, the curve-equation feature transfers as a neutral `Helix` with the frame-derived axis origin and direction, source radius, signed axial rise per revolution, revolution count, start angle, and clockwise sense. An incomplete frame retains `HelixNativeAxis` and its native axis reference.
 
@@ -7843,7 +7968,8 @@ absence ([PTC, Introduction to pgl2pv](https://support.ptc.com/help/creo/view/r1
 ### 8.9 Neutral geometric-tolerance attributes
 
 The `NeuPrtSld` `attributes` field stores an object array. Its header has
-`f4 05 f8 <count> f7 <class> fb`. The first row labels `name`, `value`,
+`f8 <count> f7 <class> fb`. One close can stand before it: `f1`, `f2`, `f3`, or
+`f4 <count>`. It closes levels of the preceding field. The first row labels `name`, `value`,
 `ref_id`, `ref_type`, `ref_name`, `unit`, and `designated`. Later rows store
 those fields in that order without the labels. A value has an `e2` compound
 and a type: `32` is a real, `33` is a null-terminated byte string, `34` is an
@@ -8180,7 +8306,8 @@ The meaning of this attribute and of `ref_type = 0x027b` is open item AS-06,
 and attaching such a value charges `assembly.configuration-name-assumed`.
 
 `e1`, `e2`, and `e3` are the child x, y, and z axes in assembly coordinates.
-They form a right-handed orthonormal frame. `origin` is the child origin in
+They form an orthonormal frame, which is left-handed for a mirrored component.
+`origin` is the child origin in
 assembly coordinates and uses the assembly length unit. The placement maps a
 child point `p` to `origin + p.x * e1 + p.y * e2 + p.z * e3`. This is the
 solved placement of the component; the table does not store the placement
@@ -8189,7 +8316,7 @@ constraints.
 The key of the occurrence that a row places holds the row's `id`. When an
 earlier row stores the same `id`, the key also holds the offset of the row.
 
-A row whose frame is not a proper rigid placement is given up by the id of
+A row whose frame is not a rigid placement is given up by the id of
 the occurrence that it places. When a row does not match the row grammar, the
 reader gives up the bytes from that row to the end of the section as a
 `component-rows` part (§10). When a `NeuAsmSld` section holds a `members`
@@ -8279,8 +8406,8 @@ names the child model file. The second form names an instance of the family
 table of the model `generic`: the occurrence references the model file of
 `generic` and has `instance` as its configuration.
 
-The first three rows of `local_sys` are a rotation matrix in row-major order,
-and its columns are the child x, y, and z axes in assembly coordinates. The
+The first three rows of `local_sys` are a rotation or mirror matrix in row-major
+order, and its columns are the child x, y, and z axes in assembly coordinates. The
 fourth row is the child origin in assembly coordinates. For the slots
 `s0 .. s11`:
 
@@ -8290,7 +8417,7 @@ origin = (s9, s10, s11)
 ```
 
 The placement then follows the rule of the `members` table. The occurrence key
-and the rejection of a frame that is not a proper rigid placement also follow
+and the rejection of a frame that is not a rigid placement also follow
 that table.
 
 A component whose `placed_flag` is not `1` transfers as an occurrence without a
@@ -8316,7 +8443,7 @@ give-up is one entry.
 | `component-rows` part | A row holds a value form that the decoder does not read: a frame-slot token that §9.1 does not list, a `tha_ref` value other than `e1`, or an empty name or a name with a control character (§9). | `record.undecoded` |
 | `component-table` part | A `members` field opens no table array that the reader reads, its section holds more than one `members` field, or another `NeuAsmSld` section also holds a component table (§9). | `record.undecoded` |
 | `feature-table-rows` part | A feature table declares more rows than the reader decodes. | `record.undecoded` |
-| Placed occurrence | The row frame is not a proper rigid placement (§9). | `record.unreadable` |
+| Placed occurrence | The row frame is not a rigid placement (§9). | `record.unreadable` |
 | Legacy type-1, type-2, type-5, type-6, type-7, type-9, or type-11 value row | A scalar row without continuation rows holds text that breaks the scalar grammar of its type, or an array whose element runs all read has run counts that do not sum to the product of its extents (§1). | `record.unreadable` |
 | Legacy type-1, type-2, type-5, type-6, type-7, type-9, or type-11 value row | A scalar row has continuation rows, a type-2 or type-6 array header has no element rows, an element row holds text that the decoder does not read, a run-count product is larger than the decoder index width, or a real word decodes to a non-finite value (§1). A `[1]` array and its direct element rows give one entry. | `record.undecoded` |
 | Legacy type-3, type-4, or type-10 scalar value row | The row uses an undefined continuation form. | `record.undecoded` |

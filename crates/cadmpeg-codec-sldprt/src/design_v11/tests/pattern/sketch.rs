@@ -11,18 +11,12 @@ fn a_resolved_point_reference_with_unread_origin_passes_the_design_check() {
         br#"<Keywords Name="Part"><Sketch Name="Sketch1" id="8"/><Feature Name="Pattern1" id="30"/></Keywords>"#,
         &[("moProfileFeature_c", "Sketch1", 8), ("moSketchPattern_c", "Pattern1", 30)],
     );
-    let unread = Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    };
+    let unread = Selection::new(Anchor::Input, Picks::Unread);
     let resolved = point(2.0, 3.0, 4.0);
     let reference = Construction::<kinds::Point> {
         inputs: vec![ConstructionInput {
-            role: None,
             reference: Some(InputReference::Picks(unread.clone())),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         }],
         after: Vec::new(),
         solution: None,
@@ -69,7 +63,7 @@ fn a_sketch_pattern_projects_stated_point_picks_and_a_resolved_reference() {
     )
     .unwrap();
     let datums = crate::resolved_features::datums::Datums::default();
-    let mut nodes = crate::design_read::nodes::read(
+    let mut nodes = crate::node_read::read(
         &native.feature_histories,
         &datums,
         &native.feature_input_lanes,
@@ -145,7 +139,7 @@ fn a_sketch_pattern_projects_stated_point_picks_and_a_resolved_reference() {
             at: 40,
             sketch: sketch_record,
             reference: resolved,
-            stored_instances: Some(2),
+            kind: 101,
         });
     let (timeline, _, typed) =
         super::super::typed_timeline_with_read(&ir, &native, None, objects, &read);
@@ -172,9 +166,12 @@ fn a_sketch_pattern_projects_stated_point_picks_and_a_resolved_reference() {
         .entities
         .iter()
         .any(|entity| entity.id.as_str() == end));
-    assert!(typed.operations.iter().any(|note| note
-        .message
-        .contains("stored sketch points: 1; stored instances including seed: 2")));
+    let kind = pattern.native_options.iter();
+    let mut kind = kind.filter(|(name, _)| name.as_str() == "sldprt:reference_kind");
+    assert!(matches!(
+        kind.next(),
+        Some((_, NativeOption::Integer(Dimension::Literal(101))))
+    ));
     let mut checked = ir;
     checked.design.features = timeline.features;
     checked.design.sketches = typed.sketches.records;
@@ -195,7 +192,6 @@ fn a_sketch_driven_pattern_names_each_unread_operand() {
             for operand in [
                 "the sketch and ordered points of a sketch-driven pattern",
                 "the way the reference point of a sketch-driven pattern was picked",
-                "the skipped instances of a sketch-driven pattern",
                 "the geometry-pattern switch of a sketch-driven pattern",
                 "the seeds of a pattern",
             ] {

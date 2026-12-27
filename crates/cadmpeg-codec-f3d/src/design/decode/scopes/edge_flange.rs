@@ -1,3 +1,4 @@
+use super::as_built_joint_code::flag;
 use super::shared_frames::zeros;
 use crate::design::decode::meta::StreamTypes;
 use crate::layout::edge_flange_full_edge_wrapper as full_layout;
@@ -10,8 +11,9 @@ use crate::layout::edge_flange_reference_side_wide as wide_side;
 use crate::layout::edge_flange_two_offset_wrapper as wrapper_layout;
 use crate::layout::edge_flange_v7_prefix as v7_prefix;
 use crate::metastream::IndexedRecordOffsets;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::skip_empty_prologue;
 use cadmpeg_f3d_native::bytes::{take_reference, Reference};
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -25,13 +27,9 @@ use cadmpeg_ir::scalar::PositiveReal;
 
 const OPERATION_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
 const EDGE_WRAPPER_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1491";
-const EXTENSION_LEN: usize = 4;
 
 fn word(view: &mut View<'_>) -> Option<Located<u32>> {
-    Some(Located {
-        offset: u64_from_index(view.position()),
-        value: view.u32_le()?,
-    })
+    Located::read(view, View::u32_le)
 }
 
 enum LocalReference {
@@ -49,39 +47,36 @@ impl LocalReference {
 }
 
 fn local(view: &mut View<'_>, types: &StreamTypes<'_>) -> Option<LocalReference> {
-    let offset = u64_from_index(view.position());
-    let mut end = 0;
-    let reference = take_reference(view.unread(), &mut end)?;
-    let value = match reference {
-        Reference::Null => LocalReference::Null,
-        Reference::Local {
-            target,
-            inline_type_guid,
-        } => {
-            let value = u32::try_from(target).ok()?;
-            if inline_type_guid.is_some_and(|inline| {
-                types
-                    .get(target)
-                    .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(inline))
-            }) {
-                return None;
+    let Located { value, offset } = Located::read(view, |view| {
+        let mut end = 0;
+        let target = match take_reference(view.unread(), &mut end)? {
+            Reference::Null => None,
+            Reference::Local {
+                target,
+                inline_type_guid,
+            } => {
+                if inline_type_guid.is_some_and(|inline| {
+                    types
+                        .get(target)
+                        .is_some_and(|(guid, _)| !guid.eq_ignore_ascii_case(inline))
+                }) {
+                    return None;
+                }
+                Some(u32::try_from(target).ok()?)
             }
-            LocalReference::Target(Located { value, offset })
-        }
-        _ => return None,
-    };
-    view.skip(end)?;
-    Some(value)
+            _ => return None,
+        };
+        view.skip(end)?;
+        Some(target)
+    })?;
+    Some(value.map_or(LocalReference::Null, |value| {
+        LocalReference::Target(Located { value, offset })
+    }))
 }
 
 fn member(scope: &DesignParameterScope, reference: Option<&Located<u32>>) -> Option<()> {
     reference
-        .is_none_or(|reference| {
-            scope
-                .reference_members()
-                .values()
-                .any(|value| *value == reference.value)
-        })
+        .is_none_or(|reference| scope.names_record(reference.value))
         .then_some(())
 }
 
@@ -135,22 +130,14 @@ fn candidate<'a>(
         return None;
     }
     let flipped = if version_seven {
-        let offset = u64_from_index(view.position());
-        let value = match view.u8()? {
-            0 => false,
-            1 => true,
-            _ => return None,
-        };
+        let flipped = Located::read(&mut view, flag)?;
         zeros(&mut view, v7_side::RADIUS_CONTROL - v7_side::SIDE_ZERO)?;
-        Some(Located { value, offset })
+        Some(flipped)
     } else {
         zeros(&mut view, side_padding)?;
         None
     };
-    let radius_control = Located {
-        offset: u64_from_index(view.position()),
-        value: PositiveReal::new(view.f64_le()?)?,
-    };
+    let radius_control = Located::read(&mut view, |view| PositiveReal::new(view.f64_le()?))?;
     let (height_offset_owner, height_target_group) = if version_seven {
         if view.u32_le()? != v7_side::RADIUS_CONTROL_CODE_VALUE {
             return None;
@@ -305,19 +292,8 @@ fn edge_wrapper(
 /// starts at the indexed header of the scope.
 fn mitered(mut frame: View<'_>) -> Option<Located<bool>> {
     frame.skip(v7_prefix::ZERO_RUN)?;
-    zeros(&mut frame, v7_prefix::EXTENSION - v7_prefix::ZERO_RUN)?;
-    match frame.u8()? {
-        0 => {}
-        1 => zeros(&mut frame, EXTENSION_LEN)?,
-        _ => return None,
-    }
-    let offset = u64_from_index(frame.position());
-    let value = match frame.u8()? {
-        0 => false,
-        1 => true,
-        _ => return None,
-    };
-    Some(Located { value, offset })
+    skip_empty_prologue(&mut frame)?;
+    Located::read(&mut frame, flag)
 }
 
 pub(super) fn bind(

@@ -223,6 +223,24 @@ fn arc(range: [f64; 2]) -> PlanarCurve {
 const EPS_ON: f64 = 1.0e-6;
 
 #[test]
+fn an_arc_box_holds_the_counterclockwise_arc_also_across_the_zero_angle() {
+    let [near, far] = [5.0_f64, 1.0].map(|angle| Point2::new(angle.cos(), angle.sin()));
+    let right = [
+        Point2::new(near.u.mul_add(2.0, 1.0), near.v.mul_add(2.0, 2.0)),
+        Point2::new(3.0, far.v.mul_add(2.0, 2.0)),
+    ];
+    for range in [[5.0, 1.0], [5.0 - TAU, 1.0], [5.0, 1.0 + TAU]] {
+        let found = arc(range).bounds().expect("a box");
+        for (found, wanted) in found.into_iter().zip(right) {
+            assert!(
+                (found.u - wanted.u).hypot(found.v - wanted.v) < 1e-12,
+                "{range:?}: {found:?} against {wanted:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_bounded_conic_passes_through_both_its_ends_and_not_beyond_them() {
     for range in [[0.3, 1.9], [5.0, 7.0], [2.0, 1.0], [-3.0, 0.0]] {
         for (curve, speeds) in [

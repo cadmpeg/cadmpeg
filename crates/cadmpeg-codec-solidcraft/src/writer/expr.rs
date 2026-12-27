@@ -2,7 +2,6 @@
 //! Translation of neutral expressions to `SolidCraft` expressions.
 
 use std::collections::BTreeMap;
-use std::f64::consts::TAU;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
@@ -12,6 +11,8 @@ use cadmpeg_ir::design::expr::{
 use cadmpeg_ir::design::expr_eval::{evaluate, Value};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
+
+use crate::history::is_full_turn;
 
 pub(super) type Names = BTreeMap<ParameterId, String>;
 
@@ -175,7 +176,6 @@ fn canonical_literal(node: &Node<ParameterRef>) -> Result<String, String> {
         .ok_or_else(|| "no representable literal".into())
 }
 
-const FULL_TURN_ROUNDING: f64 = 1.0e-9;
 // Degrees. SolidCraft rejects zero angular spans up to this limit.
 const MIN_SPAN_DEG: f64 = 1.0e-9;
 // Degrees. SolidCraft divides a full turn by the count instead of count minus one.
@@ -183,24 +183,10 @@ const FULL_TURN_BAND_DEG: f64 = 1.0e-9;
 // SolidCraft rejects a pattern step from this length on.
 const STEP_BOUND_MM: f64 = 1.0e9;
 
-fn is_full_turn(angle: f64) -> bool {
-    (angle.abs() - TAU).abs() <= FULL_TURN_ROUNDING
-}
-
-/// A literal angle, in radians, with a full turn made exact. `SolidCraft`
-/// evaluates a bound angle itself, so only [`turn_degrees`] says how it reads
-/// one.
-pub(super) fn rounded_turn(angle: f64) -> f64 {
-    if is_full_turn(angle) {
-        TAU.copysign(angle)
-    } else {
-        angle
-    }
-}
-
 /// The degrees of `angle`, in radians, over which a circular pattern spreads
 /// its copies: 360 or -360 for a full turn. `None` for no turn and for more
-/// than one.
+/// than one. `SolidCraft` evaluates a bound angle itself, so a full turn that is
+/// only near is not made exact here.
 pub(super) fn turn_degrees(angle: f64) -> Option<f64> {
     let degrees = angle.to_degrees();
     if (degrees.abs() - 360.0).abs() < FULL_TURN_BAND_DEG {
@@ -269,8 +255,10 @@ pub(super) fn dimension<T: Copy>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::history::rounded_turn;
     use cadmpeg_core::text::NonBlankString;
     use cadmpeg_ir::design::expr::{parse, ExpressionDialect, Neutral};
+    use std::f64::consts::TAU;
 
     #[test]
     fn a_literal_near_a_full_turn_is_one_and_a_bound_angle_there_is_not() {
@@ -335,10 +323,7 @@ mod tests {
     #[test]
     fn renames_a_bare_source_reference() {
         let id: ParameterId = "test:lower:parameter#1".try_into().unwrap();
-        let reference = ParameterRef {
-            target: RefTarget::Parameter(id.clone()),
-            through: None,
-        };
+        let reference = ParameterRef::new(RefTarget::Parameter(id.clone()));
         let expression = Expression::Source {
             dialect: ExpressionDialect::Native(NonBlankString::new("solidcraft").unwrap()),
             tokens: vec![ExpressionToken::Text("D1".into())],
@@ -357,10 +342,7 @@ mod tests {
     #[test]
     fn own_tokens_follow_target_names_but_unplaced_dependencies_do_not() {
         let id: ParameterId = "test:lower:parameter#1".try_into().unwrap();
-        let reference = ParameterRef {
-            target: RefTarget::Parameter(id.clone()),
-            through: None,
-        };
+        let reference = ParameterRef::new(RefTarget::Parameter(id.clone()));
         let original = Names::from([(id.clone(), "width".into())]);
         let names = Names::from([(id, "width_2".into())]);
         let source = |tokens, unplaced| Expression::Source {
@@ -388,10 +370,7 @@ mod tests {
     fn foreign_tokens_and_names_are_not_a_formula() {
         let id: ParameterId = "test:lower:parameter#1".try_into().unwrap();
         let names = Names::from([(id.clone(), "w".into())]);
-        let reference = ParameterRef {
-            target: RefTarget::Parameter(id),
-            through: None,
-        };
+        let reference = ParameterRef::new(RefTarget::Parameter(id));
         for token in [
             ExpressionToken::Text("w".into()),
             ExpressionToken::Reference(reference),

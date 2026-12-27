@@ -39,8 +39,8 @@ fn bounded_plane_builds_a_sheet_face_in_v4_and_v5() {
         let coedge = first_coedge(result.ir(), loop_);
         assert_eq!(coedge.edge.as_str(), "iges:model:edge#bounded-plane-D1");
         assert!(!has_entity_projection_loss(&result), "{expected_version}");
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model");
         assert!(
             validation.is_ok(),
             "{expected_version}: {:#?}",
@@ -112,7 +112,8 @@ fn bounded_plane_accepts_a_simple_piecewise_linear_nurbs_boundary() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -195,7 +196,8 @@ fn bounded_plane_accepts_a_simple_composite_line_boundary() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -370,5 +372,21 @@ fn a_legacy_hole_runs_clockwise_about_the_normal_of_its_face() {
             "{hole_normal} {hole}"
         );
         crate::test_support::assert_valid_model(result.ir());
+    }
+}
+
+#[test]
+fn a_boundary_whose_ends_are_the_resolution_apart_is_open() {
+    for (resolution, faces) in [("0.0009765625", 0), ("0.001", 1)] {
+        let global = String::from_utf8(GLOBAL_V5_0.to_vec())
+            .expect("an ASCII Global Section")
+            .replace(",0.001,", &format!(",{resolution},"));
+        let result = decode(bounded_plane_entity_file(
+            global.as_bytes(),
+            100,
+            "100,0,0,0,1,0,1.0009765625,0;",
+        ));
+        assert_eq!(result.ir().geometry.faces.len(), faces, "{resolution}");
+        assert_eq!(has_entity_projection_loss(&result), faces == 0);
     }
 }

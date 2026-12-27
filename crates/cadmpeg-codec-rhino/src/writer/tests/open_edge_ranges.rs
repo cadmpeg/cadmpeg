@@ -76,7 +76,7 @@ fn an_open_edge_without_a_range_spans_its_vertices() {
     assert!(has_vertex_range(&decoded), "{:?}", decoded.geometry.edges);
     cadmpeg_measure::test_support::round_trip::measures_agree("square sheet", &ranged, &decoded)
         .expect("the written edge runs between its vertices");
-    assert!(cadmpeg_ir::validate_neutral(&decoded)
+    assert!(cadmpeg_check::validate::validate_neutral(&decoded)
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -135,7 +135,7 @@ fn an_edge_against_its_line_is_written_with_its_ends_exchanged() {
     assert!(has_vertex_range(&decoded), "{:?}", decoded.geometry.edges);
     cadmpeg_measure::test_support::round_trip::measures_agree("square sheet", &ranged, &decoded)
         .expect("the written edge runs between its vertices");
-    assert!(cadmpeg_ir::validate_neutral(&decoded)
+    assert!(cadmpeg_check::validate::validate_neutral(&decoded)
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -172,11 +172,7 @@ fn with_pcurve(
             None,
         ),
     });
-    ir.geometry.coedges[index].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        pcurve: id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    ir.geometry.coedges[index].pcurves = vec![cadmpeg_ir::topology::PcurveUse::new(id)];
     ir.finalize();
     ir
 }

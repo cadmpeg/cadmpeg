@@ -396,3 +396,93 @@ fn relief_keeps_enumeration_pair_and_positive_dimensions() {
     );
     assert_eq!(relief.depth, None);
 }
+
+#[test]
+fn style_source_settings_capture_corner_relief_gap_remnant_and_transition() {
+    use crate::feature::{sheet_metal::SheetMetalProperty, PmDcFeaturePropertyKind};
+    use crate::test_support::sheet_metal::property;
+    use cadmpeg_ir::design::options::NativeOption;
+    let mut ir = root_part_ir();
+    let mut inventory = FeatureInventory::default();
+    let mut style = style(20);
+    style.edit(|payload| {
+        payload.corner_relief_form = PmDcReference::from_packed(81);
+        payload.corner_relief_size = PmDcReference::from_packed(1);
+        payload.seam_gap = PmDcReference::from_packed(2);
+        payload.minimum_remnant = PmDcReference::from_packed(3);
+        payload.transition_form = PmDcReference::from_packed(82);
+        payload.transition_radius = PmDcReference::from_packed(4);
+    });
+    inventory.sheet_metal_styles.push(style);
+    inventory.properties.push(property(
+        81,
+        &PmDcFeaturePropertyKind::SheetMetal {
+            definition: SheetMetalProperty::Enumeration {
+                type_value: 501,
+                value: 103,
+            },
+        },
+    ));
+    inventory.properties.push(property(
+        82,
+        &PmDcFeaturePropertyKind::SheetMetal {
+            definition: SheetMetalProperty::Enumeration {
+                type_value: 4,
+                value: 0,
+            },
+        },
+    ));
+    let mut parameters = Vec::new();
+    let mut reads = Vec::new();
+    for (index, value) in [(0, 12.0), (1, 0.005), (2, 6.0), (3, 3.0)] {
+        let (raw, parameter_read) = crate::feature::fillet::tests::parameter(
+            index,
+            ParameterValue::Length(Length::new(value).expect("length")),
+        );
+        parameters.push(raw);
+        reads.push(parameter_read);
+    }
+    let token = parameters[0].identity.segment_token.clone();
+    inventory.sheet_metal_styles[0].identity.segment_token = token.clone();
+    for prop in &mut inventory.properties {
+        prop.identity.segment_token = token.clone();
+    }
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+    project(
+        &ctx,
+        &mut ir,
+        &inventory,
+        &parameters,
+        &reads,
+        &mut Vec::new(),
+    )
+    .expect("projection");
+    let settings = &ir.design.sheet_metal_rules[0].source_settings;
+    assert_eq!(
+        settings.get(&cadmpeg_ir::codec_name!("inventor:corner_relief_form")),
+        Some(&NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::nonblank_literal!("inventor:corner_relief:501:103")
+        )))
+    );
+    assert_eq!(
+        settings.get(&cadmpeg_ir::codec_name!("inventor:transition_form")),
+        Some(&NativeOption::Text(Dimension::Literal(
+            cadmpeg_core::nonblank_literal!("inventor:transition_form:4:0")
+        )))
+    );
+    for (key, value) in [
+        (cadmpeg_ir::codec_name!("inventor:corner_relief_size"), 12.0),
+        (cadmpeg_ir::codec_name!("inventor:seam_gap"), 0.005),
+        (cadmpeg_ir::codec_name!("inventor:minimum_remnant"), 6.0),
+        (cadmpeg_ir::codec_name!("inventor:transition_radius"), 3.0),
+    ] {
+        assert_eq!(
+            settings.get(&key),
+            Some(&NativeOption::Length(Dimension::Literal(
+                Length::new(value).expect("length")
+            )))
+        );
+    }
+}

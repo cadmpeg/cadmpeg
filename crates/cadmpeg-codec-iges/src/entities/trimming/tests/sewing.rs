@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic Type 144 trimmed-surface relaxation and solid sewing tests.
 
+use cadmpeg_check::validate::validate_neutral_for_decode;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::topology::{BodyKind, Face, Sense};
-use cadmpeg_ir::validate::validate_neutral_for_decode;
 use cadmpeg_measure::value::Quantity;
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
@@ -327,6 +327,7 @@ fn two_boxes_type_144_with_relaxed_flags_sew_into_two_solids() {
     assert!(result.report().losses.iter().any(|loss| {
         crate::test_support::reports(loss, IgesLossCode::DirectoryMetadataNoncanonical)
             && loss.message.contains("entity-use flag 05")
+            && loss.provenance.is_some()
     }));
 
     let volumes = validate_and_measure_volumes(&result);
@@ -862,4 +863,26 @@ fn parallel_edge_sampling_matches_serial_over_large_open_sheet_count() {
         "{:#?}",
         result.report().losses
     );
+}
+
+#[test]
+fn knots_that_differ_are_not_one_repeated_knot() {
+    let result = decode(owned_spec(
+        "PLANE@00010000 108,0,0,1,0,0,0,0,0,0;
+BEND@00010000 126,5,2,1,0,1,0,0,0,0,0.5,0.50000004,0.50000008,1,1,1,1,1,1,1,1,1,0,0,0,0.9,0,0,1,0,0,1,0.1,0,1,0.5,0,1,1,0,0,1,0,0,1;
+CHORD@00010000 110,1,1,0,0,0,0;
+RIM@00010000 102,2,3,5;
+BOUNDARY@00010000 142,0,1,0,7,2;
+FACE 144,1,1,0,9;
+UPRIGHT@00010000 108,1,-1,0,0,0,0,0,0,0;
+CHORD2@00010000 110,0,0,0,1,1,0;
+UP@00010000 110,1,1,0,0,0,1;
+DOWN@00010000 110,0,0,1,0,0,0;
+RIM2@00010000 102,3,15,17,19;
+BOUND2@00010000 142,0,13,0,21,2;
+FACE2 144,13,1,0,23;",
+    ));
+    let geometry = &result.ir().geometry;
+    assert_eq!(geometry.faces.len(), 2, "{:#?}", result.report().losses);
+    assert_eq!(geometry.edges.len(), 4);
 }

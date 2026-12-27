@@ -19,7 +19,7 @@ use crate::design::feature::{FeatureOperation, OperationFamily};
 use crate::design::ids::ConfigurationId;
 use crate::design::ops::assembly::{Place, PlaceSet};
 use crate::design::ops::body::{Combine, NewComponent};
-use crate::design::options::{NativeOption, NativeOptions};
+use crate::design::options::NativeOption;
 use crate::design::refs::ConfigurationRef;
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
 use crate::design::scope::{DesignScope, OccurrenceDesign};
@@ -65,10 +65,7 @@ fn translation(transform: Transform) -> [f64; 3] {
 fn path(keys: &[u32]) -> OccurrencePath {
     OccurrencePath(
         keys.iter()
-            .map(|key| PathStep {
-                occurrence: StepRef::Occurrence(occurrence(*key)),
-                configuration: None,
-            })
+            .map(|key| PathStep::new(StepRef::Occurrence(occurrence(*key))))
             .collect(),
     )
 }
@@ -88,17 +85,8 @@ fn scope(key: u32, active: Option<u32>) -> DesignScope {
 
 fn configuration_of(key: u32, scope: u32) -> DesignConfiguration {
     DesignConfiguration {
-        id: configuration(key),
-        scope: definition(scope),
         name: cadmpeg_core::text::NonBlankString::new(format!("c{key}")),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(configuration(key), definition(scope), Overrides::default())
     }
 }
 
@@ -170,15 +158,14 @@ fn a_link_with_no_placement_or_a_native_step_has_no_transform() {
     assert_eq!(transform_at(&document, &[1, 2, 3]), None);
     assert_eq!(transform_at(&document, &[1]), Some([10.0, 0.0, 0.0]));
     let mut native = path(&[1]);
-    native.0.push(PathStep {
-        occurrence: StepRef::Native(crate::design::names::NativeName {
+    native.0.push(PathStep::new(StepRef::Native(
+        crate::design::names::NativeName {
             codec: crate::codec_id!("test"),
             value: crate::design::names::NativeNameValue::Text(
                 cadmpeg_core::text::NonBlankString::new("n2").unwrap(),
             ),
-        }),
-        configuration: None,
-    });
+        },
+    )));
     assert_eq!(document.effective_transform(&native).unwrap(), None);
 }
 
@@ -212,10 +199,7 @@ fn a_child_resolves_through_the_configuration_its_parent_selects() {
         occurrence(1),
         OccurrenceDesign {
             configuration: Some(ConfigurationRef::Local(configuration(22))),
-            arrangements: Vec::new(),
-            grounded: None,
-            flexible: None,
-            parameters: BTreeMap::new(),
+            ..OccurrenceDesign::new()
         },
     );
     assert_eq!(transform_at(&document, &[1, 2]), Some([10.0, 3.0, 0.0]));
@@ -271,11 +255,9 @@ fn a_requested_configuration_applies_in_the_scope_that_holds_it() {
 
 fn nested(keys: &[u32], transform: Option<Transform>, visible: Option<bool>) -> NestedOverride {
     NestedOverride {
-        path: path(keys),
         transform,
-        suppressed: None,
         visible,
-        representation: None,
+        ..NestedOverride::new(path(keys))
     }
 }
 
@@ -412,10 +394,7 @@ fn a_base_selection_of_the_replaced_prototype_resolves_as_no_selection() {
         occurrence(1),
         OccurrenceDesign {
             configuration: Some(ConfigurationRef::Local(configuration(22))),
-            arrangements: Vec::new(),
-            grounded: None,
-            flexible: None,
-            parameters: BTreeMap::new(),
+            ..OccurrenceDesign::new()
         },
     );
     assert_eq!(transform_at(&document, &[1, 5]), Some([10.0, 8.0, 0.0]));
@@ -456,11 +435,11 @@ fn a_replacement_in_a_parent_configuration_applies_until_the_child_states_its_ow
 
 fn posed(keys: &[u32], at: Transform) -> CurrentState {
     CurrentState {
-        at: Position::After(Member::Feature(id("feature", 1))),
-        bodies: Vec::new(),
         poses: BTreeMap::from([(path(keys), at)]),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(
+            Position::After(Member::Feature(id("feature", 1))),
+            EvaluationStatus::Current,
+        )
     }
 }
 
@@ -735,12 +714,11 @@ fn colour_from_a_display_arrangement_precedes_the_occurrence_binding() {
     let mut display = arrangement(1, 1, Overrides::default());
     display.kind = Some(ArrangementKind::Display);
     display.appearances.push(ArrangementAppearance {
-        path: path(&[1]),
         appearance: Some(InstanceAppearance {
             appearance: id("appearance", 2),
             precedence: AppearancePrecedence::Outer,
         }),
-        transparency: None,
+        ..ArrangementAppearance::new(path(&[1]))
     });
     document.design.arrangements.push(display);
     document.design.scopes[0]
@@ -786,12 +764,11 @@ fn colour_arrangement_paths_start_at_the_scope_definition() {
     let mut display = arrangement(1, 1, Overrides::default());
     display.kind = Some(ArrangementKind::Display);
     display.appearances.push(ArrangementAppearance {
-        path: path(&[2]),
         appearance: Some(InstanceAppearance {
             appearance: id("appearance", 1),
             precedence: AppearancePrecedence::Outer,
         }),
-        transparency: None,
+        ..ArrangementAppearance::new(path(&[2]))
     });
     document.design.arrangements.push(display);
     document.design.scopes[0]
@@ -913,13 +890,9 @@ fn visibility_is_every_stated_gate_combined_with_and() {
     document.model.appearance_bindings.clear();
 
     let layer = |items: [InstanceTarget<PresentationItem>; 1]| PresentationLayer {
-        id: id("layer", 1),
-        name: "l".into(),
-        parent: None,
-        description: None,
         visible: Some(false),
         items: items.into(),
-        native_ref: None,
+        ..PresentationLayer::new(id("layer", 1), "l".into())
     };
     document.model.presentation_layers =
         vec![layer([InstanceTarget::new(PresentationItem::Body {
@@ -943,13 +916,10 @@ fn a_hidden_parent_layer_hides_its_sublayers_items() {
                  parent: Option<u32>,
                  visible,
                  items: &[InstanceTarget<PresentationItem>]| PresentationLayer {
-        id: id("layer", key),
-        name: format!("l{key}"),
         parent: parent.map(|key| id("layer", key)),
-        description: None,
         visible,
         items: items.iter().cloned().collect(),
-        native_ref: None,
+        ..PresentationLayer::new(id("layer", key), format!("l{key}"))
     };
     document.model.presentation_layers = vec![
         layer(1, None, Some(false), &[]),
@@ -983,10 +953,6 @@ fn a_layer_occurrence_gate_respects_the_parent_instance_path() {
         state: None,
     };
     document.model.presentation_layers.push(PresentationLayer {
-        id: id("layer", 1),
-        name: "l".into(),
-        parent: None,
-        description: None,
         visible: Some(false),
         items: std::collections::BTreeSet::from([InstanceTarget {
             entity: PresentationItem::Occurrence {
@@ -995,7 +961,7 @@ fn a_layer_occurrence_gate_respects_the_parent_instance_path() {
             path: Some(path(&[4])),
             state: None,
         }]),
-        native_ref: None,
+        ..PresentationLayer::new(id("layer", 1), "l".into())
     });
     assert!(document.effective_visibility(&target).unwrap());
     document.model.presentation_layers[0].each_item_mut(|item| item.path = Some(path(&[1])));
@@ -1022,18 +988,11 @@ fn display_reads_the_configuration_selected_by_the_instance() {
     records.bodies[0].visible = Some(false);
     let at = Position::After(Member::Feature(id("feature", 1)));
     document.design.scopes[1].current.push(CurrentState {
-        at: at.clone(),
         bodies: vec![body.clone()],
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(at.clone(), EvaluationStatus::Current)
     });
     document.design.evaluations.push(Evaluation {
-        id: id("evaluation", 1),
-        scope: definition(2),
         configuration: Some(configuration(22)),
-        of: Evaluated::State(at),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -1042,16 +1001,18 @@ fn display_reads_the_configuration_selected_by_the_instance() {
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            id("evaluation", 1),
+            definition(2),
+            Evaluated::State(at),
+            EvaluationStatus::Current,
+        )
     });
     document.design.scopes[0].occurrences.insert(
         occurrence(1),
         OccurrenceDesign {
             configuration: Some(ConfigurationRef::Local(configuration(22))),
-            arrangements: Vec::new(),
-            grounded: None,
-            flexible: None,
-            parameters: BTreeMap::new(),
+            ..OccurrenceDesign::new()
         },
     );
     let target = InstanceTarget {
@@ -1135,17 +1096,13 @@ fn a_point_cloud_visibility_and_its_layer_are_display_gates() {
     document.model.point_clouds[0].visible = Some(true);
     assert!(document.effective_visibility(&target).unwrap());
     document.model.presentation_layers.push(PresentationLayer {
-        id: id("layer", 1),
-        name: "cloud".into(),
-        parent: None,
-        description: None,
         visible: Some(false),
         items: std::collections::BTreeSet::from([InstanceTarget::new(
             PresentationItem::PointCloud {
                 point_cloud: document.model.point_clouds[0].id.clone(),
             },
         )]),
-        native_ref: None,
+        ..PresentationLayer::new(id("layer", 1), "cloud".into())
     });
     assert!(!document.effective_visibility(&target).unwrap());
 }
@@ -1194,33 +1151,15 @@ fn suppression_resolves_configuration_arrangement_and_nested_overrides() {
 }
 
 fn place(key: u32) -> FeatureOperation {
-    FeatureOperation::Place(Box::new(Place {
-        occurrence: occurrence(key),
-        placement: None,
-        scale: None,
-        base: None,
-        constraints: Vec::new(),
-        packaged: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Place(Box::new(Place::new(occurrence(key))))
 }
 
 fn combine_into(key: u32) -> FeatureOperation {
     FeatureOperation::Combine(Box::new(Combine {
-        target: None,
-        tools: Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        },
-        op: None,
-        tools_after: None,
         new_component: Some(NewComponent {
             occurrence: occurrence(key),
         }),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Combine::new(Selection::new(Anchor::Input, Picks::Unread))
     }))
 }
 
@@ -1295,8 +1234,7 @@ fn a_later_placement_creates_nothing() {
     assert_eq!(absent(&document), [occurrence(1)]);
     let set = FeatureOperation::PlaceSet(Box::new(PlaceSet {
         occurrences: vec![occurrence(2), occurrence(3)],
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..PlaceSet::new()
     }));
     let document = with_history(vec![place(1), set], containers());
     assert_eq!(absent(&document), [occurrence(2), occurrence(3)]);
@@ -1358,10 +1296,7 @@ fn an_instance_after_the_rollback_is_suppressed_in_the_current_state() {
     assert!(!document.effective_suppression(&target).unwrap());
     let document = with_history(vec![place(1)], containers(Rollback::Before(member(1))));
     assert!(document.effective_suppression(&target).unwrap());
-    target.state = Some(StateRef {
-        configuration: None,
-        of: Evaluated::State(Position::After(member(1))),
-    });
+    target.state = Some(StateRef::new(Evaluated::State(Position::After(member(1)))));
     assert!(!document.effective_suppression(&target).unwrap());
 }
 
@@ -1385,10 +1320,7 @@ fn suppression_uses_the_configuration_selected_by_the_parent() {
         occurrence(1),
         OccurrenceDesign {
             configuration: Some(ConfigurationRef::Local(configuration(22))),
-            arrangements: Vec::new(),
-            grounded: None,
-            flexible: None,
-            parameters: BTreeMap::new(),
+            ..OccurrenceDesign::new()
         },
     );
     assert!(document.effective_suppression(&target).unwrap());
@@ -1407,17 +1339,9 @@ fn suppression_uses_the_configuration_selected_by_the_parent() {
 
 fn arrangement(key: u32, scope: u32, overrides: Overrides) -> Arrangement {
     Arrangement {
-        id: id("arrangement", key),
-        scope: definition(scope),
         name: NonBlankString::new(format!("a{key}")),
         kind: Some(ArrangementKind::Positional),
-        configuration: None,
-        overrides,
-        appearances: Vec::new(),
-        moves: Vec::new(),
-        nested: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..Arrangement::new(id("arrangement", key), definition(scope), overrides)
     }
 }
 
@@ -1489,11 +1413,8 @@ fn a_nested_arrangement_is_in_force_for_the_instance_it_names() {
     document.design.scopes[0].occurrences.insert(
         occurrence(1),
         OccurrenceDesign {
-            configuration: None,
             arrangements: vec![ArrangementRef::Local(id("arrangement", 3))],
-            grounded: None,
-            flexible: None,
-            parameters: BTreeMap::new(),
+            ..OccurrenceDesign::new()
         },
     );
     assert_eq!(transform_at(&document, &[1, 2]), Some([10.0, 3.0, 0.0]));
@@ -1532,21 +1453,14 @@ fn display_statements_follow_the_instance_selected_state() {
     let at = Position::After(Member::Feature(id("feature", 1)));
     let state = StateRef {
         configuration: Some(configuration(22)),
-        of: Evaluated::State(at.clone()),
+        ..StateRef::new(Evaluated::State(at.clone()))
     };
     document.design.scopes[1].current.push(CurrentState {
-        at,
         bodies: vec![body.clone()],
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(at, EvaluationStatus::Current)
     });
     document.design.evaluations.push(Evaluation {
-        id: id("evaluation", 1),
-        scope: definition(2),
         configuration: Some(configuration(22)),
-        of: state.of.clone(),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -1554,16 +1468,18 @@ fn display_statements_follow_the_instance_selected_state() {
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            id("evaluation", 1),
+            definition(2),
+            state.of.clone(),
+            EvaluationStatus::Current,
+        )
     });
     document.design.scopes[0].occurrences.insert(
         occurrence(1),
         OccurrenceDesign {
             configuration: Some(ConfigurationRef::Local(configuration(22))),
-            arrangements: Vec::new(),
-            grounded: None,
-            flexible: None,
-            parameters: BTreeMap::new(),
+            ..OccurrenceDesign::new()
         },
     );
     let target = InstanceTarget {
@@ -1587,17 +1503,13 @@ fn display_statements_follow_the_instance_selected_state() {
     assert!(!document.effective_visibility(&target).unwrap());
     document.model.appearance_bindings.clear();
     document.model.presentation_layers.push(PresentationLayer {
-        id: id("layer", 1),
-        name: "l".into(),
-        parent: None,
-        description: None,
         visible: Some(false),
         items: std::collections::BTreeSet::from([InstanceTarget {
             entity: PresentationItem::Body { body: body.clone() },
             path: Some(path(&[1])),
             state: Some(state),
         }]),
-        native_ref: None,
+        ..PresentationLayer::new(id("layer", 1), "l".into())
     });
     assert!(!document.effective_visibility(&target).unwrap());
     document.model.presentation_layers[0].each_item_mut(|item| {
@@ -1648,21 +1560,14 @@ fn colours_from_placing_definitions_follow_an_inactive_selected_configuration() 
     let at = Position::After(Member::Feature(id("feature", 1)));
     let state = StateRef {
         configuration: Some(configuration(32)),
-        of: Evaluated::State(at.clone()),
+        ..StateRef::new(Evaluated::State(at.clone()))
     };
     document.design.scopes[2].current.push(CurrentState {
-        at,
         bodies: vec![body.clone()],
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(at, EvaluationStatus::Current)
     });
     document.design.evaluations.push(Evaluation {
-        id: id("evaluation", 1),
-        scope: definition(3),
         configuration: Some(configuration(32)),
-        of: state.of.clone(),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -1670,16 +1575,18 @@ fn colours_from_placing_definitions_follow_an_inactive_selected_configuration() 
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            id("evaluation", 1),
+            definition(3),
+            state.of.clone(),
+            EvaluationStatus::Current,
+        )
     });
     document.design.scopes[1].occurrences.insert(
         occurrence(2),
         OccurrenceDesign {
             configuration: Some(ConfigurationRef::Local(configuration(32))),
-            arrangements: Vec::new(),
-            grounded: None,
-            flexible: None,
-            parameters: BTreeMap::new(),
+            ..OccurrenceDesign::new()
         },
     );
     document
@@ -1806,21 +1713,18 @@ fn suppression_reads_the_body_owner_from_the_target_state() {
     };
     delta.owners.insert(body.clone(), Some(definition(2)));
     document.design.evaluations.push(Evaluation {
-        id: id("evaluation", 1),
-        scope: definition(1),
-        configuration: None,
-        of: of.clone(),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta,
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            id("evaluation", 1),
+            definition(1),
+            of.clone(),
+            EvaluationStatus::Current,
+        )
     });
-    let state = Some(StateRef {
-        configuration: None,
-        of,
-    });
+    let state = Some(StateRef::new(of));
     let target = InstanceTarget {
         entity: AppearanceTarget::Body(body.clone()),
         path: None,
@@ -1913,4 +1817,18 @@ fn suppression_holds_under_an_inactive_definition_that_nothing_places() {
     assert!(document
         .effective_suppression(&InstanceTarget::new(AppearanceTarget::Body(body)))
         .unwrap());
+}
+
+#[test]
+fn an_edge_takes_the_body_of_its_second_use_where_the_first_names_no_loop() {
+    let mut cube = crate::examples::unit_cube().unwrap().geometry;
+    let edge = cube.coedges[0].edge.clone();
+    let mut dangling = cube.coedges[0].clone();
+    dangling.id = id("coedge", 1);
+    dangling.owner_loop = id("loop", 1);
+    cube.coedges.insert(0, dangling);
+    assert_eq!(
+        super::holding_body(&cube, &AppearanceTarget::Edge(edge)),
+        Some(cube.bodies[0].id.clone())
+    );
 }

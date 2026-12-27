@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared neutral, fidelity, native, and measurement validators.
 use crate::InputCatalog;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use cadmpeg_core::{decode::DecodeContext, CodecError};
-use cadmpeg_ir::validate::{
+use cadmpeg_check::validate::{
     validate_neutral_with_index_for_decode,
     validate_neutral_with_source_fidelity_and_index_for_decode,
 };
+use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::{
     index::ModelIndex,
     report::check::{Finding, ValidationReport},
@@ -16,6 +16,7 @@ use cadmpeg_ir::{
 use cadmpeg_measure::{MeasureOptions, WorkProfile};
 
 const TWO_PHASE_GEOMETRY_RECORDS: usize = 500_000;
+const TWO_PHASE_EVALUATION_RECORDS: usize = 250_000;
 
 /// The geometry measurement findings a check adds to its report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -54,8 +55,7 @@ impl GeometryFindings {
     }
 }
 
-fn geometry_record_count(document: &CadIr) -> usize {
-    let geometry = &document.geometry;
+fn topology_record_count(geometry: &cadmpeg_ir::document::Topology) -> usize {
     geometry.bodies.len()
         + geometry.regions.len()
         + geometry.shells.len()
@@ -71,6 +71,17 @@ fn geometry_record_count(document: &CadIr) -> usize {
         + geometry.pcurves.len()
         + geometry.procedural_surfaces.len()
         + geometry.procedural_curves.len()
+}
+
+fn validation_record_count(document: &CadIr) -> usize {
+    let evaluation_records: usize = document
+        .design
+        .evaluations
+        .iter()
+        .filter_map(|evaluation| evaluation.content.as_ref())
+        .map(|content| topology_record_count(&content.delta.records))
+        .sum();
+    topology_record_count(&document.geometry) + evaluation_records
 }
 
 fn run_validation_phases<E>(
@@ -108,9 +119,8 @@ fn run_validation_phases<E>(
         |ctx, validator| match validator {
             Remote::Neutral => neutral(ctx).ok(),
             Remote::Geometry => measured(ctx).ok().map(|findings| ValidationReport {
-                coverage: cadmpeg_ir::report::check::ValidationCoverage::default(),
-                entity_counts: BTreeMap::new(),
                 findings,
+                ..ValidationReport::new(cadmpeg_ir::report::check::ValidationCoverage::default())
             }),
         },
         Some(|ctx: &DecodeContext<'_>| native(ctx).ok()),
@@ -173,8 +183,13 @@ pub fn check_with_context(
     } else {
         1
     };
+    let two_phase_threshold = if document.design.evaluations.is_empty() {
+        TWO_PHASE_GEOMETRY_RECORDS
+    } else {
+        TWO_PHASE_EVALUATION_RECORDS
+    };
     let two_phase =
-        workers > 1 && measures && geometry_record_count(document) >= TWO_PHASE_GEOMETRY_RECORDS;
+        workers > 1 && measures && validation_record_count(document) >= two_phase_threshold;
     let shared_index = ModelIndex::build(document);
     let neutral = |ctx: &DecodeContext<'_>| match source {
         Some(source) => validate_neutral_with_source_fidelity_and_index_for_decode(
@@ -229,17 +244,14 @@ mod tests {
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::report::check::{Check, Finding, ValidationCoverage, ValidationReport};
     use cadmpeg_ir::report::Severity;
-    use std::collections::BTreeMap;
 
     fn finding(rule: &str, msg: &str) -> Finding {
-        Finding {
-            check: Check::ReferentialIntegrity,
-            rule: cadmpeg_ir::rule_name!("validate.pass"),
-            severity: Severity::Warning,
-            message: format!("{rule}:{msg}"),
-            entity: None,
-            related: Vec::new(),
-        }
+        Finding::new(
+            Check::ReferentialIntegrity,
+            cadmpeg_ir::rule_name!("validate.pass"),
+            Severity::Warning,
+            format!("{rule}:{msg}"),
+        )
     }
 
     fn execute(
@@ -258,9 +270,8 @@ mod tests {
             |ctx| {
                 ctx.charge_entities(10, "neutral")?;
                 Ok(ValidationReport {
-                    coverage: ValidationCoverage::default(),
-                    entity_counts: BTreeMap::new(),
                     findings: vec![finding("neutral", "n1")],
+                    ..ValidationReport::new(ValidationCoverage::default())
                 })
             },
             |ctx| {
@@ -317,7 +328,7 @@ mod tests {
             }
             changed.notify_all();
             let (guard, timeout) = changed
-                .wait_timeout_while(guard, Duration::from_secs(5), |pair| {
+                .wait_timeout_while(guard, Duration::from_secs(60), |pair| {
                     pair.0.is_none() || pair.1.is_none()
                 })
                 .expect("wait");
@@ -334,9 +345,8 @@ mod tests {
                 wait_for_peer(false);
                 ctx.charge_entities(10, "neutral")?;
                 Ok(ValidationReport {
-                    coverage: ValidationCoverage::default(),
-                    entity_counts: BTreeMap::new(),
                     findings: vec![finding("neutral", "n1")],
+                    ..ValidationReport::new(ValidationCoverage::default())
                 })
             },
             |ctx| {

@@ -18,6 +18,9 @@ use crate::records::{
     FeatureInputScalar, FeatureInputSurfaceSelection, PmiDimension,
 };
 
+use crate::resolved_features::component_paths::{
+    component_path_features, component_path_input_features, with_named_producer,
+};
 use crate::resolved_features::feature_sources::FeatureIndex;
 use crate::resolved_features::selections;
 
@@ -776,7 +779,7 @@ impl SldprtNative {
         );
         if features
             .iter()
-            .zip(expected_classes)
+            .zip(expected_classes.classes)
             .any(|(feature, expected)| feature.input_class.as_deref() != expected)
         {
             return Err(cadmpeg_ir::NativeConvertError::InvalidOwner(
@@ -958,10 +961,8 @@ fn edge_selection_disagrees_with_payload(
     )
     .into_feature();
     owner != record.terminal_feature_ref
-        || selections::compact_edge_producer_features(
-            &record.components,
-            features,
-            &record.feature_ref,
+        || with_named_producer(
+            component_path_input_features(&record.components, features, &record.feature_ref),
             owner.as_deref(),
         ) != record.producer_feature_refs
 }
@@ -988,10 +989,9 @@ fn surface_selection_disagrees_with_payload(
     });
     !matches_payload
         || !selector_matches
-        || crate::resolved_features::component_paths::surface_selection_producer_features(
-            &record.components,
+        || with_named_producer(
+            component_path_features(&record.components, features),
             record.terminal_feature_ref.as_deref(),
-            features,
         ) != record.producer_feature_refs
         || match usize::try_from(record.offset) {
             Ok(offset) => {
@@ -1098,7 +1098,7 @@ fn relation_instance_shape_valid(
                 .operands
                 .iter()
                 .map(|operand| (operand.kind, operand.entity_index)))
-            || (record.family == crate::records::FeatureInputRelationFamily::CircleDiameter
+            || (record.family == crate::classification::FeatureInputRelationFamily::CircleDiameter
                 && matches!(record.operands.as_slice(), [first, _]
                     if matches!(scalar.operands.as_slice(), [candidate]
                         if candidate.kind == first.kind
@@ -1161,7 +1161,7 @@ fn repeated_circle_display_shape_valid(
         },
         None => (record.scalar_refs(), None),
     };
-    if record.family != crate::records::FeatureInputRelationFamily::CircleDiameter
+    if record.family != crate::classification::FeatureInputRelationFamily::CircleDiameter
         || record.display_scalar_ref().is_some()
         || run.len() < 2
         || record.operands.len() != 1

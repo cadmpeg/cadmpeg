@@ -6,7 +6,7 @@
 
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::construction::{FrameValue, PlaneValue};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
@@ -68,10 +68,33 @@ impl SketchFrame {
         FrameValue::from_axes(origin, axis(self.normal)?, axis(self.u_axis)?)
             .ok_or_else(|| "the sketch frame is degenerate".to_owned())
     }
+
+    pub(in crate::reader) fn plane(self) -> Mapping<PlaneValue> {
+        let frame = self.value()?;
+        Ok(PlaneValue {
+            origin: frame.origin,
+            normal: frame.z_axis,
+            x_axis: frame.x_axis,
+        })
+    }
+
+    /// The model point at `point` of the frame's plane.
+    pub(in crate::reader) fn at(&self, point: Point2) -> [f64; 3] {
+        let v = topology::cross(self.normal, self.u_axis);
+        std::array::from_fn(|i| self.origin[i] + point.u * self.u_axis[i] + point.v * v[i])
+    }
 }
 
+#[cfg(test)]
 fn point_json(point: Point2) -> Value {
     json!({"u": point.u, "v": point.v})
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::reader) struct ConicFrame {
+    pub(in crate::reader) angle: f64,
+    pub(in crate::reader) clockwise: bool,
+    pub(in crate::reader) swapped: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -132,6 +155,7 @@ impl SolvedGeometry {
         matches!(self, Self::Native { .. })
     }
 
+    #[cfg(test)]
     pub(in crate::reader) fn json(&self) -> Value {
         match self {
             Self::Point { position } => json!({"kind": "point", "position": point_json(*position)}),
@@ -302,20 +326,11 @@ pub(in crate::reader) struct SolvedEntity {
     pub(in crate::reader) id: SketchEntityId,
     pub(in crate::reader) construction: bool,
     pub(in crate::reader) endpoint_refs: Vec<String>,
+    pub(in crate::reader) conic: Option<ConicFrame>,
     pub(in crate::reader) geometry: SolvedGeometry,
 }
 
 impl SolvedEntity {
-    pub(in crate::reader) fn wire(&self, sketch: &SketchId) -> Value {
-        json!({
-            "id": self.id.as_str(),
-            "sketch": sketch.as_str(),
-            "endpoint_refs": self.endpoint_refs,
-            "construction": self.construction,
-            "geometry": self.geometry.json(),
-        })
-    }
-
     pub(in crate::reader) fn planar(&self, sketch: &SketchId) -> Mapping<SketchEntity<Planar>> {
         Ok(SketchEntity {
             construction: Some(self.construction),

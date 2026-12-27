@@ -23,9 +23,13 @@ const MODERN: u32 = 1234;
 const MODULE: u32 = 401;
 /// The carrier of a part inside the module, which the root places two times.
 const PART: u32 = 402;
+/// The carrier of the other placement of the module.
+const OTHER_MODULE: u32 = 404;
 
 /// The state of a Remove that is suppressed.
 const SUPPRESSED: State = ([0, 1, 0], 1, 0);
+/// The state of a Remove after the rollback marker.
+const ROLLED_BACK: State = ([0; 3], 0, 1);
 
 fn archive(
     carrier: u32,
@@ -217,8 +221,206 @@ fn a_remove_keeps_the_appearances_of_the_occurrences() {
             let bindings = &removed.ir().model.appearance_bindings;
             assert!(bindings.iter().any(|binding| binding.target.path.is_some()));
             assert_eq!(bindings, &present.ir().model.appearance_bindings);
-            let validation = cadmpeg_ir::validate_neutral(removed.ir()).expect("validate");
+            let validation =
+                cadmpeg_check::validate::validate_neutral(removed.ir()).expect("validate");
             assert!(validation.is_ok(), "{validation:#?}");
         }
+    }
+}
+
+fn selected_paths(ir: &CadIr) -> Option<Vec<Vec<cadmpeg_ir::ids::OccurrenceId>>> {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::design::selection::{Anchor, PickContext, PickTarget, Picks, StepRef};
+
+    let mut removes =
+        ir.design
+            .features
+            .iter()
+            .filter_map(|feature| match &feature.definition.operation {
+                FeatureOperation::Native {
+                    kind,
+                    native_options,
+                    ..
+                } if kind.as_str() == "f3d:D3DC9613-9714-4DBE-99C4-0A76DB3327F1" => {
+                    Some(native_options)
+                }
+                _ => None,
+            });
+    let options = removes.next().expect("a Remove item");
+    assert!(removes.next().is_none());
+    let option = options.get("f3d:occurrence")?;
+    let NativeOption::Selection(selection) = option else {
+        panic!("an occurrence selection")
+    };
+    assert_eq!(selection.at, Anchor::Input);
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("named occurrences")
+    };
+    Some(
+        picks
+            .as_slice()
+            .iter()
+            .map(|pick| {
+                assert_eq!(pick.target, PickTarget::Component);
+                let Some(PickContext::Occurrence(path)) = &pick.context else {
+                    panic!("an occurrence path")
+                };
+                path.0
+                    .iter()
+                    .map(|step| match &step.occurrence {
+                        StepRef::Occurrence(id) => id.clone(),
+                        StepRef::Native(_) => panic!("a declared occurrence"),
+                    })
+                    .collect()
+            })
+            .collect(),
+    )
+}
+
+#[test]
+fn a_remove_names_its_occurrence_also_when_suppressed_or_rolled_back() {
+    for carrier in [MODULE, PART] {
+        for state in [APPLIED, SUPPRESSED, ROLLED_BACK] {
+            let decoded = super::decode(archive(carrier, state, MODERN, &[], &[]));
+            super::assert_valid(&decoded);
+            let ir = decoded.ir();
+            let native = f3d_native(ir);
+            let placed = |record: u32| {
+                let target = native
+                    .design_component_occurrences
+                    .iter()
+                    .find(|item| item.record_index == record)
+                    .expect("the target carrier");
+                let mut placed = ir.model.occurrences.iter().filter(|occurrence| {
+                    occurrence
+                        .native_ref
+                        .as_ref()
+                        .is_some_and(|id| id.as_str() == target.id)
+                });
+                let only = placed.next().expect("an occurrence").id.clone();
+                assert!(placed.next().is_none());
+                only
+            };
+            // An applied Remove takes the part out of both placements of its
+            // module. The source does not state which one an inactive one names.
+            let expected = match (carrier, state) {
+                (MODULE, _) => Some(vec![vec![placed(MODULE)]]),
+                (_, APPLIED) => Some(vec![
+                    vec![placed(MODULE), placed(PART)],
+                    vec![placed(OTHER_MODULE), placed(PART)],
+                ]),
+                _ => None,
+            };
+            let selected = selected_paths(ir).map(|mut paths| {
+                paths.sort();
+                paths
+            });
+            assert_eq!(selected, expected);
+            assert_eq!(
+                suppressed(ir),
+                if state == APPLIED {
+                    vec![carrier]
+                } else {
+                    vec![]
+                }
+            );
+            let omitted = decoded
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == F3dLossCode::FeatureNativeValueOmitted.kind());
+            assert_eq!(omitted, expected.is_none());
+        }
+    }
+}
+
+#[test]
+fn a_remove_without_a_declared_occurrence_keeps_its_omission_loss() {
+    let decoded = super::decode(archive(999, APPLIED, MODERN, &[], &[]));
+    super::assert_valid(&decoded);
+    assert_eq!(selected_paths(decoded.ir()), None);
+    assert!(suppressed(decoded.ir()).is_empty());
+    for code in [
+        F3dLossCode::FeatureNativeValueOmitted,
+        F3dLossCode::RemovedOccurrenceNative,
+    ] {
+        assert!(decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == code.kind()));
+    }
+}
+
+#[test]
+fn a_remove_in_an_archive_names_the_occurrence_in_its_member_document() {
+    use crate::test_support::assembly_fixture::{f3d_with_identity_xrefs, f3z_archive, XREF_ROLE};
+
+    for (carrier, paths) in [(MODULE, 1), (PART, 2)] {
+        let root =
+            f3d_with_identity_xrefs("assembly-design", "root.f3d", &[("module.f3d", XREF_ROLE)]);
+        let member = archive(carrier, APPLIED, MODERN, &[], &[]);
+        let decoded = super::decode(f3z_archive(
+            "root.f3d",
+            &[("root.f3d", &root), ("module.f3d", &member)],
+        ));
+        super::assert_valid(&decoded);
+        let selected = selected_paths(decoded.ir()).expect("a named occurrence");
+        assert_eq!(selected.len(), paths);
+        for path in selected {
+            let id = path.last().expect("a target");
+            assert!(id.as_str().starts_with("f3d:module.f3d@"));
+            let occurrence = decoded
+                .ir()
+                .model
+                .occurrences
+                .iter()
+                .find(|occurrence| occurrence.id == *id)
+                .expect("the renamed occurrence is declared");
+            assert_eq!(occurrence.suppressed, Some(true));
+        }
+        assert!(!decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::FeatureNativeValueOmitted.kind()));
+    }
+}
+
+#[test]
+fn an_unread_remove_reference_keeps_the_item_and_its_omission_loss() {
+    use crate::test_support::remove_instance::RELATION;
+    use crate::test_support::{local_reference, lp_utf16};
+
+    let (mut bulk, meta) = removed_component_design(u64::from(MODULE), APPLIED, MODERN, &[]);
+    let mut reference_and_key = local_reference(u64::from(RELATION));
+    lp_utf16(
+        &mut reference_and_key,
+        "00000000-0000-0000-0000-000000000000",
+    );
+    let at = bulk
+        .windows(reference_and_key.len())
+        .position(|bytes| bytes == reference_and_key)
+        .expect("the source relation followed by the null key");
+    *bulk.get_mut(at).expect("the reference marker") = 0;
+    let decoded = super::decode(f3d_with_breps_design_and_assets(
+        &[("BREP.module.smbh", &synthetic_geometry_smbh())],
+        &bulk,
+        &meta,
+        &[],
+    ));
+    super::assert_valid(&decoded);
+    assert_eq!(selected_paths(decoded.ir()), None);
+    assert!(suppressed(decoded.ir()).is_empty());
+    for code in [
+        F3dLossCode::FeatureNativeValueOmitted,
+        F3dLossCode::RemovedOccurrenceNative,
+    ] {
+        assert!(decoded
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == code.kind()));
     }
 }

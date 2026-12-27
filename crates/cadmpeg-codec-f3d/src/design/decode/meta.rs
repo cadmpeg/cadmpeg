@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Design segment metadata and the ordered feature timeline.
 
-use crate::design::decode::scopes::shared_frames::zeros_in;
-use cadmpeg_core::container::{ContainerEntry, ContainerRole};
+use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_ir::identity_hash::IdentityHasher;
@@ -179,7 +179,7 @@ use crate::loss::named_records::NamedRecords;
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::{take_reference, Reference};
-use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::ids::{meta_stream_name, meta_stream_pairs_entry, native_stream};
 use cadmpeg_f3d_native::records::{
     entity_header::{DesignFeatureTimeline, SegmentType, SegmentTypeData, DESIGN_MODULE_FUSION},
     recipes::DesignComponentNamingSpace,
@@ -201,37 +201,15 @@ pub(crate) fn is_supported_feature_timeline_type(design_type: &SegmentTypeData) 
         && design_type.has_base(FEATURE_TIMELINE_BASE_TYPE_GUID)
 }
 
-struct MetaStreamEntry<'a> {
-    entry: &'a ContainerEntry,
-    prefix: &'a str,
-}
-
-impl<'a> MetaStreamEntry<'a> {
-    fn from_design_entry(scan: &ContainerScan, entry: &'a ContainerEntry) -> Option<Self> {
-        if !scan.is_design_stream(entry, ContainerRole::Metastream) {
-            return None;
-        }
-        Some(Self {
-            entry,
-            prefix: entry.name.strip_suffix("MetaStream.dat")?,
-        })
-    }
-}
-
 fn paired_bulk_entry_name<'a>(
     scan: &'a ContainerScan<'_>,
-    prefix: &str,
+    meta: &str,
 ) -> Result<&'a str, CodecError> {
-    if let Some(entry) = scan
-        .entries
-        .iter()
-        .find(|entry| entry.name.strip_prefix(prefix) == Some("BulkStream.dat"))
-    {
-        return Ok(&entry.name);
-    }
-    Err(CodecError::malformed(format_args!(
-        "entry {prefix}BulkStream.dat not found"
-    )))
+    scan.paired_bulk(meta)
+        .map(|entry| entry.name.as_str())
+        .ok_or_else(|| {
+            CodecError::malformed(format_args!("entry {meta} has no BulkStream.dat beside it"))
+        })
 }
 
 pub(crate) fn decode_types(scan: &ContainerScan) -> Result<Vec<SegmentType>, CodecError> {
@@ -459,9 +437,7 @@ fn registered_components<'a>(
     types: &'a [SegmentType],
     stream: &str,
 ) -> impl Iterator<Item = u64> + 'a {
-    stream
-        .strip_prefix("f3d:")
-        .and_then(cadmpeg_core::text::percent_decoded)
+    cadmpeg_f3d_native::ids::stream_entry_name(stream)
         .into_iter()
         .flat_map(move |entry| {
             types
@@ -469,7 +445,7 @@ fn registered_components<'a>(
                 .filter(|design_type| is_component_naming_space_type(design_type))
                 .filter(move |design_type| {
                     native_stream(design_type.id())
-                        .is_some_and(|scope| meta_scope_matches_bulk(scope, &entry))
+                        .is_some_and(|scope| meta_stream_pairs_entry(scope, &entry))
                 })
         })
         .flat_map(|design_type| design_type.entities.values().copied())
@@ -490,9 +466,9 @@ pub(crate) fn decode_component_naming_spaces(
     for meta_entry in scan
         .entries
         .iter()
-        .filter_map(|entry| MetaStreamEntry::from_design_entry(scan, entry))
+        .filter(|entry| scan.is_design_stream(entry, ContainerRole::Metastream))
     {
-        let meta = scan.parsed_metastream(&meta_entry.entry.name)?;
+        let meta = scan.parsed_metastream(&meta_entry.name)?;
         let mut component_entities = HashSet::new();
         for design_type in meta
             .types
@@ -506,7 +482,7 @@ pub(crate) fn decode_component_naming_spaces(
         if component_entities.is_empty() {
             continue;
         }
-        let bulk_name = paired_bulk_entry_name(scan, meta_entry.prefix)?;
+        let bulk_name = paired_bulk_entry_name(scan, &meta_entry.name)?;
         let bytes = scan.entry_bytes(bulk_name)?;
         let headers = crate::metastream::indexed_record_offsets(bytes)
             .map(|header| (header.offset, header.record_index))
@@ -668,17 +644,12 @@ pub(crate) fn metadata_for_bulk_stream(
     scan: &ContainerScan,
     bulk_entry_name: &str,
 ) -> Result<Option<std::sync::Arc<crate::metastream::MetaStream>>, CodecError> {
-    let prefix = bulk_entry_name
-        .strip_suffix("BulkStream.dat")
+    let meta_name = meta_stream_name(bulk_entry_name)
         .ok_or_else(|| CodecError::Malformed("Design stream has no BulkStream suffix".into()))?;
-    let meta_name = format!("{prefix}MetaStream.dat");
-    if scan.has_entry(&meta_name) {
-        return scan.parsed_metastream(&meta_name).map(Some);
-    }
-    let Some(meta_entry) = scan.entries.iter().find(|entry| entry.name == meta_name) else {
+    if !scan.has_entry(&meta_name) && scan.paired_meta(bulk_entry_name).is_none() {
         return Ok(None);
-    };
-    scan.parsed_metastream(&meta_entry.name).map(Some)
+    }
+    scan.parsed_metastream(&meta_name).map(Some)
 }
 
 pub(crate) const ASSET_SETTINGS_TYPE_GUID: &str = "23FD63FB-4EBE-4c85-A42B-5D9809AA3499";
@@ -1094,7 +1065,7 @@ where
 {
     types.iter().filter(move |design_type| {
         native_stream(design_type.id())
-            .is_some_and(|scope| meta_scope_matches_bulk(scope, bulk_entry_name))
+            .is_some_and(|scope| meta_stream_pairs_entry(scope, bulk_entry_name))
     })
 }
 
@@ -1114,7 +1085,7 @@ fn build_stream_types_map(types: &[SegmentType], bulk_entry_name: &str) -> Cache
         .iter()
         .filter(|design_type| {
             native_stream(design_type.id())
-                .is_some_and(|scope| meta_scope_matches_bulk(scope, bulk_entry_name))
+                .is_some_and(|scope| meta_stream_pairs_entry(scope, bulk_entry_name))
         })
         .map(|design_type| design_type.entities.len())
         .sum();
@@ -1124,7 +1095,7 @@ fn build_stream_types_map(types: &[SegmentType], bulk_entry_name: &str) -> Cache
     );
     for (ordinal, design_type) in types.iter().enumerate() {
         if !native_stream(design_type.id())
-            .is_some_and(|scope| meta_scope_matches_bulk(scope, bulk_entry_name))
+            .is_some_and(|scope| meta_stream_pairs_entry(scope, bulk_entry_name))
         {
             continue;
         }
@@ -1337,10 +1308,7 @@ pub(crate) fn classify_origin_entity(
     stream: &str,
     identity: u64,
 ) -> OriginClassification {
-    let Some(entry) = stream
-        .strip_prefix("f3d:")
-        .and_then(cadmpeg_core::text::percent_decoded)
-    else {
+    let Some(entry) = cadmpeg_f3d_native::ids::stream_entry_name(stream) else {
         return OriginClassification::Unknown;
     };
     with_origin_summary(types, &entry, |summary| {
@@ -1426,10 +1394,7 @@ fn origin_run_entries(first: u64) -> Option<HashMap<u64, OriginEntity>> {
 }
 
 pub(crate) fn sole_origin(types: &[SegmentType], stream: &str) -> HashMap<u64, OriginEntity> {
-    let Some(entry) = stream
-        .strip_prefix("f3d:")
-        .and_then(cadmpeg_core::text::percent_decoded)
-    else {
+    let Some(entry) = cadmpeg_f3d_native::ids::stream_entry_name(stream) else {
         return HashMap::new();
     };
     with_origin_summary(types, &entry, |summary| {
@@ -1451,10 +1416,7 @@ pub(crate) fn component_origins(
     stream: &str,
     spaces: &[DesignComponentNamingSpace],
 ) -> HashMap<String, HashMap<u64, OriginEntity>> {
-    let Some(entry) = stream
-        .strip_prefix("f3d:")
-        .and_then(cadmpeg_core::text::percent_decoded)
-    else {
+    let Some(entry) = cadmpeg_f3d_native::ids::stream_entry_name(stream) else {
         return HashMap::new();
     };
     with_origin_summary(types, &entry, |summary| {
@@ -1528,14 +1490,11 @@ pub(crate) fn is_construction_axis_entity(
 }
 
 fn has_origin_role(types: &[SegmentType], stream: &str, identity: u64, role: OriginRole) -> bool {
-    stream
-        .strip_prefix("f3d:")
-        .and_then(cadmpeg_core::text::percent_decoded)
-        .is_some_and(|entry| {
-            with_origin_summary(types, &entry, |summary| {
-                summary.roles.get(&identity) == Some(&role)
-            })
+    cadmpeg_f3d_native::ids::stream_entry_name(stream).is_some_and(|entry| {
+        with_origin_summary(types, &entry, |summary| {
+            summary.roles.get(&identity) == Some(&role)
         })
+    })
 }
 
 pub(super) fn stream_types_by_class_tag<'a>(
@@ -1550,23 +1509,6 @@ pub(super) fn stream_types_by_class_tag<'a>(
         by_class_tag.insert(class_tag.code(), design_type);
     }
     by_class_tag
-}
-
-pub(crate) fn meta_scope_matches_bulk(scope: &str, bulk_entry_name: &str) -> bool {
-    scope
-        .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)
-        .is_some_and(|encoded| encoded_meta_matches_bulk(encoded, bulk_entry_name))
-}
-
-/// Whether `encoded`, the percent-encoded entry name of a `MetaStream.dat`,
-/// names the partner of `bulk_entry_name`.
-pub(crate) fn encoded_meta_matches_bulk(encoded: &str, bulk_entry_name: &str) -> bool {
-    encoded
-        .strip_suffix("MetaStream.dat")
-        .zip(bulk_entry_name.strip_suffix("BulkStream.dat"))
-        .is_some_and(|(encoded, prefix)| {
-            cadmpeg_f3d_native::ids::encoded_identity_key_component_matches(encoded, prefix)
-        })
 }
 
 pub(crate) fn local_reference(
@@ -1792,9 +1734,6 @@ pub(crate) fn decode_feature_timelines(
         {
             continue;
         }
-        let Some(prefix) = entry.name.strip_suffix("MetaStream.dat") else {
-            continue;
-        };
         let is_timeline_type =
             |design_type: &SegmentTypeData| design_type.is_type(FEATURE_TIMELINE_TYPE_GUID);
         if !meta.types.iter().any(is_timeline_type) {
@@ -1809,7 +1748,7 @@ pub(crate) fn decode_feature_timelines(
                 "Design MetaStream record offsets are not strictly increasing".into(),
             ));
         }
-        let bulk_name = paired_bulk_entry_name(scan, prefix)?;
+        let bulk_name = paired_bulk_entry_name(scan, &entry.name)?;
         let bytes = scan.entry_bytes(bulk_name)?;
         let mut type_guids_by_entity = HashMap::<u64, Vec<&str>>::new();
         for design_type in &meta.types {

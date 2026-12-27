@@ -11,6 +11,7 @@ use crate::records::decal::DesignRecordHeader;
 use crate::records::entity_header::{SegmentType, SegmentTypeData};
 use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+use crate::records::feature::work_geometry::POINT_DATA_TYPE_GUID;
 use crate::records::parameters::DesignParameterOwner;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -29,7 +30,6 @@ pub const BODY_GUID: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
 pub const SELECTION_BASE: &str = "6144EA59-3ACA-4172-9F14-A6531E94D69B";
 pub const PERSISTENT_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 pub const RECIPE_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
-pub const POINT_GUID: &str = "69EE2FA7-BCC7-449E-9CA9-976CEFDFED44";
 
 fn has_type(data: &SegmentTypeData, guid: &str, base: &str, versions: &[u32]) -> bool {
     data.is_type(guid) && data.has_base(base) && versions.contains(&data.version)
@@ -73,7 +73,7 @@ pub fn is_settings(data: &SegmentTypeData) -> bool {
 }
 
 pub fn is_point(data: &SegmentTypeData) -> bool {
-    has_type(data, POINT_GUID, GROUP_GUID, &[2, 3])
+    has_type(data, POINT_DATA_TYPE_GUID, GROUP_GUID, &[2, 3])
 }
 
 /// Whether `data` is the persistent entity-selection type of version 1.

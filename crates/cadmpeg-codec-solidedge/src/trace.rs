@@ -4,28 +4,41 @@
 //! A chart is a polyline cache of the exact intersection of the supports. Its
 //! points depart from the supports by up to the chart's stated fit bound. The
 //! refinement moves each chart point onto both supports and bisects each
-//! segment until the chord stays within a target of the supports.
+//! segment until the chord stays within a target of the supports. Two solved
+//! surfaces take alternating projection; a pair with a linear sweep, the offset
+//! of one, or a rolling-ball blend takes the intersection solve of `cadmpeg-ir`.
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::{finite_or_refusal, SurfaceIntersection};
 use cadmpeg_ir::geometry::legacy_cache::LegacyCache;
 use cadmpeg_ir::geometry::nurbs::{linear_knots, NurbsCurve};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::carrier;
 use crate::carrier::Nodes;
 use crate::chart::Chart;
+use crate::polyline::{halve, midpoint, Middle};
 
 // resource-cap: MAX_SNAP_ITERATIONS = 4
 const MAX_SNAP_ITERATIONS: usize = 64;
 
-// resource-cap: MAX_TRACE_POINTS = 4
-const MAX_TRACE_POINTS: usize = 16_384;
-
 // resource-cap: MAX_TRACE_DEPTH = 4
 const MAX_TRACE_DEPTH: u32 = 16;
+
+// resource-cap: MAX_CHART_WORK = 4
+const MAX_CHART_WORK: usize = 1 << 24;
+
+// resource-cap: MAX_MODEL_CHART_WORK = 4
+pub(crate) const MAX_MODEL_CHART_WORK: usize = 1 << 28;
+
+/// Least part of a stored chord that the moved chord must still advance.
+const MIN_CHORD_PROGRESS: f64 = 0.1;
 
 const EPS_SNAP_MM: f64 = 1.0e-8;
 
@@ -53,7 +66,7 @@ fn project(
     let uv = uv.get();
     *seed = Some(uv);
     Ok(
-        cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::nurbs_surface_point(
+        finite_or_refusal(cadmpeg_ir::eval::decode::nurbs_surface_point(
             ctx, nurbs, uv.u, uv.v,
         ))?
         .map(FinitePoint3::get),
@@ -62,7 +75,45 @@ fn project(
 
 type Seeds = [Option<Point2>; 2];
 
+/// The two supports of a chart, with what one solve carries to the next.
+pub(crate) enum Supports<'s, 'ctx, 'arena> {
+    Solved([&'s SolvedSurfaceGeometry; 2], Seeds),
+    /// A pair with a support that has no solved carrier, and the fit bound of
+    /// the chart in millimetres.
+    Model(Box<SurfaceIntersection<'s, 'ctx, 'arena>>, f64),
+}
+
+impl Supports<'_, '_, '_> {
+    /// The stated fit bound of a `Model` pair.
+    fn stated(&self) -> Option<f64> {
+        match *self {
+            Self::Solved(..) => None,
+            Self::Model(_, stated) => Some(stated),
+        }
+    }
+}
+
+impl<'s> From<[&'s SolvedSurfaceGeometry; 2]> for Supports<'s, '_, '_> {
+    fn from(surfaces: [&'s SolvedSurfaceGeometry; 2]) -> Self {
+        Self::Solved(surfaces, [None, None])
+    }
+}
+
 fn snap(
+    ctx: &DecodeContext<'_>,
+    supports: &mut Supports<'_, '_, '_>,
+    point: Point3,
+    reach: f64,
+) -> Result<Option<Point3>, CodecError> {
+    match supports {
+        Supports::Solved(surfaces, seeds) => alternate(ctx, *surfaces, point, reach, seeds),
+        Supports::Model(pair, _) => Ok(finite_or_refusal(pair.point_near(point))?
+            .flatten()
+            .filter(|on_both| on_both.distance(point) <= reach)),
+    }
+}
+
+fn alternate(
     ctx: &DecodeContext<'_>,
     supports: [&SolvedSurfaceGeometry; 2],
     point: Point3,
@@ -117,9 +168,14 @@ fn rebuild(points: Vec<Point3>, parameters: &[f64]) -> Option<NurbsCurve> {
     NurbsCurve::from_lanes(1, knots, points, None, false).ok()
 }
 
-pub(crate) fn refine(
+/// The chart moved onto both supports, or `None` where the solve fails or the
+/// result would depart further from the supports than the stored chart. A
+/// `Model` pair keeps the stored end points, and with a rolling ball all stored
+/// points; a chord that ends on a point off the supports is as close to them as
+/// that point.
+pub(crate) fn refine<'s, 'ctx, 'arena: 'ctx>(
     ctx: &DecodeContext<'_>,
-    supports: [&SolvedSurfaceGeometry; 2],
+    supports: impl Into<Supports<'s, 'ctx, 'arena>>,
     chart: &NurbsCurve,
     ends: Option<[Point3; 2]>,
     target: f64,
@@ -130,17 +186,52 @@ pub(crate) fn refine(
     };
     let last_index = points.len() - 1;
     let ring = points.first() == points.last();
-    let mut seeds: Seeds = [None, None];
+    let mut supports: Supports<'s, 'ctx, 'arena> = supports.into();
+    let stated = supports.stated();
+    let keeps_stored = matches!(&supports, Supports::Model(pair, _) if pair.has_rolling_ball());
     let mut snapped = Vec::with_capacity(points.len() + 2);
     for (index, point) in points.iter().enumerate() {
         if index == last_index && ring {
             snapped.push(snapped[0]);
             continue;
         }
-        let Some(moved) = snap(ctx, supports, *point, reach, &mut seeds)? else {
+        let Some(moved) = snap(ctx, &mut supports, *point, reach)? else {
             return Ok(None);
         };
         snapped.push(moved);
+    }
+    let mut gaps = vec![0.0_f64; snapped.len()];
+    let (mut departure_limit, mut vertex_limit) = (f64::INFINITY, f64::INFINITY);
+    if let Some(stated) = stated {
+        departure_limit = points
+            .iter()
+            .zip(&snapped)
+            .map(|(point, moved)| point.distance(*moved))
+            .fold(target, f64::max);
+        for pair in points.windows(2) {
+            let chord = midpoint(pair[0], pair[1]);
+            let Some(moved) = snap(ctx, &mut supports, chord, reach)? else {
+                return Ok(None);
+            };
+            departure_limit = departure_limit.max(moved.distance(chord));
+        }
+        vertex_limit = departure_limit.max(stated);
+        for (index, point) in points.iter().enumerate() {
+            if keeps_stored || index == 0 || index == last_index {
+                gaps[index] = point.distance(snapped[index]);
+                snapped[index] = *point;
+            }
+        }
+        let ordered = points
+            .windows(2)
+            .zip(snapped.windows(2))
+            .all(|(stored, moved)| {
+                let chord = stored[1].vector_from(stored[0]);
+                moved[1].vector_from(moved[0]).dot(chord) > MIN_CHORD_PROGRESS * chord.dot(chord)
+            });
+        if !ordered {
+            return Ok(None);
+        }
     }
     let mut working_parameters = parameters.clone();
     let mut restore = [points[0], points[last_index]];
@@ -152,13 +243,29 @@ pub(crate) fn refine(
     if let (Some(vertices), false, true) = (ends, ring, length > 0.0) {
         let gauge = (parameters[last_index] - parameters[0]) / length;
         for vertex in vertices {
-            let Some(moved) = snap(ctx, supports, vertex, reach, &mut seeds)? else {
+            let Some(moved) = snap(ctx, &mut supports, vertex, reach)? else {
                 continue;
             };
             let count = snapped.len();
-            if snapped.iter().any(|point| point.distance(moved) <= target) {
+            let gap = vertex.distance(moved);
+            let near = snapped
+                .iter()
+                .zip(&gaps)
+                .filter(|(point, gap)| point.distance(moved) <= target + **gap)
+                .map(|(point, _)| point.distance(vertex))
+                .reduce(f64::min);
+            if let Some(near) = near {
+                if stated.is_some() && near <= vertex_limit {
+                    vertex_gap = vertex_gap.max(near);
+                }
                 continue;
             }
+            // A vertex further off than the stored chart allows ends the chart
+            // on the supports beside it.
+            let (end, end_gap) = match stated {
+                Some(_) if gap <= vertex_limit => (vertex, gap),
+                _ => (moved, 0.0),
+            };
             let mut best: Option<(usize, f64, f64)> = None;
             for index in 0..count - 1 {
                 let span = snapped[index + 1].vector_from(snapped[index]);
@@ -178,7 +285,10 @@ pub(crate) fn refine(
                     + fraction * (working_parameters[index + 1] - working_parameters[index]);
                 working_parameters.insert(index + 1, parameter);
                 snapped.insert(index + 1, moved);
-                vertex_gap = vertex_gap.max(vertex.distance(moved));
+                gaps.insert(index + 1, 0.0);
+                if gap <= vertex_limit {
+                    vertex_gap = vertex_gap.max(gap);
+                }
                 continue;
             }
             let beyond = |end: usize, inner: usize| {
@@ -192,74 +302,67 @@ pub(crate) fn refine(
                 let tail =
                     working_parameters[count - 1] + moved.distance(snapped[count - 1]) * gauge;
                 working_parameters.push(tail);
-                snapped.push(moved);
+                snapped.push(end);
+                gaps.push(end_gap);
+                departure_limit = departure_limit.max(end_gap);
                 restore[1] = vertex;
             } else if !nearer_back && beyond(0, 1) {
                 working_parameters.insert(
                     0,
                     working_parameters[0] - moved.distance(snapped[0]) * gauge,
                 );
-                snapped.insert(0, moved);
+                snapped.insert(0, end);
+                gaps.insert(0, end_gap);
+                departure_limit = departure_limit.max(end_gap);
                 restore[0] = vertex;
             }
         }
     }
-    let mut refined_points = vec![snapped[0]];
-    let mut refined_parameters = vec![working_parameters[0]];
-    let mut departure = 0.0_f64;
-    for index in 1..snapped.len() {
-        let mut pending = vec![(
-            working_parameters[index - 1],
-            snapped[index - 1],
-            working_parameters[index],
-            snapped[index],
-            0_u32,
-        )];
-        while let Some((start, from, end, to, depth)) = pending.pop() {
-            let chord = Point3::new(
-                0.5 * (from.x + to.x),
-                0.5 * (from.y + to.y),
-                0.5 * (from.z + to.z),
-            );
-            let middle = 0.5 * (start + end);
-            let Some(moved) = snap(ctx, supports, chord, reach, &mut seeds)? else {
-                return Ok(None);
+    let Some(mut halved) = halve(
+        &working_parameters,
+        &snapped,
+        |index| gaps[index],
+        target,
+        MAX_TRACE_DEPTH,
+        |span| {
+            let chord = span.chord_middle();
+            let Some(moved) = snap(ctx, &mut supports, chord, reach)? else {
+                return Ok(Middle::Refuse);
             };
-            let span = to.vector_from(from);
-            let along = moved.vector_from(from).dot(span);
-            let inside = along > 0.0 && along < span.dot(span) && middle > start && middle < end;
-            let distance = moved.distance(chord);
-            if distance <= target {
-                departure = departure.max(distance);
-            } else if !inside {
-                return Ok(None);
-            } else if depth >= MAX_TRACE_DEPTH
-                || refined_points.len() + pending.len() + (snapped.len() - 1 - index) + 2
-                    >= MAX_TRACE_POINTS
-            {
-                departure = departure.max(distance);
+            let line = span.to.vector_from(span.from);
+            let along = moved.vector_from(span.from).dot(line);
+            let inside = along > 0.0 && along < line.dot(line) && span.divides();
+            Ok(if inside || moved.distance(chord) <= span.limit(target) {
+                Middle::At(moved)
             } else {
-                pending.push((middle, moved, end, to, depth + 1));
-                pending.push((start, from, middle, moved, depth + 1));
-                continue;
-            }
-            refined_points.push(to);
-            refined_parameters.push(end);
-        }
-    }
-    let range = [
-        refined_parameters[0],
-        refined_parameters[refined_parameters.len() - 1],
-    ];
-    refined_points[0] = restore[0];
-    let last = refined_points.len() - 1;
-    refined_points[last] = restore[1];
-    let Some(curve) = rebuild(refined_points, &refined_parameters) else {
+                Middle::Refuse
+            })
+        },
+    )?
+    else {
         return Ok(None);
     };
-    let departure = self::departure(ctx, supports, &curve)?
-        .unwrap_or(departure)
-        .max(vertex_gap);
+    let range = [
+        halved.parameters[0],
+        halved.parameters[halved.parameters.len() - 1],
+    ];
+    if stated.is_none() {
+        halved.points[0] = restore[0];
+        let last = halved.points.len() - 1;
+        halved.points[last] = restore[1];
+    }
+    let Some(curve) = rebuild(halved.points, &halved.parameters) else {
+        return Ok(None);
+    };
+    let departure = halved.departure;
+    let departure = match supports {
+        Supports::Solved(surfaces, _) => {
+            self::departure(ctx, surfaces, &curve)?.unwrap_or(departure)
+        }
+        Supports::Model(..) if departure > departure_limit => return Ok(None),
+        Supports::Model(..) => gaps.into_iter().fold(departure, f64::max),
+    }
+    .max(vertex_gap);
     Ok(Some(Traced {
         curve,
         departure,
@@ -267,12 +370,48 @@ pub(crate) fn refine(
     }))
 }
 
+fn reach(chart: &Chart) -> f64 {
+    REACH_PER_FIT * chart.fit.fit_tolerance().get()
+}
+
+/// The refinement of `chart` on the surfaces `supports` of `model`, for a pair
+/// that has a support without a solved carrier. `work` serves all charts of a
+/// model; a chart that it cannot pay stays as stored.
+pub(crate) fn refine_on_model(
+    ctx: &DecodeContext<'_>,
+    model: &ModelIndex<'_>,
+    supports: &[SurfaceId; 2],
+    chart: &Chart,
+    ends: Option<[Point3; 2]>,
+    document_linear: f64,
+    work: &WorkBudget,
+) -> Result<Option<Traced>, CodecError> {
+    let stated = chart.fit.fit_tolerance().get();
+    let work = work.charging_slice(MAX_CHART_WORK);
+    let refined =
+        EvaluationAdmission::Decode(ctx).within_work_slice::<_, Point3>(&work, |admission| {
+            let pair = SurfaceIntersection::of_model(admission, model, supports)?;
+            Ok(refine(
+                ctx,
+                Supports::Model(Box::new(pair), stated),
+                &chart.curve,
+                ends,
+                0.5 * document_linear,
+                reach(chart),
+            ))
+        });
+    finite_or_refusal(refined)?.unwrap_or(Ok(None))
+}
+
+/// Moves `chart` onto its supports. `on_model` is the refinement of a chart
+/// that has a support without a solved carrier.
 pub(crate) fn conform(
     ctx: &DecodeContext<'_>,
     nodes: &Nodes<'_>,
     chart: &mut Chart,
     ends: Option<[Point3; 2]>,
     document_linear: f64,
+    on_model: Option<Traced>,
 ) -> Result<f64, CodecError> {
     let stated = chart.fit.fit_tolerance().get();
     let surfaces = chart.supports.map(|index| {
@@ -281,19 +420,24 @@ pub(crate) fn conform(
             .copied()
             .and_then(|node| carrier::surface(nodes, node))
     });
-    let [Some(SurfaceGeometry::Solved(first)), Some(SurfaceGeometry::Solved(second))] = surfaces
-    else {
-        return Ok(stated);
+    let solved = match &surfaces {
+        [Some(SurfaceGeometry::Solved(first)), Some(SurfaceGeometry::Solved(second))] => {
+            Some([first, second])
+        }
+        _ => None,
     };
-    let supports = [&first, &second];
-    if let Some(traced) = refine(
-        ctx,
-        supports,
-        &chart.curve,
-        ends,
-        0.5 * document_linear,
-        REACH_PER_FIT * stated,
-    )? {
+    let traced = match solved {
+        Some(supports) => refine(
+            ctx,
+            supports,
+            &chart.curve,
+            ends,
+            0.5 * document_linear,
+            reach(chart),
+        )?,
+        None => on_model,
+    };
+    if let Some(traced) = traced {
         if let Ok(fit) = LegacyCache::try_new(traced.departure) {
             chart.fit = fit;
             chart.curve = traced.curve;
@@ -301,7 +445,11 @@ pub(crate) fn conform(
             return Ok(traced.departure);
         }
     }
-    Ok(departure(ctx, supports, &chart.curve)?.unwrap_or(stated))
+    let measured = match solved {
+        Some(supports) => departure(ctx, supports, &chart.curve)?,
+        None => None,
+    };
+    Ok(measured.unwrap_or(stated))
 }
 
 pub(crate) fn departure(
@@ -318,11 +466,7 @@ pub(crate) fn departure(
     for (index, point) in points.iter().enumerate() {
         probes.push(*point);
         if let Some(next) = points.get(index + 1) {
-            probes.push(Point3::new(
-                0.5 * (point.x + next.x),
-                0.5 * (point.y + next.y),
-                0.5 * (point.z + next.z),
-            ));
+            probes.push(midpoint(*point, *next));
         }
     }
     for probe in probes {

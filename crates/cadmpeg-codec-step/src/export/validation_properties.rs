@@ -10,8 +10,8 @@ use cadmpeg_ir::declared_measures::{
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::Builder;
-use crate::loss::StepLossCode;
-use crate::writer::{refs, string, Emitter, Ref};
+use crate::loss::{measure_not_written, StepLossCode};
+use crate::writer::{string, Emitter, Ref};
 use crate::StepSchema;
 
 enum Validated {
@@ -34,18 +34,32 @@ fn held_items(items: Vec<(Ref, Ref)>) -> Vec<(Ref, Vec<Ref>)> {
     held
 }
 
-#[derive(Default)]
-struct MeasureUnits {
-    area: Option<Ref>,
-    volume: Option<Ref>,
-}
-
 impl Builder<'_> {
+    pub(super) fn emit_child_count(&mut self, shape: Ref, context: Ref, count: usize) {
+        if self.schema == StepSchema::Ap203Edition1 {
+            return;
+        }
+        let item = self.emitter.emit(
+            "INTEGER_REPRESENTATION_ITEM",
+            &format!("'number of children',{count}"),
+        );
+        let representation = self
+            .emitter
+            .emit("REPRESENTATION", &format!("'',({item}),{context}"));
+        let property = self.emitter.emit(
+            "PROPERTY_DEFINITION",
+            &format!("'geometric validation property','',{shape}"),
+        );
+        self.emitter.emit(
+            "PROPERTY_DEFINITION_REPRESENTATION",
+            &format!("{property},{representation}"),
+        );
+    }
+
     pub(super) fn emit_validation_properties(&mut self, context: Ref) {
         let ir = self.ir;
-        let mut units = MeasureUnits::default();
         for measure in &ir.model.declared_measures {
-            match self.emit_validation_property(measure, context, &mut units) {
+            match self.emit_validation_property(measure, context) {
                 Ok(()) => {
                     if let Some(precision) = measure.precision {
                         self.loss(
@@ -59,14 +73,7 @@ impl Builder<'_> {
                         );
                     }
                 }
-                Err(reason) => self.loss(
-                    StepLossCode::DeclaredMeasureNotWritten,
-                    format!(
-                        "declared measure '{}' is not written as a geometric validation \
-                         property: {reason}",
-                        measure.id
-                    ),
-                ),
+                Err(reason) => self.losses.push(measure_not_written(measure, reason)),
             }
         }
         self.emitter.write_for(None);
@@ -76,7 +83,6 @@ impl Builder<'_> {
         &mut self,
         measure: &DeclaredMeasure,
         context: Ref,
-        units: &mut MeasureUnits,
     ) -> Result<(), &'static str> {
         if self.schema == StepSchema::Ap203Edition1 {
             return Err("AP203 edition 1 has no geometric validation property");
@@ -101,24 +107,12 @@ impl Builder<'_> {
                         .collect()
                 };
                 for (representation, held) in groups {
-                    match held[..] {
-                        [item] => self.emitter.emit(
-                            "GEOMETRIC_ITEM_SPECIFIC_USAGE",
-                            &format!("'','',{aspect},{representation},{item}"),
-                        ),
-                        _ => self.emitter.emit(
-                            "ITEM_IDENTIFIED_REPRESENTATION_USAGE",
-                            &format!(
-                                "'','',{aspect},{representation},SET_REPRESENTATION_ITEM({})",
-                                refs(&held)
-                            ),
-                        ),
-                    };
+                    self.emit_item_usage(aspect, representation, &held);
                 }
                 aspect
             }
         };
-        let item = self.emit_measure_item(&measure.quantity, units);
+        let item = self.emit_measure_item(&measure.quantity);
         let representation = self
             .emitter
             .emit("REPRESENTATION", &format!("'',({item}),{context}"));
@@ -184,15 +178,9 @@ impl Builder<'_> {
                     .ok_or("its product definition has no written shape representation")?;
                 let mut items = Vec::new();
                 for body in bodies {
-                    let placed = self
-                        .bodies
-                        .get(body.as_str())
-                        .and_then(|body| body.transform)
-                        .is_some_and(|transform| {
-                            !super::is_identity(&transform.rows())
-                                && transform.proper_rigid_frame().is_some()
-                        });
-                    if placed {
+                    if self.body_item_refs.get(body.as_str())
+                        != self.body_step_item_refs.get(body.as_str())
+                    {
                         return Err("a target body is written in a placement");
                     }
                     let written = self
@@ -223,9 +211,9 @@ impl Builder<'_> {
         }
     }
 
-    fn emit_measure_item(&mut self, quantity: &DeclaredQuantity, units: &mut MeasureUnits) -> Ref {
-        let mut area = |builder: &mut Self, name: &str, value: f64| {
-            let unit = builder.measure_unit(&mut units.area, 2);
+    fn emit_measure_item(&mut self, quantity: &DeclaredQuantity) -> Ref {
+        let area = |builder: &mut Self, name: &str, value: f64| {
+            let unit = builder.emit_power_unit(2);
             builder.emitter.emit(
                 "MEASURE_REPRESENTATION_ITEM",
                 &format!("'{name}',AREA_MEASURE({}),{unit}", Emitter::real(value)),
@@ -233,7 +221,7 @@ impl Builder<'_> {
         };
         match quantity {
             DeclaredQuantity::Volume { value } => {
-                let unit = self.measure_unit(&mut units.volume, 3);
+                let unit = self.emit_power_unit(3);
                 self.emitter.emit(
                     "MEASURE_REPRESENTATION_ITEM",
                     &format!(
@@ -271,18 +259,5 @@ impl Builder<'_> {
                 Emitter::real(point.z)
             ),
         )
-    }
-
-    fn measure_unit(&mut self, slot: &mut Option<Ref>, exponent: u8) -> Ref {
-        if let Some(unit) = *slot {
-            return unit;
-        }
-        let length = self.emit_length_unit();
-        let element = self
-            .emitter
-            .emit("DERIVED_UNIT_ELEMENT", &format!("{length},{exponent}."));
-        let unit = self.emitter.emit("DERIVED_UNIT", &format!("({element})"));
-        *slot = Some(unit);
-        unit
     }
 }

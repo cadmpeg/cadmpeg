@@ -179,7 +179,7 @@ fn assert_candidate_counts(
 fn assert_no_groups(record: &ParameterRecord, directory: &BTreeMap<u32, &DirectoryEntry>) {
     let analysis = analyzed_boundaries(record, directory, 0);
     assert!(
-        analysis.groups().is_none(),
+        analysis.pointer_groups().is_none(),
         "{}",
         boundary_case(record, directory)
     );
@@ -193,7 +193,7 @@ fn assert_sole_groups(
     associations: &[u32],
     properties: &[u32],
 ) -> TrailingPointerGroups {
-    let Some(groups) = analyzed_boundaries(record, directory, 1).groups() else {
+    let Some(groups) = analyzed_boundaries(record, directory, 1).pointer_groups() else {
         panic!("no groups: {}", boundary_case(record, directory));
     };
     assert_eq!(

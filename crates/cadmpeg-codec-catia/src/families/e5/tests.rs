@@ -2,7 +2,6 @@
 //! Record-decoder tests for the `e5` family over synthetic byte fixtures.
 
 #![allow(clippy::doc_markdown)]
-use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
 use std::io::Cursor;
 
@@ -199,8 +198,8 @@ fn e5_topology_follows_face_loop_and_serialized_edge_members() {
     assert!(!topology.pcurves.contains_key(&403));
     assert!(!topology.bounds.contains_key(&900));
     assert!(matches!(
-        topology.pcurves[&400],
-        crate::families::e5::graph::E5Pcurve::Line { direction, .. }
+        topology.pcurves[&400].kind,
+        crate::families::e5::graph::E5PcurveKind::Line { direction, .. }
             if direction == finite_pair([1.0, 0.0])
     ));
     assert_eq!(topology.curve_supports[&200].pcurves(), &[400, 410]);
@@ -543,7 +542,7 @@ fn assert_unread_support_transfers(co_facet: Option<&[u8]>) {
         .iter()
         .any(|loss| loss.code == unread && loss.message.starts_with("4 curve supports")));
     let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -679,7 +678,7 @@ pub(super) fn two_sided_square_stream(
 
 fn assert_valid(result: &cadmpeg_ir::codec::DecodeResult) {
     let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -737,15 +736,12 @@ fn a_result_without_a_readable_surface_keeps_the_other_carriers() {
         ),
         1
     );
-    let [curve] = geometry.curves.as_slice() else {
-        panic!("the curve of the circle carrier");
-    };
-    assert!(matches!(
-        curve.geometry,
-        cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Circle(_))
-    ));
+    assert!(
+        geometry.curves.is_empty(),
+        "a cylinder record states no curve"
+    );
     let [surface] = geometry.surfaces.as_slice() else {
-        panic!("the surface of the circle carrier");
+        panic!("the surface of the cylinder record");
     };
     assert!(matches!(
         surface.geometry,
@@ -1080,4 +1076,42 @@ fn e5_d8_offset_result_measures_its_section_from_the_base() {
         shifted[at..at + 8].copy_from_slice(&le_f64(1.5));
     }
     assert_eq!(jets(&shifted), 1);
+}
+
+#[test]
+fn a_surface_that_no_face_of_the_result_uses_is_reported() {
+    let mut stream = two_sided_square_stream(1, |_| None);
+    append_e5_record(&mut stream, 0xc9, 120, &e5_circle_stream()[13..113]);
+    let result = decode_part(object_main_catpart(&stream));
+    let geometry = &result.ir().geometry;
+    assert_eq!((geometry.faces.len(), geometry.surfaces.len()), (2, 2));
+    assert_eq!(
+        charges(&result, crate::loss::CatiaLossCode::GeometryE5SurfaceUnused),
+        1
+    );
+}
+
+#[test]
+fn a_record_outside_the_result_charges_no_form_of_the_result() {
+    let mut stream = two_sided_square_stream(1, |_| None);
+    let mut circle = vec![0x81, 0xb2];
+    for value in [0.0, 0.0] {
+        circle.extend_from_slice(&le_f64(value));
+    }
+    for arc in [1_u32, 1] {
+        circle.extend_from_slice(&arc.to_le_bytes());
+    }
+    for value in [2.0, 0.0, 1.0, 1.0] {
+        circle.extend_from_slice(&le_f64(value));
+    }
+    append_e5_record(&mut stream, 0x97, 130, &circle);
+    let result = decode_part(object_main_catpart(&stream));
+    assert_eq!(result.ir().geometry.faces.len(), 2);
+    assert_eq!(
+        charges(
+            &result,
+            crate::loss::CatiaLossCode::GeometryE5ShortCircleRemainder
+        ),
+        0
+    );
 }

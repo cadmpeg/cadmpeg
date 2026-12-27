@@ -2,18 +2,19 @@
 const SPLINE_DOMAIN_TOLERANCE: f64 = 1e-9;
 const POINT_U_TOLERANCE: f64 = 1e-6;
 const POINT_V_TOLERANCE: f64 = 1e-6;
-const EPS_FRAME_X_IN_PLANE: f64 = 64.0 * f64::EPSILON;
-const EPS_FRAME_ROUNDOFF: f64 = 64.0 * f64::EPSILON;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::json;
 use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::geometry::parallel;
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
 use super::expression::Dimension;
 use super::history::{History, Staged};
+use super::intersection::ROUNDOFF;
 use super::operation::Operation;
 use super::parameter::{self as quantities, Kind, Parameter, Row};
 use super::refusal::{Reading, Refusal};
@@ -26,8 +27,8 @@ use super::{
 
 mod record;
 pub(in crate::reader) use record::{
-    find, find_entity, Aligned, Locus, LocusKind, ModelVertex, Operand, Relation, SketchFrame,
-    SolvedEntity, SolvedGeometry, SolvedRelation, SolvedSketch,
+    find, find_entity, Aligned, ConicFrame, Locus, LocusKind, ModelVertex, Operand, Relation,
+    SketchFrame, SolvedEntity, SolvedGeometry, SolvedRelation, SolvedSketch,
 };
 const ORIGIN_ID: &str = "IB";
 pub(super) enum PlanePick<'a> {
@@ -227,7 +228,7 @@ fn stored_frame(feature: &Value) -> Mapping<Value> {
         1.0,
     )?)?;
     let dot: f64 = x.into_iter().zip(normal).map(|(a, b)| a * b).sum();
-    if dot.abs() > EPS_FRAME_X_IN_PLANE {
+    if dot.abs() > ROUNDOFF {
         return Err("the stored sketch x axis is not in its plane".into());
     }
     Ok(
@@ -237,26 +238,31 @@ fn stored_frame(feature: &Value) -> Mapping<Value> {
 
 fn attachment_frame(feature: &Value, support: &Value) -> Mapping<Value> {
     let frame = stored_frame(feature)?;
-    let read = |row: &Value, key| {
-        topology::vector(row.get(key).ok_or("attachment datum is missing")?, 1.0)
-    };
-    let origin = read(&frame, "origin")?;
-    let normal = read(&frame, "normal")?;
-    let support_origin = read(support, "origin")?;
-    let support_normal = read(support, "normal")?;
-    let dot = |a: [f64; 3], b: [f64; 3]| a.into_iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
-    let scale = origin
-        .into_iter()
-        .chain(support_origin)
-        .map(f64::abs)
-        .fold(1.0_f64, f64::max);
-    let roundoff = EPS_FRAME_ROUNDOFF;
-    if (dot(normal, support_normal).abs() - 1.0).abs() > roundoff
-        || dot(topology::sub(origin, support_origin), support_normal).abs() > roundoff * scale
-    {
+    if !on_support(&frame, support, 0.0)? {
         return Err("the stored sketch attachment frame contradicts its planar face".into());
     }
     Ok(frame)
+}
+
+const SUPPORT_NORMAL_SINE: f64 = 4.472_135_953_881_546e-5;
+const SUPPORT_OFFSET_TOLERANCE_MM: f64 = 1e-6;
+
+pub(super) fn point_normal(origin: [f64; 3], normal: [f64; 3]) -> Option<(Point3, UnitVector3)> {
+    Some((origin.into(), UnitVector3::normalized(normal.into())?))
+}
+
+/// Whether the plane of the stored attachment `frame` is the plane of the face
+/// `support` after a move by `distance` along the normal of the frame.
+pub(super) fn on_support(frame: &Value, support: &Value, distance: f64) -> Mapping<bool> {
+    let plane = |row: &Value| -> Mapping<_> {
+        let read =
+            |key| topology::vector(row.get(key).ok_or("an attachment datum is missing")?, 1.0);
+        Ok(point_normal(read("origin")?, read("normal")?))
+    };
+    Ok(plane(frame)?
+        .zip(plane(support)?)
+        .and_then(|(plane, face)| parallel::planes(plane, face, SUPPORT_NORMAL_SINE))
+        .is_some_and(|(_, face_at)| (face_at + distance).abs() <= SUPPORT_OFFSET_TOLERANCE_MM))
 }
 
 fn point(u: f64, v: f64) -> Point2 {
@@ -270,14 +276,17 @@ fn text_field<'a>(entity: &'a Value, key: &str) -> Mapping<&'a str> {
     text(parameter(entity, key)?, "value")
 }
 
-pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
+pub(super) fn geometry_with_frame(entity: &Value) -> Mapping<(SolvedGeometry, Option<ConicFrame>)> {
     if entity.get("btType").and_then(Value::as_str) == Some("BTMSketchPoint-158") {
-        return Ok(SolvedGeometry::Point {
-            position: point(
-                coordinate(entity, "x")? * 1000.0,
-                coordinate(entity, "y")? * 1000.0,
-            ),
-        });
+        return Ok((
+            SolvedGeometry::Point {
+                position: point(
+                    coordinate(entity, "x")? * 1000.0,
+                    coordinate(entity, "y")? * 1000.0,
+                ),
+            },
+            None,
+        ));
     }
     if entity.get("btType").and_then(Value::as_str) == Some("BTMSketchTextEntity-1761") {
         use cadmpeg_core::text::NonBlankString;
@@ -286,20 +295,14 @@ pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
         use cadmpeg_ir::scalar::{Angle, Length};
         let content =
             NonBlankString::new(text_field(entity, "text")?).ok_or("the sketch text is blank")?;
-        let font = (entity.get("fontName").is_some() || parameter(entity, "fontName").is_ok())
-            .then(|| {
-                NonBlankString::new(text_field(entity, "fontName")?)
-                    .ok_or_else(|| "the sketch font is blank".to_owned())
-            })
-            .transpose()?;
-        let height = entity
-            .get("ascent")
-            .map(|_| {
-                Length::new(number(entity, "ascent")? * 1000.0)
-                    .map(Dimension::Literal)
-                    .ok_or_else(|| "the sketch text height is invalid".to_owned())
-            })
-            .transpose()?;
+        let font = text_field(entity, "fontName")
+            .ok()
+            .and_then(NonBlankString::new);
+        let height = number(entity, "ascent")
+            .ok()
+            .filter(|ascent| *ascent > 0.0)
+            .and_then(|ascent| Length::new(ascent * 1000.0))
+            .map(Dimension::Literal);
         let angle = if entity.get("baselineDirectionX").is_some()
             || entity.get("baselineDirectionY").is_some()
         {
@@ -314,18 +317,21 @@ pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
         } else {
             None
         };
-        return Ok(SolvedGeometry::Text {
-            anchor: point(
-                coordinate(entity, "baselineStartX")? * 1000.0,
-                coordinate(entity, "baselineStartY")? * 1000.0,
-            ),
-            content: TextContent {
-                font,
-                height,
-                angle,
-                ..TextContent::new(content)
+        return Ok((
+            SolvedGeometry::Text {
+                anchor: point(
+                    coordinate(entity, "baselineStartX")? * 1000.0,
+                    coordinate(entity, "baselineStartY")? * 1000.0,
+                ),
+                content: TextContent {
+                    font,
+                    height,
+                    angle,
+                    ..TextContent::new(content)
+                },
             },
-        });
+            None,
+        ));
     }
     let geometry = entity
         .get("geometry")
@@ -341,10 +347,13 @@ pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
             let dy = coordinate(geometry, "dirY")?;
             let start = coordinate(entity, "startParam")?;
             let end = coordinate(entity, "endParam")?;
-            Ok(SolvedGeometry::Line {
-                start: point((x + start * dx) * 1000.0, (y + start * dy) * 1000.0),
-                end: point((x + end * dx) * 1000.0, (y + end * dy) * 1000.0),
-            })
+            Ok((
+                SolvedGeometry::Line {
+                    start: point((x + start * dx) * 1000.0, (y + start * dy) * 1000.0),
+                    end: point((x + end * dx) * 1000.0, (y + end * dy) * 1000.0),
+                },
+                None,
+            ))
         }
         "BTCurveGeometryCircle-115" => {
             let center = point(
@@ -352,24 +361,48 @@ pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
                 coordinate(geometry, "yCenter")? * 1000.0,
             );
             let radius = number(geometry, "radius")? * 1000.0;
+            let clockwise = super::boolean_field(geometry, "clockwise")?;
             if entity.get("btType").and_then(Value::as_str) == Some("BTMSketchCurve-4") {
-                return Ok(SolvedGeometry::Circle { center, radius });
+                let angle = if geometry.get("xDir").is_some() || geometry.get("yDir").is_some() {
+                    let (x, y) = (coordinate(geometry, "xDir")?, coordinate(geometry, "yDir")?);
+                    if x == 0.0 && y == 0.0 {
+                        return Err("the conic axis has no resolved direction".into());
+                    }
+                    y.atan2(x)
+                } else {
+                    0.0
+                };
+                return Ok((
+                    SolvedGeometry::Circle { center, radius },
+                    Some(ConicFrame {
+                        angle,
+                        clockwise,
+                        swapped: false,
+                    }),
+                ));
             }
-            let direction = coordinate(geometry, "yDir")?.atan2(coordinate(geometry, "xDir")?);
-            let sign = if super::boolean_field(geometry, "clockwise")? {
-                -1.0
-            } else {
-                1.0
-            };
+            let (x, y) = (coordinate(geometry, "xDir")?, coordinate(geometry, "yDir")?);
+            if x == 0.0 && y == 0.0 {
+                return Err("the conic axis has no resolved direction".into());
+            }
+            let direction = y.atan2(x);
+            let sign = if clockwise { -1.0 } else { 1.0 };
             let a = direction + sign * coordinate(entity, "startParam")?;
             let b = direction + sign * coordinate(entity, "endParam")?;
             let (a, b) = if sign < 0.0 { (b, a) } else { (a, b) };
-            Ok(SolvedGeometry::Arc {
-                center,
-                radius,
-                start_angle: a,
-                end_angle: b,
-            })
+            Ok((
+                SolvedGeometry::Arc {
+                    center,
+                    radius,
+                    start_angle: a,
+                    end_angle: b,
+                },
+                Some(ConicFrame {
+                    angle: direction,
+                    clockwise,
+                    swapped: false,
+                }),
+            ))
         }
         "BTCurveGeometryEllipse-1189" => {
             let x = coordinate(geometry, "xDir")?;
@@ -378,6 +411,7 @@ pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
                 return Err("the ellipse axis has no resolved direction".into());
             }
             let mut bounds = None;
+            let clockwise = super::boolean_field(geometry, "clockwise")?;
             if entity.get("btType").and_then(Value::as_str) != Some("BTMSketchCurve-4") {
                 if entity.get("btType").and_then(Value::as_str) != Some("BTMSketchCurveSegment-155")
                 {
@@ -385,7 +419,7 @@ pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
                 }
                 let start = coordinate(entity, "startParam")?;
                 let end = coordinate(entity, "endParam")?;
-                let (start, end) = if super::boolean_field(geometry, "clockwise")? {
+                let (start, end) = if clockwise {
                     (-end, -start)
                 } else {
                     (start, end)
@@ -398,27 +432,32 @@ pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
                 }
                 bounds = Some([start, end]);
             }
+            let raw_major = number(geometry, "radius")? * 1000.0;
+            let raw_minor = number(geometry, "minorRadius")? * 1000.0;
+            let raw_angle = y.atan2(x);
+            let swapped = raw_minor > raw_major;
             let axes = EllipseAxes {
                 range: bounds,
-                ..EllipseAxes::new(
-                    y.atan2(x),
-                    [
-                        number(geometry, "radius")? * 1000.0,
-                        number(geometry, "minorRadius")? * 1000.0,
-                    ],
-                )
+                ..EllipseAxes::new(raw_angle, [raw_major, raw_minor])
             }
             .major_first();
-            Ok(SolvedGeometry::Ellipse {
-                center: point(
-                    coordinate(geometry, "xCenter")? * 1000.0,
-                    coordinate(geometry, "yCenter")? * 1000.0,
-                ),
-                major_angle: axes.angle,
-                major_radius: axes.radii[0],
-                minor_radius: axes.radii[1],
-                bounds: axes.range,
-            })
+            Ok((
+                SolvedGeometry::Ellipse {
+                    center: point(
+                        coordinate(geometry, "xCenter")? * 1000.0,
+                        coordinate(geometry, "yCenter")? * 1000.0,
+                    ),
+                    major_angle: axes.angle,
+                    major_radius: axes.radii[0],
+                    minor_radius: axes.radii[1],
+                    bounds: axes.range,
+                },
+                Some(ConicFrame {
+                    angle: raw_angle,
+                    clockwise,
+                    swapped,
+                }),
+            ))
         }
         "BTCurveGeometrySpline-118" | "BTCurveGeometryControlPointSpline-2197" => {
             let knots = rows(geometry, "knots")?;
@@ -461,11 +500,14 @@ pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
                     v.as_f64().ok_or("spline coordinate is missing")? * 1000.0,
                 ));
             }
-            Ok(SolvedGeometry::Nurbs {
-                degree: geometry.get("degree").cloned().unwrap_or(Value::Null),
-                knots: knots.to_vec(),
-                points,
-            })
+            Ok((
+                SolvedGeometry::Nurbs {
+                    degree: geometry.get("degree").cloned().unwrap_or(Value::Null),
+                    knots: knots.to_vec(),
+                    points,
+                },
+                None,
+            ))
         }
         other => Err(format!("{other} sketch geometry is not supported yet")),
     }
@@ -520,6 +562,7 @@ pub(super) fn map(
     let frame = SketchFrame::from_json(&plane)?;
     frame.value()?;
     let mut loci = BTreeMap::new();
+    let mut ambiguous_loci = std::collections::BTreeSet::new();
     let mut entities = Vec::new();
     for entity in rows(feature, "entities")? {
         let native_entity = text(entity, "entityId")?;
@@ -573,30 +616,40 @@ pub(super) fn map(
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
             {
-                if loci
-                    .insert(
-                        endpoint.to_owned(),
-                        Locus {
-                            kind,
-                            entity: entity_id.clone(),
-                        },
-                    )
-                    .is_some()
-                {
-                    return Err("sketch endpoint ids repeat".into());
+                if ambiguous_loci.contains(endpoint) {
+                    continue;
                 }
+                if loci.contains_key(endpoint) {
+                    loci.remove(endpoint);
+                    ambiguous_loci.insert(endpoint.to_owned());
+                    report.push_coded(
+                        native,
+                        crate::loss::OnshapeLossCode::RecordMalformed,
+                        format!(
+                            "sketch endpoint id {endpoint} repeats; constraints naming it stay native"
+                        ),
+                    );
+                    continue;
+                }
+                loci.insert(
+                    endpoint.to_owned(),
+                    Locus {
+                        kind,
+                        entity: entity_id.clone(),
+                    },
+                );
             }
         }
-        let geometry = match geometry(entity) {
-            Ok(geometry) => match geometry.admit() {
-                Ok(()) => geometry,
+        let (geometry, conic) = match geometry_with_frame(entity) {
+            Ok((geometry, conic)) => match geometry.admit() {
+                Ok(()) => (geometry, conic),
                 Err(reason) => {
                     report.push_coded(
                         native,
                         crate::loss::OnshapeLossCode::SketchGeometryNotSupported,
                         reason.clone(),
                     );
-                    record::native_geometry(&reason)
+                    (record::native_geometry(&reason), None)
                 }
             },
             Err(reason) => {
@@ -605,16 +658,28 @@ pub(super) fn map(
                     crate::loss::OnshapeLossCode::SketchGeometryNotSupported,
                     reason.clone(),
                 );
-                record::native_geometry(&reason)
+                (record::native_geometry(&reason), None)
             }
         };
-        if matches!(geometry, SolvedGeometry::Text { .. }) {
+        if let SolvedGeometry::Text { content, .. } = &geometry {
             report.push_coded(native, crate::loss::OnshapeLossCode::SketchTextAssumed,
                 "sketch text uses metres for ascent, ascent as cap height, the baseline vector as the text direction, and fontName as the font");
-            for key in ["parameters", "controlBoxIds"] {
-                if entity.get(key).is_some_and(|value| {
+            let holds = |key| {
+                entity.get(key).is_some_and(|value: &Value| {
                     !value.is_null() && value.as_array().is_none_or(|rows| !rows.is_empty())
-                }) {
+                })
+            };
+            for (key, lost) in [
+                ("parameters", holds("parameters")),
+                ("controlBoxIds", holds("controlBoxIds")),
+                (
+                    "fontName",
+                    content.font.is_none()
+                        && (holds("fontName") || parameter(entity, "fontName").is_ok()),
+                ),
+                ("ascent", content.height.is_none() && holds("ascent")),
+            ] {
+                if lost {
                     report.push_coded(
                         native,
                         crate::loss::OnshapeLossCode::DesignParameterUnprojected,
@@ -662,6 +727,7 @@ pub(super) fn map(
                     id: baseline_id,
                     construction: true,
                     endpoint_refs: Vec::new(),
+                    conic: None,
                     geometry: SolvedGeometry::Line {
                         start: point(x * 1000.0, y * 1000.0),
                         end: point((x + dx) * 1000.0, (y + dy) * 1000.0),
@@ -673,6 +739,7 @@ pub(super) fn map(
             id: entity_id,
             construction: super::boolean_field(entity, "isConstruction")?,
             endpoint_refs,
+            conic,
             geometry,
         });
     }
@@ -910,21 +977,19 @@ fn projected_origin(plane: &Value) -> Mapping<[f64; 2]> {
 }
 
 fn projected(at: [f64; 3], plane: &Value) -> Mapping<[f64; 2]> {
-    let origin = topology::vector(
-        plane.get("origin").ok_or("the sketch frame is missing")?,
-        1.0,
-    )?;
-    let normal = topology::unit(topology::vector(
-        plane.get("normal").ok_or("the sketch frame is missing")?,
-        1.0,
-    )?)?;
-    let u = topology::unit(topology::vector(
-        plane.get("u_axis").ok_or("the sketch frame is missing")?,
-        1.0,
-    )?)?;
+    let frame = SketchFrame::from_json(plane)?;
+    let normal = topology::unit(frame.normal)?;
+    let u = topology::unit(frame.u_axis)?;
     let v = topology::cross(normal, u);
     let dot = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
-    Ok([dot(at, u) - dot(origin, u), dot(at, v) - dot(origin, v)])
+    Ok([
+        dot(at, u) - dot(frame.origin, u),
+        dot(at, v) - dot(frame.origin, v),
+    ])
+}
+
+pub(super) fn on_sketch_origin(origin: [f64; 2]) -> bool {
+    origin[0].abs() <= POINT_U_TOLERANCE && origin[1].abs() <= POINT_V_TOLERANCE
 }
 
 pub(super) struct ConstraintOutput {
@@ -933,13 +998,54 @@ pub(super) struct ConstraintOutput {
     pub parameters: usize,
 }
 
+enum ConstraintKind {
+    Midpoint,
+    Length,
+    Distance,
+    Radius,
+    Diameter,
+    Angle,
+    Horizontal,
+    Vertical,
+    Fix,
+    Parallel,
+    Perpendicular,
+    Tangent,
+    Equal,
+    Concentric,
+    Coincident,
+    Mirror,
+}
+
+fn constraint_kind(constraint: &Value) -> Mapping<ConstraintKind> {
+    use ConstraintKind as K;
+    match text(constraint, "constraintType")? {
+        "MIDPOINT" => Ok(K::Midpoint),
+        "LENGTH" => Ok(K::Length),
+        "DISTANCE" => Ok(K::Distance),
+        "RADIUS" => Ok(K::Radius),
+        "DIAMETER" => Ok(K::Diameter),
+        "ANGLE" => Ok(K::Angle),
+        "HORIZONTAL" => Ok(K::Horizontal),
+        "VERTICAL" => Ok(K::Vertical),
+        "FIX" => Ok(K::Fix),
+        "PARALLEL" => Ok(K::Parallel),
+        "PERPENDICULAR" => Ok(K::Perpendicular),
+        "TANGENT" => Ok(K::Tangent),
+        "EQUAL" => Ok(K::Equal),
+        "CONCENTRIC" => Ok(K::Concentric),
+        "COINCIDENT" => Ok(K::Coincident),
+        "MIRROR" => Ok(K::Mirror),
+        kind => Err(format!("{kind} sketch constraints are not supported yet")),
+    }
+}
+
 pub(super) fn constraint_output(constraint: &Value) -> Mapping<ConstraintOutput> {
-    let (entities, constraints, parameters) = match text(constraint, "constraintType")? {
-        "MIDPOINT" => (1, 3, 0),
-        "LENGTH" | "DISTANCE" | "RADIUS" | "DIAMETER" | "ANGLE" => (0, 1, 1),
-        "HORIZONTAL" | "VERTICAL" | "FIX" | "PARALLEL" | "PERPENDICULAR" | "TANGENT" | "EQUAL"
-        | "CONCENTRIC" | "COINCIDENT" | "MIRROR" => (0, 1, 0),
-        kind => return Err(format!("{kind} sketch constraints are not supported yet")),
+    use ConstraintKind as K;
+    let (entities, constraints, parameters) = match constraint_kind(constraint)? {
+        K::Midpoint => (1, 3, 0),
+        K::Length | K::Distance | K::Radius | K::Diameter | K::Angle => (0, 1, 1),
+        _ => (0, 1, 0),
     };
     Ok(ConstraintOutput {
         entities,
@@ -989,7 +1095,7 @@ fn constraint_row(
     staged: &Staged,
 ) -> Mapping<StatedConstraint> {
     let native = scope.native;
-    constraint_output(constraint)?;
+    let parsed_kind = constraint_kind(constraint)?;
     let kind = text(constraint, "constraintType")?;
     let cid = record::mint_constraint(native, text(constraint, "entityId")?)?;
     let locus = |key: &str| -> Mapping<Locus> {
@@ -1020,6 +1126,9 @@ fn constraint_row(
             if !names_origin(query) {
                 return Err("the external point of a horizontal or vertical constraint does not identify the sketch origin".into());
             }
+            if !on_sketch_origin(projected_origin(plane)?) {
+                return Err("the model origin lies off the sketch origin".into());
+            }
             return Ok((first, Some(Aligned::Origin)));
         }
         if first.kind != LocusKind::Entity {
@@ -1031,39 +1140,39 @@ fn constraint_row(
     let mut relations = Vec::new();
     let mut parameter_record = None;
     let mut dimension_row = None;
-    let relation = match kind {
-        "HORIZONTAL" => {
+    let relation = match parsed_kind {
+        ConstraintKind::Horizontal => {
             let (of, with) = aligned()?;
             Relation::Horizontal { of, with }
         }
-        "VERTICAL" => {
+        ConstraintKind::Vertical => {
             let (of, with) = aligned()?;
             Relation::Vertical { of, with }
         }
-        "FIX" => Relation::Fixed {
+        ConstraintKind::Fix => Relation::Fixed {
             of: entity("localFirst")?,
         },
-        "PARALLEL" => Relation::Parallel {
+        ConstraintKind::Parallel => Relation::Parallel {
             first: entity("localFirst")?,
             second: entity("localSecond")?,
         },
-        "PERPENDICULAR" => Relation::Perpendicular {
+        ConstraintKind::Perpendicular => Relation::Perpendicular {
             first: entity("localFirst")?,
             second: entity("localSecond")?,
         },
-        "TANGENT" => Relation::Tangent {
+        ConstraintKind::Tangent => Relation::Tangent {
             first: entity("localFirst")?,
             second: entity("localSecond")?,
         },
-        "EQUAL" => Relation::Equal {
+        ConstraintKind::Equal => Relation::Equal {
             first: entity("localFirst")?,
             second: entity("localSecond")?,
         },
-        "CONCENTRIC" => Relation::Concentric {
+        ConstraintKind::Concentric => Relation::Concentric {
             first: entity("localFirst")?,
             second: entity("localSecond")?,
         },
-        "COINCIDENT"
+        ConstraintKind::Coincident
             if parameter(constraint, "externalSecond").is_ok()
                 || parameter(constraint, "externalFirst").is_ok() =>
         {
@@ -1109,11 +1218,11 @@ fn constraint_row(
                 }
             }
         }
-        "COINCIDENT" => Relation::Coincident {
+        ConstraintKind::Coincident => Relation::Coincident {
             first: locus("localFirst")?,
             second: locus("localSecond")?,
         },
-        "MIRROR" => {
+        ConstraintKind::Mirror => {
             let axis = entity("localMirror")?;
             if !is_line(&axis, entities) {
                 return Err("a mirror constraint needs a line to mirror about".into());
@@ -1128,7 +1237,7 @@ fn constraint_row(
                 axis,
             }
         }
-        "MIDPOINT"
+        ConstraintKind::Midpoint
             if parameter(constraint, "localMidpoint").is_err()
                 && (parameter(constraint, "externalEntity1").is_ok()
                     || parameter(constraint, "externalEntity2").is_ok()) =>
@@ -1173,19 +1282,17 @@ fn constraint_row(
             };
             let (a, b) = (end(LocusKind::Start)?, end(LocusKind::End)?);
             let [u, v] = projected_origin(plane)?;
-            if u != 0.0 || v != 0.0 {
+            if !on_sketch_origin([u, v]) {
                 return Err("the model origin lies off the sketch origin".into());
             }
-            if f64::midpoint(a.u, b.u).abs() > POINT_U_TOLERANCE
-                || f64::midpoint(a.v, b.v).abs() > POINT_V_TOLERANCE
-            {
+            if !on_sketch_origin([f64::midpoint(a.u, b.u), f64::midpoint(a.v, b.v)]) {
                 return Err(
                     "the line centered on the origin is not centered in the solved sketch".into(),
                 );
             }
             Relation::CenteredOnOrigin { line }
         }
-        "MIDPOINT" => {
+        ConstraintKind::Midpoint => {
             if parameter(constraint, "localMidpoint").is_err() {
                 let first = locus("localEntity1")?;
                 let second = locus("localEntity2")?;
@@ -1231,6 +1338,7 @@ fn constraint_row(
                 id: line.clone(),
                 construction: true,
                 endpoint_refs: Vec::new(),
+                conic: None,
                 geometry: SolvedGeometry::Line { start: a, end: b },
             });
             for (suffix, endpoint, source, key) in [
@@ -1266,7 +1374,11 @@ fn constraint_row(
                 carrier: line,
             }
         }
-        "LENGTH" | "DISTANCE" | "RADIUS" | "DIAMETER" | "ANGLE" => {
+        ConstraintKind::Length
+        | ConstraintKind::Distance
+        | ConstraintKind::Radius
+        | ConstraintKind::Diameter
+        | ConstraintKind::Angle => {
             if super::boolean_field(constraint, "drivenDimension")? {
                 return Err("driven sketch dimensions are not supported yet".into());
             }
@@ -1370,7 +1482,6 @@ fn constraint_row(
                 },
             }
         }
-        _ => return Err(format!("{kind} sketch constraints are not supported yet")),
     };
     relations.push(SolvedRelation {
         id: cid,

@@ -37,6 +37,13 @@ pub fn union_to_least(parents: &mut [usize], first: usize, second: usize) {
     parents[first.max(second)] = first.min(second);
 }
 
+/// The root of each node.
+pub fn roots(mut parents: Vec<usize>) -> Vec<usize> {
+    (0..parents.len())
+        .map(|node| root(&mut parents, node))
+        .collect()
+}
+
 /// The group of each of `count` items, where `uses` lists the keys that each
 /// item, by its position, has. Two items are in one group where a chain of
 /// shared keys joins them. The groups are numbered in the order of their first
@@ -138,6 +145,7 @@ pub fn flips(
         flipped,
         groups,
         conflicts,
+        ..Flips::new()
     }
 }
 

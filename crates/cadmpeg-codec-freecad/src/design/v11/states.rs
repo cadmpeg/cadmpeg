@@ -67,6 +67,7 @@ use serde::Serialize;
 use super::Source;
 use crate::design::IntermediatePayload;
 use crate::loss::FreecadLossCode;
+use crate::native::element_map::NameResolver;
 use crate::native::{id_key, payload_of, ObjectRecord, PropertyRecord};
 
 mod key;
@@ -215,7 +216,7 @@ pub(crate) struct NameSources<'a> {
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) properties: &'a [PropertyRecord],
     pub(crate) element_maps: &'a [crate::native::element_map::ElementMapRecord],
-    pub(crate) occurrences: &'a [crate::topology_transfer::TopologyOccurrence],
+    pub(crate) occurrences: &'a [cadmpeg_brep::topology_transfer::TopologyOccurrence],
 }
 
 pub(crate) fn state(
@@ -344,12 +345,9 @@ pub(crate) fn state(
     let mut drained = drain(&mut ir.geometry, &moving);
     close_carriers(ctx, &mut ir.geometry, &mut drained)?;
     populate_current_names(ir, element_maps, occurrences)?;
-    let maps_by_property = element_maps
-        .iter()
-        .map(|map| (map.property.as_str(), map))
-        .collect::<HashMap<_, _>>();
+    let maps_by_property = name_resolvers(element_maps);
     let mut occurrences_by_property =
-        HashMap::<&str, Vec<&crate::topology_transfer::TopologyOccurrence>>::default();
+        HashMap::<&str, Vec<&cadmpeg_brep::topology_transfer::TopologyOccurrence>>::default();
     for occurrence in occurrences {
         occurrences_by_property
             .entry(occurrence.property.as_str())
@@ -475,10 +473,7 @@ pub(crate) fn state(
                 )?;
                 let delta_names = StateDelta::entries_between(&state_names, &base_names);
                 selections.push((feature.clone(), snapshot.selection_ids));
-                let state = StateRef {
-                    configuration: None,
-                    of: of.clone(),
-                };
+                let state = StateRef::new(of.clone());
                 rebound.extend(
                     snapshot
                         .renamed
@@ -488,11 +483,6 @@ pub(crate) fn state(
                 );
                 payload_states.insert((*key).to_owned());
                 evaluations.push(Evaluation {
-                    id,
-                    scope: design.scope.clone(),
-                    configuration: None,
-                    of,
-                    status: source.status(payload.owner),
                     content: Some(StateContent {
                         base: reference,
                         delta: StateDelta {
@@ -503,6 +493,7 @@ pub(crate) fn state(
                         },
                     }),
                     native_ref: native_record_id(payload.payload.property.clone()),
+                    ..Evaluation::new(id, design.scope.clone(), of, source.status(payload.owner))
                 });
                 base = Some(Base {
                     chain,
@@ -568,10 +559,7 @@ pub(crate) fn state(
             }
             ctx.charge_entities(1, "state a FreeCAD tool body")?;
             let of = Evaluated::Tool(feature.clone());
-            let state = StateRef {
-                configuration: None,
-                of: of.clone(),
-            };
+            let state = StateRef::new(of.clone());
             rebound.extend(
                 topology
                     .bodies
@@ -584,11 +572,6 @@ pub(crate) fn state(
             );
             payload_states.insert(key.clone());
             evaluations.push(Evaluation {
-                id: evaluation_id(key)?,
-                scope: design.scope.clone(),
-                configuration: None,
-                of,
-                status: source.status(payload.owner),
                 content: Some(StateContent {
                     base: StateBase::Empty,
                     delta: StateDelta {
@@ -597,6 +580,12 @@ pub(crate) fn state(
                     },
                 }),
                 native_ref: native_record_id(payload.payload.property.clone()),
+                ..Evaluation::new(
+                    evaluation_id(key)?,
+                    design.scope.clone(),
+                    of,
+                    source.status(payload.owner),
+                )
             });
         }
     }
@@ -695,11 +684,20 @@ impl<'a> EntityIds<'a> {
     }
 }
 
+fn name_resolvers(
+    element_maps: &[crate::native::element_map::ElementMapRecord],
+) -> HashMap<&str, NameResolver<'_>> {
+    element_maps
+        .iter()
+        .map(|map| (map.property.as_str(), NameResolver::new(&map.maps)))
+        .collect()
+}
+
 fn name_occurrence(
     entries: &mut BTreeMap<EntityRef, NameEntry>,
     held: &EntityIds<'_>,
-    map: &crate::native::element_map::ElementMapRecord,
-    occurrence: &crate::topology_transfer::TopologyOccurrence,
+    map: &NameResolver<'_>,
+    occurrence: &cadmpeg_brep::topology_transfer::TopologyOccurrence,
     id: &str,
 ) -> Result<(), CodecError> {
     let holds = match occurrence.indexed_name {
@@ -711,10 +709,7 @@ fn name_occurrence(
     if !holds {
         return Ok(());
     }
-    let Some(mapped) = map
-        .maps
-        .resolve_name(occurrence.indexed_name, occurrence.source_index)
-    else {
+    let Some(mapped) = map.resolve(occurrence.indexed_name, occurrence.source_index) else {
         return Ok(());
     };
     let Some(text) = NonBlankString::new(mapped) else {
@@ -722,11 +717,11 @@ fn name_occurrence(
     };
     let entity = mint_entity(occurrence.indexed_name, id)?;
     entries.entry(entity).or_insert(NameEntry {
-        name: None,
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("fcstd"),
             value: NativeNameValue::Text(text),
         }),
+        ..NameEntry::new()
     });
     Ok(())
 }
@@ -734,7 +729,7 @@ fn name_occurrence(
 fn populate_current_names(
     ir: &mut CadIr,
     element_maps: &[crate::native::element_map::ElementMapRecord],
-    occurrences: &[crate::topology_transfer::TopologyOccurrence],
+    occurrences: &[cadmpeg_brep::topology_transfer::TopologyOccurrence],
 ) -> Result<(), CodecError> {
     if ir.design.scopes.is_empty() || element_maps.is_empty() {
         return Ok(());
@@ -744,10 +739,7 @@ fn populate_current_names(
         &ir.geometry.edges,
         &ir.geometry.vertices,
     );
-    let maps = element_maps
-        .iter()
-        .map(|map| (map.property.as_str(), map))
-        .collect::<HashMap<_, _>>();
+    let maps = name_resolvers(element_maps);
     let mut entries = ir.design.names.entries().clone();
     for occurrence in occurrences {
         let Some(map) = maps.get(occurrence.property.as_str()) else {
@@ -787,8 +779,8 @@ fn current_state_names(ir: &CadIr, records: &Topology) -> BTreeMap<EntityRef, Na
 
 fn element_names_for_state(
     property: &str,
-    maps: &HashMap<&str, &crate::native::element_map::ElementMapRecord>,
-    occurrences: &HashMap<&str, Vec<&crate::topology_transfer::TopologyOccurrence>>,
+    maps: &HashMap<&str, NameResolver<'_>>,
+    occurrences: &HashMap<&str, Vec<&cadmpeg_brep::topology_transfer::TopologyOccurrence>>,
     id_map: &IdMap,
     records: &Topology,
 ) -> Result<BTreeMap<EntityRef, NameEntry>, CodecError> {
@@ -2125,33 +2117,11 @@ fn restate_references(
     ir.place_targets_in_states(|id| {
         let (id, state) = rebound.get(id)?;
         let id = Some(id.as_str());
-        Some(InState { state, id })
-    })?;
-    // The presentation records of a shape that no state holds stay in the GUI
-    // document and the shape's side entry.
-    let away = |id: &str| {
-        payload_of(id, |key| {
-            native.contains(key) || payload_states.contains(key)
+        Some(InState {
+            id,
+            ..InState::new(state)
         })
-        .is_some()
-    };
-    let before = ir.model.appearance_bindings.len();
-    ir.model.appearance_bindings.retain(|binding| {
-        let entity = binding.target.entity.record_id();
-        binding.target.state.is_some() || !entity.is_some_and(away)
-    });
-    let bindings = before - ir.model.appearance_bindings.len();
-    let before = ir.model.tessellations.len();
-    ir.model
-        .tessellations
-        .retain(|mesh| mesh.state.is_some() || !away(mesh.id.as_str()));
-    let tessellations = before - ir.model.tessellations.len();
-    if bindings + tessellations > 0 {
-        losses.push(FreecadLossCode::AppearanceStateNotTransferred.note(format!(
-            "{bindings} appearance binding(s) and {tessellations} tessellation(s) of records held outside the current geometry that no state binding names remain in the GUI document and the side entries of their shapes"
-        )));
-    }
-
+    })?;
     let tip_repeats = homes
         .iter()
         .filter(|(_, (home, payload))| {
@@ -2202,7 +2172,146 @@ fn restate_references(
         restated.dedup();
         *named = restated;
     }
+    let appearances = ir
+        .model
+        .appearances
+        .iter()
+        .map(|appearance| (appearance.id.as_str(), appearance))
+        .collect::<HashMap<_, _>>();
+    let uniform_current = uniform_current_appearances(
+        &ir.model.appearance_bindings,
+        &current,
+        &tip_repeats,
+        &appearances,
+    );
+    let away = |id: &str| {
+        payload_of(id, |key| {
+            native.contains(key) || payload_states.contains(key)
+        })
+        .is_some()
+    };
+    let mut bindings = 0usize;
+    ir.model.appearance_bindings.retain(|binding| {
+        let entity = binding.target.entity.record_id();
+        if binding.target.state.is_some() || !entity.is_some_and(away) {
+            return true;
+        }
+        let redundant = binding.target.path.is_none()
+            && binding.channels.is_empty()
+            && entity
+                .and_then(|id| {
+                    let key = payload_of(id, |key| tip_repeats.contains_key(key))?;
+                    let state = tip_repeats[key];
+                    let kind = tip_entity_kind(&binding.target.entity)?;
+                    let current = uniform_current.get(&(state, kind))?.as_ref()?;
+                    let tip = appearances.get(binding.appearance.as_str())?;
+                    Some(same_appearance_value(current, tip))
+                })
+                .unwrap_or(false);
+        if !redundant {
+            bindings += 1;
+        }
+        false
+    });
+    let before = ir.model.tessellations.len();
+    ir.model
+        .tessellations
+        .retain(|mesh| mesh.state.is_some() || !away(mesh.id.as_str()));
+    let tessellations = before - ir.model.tessellations.len();
+    if bindings + tessellations > 0 {
+        losses.push(FreecadLossCode::AppearanceStateNotTransferred.note(format!(
+            "{bindings} appearance binding(s) and {tessellations} tessellation(s) of records held outside the current geometry that no state binding names remain in the GUI document and the side entries of their shapes"
+        )));
+    }
     Ok(())
+}
+
+fn tip_entity_kind(target: &cadmpeg_ir::appearance::AppearanceTarget) -> Option<u8> {
+    use cadmpeg_ir::appearance::AppearanceTarget;
+    match target {
+        AppearanceTarget::Body(_) => Some(0),
+        AppearanceTarget::Face(_) => Some(1),
+        AppearanceTarget::Edge(_) => Some(2),
+        AppearanceTarget::Vertex(_) => Some(3),
+        _ => None,
+    }
+}
+
+fn same_appearance_value(
+    left: &cadmpeg_ir::appearance::Appearance,
+    right: &cadmpeg_ir::appearance::Appearance,
+) -> bool {
+    left.base_color == right.base_color
+        && left.properties == right.properties
+        && left.asset_guid == right.asset_guid
+        && left.library_id == right.library_id
+        && left.visual_guid == right.visual_guid
+        && left.physical_token == right.physical_token
+        && left.schema == right.schema
+        && left.category == right.category
+        && left.textures == right.textures
+}
+
+/// For each current state referenced by a `Tip` repeat, record the single
+/// uniform appearance held on that Body's current geometry for each entity
+/// kind (`Body`, `Face`, `Edge`, `Vertex`). A non-uniform kind stores `None`
+/// so a `Tip` binding of that kind is never assumed to match.
+fn uniform_current_appearances<'a>(
+    appearance_bindings: &[cadmpeg_ir::appearance::AppearanceBinding],
+    current: &[cadmpeg_ir::design::evaluation::CurrentState],
+    tip_repeats: &HashMap<&str, usize>,
+    appearances: &HashMap<&str, &'a cadmpeg_ir::appearance::Appearance>,
+) -> HashMap<(usize, u8), Option<&'a cadmpeg_ir::appearance::Appearance>> {
+    let mut state_by_payload = HashMap::<&str, usize>::default();
+    let wanted_states = tip_repeats.values().copied().collect::<HashSet<_>>();
+    for state in wanted_states {
+        let Some(entry) = current.get(state) else {
+            continue;
+        };
+        for body in &entry.bodies {
+            if let Some(key) = id_key(body.as_str())
+                .rsplit_once(':')
+                .map(|(prefix, _)| prefix)
+            {
+                state_by_payload.insert(key, state);
+            }
+        }
+    }
+    if state_by_payload.is_empty() {
+        return HashMap::default();
+    }
+    let mut uniform =
+        HashMap::<(usize, u8), Option<&'a cadmpeg_ir::appearance::Appearance>>::default();
+    for binding in appearance_bindings {
+        if binding.target.state.is_some()
+            || binding.target.path.is_some()
+            || !binding.channels.is_empty()
+        {
+            continue;
+        }
+        let Some(kind) = tip_entity_kind(&binding.target.entity) else {
+            continue;
+        };
+        let Some(entity) = binding.target.entity.record_id() else {
+            continue;
+        };
+        let Some(key) = payload_of(entity, |key| state_by_payload.contains_key(key)) else {
+            continue;
+        };
+        let Some(&appearance) = appearances.get(binding.appearance.as_str()) else {
+            continue;
+        };
+        let state = state_by_payload[key];
+        uniform
+            .entry((state, kind))
+            .and_modify(|existing| {
+                if existing.is_some_and(|first| !same_appearance_value(first, appearance)) {
+                    *existing = None;
+                }
+            })
+            .or_insert(Some(appearance));
+    }
+    uniform
 }
 
 fn mint<T: TryFrom<String>>(id: String) -> Result<T, CodecError>

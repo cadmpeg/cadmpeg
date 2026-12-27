@@ -37,11 +37,7 @@ fn cylinder_with_cap_pcurves(geometry: &PcurveGeometry, end: f64) -> CadIr {
             .iter_mut()
             .find(|coedge| coedge.id.as_str().ends_with(&format!("#{cap}")))
             .expect("the cap coedge");
-        coedge.pcurves.push(PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range: None,
-        });
+        coedge.pcurves.push(PcurveUse::new(id));
     }
     ir.geometry
         .pcurves
@@ -213,8 +209,8 @@ fn assert_round_trip(ir: &CadIr) {
         "{:?}",
         decoded.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(plane_uses_run_with_their_coedges(decoded.ir()));
     measures_agree("cylinder", ir, decoded.ir())

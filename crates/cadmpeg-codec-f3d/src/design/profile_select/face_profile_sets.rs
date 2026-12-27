@@ -30,8 +30,8 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::planar::segment::point_chord_distance;
+use cadmpeg_ir::math::planar::{encloses, points_bounds};
 use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -638,9 +638,10 @@ fn cap_profile_faces<S: std::hash::BuildHasher>(search: &CapSearch<'_, S>) -> Ca
                     .and_then(|_| face_cap(&frame, &preceding_planes.index, face, tolerance));
                 match outline
                     .as_ref()
-                    .and_then(|outline| interior_point(outline, tolerance))
+                    .and_then(|outline| outline.deepest_point(tolerance))
+                    .filter(|(_, room)| *room > FACE_CLEARANCE * tolerance)
                 {
-                    Some(point) => {
+                    Some((point, _)) => {
                         if caps.iter().any(|cap| cap.contains(point)) {
                             selected.push(face);
                             outlines.extend(outline);
@@ -690,11 +691,13 @@ fn cap_profile_faces<S: std::hash::BuildHasher>(search: &CapSearch<'_, S>) -> Ca
                 return CapReading::Capped;
             }
             let cap_area: f64 = caps.iter().map(|cap| cap.area).sum();
+            let around: f64 = caps.iter().map(Cap::perimeter).sum();
+            let area_slack = AREA_AGREEMENT * cap_area + tolerance * around;
             let repeats_caps = |faces: &[i64], outlines: &[Cap]| {
                 let area: f64 = outlines.iter().map(|outline| outline.area).sum();
                 faces.len() == members
                     && resolved.iter().all(|face| faces.contains(face))
-                    && (area - cap_area).abs() <= AREA_AGREEMENT * cap_area.max(1.0)
+                    && (area - cap_area).abs() <= area_slack
                     && face_outlines_cover_caps(&caps, outlines, tolerance)
             };
             if !repeats_caps(&selected, &outlines) {
@@ -856,7 +859,9 @@ fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
             .fold(f64::INFINITY, f64::min);
         parity && clearance > tolerance
     };
-    let (low, high) = bounds(rings.iter().flatten());
+    let Some([low, high]) = points_bounds(rings.iter().flatten().copied()) else {
+        return false;
+    };
     let grid = (1..FACE_SAMPLE_GRID).flat_map(|i| {
         (1..FACE_SAMPLE_GRID).map(move |j| {
             Point2::new(
@@ -873,43 +878,6 @@ fn reaches_a_cap(rings: &[Vec<Point2>], caps: &[Cap], tolerance: f64) -> bool {
             .iter()
             .flat_map(|cap| cap.corners.iter())
             .any(|corner| inside_the_face(*corner))
-}
-
-fn bounds<'a>(points: impl Iterator<Item = &'a Point2>) -> (Point2, Point2) {
-    points.fold(
-        (
-            Point2::new(f64::INFINITY, f64::INFINITY),
-            Point2::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
-        ),
-        |(low, high), point| {
-            (
-                Point2::new(low.u.min(point.u), low.v.min(point.v)),
-                Point2::new(high.u.max(point.u), high.v.max(point.v)),
-            )
-        },
-    )
-}
-
-fn interior_point(face: &Cap, tolerance: f64) -> Option<Point2> {
-    let (low, high) = bounds(face.loops.iter().flatten());
-    let mut best: Option<(Point2, f64)> = None;
-    for i in 1..FACE_SAMPLE_GRID {
-        for j in 1..FACE_SAMPLE_GRID {
-            let point = Point2::new(
-                low.u + (high.u - low.u) * f64::from(i) / f64::from(FACE_SAMPLE_GRID),
-                low.v + (high.v - low.v) * f64::from(j) / f64::from(FACE_SAMPLE_GRID),
-            );
-            if !face.contains(point) {
-                continue;
-            }
-            let room = face.boundary_distance(point);
-            if best.is_none_or(|(_, most)| room > most) {
-                best = Some((point, room));
-            }
-        }
-    }
-    let (point, room) = best?;
-    (room > FACE_CLEARANCE * tolerance).then_some(point)
 }
 
 #[cfg(test)]

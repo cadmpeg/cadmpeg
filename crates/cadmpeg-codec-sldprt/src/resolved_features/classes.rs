@@ -4,17 +4,17 @@ use super::is_class_token;
 use super::operations::repeated_class_token;
 use super::profiles::ExactProfiles;
 use super::scalars::FeatureObjectNames;
+use crate::classification::FeatureInputClassRole;
 use crate::classification::{native_object_class, NativeClassKind};
-use crate::records::{
-    FeatureInputClass, FeatureInputClassRole, FeatureInputLane, FeatureInputName,
-};
+use crate::history::WalkedClasses;
+use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::u64_from_index;
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
 use crate::records::{Feature, FeatureHistory, ObjectId};
-use crate::sole::unanimous;
+use crate::sole::{sole, unanimous};
 
 fn idless_legacy_startup_shape(records: &[Feature], classes: &[Option<&str>]) -> bool {
     let [front, top, right, origin, sketch, extrusion] = records else {
@@ -47,11 +47,20 @@ fn idless_legacy_startup_shape(records: &[Feature], classes: &[Option<&str>]) ->
             .all(|pair| pair[1].ordinal == pair[0].ordinal + 1)
 }
 
+/// Bind the class of each record, and give the records whose class is an
+/// assumption ([`HistoryClasses::assumed`]).
 pub(crate) fn bind_history_classes<L: Borrow<FeatureInputLane>>(
     histories: &mut [FeatureHistory],
     lanes: &[L],
-) {
-    let classes = history_classes(histories, lanes)
+) -> HashSet<String> {
+    let HistoryClasses { classes, assumed } = history_classes(histories, lanes);
+    let features = histories.iter().flat_map(|history| &history.features);
+    let assumed = features
+        .zip(assumed)
+        .filter(|(_, assumed)| *assumed)
+        .map(|(feature, _)| feature.id.clone())
+        .collect();
+    let classes = classes
         .into_iter()
         .map(|class| class.map(str::to_owned))
         .collect::<Vec<_>>();
@@ -62,6 +71,7 @@ pub(crate) fn bind_history_classes<L: Borrow<FeatureInputLane>>(
     {
         feature.input_class = class;
     }
+    assumed
 }
 
 /// The classes that the lanes declare at the objects with a number, each with the name of its
@@ -121,23 +131,6 @@ pub(super) fn declared_objects<'a>(
         .collect()
 }
 
-/// The classes that the walk gives to the objects with a number.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct WalkedClasses {
-    pub(crate) by_object: HashMap<u32, String>,
-    /// The classes of the objects that share their number with one of another class, by the number
-    /// and the name.
-    pub(crate) shared: HashMap<(u32, String), String>,
-}
-
-impl WalkedClasses {
-    pub(crate) fn of(&self, feature: &Feature) -> Option<&String> {
-        let object = feature.source_value()?;
-        let shared = || self.shared.get(&(object, feature.name.clone()));
-        self.by_object.get(&object).or_else(shared)
-    }
-}
-
 pub(crate) fn walked_object_classes<'a>(
     lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
     exact: &ExactProfiles,
@@ -177,10 +170,17 @@ pub(crate) fn walked_object_classes<'a>(
     WalkedClasses { by_object, shared }
 }
 
+pub(crate) struct HistoryClasses<'a> {
+    pub(crate) classes: Vec<Option<&'a str>>,
+    /// Whether the class of the record is that of other records of its kind,
+    /// or the one that the form of its dimensions suggests.
+    assumed: Vec<bool>,
+}
+
 pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
     histories: &[FeatureHistory],
     lanes: &'a [L],
-) -> Vec<Option<&'a str>> {
+) -> HistoryClasses<'a> {
     let lanes = lanes.iter().map(Borrow::borrow).collect::<Vec<_>>();
     let lanes = lanes.as_slice();
     let features = histories
@@ -217,16 +217,12 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         classes.sort_unstable_by(Ord::cmp);
         classes.dedup();
     }
-    let mut history_name_counts = HashMap::<&str, usize>::new();
-    for feature in &features {
-        if !feature.name.is_empty() {
-            *history_name_counts.entry(&feature.name).or_default() += 1;
-        }
-    }
+    let names = features.iter().map(|feature| feature.name.as_str());
+    let unique_names = cadmpeg_core::decode::unique_keys(names.filter(|name| !name.is_empty()));
     for (feature, bound) in features.iter().zip(&mut bound) {
         if bound.is_none()
             && feature.source_id.is_none()
-            && history_name_counts.get(feature.name.as_str()) == Some(&1)
+            && unique_names.contains(feature.name.as_str())
         {
             let Some([class]) = direct_classes_by_name
                 .get(feature.name.as_str())
@@ -346,18 +342,17 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         for history in histories {
             let history_bound = &mut bound[history_start..history_start + history.features.len()];
             history_start += history.features.len();
-            let (first, second) = {
-                let mut candidates = history
+            let index = sole(
+                history
                     .features
                     .windows(6)
                     .enumerate()
                     .filter(|(index, records)| {
                         idless_legacy_startup_shape(records, &history_bound[*index..*index + 6])
                     })
-                    .map(|(index, _)| index);
-                (candidates.next(), candidates.next())
-            };
-            if let (Some(index), None) = (first, second) {
+                    .map(|(index, _)| index),
+            );
+            if let Some(index) = index {
                 for (bound, class) in history_bound[index..index + 6].iter_mut().zip(classes) {
                     *bound = Some(*class);
                 }
@@ -378,7 +373,8 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         classes.sort_by(Ord::cmp);
         classes.dedup();
     }
-    for (feature, bound) in features.iter().zip(&mut bound) {
+    let mut assumed = vec![false; features.len()];
+    for ((feature, bound), assumed) in features.iter().zip(&mut bound).zip(&mut assumed) {
         if bound.is_some() {
             continue;
         }
@@ -387,6 +383,7 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
             .map(Vec::as_slice)
         {
             *bound = Some(*class);
+            *assumed = true;
         }
     }
 
@@ -396,7 +393,7 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         let Some(class) = bound else {
             continue;
         };
-        for &key in name_tokens.of(feature, &history_name_counts) {
+        for &key in name_tokens.of(feature, &unique_names) {
             classes_by_token.entry(key).or_default().push(class);
         }
     }
@@ -409,7 +406,7 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
             continue;
         }
         let mut candidates = name_tokens
-            .of(feature, &history_name_counts)
+            .of(feature, &unique_names)
             .iter()
             .filter_map(|key| match classes_by_token.get(key).map(Vec::as_slice) {
                 Some([class]) => Some(*class),
@@ -432,18 +429,22 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         }
     }
 
-    for (feature, bound) in features.iter().zip(&mut bound) {
+    for ((feature, bound), assumed) in features.iter().zip(&mut bound).zip(&mut assumed) {
         if bound.is_none() {
             *bound = classless_dimension_schema_class(feature);
+            *assumed = bound.is_some();
         }
     }
-    bound
+    HistoryClasses {
+        classes: bound,
+        assumed,
+    }
 }
 
 struct IndirectNameTokens<'a> {
     by_object: HashMap<u32, Vec<(&'a str, u16)>>,
     by_value: HashMap<&'a str, Vec<(&'a str, u16)>>,
-    identified_by_value: HashMap<&'a str, usize>,
+    identified_by_value: HashMap<&'a str, Option<()>>,
 }
 
 impl<'a> IndirectNameTokens<'a> {
@@ -468,10 +469,8 @@ impl<'a> IndirectNameTokens<'a> {
             for name in &lane.names {
                 let object_id = name.object_id.and_then(ObjectId::value);
                 if object_id.is_some() {
-                    *tokens
-                        .identified_by_value
-                        .entry(name.value.as_str())
-                        .or_default() += 1;
+                    let identified = &mut tokens.identified_by_value;
+                    cadmpeg_core::decode::insert_unique(identified, name.value.as_str(), ());
                 }
                 if direct_name_offsets.contains(&(lane.id.as_str(), name.offset)) {
                     continue;
@@ -496,15 +495,11 @@ impl<'a> IndirectNameTokens<'a> {
         tokens
     }
 
-    fn of(
-        &self,
-        feature: &Feature,
-        history_name_counts: &HashMap<&str, usize>,
-    ) -> &[(&'a str, u16)] {
+    fn of(&self, feature: &Feature, unique_names: &HashSet<&str>) -> &[(&'a str, u16)] {
         let tokens = match feature.source_value() {
             Some(object_id) => self.by_object.get(&object_id),
-            None if history_name_counts.get(feature.name.as_str()) == Some(&1)
-                && self.identified_by_value.get(feature.name.as_str()) == Some(&1) =>
+            None if unique_names.contains(feature.name.as_str())
+                && self.identified_by_value.get(feature.name.as_str()) == Some(&Some(())) =>
             {
                 self.by_value.get(feature.name.as_str())
             }
@@ -727,7 +722,7 @@ mod idless_history_binding_tests {
     fn scanned_name_tokens<'a>(
         lanes: &[&'a FeatureInputLane],
         feature: &Feature,
-        history_name_counts: &HashMap<&str, usize>,
+        unique_names: &HashSet<&str>,
     ) -> Vec<(&'a str, u16)> {
         let direct_name_offsets = lanes
             .iter()
@@ -742,7 +737,7 @@ mod idless_history_binding_tests {
             .collect::<HashSet<_>>();
         let object_id = feature.source_value();
         let unique_idless_name = object_id.is_none()
-            && history_name_counts.get(feature.name.as_str()) == Some(&1)
+            && unique_names.contains(feature.name.as_str())
             && lanes
                 .iter()
                 .flat_map(|lane| &lane.names)
@@ -830,16 +825,13 @@ mod idless_history_binding_tests {
                     feature
                 })
                 .collect::<Vec<_>>();
-            let mut history_name_counts = HashMap::<&str, usize>::new();
-            for feature in &features {
-                if !feature.name.is_empty() {
-                    *history_name_counts.entry(&feature.name).or_default() += 1;
-                }
-            }
+            let names = features.iter().map(|feature| feature.name.as_str());
+            let unique_names =
+                cadmpeg_core::decode::unique_keys(names.filter(|name| !name.is_empty()));
             let tokens = IndirectNameTokens::new(&lanes);
             for feature in &features {
-                let mut indexed = tokens.of(feature, &history_name_counts).to_vec();
-                let mut scanned = scanned_name_tokens(&lanes, feature, &history_name_counts);
+                let mut indexed = tokens.of(feature, &unique_names).to_vec();
+                let mut scanned = scanned_name_tokens(&lanes, feature, &unique_names);
                 indexed.sort_unstable();
                 scanned.sort_unstable();
                 assert_eq!(indexed, scanned);
@@ -873,7 +865,7 @@ mod idless_history_binding_tests {
             record
         });
         let histories = [history(records.to_vec())];
-        let classes = super::history_classes(&histories, &lanes);
+        let classes = super::history_classes(&histories, &lanes).classes;
         assert_eq!(classes, [Some(class), None, Some(class)]);
     }
 

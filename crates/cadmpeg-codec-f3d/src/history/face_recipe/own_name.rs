@@ -11,6 +11,7 @@ use super::{FaceRecipeIndex, Lanes};
 use crate::design::decode::dimension_frames::is_standard_recipe_reference_frame;
 use crate::history::body_closures::stable_ref;
 use crate::history::face_resolution::effective_faces;
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -132,6 +133,39 @@ pub(in crate::history) fn own_operand_names(
     })
 }
 
+/// Whether the first prefix operand of `operand` names faces of `topology` and
+/// none of the resolved faces, also where the nodes of its recipe do not read.
+pub(in crate::history) fn contradicts_resolved_faces(
+    operand: &DesignFaceOperand,
+    topology: &AsmHistoricalTopology,
+) -> bool {
+    let named = own_references(operand)
+        .into_iter()
+        .flatten()
+        .flat_map(effective_faces)
+        .filter_map(|face| stable_ref(face.as_str()))
+        .filter(|slot| topology.faces.contains(slot))
+        .collect::<BTreeSet<_>>();
+    let resolved = &operand.resolved_face_slots;
+    !named.is_empty() && !resolved.is_empty() && !resolved.iter().any(|slot| named.contains(slot))
+}
+
+/// The references of the first prefix operand of a recipe with a standard
+/// prefix.
+fn own_references(operand: &DesignFaceOperand) -> Option<Vec<&DesignRecipeReference>> {
+    if !is_standard_recipe_reference_frame(&operand.recipe_prefix_bytes) {
+        return None;
+    }
+    let ordinals = prefix_operand_ordinals(&operand.recipe_references)?;
+    let references = operand.recipe_references.iter().zip(ordinals);
+    Some(
+        references
+            .filter(|(_, ordinal)| *ordinal == 0)
+            .map(|(reference, _)| reference)
+            .collect(),
+    )
+}
+
 fn own_names<'a>(references: &[&'a DesignRecipeReference]) -> Vec<OwnName<'a>> {
     let mut names = Vec::<OwnName<'a>>::new();
     for reference in references {
@@ -164,7 +198,7 @@ fn sole_leading(faces: &[NamedFace], admits: impl Fn(i64) -> bool) -> Option<i64
 }
 
 fn carried_names(
-    faces: &BTreeSet<i64>,
+    faces: &FastSet<i64>,
     names: &[OwnName<'_>],
     topology: &AsmHistoricalTopology,
     work: &WorkBudget,
@@ -259,7 +293,7 @@ pub(in crate::history) fn repeated_names(
         .collect())
 }
 
-fn lanes_across<'a>(own: &OwnOperand<'_>, lanes: &'a [BTreeSet<i64>]) -> Vec<&'a BTreeSet<i64>> {
+fn lanes_across<'a>(own: &OwnOperand<'_>, lanes: &'a [FastSet<i64>]) -> Vec<&'a FastSet<i64>> {
     own.across
         .iter()
         .filter_map(|&ordinal| lanes.get(ordinal))
@@ -299,19 +333,9 @@ fn carried_own_names(
     topology: &AsmHistoricalTopology,
     work: &WorkBudget,
 ) -> Result<(BTreeMap<i64, BTreeSet<usize>>, usize), BudgetExhausted> {
-    if !is_standard_recipe_reference_frame(&operand.recipe_prefix_bytes) {
-        return Ok((BTreeMap::new(), 0));
-    }
-    let Some(ordinals) = prefix_operand_ordinals(&operand.recipe_references) else {
+    let Some(references) = own_references(operand) else {
         return Ok((BTreeMap::new(), 0));
     };
-    let references = operand
-        .recipe_references
-        .iter()
-        .zip(ordinals)
-        .filter(|(_, ordinal)| *ordinal == 0)
-        .map(|(reference, _)| reference)
-        .collect::<Vec<_>>();
     let faces = topology.faces.iter().copied().collect();
     let names = own_names(&references);
     let carried = carried_names(&faces, &names, topology, work)?;
@@ -403,8 +427,10 @@ impl FaceRecipeIndex {
         };
         let neighbors = lanes_across(&own, &recipe.lanes);
         let mut carried = carried_names(named, &own_names(&own.references), topology, work)?;
-        let mut faces = Vec::with_capacity(named.len());
-        for &slot in named {
+        let mut sorted_named: Vec<i64> = named.iter().copied().collect();
+        sorted_named.sort_unstable();
+        let mut faces = Vec::with_capacity(sorted_named.len());
+        for slot in sorted_named {
             faces.push(NamedFace {
                 slot,
                 nodes: self.bound_nodes(slot, &neighbors, work)?,
@@ -443,14 +469,14 @@ impl FaceRecipeIndex {
     fn bound_nodes(
         &self,
         face: i64,
-        neighbors: &[&BTreeSet<i64>],
+        neighbors: &[&FastSet<i64>],
         work: &WorkBudget,
     ) -> Result<BTreeSet<usize>, BudgetExhausted> {
-        let edges = self.boundaries.get(&face).map_or(&[][..], Vec::as_slice);
+        let edges = self.boundaries.get(&face).unwrap_or(&[]);
         if !work.charge_by(edges.len()) {
             return Err(BudgetExhausted);
         }
-        let mut around = BTreeSet::new();
+        let mut around = FastSet::default();
         for edge in edges {
             if let Some([left, right]) = self.edge_faces.slice(*edge) {
                 around.insert(if *left == face { *right } else { *left });

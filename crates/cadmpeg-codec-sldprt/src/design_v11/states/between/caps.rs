@@ -9,6 +9,7 @@
 //! drafted extrusion or a cap on a face the extrusion ends at is rejected. In the state the file
 //! stores after the extrusion no later feature has changed the caps.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::ResourceLimit;
@@ -20,17 +21,18 @@ use cadmpeg_ir::design::ops::sketch::{Planar, PlanarCurve, Sketch, SketchEntity,
 use cadmpeg_ir::design::options::BodyForm;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks};
-use cadmpeg_ir::document::Topology;
+
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point_solved;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, PointId, VertexId};
+use cadmpeg_ir::ids::{EdgeId, FaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{EdgeCarrier, LoopBoundary};
 
 use super::super::super::profile_check;
 use super::super::super::sketch::selection;
 use crate::resolved_features::hops::face_lists;
+use crate::sole::sole;
 
 /// `FACE_ID_2001` codes of the end-face classes (§5.7).
 const END_FACE_CODES: [i64; 2] = [40, 81];
@@ -219,20 +221,18 @@ fn cap_loops(
     let Some(rings) = rings else {
         return Ok(None);
     };
-    let edge_of = geometry
-        .coedges
-        .iter()
-        .map(|coedge| (&coedge.id, &coedge.edge))
-        .collect::<HashMap<_, _>>();
-    let samples = Samples::new(geometry);
+    let topology_records = TopologyRecords::new(geometry);
     let mut edges = Vec::new();
     for ring in &rings {
         let mut points = Vec::new();
         for coedge in ring {
-            let Some(edge) = edge_of.get(coedge) else {
+            let Some(edge) = topology_records
+                .coedges(coedge.as_str())
+                .map(|coedge| &coedge.edge)
+            else {
                 return Ok(None);
             };
-            let Some(sampled) = samples.points(edge)? else {
+            let Some(sampled) = edge_samples(&topology_records, edge)? else {
                 return Ok(None);
             };
             points.push(sampled);
@@ -292,7 +292,7 @@ fn curve_through<'c>(
         return Some(**entity);
     }
     let ends = points.get(..2)?;
-    let mut ending = on.into_iter().filter(|(_, curve)| {
+    let ending = on.into_iter().filter(|(_, curve)| {
         curve.ends().is_some_and(|curve_ends| {
             ends.iter().all(|&(x, y, _)| {
                 curve_ends
@@ -301,8 +301,7 @@ fn curve_through<'c>(
             })
         })
     });
-    let (entity, _) = ending.next()?;
-    ending.next().is_none().then_some(*entity)
+    sole(ending).map(|(entity, _)| *entity)
 }
 
 fn distance(curve: &PlanarCurve, u: f64, v: f64) -> Option<f64> {
@@ -326,85 +325,56 @@ fn distance(curve: &PlanarCurve, u: f64, v: f64) -> Option<f64> {
     })
 }
 
-struct Samples<'t> {
-    edges: HashMap<&'t EdgeId, &'t cadmpeg_ir::topology::Edge>,
-    curves: HashMap<&'t CurveId, &'t cadmpeg_ir::geometry::Curve>,
-    vertices: HashMap<&'t VertexId, &'t PointId>,
-    points: HashMap<&'t PointId, Point3>,
-}
-
-impl<'t> Samples<'t> {
-    fn new(geometry: &'t Topology) -> Self {
-        Self {
-            edges: geometry.edges.iter().map(|edge| (&edge.id, edge)).collect(),
-            curves: geometry
-                .curves
-                .iter()
-                .map(|curve| (&curve.id, curve))
-                .collect(),
-            vertices: geometry
-                .vertices
-                .iter()
-                .map(|vertex| (&vertex.id, &vertex.point))
-                .collect(),
-            points: geometry
-                .points
-                .iter()
-                .map(|point| (&point.id, point.position().get()))
-                .collect(),
+fn edge_samples(
+    records: &TopologyRecords<'_>,
+    edge: &EdgeId,
+) -> Result<Option<Vec<Point3>>, ResourceLimit> {
+    let Some(edge) = records.edges(edge.as_str()) else {
+        return Ok(None);
+    };
+    let mut points = Vec::new();
+    if let Some(ends) = &edge.ends {
+        for vertex in [&ends.start, &ends.end] {
+            let point = records
+                .vertices(vertex.as_str())
+                .and_then(|vertex| records.points(vertex.point.as_str()));
+            let Some(point) = point else {
+                return Ok(None);
+            };
+            points.push(point.position().get());
         }
     }
-
-    fn points(&self, edge: &EdgeId) -> Result<Option<Vec<Point3>>, ResourceLimit> {
-        let Some(edge) = self.edges.get(edge) else {
-            return Ok(None);
-        };
-        let mut points = Vec::new();
-        if let Some(ends) = &edge.ends {
-            for vertex in [&ends.start, &ends.end] {
-                let point = self
-                    .vertices
-                    .get(vertex)
-                    .and_then(|point| self.points.get(point));
-                let Some(point) = point else {
-                    return Ok(None);
-                };
-                points.push(*point);
-            }
-        }
-        let (curve, interval) = match &edge.carrier {
-            EdgeCarrier::Bounded(curve, interval) => (curve, Some(interval.endpoints())),
-            EdgeCarrier::Curve(curve) => (curve, None),
-            EdgeCarrier::Free | EdgeCarrier::Endpoints(_) => return Ok(Some(points)),
-        };
-        let Some(solved) = self
-            .curves
-            .get(curve)
-            .and_then(|curve| curve.geometry.solved())
+    let (curve, interval) = match &edge.carrier {
+        EdgeCarrier::Bounded(curve, interval) => (curve, Some(interval.endpoints())),
+        EdgeCarrier::Curve(curve) => (curve, None),
+        EdgeCarrier::Free | EdgeCarrier::Endpoints(_) => return Ok(Some(points)),
+    };
+    let Some(solved) = records
+        .curves(curve.as_str())
+        .and_then(|curve| curve.geometry.solved())
+    else {
+        return Ok(None);
+    };
+    let Some([start, end]) = interval.or_else(|| {
+        solved
+            .closed_traversal_range()
+            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+    }) else {
+        return Ok((!points.is_empty()).then_some(points));
+    };
+    for sample in 1..=EDGE_SAMPLES {
+        let at = start + (end - start) * f64::from(sample) / f64::from(EDGE_SAMPLES + 1);
+        let Some(point) = finite_or_refusal(curve_point_solved(
+            EvaluationAdmission::Standard,
+            solved,
+            at,
+        ))?
         else {
             return Ok(None);
         };
-        let Some([start, end]) = interval.or_else(|| {
-            solved
-                .closed_traversal_range()
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-        }) else {
-            return Ok((!points.is_empty()).then_some(points));
-        };
-        for sample in 1..=EDGE_SAMPLES {
-            let at = start + (end - start) * f64::from(sample) / f64::from(EDGE_SAMPLES + 1);
-            let Some(point) = finite_or_refusal(curve_point_solved(
-                EvaluationAdmission::Standard,
-                solved,
-                at,
-            ))?
-            else {
-                return Ok(None);
-            };
-            points.push(point.get());
-        }
-        Ok(Some(points))
+        points.push(point.get());
     }
+    Ok(Some(points))
 }
 
 #[cfg(test)]

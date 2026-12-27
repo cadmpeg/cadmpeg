@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Body, Sense, Shell};
 
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::failure::Outcome;
 use volume::{Member, VolumeInput};
 
@@ -38,6 +38,16 @@ pub(crate) struct BodyInput<'a, 'ir> {
     pub(crate) origins: &'a FastMap<&'ir str, Point3>,
     pub(crate) placements: &'a FastMap<&'ir str, Outcome<Placement>>,
     pub(crate) density: Option<crate::body::Density>,
+}
+
+pub(crate) fn shell_closed<'ir>(
+    owners: &Owners<'_, 'ir>,
+    faces: &FastMap<&'ir str, FaceResult<'ir>>,
+    edges: &FastMap<&'ir str, EdgeGeometry<'_>>,
+    shell: &'ir Shell,
+) -> bool {
+    !owners.stated_shell_faces(&shell.id).is_empty()
+        && closure(owners, faces, edges, shell).closed()
 }
 
 impl<'a> BodyInput<'a, '_> {

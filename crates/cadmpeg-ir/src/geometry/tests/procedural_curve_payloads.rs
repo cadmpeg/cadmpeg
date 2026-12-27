@@ -206,10 +206,7 @@ fn an_intersection_without_an_asm_record_omits_that_record() {
     use crate::geometry::procedural_curves::IntersectionAsm;
 
     let context = IntcurveSupportContext::without_discontinuities(
-        std::array::from_fn(|_| IntcurveSupportSide {
-            surface: None,
-            pcurve: None,
-        }),
+        std::array::from_fn(|_| IntcurveSupportSide::new()),
         [0.0, 1.0],
     )
     .unwrap();
@@ -223,9 +220,7 @@ fn an_intersection_without_an_asm_record_omits_that_record() {
     assert!(wire["context"].get("discontinuities").is_none());
     let stated = ProceduralCurveDefinition::Intersection {
         context,
-        asm: Some(IntersectionAsm {
-            discontinuity_flag: false,
-        }),
+        asm: Some(IntersectionAsm::DiscontinuityFlag(false)),
         cache: None,
     };
     let mut stated_wire = json::to_value(&stated).unwrap();
@@ -238,6 +233,102 @@ fn an_intersection_without_an_asm_record_omits_that_record() {
 }
 
 #[test]
+fn an_intersection_without_a_cache_first_form_loads_and_writes_its_released_shape() {
+    let wire = cadmpeg_core::json!({
+        "kind": "intersection",
+        "context": {
+            "sides": [{}, {}],
+            "parameter_range": [0.0, 1.0]
+        },
+        "asm": {"discontinuity_flag": true},
+        "cache": {"fit_tolerance": 0.5}
+    });
+    let read: ProceduralCurveDefinition = json::from_value(wire.clone()).unwrap();
+    assert!(matches!(
+        &read,
+        ProceduralCurveDefinition::Intersection {
+            asm: Some(crate::geometry::procedural_curves::IntersectionAsm::DiscontinuityFlag(true)),
+            ..
+        }
+    ));
+    assert_eq!(json::to_value(&read).unwrap()["asm"], wire["asm"]);
+
+    let mut unstated = wire;
+    unstated["asm"] = cadmpeg_core::json!({});
+    let error = json::from_value::<ProceduralCurveDefinition>(unstated)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("one of discontinuity_flag"), "{error}");
+}
+
+#[test]
+fn a_cache_first_intersection_states_its_tolerance_once_and_reverses_its_bounds() {
+    use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use crate::geometry::legacy_cache::{FitTolerance, LegacyCache};
+    use crate::geometry::procedural_curves::IntersectionAsm;
+    use crate::geometry::revision_forms::RevisionCacheForm;
+    use crate::geometry::surface_curves::CacheFirstCurveForm;
+    use crate::scalar::PositiveI64;
+
+    let form = CacheFirstCurveForm {
+        revision: PositiveI64::new(3).unwrap(),
+        cache: RevisionCacheForm::SolvedCache {
+            fit_tolerance: FitTolerance::try_new(0.5).unwrap(),
+        },
+        support_bounds: [[None; 4]; 2],
+        solved_range: [Some(0.25), None],
+        extension: 2,
+    };
+    let mut definition = ProceduralCurveDefinition::Intersection {
+        context: IntcurveSupportContext::try_new(
+            std::array::from_fn(|_| IntcurveSupportSide::new()),
+            [0.25, 1.0],
+            std::array::from_fn(|_| Vec::new()),
+        )
+        .unwrap(),
+        asm: IntersectionAsm::cache_first(form),
+        cache: None,
+    };
+    assert_eq!(definition.cache_fit_tolerance().unwrap().get(), 0.5);
+    assert!(definition
+        .set_legacy_cache(LegacyCache::try_new(0.75).unwrap())
+        .is_err());
+    definition
+        .set_cache_fit_tolerance(Some(FitTolerance::try_new(0.75).unwrap()))
+        .unwrap();
+    assert!(definition.legacy_cache().is_none());
+
+    let mut wire = json::to_value(&definition).unwrap();
+    assert_eq!(
+        json::from_value::<ProceduralCurveDefinition>(wire.clone()).unwrap(),
+        definition
+    );
+    let mut both = wire.clone();
+    both["asm"]["discontinuity_flag"] = cadmpeg_core::json!(true);
+    let error = json::from_value::<ProceduralCurveDefinition>(both)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("one of discontinuity_flag"), "{error}");
+    wire["cache"] = cadmpeg_core::json!({"fit_tolerance": 0.75});
+    let error = json::from_value::<ProceduralCurveDefinition>(wire)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("cache-first form"), "{error}");
+
+    definition.reverse_support_contexts().unwrap();
+    let ProceduralCurveDefinition::Intersection {
+        context,
+        asm: Some(IntersectionAsm::CacheFirst(form)),
+        ..
+    } = definition
+    else {
+        panic!("a cache-first intersection")
+    };
+    assert_eq!(context.parameter_range().endpoints(), [-1.0, -0.25]);
+    assert_eq!(form.to_raw().solved_range, [None, Some(-0.25)]);
+}
+
+#[test]
 fn silhouette_admission_requires_a_nondegenerate_light_direction_and_finite_draft() {
     use crate::geometry::curve_payloads::SilhouetteCurveConstruction;
     use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
@@ -247,10 +338,7 @@ fn silhouette_admission_requires_a_nondegenerate_light_direction_and_finite_draf
 
     let context = || {
         IntcurveSupportContext::try_new(
-            std::array::from_fn(|_| IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            }),
+            std::array::from_fn(|_| IntcurveSupportSide::new()),
             [0.0, 1.0],
             std::array::from_fn(|_| Vec::new()),
         )
@@ -450,10 +538,7 @@ fn degenerate_law_expressions(value: f64) -> Vec<crate::geometry::laws::LawExpre
             flags: [false; 3],
         },
         LawExpression::Edge {
-            curve: crate::geometry::lofts::LoftPathCurve {
-                id: source(),
-                endpoints: None,
-            },
+            curve: crate::geometry::lofts::LoftPathCurve::new(source()),
             parameters: [0.0, value],
         },
         LawExpression::Spline {
@@ -492,10 +577,7 @@ fn the_law_curve_admission_refuses_every_non_finite_formula_constant() {
     use crate::geometry::laws::{FiniteLawFormula, LawExpression, LawFormula};
 
     let primary = named_law(LawExpression::Edge {
-        curve: crate::geometry::lofts::LoftPathCurve {
-            id: source(),
-            endpoints: None,
-        },
+        curve: crate::geometry::lofts::LoftPathCurve::new(source()),
         parameters: [-0.5, 1.5],
     });
     let admitted = law_definition(
@@ -558,8 +640,8 @@ fn numerical_audit_finite_law_checks_edge_curve_endpoints() {
     for endpoints in [None, Some([None, Some(1.0)]), Some([Some(0.0), None])] {
         let formula = named_law(LawExpression::Edge {
             curve: LoftPathCurve {
-                id: source(),
                 endpoints,
+                ..LoftPathCurve::new(source())
             },
             parameters: [0.0, 1.0],
         });
@@ -571,8 +653,8 @@ fn numerical_audit_finite_law_checks_edge_curve_endpoints() {
             endpoints[slot] = Some(invalid);
             let formula = named_law(LawExpression::Edge {
                 curve: LoftPathCurve {
-                    id: source(),
                     endpoints: Some(endpoints),
+                    ..LoftPathCurve::new(source())
                 },
                 parameters: [0.0, 1.0],
             });

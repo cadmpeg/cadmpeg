@@ -9,8 +9,8 @@ use super::nurbs::{
 use super::SolvedSurfaceGeometry;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
-use crate::scalar::NonZeroReal;
-use crate::units::{FinitePoint3, OrthonormalFrame3};
+use crate::scalar::{NonZeroReal, PositiveLength};
+use crate::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 
 /// A cylinder, a cone, a sphere or a torus as the points
 /// `origin + ρ(v)·(cos u·x + ratio·sin u·y) + h(v)·z`.
@@ -189,7 +189,10 @@ impl RevolvedForm {
             NurbsPoleGrid::Rational { rows },
             normal_reversed,
         )?;
-        Ok(RevolvedPatch { surface, profile })
+        Ok(RevolvedPatch {
+            profile,
+            ..RevolvedPatch::new(surface)
+        })
     }
 }
 
@@ -282,6 +285,42 @@ impl From<&TorusSurface> for RevolvedForm {
         };
         Self::new(torus.center(), torus.frame(), profile)
     }
+}
+
+/// The surface that a circle in a plane through an axis sweeps about that axis:
+/// a sphere when the center is on the axis to `tolerance`, a torus beside it.
+///
+/// The angle zero is at `side` on a sphere and at the center of the circle on a
+/// torus. `None` when rounding tilts the direction to the center off the
+/// perpendicular of the axis.
+#[must_use]
+pub fn revolved_circle(
+    center: FinitePoint3,
+    radius: PositiveLength,
+    (origin, axis): (Point3, UnitVector3),
+    side: UnitVector3,
+    tolerance: f64,
+) -> Option<SolvedSurfaceGeometry> {
+    let from_origin = center.get().vector_from(origin);
+    let axial = from_origin.dot(*axis.as_raw());
+    let on_axis = origin.translated(*axis.as_raw(), axial);
+    let radial = center.get().vector_from(on_axis);
+    if radial.norm() <= tolerance {
+        let frame = OrthonormalFrame3::from_units(axis, side)?;
+        return Some(SolvedSurfaceGeometry::Sphere(SphereSurface::new(
+            center,
+            frame,
+            radius.into(),
+        )));
+    }
+    let major_radius = PositiveLength::new(radial.norm())?;
+    let (reference, _) = UnitVector3::normalized_with_length(radial)?;
+    Some(SolvedSurfaceGeometry::Torus(TorusSurface::new(
+        FinitePoint3::new(on_axis)?,
+        OrthonormalFrame3::from_units(axis, reference)?,
+        major_radius,
+        radius.into(),
+    )))
 }
 
 #[cfg(test)]

@@ -12,13 +12,12 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{u64_from_index, utf16le, utf16le_lossy, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::pmi::TextStyle;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::unknown::part::Cause;
 
-use super::shape::MILLIMETRES_PER_METRE;
 use super::walk::{Instance, Record, Shell, TextFont, UserDataKind, WalkError, Walker};
 use crate::dialect::Grammar;
 
@@ -210,29 +209,12 @@ pub(super) fn latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| char::from(b)).collect()
 }
 
-pub(super) fn utf16(bytes: &[u8]) -> String {
-    let mut view = View::over_retained(bytes);
-    let units = std::iter::from_fn(|| view.u16_le());
-    char::decode_utf16(units)
-        .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
-        .collect()
-}
-
 pub(super) fn decode_text(encoding: Option<u8>, bytes: &[u8]) -> Option<String> {
     match encoding {
         None if bytes.is_ascii() => std::str::from_utf8(bytes).ok().map(str::to_owned),
         None => None,
         Some(0) => Some(latin1(bytes)),
-        Some(5 | 8) => {
-            if !bytes.len().is_multiple_of(2) {
-                return None;
-            }
-            let mut view = View::over_retained(bytes);
-            let units = std::iter::from_fn(|| view.u16_le());
-            char::decode_utf16(units)
-                .collect::<Result<String, _>>()
-                .ok()
-        }
+        Some(5 | 8) => utf16le(bytes),
         Some(6) => {
             if !bytes.len().is_multiple_of(4) {
                 return None;
@@ -265,7 +247,14 @@ impl DecodedFont {
     }
 }
 
-pub(super) fn apply_text_font(font: &TextFont<'_>, version: (u16, u16), base: &mut DecodedFont) {
+/// Applies a font record to `base`. `unit_scale` is the millimetres per unit of
+/// the space that the text stands in.
+pub(super) fn apply_text_font(
+    font: &TextFont<'_>,
+    version: (u16, u16),
+    unit_scale: f64,
+    base: &mut DecodedFont,
+) {
     let mut view = View::over_retained(font.operands);
     let enabled = font.mask & font.value;
     if enabled & 1 != 0 {
@@ -286,7 +275,7 @@ pub(super) fn apply_text_font(font: &TextFont<'_>, version: (u16, u16), base: &m
             && size.is_finite()
             && size > 0.0
         {
-            base.height_mm = Some(f64::from(size) * MILLIMETRES_PER_METRE);
+            base.height_mm = Some(f64::from(size) * unit_scale);
         }
     }
     if enabled & 4 != 0 && view.take(5).is_none() {
@@ -394,7 +383,7 @@ fn decode_option(kind: RecordKind<'_>) -> Option<(Cow<'_, str>, bool)> {
                 Some((Cow::Owned(latin1(bytes)), true))
             }
         }
-        RecordKind::UserOptionWide(bytes) => Some((Cow::Owned(utf16(bytes)), false)),
+        RecordKind::UserOptionWide(bytes) => Some((Cow::Owned(utf16le_lossy(bytes)), false)),
         _ => None,
     }
 }
