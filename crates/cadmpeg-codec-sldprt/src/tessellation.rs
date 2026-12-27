@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `DisplayLists` descriptor tables.
 
+mod owner_index;
+
 use cadmpeg_ir::math::planar::segment::angle_in_sweep;
 use cadmpeg_ir::math::planar::{point_segment_distance, ray_crosses, segments_intersect};
 use cadmpeg_ir::units::FinitePoint2;
@@ -1176,36 +1178,42 @@ fn assign_unique_surface_owners_with_workers(
     let topology = TrimTopology::new(&ir.geometry);
     let work = WorkBudget::new(work_limit);
     let mut candidates = Vec::new();
+    let mut body_transforms = Vec::new();
     for face in &ir.geometry.faces {
         let candidate = (|| {
             let body = owners.of_face(face)?;
             if stored.contains(body) {
                 return None;
             }
-            let inverse =
-                match (topology.records.bodies(body.as_str())).and_then(|body| body.transform) {
-                    Some(transform) if transform.is_proper_rigid() => {
-                        transform.try_inverse_affine().ok()?
-                    }
-                    Some(_) => return None,
-                    None => cadmpeg_ir::transform::Transform::identity(),
-                };
-            Some(SurfaceCandidate {
-                face: &face.id,
-                body,
-                surface: &topology.records.surfaces(face.surface.as_str())?.geometry,
-                tolerance: face
-                    .tolerance
-                    .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get),
-                inverse,
-                identity_inverse: inverse == cadmpeg_ir::transform::Transform::identity(),
-                trim: None,
-                patch_boxes: None,
-            })
+            let body_transform =
+                (topology.records.bodies(body.as_str())).and_then(|body| body.transform);
+            let inverse = match body_transform {
+                Some(transform) if transform.is_proper_rigid() => {
+                    transform.try_inverse_affine().ok()?
+                }
+                Some(_) => return None,
+                None => cadmpeg_ir::transform::Transform::identity(),
+            };
+            Some((
+                SurfaceCandidate {
+                    face: &face.id,
+                    body,
+                    surface: &topology.records.surfaces(face.surface.as_str())?.geometry,
+                    tolerance: face
+                        .tolerance
+                        .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get),
+                    inverse,
+                    identity_inverse: inverse == cadmpeg_ir::transform::Transform::identity(),
+                    trim: None,
+                    patch_boxes: None,
+                },
+                body_transform,
+            ))
         })();
-        if let Some(mut candidate) = candidate {
+        if let Some((mut candidate, body_transform)) = candidate {
             candidate.trim = analytic_trim(face, candidate.surface, &topology, &work);
             candidates.push(candidate);
+            body_transforms.push(body_transform);
         }
     }
     let boxes = Schedule::default()
@@ -1219,6 +1227,8 @@ fn assign_unique_surface_owners_with_workers(
     for (candidate, boxes) in candidates.iter_mut().zip(boxes) {
         candidate.patch_boxes = boxes;
     }
+    let owner_index = owner_index::OwnerIndex::build(&candidates, &body_transforms);
+    drop(body_transforms);
 
     let solves = cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves::default();
     let target_indices: Vec<usize> = ir
@@ -1274,7 +1284,8 @@ fn assign_unique_surface_owners_with_workers(
             let committed =
                 ctx.fork_prefix_with_work(workers, wave, &work, |ctx, work, &mesh_idx| {
                     let mesh = &ir.model.tessellations[mesh_idx];
-                    find_mesh_surface_owner(ctx, mesh, &candidates, &solves, work).ok()
+                    find_mesh_surface_owner(ctx, mesh, &candidates, &owner_index, &solves, work)
+                        .ok()
                 });
             let wave_committed = committed.len();
             for (&mesh_idx, matched) in wave.iter().zip(committed) {
@@ -1303,6 +1314,7 @@ fn assign_unique_surface_owners_with_workers(
             ctx,
             &ir.model.tessellations[mesh_idx],
             &candidates,
+            &owner_index,
             &solves,
             &work,
         )?;
@@ -1334,6 +1346,7 @@ fn find_mesh_surface_owner(
     ctx: &DecodeContext<'_>,
     mesh: &cadmpeg_ir::tessellation::Tessellation,
     candidates: &[SurfaceCandidate<'_>],
+    owner_index: &owner_index::OwnerIndex,
     solves: &cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves,
     work: &WorkBudget,
 ) -> Result<MeshOwnerMatch, cadmpeg_core::CodecError> {
@@ -1346,8 +1359,22 @@ fn find_mesh_surface_owner(
     let quantization_tolerance =
         coordinate_scale * f64::from(f32::EPSILON) * DISPLAY_QUANTIZATION_ULPS
             + EPS_DISPLAY_QUANTIZATION;
+    let mut scratch = owner_index::QueryScratch::default();
+    let mut query_candidates = Vec::new();
+    if let Some(&p0) = samples.vertices.first() {
+        if !owner_index.query_exact(
+            p0,
+            quantization_tolerance,
+            work,
+            &mut scratch,
+            &mut query_candidates,
+        ) {
+            return Ok(MeshOwnerMatch::Unmatched);
+        }
+    }
     let mut fitted_on_support = Vec::new();
-    for (candidate_index, candidate) in candidates.iter().enumerate() {
+    for &candidate_index in &query_candidates {
+        let candidate = &candidates[candidate_index];
         if !work.charge() {
             break;
         }
@@ -1416,8 +1443,15 @@ fn find_mesh_surface_owner(
             }) {
                 return Ok(MeshOwnerMatch::Unmatched);
             }
-            let approximate =
-                approximate_surface_owner(ctx, &samples, candidates, quantization_tolerance, work)?;
+            let approximate = approximate_surface_owner(
+                ctx,
+                &samples,
+                candidates,
+                owner_index,
+                quantization_tolerance,
+                work,
+                &mut scratch,
+            )?;
             if work.exhausted() {
                 return Ok(MeshOwnerMatch::Unmatched);
             }
@@ -1436,62 +1470,107 @@ fn approximate_surface_owner(
     ctx: &DecodeContext<'_>,
     mesh: &MeshSamples,
     candidates: &[SurfaceCandidate<'_>],
+    owner_index: &owner_index::OwnerIndex,
     quantization_tolerance: f64,
     work: &WorkBudget,
+    scratch: &mut owner_index::QueryScratch,
 ) -> Result<Option<(usize, f64)>, cadmpeg_core::CodecError> {
     if mesh.normals.len() != mesh.vertices.len() || mesh.normals.is_empty() {
         return Ok(None);
     }
-    let mut fits = Vec::new();
     let identity_normals = mesh
         .normals
         .iter()
         .map(|_| std::cell::OnceCell::new())
         .collect::<Vec<_>>();
-    for outcome in candidates
-        .iter()
-        .enumerate()
-        .filter_map(|(index, candidate)| {
-            let mut max_residual = 0.0_f64;
-            for ((point, normal), identity_normal) in mesh
-                .vertices
-                .iter()
-                .zip(&mesh.normals)
-                .zip(&identity_normals)
-            {
-                if !work.charge() {
-                    return None;
-                }
-                let local_point = candidate.local_point(*point)?;
-                let measure =
-                    match surface_measure(ctx, candidate.surface.solved()?, local_point, None) {
-                        Ok(Some(measure)) => measure,
-                        Ok(None) => return None,
-                        Err(limit) => return Some(Err(limit)),
-                    };
-                let residual = measure.residual;
-                let surface_normal = measure.normal?;
-                let local_normal = || candidate.inverse.apply_vector(normal.get())?.unit();
-                let mesh_normal = if candidate.identity_inverse {
-                    (*identity_normal.get_or_init(local_normal))?
-                } else {
-                    local_normal()?
+    let eval_candidate = |index: usize| -> Result<Option<(usize, f64)>, cadmpeg_core::CodecError> {
+        let candidate = &candidates[index];
+        let mut max_residual = 0.0_f64;
+        for ((point, normal), identity_normal) in mesh
+            .vertices
+            .iter()
+            .zip(&mesh.normals)
+            .zip(&identity_normals)
+        {
+            if !work.charge() {
+                return Ok(None);
+            }
+            let Some(local_point) = candidate.local_point(*point) else {
+                return Ok(None);
+            };
+            let Some(surface) = candidate.surface.solved() else {
+                return Ok(None);
+            };
+            let Some(measure) = surface_measure(ctx, surface, local_point, None)? else {
+                return Ok(None);
+            };
+            let residual = measure.residual;
+            let Some(surface_normal) = measure.normal else {
+                return Ok(None);
+            };
+            let local_normal = || candidate.inverse.apply_vector(normal.get())?.unit();
+            let mesh_normal = if candidate.identity_inverse {
+                let Some(n) = *identity_normal.get_or_init(local_normal) else {
+                    return Ok(None);
                 };
-                if surface_normal.dot(mesh_normal).abs() < MIN_TESSELLATION_NORMAL_ALIGNMENT {
-                    return None;
-                }
-                max_residual = max_residual.max(residual);
+                n
+            } else {
+                let Some(n) = local_normal() else {
+                    return Ok(None);
+                };
+                n
+            };
+            if surface_normal.dot(mesh_normal).abs() < MIN_TESSELLATION_NORMAL_ALIGNMENT {
+                return Ok(None);
             }
-            if is_planar_surface(candidate.surface.solved()?)
-                && max_residual > quantization_tolerance
-            {
-                return None;
+            max_residual = max_residual.max(residual);
+        }
+        let Some(surface) = candidate.surface.solved() else {
+            return Ok(None);
+        };
+        if is_planar_surface(surface) && max_residual > quantization_tolerance {
+            return Ok(None);
+        }
+        Ok(Some((index, max_residual)))
+    };
+
+    let p0 = mesh.vertices[0];
+    let n0 = mesh.normals[0].get();
+    let seed_idx = owner_index.nearest_cylinder_seed(p0, n0, scratch);
+    let mut seed_fit = match seed_idx {
+        Some(idx) => eval_candidate(idx)?,
+        None => None,
+    };
+    let seed_bound = seed_fit.map(|(_, residual)| residual);
+    if work.exhausted() {
+        return Ok(None);
+    }
+    let mut near = Vec::new();
+    let Some(pruned) = owner_index.query_approx_candidates(
+        p0,
+        n0,
+        seed_bound,
+        quantization_tolerance,
+        scratch,
+        &mut near,
+    ) else {
+        work.exhaust();
+        return Ok(None);
+    };
+    if pruned > 0 && !work.charge_by(pruned) {
+        return Ok(None);
+    }
+    let mut fits = Vec::new();
+    for index in near {
+        if seed_idx == Some(index) {
+            if let Some(fit) = seed_fit.take() {
+                fits.push(fit);
             }
-            Some(Ok((index, max_residual)))
-        })
-    {
-        let fit = outcome?;
-        fits.push(fit);
+            continue;
+        }
+        if let Some(fit) = eval_candidate(index)? {
+            fits.push(fit);
+        }
     }
     if fits.is_empty() {
         return approximate_trimmed_surface_owner(

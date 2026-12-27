@@ -29,24 +29,29 @@ pub(in crate::decode) fn dimension_measurement_value(
     value.is_finite().then_some(value)
 }
 
-pub(in crate::decode) fn diameter_projection_loss(
+pub(in crate::decode) fn diameter_projection_losses(
     scan: &ContainerScan,
-) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    let count = scan
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    let names = scan
         .features
         .definitions
         .iter()
-        .filter_map(|definition| definition.dimensions.as_ref())
-        .flat_map(|table| &table.rows)
-        .filter(|dimension| {
+        .filter_map(|definition| Some((definition.identity.id(), definition.dimensions.as_ref()?)))
+        .flat_map(|(id, table)| table.rows.iter().map(move |dimension| (id, dimension)))
+        .filter(|(_, dimension)| {
             dimension.dimension_type == 4
                 && dimension.value.resolved().is_some()
                 && dimension_measurement_value(dimension).is_none()
         })
-        .count();
-    (count != 0).then(|| crate::loss::CreoLossCode::SectionDiameterValueUnresolved.note(format!(
-        "{count} diameter parameter(s) retain native radius values whose doubled values are not finite."
-    )))
+        .map(|(id, dimension)| format!("{id} (dimension {})", dimension.external_id))
+        .collect::<Vec<_>>();
+    crate::loss::CreoLossCode::SectionDiameterValueUnresolved
+        .notes_naming(
+            "Diameter parameters of these section definitions retain native radius values whose \
+             doubled values are not finite",
+            &names,
+        )
+        .collect()
 }
 
 pub(in super::super) fn feature_dimension_parameter_row_id(

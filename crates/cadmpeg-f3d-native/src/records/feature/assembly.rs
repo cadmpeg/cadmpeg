@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::combine::DesignExternalVersion;
+use super::combine::{DesignExternalDocument, DesignExternalSelectorHead};
 use super::hole::DesignHoleConstruction;
 use super::work_geometry::DesignWorkPointConstruction;
 use crate::records::dimensions::DesignRecipeReference;
@@ -8,6 +8,7 @@ use crate::records::identity::Located;
 use crate::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::references::DesignClassTag;
+use crate::records::serde_column::SliceColumn;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use crate::records::topology::entity_selection::SelectionSerializationForm;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -339,6 +340,14 @@ pub struct DesignQualifiedAssemblyOperand {
     pub qualifier: DesignAssemblyOperandQualifier,
 }
 
+/// Operand carriers of a legacy 421-byte `As-built` scope.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DesignAssemblyLegacyCarriers {
+    pub operands: DesignAssemblyLegacyOperands,
+    /// The stored form also states the operand frames that the carriers give.
+    pub frames_field_present: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum DesignAssemblyAlignmentForm {
     DatumEnvelope {
@@ -347,15 +356,10 @@ pub enum DesignAssemblyAlignmentForm {
     LimitsOnly {
         limits: DesignAssemblyLimits,
     },
-    SolvedOnly {
+    Solved {
         solved_frame: DesignAssemblySolvedFrame,
         limits: Option<DesignAssemblyLimits>,
-    },
-    LegacyAsBuilt421 {
-        carriers: DesignAssemblyLegacyOperands,
-        solved_frame: DesignAssemblySolvedFrame,
-        limits: Option<DesignAssemblyLimits>,
-        frames_field_present: bool,
+        carriers: Option<DesignAssemblyLegacyCarriers>,
     },
     Frames {
         frames: [DesignAssemblyOperandFrame; 2],
@@ -441,23 +445,19 @@ impl DesignAssemblyAlignment {
             DesignAssemblyAlignmentForm::Qualified(operands) => {
                 Some(operands.each_ref().map(|operand| operand.frame.clone()))
             }
-            DesignAssemblyAlignmentForm::LegacyAsBuilt421 {
+            DesignAssemblyAlignmentForm::Solved {
                 carriers,
                 solved_frame,
                 ..
-            } => carriers.frames(solved_frame).ok(),
+            } => carriers.as_ref()?.operands.frames(solved_frame).ok(),
             DesignAssemblyAlignmentForm::DatumEnvelope { .. }
-            | DesignAssemblyAlignmentForm::LimitsOnly { .. }
-            | DesignAssemblyAlignmentForm::SolvedOnly { .. } => None,
+            | DesignAssemblyAlignmentForm::LimitsOnly { .. } => None,
         }
     }
 
     pub fn solved_frame(&self) -> Option<&DesignAssemblySolvedFrame> {
         match self.form.as_ref()? {
-            DesignAssemblyAlignmentForm::SolvedOnly { solved_frame, .. }
-            | DesignAssemblyAlignmentForm::LegacyAsBuilt421 { solved_frame, .. } => {
-                Some(solved_frame)
-            }
+            DesignAssemblyAlignmentForm::Solved { solved_frame, .. } => Some(solved_frame),
             _ => None,
         }
     }
@@ -489,8 +489,7 @@ impl DesignAssemblyAlignment {
     pub fn limits(&self) -> Option<&DesignAssemblyLimits> {
         match self.form.as_ref()? {
             DesignAssemblyAlignmentForm::LimitsOnly { limits } => Some(limits),
-            DesignAssemblyAlignmentForm::SolvedOnly { limits, .. }
-            | DesignAssemblyAlignmentForm::LegacyAsBuilt421 { limits, .. } => limits.as_ref(),
+            DesignAssemblyAlignmentForm::Solved { limits, .. } => limits.as_ref(),
             _ => None,
         }
     }
@@ -641,15 +640,19 @@ impl TryFrom<DesignAssemblyAlignmentSerde> for DesignAssemblyAlignment {
                 DesignAssemblyAlignmentForm::DatumEnvelope { joint_origin_scope_record_index }
             ),
             (Some(carriers), Some(solved_frame), frames, None, limits, None) => {
-                let carriers = DesignAssemblyLegacyOperands::from_wire(carriers, &solved_frame)?;
-                let derived_frames = carriers.frames(&solved_frame)?;
+                let operands = DesignAssemblyLegacyOperands::from_wire(carriers, &solved_frame)?;
+                let derived_frames = operands.frames(&solved_frame)?;
                 if frames.as_ref().is_some_and(|frames| frames != &derived_frames) {
                     return Err("operand_frames must match legacy_operand_carriers frames".into());
                 }
-                Some(DesignAssemblyAlignmentForm::LegacyAsBuilt421 { carriers, solved_frame, limits, frames_field_present: frames.is_some() })
+                Some(DesignAssemblyAlignmentForm::Solved {
+                    solved_frame,
+                    limits,
+                    carriers: Some(DesignAssemblyLegacyCarriers { operands, frames_field_present: frames.is_some() }),
+                })
             }
             (None, Some(solved_frame), None, None, limits, None) => Some(
-                DesignAssemblyAlignmentForm::SolvedOnly { solved_frame, limits }
+                DesignAssemblyAlignmentForm::Solved { solved_frame, limits, carriers: None }
             ),
             (None, None, None, None, Some(limits), None) => Some(
                 DesignAssemblyAlignmentForm::LimitsOnly { limits }
@@ -693,8 +696,14 @@ impl Serialize for DesignAssemblyAlignment {
         let mut record = serializer.serialize_struct("DesignAssemblyAlignmentSerde", 19)?;
         record.serialize_field("angle", &self.angle.get())?;
         record.serialize_field("offset", &self.offset.map(FiniteReal::get))?;
-        record.serialize_field("owner_record_indices", &OwnerRecordIndices(&self.owners))?;
-        record.serialize_field("value_offsets", &OwnerValueOffsets(&self.owners))?;
+        record.serialize_field(
+            "owner_record_indices",
+            &SliceColumn::new(&self.owners, |owner| owner.value),
+        )?;
+        record.serialize_field(
+            "value_offsets",
+            &SliceColumn::new(&self.owners, |owner| owner.offset),
+        )?;
         match self.form.as_ref() {
             None => {}
             Some(DesignAssemblyAlignmentForm::DatumEnvelope {
@@ -708,53 +717,68 @@ impl Serialize for DesignAssemblyAlignment {
             Some(DesignAssemblyAlignmentForm::LimitsOnly { limits }) => {
                 record.serialize_field("limits", limits)?;
             }
-            Some(DesignAssemblyAlignmentForm::SolvedOnly {
+            Some(DesignAssemblyAlignmentForm::Solved {
                 solved_frame,
                 limits,
-            }) => {
-                record.serialize_field("solved_frame", solved_frame)?;
-                if let Some(limits) = limits {
-                    record.serialize_field("limits", limits)?;
-                }
-            }
-            Some(DesignAssemblyAlignmentForm::LegacyAsBuilt421 {
                 carriers,
-                solved_frame,
-                limits,
-                frames_field_present,
             }) => {
-                let frames = carriers
-                    .frames(solved_frame)
-                    .map_err(serde::ser::Error::custom)?;
-                if *frames_field_present {
-                    record.serialize_field("operand_frames", &frames)?;
+                if let Some(carriers) = carriers {
+                    let frames = carriers
+                        .operands
+                        .frames(solved_frame)
+                        .map_err(serde::ser::Error::custom)?;
+                    if carriers.frames_field_present {
+                        record.serialize_field("operand_frames", &frames)?;
+                    }
+                    let [point_frame, hole_frame] = frames;
+                    let legacy = [
+                        LegacyOperandOut {
+                            construction_record_index: carriers
+                                .operands
+                                .point
+                                .construction
+                                .point_record_index,
+                            construction_byte_offset: carriers
+                                .operands
+                                .point
+                                .construction
+                                .point_record_byte_offset,
+                            construction_class_tag: carriers
+                                .operands
+                                .point
+                                .construction_class_tag
+                                .as_str(),
+                            construction: LegacyConstructionOut::Point(
+                                &carriers.operands.point.construction,
+                            ),
+                            selection: &carriers.operands.point.selection,
+                            frame: &point_frame,
+                        },
+                        LegacyOperandOut {
+                            construction_record_index: carriers
+                                .operands
+                                .hole
+                                .construction
+                                .point_record_index,
+                            construction_byte_offset: carriers
+                                .operands
+                                .hole
+                                .construction
+                                .point_record_byte_offset,
+                            construction_class_tag: carriers
+                                .operands
+                                .hole
+                                .construction_class_tag
+                                .as_str(),
+                            construction: LegacyConstructionOut::Hole(
+                                &carriers.operands.hole.construction,
+                            ),
+                            selection: &carriers.operands.hole.selection,
+                            frame: &hole_frame,
+                        },
+                    ];
+                    record.serialize_field("legacy_operand_carriers", &legacy)?;
                 }
-                let [point_frame, hole_frame] = frames;
-                let legacy = [
-                    LegacyOperandOut {
-                        construction_record_index: carriers.point.construction.point_record_index,
-                        construction_byte_offset: carriers
-                            .point
-                            .construction
-                            .point_record_byte_offset,
-                        construction_class_tag: carriers.point.construction_class_tag.as_str(),
-                        construction: LegacyConstructionOut::Point(&carriers.point.construction),
-                        selection: &carriers.point.selection,
-                        frame: &point_frame,
-                    },
-                    LegacyOperandOut {
-                        construction_record_index: carriers.hole.construction.point_record_index,
-                        construction_byte_offset: carriers
-                            .hole
-                            .construction
-                            .point_record_byte_offset,
-                        construction_class_tag: carriers.hole.construction_class_tag.as_str(),
-                        construction: LegacyConstructionOut::Hole(&carriers.hole.construction),
-                        selection: &carriers.hole.selection,
-                        frame: &hole_frame,
-                    },
-                ];
-                record.serialize_field("legacy_operand_carriers", &legacy)?;
                 record.serialize_field("solved_frame", solved_frame)?;
                 if let Some(limits) = limits {
                     record.serialize_field("limits", limits)?;
@@ -809,22 +833,6 @@ impl Serialize for DesignAssemblyAlignment {
     }
 }
 
-struct OwnerRecordIndices<'a>(&'a [Located<u32>]);
-
-impl Serialize for OwnerRecordIndices<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|owner| &owner.value))
-    }
-}
-
-struct OwnerValueOffsets<'a>(&'a [Located<u32>]);
-
-impl Serialize for OwnerValueOffsets<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|owner| &owner.offset))
-    }
-}
-
 #[derive(Serialize)]
 struct LegacyOperandOut<'a> {
     construction_record_index: u32,
@@ -873,8 +881,7 @@ pub enum DesignAssemblyAxialOperandTarget {
 }
 
 /// Persistent connector identity carried by one axial assembly selector.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "DesignAssemblyAxialSelectorIdentityWire")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesignAssemblyAxialSelectorIdentity {
     /// Axis record named by the operand construction carrier.
     pub axis_record_index: u32,
@@ -900,36 +907,14 @@ pub struct DesignAssemblyAxialSelectorIdentity {
     pub nested_record_index: u32,
     /// Byte offset of `nested_record_index`.
     pub nested_record_index_offset: u64,
-    /// Asset GUID of the enclosing selector.
-    pub selector_asset_id: DesignRelaxedGuidText,
-    /// Byte offset of `selector_asset_id`.
-    pub selector_asset_id_offset: u64,
-    /// Context GUID of the enclosing selector.
-    pub selector_context_id: DesignRelaxedGuidText,
-    /// Byte offset of `selector_context_id`.
-    pub selector_context_id_offset: u64,
-    /// Axis-specific same-segment occurrence reference.
-    pub occurrence_reference: u64,
-    /// Byte offset of `occurrence_reference`.
-    pub occurrence_reference_offset: u64,
+    #[serde(flatten)]
+    pub selector: DesignExternalSelectorHead,
     /// Entity reference of the selected object in the referenced document.
     pub external_object_reference: u64,
     /// Byte offset of `external_object_reference`.
     pub external_object_reference_offset: u64,
-    /// Segment carried by the cross-document object reference.
-    pub external_segment: u32,
-    /// Byte offset of `external_segment`.
-    pub external_segment_offset: u64,
-    /// Asset GUID carried by the cross-document object reference.
-    pub external_asset_id: DesignRelaxedGuidText,
-    /// Byte offset of `external_asset_id`.
-    pub external_asset_id_offset: u64,
-    /// Link name carried by the cross-document object reference.
-    pub external_link_name: String,
-    /// Byte offset of `external_link_name`.
-    pub external_link_name_offset: u64,
-    /// Located property key and referenced-document version identity.
-    pub external_version: Option<DesignExternalVersion>,
+    #[serde(flatten)]
+    pub document: DesignExternalDocument,
     /// Embedded record that carries the selected occurrence role.
     pub role_record_index: u32,
     /// Dynamic class of the occurrence-role record.
@@ -942,328 +927,41 @@ pub struct DesignAssemblyAxialSelectorIdentity {
     pub occurrence_role_offset: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct DesignAssemblyAxialSelectorIdentityWire {
-    /// Axis record named by the operand construction carrier.
-    axis_record_index: u32,
-    /// Dynamic class of the axis record's primary indexed header.
-    axis_class_tag: String,
-    /// Byte offset of the axis record's primary indexed header.
-    axis_byte_offset: u64,
-    /// Dynamic class of the axis record's paired indexed header.
-    axis_paired_class_tag: String,
-    /// Byte offset of the axis record's paired indexed header.
-    axis_paired_byte_offset: u64,
-    /// Selector record three indices after the axis record.
-    selector_record_index: u32,
-    /// Dynamic class of the selector record's primary indexed header.
-    selector_class_tag: String,
-    /// Byte offset of the selector record's primary indexed header.
-    selector_byte_offset: u64,
-    /// Dynamic class of the selector record's paired indexed header.
-    selector_paired_class_tag: String,
-    /// Byte offset of the selector record's paired indexed header.
-    selector_paired_byte_offset: u64,
-    /// Nested record named by the selector prefix.
-    nested_record_index: u32,
-    /// Byte offset of `nested_record_index`.
-    nested_record_index_offset: u64,
-    /// Asset GUID of the enclosing selector.
-    selector_asset_id: DesignRelaxedGuidText,
-    /// Byte offset of `selector_asset_id`.
-    selector_asset_id_offset: u64,
-    /// Context GUID of the enclosing selector.
-    selector_context_id: DesignRelaxedGuidText,
-    /// Byte offset of `selector_context_id`.
-    selector_context_id_offset: u64,
-    /// Axis-specific same-segment occurrence reference.
-    occurrence_reference: u64,
-    /// Byte offset of `occurrence_reference`.
-    occurrence_reference_offset: u64,
-    /// Entity reference of the selected object in the referenced document.
-    external_object_reference: u64,
-    /// Byte offset of `external_object_reference`.
-    external_object_reference_offset: u64,
-    /// Segment carried by the cross-document object reference.
-    external_segment: u32,
-    /// Byte offset of `external_segment`.
-    external_segment_offset: u64,
-    /// Asset GUID carried by the cross-document object reference.
-    external_asset_id: DesignRelaxedGuidText,
-    /// Byte offset of `external_asset_id`.
-    external_asset_id_offset: u64,
-    /// Link name carried by the cross-document object reference.
-    external_link_name: String,
-    /// Byte offset of `external_link_name`.
-    external_link_name_offset: u64,
-    /// Optional property key preceding the version identity.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_external_property_key"
-    )]
-    external_property_key: Option<DesignRelaxedGuidText>,
-    /// Byte offset of `external_property_key` when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_external_property_key_offset"
-    )]
-    external_property_key_offset: Option<u64>,
-    /// Optional referenced-document version identity.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_external_version_urn"
-    )]
-    external_version_urn: Option<String>,
-    /// Byte offset of `external_version_urn` when present.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_external_version_urn_offset"
-    )]
-    external_version_urn_offset: Option<u64>,
-    /// Embedded record that carries the selected occurrence role.
-    role_record_index: u32,
-    /// Dynamic class of the occurrence-role record.
-    role_class_tag: String,
-    /// Byte offset of the occurrence-role record's indexed header.
-    role_byte_offset: u64,
-    /// Occurrence-role GUID joining this selector to a component insertion.
-    occurrence_role: DesignRelaxedGuidText,
-    /// Byte offset of `occurrence_role`.
-    occurrence_role_offset: u64,
-}
-
-#[derive(Serialize)]
-struct DesignAssemblyAxialSelectorIdentityWireRef<'a> {
-    axis_record_index: u32,
-    axis_class_tag: &'a str,
-    axis_byte_offset: u64,
-    axis_paired_class_tag: &'a str,
-    axis_paired_byte_offset: u64,
-    selector_record_index: u32,
-    selector_class_tag: &'a str,
-    selector_byte_offset: u64,
-    selector_paired_class_tag: &'a str,
-    selector_paired_byte_offset: u64,
-    nested_record_index: u32,
-    nested_record_index_offset: u64,
-    selector_asset_id: &'a DesignRelaxedGuidText,
-    selector_asset_id_offset: u64,
-    selector_context_id: &'a DesignRelaxedGuidText,
-    selector_context_id_offset: u64,
-    occurrence_reference: u64,
-    occurrence_reference_offset: u64,
-    external_object_reference: u64,
-    external_object_reference_offset: u64,
-    external_segment: u32,
-    external_segment_offset: u64,
-    external_asset_id: &'a DesignRelaxedGuidText,
-    external_asset_id_offset: u64,
-    external_link_name: &'a str,
-    external_link_name_offset: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    external_property_key: Option<&'a DesignRelaxedGuidText>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    external_property_key_offset: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    external_version_urn: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    external_version_urn_offset: Option<u64>,
-    role_record_index: u32,
-    role_class_tag: &'a str,
-    role_byte_offset: u64,
-    occurrence_role: &'a DesignRelaxedGuidText,
-    occurrence_role_offset: u64,
-}
-
-impl<'a> From<&'a DesignAssemblyAxialSelectorIdentity>
-    for DesignAssemblyAxialSelectorIdentityWireRef<'a>
-{
-    fn from(record: &'a DesignAssemblyAxialSelectorIdentity) -> Self {
-        Self {
-            axis_record_index: record.axis_record_index,
-            axis_class_tag: record.axis_class_tag.as_str(),
-            axis_byte_offset: record.axis_byte_offset,
-            axis_paired_class_tag: record.axis_paired_class_tag.as_str(),
-            axis_paired_byte_offset: record.axis_paired_byte_offset,
-            selector_record_index: record.selector_record_index,
-            selector_class_tag: record.selector_class_tag.as_str(),
-            selector_byte_offset: record.selector_byte_offset,
-            selector_paired_class_tag: record.selector_paired_class_tag.as_str(),
-            selector_paired_byte_offset: record.selector_paired_byte_offset,
-            nested_record_index: record.nested_record_index,
-            nested_record_index_offset: record.nested_record_index_offset,
-            selector_asset_id: &record.selector_asset_id,
-            selector_asset_id_offset: record.selector_asset_id_offset,
-            selector_context_id: &record.selector_context_id,
-            selector_context_id_offset: record.selector_context_id_offset,
-            occurrence_reference: record.occurrence_reference,
-            occurrence_reference_offset: record.occurrence_reference_offset,
-            external_object_reference: record.external_object_reference,
-            external_object_reference_offset: record.external_object_reference_offset,
-            external_segment: record.external_segment,
-            external_segment_offset: record.external_segment_offset,
-            external_asset_id: &record.external_asset_id,
-            external_asset_id_offset: record.external_asset_id_offset,
-            external_link_name: record.external_link_name.as_str(),
-            external_link_name_offset: record.external_link_name_offset,
-            external_property_key: record
-                .external_version
-                .as_ref()
-                .map(|v| &v.property_key.value),
-            external_property_key_offset: record
-                .external_version
-                .as_ref()
-                .map(|v| v.property_key.offset),
-            external_version_urn: record
-                .external_version
-                .as_ref()
-                .map(|v| v.version_urn.value.as_str()),
-            external_version_urn_offset: record
-                .external_version
-                .as_ref()
-                .map(|v| v.version_urn.offset),
-            role_record_index: record.role_record_index,
-            role_class_tag: record.role_class_tag.as_str(),
-            role_byte_offset: record.role_byte_offset,
-            occurrence_role: &record.occurrence_role,
-            occurrence_role_offset: record.occurrence_role_offset,
-        }
-    }
-}
-
-impl Serialize for DesignAssemblyAxialSelectorIdentity {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        DesignAssemblyAxialSelectorIdentityWireRef::from(self).serialize(serializer)
-    }
-}
-
-impl TryFrom<DesignAssemblyAxialSelectorIdentityWire> for DesignAssemblyAxialSelectorIdentity {
-    type Error = String;
-    fn try_from(wire: DesignAssemblyAxialSelectorIdentityWire) -> Result<Self, Self::Error> {
-        Ok(Self {
-            axis_record_index: wire.axis_record_index,
-            axis_class_tag: wire.axis_class_tag.try_into().map_err(|error| format!("axis_class_tag: {error}"))?,
-            axis_byte_offset: wire.axis_byte_offset,
-            axis_paired_class_tag: wire.axis_paired_class_tag.try_into().map_err(|error| format!("axis_paired_class_tag: {error}"))?,
-            axis_paired_byte_offset: wire.axis_paired_byte_offset,
-            selector_record_index: wire.selector_record_index,
-            selector_class_tag: wire.selector_class_tag.try_into().map_err(|error| format!("selector_class_tag: {error}"))?,
-            selector_byte_offset: wire.selector_byte_offset,
-            selector_paired_class_tag: wire.selector_paired_class_tag.try_into().map_err(|error| format!("selector_paired_class_tag: {error}"))?,
-            selector_paired_byte_offset: wire.selector_paired_byte_offset,
-            nested_record_index: wire.nested_record_index,
-            nested_record_index_offset: wire.nested_record_index_offset,
-            selector_asset_id: wire.selector_asset_id,
-            selector_asset_id_offset: wire.selector_asset_id_offset,
-            selector_context_id: wire.selector_context_id,
-            selector_context_id_offset: wire.selector_context_id_offset,
-            occurrence_reference: wire.occurrence_reference,
-            occurrence_reference_offset: wire.occurrence_reference_offset,
-            external_object_reference: wire.external_object_reference,
-            external_object_reference_offset: wire.external_object_reference_offset,
-            external_segment: wire.external_segment,
-            external_segment_offset: wire.external_segment_offset,
-            external_asset_id: wire.external_asset_id,
-            external_asset_id_offset: wire.external_asset_id_offset,
-            external_link_name: wire.external_link_name,
-            external_link_name_offset: wire.external_link_name_offset,
-            external_version: match (wire.external_property_key, wire.external_property_key_offset, wire.external_version_urn, wire.external_version_urn_offset) {
-                (None, None, None, None) => None,
-                (Some(key), Some(key_offset), Some(urn), Some(urn_offset)) => Some(DesignExternalVersion { property_key: Located { value: key, offset: key_offset }, version_urn: Located { value: urn, offset: urn_offset } }),
-                _ => return Err("external_property_key, external_property_key_offset, external_version_urn and external_version_urn_offset must occur together".into()),
-            },
-            role_record_index: wire.role_record_index,
-            role_class_tag: wire.role_class_tag.try_into().map_err(|error| format!("role_class_tag: {error}"))?,
-            role_byte_offset: wire.role_byte_offset,
-            occurrence_role: wire.occurrence_role,
-            occurrence_role_offset: wire.occurrence_role_offset,
-        })
-    }
-}
-
-#[cfg(test)]
-impl From<DesignAssemblyAxialSelectorIdentity> for DesignAssemblyAxialSelectorIdentityWire {
-    fn from(record: DesignAssemblyAxialSelectorIdentity) -> Self {
-        Self {
-            axis_record_index: record.axis_record_index,
-            axis_class_tag: record.axis_class_tag.into(),
-            axis_byte_offset: record.axis_byte_offset,
-            axis_paired_class_tag: record.axis_paired_class_tag.into(),
-            axis_paired_byte_offset: record.axis_paired_byte_offset,
-            selector_record_index: record.selector_record_index,
-            selector_class_tag: record.selector_class_tag.into(),
-            selector_byte_offset: record.selector_byte_offset,
-            selector_paired_class_tag: record.selector_paired_class_tag.into(),
-            selector_paired_byte_offset: record.selector_paired_byte_offset,
-            nested_record_index: record.nested_record_index,
-            nested_record_index_offset: record.nested_record_index_offset,
-            selector_asset_id: record.selector_asset_id,
-            selector_asset_id_offset: record.selector_asset_id_offset,
-            selector_context_id: record.selector_context_id,
-            selector_context_id_offset: record.selector_context_id_offset,
-            occurrence_reference: record.occurrence_reference,
-            occurrence_reference_offset: record.occurrence_reference_offset,
-            external_object_reference: record.external_object_reference,
-            external_object_reference_offset: record.external_object_reference_offset,
-            external_segment: record.external_segment,
-            external_segment_offset: record.external_segment_offset,
-            external_asset_id: record.external_asset_id,
-            external_asset_id_offset: record.external_asset_id_offset,
-            external_link_name: record.external_link_name,
-            external_link_name_offset: record.external_link_name_offset,
-            external_property_key: record
-                .external_version
-                .as_ref()
-                .map(|version| version.property_key.value.clone()),
-            external_property_key_offset: record
-                .external_version
-                .as_ref()
-                .map(|version| version.property_key.offset),
-            external_version_urn: record
-                .external_version
-                .as_ref()
-                .map(|version| version.version_urn.value.clone()),
-            external_version_urn_offset: record
-                .external_version
-                .as_ref()
-                .map(|version| version.version_urn.offset),
-            role_record_index: record.role_record_index,
-            role_class_tag: record.role_class_tag.into(),
-            role_byte_offset: record.role_byte_offset,
-            occurrence_role: record.occurrence_role,
-            occurrence_role_offset: record.occurrence_role_offset,
-        }
-    }
-}
-
 impl DesignAssemblyAxialSelectorIdentity {
+    /// The offset after the external reference, when every column follows the
+    /// one before it.
+    pub fn reference_end(&self) -> Result<u64, String> {
+        self.selector.reference_end(
+            Located {
+                value: self.external_object_reference,
+                offset: self.external_object_reference_offset,
+            },
+            &self.document,
+        )
+    }
+
     pub fn selects_same_object(&self, other: &Self) -> bool {
-        self.selector_asset_id
-            .as_str()
-            .eq_ignore_ascii_case(other.selector_asset_id.as_str())
-            && self
-                .selector_context_id
-                .as_str()
-                .eq_ignore_ascii_case(other.selector_context_id.as_str())
-            && self.external_object_reference == other.external_object_reference
-            && self.external_segment == other.external_segment
-            && self
-                .external_asset_id
-                .as_str()
-                .eq_ignore_ascii_case(other.external_asset_id.as_str())
-            && self.external_link_name == other.external_link_name
-            && match (&self.external_version, &other.external_version) {
+        let same_guid = |first: &DesignRelaxedGuidText, second: &DesignRelaxedGuidText| {
+            first.as_str().eq_ignore_ascii_case(second.as_str())
+        };
+        let (document, other_document) = (&self.document, &other.document);
+        same_guid(
+            &self.selector.selector_asset_id,
+            &other.selector.selector_asset_id,
+        ) && same_guid(
+            &self.selector.selector_context_id,
+            &other.selector.selector_context_id,
+        ) && self.external_object_reference == other.external_object_reference
+            && document.external_segment == other_document.external_segment
+            && same_guid(
+                &document.external_asset_id,
+                &other_document.external_asset_id,
+            )
+            && document.external_link_name == other_document.external_link_name
+            && match (&document.external_version, &other_document.external_version) {
                 (None, None) => true,
                 (Some(first), Some(second)) => {
-                    first
-                        .property_key
-                        .value
-                        .as_str()
-                        .eq_ignore_ascii_case(second.property_key.value.as_str())
+                    same_guid(&first.property_key.value, &second.property_key.value)
                         && first.version_urn.value == second.version_urn.value
                 }
                 _ => false,
@@ -1322,32 +1020,7 @@ pub struct DesignAssemblyOperandPath {
     identity_pair_words: Vec<Located<u32>>,
 }
 
-struct PathGuidValues<'a, T>(&'a [Located<T>]);
-struct PathGuidOffsets<'a, T>(&'a [Located<T>]);
-
-impl<T> PathGuidValues<'_, T> {
-    fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl<T> PathGuidOffsets<'_, T> {
-    fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
-
-impl<T: Serialize> Serialize for PathGuidValues<'_, T> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|guid| &guid.value))
-    }
-}
-
-impl<T> Serialize for PathGuidOffsets<'_, T> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(self.0.iter().map(|guid| guid.offset))
-    }
-}
+type LocatedColumn<'a, T, U> = SliceColumn<'a, Located<T>, U>;
 
 #[derive(Serialize)]
 struct DesignAssemblyOperandPathRef<'a> {
@@ -1357,22 +1030,22 @@ struct DesignAssemblyOperandPathRef<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     type_guid: Option<&'a DesignRelaxedGuidText>,
     byte_offset: u64,
-    occurrence_guids: PathGuidValues<'a, DesignOccurrenceKey>,
-    occurrence_guid_offsets: PathGuidOffsets<'a, DesignOccurrenceKey>,
-    #[serde(skip_serializing_if = "PathGuidValues::is_empty")]
-    identity_guids: PathGuidValues<'a, DesignRelaxedGuidText>,
-    #[serde(skip_serializing_if = "PathGuidOffsets::is_empty")]
-    identity_guid_offsets: PathGuidOffsets<'a, DesignRelaxedGuidText>,
-    #[serde(skip_serializing_if = "PathGuidValues::is_empty")]
-    occurrence_list_keys: PathGuidValues<'a, DesignOccurrenceKey>,
-    #[serde(skip_serializing_if = "PathGuidOffsets::is_empty")]
-    occurrence_list_key_offsets: PathGuidOffsets<'a, DesignOccurrenceKey>,
+    occurrence_guids: LocatedColumn<'a, DesignOccurrenceKey, &'a DesignOccurrenceKey>,
+    occurrence_guid_offsets: LocatedColumn<'a, DesignOccurrenceKey, u64>,
+    #[serde(skip_serializing_if = "SliceColumn::is_empty")]
+    identity_guids: LocatedColumn<'a, DesignRelaxedGuidText, &'a DesignRelaxedGuidText>,
+    #[serde(skip_serializing_if = "SliceColumn::is_empty")]
+    identity_guid_offsets: LocatedColumn<'a, DesignRelaxedGuidText, u64>,
+    #[serde(skip_serializing_if = "SliceColumn::is_empty")]
+    occurrence_list_keys: LocatedColumn<'a, DesignOccurrenceKey, &'a DesignOccurrenceKey>,
+    #[serde(skip_serializing_if = "SliceColumn::is_empty")]
+    occurrence_list_key_offsets: LocatedColumn<'a, DesignOccurrenceKey, u64>,
     #[serde(skip_serializing_if = "<[usize]>::is_empty")]
     occurrence_list_lengths: &'a [usize],
-    #[serde(skip_serializing_if = "PathGuidValues::is_empty")]
-    identity_pair_words: PathGuidValues<'a, u32>,
-    #[serde(skip_serializing_if = "PathGuidOffsets::is_empty")]
-    identity_pair_word_offsets: PathGuidOffsets<'a, u32>,
+    #[serde(skip_serializing_if = "SliceColumn::is_empty")]
+    identity_pair_words: LocatedColumn<'a, u32, &'a u32>,
+    #[serde(skip_serializing_if = "SliceColumn::is_empty")]
+    identity_pair_word_offsets: LocatedColumn<'a, u32, u64>,
 }
 
 impl Serialize for DesignAssemblyOperandPath {
@@ -1389,15 +1062,17 @@ impl Serialize for DesignAssemblyOperandPath {
             class_tag: self.class_tag.as_str(),
             type_guid: self.type_guid.as_ref(),
             byte_offset: self.byte_offset,
-            occurrence_guids: PathGuidValues(&self.occurrence_guids),
-            occurrence_guid_offsets: PathGuidOffsets(&self.occurrence_guids),
-            identity_guids: PathGuidValues(&self.identity_guids),
-            identity_guid_offsets: PathGuidOffsets(&self.identity_guids),
-            occurrence_list_keys: PathGuidValues(&keys),
-            occurrence_list_key_offsets: PathGuidOffsets(&keys),
+            occurrence_guids: SliceColumn::new(&self.occurrence_guids, |row| &row.value),
+            occurrence_guid_offsets: SliceColumn::new(&self.occurrence_guids, |row| row.offset),
+            identity_guids: SliceColumn::new(&self.identity_guids, |row| &row.value),
+            identity_guid_offsets: SliceColumn::new(&self.identity_guids, |row| row.offset),
+            occurrence_list_keys: SliceColumn::new(&keys, |row| &row.value),
+            occurrence_list_key_offsets: SliceColumn::new(&keys, |row| row.offset),
             occurrence_list_lengths: &lengths,
-            identity_pair_words: PathGuidValues(&self.identity_pair_words),
-            identity_pair_word_offsets: PathGuidOffsets(&self.identity_pair_words),
+            identity_pair_words: SliceColumn::new(&self.identity_pair_words, |row| &row.value),
+            identity_pair_word_offsets: SliceColumn::new(&self.identity_pair_words, |row| {
+                row.offset
+            }),
         }
         .serialize(serializer)
     }
@@ -1487,10 +1162,11 @@ impl DesignAssemblyOperandPath {
             Some(_) => return Err("type_guid names no occurrence-path record type".into()),
             None => false,
         };
-        let legacy_pair = matches!(
-            (link.locator_class_tag.as_str(), class_tag.as_str()),
-            ("363", "386") | ("378", "359")
-        );
+        let legacy_pair = !typed
+            && matches!(
+                (link.locator_class_tag.as_str(), class_tag.as_str()),
+                ("363", "386") | ("378", "359")
+            );
         if occurrence_guids.is_empty() || (legacy_pair && occurrence_guids.len() != 1) {
             return Err("occurrence_guids has invalid assembly path arity".into());
         }
@@ -1512,7 +1188,7 @@ impl DesignAssemblyOperandPath {
         if !identity_arity {
             return Err("identity_guids has invalid assembly path class arity".into());
         }
-        let follows_byte_offset = !legacy_pair && class_tag.as_str() != "412";
+        let follows_byte_offset = typed || (!legacy_pair && class_tag.as_str() != "412");
         for (field, offsets) in [
             (
                 "occurrence_guids",
@@ -1861,24 +1537,4 @@ cadmpeg_core::named_optional_field!(
     deserialize_joint_origin_scope_record_index,
     u32,
     "joint_origin_scope_record_index"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_external_property_key,
-    DesignRelaxedGuidText,
-    "external_property_key"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_external_property_key_offset,
-    u64,
-    "external_property_key_offset"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_external_version_urn,
-    String,
-    "external_version_urn"
-);
-cadmpeg_core::named_optional_field!(
-    deserialize_external_version_urn_offset,
-    u64,
-    "external_version_urn_offset"
 );

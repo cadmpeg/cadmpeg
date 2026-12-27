@@ -6,7 +6,7 @@ use crate::wire::compact_unsigned::CompactUnsigned;
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
 
 use super::allocation::AllocationJournal;
-use super::records::class25::{Class25Operand, Class25ParameterMap};
+use super::records::class25::Class25ParameterMap;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Class25Representations<'a> {
@@ -28,7 +28,7 @@ pub(crate) fn class25_representations<'a>(
 fn curve_representation<'a>(
     journal: &AllocationJournal<'a>,
     origin: usize,
-    operand: Class25Operand,
+    operand: AllocationReference,
 ) -> Option<&'a ConsolidatedRecord> {
     let is_curve_rep = |target: &ConsolidatedRecord| {
         matches!(
@@ -37,14 +37,9 @@ fn curve_representation<'a>(
                 | (ConsolidatedFamily::B, 0x18 | 0x19 | 0x20 | 0x21)
         )
     };
-    let target = journal.resolve_reference(
-        origin,
-        AllocationReference {
-            value: operand.value,
-            encoding: operand.encoding,
-        },
-    )?;
-    is_curve_rep(target).then_some(target)
+    journal
+        .resolve_reference(origin, operand)
+        .filter(|target| is_curve_rep(target))
 }
 
 pub(crate) fn b18_support<'a>(

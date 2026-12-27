@@ -8,6 +8,7 @@ mod archive_states;
 mod body_appearances;
 mod body_display;
 mod body_map_selectors;
+mod body_presentation_owners;
 mod body_reference_tails;
 mod cam;
 mod cc0_controller;
@@ -206,7 +207,8 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
 }
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

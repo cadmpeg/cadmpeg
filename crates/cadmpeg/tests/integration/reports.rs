@@ -378,7 +378,7 @@ fn every_command_that_loads_a_cadir_document_names_its_stale_sidecar() {
     let cadir = cube_with_stale_sidecar(dir.path());
     let document =
         cadmpeg_ir::CadIr::from_json(&fs::read_to_string(&cadir).unwrap()).expect("fixture");
-    let validation = cadmpeg_ir::validate_neutral(&document).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(&document).unwrap();
     assert!(!validation.findings.is_empty());
     let check_report = dir.path().join("check.json");
     fs::write(

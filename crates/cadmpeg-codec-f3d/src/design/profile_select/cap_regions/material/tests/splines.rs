@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Regions with a spline on their boundary.
 
-use super::{block, body, lines, names, regions_between, regions_with_names, sketch, Block};
+use super::{block, body, lines, names, picked_regions, regions_with_names, sketch, Block};
 use crate::design::extrude_travel::{TravelEnd, TravelSides};
 use crate::design::profile_select::ring_names::RingNames;
 use crate::design::profiles::SketchProfileRegion;
@@ -51,7 +51,7 @@ fn cut(far: f64) -> Option<Vec<BTreeSet<String>>> {
         DesignExtrudeOperation::Cut,
         TravelSides::One(TravelEnd::ThroughAll),
     );
-    let regions = regions_between(&cells(), states, &through)?;
+    let regions = picked_regions(&cells(), states, &through)?;
     Some(
         regions
             .iter()

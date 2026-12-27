@@ -7,21 +7,30 @@ use crate::schema::{attribute, token, Issues};
 use crate::stage::{Prim, Stage};
 
 const BINDING: &str = "material:binding";
+pub(crate) const PREVIEW_SURFACE: &str = "UsdPreviewSurface";
+pub(crate) const OPEN_PBR_SURFACE: &str = "ND_open_pbr_surface_surfaceshader";
 /// The surface shaders whose inputs the model reads, by `info:id`
 /// (spec §15.3, §15.4).
 pub(crate) const SURFACE_IDS: &[&str] = &[
-    "UsdPreviewSurface",
-    "ND_UsdPreviewSurface_surfaceshader",
-    "ND_open_pbr_surface_surfaceshader",
+    PREVIEW_SURFACE,
+    OPEN_PBR_SURFACE,
     "ND_standard_surface_surfaceshader",
     "ND_standard_surface_surfaceshader_100",
+    "ND_UsdPreviewSurface_surfaceshader",
+];
+/// The `MaterialX` surface shaders whose inputs the model reads.
+pub(crate) const MATERIALX_SURFACES: &[&str] = &[
+    OPEN_PBR_SURFACE,
+    "ND_standard_surface_surfaceshader",
+    "ND_standard_surface_surfaceshader_100",
+    "ND_UsdPreviewSurface_surfaceshader",
 ];
 /// The MDL materials whose inputs the model reads, by subidentifier
 /// (spec §15.5).
 pub(crate) const MDL_SURFACES: &[&str] = &["OmniPBR", "OmniPBR_ClearCoat"];
 /// Inputs that mark another MDL material as one with the `OmniPBR`
 /// parameters, such as a preset of an MDL material library (spec §15.5).
-const OMNI_PBR_INPUTS: &[&str] = &[
+pub(crate) const OMNI_PBR_INPUTS: &[&str] = &[
     "diffuse_color_constant",
     "diffuse_tint",
     "diffuse_texture",
