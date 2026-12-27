@@ -410,6 +410,65 @@ fn reports_feature_output_only_when_no_design_state_names_it() {
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code, code);
     assert!(losses[0].message.contains(body.as_str()));
+    let mut stored = ir.ir.clone();
+    let mut delta = cadmpeg_ir::design::evaluation::StateDelta::default();
+    delta.records.bodies.push(cadmpeg_ir::topology::Body {
+        id: body.clone(),
+        kind: cadmpeg_ir::topology::BodyKind::Solid,
+        transform: None,
+        name: None,
+        color: None,
+        visible: None,
+        unstated: None,
+    });
+    stored
+        .design
+        .evaluations
+        .push(cadmpeg_ir::design::evaluation::Evaluation {
+            id: mint("inventor:design:evaluation#result"),
+            scope: ir.model.product_definitions[0].id.clone(),
+            configuration: None,
+            of: cadmpeg_ir::design::refs::Evaluated::State(Position::After(Member::Feature(
+                node.id.clone(),
+            ))),
+            status: EvaluationStatus::Current,
+            content: Some(cadmpeg_ir::design::evaluation::StateContent {
+                base: cadmpeg_ir::design::evaluation::StateBase::Empty,
+                delta,
+            }),
+            native_ref: None,
+        });
+    let held = crate::feature::history_bodies::HeldBody {
+        id: mint("inventor:native:held#result"),
+        feature: node.id.clone(),
+        role: crate::feature::history_bodies::Role::Result,
+        result_key_absent: false,
+        slot: body.clone(),
+        ordinal: 0,
+        identifier: 0,
+        stated: true,
+    };
+    for (max_state_chain_depth, unread) in [(1, 0), (0, 1)] {
+        losses.clear();
+        omissions::charge(
+            &cadmpeg_core::decode::ResourceLimits {
+                max_state_chain_depth,
+                ..cadmpeg_core::decode::ResourceLimits::default()
+            },
+            cadmpeg_ir::codec::Codec::native_token(&crate::InventorCodec),
+            &stored,
+            reads,
+            (std::slice::from_ref(&result), &bodies),
+            std::slice::from_ref(&held),
+            omissions::ResultKeys {
+                history: &[],
+                body_keys: &[],
+                sole_part_key: None,
+            },
+            &mut losses,
+        );
+        assert_eq!(losses.len(), unread, "{max_state_chain_depth}");
+    }
     ir.ir.design.features[0].definition.operation = FeatureOperation::Stored {
         bodies: Some(vec![body]),
         tessellations: Vec::new(),

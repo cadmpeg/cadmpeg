@@ -1023,3 +1023,58 @@ fn sort_arenas(ir: &mut CadIr) {
         ir.model.pmi,
     );
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{prune_orphaned_prototypes, CadIr, HashSet, OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::examples::unit_cube;
+    use cadmpeg_ir::products::{Occurrence, ProductDefinition, Storage};
+
+    #[test]
+    fn a_body_that_stays_keeps_a_closed_radial_ring_without_the_dropped_body() {
+        let mut ir = unit_cube().expect("the example builds");
+        let twin = ir
+            .to_canonical_json()
+            .expect("the example has a text")
+            .replace("synthetic:cube:", "synthetic:twin:");
+        let twin = CadIr::from_json(&twin).expect("the text reads").geometry;
+        let own = ir.geometry.coedges.len();
+        let edge = ir.geometry.coedges[0].edge.clone();
+        ir.geometry.append(twin);
+        ir.geometry.coedges[own].edge = edge;
+        let after = ir.geometry.coedges[0].radial_next.clone();
+        let beyond = std::mem::replace(&mut ir.geometry.coedges[own].radial_next, after);
+        ir.geometry.coedges[0].radial_next = ir.geometry.coedges[own].id.clone();
+        let far = ir.geometry.coedges.iter_mut().find(|at| at.id == beyond);
+        let far = far.expect("the ring of the edge has a second use");
+        far.radial_next = far.id.clone();
+
+        let mut original = ir.clone();
+        for (at, body) in ir.geometry.bodies.iter().enumerate() {
+            let id = ProductDefinitionId::mint(format!("test:step:definition#{at}"));
+            let id = id.expect("identity grammar");
+            let mut definition = ProductDefinition::new(id.clone(), Storage::Embedded);
+            definition.bodies.push(body.id.clone());
+            original.model.product_definitions.push(definition);
+            let occurrence = OccurrenceId::mint(format!("test:step:occurrence#{at}"));
+            let occurrence = occurrence.expect("identity grammar");
+            original
+                .model
+                .occurrences
+                .push(Occurrence::new(occurrence, id, None));
+        }
+        let mut owned = original.clone();
+        owned.model.occurrences.truncate(1);
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        prune_orphaned_prototypes(&ctx, &original, &HashSet::new(), &mut owned)
+            .expect("the walk stays within its limits");
+
+        let geometry = &owned.geometry;
+        assert_eq!(geometry.bodies.len(), 1);
+        let held: HashSet<_> = geometry.coedges.iter().map(|at| &at.id).collect();
+        assert_eq!(held.len(), own);
+        for coedge in &geometry.coedges {
+            assert!(held.contains(&coedge.radial_next), "{}", coedge.id);
+        }
+    }
+}
