@@ -815,6 +815,8 @@ See [`formats/onshape.md`](formats/onshape.md) and [`formats/onshape-open-items.
 | `xt:topology.edge-interval-reanchored` | Edge trim limits miss vertices; interval reanchored to the vertex range on the curve. |
 | `xt:topology.edge-interval-off-chart` | Intersection-chart edge trim limits use closest chart points to off-chart vertices on both supports, with edge tolerance covering vertex distance. |
 | `xt:topology.edge-interval-dropped` | Edge trim limits fail to bind under any reading; curve retained without a parameter range. |
+| `xt:topology.ring-edge-start-conflict` | Vertexless edge has a trim whose two points are not the one point where its curve closes. |
+| `xt:topology.pcurve-interval-dropped` | FIN trim interval has no length, or lies outside a pcurve that does not continue as a line; coedge keeps the pcurve without the interval. |
 | `xt:topology.not-transferred` | Stream lacks a readable transmit header. |
 | `xt:topology.faces-not-emitted` | Stream holds `FACE` records and emits no face; the loss gives their count and the reason. |
 | `xt:kernel.schema-fields-assumed` | Stream schema lacks field lists and frames with a nearby schema's field lists. |

@@ -222,7 +222,7 @@ fn member_with_created_component(held: bool) -> (Vec<String>, Vec<String>) {
         history.id.clone(),
     );
     if held {
-        part.walk.body_states.insert(first);
+        part.walk.facts.body_states.insert(first);
     }
     let decoded = part.decoded.as_mut().unwrap().as_mut().unwrap();
     let scopes = [(101, 2), (102, 1)].map(|(record, previous)| {
