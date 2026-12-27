@@ -111,7 +111,7 @@ pub struct PlacementReferenceList {
 #[serde(deny_unknown_fields)]
 pub struct PlacementFields<Ref = PlacementReference, List = PlacementReferenceList> {
     pub linear_offset_on_periodic_face: Option<Located<u8>>,
-    pub align_up_direction: Option<Located<[FiniteReal; 3]>>,
+    pub align_up_direction: Located<[FiniteReal; 3]>,
     pub arc_length_for_periodic_face: Option<Located<FiniteReal>>,
     #[serde(
         default,
@@ -130,8 +130,9 @@ pub struct PlacementFields<Ref = PlacementReference, List = PlacementReferenceLi
     pub identity: Option<Located<bool>>,
     pub matrix: Option<Located<SketchPlacementMatrix>>,
     pub old_rotation: Option<Located<FiniteReal>>,
-    pub pick_point_parameter: Option<Located<FiniteReal>>,
-    pub pick_point: Option<Located<[FiniteReal; 2]>>,
+    /// Only version 2 stores this member, and no supported version is 2.
+    pub pick_point_parameter: (),
+    pub pick_point: Located<[FiniteReal; 2]>,
     pub edge_references: Option<List>,
     pub origin: Ref,
     pub plane_references: List,
