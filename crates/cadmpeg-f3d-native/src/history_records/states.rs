@@ -3,20 +3,18 @@
 
 use std::collections::HashMap;
 
-use super::fast_map::FastMap;
+use super::fast_map::{FastMap, FastSet};
 use crate::history_records::{AsmDeltaState, AsmHistory};
 
 pub fn unique_history_state(
     histories: &[AsmHistory],
     state_id: i64,
 ) -> Option<(&AsmHistory, &AsmDeltaState)> {
-    let mut matches = histories.iter().filter_map(|history| {
-        let mut states = history
-            .states()
-            .iter()
-            .filter(|state| state.state_id == state_id);
-        let state = states.next()?;
-        states.next().is_none().then_some((history, state))
+    let mut matches = histories.iter().flat_map(|history| {
+        let states = history.states().iter();
+        states
+            .filter(|state| state.state_id == state_id)
+            .map(move |state| (history, state))
     });
     let state = matches.next()?;
     matches.next().is_none().then_some(state)
@@ -108,6 +106,8 @@ pub fn pair_holders<'l>(
 pub struct StateLookup<'a> {
     names: FastMap<&'a str, Option<usize>>,
     holders: FastMap<i64, Vec<usize>>,
+    /// The number of histories that store each state id, once or more often.
+    stores: FastMap<i64, usize>,
     histories: Vec<HistoryLinks>,
 }
 
@@ -115,6 +115,7 @@ impl<'a> StateLookup<'a> {
     pub fn new(histories: &'a [AsmHistory]) -> Self {
         let mut names = FastMap::default();
         let mut holders = FastMap::<_, Vec<_>>::default();
+        let mut stores = FastMap::<_, usize>::default();
         let mut links = Vec::new();
         for (h, history) in histories.iter().enumerate() {
             cadmpeg_core::decode::insert_unique(&mut names, history.id.as_str(), h);
@@ -122,11 +123,16 @@ impl<'a> StateLookup<'a> {
             for &id in held.0.keys() {
                 holders.entry(id).or_default().push(h);
             }
+            let ids = history.states().iter().map(|state| state.state_id);
+            for id in ids.collect::<FastSet<_>>() {
+                *stores.entry(id).or_default() += 1;
+            }
             links.push(held);
         }
         Self {
             names,
             holders,
+            stores,
             histories: links,
         }
     }
@@ -150,6 +156,11 @@ impl<'a> StateLookup<'a> {
             }
         };
         self.histories[h].previous(id)
+    }
+
+    /// Whether one history alone stores a state `id`.
+    pub fn is_in_one_history(&self, id: i64) -> bool {
+        self.stores.get(&id) == Some(&1)
     }
 
     pub fn candidates(&self, id: i64, previous: Option<i64>) -> Vec<usize> {

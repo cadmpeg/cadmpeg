@@ -37,7 +37,7 @@ use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::nodes::Node;
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::relations::{
-    SketchConstraint, SketchConstraintDefinitionInput, SketchNativeOperand,
+    RowRelations, SketchConstraint, SketchConstraintDefinitionInput, SketchNativeOperand,
 };
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
@@ -2196,7 +2196,7 @@ pub(crate) fn project_relation_bindings(
     sketch_entities: &[SketchEntity],
     parameters: &[Parameter],
     lanes: &[FeatureInputLane],
-) -> Result<(), cadmpeg_core::CodecError> {
+) -> Result<RowRelations, cadmpeg_core::CodecError> {
     project_relation_bindings_with_cache(
         ctx,
         constraints,
@@ -2219,7 +2219,7 @@ pub(crate) fn project_relation_bindings_with_cache(
     sketch_entities: &[SketchEntity],
     parameters: &[Parameter],
     input_lanes: super::lane_cache::CachedLanes<'_, '_, '_>,
-) -> Result<(), cadmpeg_core::CodecError> {
+) -> Result<RowRelations, cadmpeg_core::CodecError> {
     let lanes = input_lanes.lanes;
     let cache = input_lanes.context.cache;
     let placement = MarkerPlacement::new(nodes, sketches, sketch_entities, lanes);
@@ -2462,14 +2462,13 @@ pub(crate) fn project_relation_bindings_with_cache(
             }
         }
     }
-    super::relation_table::project_relation_tables_with_cache(
-        cache,
+    Ok(super::relation_table::project_relation_tables_with_cache(
+        input_lanes.context,
         constraints,
         &placement.sketches_by_feature,
         sketch_entities,
         lanes,
-    );
-    Ok(())
+    ))
 }
 
 pub(crate) fn owned_relation_parameters<'a>(

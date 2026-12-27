@@ -602,7 +602,7 @@ fn the_edges_of_a_revolution_stay_on_its_written_spline() {
     use cadmpeg_test_support::swept::RevolvedSheet;
 
     for sheet in [RevolvedSheet::CYLINDER, RevolvedSheet::CONE] {
-        let decoded = decode(&written_file(&sheet.model())).unwrap();
+        let decoded = decode(&written_file(&writer::with_tolerant_edges(sheet.model()))).unwrap();
         let gap = sheet.boundary_gap(decoded.ir());
         assert!(gap < ON_EDGE, "{sheet:?}: {gap}");
     }
@@ -799,6 +799,7 @@ fn null_owner_free_vertex_chain_is_kept() {
 mod fin_curve_direction;
 mod mesh_body;
 mod ring_trims;
+mod unresolved_carriers;
 mod writer;
 
 #[test]

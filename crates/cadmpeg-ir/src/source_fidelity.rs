@@ -209,8 +209,10 @@ impl DecodeSidecar {
                 left_out: Some(&fidelity.cadir_stubs),
             },
         };
-        crate::hash::finite_json::write_canonical_json_erased(
+        crate::hash::finite_json::write_json_erased(
             crate::hash::finite_json::admission::CanonicalAdmission::unlimited(),
+            crate::hash::finite_json::JsonFloats::Canonical,
+            None,
             writer,
             &|serializer| sidecar.serialize(serializer),
         )
@@ -1443,7 +1445,10 @@ impl SourceFidelity {
                     .push(crate::ids::Identity::try_from_str(link).map_err(CodecError::malformed)?);
             }
 
-            products.push(crate::NativeUnknownRecord { id, links });
+            products.push(crate::NativeUnknownRecord {
+                links,
+                ..crate::NativeUnknownRecord::new(id)
+            });
             let stream =
                 if let Some(provenance) = self.annotations.provenance.get(record.id().as_str()) {
                     SourceOwner::from(provenance.stream().to_owned())

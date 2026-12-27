@@ -105,7 +105,7 @@ const SPLINE_LIST_MARK: usize = SENSE + 4;
 const TYPE_ONE_SPLINE_MARK: u16 = 0xffff;
 const SPLINE_POINT_LIST: usize = SENSE + 6;
 const CLASS_DECLARATION: [u8; 2] = [0xff, 0xff];
-const REFERENCE_BIT: u16 = 0x8000;
+pub(super) const REFERENCE_BIT: u16 = 0x8000;
 const FIT_POINT_HANDLE_LEN: usize = 12;
 /// The two u16 flags and the u32 after a fit-point list.
 const FIT_POINT_LIST_TAIL: usize = 8;
@@ -699,6 +699,15 @@ fn unread_head_record(payload: &[u8], offset: usize) -> Option<u16> {
         && marker_locus(payload, offset).is_some()
         && at(arc::MINUS_ONE, 8) == Some(&F64_MINUS_ONE[..]))
     .then_some(word)
+}
+
+/// Where the object pointer of the external record at `offset` stands. `None` for a record of the
+/// sketch itself.
+pub(super) fn external_pointer(payload: &[u8], offset: usize) -> Option<usize> {
+    let head = RecordHead::at(payload, offset);
+    head.external(payload, offset)
+        .then(|| offset.checked_add(head.pointer))
+        .flatten()
 }
 
 pub(super) fn external_record(payload: &[u8], offset: usize) -> bool {

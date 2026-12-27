@@ -245,12 +245,10 @@ fn a_placement_keeps_the_domain_of_a_clamped_spline() {
             Transform::identity(),
         )
         .expect("placed");
-        Curve {
-            id: crate::ids::CurveId::mint("test:model:curve#c").expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Transformed(placed)),
-            parameter_range: None,
-            source_object: None,
-        }
+        Curve::new(
+            crate::ids::CurveId::mint("test:model:curve#c").expect("identity grammar"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Transformed(placed)),
+        )
     };
     let clamped = spline(false);
     assert_eq!(bounded_domain(&clamped), Some([2.0, 5.0]));
@@ -282,12 +280,10 @@ fn nonperiodic_nurbs_endpoint_seed_selects_the_terminal_branch() {
     .expect("spline");
     let id = crate::ids::CurveId::mint("test:model:curve#c").expect("identity grammar");
     let mut ir = crate::CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+    ));
     let index = crate::index::ModelIndex::new_model_only(&ir);
     let arena = DecodeArena::new();
     let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
@@ -314,12 +310,10 @@ fn an_edge_on_a_spline_ends_at_the_feet_of_its_vertices() {
     ] {
         let id = crate::ids::CurveId::mint("test:model:curve#c").expect("identity grammar");
         let mut ir = crate::CadIr::empty();
-        ir.geometry.curves.push(Curve {
-            id: id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(half.clone())),
-            parameter_range: None,
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(half.clone())),
+        ));
         let index = crate::index::ModelIndex::new_model_only(&ir);
         let arena = DecodeArena::new();
         let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);

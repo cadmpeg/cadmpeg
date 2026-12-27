@@ -78,12 +78,10 @@ pub fn cube_with_every_use() -> Topology {
         curve: add_curve(&mut geometry, "use"),
         parameter_range: ParameterInterval::UNIT,
     });
-    let wire = Edge {
-        id: id("edge", "wire"),
-        carrier: EdgeCarrier::unbounded(Some(add_curve(&mut geometry, "wire"))),
-        ends: None,
-        tolerance: None,
-    };
+    let wire = Edge::new(
+        id("edge", "wire"),
+        EdgeCarrier::unbounded(Some(add_curve(&mut geometry, "wire"))),
+    );
     geometry.edges.push(wire);
     let free = add_vertex(&mut geometry, "free");
     geometry.shells[0].members = vec![
@@ -112,11 +110,7 @@ pub fn cube_with_every_use() -> Topology {
         face: geometry.faces[0].id.clone(),
         boundary: LoopBoundary::Vertex {
             vertex: tip,
-            pcurves: vec![PcurveUse {
-                pcurve: id("pcurve", "tip"),
-                isoparametric: None,
-                parameter_range: None,
-            }],
+            pcurves: vec![PcurveUse::new(id("pcurve", "tip"))],
         },
     });
     geometry.faces[0].loops = FaceLoops::unspecified(loops);

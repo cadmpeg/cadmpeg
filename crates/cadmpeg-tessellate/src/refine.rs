@@ -226,17 +226,10 @@ impl Mesh {
         Ok(v)
     }
 
-    fn length(&self, (a, b): (usize, usize)) -> f64 {
+    fn metric_sq(&self, (a, b): (usize, usize), weights: [f64; 2]) -> f64 {
         let delta = [0, 1].map(|i| {
             (self.uv[b][i] - self.uv[a][i])
-                * (0.5 * (self.scales[a][i] + self.scales[b][i]) * self.anisotropy[i])
-        });
-        (delta[0] * delta[0] + delta[1] * delta[1]).sqrt()
-    }
-
-    fn run_sq(&self, (a, b): (usize, usize)) -> f64 {
-        let delta = [0, 1].map(|i| {
-            (self.uv[b][i] - self.uv[a][i]) * (0.5 * (self.scales[a][i] + self.scales[b][i]))
+                * (0.5 * (self.scales[a][i] + self.scales[b][i]) * weights[i])
         });
         delta[0] * delta[0] + delta[1] * delta[1]
     }
@@ -290,8 +283,11 @@ impl Mesh {
             let near = sides
                 .iter()
                 .all(|&(from, to)| dist_sq(self.points[from], self.points[to]) <= chord_sq);
-            let short =
-                near && (sides.iter().all(|&side| self.run_sq(side) <= limit_sq) || centred(self)?);
+            let short = near
+                && (sides
+                    .iter()
+                    .all(|&side| self.metric_sq(side, [1.0, 1.0]) <= limit_sq)
+                    || centred(self)?);
             if short && !self.faces_away([a, b, c]) {
                 continue;
             }
@@ -354,12 +350,13 @@ impl Mesh {
                 .max_by(|&i, &j| {
                     let (first_side, second_side) = (sides[i], sides[j]);
                     if self.stretched() {
-                        cmp_ranked(self.length(first_side), self.length(second_side)).then_with(
-                            || {
-                                key(first_side.0, first_side.1)
-                                    .cmp(&key(second_side.0, second_side.1))
-                            },
+                        cmp_ranked(
+                            self.metric_sq(first_side, self.anisotropy).sqrt(),
+                            self.metric_sq(second_side, self.anisotropy).sqrt(),
                         )
+                        .then_with(|| {
+                            key(first_side.0, first_side.1).cmp(&key(second_side.0, second_side.1))
+                        })
                     } else {
                         longer_edge(&self.points, first_side, second_side)
                     }

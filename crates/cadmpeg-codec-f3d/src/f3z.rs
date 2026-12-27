@@ -433,7 +433,11 @@ fn finalize_result(
         }
         None => Vec::new(),
     };
-    let crate::tree::Owned { losses, folded } = crate::tree::own_once(
+    let crate::tree::Owned {
+        losses,
+        folded,
+        renamed,
+    } = crate::tree::own_once(
         ctx,
         token,
         &mut ir,
@@ -458,7 +462,17 @@ fn finalize_result(
         .into_iter()
         .map(|(prefix, tolerance)| (members.map_prefix(&prefix).unwrap_or(prefix), tolerance))
         .collect();
-    let mut member_scope_histories = std::collections::HashMap::new();
+    let mut removed_occurrences =
+        crate::design::decode::removed_occurrences::RemovalTargets::default();
+    if let Some((_, walk)) = root {
+        removed_occurrences.extend_mapped(&walk.removed_occurrences, |id| {
+            let id = renamed.get(id).map_or(id, String::as_str);
+            members.map(id).unwrap_or_else(|| id.to_owned())
+        })?;
+    }
+    let mut member_scope_histories = root
+        .map(|(_, walk)| walk.scope_histories.clone())
+        .unwrap_or_default();
     let mut member_body_tails = Vec::new();
     for (prefix, (_, member)) in &mut histories {
         let Some(key) = prefix.strip_suffix('@') else {
@@ -468,6 +482,11 @@ fn finalize_result(
             let scoped = merge::rescope(id, key).unwrap_or_else(|| id.to_owned());
             members.map(&scoped).unwrap_or(scoped)
         };
+        removed_occurrences.extend_mapped(&member.removed_occurrences, |id| {
+            let scoped = merge::rescope(id, key).unwrap_or_else(|| id.to_owned());
+            let stated = renamed.get(&scoped).unwrap_or(&scoped);
+            members.map(stated).unwrap_or_else(|| stated.clone())
+        })?;
         member_scope_histories.extend(
             member
                 .scope_histories
@@ -500,6 +519,7 @@ fn finalize_result(
                         walk,
                         retain_member_scopes: true,
                         member_scope_histories: Some(&member_scope_histories),
+                        removed_occurrences: Some(&removed_occurrences),
                         history_facts: std::mem::take(&mut history_facts),
                         root_body_tails: root
                             .map_or(&[][..], |(_, walk)| walk.body_tails.as_slice()),

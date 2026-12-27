@@ -81,12 +81,11 @@ fn turns_that_share_the_outside_names_drop_the_same_records() {
     let mut ir = crate::examples::unit_cube().unwrap();
     crate::examples::add_document_root(&mut ir);
     let [first, second] = [0, 1].map(|at| ir.geometry.faces[at].clone());
-    ir.model.attributes.push(SourceAttribute {
-        id: AttributeId::mint("test:model:attribute#surface").unwrap(),
-        target: AttributeTarget::Surface(second.surface.clone()).into(),
-        name: "surface".into(),
-        values: Vec::new(),
-    });
+    ir.model.attributes.push(SourceAttribute::new(
+        AttributeId::mint("test:model:attribute#surface").unwrap(),
+        AttributeTarget::Surface(second.surface.clone()).into(),
+        "surface".into(),
+    ));
     let drop = |ir: &crate::CadIr, face: &str, outside: &mut Option<NamedOutside>| {
         without_faces_and_bodies(
             &context(),

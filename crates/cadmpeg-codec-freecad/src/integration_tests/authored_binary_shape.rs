@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::brep::{Tables, TextOrientation, TextShapeKind, TextSurface, TextTShapeGeometry};
 use crate::FcstdCodec;
+use cadmpeg_brep::{Tables, TextOrientation, TextShapeKind, TextSurface, TextTShapeGeometry};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::topology::Sense;
@@ -26,7 +26,7 @@ fn authored_binary_exact_shape_declared_reading_matches_source_dimensions() {
     let [payload] = payloads.as_slice() else {
         panic!("one shape payload")
     };
-    let tables = Tables::from_payload(payload).unwrap();
+    let tables = Tables::from_shape(&payload.payload).unwrap();
     let [root] = tables.roots else {
         panic!("one shape root")
     };
