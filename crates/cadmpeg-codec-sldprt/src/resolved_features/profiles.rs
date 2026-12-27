@@ -551,6 +551,19 @@ impl ExactProfiles {
         .map(|held| &held.references[..])
     }
 
+    /// The references of the one plane with the object number `number` that the walk of the lane
+    /// `lane` read.
+    pub(crate) fn numbered_plane(
+        &self,
+        lane: &str,
+        number: u32,
+    ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
+        sole::sole_in(&self.walks.get(lane)?.plane_references, |held| {
+            held.number == Some(number)
+        })
+        .map(|held| &held.references[..])
+    }
+
     /// The one point reference that ends in `span` of the lane `lane`.
     pub(crate) fn point_reference(
         &self,

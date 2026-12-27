@@ -899,6 +899,8 @@ pub(crate) struct WalkedPlaneReference {
 pub(crate) struct WalkedPlane {
     /// The name of the plane.
     pub(crate) name: String,
+    /// The object number of the plane, where its object holds one.
+    pub(crate) number: Option<u32>,
     pub(crate) references: Vec<WalkedPlaneReference>,
 }
 
