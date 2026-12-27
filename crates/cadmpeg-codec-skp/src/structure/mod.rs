@@ -21,7 +21,7 @@ use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, UnitSystem};
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AppearanceId, AttributeId, BodyId, Identity, IdentityKey, LayerId,
-    OccurrenceId, ProductDefinitionId,
+    ProductDefinitionId,
 };
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::products::{
@@ -267,28 +267,14 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
             .iter()
             .map(|folder| folder.name.is_empty() && folder.parent.is_none())
             .collect();
-        let mut seen_layer_ids = HashSet::new();
         for (idx, folder) in self.model.layer_folders.iter().enumerate() {
             if is_unnamed_root[idx] {
                 continue;
             }
-            let key = if folder.entity_id != 0 {
-                format!("f{}", folder.entity_id)
-            } else {
-                format!("fi{idx}")
-            };
             let id = LayerId::from(Identity::compose(
                 &cadmpeg_ir::identity_namespace!("skp", "folder", "layer"),
-                IdentityKey::encode_key_text(&key),
+                IdentityKey::encode_key_text(&format!("f{}", folder.entity_id)),
             ));
-            if !seen_layer_ids.insert(id.clone()) {
-                self.losses
-                    .push(SkpLossCode::StructureRecordDamaged.note(format!(
-                        "duplicate tag folder entity id {} skipped",
-                        folder.entity_id
-                    )));
-                continue;
-            }
             self.folder_layer_ids[idx] = Some(id);
         }
 
@@ -447,25 +433,11 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
             })
             .and_then(LayerIdx::from_usize);
 
-        let mut seen_tag_ids = HashSet::new();
         for (idx, layer) in self.model.layers.iter().enumerate() {
-            let key = if layer.entity_id != 0 {
-                format!("t{}", layer.entity_id)
-            } else {
-                format!("ti{idx}")
-            };
             let id = LayerId::from(Identity::compose(
                 &cadmpeg_ir::identity_namespace!("skp", "tag", "layer"),
-                IdentityKey::encode_key_text(&key),
+                IdentityKey::encode_key_text(&format!("t{}", layer.entity_id)),
             ));
-            if !seen_tag_ids.insert(id.clone()) {
-                self.losses
-                    .push(SkpLossCode::StructureRecordDamaged.note(format!(
-                        "duplicate tag entity id {} skipped",
-                        layer.entity_id
-                    )));
-                continue;
-            }
             let parent_folder = layer
                 .folder
                 .map(LayerFolderIdx::index)
@@ -656,14 +628,6 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
             }
             let def_idx = DefIdx::from_usize(raw_idx).unwrap_or(DefIdx::ROOT);
             let def_key = ids::definition_key(def_idx, def);
-            if def_key == 0 || self.def_pos_by_key.contains_key(&def_key) {
-                self.losses
-                    .push(SkpLossCode::StructureRecordDamaged.note(format!(
-                        "non-root definition with zero or duplicate entity id {} skipped",
-                        def.entity_id
-                    )));
-                continue;
-            }
             let id = ids::definition_id(def_key);
             let kind = match def.kind {
                 DefinitionKind::Component => ProductDefinitionKind::Part,
@@ -852,7 +816,6 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
     fn build_occurrences(&mut self) -> Result<(), CodecError> {
         let def_count = self.model.definitions.len();
         let cycle_edges = self.find_cycle_edges(def_count)?;
-        let mut seen_occ_ids: HashSet<OccurrenceId> = HashSet::new();
 
         for (owner_raw, def) in self.model.definitions.iter().enumerate() {
             let (Some(owner_id), Some(owner_key)) = (
@@ -886,22 +849,7 @@ impl<'a, 'ctx> StructureConverter<'a, 'ctx> {
                         )));
                     continue;
                 }
-                if inst.entity_id == 0 {
-                    self.losses.push(
-                        SkpLossCode::StructureRecordDamaged
-                            .note("instance with zero entity id skipped"),
-                    );
-                    continue;
-                }
                 let occ_id = ids::occurrence_id(owner_key, inst.entity_id);
-                if !seen_occ_ids.insert(occ_id.clone()) {
-                    self.losses
-                        .push(SkpLossCode::StructureRecordDamaged.note(format!(
-                            "duplicate instance entity id {} in definition {} skipped",
-                            inst.entity_id, owner_key
-                        )));
-                    continue;
-                }
                 let Some(proto_id) = self.def_id_by_idx[target_raw].clone() else {
                     continue;
                 };
@@ -1977,8 +1925,11 @@ fn write_json_string(value: &str, out: &mut String) {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                out.push_str(&format!("\\u{:04x}", u32::from(c)));
+            c if u32::from(c) < 0x20 => {
+                use std::fmt::Write;
+                if write!(out, "\\u{:04x}", u32::from(c)).is_err() {
+                    break;
+                }
             }
             c => out.push(c),
         }

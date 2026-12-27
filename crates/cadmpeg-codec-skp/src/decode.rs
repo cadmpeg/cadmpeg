@@ -118,7 +118,7 @@ pub(crate) fn decode(
             }
 
             if !ctx.container_only() {
-                let skp_model = classic::read_model(
+                let mut skp_model = classic::read_model(
                     ctx,
                     root,
                     &header,
@@ -126,7 +126,7 @@ pub(crate) fn decode(
                     true,
                     &mut losses,
                 )?;
-                has_geometry = convert_model(ctx, token, &skp_model, &mut ir, &mut losses)?;
+                has_geometry = convert_model(ctx, token, &mut skp_model, &mut ir, &mut losses)?;
             }
         }
         OpenedKind::Vff { header, snapshot } => {
@@ -202,7 +202,7 @@ pub(crate) fn decode(
                     }
                 }
 
-                if let Some((skp_model, summary)) = vff::read_vff_model(
+                if let Some((mut skp_model, summary)) = vff::read_vff_model(
                     ctx,
                     &snapshot,
                     &opened.preamble.version,
@@ -220,7 +220,7 @@ pub(crate) fn decode(
                             "`model.dat` top-level TLV section scan reached its local work cap",
                         ));
                     }
-                    has_geometry = convert_model(ctx, token, &skp_model, &mut ir, &mut losses)?;
+                    has_geometry = convert_model(ctx, token, &mut skp_model, &mut ir, &mut losses)?;
                 }
             }
         }
@@ -244,7 +244,7 @@ pub(crate) fn decode(
 fn convert_model(
     ctx: &DecodeContext<'_>,
     token: NativeToken,
-    model: &SkpModel,
+    model: &mut SkpModel,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<bool, CodecError> {
@@ -253,6 +253,8 @@ fn convert_model(
     if !retain_model && !retain_design {
         return Ok(false);
     }
+
+    crate::model::normalise::normalise_entity_ids(ctx, model, losses)?;
 
     let geom = geometry::emit(ctx, model, ir, losses)?;
     if retain_model {

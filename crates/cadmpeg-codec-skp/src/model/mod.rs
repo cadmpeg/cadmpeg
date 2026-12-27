@@ -16,6 +16,7 @@ use cadmpeg_core::CodecError;
 
 #[cfg(test)]
 pub(crate) mod builder;
+pub(crate) mod normalise;
 
 macro_rules! define_idx {
     ($name:ident, $doc:expr) => {

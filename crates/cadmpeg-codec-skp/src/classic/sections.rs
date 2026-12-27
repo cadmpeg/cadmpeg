@@ -66,7 +66,7 @@ pub(super) fn parse_classic(
 
 fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<(), WalkError> {
     // 1. CVersionMap (class slot 1, object slot 2)
-    ar.context_label = "CVersionMap".to_owned();
+    "CVersionMap".clone_into(&mut ar.context_label);
     match ar.read_tag()? {
         TagOutcome::NewObject { name, .. } if name == "CVersionMap" => {
             // discarded-value: CVersionMap reserves object slot 2 in the MFC store map; no caller reads it back
@@ -89,7 +89,7 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
     }
 
     // 2. Model header + preview CDib
-    ar.context_label = "CSketchUpModel.header".to_owned();
+    "CSketchUpModel.header".clone_into(&mut ar.context_label);
     let w1 = ar.u32()?;
     out.header_flag = Some(w1);
     ar.skip(4)?; // codepage
@@ -117,13 +117,13 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
     // 3. SUOptionsManager + model attributes (v7+)
     if ar.major >= 7 {
         read_options_manager(ar, out)?;
-        ar.context_label = "CSketchUpModel.attrs".to_owned();
+        "CSketchUpModel.attrs".clone_into(&mut ar.context_label);
         out.model_attrs_slot = ar.read_object(Some("CAttributeContainer"))?;
         ar.read_object(None)?; // duplicate preview CDib ref
     }
 
     // 4. Start camera
-    ar.context_label = "CSketchUpModel.camera".to_owned();
+    "CSketchUpModel.camera".clone_into(&mut ar.context_label);
     if ar.major < 4 {
         out.inline_camera = Some(ar.read_inline_v3_camera()?);
     } else {
@@ -131,17 +131,17 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
     }
 
     // 5. CRenderingOptions + post_ro
-    ar.context_label = "CRenderingOptions".to_owned();
+    "CRenderingOptions".clone_into(&mut ar.context_label);
     out.rendering_options = Some(ar.read_rendering_options_body()?);
     ar.skip(if ar.major >= 6 { 8 } else { 4 })?;
 
     // 6. CComponent base (root CDrawingElement incl. layer ref)
-    ar.context_label = "CComponent".to_owned();
+    "CComponent".clone_into(&mut ar.context_label);
     ar.skip_inline_preamble()?;
     ar.skip_inline_draw_base()?;
 
     // 7. CMaterialManager
-    ar.context_label = "CMaterialManager".to_owned();
+    "CMaterialManager".clone_into(&mut ar.context_label);
     ar.skip_inline_preamble()?;
     let mat_count = ar.u32()?;
     let mat_len = ar.check_count(mat_count, 2, "CMaterialManager")?;
@@ -154,7 +154,7 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
     let _ = ar.read_object(Some("CMaterial"))?;
 
     // 8. CLayerManager
-    ar.context_label = "CLayerManager".to_owned();
+    "CLayerManager".clone_into(&mut ar.context_label);
     ar.skip_inline_preamble()?;
     let layer_count = ar.u32()?;
     let layer_len = ar.check_count(layer_count, 2, "CLayerManager")?;
@@ -166,7 +166,7 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
     out.active_layer_slot = ar.read_object(Some("CLayer"))?;
 
     // 9. CDefinitionList
-    ar.context_label = "CDefinitionList".to_owned();
+    "CDefinitionList".clone_into(&mut ar.context_label);
     if ar.schema_of("CLayerManager") >= 7 {
         ar.read_root_layer_group()?;
     }
@@ -179,7 +179,7 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
     }
 
     // 10. RootEntities
-    ar.context_label = "RootEntities".to_owned();
+    "RootEntities".clone_into(&mut ar.context_label);
     let root_count = ar.u32()?;
     let root_len = ar.check_count(root_count, 2, "RootEntities")?;
     for _ in 0..root_len {
@@ -190,7 +190,7 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
     }
 
     // 11. Root relationships + root active section plane ref
-    ar.context_label = "RootRelationships".to_owned();
+    "RootRelationships".clone_into(&mut ar.context_label);
     let rel_count = ar.u32()?;
     let rel_len = ar.check_count(rel_count, 2, "RootRelationships")?;
     for _ in 0..rel_len {
@@ -199,11 +199,11 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
     out.root_active_section_slot = ar.read_entity_ref_non_inline()?;
 
     // 12. CShadowInfo
-    ar.context_label = "CShadowInfo".to_owned();
+    "CShadowInfo".clone_into(&mut ar.context_label);
     out.shadow_info = Some(ar.read_shadow_info_body()?);
 
     // 13. CPageList
-    ar.context_label = "CPageList".to_owned();
+    "CPageList".clone_into(&mut ar.context_label);
     ar.skip_inline_preamble()?;
     let page_count = ar.u32()?;
     let page_len = ar.check_count(page_count, 2, "CPageList")?;
@@ -216,7 +216,7 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
     let _ = ar.read_object(Some("CViewPage"))?;
 
     // 14. CSketchCS (axes)
-    ar.context_label = "CSketchCS".to_owned();
+    "CSketchCS".clone_into(&mut ar.context_label);
     if ar.has_entity_preamble() {
         ar.skip_inline_preamble()?;
         if ar.major < 17 {
@@ -234,7 +234,7 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
     out.axes = Some([origin, x, y, z]);
 
     // 15. post_axes zero block
-    ar.context_label = "post_axes".to_owned();
+    "post_axes".clone_into(&mut ar.context_label);
     let post_axes_len = if ar.major >= 7 {
         68
     } else if ar.major >= 5 {
@@ -256,7 +256,7 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
     }
 
     // 17. CDimensionStyle
-    ar.context_label = "CDimensionStyle".to_owned();
+    "CDimensionStyle".clone_into(&mut ar.context_label);
     ar.skip_inline_preamble()?;
     let dim_font = ar.read_object(Some("CSkFont"))?;
     ar.skip(58)?;
@@ -265,7 +265,7 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
     });
 
     // 18. CTextStyle
-    ar.context_label = "CTextStyle".to_owned();
+    "CTextStyle".clone_into(&mut ar.context_label);
     ar.skip_inline_preamble()?;
     let txt_font = ar.read_object(Some("CSkFont"))?;
     ar.skip(if ar.major >= 6 { 22 } else { 18 })?;
@@ -277,7 +277,7 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
     });
 
     // 19. CFontManager (+ CLineStyleManager in v19+)
-    ar.context_label = "CFontManager".to_owned();
+    "CFontManager".clone_into(&mut ar.context_label);
     ar.skip_inline_preamble()?;
     let font_count = ar.u32()?;
     let font_len = ar.check_count(font_count, 2, "CFontManager")?;
@@ -287,7 +287,7 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
         }
     }
     if ar.major >= 19 {
-        ar.context_label = "CLineStyleManager".to_owned();
+        "CLineStyleManager".clone_into(&mut ar.context_label);
         ar.skip_inline_preamble()?;
         let ls_count = ar.u32()?;
         let ls_len = ar.check_count(ls_count, 2, "CLineStyleManager")?;
@@ -303,7 +303,7 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
 
     // 20. CSkpStyleManager (v6+)
     if ar.major >= 6 {
-        ar.context_label = "CSkpStyleManager".to_owned();
+        "CSkpStyleManager".clone_into(&mut ar.context_label);
         ar.skip_inline_preamble()?;
         let style_count = ar.u32()?;
         let style_len = ar.check_count(style_count, 2, "CSkpStyleManager")?;
@@ -319,7 +319,7 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
 
     // 21. CWatermarkManager (v7+; v6 has 6 trailing bytes)
     if ar.major >= 7 {
-        ar.context_label = "CWatermarkManager".to_owned();
+        "CWatermarkManager".clone_into(&mut ar.context_label);
         ar.skip_inline_preamble()?;
         let wm_count = ar.u32()?;
         let wm_len = ar.check_count(wm_count, 2, "CWatermarkManager")?;
@@ -333,7 +333,7 @@ fn walk_sections(ar: &mut Archive<'_, '_>, out: &mut ParsedClassic) -> Result<()
 
     // 22. Classification schemas (v14+; optional trailing u32 in v18+)
     if ar.major >= 14 {
-        ar.context_label = "Schemas".to_owned();
+        "Schemas".clone_into(&mut ar.context_label);
         let schema_count = ar.u32()?;
         let schema_len = ar.check_count(schema_count, 2, "Schemas")?;
         for _ in 0..schema_len {
@@ -353,7 +353,7 @@ fn read_options_manager(
     ar: &mut Archive<'_, '_>,
     out: &mut ParsedClassic,
 ) -> Result<(), WalkError> {
-    ar.context_label = "SUOptionsManager".to_owned();
+    "SUOptionsManager".clone_into(&mut ar.context_label);
     ar.skip(4)?; // options version
     let opt_count = ar.u32()?;
     if opt_count > 100 {

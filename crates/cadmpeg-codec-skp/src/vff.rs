@@ -2659,7 +2659,7 @@ impl VffBuilder {
         while let Some((tag, mut val)) = self.next_tlv(&mut payload, "face") {
             match tag {
                 TAG_DRAWING => {
-                    hdr = self.parse_drawing_header(ctx, val, depth + 1, Some(&mut uv_mappings))?
+                    hdr = self.parse_drawing_header(ctx, val, depth + 1, Some(&mut uv_mappings))?;
                 }
                 TAG_FACE_PLANE => plane = read_f64_array::<4>(val.window()),
                 TAG_FACE_BACK_MATERIAL => back_mat_id = read_var_le_u64(val.window()),
@@ -3396,7 +3396,7 @@ impl VffBuilder {
                     while let Some((ht, hval)) = self.next_tlv(&mut val, "dimension head") {
                         match ht {
                             TAG_DRAWING => {
-                                hdr = self.parse_drawing_header(ctx, hval, depth + 2, None)?
+                                hdr = self.parse_drawing_header(ctx, hval, depth + 2, None)?;
                             }
                             TAG_DIM_HEAD_TEXT => {
                                 text = read_utf8_charged(
@@ -3508,7 +3508,7 @@ impl VffBuilder {
                     while let Some((ht, hval)) = self.next_tlv(&mut val, "radial dimension head") {
                         match ht {
                             TAG_DRAWING => {
-                                hdr = self.parse_drawing_header(ctx, hval, depth + 2, None)?
+                                hdr = self.parse_drawing_header(ctx, hval, depth + 2, None)?;
                             }
                             TAG_DIM_HEAD_TEXT => {
                                 text = read_utf8_charged(

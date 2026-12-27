@@ -505,19 +505,13 @@ fn build_view_from_camera(
         )));
         return view;
     }
-    let dir_unit = match diff.unit() {
-        Some(u) => u,
-        None => {
-            losses.push(SkpLossCode::CameraInvalid.note(format!("{context}: zero view direction")));
-            return view;
-        }
+    let Some(dir_unit) = diff.unit() else {
+        losses.push(SkpLossCode::CameraInvalid.note(format!("{context}: zero view direction")));
+        return view;
     };
-    let up_unit = match up.unit() {
-        Some(u) => u,
-        None => {
-            losses.push(SkpLossCode::CameraInvalid.note(format!("{context}: zero up vector")));
-            return view;
-        }
+    let Some(up_unit) = up.unit() else {
+        losses.push(SkpLossCode::CameraInvalid.note(format!("{context}: zero up vector")));
+        return view;
     };
     let right = up_unit.cross(dir_unit);
     if right.norm() <= MIN_ORTH_NORM {
@@ -1035,7 +1029,7 @@ fn emit_texts(
             (PresentationForm::Note, None)
         } else if let Some(p0_mm) = point_mm(resolved_anchor) {
             let v_mm = vec3_scale(text.vector, INCHES_TO_MM);
-            let v_len = vector3_from(v_mm).map(|v| v.norm()).unwrap_or(0.0);
+            let v_len = vector3_from(v_mm).map_or(0.0, |v| v.norm());
             if text.has_leader && text.leader_type == Some(1) && v_len > MIN_DIR_NORM {
                 let z_raw = text
                     .up
@@ -1813,15 +1807,15 @@ fn build_section_plane_feature(
     seen: &mut HashSet<String>,
     losses: &mut Vec<LossNote>,
 ) -> Option<Feature> {
-    let [a, b, c, d] = section.plane;
-    if !(a.is_finite() && b.is_finite() && c.is_finite() && d.is_finite()) {
+    let [nx, ny, nz, offset_d] = section.plane;
+    if !(nx.is_finite() && ny.is_finite() && nz.is_finite() && offset_d.is_finite()) {
         losses.push(SkpLossCode::GuideUnresolved.note(format!(
             "section plane {} has non-finite coefficients",
             section.entity_id
         )));
         return None;
     }
-    let raw_n = Vector3::new(a, b, c);
+    let raw_n = Vector3::new(nx, ny, nz);
     let n_len = raw_n.norm();
     if n_len <= MIN_DIR_NORM {
         losses.push(SkpLossCode::GuideUnresolved.note(format!(
@@ -1831,7 +1825,7 @@ fn build_section_plane_feature(
         return None;
     }
     let n = raw_n.scale(1.0 / n_len);
-    let d_norm = d / n_len;
+    let d_norm = offset_d / n_len;
     let origin = point_mm([-d_norm * n.x, -d_norm * n.y, -d_norm * n.z])?;
     let frame = frame_from_z_hint(origin, n)?;
     let id = datum_feature_id("section", def_key, section.entity_id);

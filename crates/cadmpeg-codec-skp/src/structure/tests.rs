@@ -219,7 +219,7 @@ fn converts_definitions_occurrences_transforms_and_body_ownership() {
     assert!(approx(srows[1][1], 3.0, 1e-12));
     assert!(approx(srows[2][2], 1.5, 1e-12));
     assert!(approx(srows[0][3], 10.0 * 25.4, 1e-9));
-    assert!(shear_occ.transform.unwrap().orientation() == Some(-1.0));
+    assert_eq!(shear_occ.transform.unwrap().orientation(), Some(-1.0));
 
     let bad_scale_occ = ir
         .model
@@ -640,7 +640,7 @@ fn tags_faces_and_edges_and_breaks_folder_cycles() {
     ));
     ir.geometry.surfaces.push(Surface::new(
         s20.clone(),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane.clone())),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
     ));
     ir.geometry.surfaces.push(Surface::new(
         s21.clone(),
@@ -696,6 +696,7 @@ fn tags_faces_and_edges_and_breaks_folder_cycles() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut losses = Vec::new();
+    crate::model::normalise::normalise_entity_ids(&ctx, &mut model, &mut losses).unwrap();
     apply_structure(&ctx, &model, &mut ir, &mut losses).unwrap();
 
     assert!(losses
@@ -703,7 +704,16 @@ fn tags_faces_and_edges_and_breaks_folder_cycles() {
         .any(|l| SkpLossCode::LayerFolderCycle.matches(l)));
     assert!(losses
         .iter()
+        .any(|l| SkpLossCode::EntityIdRenumbered.matches(l)));
+    assert!(losses
+        .iter()
         .any(|l| SkpLossCode::StructureRecordDamaged.matches(l)));
+    // Duplicate folder ADup is preserved with a freshly assigned unique ID.
+    assert!(ir
+        .model
+        .presentation_layers
+        .iter()
+        .any(|l| l.name == "ADup"));
     let root = ir
         .model
         .product_definitions
@@ -813,6 +823,7 @@ fn handles_deep_nesting_classic_attributes_and_nonfinite_values() {
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let mut losses = Vec::new();
+    crate::model::normalise::normalise_entity_ids(&ctx, &mut model, &mut losses).unwrap();
     apply_structure(&ctx, &model, &mut ir, &mut losses).unwrap();
 
     // Hidden parent B stays hidden; child C keeps its own visibility because def_b can be reused.
@@ -836,7 +847,15 @@ fn handles_deep_nesting_classic_attributes_and_nonfinite_values() {
         .any(|l| SkpLossCode::UnknownLengthUnit.matches(l)));
     assert!(losses
         .iter()
+        .any(|l| SkpLossCode::EntityIdRenumbered.matches(l)));
+    assert!(losses
+        .iter()
         .any(|l| SkpLossCode::StructureRecordDamaged.matches(l)));
+    assert!(ir
+        .model
+        .occurrences
+        .iter()
+        .any(|o| o.name.as_deref() == Some("ADup")));
     assert!(ir.model.attributes.iter().any(|a| {
         a.name == "classic_dict.ratio"
             && matches!(a.values.as_slice(), [Some(AttributeValue::Float(v))] if approx(v.get(), 0.625, 1e-12))

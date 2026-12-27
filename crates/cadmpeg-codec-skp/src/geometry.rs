@@ -41,7 +41,7 @@ use cadmpeg_ir::{SourceGeometryRole, SourceObjectAssociation};
 
 use crate::ids;
 use crate::loss::SkpLossCode;
-use crate::model::{DefIdx, Definition, DrawFlags, EdgeIdx, FaceIdx, SkpModel, VertexIdx};
+use crate::model::{DefIdx, Definition, DrawFlags, EdgeIdx, SkpModel, VertexIdx};
 
 /// Exact millimetre length of one international inch.
 const MM_PER_INCH: f64 = 25.4;
@@ -228,7 +228,6 @@ struct PreparedLoop {
 }
 
 struct PreparedFace {
-    face_idx: FaceIdx,
     entity_id: u64,
     plane: PlaneSurface,
     tolerance_mm: Option<f64>,
@@ -337,10 +336,6 @@ struct DefEmitter<'a> {
     edges: Vec<Option<PreparedEdge>>,
     emitted_vertices: Vec<Option<VertexId>>,
     emitted_edges: Vec<Option<(EdgeId, CurveId)>>,
-    used_vertex_ids: HashSet<u64>,
-    used_edge_ids: HashSet<u64>,
-    used_face_ids: HashSet<u64>,
-    used_curve_ids: HashSet<u64>,
     retain_model: bool,
     hidden_items: &'a mut BTreeSet<InstanceTarget<PresentationItem>>,
     losses: &'a mut Vec<LossNote>,
@@ -357,7 +352,7 @@ impl DefEmitter<'_> {
         let pos = self.vertex_pts[i]?;
         let finite = FinitePoint3::new(pos)?;
         let raw = &self.def.vertices[i];
-        let key = unique_entity_key(raw.entity_id, raw_idx_tag(i), &mut self.used_vertex_ids);
+        let key = raw.entity_id;
         let vid = ids::vertex_id(self.def_key, key);
         let pid = ids::point_id(self.def_key, key);
         ir.geometry
@@ -390,8 +385,7 @@ impl DefEmitter<'_> {
         let line = LineCurve::try_new(start_pt, dir).ok()?;
         let interval = ParameterInterval::new([0.0, len_mm]).ok()?;
         let raw = &self.def.edges[i];
-        let key = unique_entity_key(raw.entity_id, raw_idx_tag(i), &mut self.used_edge_ids);
-        self.used_curve_ids.insert(key);
+        let key = raw.entity_id;
         let eid = ids::edge_id(self.def_key, key);
         let cid = ids::curve_id(self.def_key, key);
 
@@ -447,21 +441,6 @@ fn push_edge_display_attribute(
             EDGE_DISPLAY_ATTR.to_owned(),
         )
     });
-}
-
-fn raw_idx_tag(index: usize) -> u64 {
-    0x8000_0000_0000_0000_u64 | u64_from_index(index)
-}
-
-fn unique_entity_key(entity_id: u64, fallback: u64, seen: &mut HashSet<u64>) -> u64 {
-    if entity_id != 0 && seen.insert(entity_id) {
-        return entity_id;
-    }
-    let mut candidate = fallback;
-    while !seen.insert(candidate) {
-        candidate = candidate.checked_add(1).unwrap_or(0);
-    }
-    candidate
 }
 
 struct EmitState<'a> {
@@ -552,14 +531,8 @@ fn emit_definition(
     }
 
     let mut prepared_faces = Vec::with_capacity(def.faces.len());
-    for (fi, face) in def.faces.iter().enumerate() {
-        let Some(face_idx) = FaceIdx::from_usize(fi) else {
-            losses.push(SkpLossCode::GeometryFaceDropped.note(format!(
-                "face index {fi} in definition {def_key} exceeded u32 range"
-            )));
-            continue;
-        };
-        if let Some(pf) = prepare_face(def_key, face_idx, face, def, &vertex_pts, &edges, losses) {
+    for face in &def.faces {
+        if let Some(pf) = prepare_face(def_key, face, def, &vertex_pts, &edges, losses) {
             prepared_faces.push(pf);
         }
     }
@@ -617,10 +590,6 @@ fn emit_definition(
         edges,
         emitted_vertices: vec![None; def.vertices.len()],
         emitted_edges: vec![None; def.edges.len()],
-        used_vertex_ids: HashSet::with_capacity(def.vertices.len()),
-        used_edge_ids: HashSet::with_capacity(def.edges.len()),
-        used_face_ids: HashSet::with_capacity(prepared_faces.len()),
-        used_curve_ids: HashSet::with_capacity(def.edges.len() + def.curves.len()),
         retain_model,
         hidden_items,
         losses,
@@ -629,9 +598,8 @@ fn emit_definition(
 
     let mut emitted_bodies = Vec::new();
     let mut comp_seen_edges = HashSet::new();
-    let mut used_body_keys = HashSet::new();
 
-    for (raw_part_key, face_indices) in components {
+    for (part_key, face_indices) in components {
         comp_seen_edges.clear();
         let mut is_closed_manifold = true;
         let mut any_dropped_inner = false;
@@ -674,7 +642,7 @@ fn emit_definition(
                         emitter
                             .losses
                             .push(SkpLossCode::GeometrySolidInverted.note(format!(
-                                "closed manifold component {raw_part_key} in definition {def_key} \
+                                "closed manifold component {part_key} in definition {def_key} \
                                  had negative signed volume and was inverted outward"
                             )));
                     }
@@ -682,11 +650,6 @@ fn emit_definition(
             }
         }
 
-        let part_key = unique_entity_key(
-            raw_part_key,
-            raw_idx_tag(face_indices[0]),
-            &mut used_body_keys,
-        );
         let b_id = ids::body_id(def_key, part_key);
         let r_id = region_id(def_key, part_key);
         let s_id = ids::shell_id(def_key, part_key);
@@ -710,11 +673,7 @@ fn emit_definition(
         let mut comp_coedges: Vec<Coedge> = Vec::new();
         for &fi in &face_indices {
             let pf = &prepared_faces[fi];
-            let face_key = unique_entity_key(
-                pf.entity_id,
-                raw_idx_tag(pf.face_idx.index()),
-                &mut emitter.used_face_ids,
-            );
+            let face_key = pf.entity_id;
             let f_id = ids::face_id(def_key, face_key);
             let surf_id = ids::surface_id(def_key, face_key);
 
@@ -833,7 +792,7 @@ fn emit_definition(
     }
     loose_groups.sort_by_key(|(key, _)| *key);
 
-    for (raw_part_key, group) in loose_groups {
+    for (part_key, group) in loose_groups {
         let all_hidden = group
             .iter()
             .all(|idx| def.edges[idx.index()].flags.is_hidden());
@@ -846,11 +805,6 @@ fn emit_definition(
         if wire_edge_ids.is_empty() {
             continue;
         }
-        let part_key = unique_entity_key(
-            raw_part_key,
-            raw_idx_tag(group[0].index()),
-            &mut used_body_keys,
-        );
         let b_id = ids::body_id(def_key, part_key);
         let r_id = region_id(def_key, part_key);
         let s_id = ids::shell_id(def_key, part_key);
@@ -874,7 +828,6 @@ fn emit_definition(
     // Isolated vertices referenced by no emitted edge.
     let mut free_vertex_ids = Vec::new();
     let mut min_free_eid: Option<u64> = None;
-    let mut first_free_idx = 0usize;
     for (vi, raw_v) in def.vertices.iter().enumerate() {
         if emitter.emitted_vertices[vi].is_some() || emitter.vertex_pts[vi].is_none() {
             continue;
@@ -883,19 +836,11 @@ fn emit_definition(
             continue;
         };
         if let Some(v_id) = emitter.ensure_vertex(v_idx, ir) {
-            if min_free_eid.is_none() {
-                first_free_idx = vi;
-            }
             min_free_eid = Some(min_free_eid.map_or(raw_v.entity_id, |m| m.min(raw_v.entity_id)));
             free_vertex_ids.push(v_id);
         }
     }
-    if let Some(raw_part_key) = min_free_eid {
-        let part_key = unique_entity_key(
-            raw_part_key,
-            raw_idx_tag(first_free_idx),
-            &mut used_body_keys,
-        );
+    if let Some(part_key) = min_free_eid {
         let b_id = ids::body_id(def_key, part_key);
         let r_id = region_id(def_key, part_key);
         let s_id = ids::shell_id(def_key, part_key);
@@ -958,7 +903,6 @@ fn emit_definition(
 
 fn prepare_face(
     def_key: u64,
-    face_idx: FaceIdx,
     face: &crate::model::Face,
     def: &Definition,
     vertex_pts: &[Option<Point3>],
@@ -1095,7 +1039,6 @@ fn prepare_face(
     }
 
     Some(PreparedFace {
-        face_idx,
         entity_id: face.entity_id,
         plane,
         tolerance_mm,
@@ -1189,18 +1132,13 @@ fn polygon_signed_area(points: &[Point3], normal: Vector3) -> f64 {
 
 fn emit_support_curves(emitter: &mut DefEmitter<'_>, ir: &mut CadIr) {
     let def_key = emitter.def_key;
-    for (ci, skp_curve) in emitter.def.curves.iter().enumerate() {
+    for skp_curve in &emitter.def.curves {
         let raw_edges = skp_curve.edges.slice(&emitter.def.curve_edges);
         if raw_edges.is_empty() {
             continue;
         }
         let ordered = order_curve_edges(raw_edges, &emitter.edges);
-        let key = unique_entity_key(
-            skp_curve.entity_id,
-            raw_idx_tag(ci),
-            &mut emitter.used_curve_ids,
-        );
-        let c_id = ids::curve_id(def_key, key);
+        let c_id = ids::curve_id(def_key, skp_curve.entity_id);
         let Some(object_id) = NonBlankString::new(format!("d{def_key}-c{}", skp_curve.entity_id))
         else {
             continue;

@@ -536,6 +536,10 @@ fn decode_classic_fixture(
     (model, losses)
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "test fixture toggles for optional synthetic classic sections"
+)]
 #[derive(Default)]
 struct CustomV20Opts {
     major: u32,
@@ -582,7 +586,7 @@ fn build_custom_classic(opts: &CustomV20Opts) -> Vec<u8> {
     let c_entity_ver = if has_pid { 5_u32 } else { 3 };
     let c_lm_ver = if major >= 20 { 7_u32 } else { 3 };
     let c_dim_ver = if major >= 6 { 6_u32 } else { 4 };
-    let c_attr_named_ver = if major >= 7 { 1_u32 } else { 0 };
+    let c_attr_named_ver = u32::from(major >= 7);
     let c_layer_ver = if major >= 19 { 3_u32 } else { 2 };
     let c_cam_ver = if major >= 6 { 5_u32 } else { 4 };
     for (cls, ver) in [
@@ -596,7 +600,7 @@ fn build_custom_classic(opts: &CustomV20Opts) -> Vec<u8> {
         ("CLayer", c_layer_ver),
         ("CLayerManager", c_lm_ver),
         ("CRenderingOptions", ro_ver),
-        ("CSkFont", if major >= 6 { 1 } else { 0 }),
+        ("CSkFont", u32::from(major >= 6)),
         ("CSketchUpModel", if major >= 17 { 29 } else { 10 }),
         ("CSkpStyle", 2),
         ("CTextStyle", if major >= 6 { 5 } else { 2 }),

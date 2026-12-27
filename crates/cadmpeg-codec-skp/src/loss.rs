@@ -19,6 +19,7 @@ pub(crate) enum SkpLossCode {
     RecordMalformed,
     DanglingReference,
     DefinitionCycle,
+    EntityIdRenumbered,
     NestingLimit,
     MaterialXmlUnreadable,
     TextureUnreadable,
@@ -119,6 +120,9 @@ impl SkpLossCode {
             Self::RecordMalformed => ("model.record-malformed", LossTaxonomy::DecodeDiagnostic),
             Self::DanglingReference => ("model.dangling-reference", LossTaxonomy::DecodeDiagnostic),
             Self::DefinitionCycle => ("model.definition-cycle", LossTaxonomy::DecodeDiagnostic),
+            Self::EntityIdRenumbered => {
+                ("model.entity-id-renumbered", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::NestingLimit => ("model.nesting-limit", LossTaxonomy::DecodeDiagnostic),
             Self::MaterialXmlUnreadable => (
                 "material.xml-unreadable",
@@ -421,6 +425,10 @@ mod tests {
             (SkpLossCode::RecordMalformed, "model.record-malformed"),
             (SkpLossCode::DanglingReference, "model.dangling-reference"),
             (SkpLossCode::DefinitionCycle, "model.definition-cycle"),
+            (
+                SkpLossCode::EntityIdRenumbered,
+                "model.entity-id-renumbered",
+            ),
             (SkpLossCode::NestingLimit, "model.nesting-limit"),
             (
                 SkpLossCode::MaterialXmlUnreadable,
