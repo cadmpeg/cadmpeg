@@ -913,7 +913,7 @@ impl LaneRefusals {
 
     /// One report for each class-`30` record.
     pub(crate) fn push_b5_cone_offset(&mut self, surface_object_id: u32) {
-        let object = usize::try_from(surface_object_id).unwrap_or(usize::MAX);
+        let object = cadmpeg_core::decode::index_from_u32(surface_object_id);
         if self.charged.insert(("b5-cone-offset", object)) {
             self.notes.push(
                 crate::loss::CatiaLossCode::GeometryB5ConeOffsetNotTransferred.note(format!(
