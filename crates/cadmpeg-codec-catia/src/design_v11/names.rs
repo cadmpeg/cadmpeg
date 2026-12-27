@@ -9,7 +9,6 @@ use std::rc::Rc;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::edit::{DependencyEdgeKind, DependencyNode, DesignDependencies};
 use cadmpeg_ir::design::feature::OperationFamily;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId};
 use cadmpeg_ir::design::names::{
@@ -20,13 +19,14 @@ use cadmpeg_ir::design::refs::{EntityRef, Position};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, PrincipalEntity, Selection};
 use cadmpeg_ir::design::walk::{Visit, Walk};
 use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::edit::{DependencyEdgeKind, DependencyNode, DesignDependencies};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
-use super::classes;
 use super::placements::FACES;
 use super::producers::face_tags;
+use crate::classes;
 use crate::loss::CatiaLossCode;
 use crate::naming_report::{NamingReport, NamingReports, ReportMember, ReportResult};
 use crate::native::feature_tree::BODY_CLASSES;
@@ -35,7 +35,7 @@ use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::object_graph::persistent_identity;
 use crate::operation::{Curve, Operation, Selected, SketchPick};
 use crate::sketch::geometry::projection_mode;
-use crate::sketch::record::SketchRecord;
+use crate::sketch_record::SketchRecord;
 
 mod stored;
 mod targets;
@@ -179,7 +179,7 @@ pub(super) struct Names<'r, 'a> {
     cells: HashMap<u32, Option<Rc<Cell>>>,
     origins: BTreeMap<TopoName, usize>,
     origin_of: HashMap<u32, usize>,
-    makers: HashMap<usize, usize>,
+    makers: HashMap<usize, Option<()>>,
     whole: Option<bool>,
     room: usize,
     entering: HashMap<u32, u32>,
@@ -530,7 +530,7 @@ impl<'r, 'a> Names<'r, 'a> {
             return Ok(None);
         }
         let origin = self.origins.get(&label.origin).copied();
-        Ok(origin.filter(|origin| !label.partial || self.makers.get(origin) == Some(&1)))
+        Ok(origin.filter(|origin| !label.partial || self.makers.get(origin) == Some(&Some(()))))
     }
 
     fn named_member(&self, id: u32) -> Option<&TopoName> {
@@ -1003,7 +1003,7 @@ impl<'r, 'a> Names<'r, 'a> {
                     .flat_map(|member| &member.sources)
                     .any(|source| self.origin_of.get(source) == Some(&origin));
                 if !derived {
-                    *self.makers.entry(origin).or_default() += 1;
+                    cadmpeg_core::decode::insert_unique(&mut self.makers, origin, ());
                 }
                 self.origin_of.insert(top, origin);
             }
@@ -1542,6 +1542,7 @@ impl<'r, 'a> Names<'r, 'a> {
                         codec: cadmpeg_ir::codec_id!("catia"),
                         value: NativeNameValue::Integers(vec![i64::from(tag)]),
                     }),
+                    ..NameEntry::new()
                 },
             );
         }

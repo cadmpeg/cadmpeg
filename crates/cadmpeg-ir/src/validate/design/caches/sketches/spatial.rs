@@ -9,8 +9,8 @@ use super::{active_chain, missed};
 use crate::design::evaluation::EvaluationStatus;
 use crate::design::ops::sketch::{EntityDefinition, Operand, SketchConstraint, Spatial};
 use crate::design::sketch_measure::Shape;
+use crate::queries::design::DesignRecords;
 use crate::report::check::Finding;
-use crate::validate::design::records::DesignRecords;
 use crate::validate::design::warning;
 
 pub(super) fn check(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {

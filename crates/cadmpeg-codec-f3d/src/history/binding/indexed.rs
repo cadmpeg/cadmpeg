@@ -598,6 +598,7 @@ macro_rules! indexed_topology {
                 if !Self::ordered_part(&part, containers)
                     || !strictly_sorted_slice(keys)
                     || !strictly_sorted_slice(restamped)
+                    || !strictly_sorted_slice(changed)
                 {
                     let mut merged: Vec<i64> = Vec::with_capacity(keys.len() + restamped.len());
                     merged.extend_from_slice(keys);
@@ -1103,20 +1104,10 @@ mod tests {
                 versions_next.insert(s, next_rev);
             }
 
-            let shown_e: Vec<i64> = keys
-                .iter()
-                .chain(&restamped)
-                .copied()
-                .collect::<Slots>()
-                .into_iter()
-                .collect();
-            let shown_c: Vec<i64> = ckeys
-                .iter()
-                .chain(&restamped)
-                .copied()
-                .collect::<Slots>()
-                .into_iter()
-                .collect();
+            let shown_e: Vec<i64> =
+                super::super::sorted_slots(keys.iter().chain(&restamped).copied());
+            let shown_c: Vec<i64> =
+                super::super::sorted_slots(ckeys.iter().chain(&restamped).copied());
 
             let mut ref_prior = ref_idx.project(&shown_e, false);
             let ref_prior_c = ref_idx.project(&shown_c, true);
@@ -1397,7 +1388,7 @@ mod tests {
                             owner_ref: slot,
                             member_refs: vec![slot + 1, slot + 2],
                         });
-                        changed.insert(slot);
+                        changed.push(slot);
                     } else {
                         // Unchanged rows (tests eq_shared_range + skip).
                         part.edge_vertices.push(AsmHistoricalEdge {

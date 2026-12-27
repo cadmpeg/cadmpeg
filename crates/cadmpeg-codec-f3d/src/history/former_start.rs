@@ -3,7 +3,9 @@
 //! where an earlier step deletes that face and the stored caps show its plane
 //! ([spec §3.1](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#31-design-metadata)).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
+
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -291,7 +293,7 @@ fn former_face(
         let Some(transition) = &newer.transition else {
             break;
         };
-        let deleted: HashSet<i64> = transition.topology.faces.deleted.iter().copied().collect();
+        let deleted: FastSet<i64> = transition.topology.faces.deleted.iter().copied().collect();
         if deleted.is_empty() {
             continue;
         }

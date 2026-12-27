@@ -9,14 +9,15 @@ use super::{
     ScopedExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::design::geometry::{
-    boundary_use_carrier_indexed, boundary_use_samples_indexed, detached_curves,
-    entities_share_carrier, profile_nesting, sketch_geometry_parameter_range,
+    boundary_use_carrier, boundary_use_samples, detached_curves, entities_share_carrier,
+    profile_nesting, sketch_geometry_parameter_range,
 };
 use crate::design::profiles::{
     PlanarProfileRef, RegionRing, SketchProfileBoundaryUse, SketchProfileRegion,
 };
 use crate::design::sketches::{Sketch, SketchEntityUse, SketchGeometry};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup;
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_ir::design::ids::SketchEntityId;
@@ -26,7 +27,6 @@ use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::planar::segment::PlanarSegment;
 use cadmpeg_ir::math::planar::{encloses, polygon_area_twice};
 use cadmpeg_ir::math::Point2;
-use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 const CHORDS_PER_USE: u32 = 32;
@@ -40,13 +40,13 @@ pub(super) enum Checked {
 }
 
 struct Stored {
-    outline: HashSet<SketchEntityId>,
-    named: HashSet<SketchEntityId>,
-    holes: HashSet<SketchEntityId>,
-    exteriors: Vec<HashSet<SketchEntityId>>,
-    picked_holes: Vec<HashSet<SketchEntityId>>,
-    hole_lost: Vec<HashSet<SketchEntityId>>,
-    sides: HashMap<SketchEntityId, [bool; 2]>,
+    outline: FastSet<SketchEntityId>,
+    named: FastSet<SketchEntityId>,
+    holes: FastSet<SketchEntityId>,
+    exteriors: Vec<FastSet<SketchEntityId>>,
+    picked_holes: Vec<FastSet<SketchEntityId>>,
+    hole_lost: Vec<FastSet<SketchEntityId>>,
+    sides: FastMap<SketchEntityId, [bool; 2]>,
     closed: Vec<SketchProfileRegion>,
     assumed: Vec<SketchProfileRegion>,
     complete: bool,
@@ -54,16 +54,16 @@ struct Stored {
 }
 
 struct StoredRing<Id> {
-    names: HashSet<Id>,
-    held: HashSet<SketchEntityId>,
+    names: FastSet<Id>,
+    held: FastSet<SketchEntityId>,
 }
 
 fn current_curves<'a>(
     ring: impl Iterator<Item = Option<&'a SketchEntityId>>,
     resolution: ScopedExtrudeProfileResolution<'_>,
-) -> (HashSet<SketchEntityId>, bool) {
+) -> (FastSet<SketchEntityId>, bool) {
     let mut whole = true;
-    let mut seen = HashSet::new();
+    let mut seen = FastSet::default();
     let mut curves = Vec::new();
     for id in ring {
         let entity = id
@@ -222,13 +222,13 @@ fn of_operand(
     };
     let whole = own_rings::operand_is_whole(scope, operand, selection);
     let mut stored = Stored {
-        outline: HashSet::new(),
-        named: HashSet::new(),
-        holes: HashSet::new(),
+        outline: FastSet::default(),
+        named: FastSet::default(),
+        holes: FastSet::default(),
         exteriors: Vec::new(),
         picked_holes: Vec::new(),
         hole_lost: Vec::new(),
-        sides: HashMap::new(),
+        sides: FastMap::default(),
         closed: Vec::new(),
         assumed: Vec::new(),
         complete: whole,
@@ -353,7 +353,7 @@ fn of_group(
     let mut stored = Stored {
         outline: outline.into_iter().cloned().collect(),
         named: named.into_iter().flatten().cloned().collect(),
-        holes: HashSet::new(),
+        holes: FastSet::default(),
         exteriors: closed
             .iter()
             .filter_map(|region| exterior_curves(region, sketch))
@@ -361,7 +361,7 @@ fn of_group(
             .collect(),
         picked_holes: Vec::new(),
         hole_lost: Vec::new(),
-        sides: HashMap::new(),
+        sides: FastMap::default(),
         closed,
         assumed: Vec::new(),
         complete: true,
@@ -390,13 +390,13 @@ fn of_open_group(
     };
     let mut entries = entries.into_iter();
     let mut stored = Stored {
-        outline: HashSet::new(),
-        named: HashSet::new(),
-        holes: HashSet::new(),
+        outline: FastSet::default(),
+        named: FastSet::default(),
+        holes: FastSet::default(),
         exteriors: Vec::new(),
         picked_holes: Vec::new(),
         hole_lost: Vec::new(),
-        sides: HashMap::new(),
+        sides: FastMap::default(),
         closed: Vec::new(),
         assumed: Vec::new(),
         complete: false,
@@ -414,7 +414,7 @@ fn of_open_group(
                 let mut exterior = Vec::new();
                 let mut holes = Vec::new();
                 let mut held = true;
-                let mut around = HashSet::new();
+                let mut around = FastSet::default();
                 let mut rings = StoredRegion {
                     exteriors: Vec::new(),
                     holes: Vec::new(),
@@ -422,8 +422,8 @@ fn of_open_group(
                 for stored_loop in loops {
                     let mut ring = Ring::new();
                     let mut stored_ring = StoredRing {
-                        names: HashSet::new(),
-                        held: HashSet::new(),
+                        names: FastSet::default(),
+                        held: FastSet::default(),
                     };
                     let named = entries
                         .by_ref()
@@ -586,12 +586,12 @@ fn inner([exterior, hole, hole_lost, shown]: [bool; 4]) -> Inner {
 }
 
 fn inner_of(
-    curves: &HashSet<&SketchEntityId>,
-    around: &HashSet<&SketchEntityId>,
+    curves: &FastSet<&SketchEntityId>,
+    around: &FastSet<&SketchEntityId>,
     shown: bool,
     stored: &Stored,
 ) -> Inner {
-    let meets = |ring: &HashSet<SketchEntityId>, curves: &HashSet<&SketchEntityId>| {
+    let meets = |ring: &FastSet<SketchEntityId>, curves: &FastSet<&SketchEntityId>| {
         ring.iter().any(|curve| curves.contains(curve))
     };
     let exterior = stored
@@ -630,7 +630,12 @@ fn shown_regions(
     if stored.complete && !by_index {
         return Ok(Some(given));
     }
-    let nesting = profile_nesting(sketch, resolution.entities, resolution.linear_tolerance);
+    let nesting = profile_nesting(
+        sketch,
+        resolution.entities,
+        resolution.linear_tolerance,
+        resolution.profile_work,
+    );
     if by_index && nesting.is_none() {
         return Ok(None);
     }
@@ -667,11 +672,11 @@ fn picked_loops(
         .rings(sketch)
         .into_iter()
         .flatten()
-        .map(|ring| ring.curves().collect::<HashSet<_>>());
+        .map(|ring| ring.curves().collect::<FastSet<_>>());
     let Some(around) = rings.next() else {
         return Vec::new();
     };
-    let is_picked = |hole: &HashSet<&SketchEntityId>| {
+    let is_picked = |hole: &FastSet<&SketchEntityId>| {
         inner_of(hole, &around, false, stored) == Inner::HoleAndRegion
             && stored
                 .picked_holes
@@ -688,7 +693,7 @@ fn picked_loops(
                 profile
                     .iter()
                     .map(|use_| &use_.entity)
-                    .collect::<HashSet<_>>()
+                    .collect::<FastSet<_>>()
                     == hole
             })?;
             u32::try_from(index).ok()
@@ -815,7 +820,7 @@ fn holds_outline(
         .map(|region| region_curves(region, sketch))
         .collect::<Option<Vec<_>>>();
     curves.is_some_and(|curves| {
-        let held = curves.into_iter().flatten().collect::<HashSet<_>>();
+        let held = curves.into_iter().flatten().collect::<FastSet<_>>();
         stored
             .outline
             .iter()
@@ -877,7 +882,7 @@ fn lies_on_other_sides(
 fn region_curves<'a>(
     region: &'a SketchProfileRegion,
     sketch: &'a Sketch,
-) -> Option<HashSet<&'a SketchEntityId>> {
+) -> Option<FastSet<&'a SketchEntityId>> {
     let rings = region.rings(sketch)?.into_iter();
     Some(rings.flat_map(RegionRing::curves).collect())
 }
@@ -885,7 +890,7 @@ fn region_curves<'a>(
 fn exterior_curves<'a>(
     region: &'a SketchProfileRegion,
     sketch: &'a Sketch,
-) -> Option<HashSet<&'a SketchEntityId>> {
+) -> Option<FastSet<&'a SketchEntityId>> {
     Some(region.rings(sketch)?.first()?.curves().collect())
 }
 
@@ -894,7 +899,7 @@ fn region_rings(
     sketch: &Sketch,
 ) -> Option<StoredRegion<SketchEntityId>> {
     let mut rings = region.rings(sketch)?.into_iter().map(|ring| {
-        let held = ring.curves().cloned().collect::<HashSet<_>>();
+        let held = ring.curves().cloned().collect::<FastSet<_>>();
         StoredRing {
             names: held.clone(),
             held,
@@ -910,16 +915,14 @@ fn outline_curves<'a>(
     regions: &'a [SketchProfileRegion],
     sketch: &'a Sketch,
 ) -> Option<Vec<&'a SketchEntityId>> {
-    let mut counts = HashMap::<_, usize>::new();
+    let mut uses = FastMap::<_, Option<()>>::default();
     for region in regions {
-        for curve in region_curves(region, sketch)? {
-            *counts.entry(curve).or_default() += 1;
-        }
+        let curves = region_curves(region, sketch)?.into_iter();
+        cadmpeg_core::decode::extend_unique(&mut uses, curves.map(|curve| (curve, ())));
     }
     Some(
-        counts
-            .into_iter()
-            .filter_map(|(curve, count)| (count == 1).then_some(curve))
+        uses.into_iter()
+            .filter_map(|(curve, once)| once.map(|()| curve))
             .collect(),
     )
 }
@@ -1024,10 +1027,10 @@ fn polygons(
     for ring in &boundary {
         let mut polygon = Vec::new();
         for use_ in ring {
-            let Some(mut points) = boundary_use_samples_indexed(
+            let Some(mut points) = boundary_use_samples(
                 use_,
                 resolution.entities,
-                resolution.profile_work,
+                Some(resolution.profile_work),
                 CHORDS_PER_USE,
                 resolution.ctx,
             )?
@@ -1084,7 +1087,7 @@ fn area_and_length(
         let mut about = None;
         for use_ in ring {
             let segment =
-                boundary_use_carrier_indexed(use_, resolution.entities, resolution.profile_work)?;
+                boundary_use_carrier(use_, resolution.entities, Some(resolution.profile_work))?;
             let swept = segment.doubled_area(*about.get_or_insert(segment.ends().0));
             doubled += if use_.reversed { -swept } else { swept };
             length += match segment {

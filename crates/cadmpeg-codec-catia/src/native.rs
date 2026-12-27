@@ -10,8 +10,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 use crate::checked::Extents;
+use crate::families::b2::records::{
+    CatiaCircleLayout, CatiaOwnerIdentityClass, CatiaRevolutionReferenceToken,
+};
+use crate::ids::neutral_history_id;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::native::catalogue::{Catalogue, FamilyRow, Phase};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint3;
@@ -186,12 +191,11 @@ pub(crate) mod paired_records;
 pub(crate) mod properties;
 
 pub(crate) mod owner_chart;
-pub(crate) mod owner_numeric_tail;
+use crate::families::owner_numeric_tail::CatiaOwnerNumericTail;
 use owner_chart::{
     CatiaOwnerChartAddress, CatiaOwnerChartAliasBinding, CatiaOwnerChartBridge,
     CatiaOwnerChartBridgeReference, CatiaOwnerChartCarrier, CatiaOwnerChartRelation,
 };
-use owner_numeric_tail::CatiaOwnerNumericTail;
 
 use crate::container;
 use crate::entity_table;
@@ -321,37 +325,6 @@ impl TryFrom<CatiaFaceNodeRelationWire> for CatiaFaceNodeRelation {
             return Err("face-node fields disagree with the complete frame");
         }
         Ok(record)
-    }
-}
-
-/// Selected class of a fixed-nine owner identity target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "u8", into = "u8")]
-pub(crate) enum CatiaOwnerIdentityClass {
-    /// Class-`0x5d` vertex record.
-    Vertex,
-    /// Class-`0x5e` edge record.
-    Edge,
-}
-
-impl From<CatiaOwnerIdentityClass> for u8 {
-    fn from(value: CatiaOwnerIdentityClass) -> Self {
-        match value {
-            CatiaOwnerIdentityClass::Vertex => 0x5d,
-            CatiaOwnerIdentityClass::Edge => 0x5e,
-        }
-    }
-}
-
-impl TryFrom<u8> for CatiaOwnerIdentityClass {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x5d => Ok(Self::Vertex),
-            0x5e => Ok(Self::Edge),
-            other => Err(format!("target_class {other:#x} is not 0x5d or 0x5e")),
-        }
     }
 }
 
@@ -709,41 +682,6 @@ impl TryFrom<CatiaConsolidatedConeWire> for CatiaConsolidatedCone {
             angular_scale: wire.angular_scale,
             angular_domain: wire.angular_domain,
         })
-    }
-}
-
-/// Payload-layout discriminator of a consolidated arc-length circle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "u8", into = "u8")]
-pub(crate) enum CatiaCircleLayout {
-    /// Identity packed in six bits (`0x32`).
-    PackedSix,
-    /// Identity packed in one byte (`0x33`).
-    Byte,
-    /// Identity packed in two bytes (`0x34`).
-    Word,
-}
-
-impl From<CatiaCircleLayout> for u8 {
-    fn from(value: CatiaCircleLayout) -> Self {
-        match value {
-            CatiaCircleLayout::PackedSix => 0x32,
-            CatiaCircleLayout::Byte => 0x33,
-            CatiaCircleLayout::Word => 0x34,
-        }
-    }
-}
-
-impl TryFrom<u8> for CatiaCircleLayout {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x32 => Ok(Self::PackedSix),
-            0x33 => Ok(Self::Byte),
-            0x34 => Ok(Self::Word),
-            other => Err(format!("layout {other:#x} is not 0x32..=0x34")),
-        }
     }
 }
 
@@ -1348,37 +1286,6 @@ pub(crate) struct CatiaConsolidatedLineProfile {
     direction: crate::checked::ExactUnitVector3,
     /// Increasing stored parameter interval.
     range: cadmpeg_ir::topology::IncreasingParameterInterval,
-}
-
-/// Reference-token dialect of a consolidated surface of revolution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "u8", into = "u8")]
-pub(crate) enum CatiaRevolutionReferenceToken {
-    /// Reference lead `0x08` followed by a two-byte value.
-    Lead08,
-    /// Reference lead `0x0a` followed by a two-byte value.
-    Lead0a,
-}
-
-impl From<CatiaRevolutionReferenceToken> for u8 {
-    fn from(value: CatiaRevolutionReferenceToken) -> Self {
-        match value {
-            CatiaRevolutionReferenceToken::Lead08 => 0x08,
-            CatiaRevolutionReferenceToken::Lead0a => 0x0a,
-        }
-    }
-}
-
-impl TryFrom<u8> for CatiaRevolutionReferenceToken {
-    type Error = String;
-
-    fn try_from(value: u8) -> Result<Self, Self::Error> {
-        match value {
-            0x08 => Ok(Self::Lead08),
-            0x0a => Ok(Self::Lead0a),
-            other => Err(format!("reference_token {other:#x} is not 0x08 or 0x0a")),
-        }
-    }
 }
 
 /// One structurally complete consolidated `B:2d` surface-of-revolution record.
@@ -4221,7 +4128,7 @@ fn formula_relation(
     }))
 }
 
-type CatiaRelationExpressionIndex = HashMap<String, String>;
+type CatiaRelationExpressionIndex = HashMap<String, (String, Option<CatiaRelationTypeSignature>)>;
 type CatiaEntityByGraphIdentityIndex = HashMap<(String, u32), String>;
 type CatiaEntityClassByGraphIdentityIndex = HashMap<(String, u32), String>;
 
@@ -4277,7 +4184,10 @@ fn semantic_entity_indices(
         .iter()
         .filter_map(|entity| {
             let expression = entity.relation_expression.as_ref()?;
-            Some((entity.id.clone(), expression.expression.value.clone()))
+            Some((
+                entity.id.clone(),
+                (expression.expression.value.clone(), expression.signature()),
+            ))
         })
         .collect();
     let entities_by_graph_identity = entities
@@ -4318,7 +4228,8 @@ impl<'a> RelationDependencies<'a> {
         expression: &str,
         inputs: &[CatiaPayloadEntityReference],
     ) -> Result<Vec<CatiaRelationParameterDependency>, CodecError> {
-        let Some((expression, source)) = self.expressions.get_key_value(expression) else {
+        let Some((expression, (source, signature))) = self.expressions.get_key_value(expression)
+        else {
             return Ok(Vec::new());
         };
         let symbols = self
@@ -4326,7 +4237,7 @@ impl<'a> RelationDependencies<'a> {
             .entry(expression.as_str())
             .or_insert_with(|| relation_symbols(source));
         let bound = |symbol: &str| {
-            relation_symbol_input(symbol)
+            formula_input_index(symbol, signature.as_ref(), inputs.len())
                 .and_then(|index| inputs.get(index))
                 .map(|input| &input.reference)
                 .filter(|reference| !reference.is_null())
@@ -4365,6 +4276,31 @@ impl<'a> RelationDependencies<'a> {
 pub(crate) fn relation_symbol_input(symbol: &str) -> Option<usize> {
     let ordinal = symbol.strip_prefix('#')?.strip_suffix('_')?;
     ordinal.parse::<usize>().ok()?.checked_sub(1)
+}
+
+/// Map a formula symbol to its input index.
+///
+/// When the signature declares only `#In` clauses and its clause count equals
+/// `input_count`, a symbol selects its input by unique clause position rather
+/// than by the numeric suffix in the symbol text.
+pub(crate) fn formula_input_index(
+    symbol: &str,
+    signature: Option<&CatiaRelationTypeSignature>,
+    input_count: usize,
+) -> Option<usize> {
+    if let Some(signature) =
+        signature.filter(|sig| sig.outputs.is_empty() && sig.inputs.len() == input_count)
+    {
+        let mut matches = signature
+            .inputs
+            .iter()
+            .enumerate()
+            .filter(|(_, input)| input.parameter == symbol)
+            .map(|(position, _)| position);
+        let position = matches.next()?;
+        return matches.next().is_none().then_some(position);
+    }
+    relation_symbol_input(symbol)
 }
 
 pub(crate) fn comment_length(source: &str) -> Option<usize> {
@@ -6277,7 +6213,10 @@ impl CatiaNative {
             )?;
         }
         let inline_fields = inline_field::derive(&object_graphs, &entity_records, &catalogs);
-        refusal.push_relation_dependencies_bounded(relation_dependencies.bounded_relations);
+        refusal.push_relation_dependencies_bounded(
+            relation_dependencies.bounded_relations,
+            MAX_RELATION_DEPENDENCY_BYTES_PER_INPUT_BYTE,
+        );
         let framed = [
             Extents::new(
                 object_graphs
@@ -6527,7 +6466,7 @@ impl CatiaNative {
         self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         namespace: &mut cadmpeg_ir::NativeNamespace,
-        referenced: &HashSet<&str, cadmpeg_ir::index::FastBuildHasher>,
+        referenced: &HashSet<&str, cadmpeg_ir::identity_hash::FastBuildHasher>,
     ) -> Result<(usize, usize), cadmpeg_ir::NativeConvertError> {
         let mut projection = CatiaArenaProjection::from_owned(self);
         let held = projection.record_count();
@@ -6539,5 +6478,17 @@ impl CatiaNative {
 
 #[cfg(test)]
 mod test_only;
+
+pub(crate) fn member_feature_id(
+    graph_offset: u64,
+    entity_id: u32,
+) -> Result<FeatureId, CodecError> {
+    neutral_history_id(
+        &crate::native::design_object_id(graph_offset, entity_id),
+        &cadmpeg_ir::identity_component!("feature"),
+    )
+    .map(FeatureId::from)
+}
+
 #[cfg(test)]
 mod tests;

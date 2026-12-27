@@ -518,13 +518,15 @@ fn wrapped_face_lists_keep_the_face_lists_longer_than_a_native_list() {
     let other = mint::<FaceId>("sldprt:test:face#2");
     let attribute =
         |key: usize, name: &str, target: AttributeTarget, values: &[i64]| SourceAttribute {
-            id: AttributeId::mint(format!("sldprt:test:attribute#{key}")).unwrap(),
-            target: target.into(),
-            name: name.into(),
             values: values
                 .iter()
                 .map(|value| Some(AttributeValue::Integer(*value)))
                 .collect(),
+            ..SourceAttribute::new(
+                AttributeId::mint(format!("sldprt:test:attribute#{key}")).unwrap(),
+                target.into(),
+                name.into(),
+            )
         };
     let copy = [52, 30, 200, 0, 1, 74, 8, 100, 0, 1];
     let attributes = [

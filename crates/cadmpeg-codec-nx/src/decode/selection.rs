@@ -7,8 +7,8 @@
 //! topology projection.
 
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -272,23 +272,28 @@ pub(super) fn select_terminal_feature_bodies(
 
 fn prune_inactive_topology(ir: &mut CadIr, selected: &BTreeSet<BodyId>) {
     let used: HashSet<String, FastBuildHasher> = {
-        let index = BodyIndex::new(&ir.geometry);
+        let geometry = &ir.geometry;
+        let index = BodyIndex::new(geometry);
         let mut reached = ReachedIds::default();
-        for body in &ir.geometry.bodies {
+        for body in &geometry.bodies {
             if selected.contains(&body.id) {
                 index.walk(UsedRecord::Body(&body.id), |record| {
                     reached.insert(record.as_str())
                 });
             }
         }
+        reached.extend(geometry.surfaces.iter().map(|row| row.id.as_str()));
+        reached.extend(geometry.curves.iter().map(|row| row.id.as_str()));
+        reached.extend(
+            geometry
+                .procedural_surfaces
+                .iter()
+                .map(|row| row.id.as_str()),
+        );
+        reached.extend(geometry.procedural_curves.iter().map(|row| row.id.as_str()));
         reached.into_iter().map(str::to_owned).collect()
     };
-    macro_rules! retain {
-        ($($arena:ident),*) => {
-            $(ir.geometry.$arena.retain(|record| used.contains(record.id.as_str()));)*
-        };
-    }
-    retain!(bodies, regions, shells, faces, loops, coedges, edges, vertices, points);
+    ir.geometry.cut_to(|id| used.contains(id));
 }
 
 #[cfg(test)]

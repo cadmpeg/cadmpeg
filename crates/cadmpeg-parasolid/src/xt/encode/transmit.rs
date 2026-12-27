@@ -1594,16 +1594,9 @@ fn pcurve_unit_class(surface: &SurfaceGeometry) -> PcurveUnits {
 
 fn unattached_coedge_supports(ir: &CadIr) -> BTreeSet<(&CurveId, &SurfaceId)> {
     let model = &ir.geometry;
-    let face_surfaces: BTreeMap<_, _> = model
-        .faces
-        .iter()
-        .map(|face| (&face.id, &face.surface))
-        .collect();
-    let loop_surfaces: BTreeMap<_, _> = model
-        .loops
-        .iter()
-        .filter_map(|loop_| Some((&loop_.id, *face_surfaces.get(&loop_.face)?)))
-        .collect();
+    let face_surfaces = (model.faces.iter().map(|face| (&face.id, &face.surface))).collect();
+    let loop_surfaces =
+        cadmpeg_ir::topology::owners::loops_from_faces(&face_surfaces, &model.loops);
     let edge_curves: BTreeMap<_, _> = model
         .edges
         .iter()
@@ -1971,13 +1964,10 @@ struct EndFin<'a> {
 }
 
 fn end_fins<'a>(sources: &Sources<'a>) -> Result<Vec<EndFin<'a>>, CodecError> {
-    let mut use_senses: BTreeMap<&EdgeId, Vec<Sense>> = BTreeMap::new();
-    for coedge in &sources.ir.geometry.coedges {
-        use_senses
-            .entry(&coedge.edge)
-            .or_default()
-            .push(coedge.sense);
-    }
+    let coedges = &sources.ir.geometry.coedges;
+    let use_senses = cadmpeg_core::decode::unique_btree_index(
+        coedges.iter().map(|coedge| (&coedge.edge, coedge.sense)),
+    );
     let coedge_fins: BTreeSet<u32> = sources.fins.coedges.values().copied().collect();
     let mut found = Vec::new();
     for edge in &sources.ir.geometry.edges {
@@ -1993,9 +1983,9 @@ fn end_fins<'a>(sources: &Sources<'a>) -> Result<Vec<EndFin<'a>>, CodecError> {
         }
         if !coedge_fins.contains(&fins.starts) {
             let ends = edge_ends(edge)?;
-            let (vertex, sense) = match use_senses.get(&edge.id).map(Vec::as_slice) {
-                Some([Sense::Reversed]) => (&ends.end, Sense::Forward),
-                Some([Sense::Forward]) => (&ends.start, Sense::Reversed),
+            let (vertex, sense) = match use_senses.get(&edge.id) {
+                Some(Some(Sense::Reversed)) => (&ends.end, Sense::Forward),
+                Some(Some(Sense::Forward)) => (&ends.start, Sense::Reversed),
                 _ => (&ends.start, Sense::Forward),
             };
             found.push(EndFin {
@@ -2179,23 +2169,11 @@ fn write_faces(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecErr
 }
 
 fn write_shells(out: &mut Sink, sources: &mut Sources<'_>) -> Result<(), CodecError> {
-    let mut by_body = BTreeMap::new();
-    for region in &sources.ir.geometry.regions {
-        by_body
-            .entry(&region.body)
-            .or_insert_with(Vec::new)
-            .extend(region.stated_shells());
-    }
-    let mut shell_body = BTreeMap::new();
-    for body in &sources.ir.geometry.bodies {
-        for shell in by_body.get(&body.id).into_iter().flatten() {
-            shell_body.insert(*shell, &body.id);
-        }
-    }
+    let owners = sources.ir.geometry.body_owners();
     for shell in &sources.ir.geometry.shells {
         let xmt = need(&sources.indices.shells, &shell.id, "shell")?;
-        let body = shell_body
-            .get(&shell.id)
+        let body = owners
+            .of_shell(&shell.id)
             .map(|body| need(&sources.indices.bodies, body, "body"))
             .transpose()?
             .unwrap_or(1);

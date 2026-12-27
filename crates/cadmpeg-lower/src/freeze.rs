@@ -13,12 +13,12 @@ use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{ResourceLimit, ResourceLimits};
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::design::edit::state_view::{CurrentResult, ResolvedState};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::queries::state_view::{CurrentResult, ResolvedState};
 
 /// What a feature does to the bodies of its timeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,14 +251,14 @@ pub fn current_is_after(
 }
 
 impl Boundary {
-    /// The boundary around one feature whose result no other feature takes
-    /// part in.
+    /// The boundary around the features `frozen`, in whose results no other
+    /// feature takes part.
     #[must_use]
-    pub fn around(feature: &FeatureId) -> Self {
+    pub fn around(trigger: &FeatureId, frozen: Vec<FeatureId>) -> Self {
         Self {
-            trigger: feature.clone(),
+            trigger: trigger.clone(),
             end: 0,
-            frozen: vec![feature.clone()],
+            frozen,
             downstream: Vec::new(),
         }
     }

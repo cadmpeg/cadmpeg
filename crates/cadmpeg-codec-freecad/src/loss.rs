@@ -25,7 +25,14 @@ pub(crate) enum FreecadLossCode {
     TemplateNotTransferred,
     WriterRecordOmitted,
     WriterHistoryOmitted,
+    WriterHistoryFrozen,
     WriterIntervalAssumed,
+    WriterFeatureNotTransferred,
+    WriterEdgeReferencesUnresolved,
+    WriterSketchEntityNotTransferred,
+    WriterSketchConstraintNotTransferred,
+    WriterDesignReadingAssumed,
+    WriterParameterExpressionNotTransferred,
     WriterPlaneAssumed,
     WriterLineLengthAssumed,
     DrawingViewAxisNotTransferred,
@@ -139,7 +146,18 @@ impl FreecadLossCode {
             Self::DrawingViewAxisNotTransferred => "drawing.view-axis-not-transferred",
             Self::WriterRecordOmitted => "writer.record-omitted",
             Self::WriterHistoryOmitted => "writer.history-omitted",
+            Self::WriterHistoryFrozen => "writer.history-frozen",
             Self::WriterIntervalAssumed => "writer.interval-assumed",
+            Self::WriterFeatureNotTransferred => "writer.feature-not-transferred",
+            Self::WriterEdgeReferencesUnresolved => "writer.edge-references-unresolved",
+            Self::WriterSketchEntityNotTransferred => "writer.sketch-entity-not-transferred",
+            Self::WriterSketchConstraintNotTransferred => {
+                "writer.sketch-constraint-not-transferred"
+            }
+            Self::WriterDesignReadingAssumed => "writer.design-reading-assumed",
+            Self::WriterParameterExpressionNotTransferred => {
+                "writer.parameter-expression-not-transferred"
+            }
             Self::WriterPlaneAssumed => "writer.plane-assumed",
             Self::WriterLineLengthAssumed => "writer.line-length-assumed",
             Self::TemplateNotTransferred => "drawing.template-not-transferred",
@@ -289,7 +307,14 @@ impl FreecadLossCode {
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
             Self::WriterRecordOmitted
             | Self::WriterHistoryOmitted
+            | Self::WriterHistoryFrozen
             | Self::WriterIntervalAssumed
+            | Self::WriterFeatureNotTransferred
+            | Self::WriterEdgeReferencesUnresolved
+            | Self::WriterSketchEntityNotTransferred
+            | Self::WriterSketchConstraintNotTransferred
+            | Self::WriterDesignReadingAssumed
+            | Self::WriterParameterExpressionNotTransferred
             | Self::WriterPlaneAssumed
             | Self::WriterLineLengthAssumed
             | Self::DrawingViewAxisNotTransferred
@@ -384,11 +409,19 @@ impl FreecadLossCode {
             Self::MeshPlacementNotTransferred | Self::MeshPlacementBounded => {
                 LossTaxonomy::GeometryNotTransferred
             }
-            Self::WriterPlaneAssumed => LossTaxonomy::CarrierAxisInferred,
-            Self::WriterHistoryOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterRecordOmitted
             | Self::WriterIntervalAssumed
-            | Self::WriterLineLengthAssumed => LossTaxonomy::RecordNotTyped,
+            | Self::WriterFeatureNotTransferred
+            | Self::WriterEdgeReferencesUnresolved
+            | Self::WriterSketchEntityNotTransferred
+            | Self::WriterSketchConstraintNotTransferred
+            | Self::WriterDesignReadingAssumed
+            | Self::WriterParameterExpressionNotTransferred => LossTaxonomy::RecordNotTyped,
+            Self::WriterPlaneAssumed => LossTaxonomy::CarrierAxisInferred,
+            Self::WriterHistoryOmitted | Self::WriterHistoryFrozen => {
+                LossTaxonomy::ParametricRecordOmitted
+            }
+            Self::WriterLineLengthAssumed => LossTaxonomy::RecordNotTyped,
             Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
@@ -536,7 +569,14 @@ mod tests {
                 "drawing.template-not-transferred",
                 "writer.record-omitted",
                 "writer.history-omitted",
+                "writer.history-frozen",
                 "writer.interval-assumed",
+                "writer.feature-not-transferred",
+                "writer.edge-references-unresolved",
+                "writer.sketch-entity-not-transferred",
+                "writer.sketch-constraint-not-transferred",
+                "writer.design-reading-assumed",
+                "writer.parameter-expression-not-transferred",
                 "writer.plane-assumed",
                 "writer.line-length-assumed",
                 "drawing.view-axis-not-transferred",

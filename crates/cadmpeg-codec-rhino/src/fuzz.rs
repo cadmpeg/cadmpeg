@@ -9,8 +9,8 @@ use crate::loss::Diagnostics;
 use std::mem::size_of;
 
 use crate::chunks::{self, ArchiveVersion};
-use crate::container::Record;
 use crate::layout::file_header;
+use crate::records::Record;
 use crate::wire::Uuid;
 
 const ARCHIVES: [ArchiveVersion; 10] = [
@@ -171,8 +171,11 @@ pub fn subd(data: &[u8]) {
         data,
         1..data.len(),
         selected_archive(data[0]),
-        crate::settings::MillimeterScale::IDENTITY,
-        id,
+        crate::subd::SubdDecodeOptions {
+            writer_version: None,
+            scale: crate::settings::MillimeterScale::IDENTITY,
+            id,
+        },
     );
 }
 

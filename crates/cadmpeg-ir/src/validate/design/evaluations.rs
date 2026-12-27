@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::CodecError;
 
 use super::parameters;
-use super::records::{DesignRecords, MemberKey, OfKey, PositionKey};
 use super::selections::check_path;
 use crate::design::container::Container;
 use crate::design::dimension::Dimension;
@@ -16,7 +15,8 @@ use crate::design::ids::ConfigurationId;
 use crate::design::refs::Position;
 use crate::design::selection::OccurrencePath;
 use crate::design::state_chain::ArenaChains;
-use crate::products::{ProductDefinition, Storage};
+use crate::products::ProductDefinition;
+use crate::queries::design::{DesignRecords, MemberKey, OfKey, PositionKey};
 use crate::report::check::Finding;
 use crate::tessellation::Meshed;
 
@@ -474,15 +474,6 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
             .flat_map(|definition| definition.listed_bodies())
             .map(crate::ids::BodyId::as_str)
             .collect();
-        // §5.1 stops the span at a definition stored as a file.
-        let required: BTreeSet<&str> = spanned
-            .iter()
-            .filter(|definition| {
-                definition.id.as_str() == entity || matches!(definition.storage, Storage::Embedded)
-            })
-            .flat_map(|definition| definition.listed_bodies())
-            .map(crate::ids::BodyId::as_str)
-            .collect();
         let mut posed: BTreeMap<&OccurrencePath, usize> = BTreeMap::new();
         let active = scope
             .active_configuration
@@ -545,18 +536,11 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
                 );
             }
         }
-        let here: BTreeSet<&str> = scope
-            .current
-            .iter()
-            .flat_map(|current| &current.bodies)
-            .chain(&scope.unproduced)
-            .map(crate::ids::BodyId::as_str)
-            .collect();
         let stated = scope.unstated.is_none();
-        for body in required.difference(&here).filter(|_| stated) {
+        for body in index.unplaced_bodies(scope).into_iter().filter(|_| stated) {
             super::error(
                 findings,
-                body,
+                body.as_str(),
                 crate::rule!("design.body-definition-scope-spans-belongs-no", "body of a definition scope {entity} spans belongs to no current state or unproduced set of that scope"),
             );
         }

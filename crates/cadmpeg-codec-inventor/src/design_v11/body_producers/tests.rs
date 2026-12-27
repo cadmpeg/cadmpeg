@@ -76,19 +76,15 @@ fn a_feature_after_the_rollback_is_not_a_producer() {
 
 fn surface_split() -> FeatureOperation {
     use cadmpeg_ir::design::ops::body::{Split, SplitMode, SplitTool};
-    FeatureOperation::Split(Box::new(Split {
-        mode: SplitMode::ByTools {
-            targets: Some(super::super::operations::selections::native("target").expect("target")),
-            tools: SplitTool::Geometry {
-                tools: super::super::operations::selections::native("sheet").expect("tool"),
-                extend: None,
-            },
-            method: None,
-            kept: None,
+    FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+        targets: Some(super::super::operations::selections::native("target").expect("target")),
+        tools: SplitTool::Geometry {
+            tools: super::super::operations::selections::native("sheet").expect("tool"),
+            extend: None,
         },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+        method: None,
+        kept: None,
+    })))
 }
 
 fn surface_tool(operation: &FeatureOperation) -> &Picks<cadmpeg_ir::design::selection::Unordered> {
@@ -153,36 +149,16 @@ fn split_surface_tool_uses_only_an_unambiguous_active_earlier_sheet() {
 
 fn stitch(wrapper: &str) -> FeatureOperation {
     use cadmpeg_ir::design::ops::surface::Knit;
-    FeatureOperation::Knit(Box::new(Knit {
-        elements: super::super::operations::selections::native(wrapper).expect("elements"),
-        tolerance: None,
-        simplify: None,
-        healing: None,
-        federation: None,
-        output: cadmpeg_ir::design::options::SheetOutput {
-            solid: None,
-            boolean: None,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+    FeatureOperation::Knit(Box::new(Knit::new(
+        super::super::operations::selections::native(wrapper).expect("elements"),
+        cadmpeg_ir::design::options::SheetOutput::new(),
+    )))
 }
 
 fn face_offset(result: OffsetResult) -> FeatureOperation {
     FeatureOperation::Offset(Box::new(Offset {
-        sets: vec![OffsetSet {
-            faces: Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            },
-            distance: None,
-        }],
-        result,
-        join: None,
-        face_meeting: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
+        sets: vec![OffsetSet::new(Selection::new(Anchor::Input, Picks::Unread))],
+        ..Offset::new(result)
     }))
 }
 
@@ -191,6 +167,7 @@ fn a_stitch_and_a_surface_copy_make_the_bodies_that_later_features_name() {
     let copy = OffsetResult::Copy(cadmpeg_ir::design::options::SheetOutput {
         solid: Some(cadmpeg_ir::design::options::Solidify::Sheet),
         boolean: Some(Boolean::NewBody),
+        ..cadmpeg_ir::design::options::SheetOutput::new()
     });
     for (case, operation, creates) in [
         ("stitch", stitch("input"), true),

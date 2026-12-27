@@ -371,9 +371,10 @@ impl<K: ConstructionKind> From<ConstructionWire<K>> for Construction<K> {
 }
 
 /// One constraint of a construction.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ConstructionInput {
     /// The subject and the relation. `None` states a reference or value
     /// whose role the decoder did not determine.
@@ -460,6 +461,7 @@ impl ConstructionInput {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum InputReference {
     /// A selection.
     Picks(OrderedSelection),
@@ -472,6 +474,7 @@ pub enum InputReference {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum AnyConstruction {
     /// A point construction.
     Point(Construction<kinds::Point>),
@@ -504,6 +507,9 @@ impl AnyConstruction {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct InputRole {
     /// The part of the result that the input constrains.
     pub subject: Subject,
@@ -612,6 +618,7 @@ pub enum Relation {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ScalarDimension {
     /// A length.
     Length(Dimension<Length>),
@@ -669,6 +676,7 @@ pub enum ScalarDimension {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PostStep {
     /// A half turn about the frame's Y axis where the value is true.
     Flip(Dimension<bool>),
@@ -702,6 +710,7 @@ pub enum PostStep {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum FrameAxis {
     /// The X axis.
     X,
@@ -713,9 +722,10 @@ pub enum FrameAxis {
 
 /// The source's name for its construction method, tagged with its codec,
 /// with the method options the source stores beside it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SourceMode {
     /// The codec.
     pub codec: CodecId,
@@ -734,6 +744,9 @@ pub struct SourceMode {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct AxisValue {
     /// A point on the line.
     pub origin: FinitePoint3,
@@ -746,6 +759,9 @@ pub struct AxisValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct PlaneValue {
     /// A point on the plane.
     pub origin: FinitePoint3,
@@ -772,6 +788,9 @@ impl PlaneValue {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct FrameValue {
     /// The origin.
     pub origin: FinitePoint3,
@@ -885,6 +904,9 @@ impl FrameValue {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum CurveValue {
     /// A line segment.
     Segment {

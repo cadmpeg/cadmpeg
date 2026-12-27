@@ -10,6 +10,7 @@ mod index_admission_tests;
 mod segment_admission_tests;
 
 use cadmpeg_core::decode::unique_index;
+use cadmpeg_core::error::readable;
 use cadmpeg_ir::native::bytes::NativeBytes;
 
 use std::cell::OnceCell;
@@ -24,7 +25,7 @@ use cadmpeg_core::CodecError;
 
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_jt::container::{
-    parse_file_header, ByteOrder, JtCompressionEnvelope, TOC_ENTRY_LEN_PRE_V10,
+    parse_file_header, ByteOrder, JtCompressionEnvelope, JtSegmentType, TOC_ENTRY_LEN_PRE_V10,
 };
 use cadmpeg_jt::elements::{
     jt9_topology_packet_frames, jt_rgba_from_wire, parse_base_node_body, parse_element_sequence,
@@ -77,6 +78,31 @@ fn jt_tessellation_id(
         .map_err(|error| CodecError::malformed(format_args!("display-jt tessellation: {error}")))
 }
 
+/// Per-document reasons an embedded JT document was not read or was read only in part.
+#[derive(Debug, Default)]
+pub(super) struct DisplayJtUnreadReasons(BTreeMap<String, Vec<String>>);
+
+impl DisplayJtUnreadReasons {
+    pub(super) fn note(&mut self, document_id: impl Into<String>, reason: String) {
+        let reasons = self.0.entry(document_id.into()).or_default();
+        if !reasons.contains(&reason) {
+            reasons.push(reason);
+        }
+    }
+
+    pub(super) fn losses(&self) -> Vec<LossNote> {
+        self.0
+            .iter()
+            .map(|(document_id, reasons)| {
+                NxLossCode::DisplayJtUnread.note(format!(
+                    "Embedded DisplayJT document {document_id} was not fully read: {}.",
+                    reasons.join(", ")
+                ))
+            })
+            .collect()
+    }
+}
+
 pub(super) type DisplayJtInflations = BTreeMap<(u64, usize), DisplayJtInflation>;
 
 pub(super) struct DisplayJtInflation {
@@ -112,10 +138,8 @@ fn inflate_display_jt<'a>(
     let (result, charges) = ctx.record_trace(|| {
         inflate_zlib_exact_owned(ctx, member, cadmpeg_core::decode::ExpandSpec::Unknown)
     });
-    let buffer = match result {
-        Ok(output) => output,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(None),
+    let Some(buffer) = readable(result.map_err(CodecError::from))? else {
+        return Ok(None);
     };
     Ok(Some(entry.or_insert(DisplayJtInflation {
         bytes: buffer,
@@ -2026,6 +2050,7 @@ pub(super) fn display_jt_documents(
     ctx: &DecodeContext<'_>,
     container: &Container,
     indices: &[DisplayJtIndex],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtDocument>, CodecError> {
     let mut entries = container
         .entries
@@ -2058,11 +2083,33 @@ pub(super) fn display_jt_documents(
         let Some(document) = stream.get(document_start..document_end) else {
             return Ok(Vec::new());
         };
+        let document_key = row
+            .id
+            .rsplit_once('#')
+            .map_or(row.id.as_str(), |(_, key)| key);
+        let document_id = format!("nx:display-jt:document#{document_key}");
         let Some(header) = parse_file_header(document) else {
             return Ok(Vec::new());
         };
+        if header.version.major() != 9 {
+            unread.note(
+                &document_id,
+                format!(
+                    "version {}.{}",
+                    header.version.major(),
+                    header.version.minor()
+                ),
+            );
+        }
         if header.byte_order != ByteOrder::Little {
-            return Ok(Vec::new());
+            unread.note(
+                &document_id,
+                format!("byte order {}", header.byte_order.as_byte()),
+            );
+            continue;
+        }
+        if header.version.major() >= 10 {
+            continue;
         }
         let Ok(toc_offset) = u32::try_from(header.toc_offset) else {
             return Ok(Vec::new());
@@ -2089,10 +2136,6 @@ pub(super) fn display_jt_documents(
         if toc_end > document.len() {
             return Ok(Vec::new());
         }
-        let document_key = row
-            .id
-            .rsplit_once('#')
-            .map_or(row.id.as_str(), |(_, key)| key);
 
         let mut toc_entries = Vec::new();
         for ordinal in 0..toc_count_usize {
@@ -2135,7 +2178,7 @@ pub(super) fn display_jt_documents(
         }
         ctx.charge_entities(1, "admit DisplayJT document entity")?;
         documents.push(DisplayJtDocument {
-            id: format!("nx:display-jt:document#{document_key}"),
+            id: document_id,
             index_row: row.id.clone(),
             version,
             toc_offset,
@@ -2154,6 +2197,7 @@ pub(super) fn display_jt_segments(
     ctx: &DecodeContext<'_>,
     container: &Container,
     documents: &[DisplayJtDocument],
+    unread: &mut DisplayJtUnreadReasons,
 ) -> Result<Vec<DisplayJtSegment>, CodecError> {
     let mut segments = Vec::new();
     for document in documents {
@@ -2201,53 +2245,66 @@ pub(super) fn display_jt_segments(
                 return Ok(Vec::new());
             }
             let payload = &segment[24..];
-            let compression = if payload.get(..4) == Some(2_u32.to_le_bytes().as_slice()) {
-                let Some(compressed_data_byte_len) = View::u32_le_at(payload, 4) else {
-                    return Ok(Vec::new());
-                };
-                let Some(&algorithm) = payload.get(8) else {
-                    return Ok(Vec::new());
-                };
-                let compressed = &payload[9..];
-                let Ok(compressed_byte_len) = u32::try_from(compressed.len()) else {
-                    return Ok(Vec::new());
-                };
-                let Ok(envelope) = JtCompressionEnvelope::try_new_zlib(
-                    2,
-                    compressed_data_byte_len,
-                    algorithm,
-                    compressed_byte_len,
-                ) else {
-                    return Ok(Vec::new());
-                };
-                let Some(member) = document
-                    .source_offset
-                    .checked_add(u64::from(entry.segment_offset))
-                    .and_then(|offset| offset.checked_add(33))
-                    .and_then(cadmpeg_core::decode::index_from_u64)
-                    .and_then(|start| {
-                        start
-                            .checked_add(compressed.len())
-                            .and_then(|end| container.data.view().child(start, end))
-                    })
-                else {
-                    return Ok(Vec::new());
-                };
-                let Some(inflated) = inflate_display_jt(
-                    cache,
-                    document.source_offset + u64::from(entry.segment_offset),
-                    ctx,
-                    member,
-                )?
-                else {
-                    return Ok(Vec::new());
-                };
-                Some(DisplayJtCompression {
-                    envelope,
-                    inflated_sha256: Sha256Digest::digest(&inflated.bytes),
-                })
-            } else {
-                None
+            let compression = match View::u32_le_at(payload, 0) {
+                Some(flag @ (2 | 3))
+                    if flag == 2
+                        || JtSegmentType::from_raw(segment_type)
+                            .supports_envelope_compression() =>
+                {
+                    let Some(compressed_data_byte_len) = View::u32_le_at(payload, 4) else {
+                        return Ok(Vec::new());
+                    };
+                    let Some(&algorithm) = payload.get(8) else {
+                        return Ok(Vec::new());
+                    };
+                    let compressed = &payload[9..];
+                    let Ok(compressed_byte_len) = u32::try_from(compressed.len()) else {
+                        return Ok(Vec::new());
+                    };
+                    if compressed_byte_len.checked_add(1) != Some(compressed_data_byte_len) {
+                        return Ok(Vec::new());
+                    }
+                    if flag == 2 && algorithm == 2 {
+                        let Ok(envelope) = JtCompressionEnvelope::try_new_zlib(
+                            2,
+                            compressed_data_byte_len,
+                            algorithm,
+                            compressed_byte_len,
+                        ) else {
+                            return Ok(Vec::new());
+                        };
+                        let Some(member) = document
+                            .source_offset
+                            .checked_add(u64::from(entry.segment_offset))
+                            .and_then(|offset| offset.checked_add(33))
+                            .and_then(cadmpeg_core::decode::index_from_u64)
+                            .and_then(|start| {
+                                start
+                                    .checked_add(compressed.len())
+                                    .and_then(|end| container.data.view().child(start, end))
+                            })
+                        else {
+                            return Ok(Vec::new());
+                        };
+                        let Some(inflated) = inflate_display_jt(
+                            cache,
+                            document.source_offset + u64::from(entry.segment_offset),
+                            ctx,
+                            member,
+                        )?
+                        else {
+                            return Ok(Vec::new());
+                        };
+                        Some(DisplayJtCompression {
+                            envelope,
+                            inflated_sha256: Sha256Digest::digest(&inflated.bytes),
+                        })
+                    } else {
+                        unread.note(&document.id, format!("compression algorithm {algorithm}"));
+                        None
+                    }
+                }
+                _ => None,
             };
             ctx.charge_entities(1, "store DisplayJT segment")?;
             segments.push(DisplayJtSegment {
@@ -3168,7 +3225,7 @@ pub(super) fn display_jt_string_property_atoms(
     let mut atoms = Vec::new();
     for segment in segments.iter().filter(|segment| segment.segment_type == 31) {
         if segment.compression.is_none() {
-            return Ok(Vec::new());
+            continue;
         }
         let Some(inflated) = inflate_display_jt_segment(cache, ctx, container, segment)? else {
             return Ok(Vec::new());
@@ -3216,6 +3273,9 @@ pub(super) fn display_jt_shape_lod_bindings(
     }
     let mut bindings = Vec::new();
     for scene_segment in segments.iter().filter(|segment| segment.segment_type == 1) {
+        if scene_segment.compression.is_none() {
+            continue;
+        }
         let Some(inflated) = inflate_display_jt_segment(cache, ctx, container, scene_segment)?
         else {
             return Ok(Vec::new());
@@ -3350,8 +3410,8 @@ fn jt9_compressed_segment(document: &DisplayJtDocument, segment: &DisplayJtSegme
     }
 }
 
-fn pre_jt10_segment(document: &DisplayJtDocument, _: &DisplayJtSegment) -> JtStep<()> {
-    if document.version.major() >= 10 {
+fn pre_jt10_segment(document: &DisplayJtDocument, segment: &DisplayJtSegment) -> JtStep<()> {
+    if document.version.major() >= 10 || segment.compression.is_none() {
         JtStep::Skip
     } else {
         JtStep::Take(())
@@ -3419,7 +3479,7 @@ pub(super) fn display_jt_base_node_data(
         documents,
         |_, segment| {
             if segment.compression.is_none() {
-                JtStep::Reject
+                JtStep::Skip
             } else {
                 JtStep::Take(())
             }
@@ -3944,36 +4004,29 @@ impl<'b> JtSceneGraph<'b> {
                 return None;
             }
         }
-        let mut group_children = HashMap::<&str, Vec<&[u32]>>::new();
-        for node in inputs.group_nodes {
-            group_children
-                .entry(node.base_node.as_str())
-                .or_default()
-                .push(node.child_object_ids.as_slice());
-        }
-        let mut instance_children = HashMap::<&str, Vec<&[u32]>>::new();
-        for node in inputs.instance_nodes {
-            instance_children
-                .entry(node.base_node.as_str())
-                .or_default()
-                .push(std::slice::from_ref(&node.child_object_id));
-        }
+        let group_children = unique_index(
+            inputs
+                .group_nodes
+                .iter()
+                .map(|node| (node.base_node.as_str(), node.child_object_ids.as_slice())),
+        );
+        let instance_children = unique_index(inputs.instance_nodes.iter().map(|node| {
+            (
+                node.base_node.as_str(),
+                std::slice::from_ref(&node.child_object_id),
+            )
+        }));
         let mut parents = BTreeMap::<u32, Vec<u32>>::new();
         for (object_id, base) in &by_object {
-            let group = match group_children.get(base.id.as_str()).map(Vec::as_slice) {
-                None | Some([]) => None,
-                Some([children]) => Some(*children),
-                Some(_) => return None,
+            let children = match (
+                group_children.get(base.id.as_str()),
+                instance_children.get(base.id.as_str()),
+            ) {
+                (None, None) => &[][..],
+                (Some(held), None) | (None, Some(held)) => (*held)?,
+                (Some(_), Some(_)) => return None,
             };
-            let instance = match instance_children.get(base.id.as_str()).map(Vec::as_slice) {
-                None | Some([]) => None,
-                Some([children]) => Some(*children),
-                Some(_) => return None,
-            };
-            if group.is_some() && instance.is_some() {
-                return None;
-            }
-            for &child in group.or(instance).unwrap_or_default() {
+            for &child in children {
                 if !by_object.contains_key(&child) {
                     return None;
                 }
@@ -4484,12 +4537,13 @@ pub(super) fn display_jt_tessellations(
             ctx.charge_entities(1, "nx JT tessellations")?;
             mesh_tessellations.push((
                 tessellation.with_source_object(Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("nx"),
-                    object_id: required!(cadmpeg_core::text::NonBlankString::new(
-                        shape_node.id.clone(),
-                    )),
                     instance_path,
+                    ..SourceObjectAssociation::new(
+                        cadmpeg_ir::codec_id!("nx"),
+                        required!(cadmpeg_core::text::NonBlankString::new(
+                            shape_node.id.clone(),
+                        )),
+                    )
                 })),
                 shape_node.source_offset,
                 color,

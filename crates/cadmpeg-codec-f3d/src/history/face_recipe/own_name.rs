@@ -11,6 +11,7 @@ use super::{FaceRecipeIndex, Lanes};
 use crate::design::decode::dimension_frames::is_standard_recipe_reference_frame;
 use crate::history::body_closures::stable_ref;
 use crate::history::face_resolution::effective_faces;
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
@@ -164,7 +165,7 @@ fn sole_leading(faces: &[NamedFace], admits: impl Fn(i64) -> bool) -> Option<i64
 }
 
 fn carried_names(
-    faces: &BTreeSet<i64>,
+    faces: &FastSet<i64>,
     names: &[OwnName<'_>],
     topology: &AsmHistoricalTopology,
     work: &WorkBudget,
@@ -259,7 +260,7 @@ pub(in crate::history) fn repeated_names(
         .collect())
 }
 
-fn lanes_across<'a>(own: &OwnOperand<'_>, lanes: &'a [BTreeSet<i64>]) -> Vec<&'a BTreeSet<i64>> {
+fn lanes_across<'a>(own: &OwnOperand<'_>, lanes: &'a [FastSet<i64>]) -> Vec<&'a FastSet<i64>> {
     own.across
         .iter()
         .filter_map(|&ordinal| lanes.get(ordinal))
@@ -350,11 +351,11 @@ impl FaceRecipeIndex {
     ///
     /// The flag tells whether it is a deleted face that the first prefix operand
     /// names alone and that repeats each of its names in full.
-    pub(in crate::history) fn resolve_deleted_own_name(
+    pub(in crate::history) fn resolve_deleted_own_name<S: std::hash::BuildHasher>(
         &self,
         operand: &DesignFaceOperand,
         topology: &AsmHistoricalTopology,
-        deleted: &HashSet<i64>,
+        deleted: &HashSet<i64, S>,
         work: &WorkBudget,
     ) -> Result<Option<(i64, bool)>, BudgetExhausted> {
         let faces = self.own_named_faces(operand, topology, work)?;
@@ -403,8 +404,10 @@ impl FaceRecipeIndex {
         };
         let neighbors = lanes_across(&own, &recipe.lanes);
         let mut carried = carried_names(named, &own_names(&own.references), topology, work)?;
-        let mut faces = Vec::with_capacity(named.len());
-        for &slot in named {
+        let mut sorted_named: Vec<i64> = named.iter().copied().collect();
+        sorted_named.sort_unstable();
+        let mut faces = Vec::with_capacity(sorted_named.len());
+        for slot in sorted_named {
             faces.push(NamedFace {
                 slot,
                 nodes: self.bound_nodes(slot, &neighbors, work)?,
@@ -443,14 +446,14 @@ impl FaceRecipeIndex {
     fn bound_nodes(
         &self,
         face: i64,
-        neighbors: &[&BTreeSet<i64>],
+        neighbors: &[&FastSet<i64>],
         work: &WorkBudget,
     ) -> Result<BTreeSet<usize>, BudgetExhausted> {
-        let edges = self.boundaries.get(&face).map_or(&[][..], Vec::as_slice);
+        let edges = self.boundaries.get(&face).unwrap_or(&[]);
         if !work.charge_by(edges.len()) {
             return Err(BudgetExhausted);
         }
-        let mut around = BTreeSet::new();
+        let mut around = FastSet::default();
         for edge in edges {
             if let Some([left, right]) = self.edge_faces.slice(*edge) {
                 around.insert(if *left == face { *right } else { *left });

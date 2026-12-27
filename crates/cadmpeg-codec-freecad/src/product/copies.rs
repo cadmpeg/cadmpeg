@@ -294,7 +294,8 @@ fn array(
     if product_kind(&source.type_name) == Some(ProductKind::Occurrence) {
         return Err("Base is a link".into());
     }
-    if crate::design::is_datum_object(&source.type_name) || !parents.has_product_placement(base) {
+    if crate::type_names::is_datum_object(&source.type_name) || !parents.has_product_placement(base)
+    {
         return Err("Base is no part of its own".into());
     }
     let count = value(stored(owned, "Count", count))?.ok_or("it stores no Count")?;

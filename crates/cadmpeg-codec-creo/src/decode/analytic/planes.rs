@@ -30,6 +30,7 @@ use super::equations::{
     intersect_plane_with_two_quadrics, intersect_two_planes_with_quadric,
     intersect_two_planes_with_torus, solve_planes, CarrierEquation, SphereEquation,
 };
+use super::pcurves::NamedSurfaces;
 use super::vertices::{finite_model_point, model_points_agree};
 use crate::plane::{PlaneCandidate, PlaneChart, PlaneEquation};
 use crate::vecmath::{dot, local_system_lanes};
@@ -377,30 +378,15 @@ pub(in crate::decode) fn reconciled_model_plane(
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     surface_id: u32,
 ) -> Option<PlaneEquation> {
-    let mut model_surfaces = ir.geometry.surfaces.iter().filter(|surface| {
-        crate::identity::matches_numbered_identity(
-            surface.id.as_str(),
-            "creo:visibgeom:surface#",
-            surface_id,
-        )
-    });
-    let first = model_surfaces.next();
-    let second = model_surfaces.next();
-    let model_plane = match (first, second) {
-        (None, None) => None,
-        (Some(surface), None) => match source_carriers.surface_geometry(surface) {
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface)) => {
-                let origin = plane_surface.origin().get();
-                let normal = plane_surface.frame().axis().as_raw();
-                Some(PlaneEquation {
-                    origin: [origin.x, origin.y, origin.z],
-                    normal: [normal.x, normal.y, normal.z],
-                })
-            }
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. }) => None,
-            _ => return None,
-        },
-        _ => return None,
+    let model_plane = match source_carriers.visible_surface(ir, surface_id) {
+        None
+        | Some(NamedSurfaces::Unique(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+            ..
+        }))) => None,
+        Some(NamedSurfaces::Unique(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            plane_surface,
+        )))) => Some(PlaneEquation::of(plane_surface)),
+        Some(_) => return None,
     };
     match (local_planes.get(&surface_id).copied(), model_plane) {
         (Some(local), Some(model)) => agreed_plane(&[local, model]),
@@ -1688,11 +1674,9 @@ fn plane_candidates(
             );
         }
     }
-    let mut surface_row_counts = BTreeMap::<u32, usize>::new();
-    for row in &scan.surfaces.rows {
-        *surface_row_counts.entry(row.id).or_default() += 1;
-    }
-    candidates.retain(|id, _| surface_row_counts.get(id).copied().unwrap_or(0) < 2);
+    let repeated_rows =
+        cadmpeg_core::decode::repeated_keys(scan.surfaces.rows.iter().map(|row| row.id));
+    candidates.retain(|id, _| !repeated_rows.contains(id));
     Ok(candidates)
 }
 

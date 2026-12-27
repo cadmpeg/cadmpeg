@@ -8,8 +8,8 @@ use crate::ids::{brep_id, IdFormat};
 use crate::nurbs::proc_surface::{
     DecodedProceduralSurfaceDefinition, EmbeddedRollingBall, EmbeddedScaledCompoundLoftShape,
 };
-use crate::nurbs::reader::millimetres;
 use crate::sab::{Record, Token};
+use crate::units::millimetres;
 use cadmpeg_ir::eval::edge_range::snap_to_domain;
 use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, DegenerateCurve, LineCurve, TorusSurface};
@@ -24,7 +24,7 @@ use cadmpeg_ir::topology::{EdgeCarrier, Sense};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
-use super::{FastMap, FastSet};
+use crate::fast_hash::{FastMap, FastSet};
 
 use super::AsmBrep;
 const EPS_GEOMETRY_PCURVE_RANGES_ON_DOMAIN_E9: f64 = 1.0e-9;
@@ -424,8 +424,8 @@ pub(crate) fn edge_curve_sense(record: &Record) -> Option<(i64, Sense)> {
     Some((record.ref_at(8)?, sense_at(record, 9)))
 }
 
-pub(crate) fn curve_senses(records: &[Record]) -> super::FastMap<i64, u8> {
-    let mut senses = super::FastMap::default();
+pub(crate) fn curve_senses(records: &[Record]) -> crate::fast_hash::FastMap<i64, u8> {
+    let mut senses = crate::fast_hash::FastMap::default();
     for (index, sense) in records.iter().filter_map(edge_curve_sense) {
         *senses.entry(index).or_insert(0u8) |= match sense {
             Sense::Forward => 1,
@@ -434,7 +434,10 @@ pub(crate) fn curve_senses(records: &[Record]) -> super::FastMap<i64, u8> {
     }
     senses
 }
-pub(crate) fn carrier_cache_reversed(senses: &super::FastMap<i64, u8>, curve: &Record) -> bool {
+pub(crate) fn carrier_cache_reversed(
+    senses: &crate::fast_hash::FastMap<i64, u8>,
+    curve: &Record,
+) -> bool {
     record_reversed(curve)
         != (i64::try_from(curve.index).ok().and_then(|i| senses.get(&i)) == Some(&2))
 }
@@ -1120,14 +1123,12 @@ pub(super) fn attach_point_edge_carriers_dense(
         };
         let curve = brep_id!(format, CurveId, "point-edge-curve", index);
         edge.carrier = EdgeCarrier::Curve(curve.clone());
-        curves.push(Curve {
-            id: curve,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(DegenerateCurve::new(
+        curves.push(Curve::new(
+            curve,
+            CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(DegenerateCurve::new(
                 *position,
             ))),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
     }
     out.curves.extend(curves);
 }
@@ -1360,21 +1361,20 @@ mod tests {
         )
         .unwrap();
         let edge = Edge {
-            id: EdgeId::mint("sat:audit:edge#domain").unwrap(),
-            carrier: EdgeCarrier::new(Some(id.clone()), Some([-1e-10, 5e-13])).unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint("sat:audit:vertex#a").unwrap(),
                 VertexId::mint("sat:audit:vertex#b").unwrap(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint("sat:audit:edge#domain").unwrap(),
+                EdgeCarrier::new(Some(id.clone()), Some([-1e-10, 5e-13])).unwrap(),
+            )
         };
         let mut out = super::AsmBrep {
-            curves: vec![Curve {
-                parameter_range: None,
+            curves: vec![Curve::new(
                 id,
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                source_object: None,
-            }],
+                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+            )],
             edges: vec![edge],
             ..Default::default()
         };

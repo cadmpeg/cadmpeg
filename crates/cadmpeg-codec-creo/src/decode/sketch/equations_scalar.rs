@@ -18,7 +18,7 @@ use super::equations_coordinate::{
     section_equation_radius_dimensions, section_equation_unsigned_coordinate_distances,
     SectionCoordinateEquation, SectionCoordinateVariable,
 };
-use crate::decode::sketch_transfer::constraints::{disabled_equation_ids, disabled_relation_ids};
+use crate::decode::sketch_transfer::constraints::{equation_incidences, relation_incidences};
 use crate::feature::definitions::FeatureDefinition;
 
 const EPS_RADIAL_VALUE: f64 = 1.0e-9;
@@ -34,7 +34,7 @@ pub(super) fn section_equation_coordinate_equalities(
 ) -> Vec<(u32, u32, SectionAxis)> {
     section_equation_coordinate_equality_rows(definition, ambiguous_point_ids)
         .into_iter()
-        .filter(|constraint| constraint.active)
+        .filter(|constraint| constraint.active != Some(false))
         .map(|constraint| (constraint.first, constraint.second, constraint.axis))
         .collect::<Vec<_>>()
 }
@@ -47,7 +47,7 @@ pub(in crate::decode) struct SectionEquationCoordinateEquality {
     pub(in crate::decode) function_id: u32,
     pub(in crate::decode) equation_id: u32,
     pub(in crate::decode) offset: usize,
-    pub(in crate::decode) active: bool,
+    pub(in crate::decode) active: Option<bool>,
 }
 
 fn section_equation_function_ten_axis_alignment(
@@ -173,7 +173,7 @@ pub(in crate::decode) fn section_equation_coordinate_equality_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionEquationCoordinateEquality> {
-    let disabled = disabled_equation_ids(definition);
+    let incidences = equation_incidences(definition);
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
@@ -204,7 +204,7 @@ pub(in crate::decode) fn section_equation_coordinate_equality_rows(
                     function_id: equation.function_id,
                     equation_id: equation.equation_id,
                     offset: equation.offset,
-                    active: !disabled.contains(&equation.equation_id),
+                    active: incidences.activity(equation.equation_id),
                 });
             }
             let (first, second, auxiliary) = match equation.function_id {
@@ -256,7 +256,7 @@ pub(in crate::decode) fn section_equation_coordinate_equality_rows(
                 function_id: equation.function_id,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !disabled.contains(&equation.equation_id),
+                active: incidences.activity(equation.equation_id),
             })
         })
         .collect::<Vec<_>>()
@@ -287,7 +287,7 @@ pub(super) fn section_equation_auxiliary_constraints(
     definition: &crate::feature::definitions::FeatureDefinition,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> SectionEquationAuxiliaryConstraints {
-    let disabled = disabled_equation_ids(definition);
+    let incidences = equation_incidences(definition);
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return SectionEquationAuxiliaryConstraints::default();
     };
@@ -300,7 +300,7 @@ pub(super) fn section_equation_auxiliary_constraints(
     let mut constraints = SectionEquationAuxiliaryConstraints::default();
     for equation in equations
         .rows_without_opaque_values(variables)
-        .filter(|equation| !disabled.contains(&equation.equation_id))
+        .filter(|equation| !incidences.disabled(equation.equation_id))
     {
         match (equation.function_id, equation.arguments.as_slice()) {
             (42, [Some(first), Some(second), Some(result)]) => {
@@ -371,7 +371,7 @@ pub(in crate::decode) struct SectionFunctionFortyTwoMidpointCoordinate {
     pub(in crate::decode) value: Option<f64>,
     pub(in crate::decode) equation_id: u32,
     pub(in crate::decode) offset: usize,
-    pub(in crate::decode) active: bool,
+    pub(in crate::decode) active: Option<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -380,7 +380,7 @@ pub(in crate::decode) struct SectionFunctionThirtyOnePointCoordinates {
     pub(in crate::decode) values: [Option<f64>; 2],
     pub(in crate::decode) equation_id: u32,
     pub(in crate::decode) offset: usize,
-    pub(in crate::decode) active: bool,
+    pub(in crate::decode) active: Option<bool>,
 }
 
 pub(super) fn reconcile_equation_value(
@@ -411,7 +411,7 @@ pub(in crate::decode) fn section_equation_function_forty_two_midpoint_coordinate
     coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionFunctionFortyTwoMidpointCoordinate> {
-    let disabled = disabled_equation_ids(definition);
+    let incidences = equation_incidences(definition);
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
@@ -468,7 +468,7 @@ pub(in crate::decode) fn section_equation_function_forty_two_midpoint_coordinate
                 value,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !disabled.contains(&equation.equation_id),
+                active: incidences.activity(equation.equation_id),
             })
         })
         .collect::<Vec<_>>()
@@ -479,7 +479,7 @@ pub(in crate::decode) fn section_equation_function_thirty_one_point_coordinate_r
     coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionFunctionThirtyOnePointCoordinates> {
-    let disabled = disabled_equation_ids(definition);
+    let incidences = equation_incidences(definition);
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
@@ -546,7 +546,7 @@ pub(in crate::decode) fn section_equation_function_thirty_one_point_coordinate_r
                 values,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !disabled.contains(&equation.equation_id),
+                active: incidences.activity(equation.equation_id),
             })
         })
         .collect::<Vec<_>>()
@@ -588,14 +588,14 @@ pub(super) fn section_relation_radius_scalar_values(
     else {
         return Vec::new();
     };
-    let disabled = disabled_relation_ids(definition);
+    let incidences = relation_incidences(definition);
     definition
         .relations
         .iter()
         .filter(|table| feature_relation_table_complete(table))
         .flat_map(|table| &table.rows)
         .filter_map(|relation| {
-            if disabled.contains(&relation.relation_id)
+            if incidences.disabled(relation.relation_id)
                 || relation.relation_type != 14
                 || relation.sign != 1
             {
@@ -664,7 +664,7 @@ pub(super) fn section_equation_scalar_seed_values(
     }
     for constraint in section_equation_radius_dimensions(definition)
         .into_iter()
-        .filter(|constraint| constraint.active)
+        .filter(|constraint| constraint.active != Some(false))
     {
         merge_scalar_value_candidate(
             &mut values,
@@ -967,7 +967,7 @@ fn direct_function_five_scalar_rows<'a>(
 pub(super) fn section_equation_scalar_equality_components(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Vec<BTreeSet<SectionScalarVariable>> {
-    let disabled = disabled_equation_ids(definition);
+    let incidences = equation_incidences(definition);
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
@@ -981,7 +981,7 @@ pub(super) fn section_equation_scalar_equality_components(
     )>::new();
     for equation in equations
         .rows_without_opaque_values(variables)
-        .filter(|equation| !disabled.contains(&equation.equation_id))
+        .filter(|equation| !incidences.disabled(equation.equation_id))
     {
         if let Some((first, second, selector)) = direct_function_five_scalar_rows(
             equation.function_id,
@@ -1173,7 +1173,7 @@ pub(in crate::decode) struct SectionRadialConstraint {
     pub(in crate::decode) angle_value: Option<Angle>,
     pub(in crate::decode) equation_id: u32,
     pub(in crate::decode) offset: usize,
-    pub(in crate::decode) active: bool,
+    pub(in crate::decode) active: Option<bool>,
 }
 
 impl SectionRadialConstraint {
@@ -1194,7 +1194,7 @@ pub(super) fn section_equation_radial_constraints(
 ) -> Vec<SectionRadialConstraint> {
     section_equation_radial_constraint_rows(definition, coordinates, ambiguous_point_ids)
         .into_iter()
-        .filter(|constraint| constraint.active)
+        .filter(|constraint| constraint.active != Some(false))
         .collect::<Vec<_>>()
 }
 
@@ -1211,7 +1211,7 @@ pub(super) fn section_equation_radial_constraints_with_scalar_values(
         Some(scalar_values),
     )
     .into_iter()
-    .filter(|constraint| constraint.active)
+    .filter(|constraint| constraint.active != Some(false))
     .collect::<Vec<_>>()
 }
 
@@ -1234,7 +1234,7 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
     ambiguous_point_ids: &BTreeSet<u32>,
     scalar_values: Option<&BTreeMap<SectionScalarVariable, Option<f64>>>,
 ) -> Vec<SectionRadialConstraint> {
-    let disabled = disabled_equation_ids(definition);
+    let incidences = equation_incidences(definition);
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
@@ -1296,8 +1296,8 @@ fn section_equation_radial_constraint_rows_with_scalar_values(
                 Some(value) => Some(Angle::new(value)?),
                 None => None,
             };
-            let active = !disabled.contains(&equation.equation_id);
-            if active {
+            let active = incidences.activity(equation.equation_id);
+            if active != Some(false) {
                 let first_point = coordinates.get(&first_u.key).and_then(|point| {
                     Some([point[0]?, point[1]?])
                 });
@@ -1400,7 +1400,7 @@ pub(in crate::decode) fn section_scalar_values_with_coordinates(
     }
     for constraint in section_equation_radius_dimensions(definition)
         .into_iter()
-        .filter(|constraint| constraint.active)
+        .filter(|constraint| constraint.active != Some(false))
     {
         merge_scalar_value_candidate(
             &mut values,
@@ -1449,12 +1449,13 @@ pub(in crate::decode) struct SectionFunctionFiveScalarEquality {
     pub(in crate::decode) second: SectionScalarVariable,
     pub(in crate::decode) equation_id: u32,
     pub(in crate::decode) offset: usize,
+    pub(in crate::decode) active: Option<bool>,
 }
 
 pub(in crate::decode) fn section_equation_function_five_scalar_equality_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Vec<SectionFunctionFiveScalarEquality> {
-    let disabled = disabled_equation_ids(definition);
+    let incidences = equation_incidences(definition);
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
@@ -1464,7 +1465,7 @@ pub(in crate::decode) fn section_equation_function_five_scalar_equality_rows(
         .filter(|equation| {
             equation.function_id == 5
                 && equation.arguments.len() == 3
-                && !disabled.contains(&equation.equation_id)
+                && !incidences.disabled(equation.equation_id)
         })
         .filter_map(|equation| {
             let (first, second, selector) = direct_function_five_scalar_rows(
@@ -1500,6 +1501,7 @@ pub(in crate::decode) fn section_equation_function_five_scalar_equality_rows(
                 second: (second.variable_type, second.key),
                 equation_id: equation.equation_id,
                 offset: equation.offset,
+                active: incidences.activity(equation.equation_id),
             })
         })
         .collect::<Vec<_>>()
@@ -1513,7 +1515,7 @@ pub(in crate::decode) struct SectionFunctionSixteenAngleDifference {
     pub(in crate::decode) value: f64,
     pub(in crate::decode) equation_id: u32,
     pub(in crate::decode) offset: usize,
-    pub(in crate::decode) active: bool,
+    pub(in crate::decode) active: Option<bool>,
 }
 
 fn section_equation_function_sixteen_angle_difference_values(
@@ -1521,7 +1523,7 @@ fn section_equation_function_sixteen_angle_difference_values(
 ) -> Vec<(SectionScalarVariable, f64)> {
     section_equation_function_sixteen_angle_difference_rows(definition)
         .into_iter()
-        .filter(|constraint| constraint.active)
+        .filter(|constraint| constraint.active != Some(false))
         .map(|constraint| (constraint.difference, constraint.value))
         .collect::<Vec<_>>()
 }
@@ -1529,7 +1531,7 @@ fn section_equation_function_sixteen_angle_difference_values(
 pub(in crate::decode) fn section_equation_function_sixteen_angle_difference_rows(
     definition: &crate::feature::definitions::FeatureDefinition,
 ) -> Vec<SectionFunctionSixteenAngleDifference> {
-    let disabled = disabled_equation_ids(definition);
+    let incidences = equation_incidences(definition);
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
@@ -1625,7 +1627,7 @@ pub(in crate::decode) fn section_equation_function_sixteen_angle_difference_rows
                 value,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !disabled.contains(&equation.equation_id),
+                active: incidences.activity(equation.equation_id),
             })
         })
         .collect::<Vec<_>>()
@@ -1640,7 +1642,7 @@ pub(in crate::decode) struct SectionFunctionFortyThreeAxisDistance {
     pub(in crate::decode) value: f64,
     pub(in crate::decode) equation_id: u32,
     pub(in crate::decode) offset: usize,
-    pub(in crate::decode) active: bool,
+    pub(in crate::decode) active: Option<bool>,
 }
 
 fn section_equation_function_forty_three_axis_distance_values(
@@ -1654,7 +1656,7 @@ fn section_equation_function_forty_three_axis_distance_values(
         ambiguous_point_ids,
     )
     .into_iter()
-    .filter(|constraint| constraint.active)
+    .filter(|constraint| constraint.active != Some(false))
     .map(|constraint| (constraint.scalar, constraint.value))
     .collect::<Vec<_>>()
 }
@@ -1664,7 +1666,7 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
     coordinates: &BTreeMap<u32, [Option<f64>; 2]>,
     ambiguous_point_ids: &BTreeSet<u32>,
 ) -> Vec<SectionFunctionFortyThreeAxisDistance> {
-    let disabled = disabled_equation_ids(definition);
+    let incidences = equation_incidences(definition);
     let Some((variables, equations)) = complete_section_equations(definition) else {
         return Vec::new();
     };
@@ -1805,7 +1807,7 @@ pub(in crate::decode) fn section_equation_function_forty_three_axis_distance_row
                 value,
                 equation_id: equation.equation_id,
                 offset: equation.offset,
-                active: !disabled.contains(&equation.equation_id),
+                active: incidences.activity(equation.equation_id),
             })
         }).collect::<Vec<_>>()
 }

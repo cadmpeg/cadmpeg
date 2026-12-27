@@ -96,7 +96,7 @@ impl FcstdDocumentBuilder {
     ) -> Result<&mut Self, CodecError> {
         let name = name.into();
         valid_identifier(&name, "object")?;
-        if self.objects.iter().any(|object| object.name == name) {
+        if self.has_object(&name) {
             return Err(CodecError::malformed(format_args!(
                 "duplicate source-less FCStd object {name}"
             )));
@@ -108,6 +108,11 @@ impl FcstdDocumentBuilder {
             dependencies: Vec::new(),
         });
         Ok(self)
+    }
+
+    /// Whether the document holds an object of `name`.
+    pub(crate) fn has_object(&self, name: &str) -> bool {
+        self.objects.iter().any(|object| object.name == name)
     }
 
     /// Schedule an existing dependency before its consumer on restore.

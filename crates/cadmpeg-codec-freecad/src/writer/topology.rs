@@ -4,12 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use crate::topology_transfer::occt_parabola_range;
+use crate::brep::topology_transfer::occt_parabola_range;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Body, BodyKind, Face, LoopBoundary, Sense};
 use cadmpeg_ir::units::OrthonormalFrame3;
 
@@ -43,6 +43,8 @@ struct Shapes<'a> {
     curves: Vec<String>,
     surfaces: Vec<String>,
     omitted: Vec<OmittedMember>,
+    /// One message for each edge interval that the text assumes.
+    assumed: Vec<String>,
     /// The region being added lacks a face.
     open: bool,
 }
@@ -60,6 +62,8 @@ pub(super) struct WrittenBody {
     /// The records that the text holds.
     pub(super) held: BTreeSet<String>,
     pub(super) omitted: Vec<OmittedMember>,
+    /// One message for each edge interval that the text assumes.
+    pub(super) assumed: Vec<String>,
 }
 
 fn unsupported(message: &str) -> CodecError {
@@ -115,8 +119,27 @@ impl Shapes<'_> {
         let tolerance = vertex.tolerance.unwrap_or(ir.tolerances.linear).get();
         Ok(self.add(
             id,
-            format!("Ve\n{tolerance} {} {} {}\n0 0\n", p.x, p.y, p.z),
+            format!("Ve\n{tolerance:?} {:?} {:?} {:?}\n0 0\n", p.x, p.y, p.z),
             vec![],
+        ))
+    }
+
+    fn position(&self, ir: &CadIr, id: &str) -> Result<(Point3, f64), CodecError> {
+        let vertex = self
+            .index
+            .vertices_by_id
+            .get(id)
+            .map(|&i| &ir.geometry.vertices[i])
+            .ok_or_else(|| unsupported("missing vertex"))?;
+        let point = self
+            .index
+            .points_by_id
+            .get(vertex.point.as_str())
+            .map(|&i| &ir.geometry.points[i])
+            .ok_or_else(|| unsupported("missing point"))?;
+        Ok((
+            point.position().get(),
+            vertex.tolerance.unwrap_or(ir.tolerances.linear).get(),
         ))
     }
 
@@ -147,13 +170,16 @@ impl Shapes<'_> {
                 let p = line.origin().get();
                 let d = Vector3::from(line.direction());
                 (
-                    format!("1 {} {} {} {} {} {}\n", p.x, p.y, p.z, d.x, d.y, d.z),
+                    format!(
+                        "1 {:?} {:?} {:?} {:?} {:?} {:?}\n",
+                        p.x, p.y, p.z, d.x, d.y, d.z
+                    ),
                     None,
                 )
             }
             SolvedCurveGeometry::Circle(circle) => (
                 format!(
-                    "2 {} {}\n",
+                    "2 {} {:?}\n",
                     frame(circle.center().get(), circle.frame()),
                     circle.radius().get()
                 ),
@@ -161,7 +187,7 @@ impl Shapes<'_> {
             ),
             SolvedCurveGeometry::Ellipse(c) => (
                 format!(
-                    "3 {} {} {}\n",
+                    "3 {} {:?} {:?}\n",
                     frame(c.center().get(), c.frame()),
                     c.major_radius().get(),
                     c.minor_radius().get()
@@ -170,7 +196,7 @@ impl Shapes<'_> {
             ),
             SolvedCurveGeometry::Parabola(c) => (
                 format!(
-                    "4 {} {}\n",
+                    "4 {} {:?}\n",
                     frame(c.vertex().get(), c.frame()),
                     c.focal_distance().get()
                 ),
@@ -178,7 +204,7 @@ impl Shapes<'_> {
             ),
             SolvedCurveGeometry::Hyperbola(c) => (
                 format!(
-                    "5 {} {} {}\n",
+                    "5 {} {:?} {:?}\n",
                     frame(c.center().get(), c.frame()),
                     c.major_radius().get(),
                     c.minor_radius().get()
@@ -190,17 +216,17 @@ impl Shapes<'_> {
                 let weights = curve.weights();
                 let points = curve.control_points();
                 let mut text = format!(
-                    "7 {} 0 {} {} {count}\n",
+                    "7 {:?} 0 {:?} {:?} {count}\n",
                     u8::from(weights.is_some()),
                     curve.degree(),
                     points.len()
                 );
                 for (index, point) in points.iter().enumerate() {
                     let p = point.get();
-                    write!(text, "{} {} {} ", p.x, p.y, p.z)
+                    write!(text, "{:?} {:?} {:?} ", p.x, p.y, p.z)
                         .map_err(|_| unsupported("BREP text"))?;
                     if let Some(weights) = &weights {
-                        write!(text, "{} ", weights[index].get())
+                        write!(text, "{:?} ", weights[index].get())
                             .map_err(|_| unsupported("BREP text"))?;
                     }
                 }
@@ -210,20 +236,35 @@ impl Shapes<'_> {
             }
             _ => return Err(unsupported("edge curve family")),
         };
-        if edge.carrier.param_range().is_none()
-            && edge
-                .ends
-                .as_ref()
-                .is_some_and(|ends| ends.start != ends.end)
-        {
-            return Err(unsupported("open edge parameter interval is absent"));
-        }
-        let range = edge
+        let stated = edge
             .carrier
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get)
-            .or(default_range)
-            .ok_or_else(|| unsupported("edge parameter interval is absent"))?;
+            .map(cadmpeg_ir::units::FiniteVector::get);
+        let range = match (stated, &edge.ends) {
+            (Some(range), _) => range,
+            (None, Some(ends)) => {
+                let (start, start_tolerance) = self.position(ir, ends.start.as_str())?;
+                let (end, end_tolerance) = self.position(ir, ends.end.as_str())?;
+                let tolerance = edge
+                    .tolerance
+                    .unwrap_or(ir.tolerances.linear)
+                    .get()
+                    .max(start_tolerance)
+                    .max(end_tolerance);
+                let range =
+                    interval_from_ends(geometry, start, end, tolerance).ok_or_else(|| {
+                        unsupported("edge ends do not bound an interval of the carrier")
+                    })?;
+                self.assumed.push(format!(
+                    "FCStd export derives the interval [{}, {}] of edge {id} from its end vertices",
+                    range[0], range[1]
+                ));
+                range
+            }
+            (None, None) => {
+                default_range.ok_or_else(|| unsupported("edge parameter interval is absent"))?
+            }
+        };
         let range = match geometry {
             SolvedCurveGeometry::Parabola(parabola) => occt_parabola_range(parabola, range)
                 .ok_or_else(|| unsupported("parabola parameter outside the finite range"))?,
@@ -243,7 +284,7 @@ impl Shapes<'_> {
         Ok(self.add(
             id,
             format!(
-                "Ed\n{tolerance} 1 1 0\n1 {} 0 {} {}\n0\n",
+                "Ed\n{tolerance:?} 1 1 0\n1 {:?} 0 {:?} {:?}\n0\n",
                 self.curves.len(),
                 range[0],
                 range[1]
@@ -310,25 +351,25 @@ impl Shapes<'_> {
                 format!("1 {}\n", frame(p.origin().get(), p.frame()))
             }
             SolvedSurfaceGeometry::Cylinder(c) => format!(
-                "2 {} {}\n",
+                "2 {} {:?}\n",
                 frame(c.origin().get(), c.frame()),
                 c.radius().get()
             ),
             SolvedSurfaceGeometry::Cone(c) if c.ratio().get() == 1.0 => {
                 format!(
-                    "3 {} {} {}\n",
+                    "3 {} {:?} {:?}\n",
                     frame(c.origin().get(), c.frame()),
                     c.radius().get(),
                     c.half_angle().get()
                 )
             }
             SolvedSurfaceGeometry::Sphere(c) => format!(
-                "4 {} {}\n",
+                "4 {} {:?}\n",
                 frame(c.center().get(), c.frame()),
                 c.radius().get()
             ),
             SolvedSurfaceGeometry::Torus(c) => format!(
-                "5 {} {} {}\n",
+                "5 {} {:?} {:?}\n",
                 frame(c.center().get(), c.frame()),
                 c.major_radius().get(),
                 c.minor_radius().get()
@@ -340,7 +381,7 @@ impl Shapes<'_> {
                 let (v_knots, v_count) = knots(surface.v_knots().as_slice());
                 let rational = surface.weight(0, 0).is_some();
                 let mut text = format!(
-                    "9 {} {} 0 0 {} {} {} {} {u_count} {v_count}\n",
+                    "9 {:?} {:?} 0 0 {:?} {:?} {:?} {:?} {u_count} {v_count}\n",
                     u8::from(rational),
                     u8::from(rational),
                     surface.u_degree(),
@@ -354,10 +395,10 @@ impl Shapes<'_> {
                             .pole(u, v)
                             .ok_or_else(|| unsupported("missing surface pole"))?
                             .get();
-                        write!(text, "{} {} {} ", p.x, p.y, p.z)
+                        write!(text, "{:?} {:?} {:?} ", p.x, p.y, p.z)
                             .map_err(|_| unsupported("BREP text"))?;
                         if let Some(weight) = surface.weight(u, v) {
-                            write!(text, "{} ", weight.get())
+                            write!(text, "{:?} ", weight.get())
                                 .map_err(|_| unsupported("BREP text"))?;
                         }
                     }
@@ -408,11 +449,87 @@ impl Shapes<'_> {
         Ok((
             self.add(
                 face.id.as_str(),
-                format!("Fa\n0 {tolerance} {surface_index} 0\n\n"),
+                format!("Fa\n0 {tolerance:?} {surface_index} 0\n\n"),
                 wires,
             ),
             sense,
         ))
+    }
+}
+
+/// The angle of `point` on the conic of `frame` and radii `major`, `minor`,
+/// when the point lies on the conic within `tolerance`.
+fn conic_angle(
+    center: Point3,
+    frame: &OrthonormalFrame3,
+    major: f64,
+    minor: f64,
+    point: Point3,
+    tolerance: f64,
+) -> Option<f64> {
+    let offset = point.vector_from(center);
+    let reference = *frame.reference().as_raw();
+    let second = *frame.binormal().as_raw();
+    let axial = offset.dot(*frame.axis().as_raw());
+    let angle = (offset.dot(second) / minor).atan2(offset.dot(reference) / major);
+    let on_conic = center
+        .translated(reference, major * angle.cos())
+        .translated(second, minor * angle.sin());
+    (axial.abs() <= tolerance && on_conic.distance(point) <= tolerance).then_some(angle)
+}
+
+/// The parameter interval of an edge that runs from `start` to `end` in the
+/// parameter direction of its carrier, when both ends lie on the carrier
+/// within `tolerance`. Equal ends on a closed conic give one full turn.
+fn interval_from_ends(
+    geometry: &SolvedCurveGeometry,
+    start: Point3,
+    end: Point3,
+    tolerance: f64,
+) -> Option<[f64; 2]> {
+    let conic = |center: Point3, frame: &OrthonormalFrame3, major: f64, minor: f64| {
+        let first = conic_angle(center, frame, major, minor, start, tolerance)?;
+        let mut last = conic_angle(center, frame, major, minor, end, tolerance)?;
+        if start.distance(end) <= tolerance {
+            last = first + std::f64::consts::TAU;
+        }
+        while last <= first {
+            last += std::f64::consts::TAU;
+        }
+        Some([first, last])
+    };
+    match geometry {
+        SolvedCurveGeometry::Line(line) => {
+            let origin = line.origin().get();
+            let direction = Vector3::from(line.direction());
+            let parameter = |point: Point3| {
+                let t = point.vector_from(origin).dot(direction);
+                (origin.translated(direction, t).distance(point) <= tolerance).then_some(t)
+            };
+            let [first, last] = [parameter(start)?, parameter(end)?];
+            (last - first > tolerance).then_some([first, last])
+        }
+        SolvedCurveGeometry::Circle(circle) => {
+            let radius = circle.radius().get();
+            conic(circle.center().get(), circle.frame(), radius, radius)
+        }
+        SolvedCurveGeometry::Ellipse(ellipse) => conic(
+            ellipse.center().get(),
+            ellipse.frame(),
+            ellipse.major_radius().get(),
+            ellipse.minor_radius().get(),
+        ),
+        SolvedCurveGeometry::Nurbs(curve) if !curve.periodic() => {
+            let knots = curve.knots().as_slice();
+            let points = curve.control_points();
+            let (first, last) = (knots.first()?, knots.last()?);
+            let clamped_at = |point: Option<&cadmpeg_ir::units::FinitePoint3>, end: Point3| {
+                point.is_some_and(|p| p.get().distance(end) <= tolerance)
+            };
+            (first < last && clamped_at(points.first(), start) && clamped_at(points.last(), end))
+                .then_some([*first, *last])
+        }
+        _ => None,
     }
 }
 
@@ -426,7 +543,7 @@ fn knots(values: &[f64]) -> (String, usize) {
         while index < values.len() && values[index] == value {
             index += 1;
         }
-        text.push_str(&value.to_string());
+        write!(text, "{value:?}").unwrap_or_default();
         text.push(' ');
         text.push_str(&(index - start).to_string());
         text.push(' ');
@@ -435,7 +552,7 @@ fn knots(values: &[f64]) -> (String, usize) {
     (text, count)
 }
 
-fn frame(point: cadmpeg_ir::math::Point3, frame: &OrthonormalFrame3) -> String {
+fn frame(point: Point3, frame: &OrthonormalFrame3) -> String {
     let normal = frame.axis().as_raw();
     let reference = frame.reference().as_raw();
     let second = Vector3::new(
@@ -444,7 +561,7 @@ fn frame(point: cadmpeg_ir::math::Point3, frame: &OrthonormalFrame3) -> String {
         normal.x * reference.y - normal.y * reference.x,
     );
     format!(
-        "{} {} {} {} {} {} {} {} {} {} {} {}",
+        "{:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",
         point.x,
         point.y,
         point.z,
@@ -550,6 +667,7 @@ pub(super) fn body(index: &Index<'_>, ir: &CadIr, body: &Body) -> Result<Written
         curves: Vec::new(),
         surfaces: Vec::new(),
         omitted: Vec::new(),
+        assumed: Vec::new(),
         open: false,
     };
     let mut regions = Vec::new();
@@ -600,7 +718,7 @@ pub(super) fn body(index: &Index<'_>, ir: &CadIr, body: &Body) -> Result<Written
                 .affine_rows()
                 .into_iter()
                 .flatten()
-                .map(|value| value.to_string())
+                .map(|value| format!("{value:?}"))
                 .collect::<Vec<_>>()
                 .join(" ");
             (format!("1\n1 {values}\n"), 1)
@@ -634,5 +752,6 @@ pub(super) fn body(index: &Index<'_>, ir: &CadIr, body: &Body) -> Result<Written
         bytes: text.into_bytes(),
         held,
         omitted: shapes.omitted,
+        assumed: shapes.assumed,
     })
 }

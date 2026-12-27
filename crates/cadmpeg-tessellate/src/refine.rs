@@ -7,16 +7,17 @@
 //! is worse or every edge is a face boundary. Boundary edges never split, so
 //! the faces on both sides of an edge keep the same boundary points.
 
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::portable::Portable;
 use std::collections::{HashMap, VecDeque};
 
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::count::{ceil_count, cmp_ranked, SPLIT_RATIO};
-use crate::face::Refusal;
 use crate::plane::{centroid3, cross2, distance, dot, mid3, midpoint, sub, Uv};
+use crate::refusal::Refusal;
 use crate::surface::Carrier;
+use crate::surface::{scales, METRIC_FLOOR};
 
 const SMALLEST_AREA_RATIO: f64 = 1e-14;
 const FLIP_PASSES: usize = 32;
@@ -26,7 +27,6 @@ const LEGALIZE_STEPS: usize = 4096;
 const ANISOTROPY_SAMPLES: u8 = 2;
 const ANISOTROPY_REGULAR_RATIO: f64 = 1e-2;
 const COLLAPSED_RATIO: f64 = 1e-9;
-const METRIC_FLOOR: f64 = 1e-6;
 
 #[derive(Clone)]
 pub(crate) struct Mesh {
@@ -208,18 +208,6 @@ fn longer_edge(
         std::cmp::Ordering::Equal => key(first.0, first.1).cmp(&key(second.0, second.1)),
         order => order,
     }
-}
-
-pub(crate) fn scales(partials: cadmpeg_ir::eval::SurfacePartials) -> [f64; 2] {
-    let (u, v) = (
-        crate::plane::length(partials.du),
-        crate::plane::length(partials.dv),
-    );
-    let floor = u.max(v) * METRIC_FLOOR;
-    if floor.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
-        return [1.0, 1.0];
-    }
-    [u.max(floor), v.max(floor)]
 }
 
 pub(crate) struct Limits {

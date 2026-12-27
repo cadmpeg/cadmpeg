@@ -20,24 +20,23 @@ import sys
 from pathlib import Path
 
 try:
-    from . import ci_cargo, ci_codec_families
+    from . import ci_cargo, ci_codec_families, format_manifests
 except ImportError:
     import ci_cargo
     import ci_codec_families
+    import format_manifests
 
 # What the build reads outside the directories of the upstream crates.
 SHARED = ('.cargo/config.toml', '.gitattributes', 'Cargo.lock', 'Cargo.toml', 'crates/*/Cargo.toml',
           'crates/cadmpeg-registry/docs/dialects.toml', 'rust-toolchain.toml',
           # Cargo does not see what the rustc wrapper does to a unit's arguments.
           'scripts/ci_cargo.py', 'scripts/ci_codec_families.py',
-          'scripts/ci_crate_reuse.py', 'scripts/ci_rustc_lock.py')
-CODECS = (
-    '3dxml', 'alibre', 'catia', 'creo', 'dwg', 'edrawings', 'f3d', 'freecad', 'iges',
-    'inventor', 'ironcad', 'jt', 'nx', 'onshape', 'prc', 'pvz', 'rhino', 'rvt',
-    'sat', 'shapr3d', 'skp', 'sldprt', 'solidcraft', 'solidedge', 'vwx', 'xt', 'zw3d',
-)
+          'scripts/ci_crate_reuse.py', 'scripts/ci_rustc_lock.py', 'scripts/format_manifests.py')
+# `usd` is always under test, and `step` is upstream of other codecs.
+CODECS = tuple(sorted(held.crate.removeprefix('cadmpeg-codec-') for held in format_manifests.formats()
+                      if held.id not in ('step', 'usd')))
 # Both build loops span every shared non-codec upstream crate with identical
-# features across all 27 CODECS.
+# features across all CODECS.
 BUILD_CODECS = ('f3d', 'sldprt')
 
 

@@ -3,8 +3,9 @@
 //! of its arithmetic in the declared unit of its expression.
 
 use cadmpeg_core::text::number_length;
-use cadmpeg_ir::design::edit::{self, Value};
 use cadmpeg_ir::design::expr::{CanonicalText, Node};
+use cadmpeg_ir::design::expr_eval;
+use cadmpeg_ir::design::expr_eval::Value;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -70,7 +71,7 @@ pub(crate) fn evaluate(
             quantity: Quantity::REAL,
         })
     };
-    match edit::evaluate(formula, &mut number).ok()? {
+    match expr_eval::evaluate(formula, &mut number).ok()? {
         Value::Number { value, .. } => Some(value),
         _ => None,
     }

@@ -401,39 +401,28 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
     use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, PointId, ShellId, SurfaceId, VertexId};
     use cadmpeg_ir::topology::{Body, BodyKind, Edge, Face, Sense, Vertex};
 
-    let body = Body {
-        id: mint::<BodyId>("sldprt:brep:body#11"),
-        kind: BodyKind::default(),
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    };
-    let face = Face {
-        id: mint::<FaceId>("sldprt:brep:face#22"),
-        shell: mint::<ShellId>("sldprt:brep:shell#1"),
-        surface: mint::<SurfaceId>("sldprt:brep:surf#22"),
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    };
+    let body = Body::new(mint::<BodyId>("sldprt:brep:body#11"), BodyKind::default());
+    let face = Face::new(
+        mint::<FaceId>("sldprt:brep:face#22"),
+        mint::<ShellId>("sldprt:brep:shell#1"),
+        mint::<SurfaceId>("sldprt:brep:surf#22"),
+        Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+    );
     let edge = Edge {
-        id: mint::<EdgeId>("sldprt:brep:edge#33"),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             mint::<VertexId>("sldprt:brep:vertex#1"),
             mint::<VertexId>("sldprt:brep:vertex#2"),
         )),
-        tolerance: None,
+        ..Edge::new(
+            mint::<EdgeId>("sldprt:brep:edge#33"),
+            cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
+        )
     };
-    let vertex = Vertex {
-        id: mint::<VertexId>("sldprt:brep:vertex#44"),
-        point: mint::<PointId>("sldprt:brep:point#44"),
-        tolerance: None,
-    };
+    let vertex = Vertex::new(
+        mint::<VertexId>("sldprt:brep:vertex#44"),
+        mint::<PointId>("sldprt:brep:point#44"),
+    );
     let index = TopologyIdentityIndex::from_model(
         crate::swift::PrimaryTopology {
             bodies: std::slice::from_ref(&body),

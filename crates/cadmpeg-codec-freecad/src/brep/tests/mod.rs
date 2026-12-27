@@ -870,7 +870,7 @@ pub(crate) fn transfers_recursive_exact_parameter_curve_geometry() {
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
         .expect("test decode context");
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Offset(offset_pcurve) =
-        crate::topology_transfer::pcurve_geometry(&ctx, &source)
+        crate::brep::topology_transfer::pcurve_geometry(&ctx, &source)
             .expect("recursive pcurve lanes pair")
             .expect("valid recursive pcurve")
     else {
@@ -1018,13 +1018,10 @@ fn transfers_zero_radius_brep_circles_as_degenerate_curves() {
         ref_direction: FiniteVector3::new(cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0)).unwrap(),
         radius: FiniteReal::ZERO,
     };
-    let association = cadmpeg_ir::SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("fcstd"),
-        object_id: cadmpeg_core::text::NonBlankString::new("object")
-            .expect("nonempty source identity"),
-        instance_path: Vec::new(),
-    };
+    let association = cadmpeg_ir::SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("fcstd"),
+        cadmpeg_core::text::NonBlankString::new("object").expect("nonempty source identity"),
+    );
     let mut transfer = crate::brep::CurveTransfer::default();
 
     let index = with_default_context(|ctx| {
@@ -1061,13 +1058,11 @@ fn transfers_occt_revolution_surface_parameter_order() {
         })
         .expect("one inline directrix is admitted"),
     };
-    let association = cadmpeg_ir::SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("fcstd"),
-        object_id: cadmpeg_core::text::NonBlankString::new("fcstd:native:object#Surface")
+    let association = cadmpeg_ir::SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("fcstd"),
+        cadmpeg_core::text::NonBlankString::new("fcstd:native:object#Surface")
             .expect("nonempty source identity"),
-        instance_path: Vec::new(),
-    };
+    );
     let mut curves = crate::brep::CurveTransfer::default();
     let mut surfaces = crate::brep::SurfaceTransfer::default();
     with_default_context(|ctx| {
@@ -1100,13 +1095,11 @@ fn transfers_a_signed_cone_half_angle_without_moving_the_frame() {
         half_angle: FiniteReal::new(-0.715_584_993_317_674_8).unwrap(),
         u_reversed: false,
     };
-    let association = cadmpeg_ir::SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("fcstd"),
-        object_id: cadmpeg_core::text::NonBlankString::new("fcstd:native:object#Surface")
+    let association = cadmpeg_ir::SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("fcstd"),
+        cadmpeg_core::text::NonBlankString::new("fcstd:native:object#Surface")
             .expect("nonempty source identity"),
-        instance_path: Vec::new(),
-    };
+    );
     let mut curves = crate::brep::CurveTransfer::default();
     let mut surfaces = crate::brep::SurfaceTransfer::default();
     let index = with_default_context(|ctx| {

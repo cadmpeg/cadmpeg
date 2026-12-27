@@ -812,6 +812,13 @@ pub enum DesignOccurrenceAttributeValue {
     Text(String),
     /// `IntrinsicMetaTypeIString`: an LP-UTF16 string.
     InternedText(String),
+    /// `IntrinsicMetaTypeuint64`: an unsigned integer.
+    Unsigned(u64),
+    /// `IntrinsicMetaTypedouble`: a finite real number.
+    Real(cadmpeg_ir::scalar::FiniteReal),
+    /// A reference, a number that is not finite, or a string outside printable
+    /// ASCII. The value stays in the source record.
+    Unread,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -872,6 +879,16 @@ impl DesignComponentOccurrence {
             instance_name: None,
             fixed_source_record_index: None,
         })
+    }
+
+    /// Whether another frame places the same component at the same pose under
+    /// the same owner.
+    pub fn states_as(&self, other: &Self) -> bool {
+        let pose = |occurrence: &Self| occurrence.transform().map(|matrix| matrix.value);
+        self.component_record_index == other.component_record_index
+            && self.owner_entity == other.owner_entity
+            && self.occurrence_ordinal() == other.occurrence_ordinal()
+            && pose(self) == pose(other)
     }
 
     pub fn is_class_256_first_matrix(&self) -> bool {

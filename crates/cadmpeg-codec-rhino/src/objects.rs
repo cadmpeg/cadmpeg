@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rhino object-record identity and framing.
 
+use crate::chunks::{
+    bounded_count, chunk_at, direct_checksum_note, warn_checksum, warn_direct_checksum,
+    ArchiveVersion, BoundedReader, Chunk, FramingError,
+};
+use crate::class_wrapper::{
+    parse_class_wrapper_with_userdata, parse_userdata, require_long, require_short_zero,
+    userdata_records, AttributeUserdata, AttributeUserdataDescriptor, ClassDescriptor,
+    ClassUserdata, UserdataDescriptor, UserdataSource, CLASS_END, CLASS_USERDATA,
+};
 use crate::loss::Diagnostics;
+use crate::wire::{finite, read_finite, read_uuid_list, uuid, Uuid, ANONYMOUS};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use crate::chunks::{
-    checksum_note, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader, Chunk,
-    FramingError,
-};
-use crate::container::Record;
-use crate::layout::class_uuid_chunk_body as class_uuid_body;
+use crate::records::Record;
 use crate::settings::{self, DocumentMetadata, SourceRange, Xform};
-use crate::wire::{finite, read_finite, uuid, Uuid};
 use cadmpeg_ir::scalar::FiniteReal;
 
 const OBJECT_RECORD_TYPE: u32 = 0x8200_0071;
@@ -20,13 +24,6 @@ const OBJECT_RECORD_ATTRIBUTES: u32 = 0x0200_8072;
 const OBJECT_RECORD_ATTRIBUTES_USERDATA: u32 = 0x0200_0073;
 const OBJECT_RECORD_HISTORY: u32 = 0x0200_8074;
 const OBJECT_RECORD_END: u32 = 0x8200_007f;
-const OPENNURBS_CLASS: u32 = 0x0002_7ffa;
-const CLASS_USERDATA: u32 = 0x0002_7ffd;
-const CLASS_USERDATA_HEADER: u32 = 0x0002_fff9;
-const CLASS_UUID: u32 = 0x0002_fffb;
-const CLASS_DATA: u32 = 0x0002_fffc;
-const CLASS_END: u32 = 0x8002_7fff;
-const ANONYMOUS: u32 = 0x4000_8000;
 const LEGACY_OBJECT_ATTRIBUTES_CUTOFF: i64 = 200_712_190;
 const PAGE_SPACE_OBJECT: Uuid = Uuid::from_canonical([
     0x9b, 0xbb, 0x37, 0xe9, 0x21, 0x31, 0x4f, 0xb8, 0xb9, 0xc6, 0x55, 0x24, 0x85, 0x9b, 0x98, 0xb8,
@@ -41,96 +38,10 @@ pub(crate) const PER_OBJECT_MESH_PARAMETERS_USERDATA: Uuid = Uuid::from_canonica
     0xb5, 0x62, 0x8c, 0xa9, 0x82, 0xc4, 0x4c, 0xae, 0x98, 0x83, 0x48, 0x7b, 0x3e, 0x4a, 0xb2, 0x8b,
 ]);
 
-fn class_uuid_wire(
-    bytes: &[u8],
-    uuid_chunk: &Chunk,
-) -> Result<[u8; class_uuid_body::CRC32], FramingError> {
-    if uuid_chunk.declared_end() - uuid_chunk.body().start != class_uuid_body::LEN {
-        return Err(FramingError::structural(
-            uuid_chunk.header_start,
-            "class UUID chunk must have a 20-byte body",
-        ));
-    }
-    bytes
-        .get(uuid_chunk.body().start..)
-        .and_then(<[u8]>::first_chunk::<{ class_uuid_body::CRC32 }>)
-        .copied()
-        .ok_or_else(|| {
-            FramingError::structural(
-                uuid_chunk.header_start,
-                "class UUID chunk body runs past the archive",
-            )
-        })
-}
-
 const HISTORY_HEADER: u32 = 0x0200_8075;
 const HISTORY_DATA: u32 = 0x0200_8076;
 const HIDDEN_OBJECT_MODE: u8 = 1;
 const IDEF_OBJECT_MODE: u8 = 3;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum UserdataDescriptor {
-    Known(ClassUserdata),
-    UnknownVersion {
-        range: Range<usize>,
-        version: (u8, u8),
-        payload_range: Range<usize>,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ClassUserdata {
-    pub(crate) range: Range<usize>,
-    pub(crate) version: (u8, u8),
-    pub(crate) class_uuid: Uuid,
-    pub(crate) item_uuid: Uuid,
-    pub(crate) copy_count: i32,
-    pub(crate) transform_range: Range<usize>,
-    pub(crate) application_uuid: Option<Uuid>,
-    pub(crate) save_context: Option<UserdataSaveContext>,
-    pub(crate) payload_range: Range<usize>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct UserdataSaveContext {
-    pub(crate) last_saved_as_goo: bool,
-    pub(crate) archive_version: i32,
-    pub(crate) writer_version: i32,
-}
-
-impl UserdataDescriptor {
-    pub(crate) fn known(&self) -> Option<&ClassUserdata> {
-        match self {
-            Self::Known(value) => Some(value),
-            Self::UnknownVersion { .. } => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum AttributeUserdataDescriptor {
-    Unknown { range: Range<usize> },
-    Known(AttributeUserdata),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AttributeUserdata {
-    pub(crate) range: Range<usize>,
-    pub(crate) class_uuid: Uuid,
-    pub(crate) item_uuid: Uuid,
-    pub(crate) application_uuid: Option<Uuid>,
-    pub(crate) writer_version: Option<i64>,
-    pub(crate) payload_range: Range<usize>,
-}
-
-impl AttributeUserdataDescriptor {
-    pub(crate) fn known(&self) -> Option<&AttributeUserdata> {
-        match self {
-            Self::Known(value) => Some(value),
-            Self::Unknown { .. } => None,
-        }
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ColorSource {
@@ -255,7 +166,7 @@ impl SourceIdentity {
     }
 
     pub(crate) fn record_id(&self) -> cadmpeg_ir::ids::UnknownId {
-        crate::container::object_record_id(self.source_order)
+        crate::records::object_record_id(self.source_order)
     }
 }
 
@@ -344,253 +255,12 @@ impl ObjectRecord {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ClassDescriptor {
-    pub(crate) class_uuid: Uuid,
-    pub(crate) class_data_range: Range<usize>,
-}
-
-fn require_long(chunk: &crate::chunks::Chunk, typecode: u32) -> Result<(), FramingError> {
-    if chunk.typecode != typecode || chunk.short() {
-        return Err(FramingError::structural(
-            chunk.header_start,
-            format!(
-                "expected long chunk {typecode:#x}, got {:#x}",
-                chunk.typecode
-            ),
-        ));
-    }
-    Ok(())
-}
-
-fn require_short_zero(chunk: &crate::chunks::Chunk, typecode: u32) -> Result<(), FramingError> {
-    if chunk.typecode != typecode || !chunk.short() || chunk.value()? != 0 {
-        return Err(FramingError::structural(
-            chunk.header_start,
-            format!(
-                "expected short zero chunk {typecode:#x}, got {:#x}",
-                chunk.typecode
-            ),
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn parse_class_wrapper(
-    bytes: &[u8],
-    body: Range<usize>,
-    archive: ArchiveVersion,
-    warnings: &mut Diagnostics,
-) -> Result<ClassDescriptor, FramingError> {
-    scan_class_wrapper(bytes, body, archive, warnings, None)
-}
-
-pub(crate) fn next_class_wrapper(
-    data: &[u8],
-    reader: &mut BoundedReader<'_>,
-    archive: ArchiveVersion,
-    warnings: &mut Diagnostics,
-) -> Result<ClassDescriptor, FramingError> {
-    let start = reader.position();
-    let wrapper = chunk_at(data, start, reader.end(), archive, false)?;
-    let class = parse_class_wrapper(data, start..wrapper.next_offset(), archive, warnings)?;
-    reader.skip(wrapper.next_offset() - start)?;
-    Ok(class)
-}
-
-pub(crate) fn parse_class_wrapper_with_userdata(
-    bytes: &[u8],
-    body: Range<usize>,
-    archive: ArchiveVersion,
-    warnings: &mut Diagnostics,
-) -> Result<(ClassDescriptor, Vec<UserdataDescriptor>), FramingError> {
-    let mut userdata = Vec::new();
-    let descriptor = scan_class_wrapper(bytes, body, archive, warnings, Some(&mut userdata))?;
-    Ok((descriptor, userdata))
-}
-
-fn scan_class_wrapper(
-    bytes: &[u8],
-    body: Range<usize>,
-    archive: ArchiveVersion,
-    warnings: &mut Diagnostics,
-    mut retained: Option<&mut Vec<UserdataDescriptor>>,
-) -> Result<ClassDescriptor, FramingError> {
-    let wrapper = chunk_at(bytes, body.start, body.end, archive, false)?;
-    require_long(&wrapper, OPENNURBS_CLASS)?;
-    let uuid_chunk = chunk_at(
-        bytes,
-        wrapper.body().start,
-        wrapper.body().end,
-        archive,
-        true,
-    )?;
-    require_long(&uuid_chunk, CLASS_UUID)?;
-    let class_uuid_bytes = class_uuid_wire(bytes, &uuid_chunk)?;
-    if let Some(note) = checksum_note(bytes, &uuid_chunk)? {
-        warnings.push_coded(
-            crate::loss::RhinoLossCode::IntegrityFailure,
-            format_args!("{note}"),
-        );
-    }
-    let class_uuid = Uuid::from_wire(class_uuid_bytes);
-    if class_uuid == Uuid::nil() && uuid_chunk.next_offset() == wrapper.body().end {
-        return Ok(ClassDescriptor {
-            class_uuid,
-            class_data_range: uuid_chunk.next_offset()..uuid_chunk.next_offset(),
-        });
-    }
-    let data_chunk = chunk_at(
-        bytes,
-        uuid_chunk.next_offset(),
-        wrapper.body().end,
-        archive,
-        false,
-    )?;
-    require_long(&data_chunk, CLASS_DATA)?;
-    let mut offset = data_chunk.next_offset();
-    let mut end_seen = false;
-    while offset < wrapper.body().end {
-        let item = chunk_at(bytes, offset, wrapper.body().end, archive, false)?;
-        if item.typecode == CLASS_USERDATA {
-            require_long(&item, CLASS_USERDATA)?;
-            if let Some(values) = retained.as_mut() {
-                values.push(parse_userdata(bytes, &item, archive, warnings)?);
-            } else {
-                parse_userdata(bytes, &item, archive, warnings)?;
-            }
-            offset = item.next_offset();
-        } else {
-            require_short_zero(&item, CLASS_END)?;
-            offset = item.next_offset();
-            end_seen = true;
-            break;
-        }
-    }
-    if !end_seen || offset != wrapper.body().end || wrapper.next_offset() != body.end {
-        return Err(FramingError::structural(
-            offset,
-            "class wrapper has trailing bytes",
-        ));
-    }
-    Ok(ClassDescriptor {
-        class_uuid,
-        class_data_range: data_chunk.body(),
-    })
-}
-
-pub(crate) fn parse_userdata(
-    bytes: &[u8],
-    wrapper: &crate::chunks::Chunk,
-    archive: ArchiveVersion,
-    warnings: &mut Diagnostics,
-) -> Result<UserdataDescriptor, FramingError> {
-    let mut reader = BoundedReader::new(bytes, wrapper.body().start, wrapper.body().end)?;
-    let packed = reader.u8()?;
-    let version = (packed >> 4, packed & 0x0f);
-    if version.0 == 1 {
-        let class_uuid = uuid(&mut reader)?;
-        let item_uuid = uuid(&mut reader)?;
-        let copy_count = reader.i32()?;
-        let transform_start = reader.position();
-        reader.take(16 * 8)?;
-        let transform_range = transform_start..reader.position();
-        let payload = chunk_at(bytes, reader.position(), wrapper.body().end, archive, false)?;
-        require_long(&payload, ANONYMOUS)?;
-        if let Some(note) = direct_checksum_note(bytes, wrapper, &[payload.range()])? {
-            warnings.push_coded(
-                crate::loss::RhinoLossCode::IntegrityFailure,
-                format_args!("{note}"),
-            );
-        }
-        return Ok(UserdataDescriptor::Known(ClassUserdata {
-            range: wrapper.range(),
-            version,
-            class_uuid,
-            item_uuid,
-            copy_count,
-            transform_range,
-            application_uuid: None,
-            save_context: None,
-            payload_range: payload.body(),
-        }));
-    }
-    if version.0 != 2 {
-        return Ok(UserdataDescriptor::UnknownVersion {
-            range: wrapper.range(),
-            version,
-            payload_range: wrapper.body().clone(),
-        });
-    }
-    let header = chunk_at(bytes, reader.position(), wrapper.body().end, archive, false)?;
-    require_long(&header, CLASS_USERDATA_HEADER)?;
-    if let Some(note) = checksum_note(bytes, &header)? {
-        warnings.push_coded(
-            crate::loss::RhinoLossCode::IntegrityFailure,
-            format_args!("{note}"),
-        );
-    }
-    let mut header_reader = BoundedReader::new(bytes, header.body().start, header.body().end)?;
-    let class_uuid = uuid(&mut header_reader)?;
-    let item_uuid = uuid(&mut header_reader)?;
-    let copy_count = header_reader.i32()?;
-    let transform_start = header_reader.position();
-    header_reader.take(16 * 8)?;
-    let transform_range = transform_start..header_reader.position();
-    let application_uuid = (version.1 >= 1)
-        .then(|| uuid(&mut header_reader))
-        .transpose()?;
-    let save_context = if version.1 >= 2 {
-        let value = header_reader.u8()?;
-        if value > 1 {
-            return Err(FramingError::structural(
-                header_reader.position() - 1,
-                "last-saved-as-goo must be encoded as 0 or 1",
-            ));
-        }
-        Some(UserdataSaveContext {
-            last_saved_as_goo: value != 0,
-            archive_version: header_reader.i32()?,
-            writer_version: header_reader.i32()?,
-        })
-    } else {
-        None
-    };
-    header_reader.skip_remaining()?;
-    let payload = chunk_at(
-        bytes,
-        header.next_offset(),
-        wrapper.body().end,
-        archive,
-        false,
-    )?;
-    require_long(&payload, ANONYMOUS)?;
-    reader.skip(payload.next_offset() - reader.position())?;
-    reader.skip_remaining()?;
-    if let Some(note) = direct_checksum_note(bytes, wrapper, &[header.range(), payload.range()])? {
-        warnings.push_coded(
-            crate::loss::RhinoLossCode::IntegrityFailure,
-            format_args!("{note}"),
-        );
-    }
-    Ok(UserdataDescriptor::Known(ClassUserdata {
-        range: wrapper.range(),
-        version,
-        class_uuid,
-        item_uuid,
-        copy_count,
-        transform_range,
-        application_uuid,
-        save_context,
-        payload_range: payload.body(),
-    }))
-}
-
 pub(crate) fn parse_user_string_list(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     payload_range: Range<usize>,
     archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
 ) -> Result<Vec<(String, String)>, FramingError> {
     let list = chunk_at(
         bytes,
@@ -612,9 +282,12 @@ pub(crate) fn parse_user_string_list(
     let count = reader.i32()?;
     let count_bytes = bounded_count(&reader, count, 1)?;
     let mut values = Vec::new();
+    let mut entry_ranges = Vec::new();
     for _ in 0..count_bytes {
         let entry = chunk_at(bytes, reader.position(), list.body().end, archive, false)?;
         require_long(&entry, ANONYMOUS)?;
+        warn_checksum(bytes, &entry, "user-string entry", warnings)?;
+        entry_ranges.push(entry.range());
         let mut entry_reader = BoundedReader::new(bytes, entry.body().start, entry.body().end)?;
         let entry_major = entry_reader.i32()?;
         let entry_minor = entry_reader.i32()?;
@@ -631,6 +304,7 @@ pub(crate) fn parse_user_string_list(
         reader.skip(entry.next_offset() - reader.position())?;
     }
     reader.skip_remaining()?;
+    warn_direct_checksum(bytes, &list, &entry_ranges, "user-string list", warnings)?;
     Ok(values)
 }
 
@@ -670,14 +344,6 @@ fn parse_history(
         header_range,
         data_range,
     })
-}
-
-fn bounded_count(
-    reader: &crate::chunks::BoundedReader<'_>,
-    count: i32,
-    width: usize,
-) -> Result<usize, FramingError> {
-    crate::chunks::checked_count_bytes(count, width, reader.remaining(), 1 << 16, reader.position())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1227,43 +893,6 @@ pub(crate) fn parse_attributes(
     ))
 }
 
-pub(crate) fn read_uuid_list(
-    reader: &mut BoundedReader<'_>,
-    archive: ArchiveVersion,
-) -> Result<Vec<Uuid>, FramingError> {
-    let chunk = chunk_at(
-        reader.backing_bytes(),
-        reader.position(),
-        reader.end(),
-        archive,
-        false,
-    )?;
-    if chunk.typecode != ANONYMOUS || chunk.short() {
-        return Err(FramingError::structural(
-            reader.position(),
-            "UUID list wrapper is invalid",
-        ));
-    }
-    let mut payload =
-        BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
-    let version = (payload.i32()?, payload.i32()?);
-    if version.0 != 1 || version.1 < 0 {
-        return Err(FramingError::unsupported(
-            payload.position(),
-            "UUID list version is unsupported",
-        ));
-    }
-    let count = payload.i32()?;
-    let bytes = bounded_count(&payload, count, 16)?;
-    let mut values = Vec::new();
-    for _ in 0..bytes / 16 {
-        values.push(uuid(&mut payload)?);
-    }
-    payload.skip_remaining()?;
-    reader.skip(chunk.next_offset() - reader.position())?;
-    Ok(values)
-}
-
 pub(crate) fn parse_attribute_userdata(
     bytes: &[u8],
     range: Range<usize>,
@@ -1298,8 +927,13 @@ pub(crate) fn parse_attribute_userdata(
                 range: item.range(),
             });
         } else {
-            match parse_userdata(bytes, &item, archive, warnings) {
-                Ok(UserdataDescriptor::Known(ClassUserdata {
+            let parsed = parse_userdata(bytes, &item, archive, warnings);
+            match warnings.optional(
+                parsed,
+                None,
+                format_args!("attribute userdata at {} degraded", item.header_start),
+            )? {
+                Some(UserdataDescriptor::Known(ClassUserdata {
                     range,
                     class_uuid,
                     item_uuid,
@@ -1318,14 +952,10 @@ pub(crate) fn parse_attribute_userdata(
                         payload_range,
                     }));
                 }
-                Ok(UserdataDescriptor::UnknownVersion { range, .. }) => {
+                Some(UserdataDescriptor::UnknownVersion { range, .. }) => {
                     result.push(AttributeUserdataDescriptor::Unknown { range });
                 }
-                Err(error @ FramingError::Resource(_)) => return Err(error),
-                Err(error) => warnings.push(format_args!(
-                    "attribute userdata at {} degraded: {error}",
-                    item.header_start
-                )),
+                None => {}
             }
         }
         offset = item.next_offset();
@@ -1361,22 +991,23 @@ fn parse_obsolete_custom_mesh_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<settings::MeshParameters>, FramingError> {
-    let Some(descriptor) = descriptors
-        .iter()
-        .filter_map(AttributeUserdataDescriptor::known)
-        .find(|descriptor| {
-            descriptor.class_uuid == OBSOLETE_CUSTOM_MESH_USERDATA
-                && descriptor.item_uuid == OBSOLETE_CUSTOM_MESH_USERDATA
-        })
-    else {
+    let Some(descriptor) = userdata_records(
+        descriptors,
+        OBSOLETE_CUSTOM_MESH_USERDATA,
+        OBSOLETE_CUSTOM_MESH_USERDATA,
+        UserdataSource::Any,
+    )
+    .next() else {
         return Ok(None);
     };
     let payload_range = descriptor.payload_range.clone();
+    let mut crc_warnings = Diagnostics::new();
     let parsed = (|| {
         let mut reader = BoundedReader::new(bytes, payload_range.start, payload_range.end)?;
         let _legacy_value = reader.i32()?;
         let in_use = reader.bool_with_writer_version(descriptor.writer_version)?;
-        let mut mesh = settings::parse_mesh_parameters(bytes, &mut reader, archive, true)?;
+        let (mut mesh, _) =
+            settings::parse_mesh_parameters(bytes, &mut reader, archive, true, &mut crc_warnings)?;
         reader.skip_remaining()?;
 
         // Read3dmObject converts this carrier into the modern per-object
@@ -1386,17 +1017,18 @@ fn parse_obsolete_custom_mesh_userdata(
         mesh.generation.compute_curvature = false;
         Ok::<_, FramingError>(mesh)
     })();
-    match parsed {
-        Ok(mesh) => Ok(Some(mesh)),
-        Err(error @ FramingError::Resource(_)) => Err(error),
-        Err(error) => {
-            warnings.push(format_args!(
-                "obsolete custom mesh userdata at {} dropped: {error}",
-                descriptor.range.start
-            ));
-            Ok(None)
-        }
+    let mesh = warnings.optional(
+        parsed,
+        None,
+        format_args!(
+            "obsolete custom mesh userdata at {} dropped",
+            descriptor.range.start
+        ),
+    )?;
+    if mesh.is_some() {
+        warnings.append(&mut crc_warnings);
     }
+    Ok(mesh)
 }
 
 fn parse_per_object_mesh_userdata(
@@ -1405,17 +1037,17 @@ fn parse_per_object_mesh_userdata(
     archive: ArchiveVersion,
     warnings: &mut Diagnostics,
 ) -> Result<Option<settings::MeshParameters>, FramingError> {
-    let Some(descriptor) = descriptors
-        .iter()
-        .filter_map(AttributeUserdataDescriptor::known)
-        .find(|descriptor| {
-            descriptor.class_uuid == PER_OBJECT_MESH_PARAMETERS_USERDATA
-                && descriptor.item_uuid == PER_OBJECT_MESH_PARAMETERS_USERDATA
-        })
-    else {
+    let Some(descriptor) = userdata_records(
+        descriptors,
+        PER_OBJECT_MESH_PARAMETERS_USERDATA,
+        PER_OBJECT_MESH_PARAMETERS_USERDATA,
+        UserdataSource::Any,
+    )
+    .next() else {
         return Ok(None);
     };
     let payload_range = descriptor.payload_range.clone();
+    let mut crc_warnings = Diagnostics::new();
     let parsed = (|| {
         let outer = chunk_at(
             bytes,
@@ -1449,9 +1081,29 @@ fn parse_per_object_mesh_userdata(
             ));
         }
         let mut mesh_reader = BoundedReader::new(bytes, inner.body().start, inner.body().end)?;
-        let mut mesh = settings::parse_mesh_parameters(bytes, &mut mesh_reader, archive, true)?;
+        let (mut mesh, subd_range) = settings::parse_mesh_parameters(
+            bytes,
+            &mut mesh_reader,
+            archive,
+            true,
+            &mut crc_warnings,
+        )?;
         mesh_reader.skip_remaining()?;
         outer_reader.skip_remaining()?;
+        warn_direct_checksum(
+            bytes,
+            &inner,
+            subd_range.as_slice(),
+            "per-object mesh userdata mesh child",
+            &mut crc_warnings,
+        )?;
+        warn_direct_checksum(
+            bytes,
+            &outer,
+            &[inner.range()],
+            "per-object mesh userdata",
+            &mut crc_warnings,
+        )?;
 
         // ON_PerObjectMeshParameters::Read applies these class invariants after
         // reading the nested mesh body.
@@ -1459,17 +1111,18 @@ fn parse_per_object_mesh_userdata(
         mesh.generation.compute_curvature = false;
         Ok::<_, FramingError>(mesh)
     })();
-    match parsed {
-        Ok(mesh) => Ok(Some(mesh)),
-        Err(error @ FramingError::Resource(_)) => Err(error),
-        Err(error) => {
-            warnings.push(format_args!(
-                "per-object mesh userdata at {} dropped: {error}",
-                descriptor.range.start
-            ));
-            Ok(None)
-        }
+    let mesh = warnings.optional(
+        parsed,
+        None,
+        format_args!(
+            "per-object mesh userdata at {} dropped",
+            descriptor.range.start
+        ),
+    )?;
+    if mesh.is_some() {
+        warnings.append(&mut crc_warnings);
     }
+    Ok(mesh)
 }
 
 fn resolve_identity(
@@ -1515,12 +1168,7 @@ fn resolve_identity(
     let color = match color_selector {
         ColorSource::Layer => layer.map(|value| value.color),
         ColorSource::Object => object_color,
-        ColorSource::Material => {
-            warnings.push(format_args!(
-                "object {object_id} material color remains unresolved"
-            ));
-            None
-        }
+        ColorSource::Material => None,
         ColorSource::Parent if definition_member => {
             warnings.push(format_args!(
                 "object {object_id} parent color remains unresolved"
@@ -1743,7 +1391,7 @@ pub(crate) fn parse_object_record(
         ));
     }
     let mut attributes = if let Some(chunk) = attributes_chunk.as_ref() {
-        match parse_attributes(
+        let parsed = parse_attributes(
             ctx,
             bytes,
             chunk.body(),
@@ -1751,17 +1399,16 @@ pub(crate) fn parse_object_record(
             archive,
             writer_version,
             &mut warnings,
-        ) {
-            Ok(value) => AttributeState::Parsed(Box::new(value)),
-            Err(FramingError::Resource(limit)) => return Err(FramingError::Resource(limit)),
-            Err(error) => {
-                warnings.push(format_args!(
-                    "object attributes at {} degraded: {error}",
-                    chunk.body().start
-                ));
-                AttributeState::Degraded
-            }
-        }
+        );
+        warnings
+            .optional(
+                parsed,
+                None,
+                format_args!("object attributes at {} degraded", chunk.body().start),
+            )?
+            .map_or(AttributeState::Degraded, |value| {
+                AttributeState::Parsed(Box::new(value))
+            })
     } else {
         AttributeState::Missing
     };
@@ -1861,6 +1508,79 @@ pub(crate) fn resolve_identities(
             }
         });
     }
+    Ok(resolved)
+}
+
+pub(crate) fn resolve_material_colors(
+    objects: &mut [ObjectRecord],
+    metadata: &DocumentMetadata,
+    materials: &HashMap<i32, Option<[u8; 4]>>,
+    warnings: &mut Diagnostics,
+) {
+    let mut layers = LayerLookup::new();
+    for layer in &metadata.layers {
+        layers.insert(layer);
+    }
+    for object in objects {
+        let ObjectRecord::Framed(descriptor) = object else {
+            continue;
+        };
+        let Some(attributes) = descriptor.attributes.parsed() else {
+            continue;
+        };
+        if attributes.color_source != ColorSource::Material {
+            continue;
+        }
+        let layer = match layers.resolve(attributes.layer_index) {
+            LayerMatch::Unique(layer) => Some(layer),
+            LayerMatch::Ambiguous | LayerMatch::Missing => None,
+        };
+        let definition_member = attributes.object_mode & 0x0f == IDEF_OBJECT_MODE;
+        let material_index = match attributes.material_source {
+            0 => layer.map(|value| value.render_material_index),
+            1 => Some(attributes.material_index),
+            3 if definition_member => None,
+            3 => layer.map(|value| value.render_material_index),
+            _ => None,
+        };
+        let object_id = attributes.object_id;
+        descriptor.identity.effective_color = match material_index
+            .and_then(|index| materials.get(&index).copied())
+        {
+            Some(Some(diffuse)) => Some(diffuse),
+            Some(None) => {
+                let message = format!(
+                        "object {object_id} references ambiguous material index; color remains unresolved"
+                    );
+                warnings.push_coded(
+                    crate::loss::RhinoLossCode::DuplicateRecordResolved,
+                    format_args!("{message}"),
+                );
+                descriptor.warnings.push_coded(
+                    crate::loss::RhinoLossCode::DuplicateRecordResolved,
+                    format_args!("{message}"),
+                );
+                None
+            }
+            None => {
+                let message = format!("object {object_id} material color remains unresolved");
+                warnings.push(format_args!("{message}"));
+                descriptor.warnings.push(format_args!("{message}"));
+                None
+            }
+        };
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn resolve_identities_with_materials(
+    objects: Vec<ObjectRecord<()>>,
+    metadata: &DocumentMetadata,
+    materials: &HashMap<i32, Option<[u8; 4]>>,
+    warnings: &mut Diagnostics,
+) -> Result<Vec<ObjectRecord>, cadmpeg_core::CodecError> {
+    let mut resolved = resolve_identities(objects, metadata, warnings)?;
+    resolve_material_colors(&mut resolved, metadata, materials, warnings);
     Ok(resolved)
 }
 

@@ -1880,3 +1880,52 @@ fn an_absent_udf_component_is_charged_as_unstated() {
     ));
     assert_eq!(design_findings(&result), Vec::<String>::new());
 }
+
+#[test]
+fn a_udf_expanded_assemble_in_a_body_holds_its_unlisted_tool_body() {
+    let build = |udf_in_body: bool, tool_is_same_body: bool| {
+        let tool_id = if tool_is_same_body { 3 } else { 9 };
+        let mut records = vec![
+            NamedEntity::new(2, "MechanicalPart")
+                .named("Part1")
+                .list("_FtrList", if udf_in_body { &[3] } else { &[3, 12] })
+                .one("MainTool", 3),
+            NamedEntity::new(3, "MechanicalTool")
+                .list("_FtrList", if udf_in_body { &[5, 6] } else { &[5] }),
+            NamedEntity::new(5, "Pad"),
+            NamedEntity::new(6, "UdfFeature").list("UdfComponents", &[8]),
+            NamedEntity::new(8, "Assemble")
+                .list("_FtrList", &[11, tool_id])
+                .list("ToolList", &[tool_id]),
+            NamedEntity::new(9, "HybridBody").list("_FtrList", &[10]),
+            NamedEntity::new(10, "Pad"),
+            NamedEntity::new(11, "Solid"),
+        ];
+        if !udf_in_body {
+            records.push(NamedEntity::new(12, "GSMTool").list("_FtrList", &[6]));
+        }
+        decode(
+            outer_container_catpart(&named_stream(&records)).0,
+            &DecodeOptions::default(),
+        )
+    };
+
+    let held = build(true, false);
+    assert!(!has_loss(&held, CatiaLossCode::DesignSetsUnlisted, ""));
+    assert!(!has_loss(&held, CatiaLossCode::DesignBooleanToolUnread, ""));
+    assert_eq!(design_findings(&held), Vec::<String>::new());
+
+    let in_unordered_set = build(false, false);
+    assert!(has_loss(
+        &in_unordered_set,
+        CatiaLossCode::DesignSetsUnlisted,
+        ""
+    ));
+
+    let self_tool = build(true, true);
+    assert!(has_loss(
+        &self_tool,
+        CatiaLossCode::DesignBooleanToolUnread,
+        ""
+    ));
+}

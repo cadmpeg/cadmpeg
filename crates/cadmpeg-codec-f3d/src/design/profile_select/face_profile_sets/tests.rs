@@ -46,7 +46,7 @@ enum Reading {
     Capped,
 }
 
-fn read(search: &CapSearch<'_>) -> Reading {
+fn read<S: std::hash::BuildHasher>(search: &CapSearch<'_, S>) -> Reading {
     match cap_profile_faces(search) {
         CapReading::Selected(faces, _) => Reading::Selected(faces),
         CapReading::Disputed(_) | CapReading::Different => Reading::Disputed,
@@ -549,7 +549,7 @@ fn of_two_faces_at_one_place_the_travel_takes_the_one_that_faces_its_profile_nor
             length: 2.0,
             members: 1,
             resolved: &[],
-            changed: &changed.iter().copied().collect(),
+            changed: &changed.iter().copied().collect::<HashSet<_>>(),
             new_body: false,
             reversed,
             tolerance: TOLERANCE,

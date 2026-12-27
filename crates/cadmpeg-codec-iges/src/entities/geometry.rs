@@ -4,10 +4,10 @@
 use super::curve_conversion::angularly_equal;
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::spline_extension::extended_curve;
-use crate::directory::{DirectoryEntry, Subordinate, UseFlag};
+use crate::directory::{stated_sequence, stated_target, DirectoryEntry, Subordinate, UseFlag};
 use crate::global::{GlobalTable, MatrixContext, ProjectedGlobal, RealPrecision};
 use crate::loss::IgesLossCode;
-use crate::parameter::{ParameterRecord, TrailingPointers};
+use crate::parameter::{ParameterRecord, SplineLayout, TrailingPointers};
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -19,7 +19,7 @@ use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, Verte
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::presentation::carriers::CarrierRef;
+use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
@@ -32,6 +32,7 @@ use cadmpeg_ir::{CadIr, SourceObjectAssociation};
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
+use std::ops::Range;
 
 // resource-cap: MAX_TRANSFORM_DEPTH = 4
 const MAX_TRANSFORM_DEPTH: usize = 64;
@@ -159,16 +160,8 @@ pub(super) fn plane_coordinates(
     points: &[Point3],
     plane: (Point3, Vector3),
 ) -> Option<Vec<[f64; 2]>> {
-    let normal = plane.1.unit()?;
-    let reference = if normal.x.abs() <= normal.y.abs() && normal.x.abs() <= normal.z.abs() {
-        Vector3::new(1.0, 0.0, 0.0)
-    } else if normal.y.abs() <= normal.z.abs() {
-        Vector3::new(0.0, 1.0, 0.0)
-    } else {
-        Vector3::new(0.0, 0.0, 1.0)
-    };
-    let u_axis = normal.cross(reference).unit()?;
-    let v_axis = normal.cross(u_axis).unit()?;
+    let normal = UnitVector3::normalized(plane.1)?;
+    let [u_axis, v_axis] = normal.derived_basis().map(Vector3::from);
     let coordinates = points
         .iter()
         .map(|point| {
@@ -356,15 +349,11 @@ fn point_display_symbol_valid(
     match record.value(4) {
         None | Some(crate::parameter::TokenValue::Omitted) => true,
         Some(crate::parameter::TokenValue::Integer(0)) => true,
-        Some(crate::parameter::TokenValue::Integer(sequence)) => {
-            u32::try_from(*sequence).ok().is_some_and(|sequence| {
-                sequence % 2 == 1
-                    && entries.get(&sequence).is_some_and(|target| {
-                        target.form == 0
-                            && point_display_symbol_type_allowed(target.entity_type, global_table)
-                    })
-            })
-        }
+        Some(crate::parameter::TokenValue::Integer(sequence)) => stated_target(*sequence, entries)
+            .is_some_and(|target| {
+                target.form == 0
+                    && point_display_symbol_type_allowed(target.entity_type, global_table)
+            }),
         Some(
             crate::parameter::TokenValue::Real(_)
             | crate::parameter::TokenValue::String(_)
@@ -393,26 +382,20 @@ fn parameter_index(record: &ParameterRecord, index: usize) -> Option<usize> {
 }
 
 fn clamped_spline_ends(record: &ParameterRecord) -> Option<CurveEnds> {
-    let upper = parameter_index(record, 1)?;
-    let degree = parameter_index(record, 2)?;
-    let knots = 7_usize;
-    let knot_count = upper.checked_add(degree)?.checked_add(2)?;
-    let first_knot = record.number(knots)?;
-    let last_knot = record.number(knots.checked_add(knot_count)?.checked_sub(1)?)?;
+    let layout = SplineLayout::<1>::declared(record)?;
+    let ([knots], [degree]) = (layout.knots, layout.degrees);
+    let first_knot = record.number(knots.start)?;
+    let last_knot = record.number(knots.end - 1)?;
     for offset in 0..=degree {
-        if record.number(knots + offset)? != first_knot
-            || record.number(knots + knot_count - 1 - offset)? != last_knot
+        if record.number(knots.start + offset)? != first_knot
+            || record.number(knots.end - 1 - offset)? != last_knot
         {
             return None;
         }
     }
-    let poles = knots
-        .checked_add(knot_count)?
-        .checked_add(upper.checked_add(1)?)?;
-    let last = poles.checked_add(upper.checked_mul(3)?)?;
     Some((
-        parameter_point(record, poles, None)?,
-        parameter_point(record, last, None)?,
+        parameter_point(record, layout.poles.start, None)?,
+        parameter_point(record, layout.poles.end - 3, None)?,
     ))
 }
 
@@ -490,10 +473,7 @@ fn curve_ends(
         (102, 0) => {
             let count = parameter_index(record, 1).filter(|count| *count > 0)?;
             let mut member = |index: usize| {
-                let pointer = u32::try_from(record.integer(index)?).ok()?;
-                if pointer % 2 != 1 {
-                    return None;
-                }
+                let pointer = super::pointer(record, index)?;
                 let key = (pointer, depth + 1);
                 if let Some(ends) = members.get(&key) {
                     return *ends;
@@ -522,11 +502,7 @@ fn flash_form0_target_valid(
     length_factor_mm: f64,
     minimum_resolution_mm: f64,
 ) -> bool {
-    let Some(sequence) = record
-        .integer(6)
-        .and_then(|pointer| u32::try_from(pointer).ok())
-        .filter(|pointer| pointer % 2 == 1)
-    else {
+    let Some(sequence) = super::pointer(record, 6) else {
         return false;
     };
     let Some(target) = entries.get(&sequence) else {
@@ -557,7 +533,7 @@ fn flash_form0_target_valid(
             .sum::<f64>()
             .sqrt()
             * length_factor_mm;
-        spline_endpoints_coincide(distance, minimum_resolution_mm)
+        distance_coincides(distance, minimum_resolution_mm)
     })
 }
 
@@ -634,8 +610,15 @@ fn control_point_extent(points: &[Point3]) -> f64 {
         .fold(0.0_f64, f64::max)
 }
 
-pub(crate) fn spline_endpoints_coincide(distance: f64, minimum_resolution: f64) -> bool {
+/// Whether two points this far apart are one point under IGES 5.3
+/// §2.2.4.3.19. The Global minimum resolution is itself a distance that the
+/// file resolves.
+pub(crate) fn distance_coincides(distance: f64, minimum_resolution: f64) -> bool {
     distance == 0.0 || distance < minimum_resolution
+}
+
+pub(crate) fn points_coincide(left: Point3, right: Point3, minimum_resolution: f64) -> bool {
+    distance_coincides(left.distance(right), minimum_resolution)
 }
 
 /// The plane that holds the control points within `tolerance`. The first turn
@@ -777,25 +760,13 @@ pub(super) fn type126_declared_control_points(
     record: &ParameterRecord,
     precision: RealPrecision,
 ) -> Option<Vec<[DeclaredInterval; 3]>> {
-    let (control_count, pole_start) = (|| {
-        let control_count = record.count(1)?.checked_add(1)?;
-        let degree = usize::try_from(record.integer(2)?).ok()?;
-        let knot_count = control_count.checked_add(degree)?.checked_add(1)?;
-        let weight_start = 7usize.checked_add(knot_count)?;
-        let pole_start = weight_start.checked_add(control_count)?;
-        let pole_value_count = control_count.checked_mul(3)?;
-        let range_start = pole_start.checked_add(pole_value_count)?;
-        (record.parameter_end() >= range_start.checked_add(2)?)
-            .then_some((control_count, pole_start))
-    })()?;
+    let layout = SplineLayout::<1>::declared(record)
+        .filter(|layout| record.parameter_end() >= layout.range_start + 2)?;
     let mut controls = Vec::new();
-    for point in 0..control_count {
+    for start in layout.poles.step_by(3) {
         let mut coordinates = [DeclaredInterval::around(0.0, 0.0); 3];
         for (coordinate, value) in coordinates.iter_mut().enumerate() {
-            let index = point
-                .checked_mul(3)
-                .and_then(|offset| pole_start.checked_add(offset))
-                .and_then(|offset| offset.checked_add(coordinate))?;
+            let index = start + coordinate;
             let number = record.number(index)?;
             *value = DeclaredInterval::around(
                 number,
@@ -1219,12 +1190,9 @@ pub(crate) fn resolve_transform(
     if sequence == 0 {
         return Ok(Transform::identity());
     }
-    let sequence = u32::try_from(sequence).map_err(|_| {
-        TransformFailure::Literal("transformation pointer is not a positive sequence")
-    })?;
-    if sequence % 2 == 0 {
-        return Err("transformation pointer names an even Directory sequence".into());
-    }
+    let sequence = stated_sequence(sequence).ok_or(TransformFailure::Literal(
+        "transformation pointer is not a positive, odd Directory sequence",
+    ))?;
     let _nested = ctx.enter_nested("iges_transform_chain")?;
     let depth_limit = usize::try_from(ctx.policy().limits.max_recursion_depth)
         .ok()
@@ -1424,12 +1392,6 @@ pub(crate) struct Projection {
     pub(crate) notes: Vec<super::annotation::notes::PendingNote>,
 }
 
-fn positive_sequence(value: i64) -> Option<u32> {
-    u32::try_from(value)
-        .ok()
-        .filter(|sequence| sequence % 2 == 1)
-}
-
 fn consumed_support_sequences(
     directory: &[DirectoryEntry],
     records: &BTreeMap<u32, &ParameterRecord>,
@@ -1437,7 +1399,7 @@ fn consumed_support_sequences(
     let entries = crate::directory::by_sequence(directory);
     let mut transform_sequences = BTreeSet::new();
     for entry in directory {
-        if let Some(sequence) = positive_sequence(entry.transform).filter(|sequence| {
+        if let Some(sequence) = stated_sequence(entry.transform).filter(|sequence| {
             entries
                 .get(sequence)
                 .is_some_and(|target| target.entity_type == 124)
@@ -1458,7 +1420,7 @@ fn consumed_support_sequences(
         for index in 0..count.min(record.parameter_end()) {
             if let Some(sequence) = record
                 .integer(2 + count + index)
-                .and_then(positive_sequence)
+                .and_then(stated_sequence)
                 .filter(|sequence| {
                     entries
                         .get(sequence)
@@ -1489,7 +1451,7 @@ fn consumed_support_sequences(
             if let Some(sequence) =
                 record
                     .integer(*index)
-                    .and_then(positive_sequence)
+                    .and_then(stated_sequence)
                     .filter(|sequence| {
                         entries
                             .get(sequence)
@@ -1509,7 +1471,7 @@ fn consumed_support_sequences(
         let Some(entry) = entries.get(&sequence).copied() else {
             continue;
         };
-        if let Some(parent) = positive_sequence(entry.transform).filter(|parent| {
+        if let Some(parent) = stated_sequence(entry.transform).filter(|parent| {
             entries
                 .get(parent)
                 .is_some_and(|target| target.entity_type == 124)
@@ -1863,11 +1825,12 @@ pub(super) fn source_object(
         } else {
             cadmpeg_ir::SourceGeometryRole::Independent
         }),
-        format: cadmpeg_ir::codec_id!("iges"),
-        object_id: cadmpeg_core::text::NonBlankString::new(object_id).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-        })?,
-        instance_path: Vec::new(),
+        ..SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("iges"),
+            cadmpeg_core::text::NonBlankString::new(object_id).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("source object_id must not be empty")
+            })?,
+        )
     })
 }
 
@@ -1936,71 +1899,30 @@ fn stage_type126_entry(
             format_args!("one or more spline flags are not 0 or 1"),
         );
     }
-    let Some(control_count) = k.checked_add(1) else {
+    let Some(layout) = SplineLayout::<1>::declared(record) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
             Cause::Unreadable,
-            format_args!("control-point count overflows"),
+            format_args!("spline field positions overflow"),
         );
         return Ok((losses, None));
     };
-    let Some(knot_count) = control_count
-        .checked_add(degree_usize)
-        .and_then(|value| value.checked_add(1))
-    else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("knot count overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let knot_start = 7_usize;
-    let Some(weight_start) = knot_start.checked_add(knot_count) else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("weight offset overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let Some(pole_start) = weight_start.checked_add(control_count) else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("control-point offset overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let Some(pole_value_count) = control_count.checked_mul(3) else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("control-point value count overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let Some(range_start) = pole_start.checked_add(pole_value_count) else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("parameter-range offset overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let collect_numbers = |start: usize, count: usize| -> Option<Vec<FiniteReal>> {
-        let end = start.checked_add(count)?;
-        (start..end)
+    let SplineLayout {
+        pole_counts: [control_count],
+        knots: [knots],
+        weights,
+        poles,
+        range_start,
+        ..
+    } = layout;
+    let (knot_start, weight_start, pole_start) = (knots.start, weights.start, poles.start);
+    let collect_numbers = |fields: Range<usize>| -> Option<Vec<FiniteReal>> {
+        fields
             .map(|index| record.number(index).and_then(FiniteReal::new))
             .collect()
     };
-    let Some(finite_knots) = collect_numbers(knot_start, knot_count) else {
+    let Some(finite_knots) = collect_numbers(knots) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -2021,7 +1943,7 @@ fn stage_type126_entry(
         );
         return Ok((losses, None));
     };
-    let Some(native_weights) = collect_numbers(weight_start, control_count) else {
+    let Some(native_weights) = collect_numbers(weights) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -2081,7 +2003,7 @@ fn stage_type126_entry(
             .iter()
             .all(|weight| weight.get() == first.get())
     });
-    let Some(native_poles) = collect_numbers(pole_start, pole_value_count) else {
+    let Some(native_poles) = collect_numbers(poles) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -2090,7 +2012,7 @@ fn stage_type126_entry(
         );
         return Ok((losses, None));
     };
-    let Some(mut parameter_range) = collect_numbers(range_start, 2) else {
+    let Some(mut parameter_range) = collect_numbers(range_start..range_start + 2) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -2196,8 +2118,10 @@ fn stage_type126_entry(
             .map(|((x, y), z)| Vector3::new(x, y, z))
             .filter(|normal| {
                 declared_unit_vector(record, normal_start, *normal, precision).is_some()
-                    || (normal.norm() - 1.0).abs() * control_point_extent(&raw_control_points)
-                        < global.minimum_resolution_mm()
+                    || distance_coincides(
+                        (normal.norm() - 1.0).abs() * control_point_extent(&raw_control_points),
+                        global.minimum_resolution_mm(),
+                    )
             });
         normal
             .zip(plane_tolerance)
@@ -2262,7 +2186,11 @@ fn stage_type126_entry(
         else {
             return Ok(false);
         };
-        Ok(at_bound.get().distance(at_inner.get()) < global.minimum_resolution_mm())
+        Ok(points_coincide(
+            at_bound.get(),
+            at_inner.get(),
+            global.minimum_resolution_mm(),
+        ))
     };
     if parameter_range[0].get() < domain_start.get() {
         let excess = domain_start.get() - parameter_range[0].get();
@@ -2327,7 +2255,7 @@ fn stage_type126_entry(
         return Ok((losses, None));
     };
     let endpoint_distance = start.distance(end.get());
-    let closed = spline_endpoints_coincide(endpoint_distance, global.minimum_resolution_mm());
+    let closed = distance_coincides(endpoint_distance, global.minimum_resolution_mm());
     let closed_as_stored = stored_tolerance.is_some_and(|tolerance| endpoint_distance <= tolerance);
     if ![closed, closed_as_stored]
         .map(|closed| Some(i64::from(closed)))
@@ -2428,8 +2356,7 @@ pub(crate) fn project_geometry(
     }) {
         if let Some(sequence) = records
             .get(&entry.sequence)
-            .and_then(|record| record.integer(1))
-            .and_then(|value| u32::try_from(value).ok())
+            .and_then(|record| super::pointer(record, 1))
         {
             analytic_surface_locations.insert(sequence);
         }
@@ -2674,10 +2601,8 @@ pub(crate) fn project_geometry(
             .atan2(ref_raw.dot(end_raw))
             .rem_euclid(std::f64::consts::TAU);
         if angularly_equal(angle, 0.0)
-            || (spline_endpoints_coincide(
-                start.distance(end.get()),
-                global.minimum_resolution_mm(),
-            ) && owners.closes(entry.sequence, angle))
+            || (points_coincide(start.get(), end.get(), global.minimum_resolution_mm())
+                && owners.closes(entry.sequence, angle))
         {
             angle = std::f64::consts::TAU;
         }
@@ -2779,11 +2704,9 @@ pub(crate) fn project_geometry(
             let vertex = crate::ids::vertex(&crate::ids::Stem::directory(entry.sequence));
 
             ctx.charge_entities(1, GEOMETRY_OPERATION)?;
-            ir.geometry.vertices.push(Vertex {
-                id: vertex.clone(),
-                point,
-                tolerance: None,
-            });
+            ir.geometry
+                .vertices
+                .push(Vertex::new(vertex.clone(), point));
 
             free_vertices.push(vertex);
         }
@@ -2913,11 +2836,9 @@ pub(crate) fn project_geometry(
             let vertex = crate::ids::vertex(&crate::ids::Stem::directory(entry.sequence));
 
             ctx.charge_entities(1, GEOMETRY_OPERATION)?;
-            ir.geometry.vertices.push(Vertex {
-                id: vertex.clone(),
-                point,
-                tolerance: None,
-            });
+            ir.geometry
+                .vertices
+                .push(Vertex::new(vertex.clone(), point));
 
             free_vertices.push(vertex);
         }
@@ -3029,10 +2950,8 @@ pub(crate) fn project_geometry(
 
             ctx.charge_entities(1, GEOMETRY_OPERATION)?;
             ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: curve,
-                geometry,
                 source_object: Some(source_object(entry)?),
+                ..Curve::new(curve, geometry)
             });
         }
         decoded.insert(entry.sequence);

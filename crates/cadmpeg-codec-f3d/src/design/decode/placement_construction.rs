@@ -2,6 +2,7 @@
 //! Retain placement construction members by semantic type registration.
 
 use crate::container::ContainerScan;
+use crate::design::decode::scopes::shared_frames::zeros;
 use crate::layout::placement_indexed_prefix as long;
 use crate::loss::named_records::NamedRecords;
 use crate::metastream::primary_record_frames;
@@ -79,14 +80,8 @@ impl DecodedPlacements {
 
 fn prefix(mut view: View<'_>, length: usize) -> Option<View<'_>> {
     let start = view.start();
-    let zeros = view.child(
-        start.checked_add(long::ZERO_PREFIX)?,
-        start.checked_add(length)?,
-    )?;
-    if !zeros.window().iter().all(|value| *value == 0) {
-        return None;
-    }
-    view.seek(start.checked_add(length)?)?;
+    view.seek(start.checked_add(long::ZERO_PREFIX)?)?;
+    zeros(&mut view, length.checked_sub(long::ZERO_PREFIX)?)?;
     Some(view)
 }
 
@@ -171,9 +166,9 @@ pub(crate) fn decode(
         given_up: Vec::new(),
     };
     for entry in &scan.entries {
-        let Some(prefix_name) = entry.name.strip_suffix("MetaStream.dat") else {
+        if !cadmpeg_f3d_native::ids::is_meta_stream(&entry.name) {
             continue;
-        };
+        }
         let Some(meta_view) = scan.entry_view(&entry.name) else {
             continue;
         };
@@ -185,8 +180,10 @@ pub(crate) fn decode(
             continue;
         }
         let meta = scan.parsed_metastream(&entry.name)?;
-        let bulk_name = format!("{prefix_name}BulkStream.dat");
-        let Some(root) = scan.entry_view(&bulk_name) else {
+        let Some((bulk_name, root)) = scan
+            .paired_bulk(&entry.name)
+            .and_then(|bulk| Some((&bulk.name, scan.entry_view(&bulk.name)?)))
+        else {
             continue;
         };
         let frames = primary_record_frames(&meta, root.remaining())?;
@@ -196,14 +193,10 @@ pub(crate) fn decode(
             .collect();
         let unparsed = |entity: &u64| format!("record {entity} of {bulk_name}");
         for (ordinal, kind) in meta.types.iter().enumerate() {
-            if !kind.type_guid.as_str().eq_ignore_ascii_case(TYPE_GUID) {
+            if !kind.is_type(TYPE_GUID) {
                 continue;
             }
-            let registration_valid = kind
-                .base_type_guid
-                .value()
-                .is_some_and(|guid| guid.as_str().eq_ignore_ascii_case(BASE_GUID))
-                && kind.module == "Fusion";
+            let registration_valid = kind.has_base(BASE_GUID) && kind.module == "Fusion";
             for entity in kind.entities.values() {
                 let Some(frame) = by_entity.get(entity).copied() else {
                     result.unparsed.push(&unparsed(entity));
@@ -233,7 +226,7 @@ pub(crate) fn decode(
                     continue;
                 }
                 let id = super::text::design_record_id(
-                    &bulk_name,
+                    bulk_name,
                     ":design-placement-construction#",
                     u64_from_index(frame.start),
                 );
@@ -242,7 +235,7 @@ pub(crate) fn decode(
                     &mut result.given_up,
                     cadmpeg_ir::unknown::part::Cause::Unreadable,
                     crate::design::decode::record::RecordFrame::new(
-                        &bulk_name,
+                        bulk_name,
                         frame.start,
                         frame.end,
                     ),

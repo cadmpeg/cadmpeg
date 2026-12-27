@@ -5,9 +5,9 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{nearest_starts, surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::geometry::nurbs::bezier::value;
-use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -30,6 +30,8 @@ const PROCEDURAL_SEED_GRID: u32 = 5;
 const PROCEDURAL_FOOT_STEPS: usize = 24;
 
 const PROCEDURAL_FOOT_TRIALS: usize = 8;
+
+const PROCEDURAL_FOOT_STARTS: usize = 4;
 
 const PARAMETER_RING_CLOSURE_FRACTION: f64 = 1.0e-2;
 
@@ -159,7 +161,13 @@ fn parameter_image(
         }
         let mut item_points = Vec::new();
         for (geometry, range) in &item.pcurves {
-            for parameter in sample_parameters(*range) {
+            let parameters = match geometry {
+                PcurveGeometry::Nurbs { nurbs } => {
+                    nurbs_span_parameters(nurbs.knots(), *range, BOUNDARY_WINDING_SAMPLES)
+                }
+                _ => sample_parameters(*range).collect(),
+            };
+            for parameter in parameters {
                 let Some(point) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                     cadmpeg_ir::eval::decode::pcurve_uv(ctx, geometry, parameter),
                 )?)?
@@ -347,30 +355,19 @@ fn turn_of(points: &[[f64; 2]], axis: usize, length: f64) -> Option<Turn> {
     })
 }
 
-fn corner_parameters(geometry: &SolvedCurveGeometry) -> Option<Vec<f64>> {
-    match geometry {
-        SolvedCurveGeometry::Nurbs(nurbs) if nurbs.degree() == 1 => Some(nurbs.knots().to_vec()),
-        SolvedCurveGeometry::Transformed(placed) => corner_parameters(placed.basis()),
+/// The spline under every placement of `geometry`.
+fn underlying_nurbs(geometry: &SolvedCurveGeometry) -> Option<&NurbsCurve> {
+    match geometry.unplaced() {
+        SolvedCurveGeometry::Nurbs(nurbs) => Some(nurbs),
         _ => None,
     }
 }
 
-fn nurbs_knots(geometry: &SolvedCurveGeometry) -> Option<&[f64]> {
-    match geometry {
-        SolvedCurveGeometry::Nurbs(nurbs) => Some(nurbs.knots()),
-        SolvedCurveGeometry::Transformed(placed) => nurbs_knots(placed.basis()),
-        _ => None,
-    }
-}
-
-fn curved_model_parameters(geometry: &CurveGeometry, range: [f64; 2]) -> Vec<f64> {
+fn nurbs_span_parameters(knots: &[f64], range: [f64; 2], default_steps: u32) -> Vec<f64> {
     // resource-cap: MAX_CURVED_SAMPLES = 4
     const MAX_CURVED_SAMPLES: usize = 512;
     const TARGET_CURVED_SAMPLES: usize = 256;
 
-    let Some(knots) = geometry.solved().and_then(nurbs_knots) else {
-        return sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect();
-    };
     let mut breaks = vec![range[0]];
     for &knot in knots {
         if knot > range[0] && knot < range[1] && knot > *breaks.last().unwrap_or(&range[0]) {
@@ -379,18 +376,26 @@ fn curved_model_parameters(geometry: &CurveGeometry, range: [f64; 2]) -> Vec<f64
     }
     breaks.push(range[1]);
     let Some(span_count) = breaks.len().checked_sub(1) else {
-        return sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect();
+        return sample_parameters_with(range, default_steps).collect();
     };
     if span_count <= 1 {
-        return sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect();
+        return sample_parameters_with(range, default_steps).collect();
     }
-    let max_steps_per_span = usize::try_from(CURVED_MODEL_BOUNDARY_SAMPLES).unwrap_or(64);
-    let steps_per_span = if span_count >= MAX_CURVED_SAMPLES {
-        1_u32
-    } else {
-        u32::try_from((TARGET_CURVED_SAMPLES / span_count).clamp(4, max_steps_per_span))
-            .unwrap_or(4)
-    };
+    if span_count >= MAX_CURVED_SAMPLES {
+        let last = span_count;
+        return (0..=MAX_CURVED_SAMPLES)
+            .map(|step| {
+                let idx = step
+                    .checked_mul(last)
+                    .map_or(last, |product| product / MAX_CURVED_SAMPLES);
+                breaks[idx]
+            })
+            .collect();
+    }
+    let max_steps_per_span = usize::try_from(default_steps).unwrap_or(64);
+    let steps_per_span =
+        u32::try_from((TARGET_CURVED_SAMPLES / span_count).clamp(1, max_steps_per_span))
+            .unwrap_or(1);
     let steps_per_span_usize = usize::try_from(steps_per_span).unwrap_or(4);
     let capacity = span_count
         .checked_mul(steps_per_span_usize)
@@ -413,6 +418,17 @@ fn curved_model_parameters(geometry: &CurveGeometry, range: [f64; 2]) -> Vec<f64
     parameters
 }
 
+fn curved_model_parameters(geometry: &CurveGeometry, range: [f64; 2]) -> Vec<f64> {
+    let Some(knots) = geometry
+        .solved()
+        .and_then(underlying_nurbs)
+        .map(NurbsCurve::knots)
+    else {
+        return sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect();
+    };
+    nurbs_span_parameters(knots, range, CURVED_MODEL_BOUNDARY_SAMPLES)
+}
+
 fn model_curve_points(
     geometry: &CurveGeometry,
     range: [f64; 2],
@@ -422,7 +438,12 @@ fn model_curve_points(
     let parameters = if subdivide_lines {
         curved_model_parameters(geometry, range)
     } else {
-        match geometry.solved().and_then(corner_parameters) {
+        let corners = geometry
+            .solved()
+            .and_then(underlying_nurbs)
+            .filter(|nurbs| nurbs.degree() == 1)
+            .map(|nurbs| nurbs.knots().to_vec());
+        match corners {
             Some(corners) => std::iter::once(range[0])
                 .chain(
                     corners
@@ -798,7 +819,7 @@ fn solved_closed_axes(
     resolution: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<[Option<f64>; 2], CodecError> {
-    let SolvedSurfaceGeometry::Nurbs(nurbs) = support else {
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = support.unplaced() else {
         return Ok(support.parameter_periods());
     };
     let mut lengths = [None, None];
@@ -898,12 +919,12 @@ fn invert_model_points_on_solved(
                     return Err(limit.into());
                 }
                 let domain_spans = [
-                    stated[0]
-                        .map(|[a, b]| (b - a).abs())
-                        .or(Some(affine.u_bounds[1] - affine.u_bounds[0])),
-                    stated[1]
-                        .map(|[a, b]| (b - a).abs())
-                        .or(Some(affine.v_bounds[1] - affine.v_bounds[0])),
+                    Some(affine.u_bounds[1] - affine.u_bounds[0])
+                        .filter(|span| *span > 0.0)
+                        .or_else(|| stated[0].map(|[a, b]| (b - a).abs())),
+                    Some(affine.v_bounds[1] - affine.v_bounds[0])
+                        .filter(|span| *span > 0.0)
+                        .or_else(|| stated[1].map(|[a, b]| (b - a).abs())),
                 ];
                 let mut uvs = Vec::with_capacity(points.len());
                 for &point in points {
@@ -931,24 +952,20 @@ fn invert_model_points_on_solved(
                 )));
             }
             let domain_spans = [
-                stated[0]
-                    .or_else(|| {
-                        cadmpeg_ir::eval::nurbs_domain_knots(
-                            nurbs.u_degree(),
-                            nurbs.u_knots(),
-                            nurbs.u_count(),
-                        )
-                    })
-                    .map(|[a, b]| (b - a).abs()),
-                stated[1]
-                    .or_else(|| {
-                        cadmpeg_ir::eval::nurbs_domain_knots(
-                            nurbs.v_degree(),
-                            nurbs.v_knots(),
-                            nurbs.v_count(),
-                        )
-                    })
-                    .map(|[a, b]| (b - a).abs()),
+                cadmpeg_ir::eval::nurbs_domain_knots(
+                    nurbs.u_degree(),
+                    nurbs.u_knots(),
+                    nurbs.u_count(),
+                )
+                .or(stated[0])
+                .map(|[a, b]| (b - a).abs()),
+                cadmpeg_ir::eval::nurbs_domain_knots(
+                    nurbs.v_degree(),
+                    nurbs.v_knots(),
+                    nurbs.v_count(),
+                )
+                .or(stated[1])
+                .map(|[a, b]| (b - a).abs()),
             ];
             let mut uvs = Vec::with_capacity(points.len());
             let mut partials = Vec::with_capacity(points.len());
@@ -1154,11 +1171,13 @@ fn invert_model_points_on_surface(
             let solve_from = |target: Point3,
                               seed: [FiniteReal; 2]|
              -> Result<Option<[FiniteReal; 2]>, CodecError> {
-                let foot = surface_foot::<CodecError>(&search, target, seed, |[u, v]| {
-                    Ok(finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        evaluator.partials(EvaluationAdmission::Decode(ctx), u.get(), v.get()),
-                    )?)?
-                    .map(FootJet::from))
+                let foot = surface_foot(&search, target, seed, |[u, v], _| {
+                    Ok::<_, CodecError>(
+                        finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                            evaluator.partials(EvaluationAdmission::Decode(ctx), u.get(), v.get()),
+                        )?)?
+                        .map(FootJet::from),
+                    )
                 })?;
                 Ok(foot
                     .filter(|foot| foot.distance <= fit_tolerance)
@@ -1172,12 +1191,12 @@ fn invert_model_points_on_surface(
                     None => None,
                 };
                 if found.is_none() {
-                    let best_seed = grid
-                        .iter()
-                        .min_by(|a, b| a.1.distance(point).total_cmp(&b.1.distance(point)))
-                        .map(|(uv, _)| *uv);
-                    if let Some(seed) = best_seed {
-                        found = solve_from(point, seed)?;
+                    let starts = grid.iter().map(|(uv, place)| (place.distance(point), *uv));
+                    for start in nearest_starts(starts, PROCEDURAL_FOOT_STARTS) {
+                        found = solve_from(point, start)?;
+                        if found.is_some() {
+                            break;
+                        }
                     }
                 }
                 let Some(parameters) = found else {

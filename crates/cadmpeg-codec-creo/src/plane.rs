@@ -5,7 +5,7 @@
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::geometry::analytic::LineCurve;
+use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::section::plane_plane;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::UnitVector3;
@@ -21,6 +21,13 @@ pub(crate) struct PlaneEquation {
 }
 
 impl PlaneEquation {
+    pub(crate) fn of(plane: &PlaneSurface) -> Self {
+        Self {
+            origin: plane.origin().get().into(),
+            normal: (*plane.frame().axis().as_raw()).into(),
+        }
+    }
+
     pub(crate) fn directed(self) -> Option<(Point3, UnitVector3)> {
         Some((Point3::from(self.origin), unit_direction(self.normal)?))
     }

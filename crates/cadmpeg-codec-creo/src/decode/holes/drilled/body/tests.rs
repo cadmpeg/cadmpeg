@@ -105,22 +105,17 @@ mod boundaries {
     }
 
     fn solid(id: u32, geometry: SolvedSurfaceGeometry, ir: &mut CadIr) {
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: FaceId::mint(format!("creo:visibgeom:face#{id}")).expect("identity grammar"),
-            shell: mint::<ShellId>("creo:visibgeom:shell#1"),
-            surface: SurfaceId::mint(format!("creo:visibgeom:surface#{id}"))
-                .expect("identity grammar"),
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
+            SurfaceGeometry::Solved(geometry),
+        ));
+        ir.geometry.faces.push(Face::new(
+            FaceId::mint(format!("creo:visibgeom:face#{id}")).expect("identity grammar"),
+            mint::<ShellId>("creo:visibgeom:shell#1"),
+            SurfaceId::mint(format!("creo:visibgeom:surface#{id}")).expect("identity grammar"),
+            Sense::Forward,
+            FaceLoops::unspecified(Vec::new()),
+        ));
     }
 
     fn scene(shoulder: [f64; 2]) -> (crate::container::ContainerScan<'static>, CadIr) {

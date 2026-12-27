@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use super::{AnchoredVertexUse, CoedgeId, LoopBoundary, LoopRing, PcurveUse, Sense};
 use crate::geometry::procedural_curves::DirectedParameterRange;
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 
 impl Sense {
     /// The other sense.

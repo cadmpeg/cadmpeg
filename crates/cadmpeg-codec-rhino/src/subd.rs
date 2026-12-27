@@ -17,10 +17,10 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint3;
 
 use crate::chunks::{
-    chunk_at, finish_anonymous_chunk, warn_unread_bytes, ArchiveVersion, BoundedReader,
-    FramingError,
+    chunk_at, finish_anonymous_chunk, warn_checksum, warn_direct_checksum, warn_unread_bytes,
+    ArchiveVersion, BoundedReader, FramingError,
 };
-use crate::objects::ClassUserdata;
+use crate::class_wrapper::ClassUserdata;
 use crate::settings::MillimeterScale;
 
 /// The cage under `placement`. A symmetry whose plane is not a symmetry plane
@@ -81,20 +81,13 @@ fn placed_symmetry(symmetry: &SubdSymmetry, placement: Transform) -> Option<Subd
 /// unit normal, or nothing where the normal has no direction.
 fn plane_frame(equation: [f64; 4], scale: MillimeterScale) -> Option<SubdPlaneFrame> {
     let [x, y, z, offset] = equation;
-    let normal = Vector3::new(x, y, z);
-    let unit = normal.unit()?;
-    let distance = crate::wire::scaled_coordinate(-offset / normal.norm(), scale)
+    let (unit, length) =
+        cadmpeg_ir::units::UnitVector3::normalized_with_length(Vector3::new(x, y, z))?;
+    let distance = crate::settings::scaled_coordinate(-offset / length.get(), scale)
         .ok()?
         .get();
-    let across = [
-        Vector3::new(1.0, 0.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-    ]
-    .into_iter()
-    .min_by(|a, b| unit.dot(*a).abs().total_cmp(&unit.dot(*b).abs()))?;
-    let first = unit.cross(across).unit()?;
-    let second = unit.cross(first).unit()?;
+    let [first, second] = unit.derived_basis().map(Vector3::from);
+    let unit = Vector3::from(unit);
     SubdPlaneFrame::new(
         Point3::new(unit.x * distance, unit.y * distance, unit.z * distance),
         first,
@@ -114,6 +107,7 @@ fn turned_over(face: &SubdFace) -> Result<SubdFace, cadmpeg_ir::subd::SubdError>
                 reversed: !used.reversed,
             })
             .collect(),
+        ..SubdFaceSide::new()
     };
     SubdFace::new(face.sides().iter().rev().map(turned).collect())
 }
@@ -164,6 +158,7 @@ pub(crate) enum UnmappedSubdContent {
     FaceMaterialChannels,
     FaceColors,
     ComponentGroups,
+    EdgeSharpness,
 }
 
 impl fmt::Display for UnmappedSubdContent {
@@ -177,6 +172,9 @@ impl fmt::Display for UnmappedSubdContent {
             Self::FaceMaterialChannels => "face material channels",
             Self::FaceColors => "face colors",
             Self::ComponentGroups => "component group IDs",
+            Self::EdgeSharpness => {
+                "an edge sharpness, which the class reads only from archive version 80 on"
+            }
         })
     }
 }
@@ -319,7 +317,7 @@ struct RawVertex {
 struct RawEdge {
     base: ComponentBase,
     tag: Option<SubdEdgeTag>,
-    sector_coefficients: [FiniteReal; 2],
+    sector_coefficients: Option<[FiniteReal; 2]>,
     sharpness: [NonNegativeReal; 2],
     vertices: [ComponentPointer; 2],
     faces: Vec<ComponentPointer>,
@@ -350,13 +348,57 @@ pub(crate) fn supported_class(class_uuid: crate::wire::Uuid) -> bool {
     class_uuid == ON_SUBD
 }
 
+/// The first encoded writer version of openNURBS 7.17. Earlier versions store
+/// a wrong sector coefficient on a smooth edge that ends at a corner.
+const CORNER_COEFFICIENT_VERSION: i64 = 0x8000_0000 | ((7 * 128 + 17) << 18);
+
+fn drop_corner_coefficients(level: &mut RawLevel, warnings: &mut Diagnostics) {
+    let corners = level
+        .vertices
+        .iter()
+        .filter(|vertex| vertex.tag == Some(SubdVertexTag::Corner))
+        .map(|vertex| vertex.base.archive_id)
+        .collect::<HashSet<_>>();
+    let mut dropped = 0_usize;
+    for edge in &mut level.edges {
+        let wrong = edge.tag != Some(SubdEdgeTag::Crease)
+            && edge.sector_coefficients.is_some_and(|values| {
+                edge.vertices.iter().zip(values).any(|(vertex, value)| {
+                    corners.contains(&vertex.archive_id) && (0.0..=1.0).contains(&value.get())
+                })
+            });
+        if wrong {
+            edge.sector_coefficients = None;
+            dropped += 1;
+        }
+    }
+    if dropped > 0 {
+        warnings.push_coded(
+            crate::loss::RhinoLossCode::RedundantFieldRepaired,
+            format_args!(
+                "redundant sector coefficients of {dropped} smooth SubD edges that end at a corner were dropped, because writers before openNURBS 7.17 store wrong ones"
+            ),
+        );
+    }
+}
+
+pub(crate) struct SubdDecodeOptions {
+    pub(crate) writer_version: Option<i64>,
+    pub(crate) scale: MillimeterScale,
+    pub(crate) id: cadmpeg_ir::ids::SubdId,
+}
+
 pub(crate) fn decode(
     data: &[u8],
     range: Range<usize>,
     archive: ArchiveVersion,
-    scale: MillimeterScale,
-    id: cadmpeg_ir::ids::SubdId,
+    options: SubdDecodeOptions,
 ) -> Result<Option<DecodedSubd>, SubdError> {
+    let SubdDecodeOptions {
+        writer_version,
+        scale,
+        id,
+    } = options;
     let mut reader = BoundedReader::new(data, range.start, range.end)?;
     let mut warnings = Diagnostics::new();
     let has_subdimple = reader.u8()?;
@@ -378,7 +420,7 @@ pub(crate) fn decode(
             }
             let mut enum_diagnostics = Vec::new();
             let SubDimple {
-                level,
+                mut level,
                 symmetry,
                 mut unmapped,
                 children,
@@ -395,6 +437,9 @@ pub(crate) fn decode(
             };
             if mirror.is_none() && !matches!(symmetry, StoredSymmetry::Absent) {
                 unmapped.insert(UnmappedSubdContent::Symmetry);
+            }
+            if writer_version.is_some_and(|version| version < CORNER_COEFFICIENT_VERSION) {
+                drop_corner_coefficients(&mut level, &mut warnings);
             }
             let surface = materialize(level, mirror, scale, id)?;
             let direct = crate::chunks::direct_checksum_ranges(&chunk.body(), &children)?;
@@ -418,9 +463,9 @@ pub(crate) fn decode_mesh_proxy(
     data: &[u8],
     extra: &ClassUserdata,
     archive: ArchiveVersion,
-    scale: MillimeterScale,
-    id: cadmpeg_ir::ids::SubdId,
+    options: SubdDecodeOptions,
     fingerprint: MeshProxyFingerprint,
+    warnings: &mut Diagnostics,
 ) -> Result<Option<DecodedSubd>, SubdError> {
     let outer = chunk_at(
         data,
@@ -451,13 +496,20 @@ pub(crate) fn decode_mesh_proxy(
 
     let embedded_start = reader.position();
     let embedded_end = embedded_subd_end(&reader, archive)?;
-    let decoded = decode(data, embedded_start..embedded_end, archive, scale, id)?;
+    let decoded = decode(data, embedded_start..embedded_end, archive, options)?;
     reader.skip(embedded_end - reader.position())?;
     let face_count = reader.i32()?;
     let vertex_count = reader.i32()?;
-    let face_sha1 = read_proxy_sha1(&mut reader, archive)?;
-    let vertex_sha1 = read_proxy_sha1(&mut reader, archive)?;
+    let (face_sha1, face_sha1_range) = read_proxy_sha1(&mut reader, archive, warnings)?;
+    let (vertex_sha1, vertex_sha1_range) = read_proxy_sha1(&mut reader, archive, warnings)?;
     reader.skip_remaining()?;
+    let mut excluded = Vec::with_capacity(3);
+    if embedded_end - embedded_start > 1 {
+        excluded.push((embedded_start + 1)..embedded_end);
+    }
+    excluded.push(face_sha1_range);
+    excluded.push(vertex_sha1_range);
+    warn_direct_checksum(data, &outer, &excluded, "SubD mesh proxy", warnings)?;
 
     let transform_is_identity = identity_userdata_transform(data, &extra.transform_range)?;
     let counts_match = usize::try_from(face_count).ok() == Some(fingerprint.face_count)
@@ -494,7 +546,8 @@ fn embedded_subd_end(
 fn read_proxy_sha1(
     parent: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
-) -> Result<[u8; 20], SubdError> {
+    warnings: &mut Diagnostics,
+) -> Result<([u8; 20], Range<usize>), SubdError> {
     let (chunk, mut reader, _) = versioned_chunk(
         parent,
         archive,
@@ -502,10 +555,16 @@ fn read_proxy_sha1(
         "SubD mesh proxy SHA-1",
         0,
     )?;
+    warn_checksum(
+        parent.backing_bytes(),
+        &chunk,
+        "SubD mesh proxy SHA-1",
+        warnings,
+    )?;
     let mut digest = [0_u8; 20];
     digest.copy_from_slice(reader.take(20)?);
     parent.skip(chunk.next_offset() - parent.position())?;
-    Ok(digest)
+    Ok((digest, chunk.range()))
 }
 
 fn identity_userdata_transform(data: &[u8], range: &Range<usize>) -> Result<bool, SubdError> {
@@ -610,7 +669,7 @@ fn read_level(
         BoundedReader::new(parent.backing_bytes(), chunk.body().start, chunk.body().end)?;
     let major = reader.i32()?;
     let minor = reader.i32()?;
-    if major != 1 || minor < 1 {
+    if major != 1 || minor < 0 {
         return Err(SubdError::UnsupportedVersion {
             offset: chunk.body().start,
             message: format!("unsupported SubD level version {major}.{minor}"),
@@ -685,15 +744,8 @@ fn read_level(
             unmapped,
         )?);
     }
-    match reader.u8()? {
-        0 => {}
-        1 => consume_anonymous(&mut reader, archive, "SubD render mesh")?,
-        value => {
-            return Err(malformed(
-                reader.position() - 1,
-                format!("invalid SubD render-mesh flag {value}"),
-            ));
-        }
+    if minor >= 1 {
+        reader.u8()?;
     }
     let level = RawLevel {
         source_offset: chunk.header_start,
@@ -797,7 +849,7 @@ fn read_edge(
             "SubD edge sector coefficient is not finite",
         ));
     };
-    let sector_coefficients = [first, second];
+    let sector_coefficients = Some([first, second]);
     let start = validate_sharpness(reader.f64()?, reader.position() - 8)?;
     if reader.u16()? != 2 {
         return Err(malformed(
@@ -815,7 +867,14 @@ fn read_edge(
         ));
     }
     let faces = read_pointers(reader, face_count, false)?;
-    let mut sharpness = [start, start];
+    if archive.value() < 80 && start != NonNegativeReal::ZERO {
+        unmapped.insert(UnmappedSubdContent::EdgeSharpness);
+    }
+    let mut sharpness = if archive.value() < 80 {
+        [NonNegativeReal::ZERO; 2]
+    } else {
+        [start, start]
+    };
     if archive.value() < 70 {
         expect_zero(reader, "SubD edge end marker")?;
     } else {
@@ -1359,19 +1418,19 @@ fn materialize(
         let point = vertex.point.get();
         vertices.push(SubdVertex::from_parts(
             FinitePoint3::from_coordinates(
-                crate::wire::scaled_coordinate(point.x, scale).map_err(|unscaled| {
+                crate::settings::scaled_coordinate(point.x, scale).map_err(|unscaled| {
                     unscaled.charge(malformed(
                         vertex.base.source_offset,
                         "scaled SubD vertex is invalid",
                     ))
                 })?,
-                crate::wire::scaled_coordinate(point.y, scale).map_err(|unscaled| {
+                crate::settings::scaled_coordinate(point.y, scale).map_err(|unscaled| {
                     unscaled.charge(malformed(
                         vertex.base.source_offset,
                         "scaled SubD vertex is invalid",
                     ))
                 })?,
-                crate::wire::scaled_coordinate(point.z, scale).map_err(|unscaled| {
+                crate::settings::scaled_coordinate(point.z, scale).map_err(|unscaled| {
                     unscaled.charge(malformed(
                         vertex.base.source_offset,
                         "scaled SubD vertex is invalid",
@@ -1442,13 +1501,12 @@ fn materialize(
         .map_err(|error| malformed(level.source_offset, error.to_string()))?
         .into_iter()
         .collect();
-    Ok(SubdSurface {
+    Ok(SubdSurface::new(
         id,
-        scheme: SubdScheme::CatmullClark,
-        source_object: None,
-        cage: cadmpeg_ir::subd::SubdCage::new(vertices, edges, faces, symmetries)
+        SubdScheme::CatmullClark,
+        cadmpeg_ir::subd::SubdCage::new(vertices, edges, faces, symmetries)
             .map_err(|error| malformed(level.source_offset, error.to_string()))?,
-    })
+    ))
 }
 
 fn validate_partitions(partitions: [u32; 4], offset: usize) -> Result<(), SubdError> {

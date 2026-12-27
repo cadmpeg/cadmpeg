@@ -158,41 +158,28 @@ fn sketch_annotations_keep_only_entities_the_design_states() {
     let omitted = Identity::new("f3d:model:sketch-entity#omitted").unwrap();
     let native = Identity::new("f3d:design:sketch-point#native").unwrap();
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.design.sketches.push(Sketch {
-        loops: Vec::new(),
-        id: held.clone(),
-        owner: FeatureId::mint("f3d:model:feature#owner").unwrap(),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: std::collections::BTreeMap::default(),
-        source_settings: std::collections::BTreeMap::default(),
-        native_ref: None,
-    });
+    ir.design.sketches.push(Sketch::new(
+        held.clone(),
+        FeatureId::mint("f3d:model:feature#owner").unwrap(),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    ));
     let line =
         cadmpeg_ir::design::ids::SketchEntityId::mint("f3d:model:sketch-entity#line").unwrap();
     let point =
         |x| cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(x, 0.0)).unwrap();
     let entity = cadmpeg_ir::design::ops::sketch::SketchEntity {
-        id: line.clone(),
-        sketch: held.clone(),
-        definition: cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
-            cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
-                start: point(0.0),
-                end: point(1.0),
-            },
-        ),
-        roles: Vec::new(),
         construction: Some(false),
-        centerline: None,
-        native: None,
-        native_options: std::collections::BTreeMap::default(),
-        source_settings: std::collections::BTreeMap::default(),
-        native_ref: None,
+        ..cadmpeg_ir::design::ops::sketch::SketchEntity::new(
+            line.clone(),
+            held.clone(),
+            cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+                cadmpeg_ir::design::ops::sketch::PlanarCurve::Line {
+                    start: point(0.0),
+                    end: point(1.0),
+                },
+            ),
+        )
     };
     let wire = cadmpeg_core::serde_erase::json::to_value(&entity).unwrap();
     assert!(wire.pointer("/definition/value/value/start").is_some());

@@ -193,21 +193,23 @@ fn complete_body_boundary_rejects_incomplete_or_ambiguous_incidence() {
         ..AsmHistoricalTopology::default()
     };
     assert_eq!(
-        crate::history::body_index::CompleteBodyIndex::new(&topology).faces(1),
+        cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex::new(&topology).faces(1),
         Some(vec![10, 11])
     );
 
     let mut incomplete = topology.clone();
     incomplete.shell_faces[0].member_refs.clear();
     assert_eq!(
-        crate::history::body_index::CompleteBodyIndex::new(&incomplete).faces(1),
+        cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex::new(&incomplete)
+            .faces(1),
         None
     );
 
     let mut ambiguous = topology;
     ambiguous.shell_faces.push(relation(4, vec![10]));
     assert_eq!(
-        crate::history::body_index::CompleteBodyIndex::new(&ambiguous).faces(1),
+        cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex::new(&ambiguous)
+            .faces(1),
         None
     );
 }
@@ -831,9 +833,6 @@ fn the_last_design_link_of_a_body_can_store_a_longer_design_id_than_its_first() 
         ]
     };
     let attribute = SourceAttribute {
-        id: "f3d:brep:attribute#1".try_into().unwrap(),
-        target: AttributeTarget::Body(body.id.clone()).into(),
-        name: "ATTRIB_CUSTOM-attrib".into(),
         values: [
             Some(AttributeValue::String("generic_tag_attrib_def".into())),
             Some(AttributeValue::Integer(3)),
@@ -846,6 +845,11 @@ fn the_last_design_link_of_a_body_can_store_a_longer_design_id_than_its_first() 
         .chain(group(3, "307", 8))
         .chain(group(4, "1092", 7))
         .collect(),
+        ..SourceAttribute::new(
+            "f3d:brep:attribute#1".try_into().unwrap(),
+            AttributeTarget::Body(body.id.clone()).into(),
+            "ATTRIB_CUSTOM-attrib".into(),
+        )
     };
     let brep = cadmpeg_asm::brep::AsmBrep {
         bodies: vec![body],
@@ -878,9 +882,6 @@ fn body_recipes_resolve_design_link_307_8_before_body_deletion() {
     let (_, _, _, _, mut body, _, _, _) = direct_body_fixture();
     body.id = cadmpeg_ir::ids::BodyId::mint("f3d:brep:body#4").unwrap();
     let attribute = SourceAttribute {
-        id: "f3d:brep:attribute#1".try_into().unwrap(),
-        target: AttributeTarget::Body(body.id.clone()).into(),
-        name: "ATTRIB_CUSTOM-attrib".into(),
         values: vec![
             Some(AttributeValue::String("generic_tag_attrib_def".into())),
             Some(AttributeValue::Integer(3)),
@@ -894,6 +895,11 @@ fn body_recipes_resolve_design_link_307_8_before_body_deletion() {
             Some(AttributeValue::Integer(0)),
             Some(AttributeValue::Integer(0)),
         ],
+        ..SourceAttribute::new(
+            "f3d:brep:attribute#1".try_into().unwrap(),
+            AttributeTarget::Body(body.id.clone()).into(),
+            "ATTRIB_CUSTOM-attrib".into(),
+        )
     };
     let brep = cadmpeg_asm::brep::AsmBrep {
         bodies: vec![body],

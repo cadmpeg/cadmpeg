@@ -5,10 +5,10 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::records::DesignRecords;
 use crate::document::{CadIr, ScopeViolation};
 use crate::index::ModelIndex;
 use crate::native_refs;
+use crate::queries::design::DesignRecords;
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 use crate::schema::ArenaRecord;

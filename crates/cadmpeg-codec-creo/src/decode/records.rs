@@ -50,7 +50,7 @@ use super::sketch::equations_scalar::section_scalar_values_with_coordinates;
 use super::sketch::radii::section_radii_with_coordinates;
 use super::sketch_ids::{
     binary_flag_value, feature_definition_has_sketch_design, feature_definition_record_id,
-    sketch_table_headers,
+    feature_sketch_record_id_in_scan, sketch_table_headers,
 };
 
 #[derive(Serialize)]
@@ -2260,12 +2260,12 @@ mod surface_projection_tests {
 struct CurveOccurrenceIdentity {
     curve_id: u32,
     offset: usize,
-    occurrence_count: usize,
+    unique: bool,
 }
 
 impl std::fmt::Display for CurveOccurrenceIdentity {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.occurrence_count == 1 {
+        if self.unique {
             write!(formatter, "{}", self.curve_id)
         } else {
             write!(formatter, "{}-{:020}", self.curve_id, self.offset)
@@ -2273,26 +2273,12 @@ impl std::fmt::Display for CurveOccurrenceIdentity {
     }
 }
 
-fn curve_id_counts(ids: impl IntoIterator<Item = u32>) -> Result<BTreeMap<u32, usize>, CodecError> {
-    let mut counts = BTreeMap::<u32, usize>::new();
-    for id in ids {
-        let count = match counts.entry(id) {
-            std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::btree_map::Entry::Vacant(entry) => entry.insert(0),
-        };
-        *count = (*count)
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("Creo curve identity count overflows"))?;
-    }
-    Ok(counts)
-}
-
 pub(super) fn curve_parameter_records<'a>(
     scan: &'a ContainerScan,
     parameters: &'a [crate::curve::CurveParameterRecord],
     id_namespace: &str,
-) -> Result<Vec<CreoCurveParameterRecord<'a>>, CodecError> {
-    let counts = curve_id_counts(parameters.iter().map(|record| record.curve_id))?;
+) -> Vec<CreoCurveParameterRecord<'a>> {
+    let unique = cadmpeg_core::decode::unique_keys(parameters.iter().map(|record| record.curve_id));
     let mut records = Vec::new();
     for record in parameters {
         let id = format!(
@@ -2300,7 +2286,7 @@ pub(super) fn curve_parameter_records<'a>(
             CurveOccurrenceIdentity {
                 curve_id: record.curve_id,
                 offset: record.offset,
-                occurrence_count: counts[&record.curve_id],
+                unique: unique.contains(&record.curve_id),
             }
         );
         records.push(CreoCurveParameterRecord {
@@ -2322,13 +2308,14 @@ pub(super) fn curve_parameter_records<'a>(
             source_section: source_section_ref(scan, record.offset),
         });
     }
-    Ok(records)
+    records
 }
 
 pub(super) fn cross_section_curve_row_records<'a>(
     scan: &'a ContainerScan,
-) -> Result<Vec<CreoCrossSectionCurveRowRecord<'a>>, CodecError> {
-    let counts = curve_id_counts(scan.curves.cross_section_rows.iter().map(|row| row.id))?;
+) -> Vec<CreoCrossSectionCurveRowRecord<'a>> {
+    let unique =
+        cadmpeg_core::decode::unique_keys(scan.curves.cross_section_rows.iter().map(|row| row.id));
     let mut records = Vec::new();
     for row in &scan.curves.cross_section_rows {
         let id = format!(
@@ -2336,7 +2323,7 @@ pub(super) fn cross_section_curve_row_records<'a>(
             CurveOccurrenceIdentity {
                 curve_id: row.id,
                 offset: row.offset,
-                occurrence_count: counts[&row.id],
+                unique: unique.contains(&row.id),
             }
         );
         records.push(CreoCrossSectionCurveRowRecord {
@@ -2355,15 +2342,15 @@ pub(super) fn cross_section_curve_row_records<'a>(
             source_section: source_section_ref(scan, row.offset),
         });
     }
-    Ok(records)
+    records
 }
 
 pub(super) fn curve_topology_row_records<'a>(
     scan: &'a ContainerScan,
     rows: &'a [crate::curve::CurveTopologyRow],
     id_namespace: &str,
-) -> Result<Vec<CreoCurveTopologyRowRecord<'a>>, CodecError> {
-    let counts = curve_id_counts(rows.iter().map(|row| row.id))?;
+) -> Vec<CreoCurveTopologyRowRecord<'a>> {
+    let unique = cadmpeg_core::decode::unique_keys(rows.iter().map(|row| row.id));
     let mut records = Vec::new();
     for row in rows {
         let id = format!(
@@ -2371,7 +2358,7 @@ pub(super) fn curve_topology_row_records<'a>(
             CurveOccurrenceIdentity {
                 curve_id: row.id,
                 offset: row.offset,
-                occurrence_count: counts[&row.id],
+                unique: unique.contains(&row.id),
             }
         );
         records.push(CreoCurveTopologyRowRecord {
@@ -2386,7 +2373,7 @@ pub(super) fn curve_topology_row_records<'a>(
             source_section: source_section_ref(scan, row.offset),
         });
     }
-    Ok(records)
+    records
 }
 
 pub(super) fn tabulated_cylinder_curve_replay_records<'a>(
@@ -2743,19 +2730,7 @@ pub(super) fn sketch_records<'a>(
         if !feature_definition_has_sketch_design(definition) {
             continue;
         }
-        let id = if scan
-            .features
-            .definitions
-            .iter()
-            .filter(|candidate| candidate.identity.id() == definition.identity.id())
-            .count()
-            != 1
-            || definition.identity.id() == 0
-        {
-            format!("creo:featdefs:sketch#offset:{}", definition.offset)
-        } else {
-            format!("creo:featdefs:sketch#{}", definition.identity.id())
-        };
+        let id = feature_sketch_record_id_in_scan(scan, definition);
         let source_section = source_section_ref(scan, definition.offset).to_owned();
         let record = CreoSketchRecord {
             id,

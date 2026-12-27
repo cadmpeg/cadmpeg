@@ -176,6 +176,37 @@ impl<'a> ArenaChains<'a> {
         )
     }
 
+    /// The place of the first state of id `id`, the one that a base names.
+    pub(crate) fn place(&self, id: &str) -> Option<usize> {
+        self.by_id.get(id).copied()
+    }
+
+    fn down(&self, at: usize) -> impl Iterator<Item = usize> + '_ {
+        std::iter::successors(Some(at), |&at| self.chains[at].1.base).take(self.chains.len())
+    }
+
+    /// The state that the base of the state at `at` names. A repeated state
+    /// whose bases lead to the first state of its own id has no base.
+    pub(crate) fn base(&self, at: usize) -> Option<usize> {
+        let (id, chain) = self.chains[at];
+        let first = self.place(id)?;
+        let repeats = first != at && self.down(at).skip(1).any(|base| base == first);
+        chain.base.filter(|_| !repeats)
+    }
+
+    /// The state at `at` and its bases in turn. `None` where they return to
+    /// themselves.
+    pub(crate) fn path(&self, at: usize) -> Option<Vec<usize>> {
+        (!self.chains[at].1.returns).then(|| self.down(at).collect())
+    }
+
+    /// Every state, each after its base.
+    pub(crate) fn bases_first(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.chains.len()).collect();
+        order.sort_by_key(|&at| self.chains[at].1.depth);
+        order
+    }
+
     pub(crate) fn admit(&self, kind: &str, cycles: Cycles) -> Result<(), String> {
         for (_, chain) in &self.chains {
             read::within_state_chain(chain.depth)?;

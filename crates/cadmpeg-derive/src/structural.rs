@@ -10,7 +10,7 @@
 
 use proc_macro::{Delimiter, TokenStream, TokenTree};
 
-use super::attrs::{outer_serde_attrs, split, unwrapped};
+use super::attrs::{outer_attrs, outer_serde_attrs, split, unwrapped};
 use super::tagged::{closing_angle, default_at};
 
 const TRAIT: &str = "::cadmpeg_ir::structural_order::StructuralOrd";
@@ -50,7 +50,7 @@ pub(super) fn derive_one_zero(input: TokenStream) -> Result<String, String> {
         .collect();
     for path in associated_types(input.clone(), &parameters)
         .into_iter()
-        .chain(explicit_zero_bounds(input))
+        .chain(explicit_zero_bounds(input)?)
     {
         item.clause.push_str(&path);
         item.clause.push_str(": ");
@@ -60,29 +60,18 @@ pub(super) fn derive_one_zero(input: TokenStream) -> Result<String, String> {
     Ok(expand_one_zero(&item, ZERO))
 }
 
-fn explicit_zero_bounds(input: TokenStream) -> Vec<String> {
+fn explicit_zero_bounds(input: TokenStream) -> Result<Vec<String>, String> {
     let tokens: Vec<_> = input.into_iter().collect();
     let mut bounds = Vec::new();
-    for pair in tokens.windows(2) {
-        let [TokenTree::Punct(hash), TokenTree::Group(attribute)] = pair else {
-            continue;
-        };
-        if hash.as_char() != '#' || attribute.delimiter() != Delimiter::Bracket {
-            continue;
-        }
-        let meta: Vec<_> = attribute.stream().into_iter().collect();
-        if let [TokenTree::Ident(name), TokenTree::Group(args)] = meta.as_slice() {
-            if name.to_string() == "one_zero" && args.delimiter() == Delimiter::Parenthesis {
-                let args: Vec<_> = args.stream().into_iter().collect();
-                bounds.extend(
-                    split(&args, true)
-                        .into_iter()
-                        .map(|part| part.iter().cloned().collect::<TokenStream>().to_string()),
-                );
-            }
-        }
+    for (_, arguments) in outer_attrs(&tokens, &mut 0, "one_zero", "OneZero")? {
+        let arguments: Vec<_> = arguments.into_iter().collect();
+        bounds.extend(
+            split(&arguments, true)
+                .into_iter()
+                .map(|part| part.iter().cloned().collect::<TokenStream>().to_string()),
+        );
     }
-    bounds
+    Ok(bounds)
 }
 
 fn associated_types(input: TokenStream, parameters: &[&str]) -> std::collections::BTreeSet<String> {
@@ -141,7 +130,7 @@ fn parse(
     if matches!(tokens.get(at), Some(TokenTree::Punct(punct)) if punct.as_char() == '<') {
         let end = closing_angle(&tokens, at)
             .map_err(|_| format!("StructuralOrd cannot read the generic parameters of {name}"))?;
-        (declared, arguments) = generics(&name, &tokens[at + 1..end], trait_name)?;
+        (declared, arguments) = generics(&name, &tokens[at + 1..end], Some(trait_name))?;
         at = end + 1;
     }
     let rest = &tokens[at..];
@@ -196,7 +185,7 @@ fn before_semicolon(tokens: &[TokenTree]) -> &[TokenTree] {
     tokens.split_last().map_or(tokens, |(_, head)| head)
 }
 
-fn clause(tokens: &[TokenTree]) -> String {
+pub(super) fn clause(tokens: &[TokenTree]) -> String {
     match tokens.split_first() {
         Some((TokenTree::Ident(keyword), predicates)) if keyword.to_string() == "where" => {
             let text = predicates
@@ -215,10 +204,10 @@ fn clause(tokens: &[TokenTree]) -> String {
     }
 }
 
-fn generics(
+pub(super) fn generics(
     owner: &str,
     tokens: &[TokenTree],
-    trait_name: &str,
+    trait_name: Option<&str>,
 ) -> Result<(String, String), String> {
     let mut declared = Vec::new();
     let mut arguments = Vec::new();
@@ -245,11 +234,11 @@ fn generics(
             }
             Some(TokenTree::Ident(parameter)) => {
                 arguments.push(parameter.to_string());
-                if part.len() > 1 {
-                    declared.push(format!("{text} + {trait_name}"));
-                } else {
-                    declared.push(format!("{parameter}: {trait_name}"));
-                }
+                declared.push(match trait_name {
+                    None => text,
+                    Some(bound) if part.len() > 1 => format!("{text} + {bound}"),
+                    Some(bound) => format!("{parameter}: {bound}"),
+                });
             }
             _ => {
                 return Err(format!(
@@ -266,14 +255,18 @@ fn generics(
 
 /// Advances `at` past the outer attributes at `tokens[*at..]` and returns
 /// whether one of them is a serde argument that leaves the item unwritten.
-fn skip_attributes(tokens: &[TokenTree], at: &mut usize, macro_name: &str) -> Result<bool, String> {
+pub(super) fn skip_attributes(
+    tokens: &[TokenTree],
+    at: &mut usize,
+    macro_name: &str,
+) -> Result<bool, String> {
     let serde = outer_serde_attrs(tokens, at, macro_name)?;
     Ok(serde.into_iter().flat_map(|attr| attr.items).any(|item| {
         item.value.is_none() && matches!(item.key.as_str(), "skip" | "skip_serializing")
     }))
 }
 
-fn skip_visibility(tokens: &[TokenTree], at: &mut usize) {
+pub(super) fn skip_visibility(tokens: &[TokenTree], at: &mut usize) {
     if matches!(tokens.get(*at).map(unwrapped), Some(TokenTree::Ident(ident)) if ident.to_string() == "pub")
     {
         *at += 1;

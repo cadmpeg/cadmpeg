@@ -11,7 +11,7 @@ use cadmpeg_ir::native::{native_record_id, NativeToken};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{retain_records, AsmLoss};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_container::property_set::value::Value;
@@ -296,7 +296,7 @@ fn decode_container<'a>(
     let protein_parts = protein.give_ups(ctx)?;
     let protein_members_unread = !protein_parts.is_empty();
     let protein_instances = protein.members;
-    let material_catalog =
+    let mut material_catalog =
         crate::materials::project_catalog(ctx, &protein_instances, &mut admitted_entities)?;
     let ProteinNativeRecords {
         assets: protein_assets,
@@ -304,7 +304,7 @@ fn decode_container<'a>(
         rejected: protein_rejected,
     } = project_protein_records(ctx, protein_instances)?;
     let mut ufrx_rejected = Rejections::default();
-    ir.model.appearances = material_catalog.appearances;
+    ir.model.appearances = std::mem::take(&mut material_catalog.appearances);
     let protein_appearance_count = ir.model.appearances.len();
     let ufrx = project_ufrx_state(ctx, &container.ufrx, &mut ufrx_rejected)?;
     let protein_issue_records = protein_rejected.records;
@@ -887,11 +887,11 @@ fn decode_container<'a>(
         .filter_map(|record| record.asm_face_key.map(|key| (record.face.clone(), key)))
         .collect::<HashMap<_, _>>();
     let (_, remainder) = transfer_into_ir(ctx, &mut ir, token, kernel_brep)?;
-    let kernel_losses = remainder
-        .losses()
-        .iter()
-        .filter_map(kernel_loss)
-        .collect::<Vec<_>>();
+    let kernel_losses = settle_losses(
+        remainder.losses(),
+        &ir.geometry.procedural_curves,
+        kernel_loss,
+    );
     let AsmTransferRemainder {
         unknowns: mut kernel_unknowns,
         stats: kernel_stats,
@@ -1274,6 +1274,7 @@ fn decode_container<'a>(
         && !ctx.container_only()
         && delivered >= DecodeDepth::Geometry
     {
+        let curves_before = ir.geometry.procedural_curves.len();
         if let Some(remainder) = crate::assembly::changed_solids::emit(
             ctx,
             token,
@@ -1283,7 +1284,11 @@ fn decode_container<'a>(
             &mut given_up,
         )? {
             geometry_transferred = true;
-            losses.extend(remainder.losses().iter().filter_map(kernel_loss));
+            losses.extend(settle_losses(
+                remainder.losses(),
+                &ir.geometry.procedural_curves[curves_before..],
+                kernel_loss,
+            ));
             kernel_unknowns.extend(remainder.unknowns);
             kernel_annotations.extend(remainder.annotation_records);
             changed_solid_stats = Some(remainder.stats);
@@ -1827,10 +1832,15 @@ fn decode_container<'a>(
                 }
                 if !material_catalog.ambiguous_textures.is_empty() {
                     losses.push(InventorLossCode::ProteinGuidAmbiguous.note(format!(
-                        "The Protein catalog contains {} GUID(s) that name different textures; their texture joins were refused.",
+                        "The Protein catalog contains {} GUID(s) that name different textures; the first texture of each was used.",
                         material_catalog.ambiguous_textures.len()
                     )));
                 }
+                losses.extend(
+                    material_catalog
+                        .unresolved_texture_messages()
+                        .map(|message| InventorLossCode::MaterialTextureUnresolved.note(message)),
+                );
                 if !material_catalog.invalid_transparencies.is_empty() {
                     losses.push(InventorLossCode::MaterialTransparencyInvalid.note(format!(
                         "{} Protein appearance(s) state a transparency outside [0, 1]; their base colors keep the opacity of the color member.",
@@ -2321,7 +2331,7 @@ fn decode_container<'a>(
                 crate::design_v11::body_producers::project(ir, &results)?;
                 crate::design_v11::outputs::project(ir, &results, &joined);
                 crate::design_v11::omissions::charge(
-                    token,
+                    (&ctx.policy().limits, token),
                     ir,
                     reads,
                     (&results, &joined),
@@ -2752,13 +2762,15 @@ fn project_document_properties(
     ir.model
         .attributes
         .extend(named.into_iter().map(|property| SourceAttribute {
-            id: AttributeId::compose(
-                &cadmpeg_ir::identity_namespace!("inventor", "property", "attribute"),
-                property.key,
-            ),
-            target: target.clone().into(),
-            name: property.name,
             values: vec![Some(property.value)],
+            ..SourceAttribute::new(
+                AttributeId::compose(
+                    &cadmpeg_ir::identity_namespace!("inventor", "property", "attribute"),
+                    property.key,
+                ),
+                target.clone().into(),
+                property.name,
+            )
         }));
     Ok(())
 }
@@ -3475,6 +3487,7 @@ fn apply_kernel_header(
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
+    header.state_tolerances(&mut ir.tolerances);
     for field in header.unreadable_product_fields() {
         losses.push(
             InventorLossCode::KernelHeaderMetadataUnresolved.note(format!(
@@ -3482,7 +3495,7 @@ fn apply_kernel_header(
             )),
         );
     }
-    for (name, value) in header.state_tolerances(&mut ir.tolerances) {
+    for (name, value) in header.refused_tolerances() {
         losses.push(InventorLossCode::KernelHeaderToleranceUnresolved.note(format!(
             "kernel {name} tolerance {value} cannot supply a positive finite tolerance; keeping the default"
         )));
@@ -3993,23 +4006,21 @@ fn state_helix_losses(
         })
 }
 
-fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
+fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
     let code = match loss {
         AsmLoss::FaceBoundaryUnstated(_) => {
-            return Some(InventorLossCode::TopologyFaceBoundaryUnstated.note(format!("ASM {loss}.")))
+            return InventorLossCode::TopologyFaceBoundaryUnstated.note(format!("ASM {loss}."))
         }
         AsmLoss::SurfaceUndecoded { faces } => {
-            return Some(
-                InventorLossCode::GeometryProceduralSurfaceNotTransferred.note(format!(
-                    "{} face(s) use procedural surfaces without a decoded carrier.",
-                    faces.values().sum::<usize>()
-                )),
-            )
+            return InventorLossCode::GeometryProceduralSurfaceNotTransferred.note(format!(
+                "{} face(s) use procedural surfaces without a decoded carrier.",
+                faces.values().sum::<usize>()
+            ))
         }
         AsmLoss::HelixAxisAssumed { curves } => {
-            return Some(InventorLossCode::GeometryHelixAxisAssumed.note(format!(
+            return InventorLossCode::GeometryHelixAxisAssumed.note(format!(
                 "{curves} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor."
-            )))
+            ))
         }
         AsmLoss::FacesWithoutSurface { .. } => InventorLossCode::TopologyFacesNotEmitted,
         AsmLoss::SurfaceDelegatedToMesh { .. } => {
@@ -4027,15 +4038,27 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             InventorLossCode::GeometryTolerantCoedgeExtensionTailUnread
         }
-        AsmLoss::RecordRetained(_) => return None,
         AsmLoss::SurfaceCacheUntyped { .. } => InventorLossCode::GeometryProceduralSurfaceUntyped,
         AsmLoss::SurfaceFieldsUnprojected { .. } => {
             InventorLossCode::GeometryProceduralSurfaceFieldsUnprojected
         }
         AsmLoss::BlendSupportPartial { .. } => InventorLossCode::GeometryBlendSupportPartial,
-        AsmLoss::RecordsUnread { .. } => InventorLossCode::KernelRecordsUnread,
+        AsmLoss::RecordRetained(RetainedKind::Vertex) => {
+            InventorLossCode::GeometryVertexToleranceUnresolved
+        }
+        AsmLoss::RecordRetained(RetainedKind::Edge) => {
+            InventorLossCode::GeometryEdgeToleranceUnresolved
+        }
+        AsmLoss::RecordRetained(RetainedKind::Shell) => InventorLossCode::TopologyShellUnprojected,
+        AsmLoss::RecordRetained(RetainedKind::Unnamed) => {
+            InventorLossCode::KernelRecordNameUnresolved
+        }
+        AsmLoss::RecordsUnread(_) => InventorLossCode::KernelRecordsUnread,
+        AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
+            return InventorLossCode::GeometrySupportChartUnresolved.note(loss.to_string())
+        }
     };
-    Some(code.note(format!("{loss}.")))
+    code.note(format!("{loss}."))
 }
 
 #[cfg(test)]
