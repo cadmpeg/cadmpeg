@@ -427,6 +427,23 @@ fn a_body_of_loopless_faces_on_closed_surfaces_is_a_solid() {
 }
 
 #[test]
+fn a_closed_mesh_with_its_own_corners_for_each_triangle_is_a_solid() {
+    let (vertices, triangles) = crate::test_support::mesh::tetrahedron();
+    let corners: Vec<Point3> = triangles
+        .iter()
+        .flatten()
+        .map(|&corner| vertices[usize::try_from(corner).expect("a corner index")])
+        .collect();
+    let split = (0..4).map(|triangle| [0, 1, 2].map(|corner| 3 * triangle + corner));
+    let mut ir = crate::test_support::mesh::mesh_body(corners, split.collect());
+    super::classify_body_kinds(&mut ir);
+    assert_eq!(
+        ir.geometry.bodies[0].kind,
+        cadmpeg_ir::topology::BodyKind::Solid
+    );
+}
+
+#[test]
 fn polyline_vertices_inside_a_chart_bound_its_sub_range() {
     let chart = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
         cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
@@ -445,8 +462,10 @@ fn polyline_vertices_inside_a_chart_bound_its_sub_range() {
     ));
     let ([low, high], reversed) = polyline_vertex_range(
         &chart,
-        [Point3::new(2.5, 0.1, 0.0), Point3::new(0.5, -0.1, 0.0)],
-        0.2,
+        &super::EdgeEnds {
+            positions: [Point3::new(2.5, 0.1, 0.0), Point3::new(0.5, -0.1, 0.0)],
+            allowance: 0.2,
+        },
     )
     .expect("both vertices lie within the allowance");
     assert!((low - 0.5).abs() < 1e-12);
@@ -454,8 +473,10 @@ fn polyline_vertices_inside_a_chart_bound_its_sub_range() {
     assert!(reversed);
     assert!(polyline_vertex_range(
         &chart,
-        [Point3::new(0.5, 0.5, 0.0), Point3::new(2.5, 0.0, 0.0)],
-        0.2,
+        &super::EdgeEnds {
+            positions: [Point3::new(0.5, 0.5, 0.0), Point3::new(2.5, 0.0, 0.0)],
+            allowance: 0.2,
+        },
     )
     .is_none());
 }
@@ -1159,7 +1180,7 @@ fn an_unclamped_open_b_curve_has_no_ring_range() {
 }
 
 #[test]
-fn parallel_vertex_range_nurbs_matches_serial_and_nurbs_vertex_range_ref() {
+fn parallel_vertex_range_nurbs_matches_serial() {
     let mut curves = Vec::new();
     let mut jobs = Vec::new();
     for index in 0..16_u32 {
@@ -1233,15 +1254,6 @@ fn parallel_vertex_range_nurbs_matches_serial_and_nurbs_vertex_range_ref() {
     let (par_results, par_state) = run(4);
     assert_eq!(par_results, serial_results);
     assert_eq!(par_state, serial_state);
-
-    with_decode_context(|ctx| {
-        let solved = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curves[0].clone()));
-        assert_eq!(
-            crate::xt::emitted::project::nurbs_vertex_range_ref(ctx, &curves[0], jobs[0], 1.0e-6)
-                .unwrap(),
-            crate::xt::emitted::project::nurbs_vertex_range(ctx, &solved, jobs[0], 1.0e-6).unwrap(),
-        );
-    });
 }
 
 #[test]
@@ -1465,5 +1477,41 @@ fn curve_sense_preserves_non_trimmed_curves_and_reversed_basis_fallback() {
     assert_eq!(
         super::curve_sense(&graph, &reversed_curves, 50),
         Some(Sense::Reversed)
+    );
+}
+
+#[test]
+fn a_closed_face_with_unread_loops_does_not_close_its_body() {
+    use cadmpeg_ir::topology::{BodyKind, FaceLoops};
+
+    let (vertices, triangles) = crate::test_support::mesh::tetrahedron();
+    let mut ir = crate::test_support::mesh::mesh_body(vertices, triangles);
+    ir.geometry.surfaces[0].geometry =
+        SurfaceGeometry::Solved(cadmpeg_test_support::model::z_sphere(2.0));
+    super::classify_body_kinds(&mut ir);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Solid);
+    ir.geometry.faces[0].loops = FaceLoops::PartialUnspecified { loops: Vec::new() };
+    super::classify_body_kinds(&mut ir);
+    assert_eq!(ir.geometry.bodies[0].kind, BodyKind::Sheet);
+}
+
+/// The active domain runs from knot `degree` to knot `poles`, not from the
+/// first knot to the last.
+#[test]
+fn a_pcurve_trim_range_ends_at_the_active_domain() {
+    use cadmpeg_ir::math::Point2;
+    let (ir, _) = model_with_pcurve(
+        vec![0.0, 1.0, 2.0, 3.0, 4.0],
+        vec![
+            Point2::new(1.0, 2.0),
+            Point2::new(2.0, 2.0),
+            Point2::new(2.0, 4.0),
+        ],
+        None,
+    );
+    let geometry = &ir.geometry.pcurves[0].geometry;
+    assert_eq!(
+        super::canonical_pcurve_trim_range(geometry, [0.999_999_99, 3.000_000_01]),
+        [1.0, 3.0]
     );
 }

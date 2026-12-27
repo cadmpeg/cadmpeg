@@ -3138,7 +3138,7 @@ fn vertex_range_nurbs(
 ) -> Result<Option<([f64; 2], bool)>, CodecError> {
     use super::emitted::carrier::LINEAR_RESOLUTION_MM;
     use super::emitted::project::{
-        nurbs_parameter_at_point, nurbs_vertex_range_ref, InverseResolution,
+        nurbs_parameter_at_point, nurbs_vertex_range, InverseResolution,
     };
     if nurbs.periodic() {
         return Ok(None);
@@ -3157,8 +3157,7 @@ fn vertex_range_nurbs(
         .into_iter()
         .flatten()
         .fold(LINEAR_RESOLUTION_MM, f64::max);
-    Ok(nurbs_vertex_range_ref(ctx, nurbs, [start, end], allowance)?
-        .map(|(range, reversed, _)| (range, reversed)))
+    nurbs_vertex_range(ctx, nurbs, [start, end], allowance)
 }
 
 fn vertex_range(
@@ -3316,7 +3315,7 @@ pub(crate) fn canonical_pcurve_trim_range(geometry: &PcurveGeometry, raw: [f64; 
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return raw;
     };
-    nurbs_pcurve_parameter_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_count())
+    nurbs_pcurve_parameter_domain(nurbs.degree(), nurbs.knots(), nurbs.pole_rows().count())
         .and_then(|domain| clamped_to_domain(domain, raw))
         .unwrap_or(raw)
 }
@@ -4699,19 +4698,32 @@ pub(crate) fn classify_body_kinds(ir: &mut CadIr) {
     }
 }
 
+/// Whether the whole of a surface bounds a space. The corners of a mesh are its
+/// positions: a crease states one place once for each of its normals.
 pub(crate) fn closed_surface(geometry: &SurfaceGeometry) -> bool {
     match geometry {
         SurfaceGeometry::Solved(
             SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_),
         ) => true,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(polygonal)) => {
-            let mut sides: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+            let mut places = HashMap::new();
+            let corners: Vec<usize> = polygonal
+                .vertices()
+                .iter()
+                .map(|vertex| {
+                    let place = [vertex.x, vertex.y, vertex.z].map(|value| (value + 0.0).to_bits());
+                    let next = places.len();
+                    *places.entry(place).or_insert(next)
+                })
+                .collect();
+            let mut sides: BTreeMap<(usize, usize), usize> = BTreeMap::new();
             for triangle in polygonal.triangles() {
-                for (start, end) in [
-                    (triangle[0], triangle[1]),
-                    (triangle[1], triangle[2]),
-                    (triangle[2], triangle[0]),
-                ] {
+                let [a, b, c] =
+                    triangle.map(|index| corners[cadmpeg_core::convert::index_from_u32(index)]);
+                if a == b || b == c || c == a {
+                    continue;
+                }
+                for (start, end) in [(a, b), (b, c), (c, a)] {
                     *sides.entry((start.min(end), start.max(end))).or_default() += 1;
                 }
             }

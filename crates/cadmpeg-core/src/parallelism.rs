@@ -749,4 +749,15 @@ mod tests {
             |_, ()| true,
         );
     }
+
+    #[test]
+    fn a_lease_counts_as_busy_until_it_ends() {
+        let busy = AtomicUsize::new(1);
+        let first = WorkerLease::take(&busy, |active| 4 - active);
+        assert_eq!((first.count(), busy.load(Ordering::Relaxed)), (3, 4));
+        let second = WorkerLease::take(&busy, |active| 4 - active);
+        assert_eq!((second.count(), busy.load(Ordering::Relaxed)), (0, 4));
+        drop(first);
+        assert_eq!(busy.load(Ordering::Relaxed), 1);
+    }
 }

@@ -11,7 +11,9 @@
 //! itself, as a surface without a face beside the cache. Every other
 //! procedural carrier with a solved cache becomes that cache, and the result names each
 //! such construction, and each edge whose interval the cache drops, so the
-//! host charges the reduction in its own loss vocabulary. A carrier that no
+//! host charges the reduction in its own loss vocabulary. An edge curve that
+//! states only a construction with no XT record becomes a curve fitted to that
+//! construction, and the result names it. A carrier that no
 //! face, edge, coedge, support of a procedural curve carrier, or record of a
 //! cacheless procedural carrier names and that has no written family is
 //! omitted, and the result names it. An unreferenced cacheless surface
@@ -63,9 +65,13 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse};
+use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_lower::curve_fits::with_fitted_curves;
 use cadmpeg_lower::solved_form_pcurves::with_redrawn_pcurves;
 
-use super::construction::{curve_has_record, surface_has_record, CarrierId, NamedCarriers};
+use super::construction::{
+    curve_has_record, surface_has_record, CarrierId, NamedCarriers, SurfaceCurveRecord,
+};
 use super::describe;
 use super::parts::PartStructure;
 use super::profile::EmitterProfile;
@@ -148,12 +154,16 @@ pub struct WritableModel<'a> {
     /// The unreferenced carriers with no written family.
     pub omitted: Vec<OmittedCarrier>,
     /// The polar parameter-space curve uses on edges that state a 3D curve
-    /// with no fitted B-spline form, and the uses of curves that have no image
-    /// on the spline that states their swept surface.
+    /// with no fitted B-spline form, the uses of curves that have no image on
+    /// the spline that states their swept surface, and the uses beside the one
+    /// curve that a FIN states.
     pub omitted_pcurves: Vec<PcurveUseRecord>,
     /// The polar parameter-space curve uses on edges that state a 3D curve,
     /// stated as a fitted B-spline on the same parameter.
     pub fitted_pcurves: Vec<PcurveUseRecord>,
+    /// The curves of edges that state only a construction with no XT record,
+    /// stated as a curve computed from it within the tolerance of the model.
+    pub fitted_curves: Vec<String>,
     /// The constant-radius blend constructions whose radius sign disagrees
     /// with the offset side of their first support. A `BLEND_SURF` states the
     /// radius sign by that side, so the written radius takes the side's sign.
@@ -224,18 +234,27 @@ impl WritableModel<'_> {
 /// continue.
 pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, ResourceLimit> {
     let source = ir;
-    let (ir, undrawn) = with_redrawn_pcurves(EvaluationAdmission::Standard, Cow::Borrowed(source))?;
+    let (ir, further_uses) = with_one_curve_per_fin(Cow::Borrowed(source));
+    let (ir, undrawn) = with_redrawn_pcurves(EvaluationAdmission::Standard, ir)?;
     let (ir, degenerate_edge_curves) = without_degenerate_edge_curves(ir);
+    let arena = DecodeArena::new();
+    let context = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let (ir, fitted) = with_fitted_curves(&context, ir, |definition| {
+        SurfaceCurveRecord::of(definition).is_none()
+    })?;
+    let fitted_curves: Vec<_> = fitted.iter().map(ToString::to_string).collect();
     let found = FoundSteps::default();
     let ir = ball_supports::with_ball_supports(ir, &found)?;
     let (ir, mut reduced, dropped_edge_intervals) = reduced_model_of(ir, &found)?;
     let rewrite = without_opaque_carriers(ir);
     let (ir, opaque, derived) = (rewrite.ir, rewrite.omission, rewrite.derived);
     reduced.extend(rewrite.reduced);
+    reduced.retain(|procedural| !fitted_curves.contains(&procedural.id));
     let (ir, mut omitted) = without_unwritten_orphans(ir);
     omitted.splice(0..0, derived);
     let (ir, mut omitted_pcurves, mut fitted_pcurves) = with_fitted_polar_pcurve_uses(ir)?;
     omitted_pcurves.extend(uses_of(source, &undrawn));
+    omitted_pcurves.extend(further_uses);
     let (ir, unreached_pcurves) = without_unreached_pcurve_uses(ir)?;
     fitted_pcurves.retain(|fitted| {
         !unreached_pcurves
@@ -253,6 +272,7 @@ pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, ResourceLimit> {
         omitted,
         omitted_pcurves,
         fitted_pcurves,
+        fitted_curves,
         restated_blend_radii,
         degenerate_edge_curves,
         dropped_edge_intervals,
@@ -264,6 +284,38 @@ pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, ResourceLimit> {
         vertex_intervals,
         found,
     })
+}
+
+/// Leave the one curve on each coedge that a FIN can state: its local 3D
+/// curve, else its first parameter-space curve.
+fn with_one_curve_per_fin(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<PcurveUseRecord>) {
+    let kept = |coedge: &Coedge| usize::from(coedge.use_curve.is_none());
+    let further = |coedge: &Coedge| coedge.pcurves.len() > kept(coedge);
+    if !ir.geometry.coedges.iter().any(further) {
+        return (ir, Vec::new());
+    }
+    let records: BTreeMap<_, _> = ir
+        .geometry
+        .pcurves
+        .iter()
+        .map(|pcurve| (&pcurve.id, pcurve))
+        .collect();
+    let omitted = ir
+        .geometry
+        .coedges
+        .iter()
+        .flat_map(|coedge| {
+            let further = coedge.pcurves.iter().skip(kept(coedge));
+            further.map(move |use_| (coedge, use_))
+        })
+        .filter_map(|(coedge, use_)| Some(use_record(coedge, use_, records.get(&use_.pcurve)?)))
+        .collect();
+    let mut owned = ir.into_owned();
+    for coedge in &mut owned.geometry.coedges {
+        let kept = kept(coedge);
+        coedge.pcurves.truncate(kept);
+    }
+    (Cow::Owned(owned), omitted)
 }
 
 fn uses_of(ir: &CadIr, pcurves: &[PcurveId]) -> Vec<PcurveUseRecord> {

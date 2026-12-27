@@ -718,3 +718,76 @@ fn a_digest_scope_keeps_the_key_of_a_surface_and_restores_the_outer_scope() {
     }
     assert_eq!(digests(), None);
 }
+
+#[test]
+fn a_rolling_fit_is_solved_again_for_other_boundary_samples_only_on_a_closed_spine() {
+    use cadmpeg_ir::geometry::analytic::CircleCurve;
+
+    let solved = |solved| SurfaceGeometry::Solved(solved);
+    let floor = solved(plane());
+    let wall = solved(SolvedSurfaceGeometry::Plane(
+        PlaneSurface::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+    ));
+    let straight = line();
+    let round = CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 1.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .unwrap(),
+    ));
+    let vertices = [Point3::new(0.0, 1.0, 0.0), Point3::new(1.0, 1.0, 0.0)];
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    for (spine, fits) in [(&straight, 1), (&round, 2)] {
+        let replay = ReplaySolves::default();
+        let spines = blend_fit::SolvedSpines::default();
+        for middle in [0.25, 0.75] {
+            let boundary = [vertices[0], Point3::new(middle, 1.0, 0.0), vertices[1]];
+            let points = FacePoints {
+                vertices: &vertices,
+                boundary: &boundary,
+            };
+            let sides = [Side::Surface(&floor), Side::Surface(&wall)];
+            let _ =
+                ReplaySolves::fit_rolling(Some(&replay), &ctx, spine, sides, 1.0, points, &spines)
+                    .unwrap();
+        }
+        assert_eq!(read_lock(&replay.shared.rolling).entries.len(), fits);
+    }
+}
+
+#[test]
+fn a_torus_with_a_reversed_parameter_frame_has_its_own_key() {
+    let torus = cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        3.0,
+        1.0,
+    )
+    .unwrap();
+    let key = |reversed: bool| {
+        let mut key = InputKey::default();
+        key.surface(&cadmpeg_ir::geometry::SolvedSurfaceGeometry::Torus(
+            cadmpeg_ir::geometry::analytic::TorusSurface::with_parameter_frame_reversed(
+                torus.center(),
+                *torus.frame(),
+                torus.major_radius(),
+                torus.minor_radius(),
+                reversed,
+            ),
+        ))
+        .unwrap();
+        key
+    };
+    assert!(key(false) == key(false));
+    assert!(key(false) != key(true));
+}

@@ -277,3 +277,88 @@ fn many_span_inverse_reuse_preserves_the_uncached_result() {
         );
     }
 }
+
+fn service_context<T>(run: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>) -> T) -> T {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    run(&ctx)
+}
+
+#[test]
+fn a_rational_arc_has_the_range_between_vertices_near_it() {
+    let curve = NurbsCurve::from_lanes(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(1.0, 1.0, 0.0),
+            Point3::new(0.0, 1.0, 0.0),
+        ],
+        Some(vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0]),
+        false,
+    )
+    .unwrap();
+    let off = 1.0 + 1.0e-3;
+    let ends = [Point3::new(0.0, off, 0.0), Point3::new(off, 0.0, 0.0)];
+    let found = service_context(|ctx| nurbs_vertex_range(ctx, &curve, ends, 1.0e-2)).unwrap();
+    let Some((range, reversed)) = found else {
+        panic!("the arc passes both vertices once");
+    };
+    assert!(reversed);
+    assert!(range[0].abs() <= 1.0e-6 && (range[1] - 1.0).abs() <= 1.0e-6);
+}
+
+#[test]
+fn a_curve_that_passes_a_vertex_twice_in_one_span_states_no_range() {
+    // x = t (t - 1) (t + 1) and y = t^2 - 1 cross themselves at the origin,
+    // for t = -1 and t = 1, inside the single span [-2, 2].
+    let curve = NurbsCurve::from_lanes(
+        3,
+        vec![-2.0, -2.0, -2.0, -2.0, 2.0, 2.0, 2.0, 2.0],
+        vec![
+            Point3::new(-6.0, 3.0, 0.0),
+            Point3::new(26.0 / 3.0, -7.0 / 3.0, 0.0),
+            Point3::new(-26.0 / 3.0, -7.0 / 3.0, 0.0),
+            Point3::new(6.0, 3.0, 0.0),
+        ],
+        None,
+        false,
+    )
+    .unwrap();
+    let near = 1.0e-4;
+    let ends = |start: Point3| [start, Point3::new(6.0, 3.0, 0.0)];
+    service_context(|ctx| {
+        let crossing = ends(Point3::new(0.0, 0.0, near));
+        assert_eq!(
+            nurbs_vertex_range(ctx, &curve, crossing, 1.0e-3).unwrap(),
+            None
+        );
+        let single = ends(Point3::new(-6.0, 3.0, near));
+        assert!(nurbs_vertex_range(ctx, &curve, single, 1.0e-3)
+            .unwrap()
+            .is_some());
+    });
+}
+
+#[test]
+fn a_point_close_to_the_end_of_a_span_is_found() {
+    let curve = NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
+        None,
+        false,
+    )
+    .unwrap();
+    for x in [0.01, 0.99] {
+        let found =
+            service_context(|ctx| nurbs_parameter_at_point(ctx, &curve, Point3::new(x, 0.0, 0.0)))
+                .unwrap();
+        let InverseResolution::Unique(parameter) = found else {
+            panic!("the point at {x} lies on the curve: {found:?}");
+        };
+        assert!((parameter - x).abs() <= INVERSE_FIT_TOLERANCE);
+    }
+}

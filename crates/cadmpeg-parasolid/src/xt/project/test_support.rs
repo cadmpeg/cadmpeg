@@ -18,7 +18,7 @@ pub fn orient_edge_range(
     range: [f64; 2],
     start: &VertexId,
     end: &VertexId,
-    edge_tolerance: Option<f64>,
+    edge_tolerance: Option<cadmpeg_ir::scalar::PositiveLength>,
 ) -> Result<Option<([f64; 2], bool)>, CodecError> {
     let geometry_budget = GeometryWorkBudget::from_context(ctx, MAX_ADAPTIVE_GEOMETRY_WORK);
     let Some(carrier) = ir

@@ -75,6 +75,7 @@ pub(crate) enum XtLossCode {
     WriterFaceOmitted,
     WriterEdgeCurveOmitted,
     WriterPcurveFitted,
+    WriterCurveFitted,
     WriterEdgeIntervalFromVertices,
 }
 
@@ -135,6 +136,7 @@ impl XtLossCode {
         Self::WriterFaceOmitted,
         Self::WriterEdgeCurveOmitted,
         Self::WriterPcurveFitted,
+        Self::WriterCurveFitted,
         Self::WriterEdgeIntervalFromVertices,
     ];
 
@@ -194,6 +196,7 @@ impl XtLossCode {
             Self::WriterFaceOmitted => "writer.face-omitted",
             Self::WriterEdgeCurveOmitted => "writer.edge-curve-omitted",
             Self::WriterPcurveFitted => "writer.pcurve-fitted",
+            Self::WriterCurveFitted => "writer.curve-fitted",
             Self::WriterEdgeIntervalFromVertices => "writer.edge-interval-from-vertices",
         }
     }
@@ -254,6 +257,7 @@ impl XtLossCode {
             | Self::WriterFaceOmitted
             | Self::WriterEdgeCurveOmitted
             | Self::WriterPcurveFitted
+            | Self::WriterCurveFitted
             | Self::WriterEdgeIntervalFromVertices => Severity::Warning,
         }
     }
@@ -296,6 +300,7 @@ impl XtLossCode {
             | Self::WriterFaceOmitted
             | Self::WriterEdgeCurveOmitted
             | Self::WriterPcurveFitted
+            | Self::WriterCurveFitted
             | Self::WriterEdgeIntervalFromVertices => LossTaxonomy::GeometryNotTransferred,
             Self::AssemblyInstanceUnplaced
             | Self::AssemblyPlacementAssumed

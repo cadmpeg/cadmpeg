@@ -9,6 +9,7 @@
 //! unknowns, ordered fact channels, and statistics. It constructs no loss note
 //! and names no host format.
 
+use crate::records::node_type;
 use crate::xt::project::RingPartners;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -1108,7 +1109,9 @@ fn decode_stream(
         carriers.reversed_curves.extend(
             primary
                 .nodes()
-                .filter(|node| node.kind() == 59 && node.char("sense") == Some(b'-'))
+                .filter(|node| {
+                    node.kind() == node_type::BLEND_BOUND && node.char("sense") == Some(b'-')
+                })
                 .map(|node| node.index()),
         );
     }
@@ -1215,7 +1218,10 @@ fn collect_blend_boundaries(
     primary: &crate::records::PrimaryRecords<'_>,
 ) -> Result<(), CodecError> {
     let host = pass.host;
-    for bound in primary.nodes().filter(|node| node.kind() == 59) {
+    for bound in primary
+        .nodes()
+        .filter(|node| node.kind() == node_type::BLEND_BOUND)
+    {
         let surface = bound
             .pointer("blend")
             .filter(|xmt| {

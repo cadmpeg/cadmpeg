@@ -20,8 +20,6 @@ use crate::xt::encode::parts::{PartStructure, PartTarget};
 
 const NULL_REAL: f64 = crate::xt::driver::MISSING_TOLERANCE;
 
-const POSITIVE_INSTANCE: u8 = 1;
-
 const COLLECTIVE_ASSEMBLY: u8 = 1;
 
 const CHECKED_ASSEMBLY: u8 = 1;
@@ -138,7 +136,7 @@ pub(super) fn write(out: &mut Sink, sources: &Sources<'_>) -> Result<(), CodecEr
             node(out, kind::INSTANCE, instance_xmt, |f| {
                 f.u32(instance_xmt);
                 f.ptr(1)?;
-                f.byte(POSITIVE_INSTANCE);
+                f.byte(kind::POSITIVE_INSTANCE);
                 f.ptr(part)?;
                 f.ptr(transform.unwrap_or(1))?;
                 f.ptr(xmt)?;

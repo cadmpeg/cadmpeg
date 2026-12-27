@@ -656,8 +656,8 @@ impl ReplaySolves {
     fn fit_workers_within(&self, requested: usize, limit: usize) -> WorkerLease<'_> {
         WorkerLease::take(&self.shared.workers, |active| {
             let waiting = self.shared.waiting_flights.load(Ordering::Relaxed);
-            let busy = active.saturating_sub(waiting);
-            Some(requested.min(limit.saturating_sub(busy)))
+            let busy = active - waiting.min(active);
+            Some(requested.min(limit - busy.min(limit)))
                 .filter(|&count| count >= 2)
                 .unwrap_or(0)
         })
@@ -672,7 +672,7 @@ impl ReplaySolves {
 
     fn reserve_state_workers_within(&self, requested: usize, limit: usize) -> WorkerLease<'_> {
         WorkerLease::take(&self.shared.workers, |active| {
-            requested.min(limit.saturating_sub(active))
+            requested.min(limit - active.min(limit))
         })
     }
 
@@ -928,7 +928,7 @@ impl ReplaySolves {
             .map_or(items.len(), |limit| items.len().min(limit));
         let leased = workers.min(speculative);
         let permit = solves.map(|shared| shared.fit_workers(leased));
-        let fork_workers = permit.as_ref().map_or(leased, |permit| permit.count);
+        let fork_workers = permit.as_ref().map_or(leased, |permit| permit.count());
         let shared_projections = solves.map(|site| &site.shared.projections);
         let read = |ctx: &DecodeContext<'_>, item: &I| {
             Projections::scoped(shared_projections, || read(ctx, item))
@@ -1199,6 +1199,7 @@ impl ReplaySolves {
         let Some(solves) = solves else {
             return blend_fit::fit(ctx, spine, sides, signed_radius, points, solved_spines);
         };
+        let reads_boundary = blend_fit::reads_boundary(ctx, spine)?;
         let key = (|| {
             let mut key = CompactInputKey::default();
             let mut aliases = KeyAliases::new();
@@ -1208,7 +1209,9 @@ impl ReplaySolves {
             }
             key.numbers(&[signed_radius])?;
             key.points(points.vertices)?;
-            key.points(points.boundary)?;
+            if reads_boundary {
+                key.points(points.boundary)?;
+            }
             Some(key)
         })();
         solves.fit(

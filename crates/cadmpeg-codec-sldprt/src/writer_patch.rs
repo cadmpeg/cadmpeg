@@ -415,7 +415,7 @@ fn patch_surfaces(
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(new)),
             ) => crate::brep::patch::patch_nurbs_surface(payload, offset, old, new, scale)?,
             (_, geometry @ SurfaceGeometry::Solved(solved)) => {
-                let (_, values) = cadmpeg_parasolid::xt::encode::surface_values(
+                let values = cadmpeg_parasolid::xt::encode::surface_values(
                     geometry,
                     cadmpeg_parasolid::xt::encode::surface_reference(solved),
                     scale,
@@ -447,7 +447,7 @@ fn patch_curves(
                 CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(new)),
             ) => crate::brep::patch::patch_nurbs_curve(payload, offset, old, new, scale)?,
             (_, geometry) => {
-                let (_, values) = cadmpeg_parasolid::xt::encode::curve_values(
+                let values = cadmpeg_parasolid::xt::encode::curve_values(
                     geometry,
                     scale,
                     super::writer::XT_PRODUCT_LABEL,

@@ -90,7 +90,7 @@ fn a_shading_tessellation_writes_per_vertex_normals_that_read_back_exactly() {
     assert_eq!(surface.normals.as_deref(), Some(written.as_slice()));
     let psm = records
         .nodes()
-        .find(|node| node.kind() == super::PSM_MESH)
+        .find(|node| node.kind() == super::kind::PSM_MESH)
         .expect("one PSM mesh");
     assert_eq!(psm.byte("normal_type"), Some(super::VERTEX_NORMALS));
 }

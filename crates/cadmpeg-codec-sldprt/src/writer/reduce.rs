@@ -23,7 +23,7 @@ use cadmpeg_ir::source_fidelity::CodecDigests;
 use cadmpeg_ir::topology::loop_order::open_joints;
 use cadmpeg_ir::topology::Edge;
 use cadmpeg_ir::{Annotations, Exactness};
-use cadmpeg_parasolid::xt::encode::{NoConeRecord, OpaqueOmission};
+use cadmpeg_parasolid::xt::encode::{NoConeRecord, WritableModel};
 
 use crate::design_read::configurations::Configuration;
 use crate::loss::SldprtLossCode;
@@ -655,7 +655,8 @@ pub(super) fn unwritable_carriers(
     .collect())
 }
 
-pub(super) fn opaque_carriers(opaque: &OpaqueOmission) -> impl Iterator<Item = LossNote> {
+pub(super) fn restated_carriers(writable: &WritableModel<'_>) -> impl Iterator<Item = LossNote> {
+    let opaque = &writable.opaque;
     let faces = opaque
         .faces
         .iter()
@@ -673,6 +674,12 @@ pub(super) fn opaque_carriers(opaque: &OpaqueOmission) -> impl Iterator<Item = L
             "edge or edges have a curve the SLDPRT writer has no record for, and are written \
              without it",
             &opaque.edge_curves,
+        ),
+        note(
+            SldprtLossCode::WriterEdgeCurvesFitted,
+            "edge curve or curves state only a construction the SLDPRT writer has no record \
+             for, and are written as curves fitted to it within the model tolerance",
+            &writable.fitted_curves,
         ),
     ]
     .into_iter()

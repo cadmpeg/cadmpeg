@@ -25,7 +25,6 @@ use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, Identity, IdentityKey, IdentityKeyTail, LoopId, PointId,
     SurfaceId, VertexId,
 };
-use cadmpeg_ir::math::minimum;
 use cadmpeg_ir::topology::{
     Body, Coedge as IrCoedge, Edge, Face, FaceLoops, Loop, Point, Region, Sense, Shell, Vertex,
 };
@@ -43,6 +42,7 @@ use crate::xt::policy::{EmittedProjectionHost, IdentityCandidate, XtKeySources, 
 use cadmpeg_ir::eval::edge_range::{conic_angle_within, forward_arc, is_full_turn};
 use cadmpeg_ir::eval::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::nurbs::homogeneous::RANGE_ROUNDING;
 use cadmpeg_ir::geometry::pcurve::{image::CurveImage, PcurveGeometry};
 use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::units::FinitePoint3;
@@ -234,92 +234,51 @@ pub(crate) fn conic_edge_range(
     Some((forward_arc(ends)?, marker_reversed))
 }
 
-#[cfg(test)]
+/// The range between the parameters where `nurbs` passes within `allowance` of
+/// each endpoint, and whether the edge runs against it. A curve that passes an
+/// endpoint twice, or that has its seam nearest to it, states no range.
 pub(crate) fn nurbs_vertex_range(
-    ctx: &DecodeContext<'_>,
-    geometry: &CurveGeometry,
-    endpoints: [cadmpeg_ir::math::Point3; 2],
-    allowance: f64,
-) -> Result<Option<([f64; 2], bool, f64)>, cadmpeg_core::CodecError> {
-    let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = geometry else {
-        return Ok(None);
-    };
-    nurbs_vertex_range_ref(ctx, nurbs, endpoints, allowance)
-}
-
-pub(crate) fn nurbs_vertex_range_ref(
     ctx: &DecodeContext<'_>,
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     endpoints: [cadmpeg_ir::math::Point3; 2],
     allowance: f64,
-) -> Result<Option<([f64; 2], bool, f64)>, cadmpeg_core::CodecError> {
-    let cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } = nurbs.pole_rows() else {
-        return Ok(None);
-    };
-    let closed = matches!(
-        (points.first(), points.last()),
-        (Some(first), Some(last)) if first.get() == last.get()
-    );
-    let Some(domain) = nurbs_curve_parameter_domain(nurbs) else {
-        return Ok(None);
-    };
-    let [low, high] = domain.endpoints();
-    let mut breaks: Vec<f64> = nurbs.knots().as_slice().to_vec();
-    breaks.retain(|knot| (low..=high).contains(knot));
-    breaks.dedup();
+) -> Result<Option<([f64; 2], bool)>, cadmpeg_core::CodecError> {
+    let poles = nurbs.pole_rows();
+    let closed = poles.point_at(0) == poles.point_at(poles.count() - 1);
     let mut parameters = [0.0; 2];
-    let mut gap: f64 = 0.0;
     for (slot, target) in endpoints.into_iter().enumerate() {
-        let distance = |parameter: f64| {
-            evaluate::nurbs_curve_point(ctx, nurbs, parameter)
-                .map(|point| point.map_or(f64::INFINITY, |point| point.get().distance(target)))
-        };
-        let mut spans = Vec::with_capacity(breaks.len());
-        for pair in breaks.windows(2) {
-            let (a, b) = (pair[0], pair[1]);
-            let nearest = minimum::sampled(
-                [a, b],
-                NURBS_CACHE_SAMPLES_PER_SPAN,
-                NEAREST_REFINEMENTS,
-                f64::NEG_INFINITY,
-                distance,
-            )?;
-            spans.push(nearest.map_or((a, f64::INFINITY), |at| (at.parameter, at.value)));
-        }
-        let within = spans
-            .iter()
-            .map(|&(_, span_gap)| span_gap <= allowance)
-            .collect::<Vec<_>>();
-        let starts = (0..within.len())
-            .filter(|&index| within[index] && (index == 0 || !within[index - 1]))
-            .count();
-        let wraps = closed && within.len() > 1 && within[0] && within[within.len() - 1];
-        let runs = if wraps && starts > 1 {
-            starts - 1
-        } else {
-            starts
-        };
-        if runs != 1 {
-            return Ok(None);
-        }
-        let Some((nearest, &(parameter, span_gap))) = spans
-            .iter()
-            .enumerate()
-            .filter(|(_, &(_, span_gap))| span_gap <= allowance)
-            .min_by(|left, right| left.1 .1.total_cmp(&right.1 .1))
+        let Some((domain, mut candidates)) =
+            nurbs_minima_near(ctx, nurbs, target, allowance, true)?
         else {
             return Ok(None);
         };
-        if wraps && starts > 1 && (nearest == 0 || nearest + 1 == spans.len()) {
+        let [low, high] = domain;
+        candidates.sort_by(|left, right| left.0.total_cmp(&right.0));
+        let within = |&(_, squared): &(f64, f64)| squared <= allowance * allowance;
+        let passes = candidates
+            .chunk_by(|left, right| within(left) == within(right))
+            .filter(|pass| within(&pass[0]))
+            .count();
+        let seam = |at: f64| candidates.iter().any(|near| near.0 == at && within(near));
+        let around_seam = closed && passes > 1 && seam(low) && seam(high);
+        if passes - usize::from(around_seam) != 1 {
+            return Ok(None);
+        }
+        let Some(&(parameter, _)) = candidates
+            .iter()
+            .min_by(|left, right| left.1.total_cmp(&right.1))
+        else {
+            return Ok(None);
+        };
+        if around_seam && (parameter == low || parameter == high) {
             return Ok(None);
         }
         parameters[slot] = parameter;
-        gap = gap.max(span_gap);
     }
     let [start, end] = parameters;
     Ok(match start.partial_cmp(&end) {
-        Some(std::cmp::Ordering::Less) => Some(([start, end], false, gap)),
-        Some(std::cmp::Ordering::Greater) => Some(([end, start], true, gap)),
+        Some(std::cmp::Ordering::Less) => Some(([start, end], false)),
+        Some(std::cmp::Ordering::Greater) => Some(([end, start], true)),
         _ => None,
     })
 }
@@ -338,17 +297,6 @@ pub(crate) const INVERSE_PARAMETER_TOLERANCE: f64 = 1.0e-10;
 pub(crate) const INVERSE_ABSOLUTE_TOLERANCE_MM: f64 = 1.0e-6;
 
 pub(crate) const INVERSE_RELATIVE_TOLERANCE: f64 = 8.0 * f64::EPSILON;
-
-pub(crate) fn sampled_parameter_minima<F>(
-    knots: &[f64],
-    domain: [f64; 2],
-    objective: F,
-) -> Result<Option<Vec<(f64, f64)>>, cadmpeg_core::CodecError>
-where
-    F: FnMut(f64) -> Result<Option<f64>, cadmpeg_core::CodecError>,
-{
-    sampled_minima::sampled_parameter_minima_in(knots, domain, objective, |_| true)
-}
 
 pub(crate) fn unique_inverse_parameter(
     mut candidates: Vec<(f64, f64)>,
@@ -417,21 +365,6 @@ pub(crate) fn nurbs_parameter_at_point_with(
     target: cadmpeg_ir::math::Point3,
     prune: bool,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
-    let squared_distance = |parameter: f64| {
-        let Some(point) = evaluate::nurbs_curve_point(ctx, nurbs, parameter)? else {
-            return Ok(None);
-        };
-        Ok(Some(
-            (point.x - target.x).powi(2)
-                + (point.y - target.y).powi(2)
-                + (point.z - target.z).powi(2),
-        ))
-    };
-    let Some(domain) = nurbs_curve_parameter_domain(nurbs)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-    else {
-        return Ok(InverseResolution::NoMatch);
-    };
     let tolerance = match nurbs.pole_rows() {
         cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } => {
             inverse_coordinate_tolerance(
@@ -451,21 +384,64 @@ pub(crate) fn nurbs_parameter_at_point_with(
             )
         }
     };
-    let keep_span = |span: usize| {
-        !prune
-            || !cadmpeg_ir::eval::pole_box::PoleBox::of_curve_span(nurbs, span)
-                .is_some_and(|hull| hull.excludes(target, tolerance))
-    };
-    let Some(candidates) = sampled_minima::sampled_parameter_minima_in(
-        nurbs.knots(),
-        domain,
-        squared_distance,
-        keep_span,
-    )?
+    let Some((domain, candidates)) = nurbs_minima_near(ctx, nurbs, target, tolerance, prune)?
     else {
         return Ok(InverseResolution::NoMatch);
     };
     Ok(unique_inverse_parameter(candidates, tolerance, domain))
+}
+
+/// The domain of `nurbs`, and the parameter and squared distance of each sample
+/// and local minimum of its distance to `target`. With `prune`, a knot span
+/// whose pole box lies farther than `reach` gives none.
+fn nurbs_minima_near(
+    ctx: &DecodeContext<'_>,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    target: cadmpeg_ir::math::Point3,
+    reach: f64,
+    prune: bool,
+) -> Result<Option<([f64; 2], Vec<(f64, f64)>)>, cadmpeg_core::CodecError> {
+    let Some(domain) = nurbs_curve_parameter_domain(nurbs)
+        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+    else {
+        return Ok(None);
+    };
+    let candidates = sampled_minima::sampled_parameter_minima(
+        nurbs.knots(),
+        domain,
+        INVERSE_ABSOLUTE_TOLERANCE_MM,
+        |parameter| {
+            Ok(
+                evaluate::nurbs_curve_point(ctx, nurbs, parameter)?.map(|point| {
+                    (point.x - target.x).powi(2)
+                        + (point.y - target.y).powi(2)
+                        + (point.z - target.z).powi(2)
+                }),
+            )
+        },
+        |span| {
+            !prune
+                || !cadmpeg_ir::eval::pole_box::PoleBox::of_curve_span(nurbs, span)
+                    .is_some_and(|hull| hull.excludes(target, reach))
+        },
+    )?;
+    Ok(candidates.map(|candidates| (domain, candidates)))
+}
+
+/// Whether the part of `nurbs` over `range` keeps clear of the half turn of
+/// `form`, where the angle of a polar image jumps by a turn. Poles of weight
+/// zero or less do not bound their curve.
+fn misses_half_turn(
+    form: &RevolvedForm,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    range: [f64; 2],
+) -> bool {
+    let Ok(used) = nurbs.restricted(range, RANGE_ROUNDING) else {
+        return false;
+    };
+    used.weights()
+        .is_none_or(|weights| weights.iter().all(|weight| weight.get() > 0.0))
+        && matches!(form.spline_image(&used), Ok(Some(image)) if !image.meets_half_turn())
 }
 
 pub(crate) fn nurbs_edge_parameter_range(
@@ -733,7 +709,7 @@ fn ordered_on_workers<I: Sync, T: Send>(
     let permit = solves
         .filter(|_| workers > 1)
         .map(|shared| shared.fit_workers(workers));
-    let workers = permit.as_ref().map_or(workers, |lease| lease.count);
+    let workers = permit.as_ref().map_or(workers, |lease| lease.count());
     let schedule = if inputs.len() >= 8 {
         Schedule::at_once(workers)
     } else {
@@ -1026,6 +1002,9 @@ pub(crate) fn derive_cylindrical_pcurves_with_lookup(
                             _ => return Ok(CylindricalOutcome::Skip),
                         }
                     };
+                    if parameter_range.is_none_or(|range| !misses_half_turn(&form, nurbs, range)) {
+                        return Ok(CylindricalOutcome::Skip);
+                    }
                     PcurveGeometry::PolarNurbs { nurbs: polar }
                 }
                 _ => return Ok(CylindricalOutcome::Skip),

@@ -22,7 +22,7 @@ use crate::xt::issue::XtLoss;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::policy::EmittedProjectionHost;
 use crate::xt::project::{
-    bound_trim_range, closed_edge_curve_point, curve_sense, ends_along_curve,
+    bound_trim_range, closed_edge_curve_point, curve_sense, decoded_tolerance, ends_along_curve,
     ordered_curve_candidates, ordered_point_candidates, ring_bcurve_domain,
     synthesize_closed_edge_vertex, traverses_closed_curve_once, ClosedEdge, CurvePointCache,
 };

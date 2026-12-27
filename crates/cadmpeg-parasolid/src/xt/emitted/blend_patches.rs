@@ -17,10 +17,30 @@ use cadmpeg_ir::scalar::NonZeroReal;
 
 const CLOSURE_RELATIVE_TOLERANCE: f64 = f64::EPSILON * 1024.0;
 
+const MIN_HALF_TURN_GAP: f64 = 1.0e-6;
 const RING_GAP_SHARE: f64 = 0.125;
 const EXTENT_MARGIN: f64 = 0.05;
 
 pub(super) type SectionPoles = [[f64; 4]; 3];
+
+/// The section of a ball about `center` between its two contacts: the arc as
+/// one rational quadratic. `None` where the contacts lie half a turn apart.
+pub(super) fn section_arc(center: Point3, [first, last]: [Point3; 2]) -> Option<SectionPoles> {
+    let [to_first, to_last] = [first, last].map(|contact| contact.vector_from(center));
+    let angle = to_first.cross(to_last).norm().atan2(to_first.dot(to_last));
+    if !(angle.is_finite() && angle <= std::f64::consts::PI - MIN_HALF_TURN_GAP) {
+        return None;
+    }
+    let [first_radius, last_radius] = [to_first.norm(), to_last.norm()];
+    let bisector =
+        (to_first.scale(first_radius.recip()) + to_last.scale(last_radius.recip())).unit()?;
+    let weight = (0.5 * angle).cos();
+    let middle = center.translated(bisector, 0.5 * (first_radius + last_radius) / weight);
+    Some(
+        [(first, 1.0), (middle, weight), (last, 1.0)]
+            .map(|(pole, weight)| [pole.x * weight, pole.y * weight, pole.z * weight, weight]),
+    )
+}
 
 /// Whether the spline `nurbs` of a `spine` is closed over its `domain`: it is
 /// periodic, or its ends meet within rounding. `None` where an end has no

@@ -18,12 +18,12 @@ use cadmpeg_ir::codec::write::{
     ExportBody,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, PcurveId};
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::Presence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{MeshProperty, TessellationId};
 use cadmpeg_parasolid::xt::encode::{
-    mesh_bodies, part_structure, pcurve_kind, stated_tessellations, writable_model, CarrierFamily,
+    mesh_bodies, part_structure, stated_tessellations, writable_model, CarrierFamily,
     EmitterProfile, MeshBodies, OccurrenceAssumption, OccurrenceOmission, OmissionReason,
     OpaqueOmission, PartStructure, RestatedBodyKind, SchemaDiscriminant,
 };
@@ -101,37 +101,6 @@ const COVERAGE: ArenaDispositions = {
     }
 };
 
-fn without_extra_pcurve_uses(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<String>) {
-    if ir
-        .geometry
-        .coedges
-        .iter()
-        .all(|coedge| coedge.pcurves.len() <= 1)
-    {
-        return (ir, Vec::new());
-    }
-    let mut owned = ir.into_owned();
-    let kinds: BTreeMap<PcurveId, &'static str> = owned
-        .geometry
-        .pcurves
-        .iter()
-        .map(|pcurve| (pcurve.id.clone(), pcurve_kind(&pcurve.geometry)))
-        .collect();
-    let mut omitted = Vec::new();
-    for coedge in &mut owned.geometry.coedges {
-        let keep = coedge.pcurves.len().min(1);
-        for use_ in coedge.pcurves.drain(keep..) {
-            omitted.push(
-                kinds
-                    .get(&use_.pcurve)
-                    .map_or("unresolved", |kind| kind)
-                    .to_owned(),
-            );
-        }
-    }
-    (Cow::Owned(owned), omitted)
-}
-
 fn without_region_free_bodies(ir: &CadIr) -> (Cow<'_, CadIr>, Vec<String>) {
     let region_owners: BTreeSet<&BodyId> = ir
         .geometry
@@ -197,7 +166,6 @@ pub(crate) fn encode(
         ..
     } = mesh_bodies(&present)?;
     let (ir, omitted_bodies) = without_region_free_bodies(meshed.as_ref());
-    let (ir, extra_pcurves) = without_extra_pcurve_uses(ir);
     let ir = ir.as_ref();
     let profile = emitter_profile();
     let stated = stated_tessellations(ir);
@@ -250,10 +218,9 @@ pub(crate) fn encode(
         writable
             .omitted_pcurves
             .iter()
-            .map(|use_| use_.kind.clone())
-            .chain(extra_pcurves),
+            .map(|use_| use_.kind.clone()),
         "the transmit stream omits {} parameter-space curve use(s) that have no B-spline form \
-         on a coedge whose edge states a 3D curve or follow the first use of their coedge: {}",
+         on a coedge whose edge states a 3D curve or stand beside the one curve of their FIN: {}",
     ));
     if let Some(first) = writable.restated_blend_radii.first() {
         losses.push(XtLossCode::WriterBlendRadiusSignRestated.note(format!(
@@ -292,6 +259,13 @@ pub(crate) fn encode(
         "the transmit stream states {} polar parameter-space curve use(s) as B-curves fitted \
          on the same parameter, which no rational B-curve states exactly: {}",
     ));
+    if let Some(first) = writable.fitted_curves.first() {
+        losses.push(XtLossCode::WriterCurveFitted.note(format!(
+            "the transmit stream states {} edge curve(s) that have only a construction with no \
+             XT record as curves fitted to it within the model tolerance, first {first}",
+            writable.fitted_curves.len()
+        )));
+    }
     if let Some(first) = writable.vertex_intervals.first() {
         losses.push(XtLossCode::WriterEdgeIntervalFromVertices.note(format!(
             "the transmit stream states {} edge(s) with no interval on a degree-1 B-curve whose \
