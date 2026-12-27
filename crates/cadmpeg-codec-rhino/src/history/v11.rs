@@ -76,7 +76,7 @@ pub(crate) fn project(
     natives: &[PendingNative],
     ir: &CadIr,
 ) -> Result<Design, CodecError> {
-    let keys = record_keys(records);
+    let (keys, _) = record_keys(records);
     let ids = keys
         .iter()
         .map(|key| FeatureId::mint(feature_id_text(key)).map_err(CodecError::malformed))
