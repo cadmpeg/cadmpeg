@@ -259,8 +259,8 @@ fn extrusion_over_circle_directrix_receives_exact_nurbs_cache() {
     add_sheet(&mut ir, "circle-extrusion", 0.0);
     let directrix = CurveId::mint("catia:test:curve#circle").expect("id");
     let frame = OrthonormalFrame3::completing(
-        UnitVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("x"),
-        UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("y"),
+        UnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("x"),
+        UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("y"),
     )
     .expect("frame");
     let circle = CircleCurve::new(
@@ -272,7 +272,7 @@ fn extrusion_over_circle_directrix_receives_exact_nurbs_cache() {
         directrix.clone(),
         CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
     ));
-    let direction = FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction");
+    let direction = FiniteVector3::new(Vector3::new(1.0, 0.0, 0.0)).expect("direction");
     let definition = ProceduralSurfaceDefinition::Extrusion(ExtrusionSurfaceConstruction::legacy(
         directrix, None, direction, None, None,
     ));
@@ -281,5 +281,5 @@ fn extrusion_over_circle_directrix_receives_exact_nurbs_cache() {
     let fitted = cache(&ir, 0);
     assert!(fitted.cache_fit_tolerance().is_none());
     assert!(fitted.u_periodic());
-    assert!(point(fitted, 0.0, 0.0).distance(Point3::new(5.0, 0.0, 0.0)) <= 1.0e-9);
+    assert!(point(fitted, 0.0, 0.0).distance(Point3::new(0.0, 5.0, 0.0)) <= 1.0e-9);
 }

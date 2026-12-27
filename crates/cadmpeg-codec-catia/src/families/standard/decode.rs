@@ -3971,6 +3971,7 @@ fn collect_bezier_point_parameters(
     range: [f64; 2],
     point: Point3,
     tolerance: f64,
+    parameter_tolerance: f64,
     parameter_resolution: f64,
     parameters: &mut Vec<(f64, f64)>,
 ) -> Result<(), SearchBounded> {
@@ -4011,16 +4012,20 @@ fn collect_bezier_point_parameters(
 
     queue.push((Reverse(root_lower_bound.to_bits()), 0usize));
     let mut visited = 0usize;
+    let within = |best_t: f64, t: f64| (t * 0.5 - best_t * 0.5).abs() <= parameter_tolerance * 0.5;
+    let inside_best = |best: (f64, f64), span: [f64; 2]| {
+        best.1 <= tolerance && within(best.0, span[0]) && within(best.0, span[1])
+    };
     while let Some((Reverse(lower_bits), node_index)) = queue.pop() {
         visited += 1;
         if visited > MAX_BEZIER_SEARCH_NODES {
             return Err(SearchBounded);
         }
         let lower = f64::from_bits(lower_bits);
-        if lower > tolerance {
+        let node = &nodes[node_index];
+        if lower > tolerance || (inside_best(best, node.range) && lower > best.1) {
             continue;
         }
-        let node = &nodes[node_index];
         if node.depth >= 48 || node.range[1] - node.range[0] <= parameter_resolution {
             let position = midpoint(&node.control);
             let candidate = (
@@ -4043,7 +4048,7 @@ fn collect_bezier_point_parameters(
             (right, [middle, node.range[1]]),
         ] {
             let lower = lower_bound(&control);
-            if lower > tolerance {
+            if lower > tolerance || (inside_best(best, range) && lower > best.1) {
                 continue;
             }
             let position = midpoint(&control);
@@ -4171,6 +4176,7 @@ impl LimitCurvePointSearch {
                 range,
                 point,
                 self.tolerance,
+                self.parameter_tolerance,
                 self.parameter_resolution,
                 &mut parameters,
             )?;

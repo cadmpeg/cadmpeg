@@ -1848,6 +1848,20 @@ impl<'a> CarrierResolver<'a> {
                         }
                     }
                 }
+                if let (SolvedSurfaceGeometry::Plane(plane), ConsolidatedCarrierChart::Identity) =
+                    (&support_geom, &support_chart)
+                {
+                    let [a, b] = ends.map(|uv| plane.point(cadmpeg_ir::math::Point2::from(uv)));
+                    if let Ok(exact) = NurbsCurve::from_lanes(
+                        1,
+                        vec![range[0], range[0], range[1], range[1]],
+                        vec![a, b],
+                        None,
+                        false,
+                    ) {
+                        return Ok(Some((exact, None)));
+                    }
+                }
                 lift_chart_curve_to_3d(
                     self.ctx,
                     range,

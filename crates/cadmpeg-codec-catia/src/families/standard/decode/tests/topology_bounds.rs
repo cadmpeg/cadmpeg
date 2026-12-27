@@ -47,14 +47,14 @@ fn select_journal_plane_rejects_parallel_plane_at_different_offset() {
     use cadmpeg_ir::math::{Point3, Vector3};
     let approx = PlaneSurface::try_new(
         Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
         Vector3::new(1.0, 0.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
     )
     .expect("approx");
     let journal = PlaneSurface::try_new(
         Point3::new(0.0, 0.0, 10.0),
+        Vector3::new(0.0, 0.0, 1.0),
         Vector3::new(1.0, 0.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
     )
     .expect("journal");
     let chosen = super::super::select_journal_or_trim_plane(
