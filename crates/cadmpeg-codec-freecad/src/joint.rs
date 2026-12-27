@@ -251,7 +251,10 @@ pub(crate) mod tests {
                     let xml = format!(r#"<Property><Float value="{value}"/></Property>"#);
                     let mut property = scalar_property(type_name, &xml);
                     property.name = name.into();
-                    assert!(super::parameter(kind, &property).is_err());
+                    assert!(matches!(
+                        super::parameter(kind, &property),
+                        Err(cadmpeg_core::CodecError::Malformed(_))
+                    ));
                 }
             }
         }

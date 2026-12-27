@@ -4,6 +4,7 @@
 use std::f64::consts::PI;
 use std::fs;
 
+use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
 use cadmpeg_ir::eval::decode::pcurve_uv;
@@ -11,7 +12,7 @@ use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::geometry::analytic::{ConeSurface, SphereSurface};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
 use cadmpeg_ir::geometry::pcurve::{
-    LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
+    LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PlacedPcurve,
 };
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -23,13 +24,14 @@ use cadmpeg_ir::topology::{
     Edge, EdgeCarrier, EdgeEnds, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point, Sense,
     ShellMember, Vertex,
 };
-use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 
 use super::live::{freecad_cli_path, output_directory, run_script};
 use super::shapes::{archive_of, read_back};
+use crate::FcstdCodec;
 
 fn ring(coedges: &[&str]) -> LoopBoundary {
     let coedges = coedges
@@ -537,6 +539,23 @@ fn an_edge_without_a_curve_takes_it_from_its_faces() {
     let again = read_back(&ir);
     assert_eq!(again.faces.len(), ir.geometry.faces.len());
     assert!(again.edges.iter().all(|edge| edge.curve().is_some()));
+    let sampled = |ir: &CadIr| {
+        let plan = FcstdCodec.plan(EncodeInput::new(ir, None)).expect("a plan");
+        let losses = plan.report().losses.iter();
+        losses
+            .map(|loss| loss.code.local_code().to_owned())
+            .filter(|code| code.starts_with("geometry.edge-pcurve"))
+            .collect::<Vec<_>>()
+    };
+    let agreement = "geometry.edge-pcurve-agreement-sampled";
+    assert_eq!(sampled(&ir), [agreement]);
+    for pcurve in &mut ir.geometry.pcurves {
+        let basis = Box::new(pcurve.geometry.clone());
+        let placed = PlacedPcurve::try_new(basis, Transform2::identity()).expect("a placement");
+        pcurve.geometry = PcurveGeometry::Transformed(placed);
+    }
+    let fitted = "geometry.edge-pcurve-sampled-to-bspline";
+    assert_eq!(sampled(&ir), [agreement, fitted]);
 }
 
 #[test]

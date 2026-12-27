@@ -4,7 +4,9 @@
 use std::fmt::Write as _;
 
 use crate::native::joint::JointRecord;
-use crate::native::{AttachmentRecord, DrawingRecord, PropertyBody, PropertyRecord};
+use crate::native::{
+    AttachmentRecord, DrawingRecord, PropertyBody, PropertyRecord, SemanticAnnotationRecord,
+};
 use crate::test_support::test_archive::{assert_valid_document, decode_document};
 use crate::test_support::{charged_properties, native_arena, of_object, validate_native};
 use cadmpeg_ir::codec::DecodeResult;
@@ -325,4 +327,14 @@ fn a_damaged_attachment_property_leaves_the_placement() {
         assert!(record.supports.is_empty());
         assert_eq!(record.placement().expect("placement").rows()[0][3], 5.0);
     }
+}
+
+#[test]
+fn text_beside_the_element_of_a_value_does_not_hide_the_value() {
+    let label = r#"<Property name="LabelText" type="App::PropertyStringList">prefix<StringList count="1"><String value="NOTE"/></StringList></Property>"#;
+    let result = decode(&[("App::Annotation", "Note", label)]);
+    assert!(charged_properties(&result, GIVEN_UP).is_empty());
+    let records: Vec<SemanticAnnotationRecord> = native_arena(result.ir(), "annotations");
+    let [record] = <[SemanticAnnotationRecord; 1]>::try_from(records).expect("one annotation");
+    assert_eq!(record.text, ["NOTE"]);
 }
