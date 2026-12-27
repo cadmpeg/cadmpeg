@@ -1421,7 +1421,7 @@ fn picked(
                     .map(|over| (point, over)),
             );
         }
-        readings.push((read.len() == asked, read));
+        readings.push((asked > 0 && read.len() == asked, read));
     }
     let columns = readings
         .iter()
