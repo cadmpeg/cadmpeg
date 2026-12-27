@@ -328,7 +328,7 @@ fn publication_witness_body_rescopes_edge_ends_and_skin_surface_path() {
                                 "trailing_parameter": 0.0,
                                 "formula": { "kind": "null" },
                                 "parameter_curve": "test:model:curve#1",
-                                "discontinuities": [],
+                                "discontinuities": [[], [], [], [], [], []],
                                 "discontinuity_flag": false
                             }
                         }
@@ -431,7 +431,7 @@ fn schema_free_text_fields_under_design_and_process_are_covered() {
     let schema = crate::give_up::restate::Schema::cadir().unwrap();
 
     // Every arena of Design and Process has a schema entry (except NameTable, rescoped explicitly).
-    for home in ["Design", "Process"] {
+    for home in ["design", "process"] {
         let props = schema_json["properties"][home]
             .get("$ref")
             .and_then(Value::as_str)
@@ -441,7 +441,7 @@ fn schema_free_text_fields_under_design_and_process_are_covered() {
             .and_then(Value::as_object)
             .expect("home properties");
         for field in props.keys() {
-            if home == "Design" && field == "names" {
+            if home == "design" && field == "names" {
                 continue;
             }
             assert!(

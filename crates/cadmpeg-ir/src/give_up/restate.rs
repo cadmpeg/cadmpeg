@@ -227,10 +227,10 @@ impl Schema {
                         .into_iter()
                         .map(|(key, child)| {
                             let listed = properties.is_some_and(|p| p.contains_key(&key));
-                            let next = if !listed {
-                                moved(&key).unwrap_or(key)
-                            } else {
+                            let next = if listed {
                                 key
+                            } else {
+                                moved(&key).unwrap_or(key)
                             };
                             (next, child)
                         })
