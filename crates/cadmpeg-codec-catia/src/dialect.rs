@@ -12,7 +12,7 @@
 //! CATIA's storage families carry no version number: they are recognized from
 //! container shape, a reconstructed B-rep stream, spine markers, table
 //! delimiters, and a record-family census — all read by
-//! [`crate::container::scan_bytes`] before any parse strategy is chosen.
+//! [`crate::families::scan::FamilyScan::read`] before any parse strategy is chosen.
 //! So unlike IGES, identity is not a declaration that can be wrong; the file
 //! either exhibits a family's invariants or it does not.
 //!
@@ -157,8 +157,11 @@ fn declared(
     Ok(declared)
 }
 
-pub(crate) fn classify(scan: &ContainerScan) -> Result<DialectMatch, cadmpeg_core::CodecError> {
-    Ok(matched(scan.variant).with_declared(declared(scan)?))
+pub(crate) fn classify(
+    scan: &ContainerScan,
+    variant: Variant,
+) -> Result<DialectMatch, cadmpeg_core::CodecError> {
+    Ok(matched(variant).with_declared(declared(scan)?))
 }
 
 #[cfg(test)]

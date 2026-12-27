@@ -74,8 +74,6 @@ use crate::design::operation::ReadOperation;
 use crate::design::stored::StoredParameter;
 use crate::loss::FreecadLossCode;
 
-const PROFILE_NORMAL_PARALLEL_TOLERANCE: f64 = 1e-9;
-
 fn along_line(
     input: &mut ConstructionInput,
     selection: &ReadSelection,
@@ -128,9 +126,8 @@ fn stated_boolean(op: ReadBoolean, anchor: &Anchor) -> Boolean {
 
 fn unread<O: MemberOrder>(native: Option<&str>, anchor: &Anchor) -> Selection<O> {
     Selection {
-        at: anchor.clone(),
-        picks: Picks::Unread,
         native: native.and_then(|name| vec![name.to_owned()].try_into().ok()),
+        ..Selection::new(anchor.clone(), Picks::Unread)
     }
 }
 
@@ -149,11 +146,10 @@ fn picked(
     target: PickTarget,
     anchor: &Anchor,
 ) -> Selection<cadmpeg_ir::design::selection::Ordered> {
-    Selection {
-        at: anchor.clone(),
-        picks: Picks::Named(Members::new(vec![pick(target, None)]).unwrap_or_default()),
-        native: None,
-    }
+    Selection::new(
+        anchor.clone(),
+        Picks::Named(Members::new(vec![pick(target, None)]).unwrap_or_default()),
+    )
 }
 
 pub(super) type Parameters<'a> = BTreeMap<(&'a FeatureId, &'a str), Vec<&'a DesignParameter>>;
@@ -254,10 +250,10 @@ impl Context<'_> {
     }
 }
 
-pub(super) fn project(
-    feature: &ReadFeature,
+pub(super) fn project<'a>(
+    feature: &'a ReadFeature,
     ordered: bool,
-    context: &Context<'_>,
+    context: &'a Context<'a>,
     losses: &mut Vec<LossNote>,
 ) -> Option<(FeatureOperation, bool)> {
     let stating = &Stating {
@@ -332,9 +328,9 @@ pub(super) fn project(
     Some(stated)
 }
 
-pub(super) fn unfold(
-    feature: &ReadFeature,
-    context: &Context<'_>,
+pub(super) fn unfold<'a>(
+    feature: &'a ReadFeature,
+    context: &'a Context<'a>,
     losses: &mut Vec<LossNote>,
 ) -> Option<FeatureOperation> {
     let ReadOperation::BendWall(read) = &feature.operation else {
@@ -651,8 +647,7 @@ impl Stating<'_> {
                     relation: Relation::Coincident,
                 }),
                 reference: Some(InputReference::Picks(picks)),
-                value: None,
-                reversed: None,
+                ..ConstructionInput::new()
             }],
             after: Vec::new(),
             solution: None,
@@ -849,10 +844,8 @@ impl Stating<'_> {
         if let Picks::Named(picks) = &selection.picks {
             let [only] = picks.as_slice() else {
                 let input = ConstructionInput {
-                    role: None,
                     reference: Some(InputReference::Picks(selection)),
-                    value: None,
-                    reversed: None,
+                    ..ConstructionInput::new()
                 };
                 return Construction::new(vec![input], resolved);
             };

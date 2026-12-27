@@ -9,9 +9,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
-use crate::decode::uniqueness::exactly_one;
 use crate::psb;
 use crate::scalar;
+use crate::uniqueness::{all_equal, exactly_one};
 
 use super::corner::{corner, Carrier};
 use super::entity::{generated_class_200_source_entity_ids, FeatureEntityTable};
@@ -614,14 +614,13 @@ impl FeatureOrderTable {
 
     fn only_partner(&self, key: u32, pair: impl Fn(&FeatureOrderRow) -> (u32, u32)) -> Option<u32> {
         self.is_complete().then_some(())?;
-        let mut partners = self
-            .rows
-            .iter()
-            .map(pair)
-            .filter(|&(candidate, _)| candidate == key)
-            .map(|(_, partner)| partner);
-        let partner = partners.next()?;
-        partners.all(|other| other == partner).then_some(partner)
+        all_equal(
+            self.rows
+                .iter()
+                .map(pair)
+                .filter(|&(candidate, _)| candidate == key)
+                .map(|(_, partner)| partner),
+        )
     }
 }
 
@@ -6505,10 +6504,10 @@ fn definitions_in_ranges(
             None => None,
         };
         let owner_feature_id = owner_override.or_else(|| {
-            let mut ids = contextual_references(payload, start, end, b"feat_id", b"gsec2d_ptr")
-                .map(|(_, id)| id);
-            let first = ids.next()?;
-            ids.all(|id| id == first).then_some(first)
+            all_equal(
+                contextual_references(payload, start, end, b"feat_id", b"gsec2d_ptr")
+                    .map(|(_, id)| id),
+            )
         });
         let body = payload[start..end].to_vec();
         result.push(FeatureDefinition {
@@ -6831,7 +6830,7 @@ pub(crate) fn bind_definition_owners(
         else {
             continue;
         };
-        let mut owners = geometry_tables
+        let owners = geometry_tables
             .iter()
             .filter(|table| {
                 table
@@ -6840,12 +6839,9 @@ pub(crate) fn bind_definition_owners(
                     .is_some_and(|ids| ids.contains(&sketch_plane))
             })
             .map(|table| table.feature_id);
-        let Some(owner) = owners.next() else {
+        let Some(owner) = all_equal(owners) else {
             continue;
         };
-        if owners.any(|candidate| candidate != owner) {
-            continue;
-        }
         definition.identity = DefinitionIdentity::Parsed {
             schema_id: definition.identity.schema_id(),
             owner_feature_id: Some(owner),
@@ -6896,15 +6892,11 @@ fn matched_section_owners(
         }
         candidates.push(owners);
     }
-    let mut definitions_per_owner = BTreeMap::new();
-    for owner in candidates.iter().flatten() {
-        *definitions_per_owner.entry(*owner).or_insert(0usize) += 1;
-    }
+    let unique_owners = cadmpeg_core::decode::unique_keys(candidates.iter().flatten().copied());
     candidates
         .iter()
         .map(|owners| {
-            exactly_one(owners.iter().copied())
-                .filter(|owner| definitions_per_owner.get(owner) == Some(&1))
+            exactly_one(owners.iter().copied()).filter(|owner| unique_owners.contains(owner))
         })
         .collect()
 }
@@ -6972,13 +6964,12 @@ pub(crate) fn bind_section_owners(
     {
         claimed_owner_ids.insert(owner);
     }
-    let mut definitions_per_plane = BTreeMap::new();
-    for plane_id in definitions.iter().filter_map(|definition| {
-        (definition.identity.owner_feature_id().is_none() && in_section_range(definition.offset))
+    let unique_planes =
+        cadmpeg_core::decode::unique_keys(definitions.iter().filter_map(|definition| {
+            (definition.identity.owner_feature_id().is_none()
+                && in_section_range(definition.offset))
             .then_some(definition.section_3d.as_ref()?.sketch_plane_entity_id?)
-    }) {
-        *definitions_per_plane.entry(plane_id).or_insert(0usize) += 1;
-    }
+        }));
     let mut ordered_operations = operations.iter().collect::<Vec<_>>();
     ordered_operations
         .as_mut_slice()
@@ -6996,7 +6987,7 @@ pub(crate) fn bind_section_owners(
         else {
             continue;
         };
-        if definitions_per_plane.get(&plane_id) != Some(&1) {
+        if !unique_planes.contains(&plane_id) {
             continue;
         }
         let owner_id = plane_id - 2;
@@ -7041,21 +7032,15 @@ pub(crate) fn name_definitions_by_owner(
         } => owner_feature_id,
         DefinitionIdentity::Parsed { .. } | DefinitionIdentity::BoundOwner { .. } => None,
     };
-    let mut uses = BTreeMap::new();
-    for definition in &definitions {
+    let used_once = cadmpeg_core::decode::unique_keys(definitions.iter().flat_map(|definition| {
         let identity = definition.identity;
-        for number in [Some(identity.id()), identity.owner_feature_id()]
-            .into_iter()
-            .flatten()
-        {
-            *uses.entry(number).or_insert(0usize) += 1;
-        }
-    }
+        std::iter::once(identity.id()).chain(identity.owner_feature_id())
+    }));
     for definition in &mut definitions {
         let Some(owner) = unnamed_owner(definition.identity) else {
             continue;
         };
-        if uses.get(&owner) == Some(&1) {
+        if used_once.contains(&owner) {
             definition.identity = DefinitionIdentity::BoundOwner {
                 schema_id: None,
                 owner_feature_id: owner,

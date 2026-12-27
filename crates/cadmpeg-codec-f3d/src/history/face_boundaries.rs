@@ -3,9 +3,10 @@
 
 use super::body_closures::stable_ref;
 use super::face_resolution::effective_faces;
-use super::loop_index::LoopIndex;
 use super::topology_cache::TopologyQueryCache;
 use super::topology_rows::surface_of_face;
+use cadmpeg_f3d_native::history_records::face_points::LazyFaceBoundaries;
+use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -13,8 +14,8 @@ pub(super) fn face_changes_across_state_chain(
     history: &AsmHistory,
     state: &AsmDeltaState,
     previous_state_id: i64,
-) -> Option<HashSet<i64>> {
-    let mut changed = HashSet::new();
+) -> Option<FastSet<i64>> {
+    let mut changed = FastSet::default();
     for transition in history.interval(state, previous_state_id)?.transitions() {
         for face in transition
             .topology
@@ -44,7 +45,7 @@ pub(super) fn leaves_face_unchanged<'a>(
         .iter()
         .filter(|binding| binding.entity == face)
         .map(|binding| binding.carrier)
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     let edges = topology_queries
         .boundaries
         .get(
@@ -52,7 +53,7 @@ pub(super) fn leaves_face_unchanged<'a>(
             cadmpeg_f3d_native::history_records::face_points::FaceBoundaries::new,
         )
         .stated_edges(face)
-        .collect::<HashSet<_>>();
+        .collect::<FastSet<_>>();
     history
         .interval(state, previous_state_id)
         .is_some_and(|interval| {
@@ -77,8 +78,8 @@ pub(super) fn face_deletions_across_state_chain(
     history: &AsmHistory,
     state: &AsmDeltaState,
     previous_state_id: i64,
-) -> Option<HashSet<i64>> {
-    let mut deleted = HashSet::new();
+) -> Option<FastSet<i64>> {
+    let mut deleted = FastSet::default();
     let interval = history.interval(state, previous_state_id)?;
     for transition in interval.transitions().rev() {
         let faces = &transition.topology.faces;
@@ -112,8 +113,8 @@ pub(super) fn face_turnover_across_state_chain(
 
 #[derive(Debug, PartialEq)]
 pub(super) struct EdgeChanges {
-    pub(super) deleted: HashSet<i64>,
-    pub(super) updated: HashSet<i64>,
+    pub(super) deleted: FastSet<i64>,
+    pub(super) updated: FastSet<i64>,
 }
 
 pub(super) fn edge_changes_across_state_chain(
@@ -121,8 +122,8 @@ pub(super) fn edge_changes_across_state_chain(
     state: &AsmDeltaState,
     previous_state_id: i64,
 ) -> Option<EdgeChanges> {
-    let mut deleted = HashSet::new();
-    let mut updated = HashSet::new();
+    let mut deleted = FastSet::default();
+    let mut updated = FastSet::default();
     for transition in history.interval(state, previous_state_id)?.transitions() {
         for edge in &transition.topology.edges.deleted {
             deleted.insert(*edge);
@@ -192,30 +193,32 @@ pub(super) fn face_boundary_contexts_for_slots<'a>(
 ) -> Vec<
     cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalFaceBoundaryContext,
 > {
-    let index = topology_queries.loops.get(topology, LoopIndex::new);
+    let index = topology_queries
+        .loops
+        .get(topology, LazyFaceBoundaries::new);
     let edge_endpoints = topology_queries
         .endpoints
         .get(topology, super::topology_cache::endpoint_index);
     let mut contexts = Vec::new();
     'faces: for face_slot in face_slots {
-        let Some(face_loops) = index.face_loops(*face_slot) else {
+        let Some(face_loops) = index.face_loops.sole(*face_slot) else {
             continue;
         };
         let mut loops = Vec::new();
-        for loop_slot in face_loops {
-            let Some(loop_coedges) = index.loop_coedges(*loop_slot) else {
+        for loop_slot in &face_loops.member_refs {
+            let Some(loop_coedges) = index.loop_coedges.sole(*loop_slot) else {
                 continue 'faces;
             };
             let mut coedges = Vec::new();
-            for coedge_slot in loop_coedges {
-                let Some(edge_slot) = index.coedge_edge(*coedge_slot) else {
+            for coedge_slot in &loop_coedges.member_refs {
+                let Some(coedge) = index.coedges.sole(*coedge_slot) else {
                     continue 'faces;
                 };
 
                 coedges.push(
                     cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopCoedge {
                         coedge_slot: *coedge_slot,
-                        edge_slot,
+                        edge_slot: coedge.edge,
                     },
                 );
             }
@@ -243,7 +246,7 @@ pub(super) fn historical_loop_boundary(
     coedges: Vec<
         cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopCoedge,
     >,
-    index: &LoopIndex<'_>,
+    index: &LazyFaceBoundaries,
     edge_endpoints: &super::topology_cache::EdgeEndpoints,
 ) -> cadmpeg_f3d_native::records::topology::historical_context::DesignHistoricalLoopBoundary {
     use cadmpeg_f3d_native::records::topology::historical_context::{
@@ -279,24 +282,24 @@ pub(super) fn historical_loop_boundary(
     }
     let mut points = Vec::new();
     for vertex in &vertices {
-        let Some(point_slot) = index.vertex_point(vertex.vertex_slot) else {
+        let Some(binding) = index.vertices.points.sole(vertex.vertex_slot) else {
             return DesignHistoricalLoopBoundary::Vertices(vertices);
         };
 
         points.push(DesignHistoricalLoopPoint {
             vertex: vertex.clone(),
-            point_slot,
+            point_slot: binding.carrier,
         });
     }
     let mut positions = Vec::new();
     for point in &points {
-        let Some(position) = index.point_position(point.point_slot) else {
+        let Some(row) = index.vertices.positions.sole(point.point_slot) else {
             return DesignHistoricalLoopBoundary::Points(points);
         };
 
         positions.push(DesignHistoricalLoopPosition {
             point: point.clone(),
-            position,
+            position: row.position,
         });
     }
     DesignHistoricalLoopBoundary::Positions(positions)
@@ -307,7 +310,7 @@ pub(super) fn preceding_support_face_slots(
     result_topology: &AsmHistoricalTopology,
     preceding_topology: &AsmHistoricalTopology,
 ) -> Vec<i64> {
-    let mut preceding_faces = HashSet::new();
+    let mut preceding_faces = FastSet::default();
     for face in &preceding_topology.faces {
         preceding_faces.insert(*face);
     }
@@ -345,7 +348,7 @@ pub(crate) struct FaceBoundaryArena {
         String,
         cadmpeg_f3d_native::records::topology::historical_context::AsmFaceBoundary,
     >,
-    pub(super) incomplete: HashSet<String>,
+    pub(super) incomplete: FastSet<String>,
 }
 
 impl FaceBoundaryArena {
@@ -501,7 +504,7 @@ pub(super) fn edge_recipe_reference_context_by<'a, S: std::hash::BuildHasher>(
         .copied()
         .filter(|edge| changed_edges.contains(edge))
         .collect::<Vec<_>>();
-    let mut support_edges = HashSet::new();
+    let mut support_edges = FastSet::default();
     for edge in preceding_support_face_boundary_ids
         .iter()
         .filter_map(|id| face_boundaries.records.get(id))

@@ -13,6 +13,7 @@
 //! record then names no single face, and each piece is named as a piece of the
 //! face it came from.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
@@ -29,8 +30,10 @@ use cadmpeg_ir::ids::FaceId;
 use cadmpeg_core::text::NonBlankString;
 
 use crate::autograph::{Autograph, FaceCode, FaceRecord, Target, EXTRUSION_KIND, REVOLUTION_KIND};
-use crate::design::mint;
-use crate::history::{Curve, Frame, History, Operation};
+use crate::frame::Frame;
+use crate::history::{History, Operation};
+use crate::ids::mint;
+use crate::sketch::Curve;
 
 const AUTOGRAPH_ATTRIBUTE: &str = "Autograph-Alibre-attrib";
 const STATE_ATTRIBUTE: &str = "StateID-Alibre-attrib";
@@ -222,7 +225,7 @@ fn face_attributes<'a>(
         .attributes
         .iter()
         .filter(move |attribute| attribute.name == name)
-        .filter(|attribute| attribute.target.path.is_none() && attribute.target.state.is_none())
+        .filter(|attribute| attribute.target.current().is_some())
         .filter_map(
             |attribute| match (&attribute.target.entity, attribute.values.last()) {
                 (AttributeTarget::Face(face), Some(Some(value))) => Some((face, value)),
@@ -366,17 +369,13 @@ impl Selections {
                 },
             );
         }
-        let mut seen = BTreeSet::new();
-        let mut repeated = BTreeSet::new();
-        for entry in named.values() {
-            if !seen.insert(&entry.name) {
-                repeated.insert(entry.name.clone());
-            }
-        }
-        drop(seen);
+        let repeated = cadmpeg_core::decode::repeated_keys(named.values().map(|entry| &entry.name))
+            .into_iter()
+            .cloned()
+            .collect::<BTreeSet<_>>();
         named.retain(|_, entry| !repeated.contains(&entry.name));
         let mut split_candidates: BTreeMap<u32, UnsplitFace> = BTreeMap::new();
-        let mut split_name_counts: BTreeMap<TopoName, usize> = BTreeMap::new();
+        let mut split_names: BTreeMap<TopoName, Option<()>> = BTreeMap::new();
         for (&record, accum) in &split_acc {
             if !accum.valid || unsplit_seen.contains(&record) {
                 continue;
@@ -391,7 +390,7 @@ impl Selections {
             if repeated.contains(&name) || named.values().any(|entry| entry.name == name) {
                 continue;
             }
-            *split_name_counts.entry(name.clone()).or_insert(0) += 1;
+            cadmpeg_core::decode::insert_unique(&mut split_names, name.clone(), ());
             split_candidates.insert(
                 record,
                 UnsplitFace {
@@ -407,7 +406,7 @@ impl Selections {
             .map(|(record, accum)| {
                 let before_split = split_candidates
                     .remove(&record)
-                    .filter(|candidate| split_name_counts.get(&candidate.name) == Some(&1));
+                    .filter(|candidate| split_names.get(&candidate.name) == Some(&Some(())));
                 (
                     record,
                     SplitBase {
@@ -445,17 +444,15 @@ impl Selections {
     }
 
     fn planes(ir: &CadIr) -> BTreeMap<&FaceId, ([f64; 3], [f64; 3])> {
-        let surfaces: BTreeMap<_, _> = ir
-            .geometry
-            .surfaces
-            .iter()
-            .map(|surface| (&surface.id, &surface.geometry))
-            .collect();
+        let records = TopologyRecords::new(&ir.geometry);
         ir.geometry
             .faces
             .iter()
             .filter_map(|face| {
-                let geometry = surfaces.get(&face.surface)?.solved()?;
+                let geometry = records
+                    .surfaces(face.surface.as_str())
+                    .map(|surface| &surface.geometry)?
+                    .solved()?;
                 let SolvedSurfaceGeometry::Plane(plane) = geometry else {
                     return None;
                 };
@@ -481,6 +478,7 @@ impl Selections {
                     NameEntry {
                         name: Some(entry.name.clone()),
                         native: native(&entry.native),
+                        ..NameEntry::new()
                     },
                 )
             })

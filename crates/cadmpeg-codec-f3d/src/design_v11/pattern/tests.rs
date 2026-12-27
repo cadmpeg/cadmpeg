@@ -234,22 +234,13 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
 fn pattern_feature(id: FeatureId) -> Feature {
     use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
     Feature {
-        unstated: None,
-        id,
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::unresolved(OperationFamily::Pattern),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
         native_ref: cadmpeg_ir::native::native_record_id(
             "f3d:Design/BulkStream.dat:design-parameter-scope#10",
         ),
+        ..Feature::new(
+            id,
+            FeatureDefinition::new(FeatureOperation::unresolved(OperationFamily::Pattern)),
+        )
     }
 }
 
@@ -339,7 +330,7 @@ fn circular_pattern_count_keeps_its_integer_kind() {
 #[test]
 fn a_sketch_circular_pattern_types_its_count_as_an_integer() {
     use crate::design::sketches::{
-        SketchCircularPattern, SketchCircularPatternInstance, SketchConstraint,
+        CircularStep, SketchCircularPattern, SketchCircularPatternInstance, SketchConstraint,
         SketchConstraintDefinition, Sketches,
     };
     use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
@@ -376,6 +367,7 @@ fn a_sketch_circular_pattern_types_its_count_as_an_integer() {
                 pattern: SketchCircularPattern {
                     center: entity("center"),
                     angle: Angle::FULL_TURN,
+                    step: CircularStep::PerInstance,
                     angle_parameter: None,
                     count_parameter: Some(parameters[0].id.clone()),
                     seed: vec![entity("seed")],

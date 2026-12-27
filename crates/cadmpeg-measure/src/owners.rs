@@ -5,11 +5,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{Curve, ProceduralSurface, Surface};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, ShellId};
-use cadmpeg_ir::index::{FastBuildHasher, ModelIndex, StandardIndex};
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Region, Shell, Vertex};
+use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
+use cadmpeg_ir::topology::owners::BodyOwners;
+use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Shell, Vertex};
 use cadmpeg_ir::CadIr;
+
+use crate::checked_fit::CheckedFit;
 
 pub(crate) enum IndexRef<'a, 'ir> {
     Owned(Box<ModelIndex<'ir>>),
@@ -32,8 +37,7 @@ pub(crate) struct Owners<'a, 'ir> {
     pub(crate) ir: &'ir CadIr,
     pub(crate) index: IndexRef<'a, 'ir>,
     inner: std::sync::Arc<OwnerIndex<'ir>>,
-    pub(crate) sampled:
-        Option<&'ir BTreeMap<String, (cadmpeg_ir::geometry::SolvedSurfaceGeometry, f64)>>,
+    pub(crate) sampled: Option<&'ir BTreeMap<String, CheckedFit>>,
 }
 impl<'ir> std::ops::Deref for Owners<'_, 'ir> {
     type Target = OwnerIndex<'ir>;
@@ -43,6 +47,7 @@ impl<'ir> std::ops::Deref for Owners<'_, 'ir> {
 }
 #[derive(Default)]
 pub(crate) struct OwnerIndex<'ir> {
+    pub(crate) body_owners: BodyOwners<'ir>,
     pub(crate) surface_faces: crate::FastMap<&'ir str, Vec<&'ir Face>>,
     edge_coedges: HashMap<&'ir str, Vec<&'ir Coedge>, FastBuildHasher>,
     body_edges: BTreeMap<&'ir str, Vec<&'ir str>>,
@@ -54,7 +59,7 @@ pub(crate) struct OwnerIndex<'ir> {
 impl<'a, 'ir> Owners<'a, 'ir> {
     pub(crate) fn with_samples<'s>(
         &'s self,
-        sampled: &'s BTreeMap<String, (cadmpeg_ir::geometry::SolvedSurfaceGeometry, f64)>,
+        sampled: &'s BTreeMap<String, CheckedFit>,
     ) -> Owners<'s, 's> {
         Owners {
             ir: self.ir,
@@ -84,6 +89,7 @@ impl<'a, 'ir> Owners<'a, 'ir> {
             inner: std::sync::Arc::default(),
         };
         let mut maps = OwnerIndex {
+            body_owners: geometry.body_owners(),
             surface_faces: crate::fast_map(),
             edge_coedges: HashMap::with_capacity_and_hasher(
                 geometry.edges.len(),
@@ -115,44 +121,38 @@ impl<'a, 'ir> Owners<'a, 'ir> {
             maps.body_vertices.insert(id, Vec::new());
             maps.body_faces.insert(id, Vec::new());
         }
+        let body_index = BodyIndex::new(geometry);
         for shell in &geometry.shells {
-            let Some(body) = owners.shell_body(shell.id.as_str()) else {
+            let Some(body) = maps.body_owners.of_shell(&shell.id).map(BodyId::as_str) else {
                 continue;
             };
-            let mut shell_edges = Vec::new();
-            let mut shell_faces = Vec::new();
-            let mut shell_vertices = Vec::new();
-            for face in owners.stated_shell_faces(&shell.id) {
-                shell_faces.push(face.id.as_str());
-                for loop_id in face.loops.stated() {
-                    let Some(face_loop) = owners.loop_(loop_id.as_str()) else {
-                        continue;
-                    };
-                    shell_vertices
-                        .extend(face_loop.vertices().map(cadmpeg_ir::ids::VertexId::as_str));
-                    for coedge in face_loop.coedges() {
-                        let Some(coedge) = owners.coedge(coedge.as_str()) else {
-                            continue;
-                        };
-                        shell_edges.push(coedge.edge.as_str());
-                    }
+            let mut faces = Vec::new();
+            let mut edges = Vec::new();
+            let mut vertices = Vec::new();
+            body_index.walk(UsedRecord::Shell(&shell.id), |record| match record {
+                UsedRecord::Face(id) => {
+                    faces.push(id.as_str());
+                    true
                 }
-            }
-            shell_edges.extend(shell.wire_edges().map(cadmpeg_ir::ids::EdgeId::as_str));
-            shell_vertices.extend(shell.free_vertices().map(cadmpeg_ir::ids::VertexId::as_str));
-            for &edge_id in &shell_edges {
-                if let Some(edge) = owners.edge(edge_id) {
-                    shell_vertices.extend(edge.vertices().map(cadmpeg_ir::ids::VertexId::as_str));
+                UsedRecord::Edge(id) => {
+                    edges.push(id.as_str());
+                    true
                 }
-            }
-            if let Some(list) = maps.body_faces.get_mut(body) {
-                list.extend(shell_faces);
-            }
-            if let Some(list) = maps.body_edges.get_mut(body) {
-                list.extend(shell_edges);
-            }
-            if let Some(list) = maps.body_vertices.get_mut(body) {
-                list.extend(shell_vertices);
+                UsedRecord::Vertex(id) => {
+                    vertices.push(id.as_str());
+                    false
+                }
+                UsedRecord::Coedge(_) | UsedRecord::Loop(_) | UsedRecord::Shell(_) => true,
+                _ => false,
+            });
+            for (lists, found) in [
+                (&mut maps.body_faces, faces),
+                (&mut maps.body_edges, edges),
+                (&mut maps.body_vertices, vertices),
+            ] {
+                if let Some(list) = lists.get_mut(body) {
+                    list.extend(found);
+                }
             }
         }
         for list in maps.body_faces.values_mut() {
@@ -178,10 +178,6 @@ impl<'a, 'ir> Owners<'a, 'ir> {
 
     pub(crate) fn body(&self, id: &str) -> Option<&'ir Body> {
         self.index.bodies(id, StandardIndex)
-    }
-
-    pub(crate) fn region(&self, id: &str) -> Option<&'ir Region> {
-        self.index.regions(id, StandardIndex)
     }
 
     pub(crate) fn shell(&self, id: &str) -> Option<&'ir Shell> {
@@ -233,12 +229,7 @@ impl<'a, 'ir> Owners<'a, 'ir> {
     /// a partial face, where no volume or closure is stated (§5.6, Unstated
     /// children).
     pub(crate) fn complete_body_shells(&self, body: &BodyId) -> Option<Vec<&'ir [ShellId]>> {
-        let children = self.index.child_lists();
-        children
-            .complete_body_regions(body)?
-            .iter()
-            .map(|region| children.complete_shells(region))
-            .collect()
+        self.index.child_lists().complete_body_shells(body)
     }
 
     pub(crate) fn curve_cache_fit(&self, curve: &Curve) -> Option<f64> {
@@ -262,14 +253,9 @@ impl<'a, 'ir> Owners<'a, 'ir> {
             .map(|point| point.position().get())
     }
 
-    pub(crate) fn shell_body(&self, shell: &str) -> Option<&'ir str> {
-        let shell = self.shell(shell)?;
-        let region = self.region(shell.region.as_str())?;
-        Some(self.body(region.body.as_str())?.id.as_str())
-    }
-
     pub(crate) fn face_body(&self, face: &Face) -> Option<&'ir str> {
-        self.shell_body(face.shell.as_str())
+        let body = self.body_owners.of_face(face)?;
+        Some(self.body(body.as_str())?.id.as_str())
     }
 
     pub(crate) fn coedge_face(&self, coedge: &Coedge) -> Option<&'ir str> {
@@ -290,6 +276,21 @@ impl<'a, 'ir> Owners<'a, 'ir> {
 
     pub(crate) fn edge_coedges(&self, edge: &str) -> &[&'ir Coedge] {
         self.edge_coedges.get(edge).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn is_seam_edge(&self, edge: &str) -> bool {
+        let coedges = self.edge_coedges(edge);
+        let Some((first, rest)) = coedges.split_first() else {
+            return false;
+        };
+        if rest.is_empty() {
+            return false;
+        }
+        let Some(face) = self.coedge_face(first) else {
+            return false;
+        };
+        rest.iter()
+            .all(|coedge| self.coedge_face(coedge) == Some(face))
     }
 
     pub(crate) fn edge_faces(&self, edge: &str) -> Vec<String> {

@@ -43,17 +43,11 @@ impl ConstructionKind for CountedKind {
 
 #[test]
 fn an_input_picks_a_principal_element_in_every_state_but_not_of_another_definition() {
-    let plane = |container| Picked {
-        target: PickTarget::Principal {
+    let plane = |container| {
+        Picked::new(PickTarget::Principal {
             entity: PrincipalEntity::XzPlane,
             container,
-        },
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        })
     };
     let input = |at, picks| ConstructionInput::coincident(Selection::named(at, picks).unwrap());
     let container = ContainerId::mint("test:model:container#1").unwrap();

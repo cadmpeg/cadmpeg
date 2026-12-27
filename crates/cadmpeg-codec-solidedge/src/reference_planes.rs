@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved reference planes.
 
-use crate::extents::{
-    double_object, has_slot_header, is, scalar_object, typed_one_slot, vec3_at, MM_PER_M,
-    SIDE_AGAINST, SIDE_ALONG,
-};
-use crate::features::{feature_id, feature_indices, Kind, Listed, ListedIndex};
+use crate::feature_list::{feature_id, feature_indices, keep_native, Kind, Listed, ListedIndex};
 use crate::layout::{
     reference_plane, reference_plane_construction, reference_plane_construction_current,
     reference_plane_display,
@@ -13,6 +9,11 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::TypeTable;
 use crate::psm::{Cluster, Object};
+use crate::slots::{
+    double_object, has_slot_header, is, scalar_object, typed_one_slot, vec3_at, SIDE_AGAINST,
+    SIDE_ALONG,
+};
+use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
@@ -44,8 +45,13 @@ const EPS_RECT_CLOSED: f64 = 1e-9;
 /// Five-point closed display rectangle (`f64[3]` stride 24) (§8.2).
 const RECT_POINTS: usize = 5;
 const RECT_POINT_BYTES: usize = 24;
-/// Slot header `(0x10, 0x8000_0000)` offset for older construction slots (§8.2).
+/// Slot header `(0x10, 0x8000_0000)` and trailing scalar slot offsets for older
+/// construction slots (§8.2). Kept outside `layout.rs` so the generated layout
+/// table stays synchronized with `docs/layouts/solidedge.toml`.
 const OLDER_SLOT_HEADER: usize = 430;
+const OLDER_VALUE_OFFSET: usize = 550;
+const OLDER_SIDE_OFFSET: usize = 578;
+const OLDER_OPTION_OFFSET: usize = 606;
 const SLOT_HEADER_BYTES: usize = 8;
 const SELECTOR_PARALLEL_OFFSET: f64 = 11.0;
 const SELECTOR_ANGLE: f64 = 12.0;
@@ -73,14 +79,15 @@ fn construction_offsets(bytes: &[u8]) -> Option<ConstructionOffsets> {
             option: Some(reference_plane_construction_current::OPTION),
         })
     } else if has_slot_header(bytes, OLDER_SLOT_HEADER) {
+        let has_tail = bytes.len() > OLDER_VALUE_OFFSET - SLOT_HEADER_BYTES;
         Some(ConstructionOffsets {
             kind: reference_plane_construction::KIND,
             first_parent: reference_plane_construction::FIRST_PARENT,
             second_parent: reference_plane_construction::SECOND_PARENT,
             third_parent: reference_plane_construction::THIRD_PARENT,
-            value: None,
-            side: None,
-            option: None,
+            value: has_tail.then_some(OLDER_VALUE_OFFSET),
+            side: has_tail.then_some(OLDER_SIDE_OFFSET),
+            option: has_tail.then_some(OLDER_OPTION_OFFSET),
         })
     } else {
         None
@@ -285,7 +292,7 @@ fn typed_parallel_offset(
             Picked::new(target),
         ))),
         value: Some(ScalarDimension::Length(Dimension::Literal(offset))),
-        reversed: None,
+        ..ConstructionInput::new()
     };
     let ref_normal = if flipped_ref {
         parent_plane.normal.reversed()
@@ -348,10 +355,9 @@ pub(crate) fn project(
                     };
                     let assumed = typed.is_none();
                     feature.definition.operation = FeatureOperation::Datum(Box::new(Datum {
-                        element: DatumElement::Plane(typed.unwrap_or(plane)),
-                        link: None,
                         native_options: stored_options(cluster, types, entry.object),
                         source_settings,
+                        ..Datum::new(DatumElement::Plane(typed.unwrap_or(plane)))
                     }));
                     if !unread.is_empty() {
                         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
@@ -379,16 +385,11 @@ pub(crate) fn project(
                     .get(&feature_id(entry.object))
                     .and_then(|&i| ir.design.features.get_mut(i))
                 {
-                    if let Some(kind) =
-                        CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), "ReferencePlaneObject")
-                    {
-                        feature.definition.operation = FeatureOperation::Native {
-                            kind,
-                            marker: None,
-                            native_options: stored_options(cluster, types, entry.object),
-                            source_settings: BTreeMap::new(),
-                        };
-                    }
+                    keep_native(
+                        feature,
+                        REF_PLANE_CLASS,
+                        stored_options(cluster, types, entry.object),
+                    );
                 }
                 losses.push(
                     SolidEdgeLossCode::FeaturePlaneUnread
@@ -564,9 +565,8 @@ mod tests {
     use super::*;
 
     fn write_slot(bytes: &mut [u8], header_at: usize, target: u32) {
-        bytes[header_at..header_at + 4].copy_from_slice(&crate::extents::TAG_ONE.to_le_bytes());
-        bytes[header_at + 4..header_at + 8]
-            .copy_from_slice(&crate::extents::MARK_REF.to_le_bytes());
+        bytes[header_at..header_at + 4].copy_from_slice(&crate::slots::TAG_ONE.to_le_bytes());
+        bytes[header_at + 4..header_at + 8].copy_from_slice(&crate::slots::MARK_REF.to_le_bytes());
         bytes[header_at + 8..header_at + 12].copy_from_slice(&target.to_le_bytes());
     }
 
@@ -579,11 +579,20 @@ mod tests {
         use crate::psm::SpaceMap;
         use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
 
-        let mut old_body = vec![0_u8; 560];
+        let mut old_body = vec![0_u8; 640];
         write_slot(&mut old_body, 430, 20);
         write_slot(&mut old_body, 430 + 28, 30);
         write_slot(&mut old_body, 430 + 56, 31);
         write_slot(&mut old_body, 430 + 84, 0);
+        write_slot(&mut old_body, 430 + 112, 24);
+        write_slot(&mut old_body, 430 + 140, 25);
+        write_slot(&mut old_body, 430 + 168, 26);
+
+        let mut short_old_body = vec![0_u8; 560];
+        write_slot(&mut short_old_body, 430, 20);
+        write_slot(&mut short_old_body, 430 + 28, 30);
+        write_slot(&mut short_old_body, 430 + 56, 31);
+        write_slot(&mut short_old_body, 430 + 84, 0);
 
         let mut angle_body = vec![0_u8; 640];
         let header = reference_plane_construction_current::SLOT_TAG;
@@ -609,6 +618,12 @@ mod tests {
                 body: angle_body[8..].to_vec(),
             },
             TestObject {
+                id: 12,
+                form: 0,
+                flags: 0,
+                body: short_old_body[8..].to_vec(),
+            },
+            TestObject {
                 id: 20,
                 form: 1,
                 flags: 0,
@@ -626,6 +641,18 @@ mod tests {
                 flags: 0,
                 body: double_body(std::f64::consts::FRAC_PI_4),
             },
+            TestObject {
+                id: 25,
+                form: 1,
+                flags: 0,
+                body: double_body(SIDE_ALONG),
+            },
+            TestObject {
+                id: 26,
+                form: 1,
+                flags: 0,
+                body: double_body(3.0),
+            },
         ];
         let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
         let map = SpaceMap::parse(&map_bytes).unwrap();
@@ -638,6 +665,25 @@ mod tests {
         .unwrap();
         assert!(unread_construction(&cluster, &types, 10).is_empty());
         assert!(unread_construction(&cluster, &types, 11).is_empty());
+        assert_eq!(
+            unread_construction(&cluster, &types, 12),
+            vec!["parameter value slot", "side slot", "option slot"]
+        );
+        let old_options = stored_options(&cluster, &types, 10);
+        for (name, expected) in [
+            ("plane-construction-value", std::f64::consts::FRAC_PI_4),
+            ("plane-construction-side", SIDE_ALONG),
+            ("plane-construction-option", 3.0),
+        ] {
+            let key = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name).unwrap();
+            assert_eq!(
+                old_options.get(&key),
+                Some(&NativeOption::Real(Dimension::Literal(
+                    FiniteReal::new(expected).unwrap()
+                ))),
+                "{name}"
+            );
+        }
         let method_key = CodecName::new(
             &cadmpeg_ir::codec_id!("solidedge"),
             "plane-construction-method",
@@ -688,7 +734,7 @@ mod tests {
     fn parallel_offset_from_principal_and_listed_datum_planes_projects_typed_offset() {
         use crate::psm::SpaceMap;
         use crate::test_support::{cluster_and_map, type_table, Object as TestObject};
-        use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, OperationFamily};
+        use cadmpeg_ir::design::feature::OperationFamily;
 
         let objects = [
             // Base XY (33) and Solid Edge Front XZ (35, normal (0, -1, 0)).
@@ -814,25 +860,8 @@ mod tests {
                 suppressed: Some(false),
             })
             .collect();
-        let mut ir = CadIr::empty();
-        for &id in &[100, 101, 102, 103] {
-            ir.design.features.push(Feature {
-                id: feature_id(id),
-                name: None,
-                suppressed: Some(Dimension::Literal(false)),
-                definition: FeatureDefinition {
-                    operation: FeatureOperation::unresolved(OperationFamily::Datum),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
-            });
-        }
+        let datum = || FeatureOperation::unresolved(OperationFamily::Datum);
+        let mut ir = crate::test_support::design_of([100, 101, 102, 103].map(|id| (id, datum())));
         let mut losses = Vec::new();
         project(&cluster, &types, &listed, &mut ir, &mut losses);
 

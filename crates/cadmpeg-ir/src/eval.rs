@@ -45,7 +45,7 @@ use crate::scalar::{
 };
 use crate::topology::{IncreasingParameterInterval, ParameterInterval};
 use crate::transform::{Transform, Turn};
-use crate::units::{FinitePoint2, FiniteVector, UnitVector3};
+use crate::units::{FinitePoint2, UnitVector3};
 use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -60,6 +60,7 @@ pub fn curve_endpoints_coincident(endpoints: [Point3; 2], tolerance: f64) -> boo
 /// Resource policies for geometry evaluation.
 pub mod admission;
 
+pub mod approximation;
 /// Parameter-space curves on spline surfaces that are built from arcs.
 pub mod arc_chart;
 
@@ -91,14 +92,16 @@ pub mod normal_pair;
 mod analytic_partials;
 mod basis;
 mod bezier;
-pub(crate) mod composition_bounds;
+pub mod canal;
+pub mod carrier_ends;
+pub mod composition_bounds;
 mod contact_track;
 mod depth;
 pub mod end_order;
 mod fast_nurbs;
 /// Nearest-point search on a curve or surface from a seed.
 pub mod foot;
-pub(crate) mod model_surface_point;
+pub mod model_surface_point;
 mod near_point;
 pub mod nurbs_projection;
 /// Cubic B-spline approximation of planar offsets.
@@ -116,9 +119,10 @@ pub use spine_rolling_ball::with_section_memo;
 pub use spine_rolling_ball::{
     exact_blend_cap_point, exact_blend_rail_point, exact_intersection_point,
     spine_rolling_ball_domain, support_geometry, surface_intersection_point_near, SectionSupport,
-    SmoothChart,
+    SmoothChart, SurfaceIntersection,
 };
 mod sweep_law;
+pub mod swept;
 #[cfg(test)]
 mod test_support;
 use admission::EvaluationRefusal;
@@ -2734,15 +2738,7 @@ fn nurbs_pcurve_differential_unsettled(
     })
 }
 
-/// Return whether a point lies within `tolerance` of the domain of a NURBS
-/// pcurve, using evaluated witnesses and Lipschitz-bounded interval rejection.
-///
-/// Positive rational weights make both the homogeneous curve and its
-/// derivative convex combinations of their control polygons. Their norms
-/// therefore bound Euclidean curve speed after the quotient rule. The search
-/// accepts only an evaluated curve point within tolerance; intervals whose
-/// midpoint distance minus the maximum possible travel exceeds tolerance are
-/// discarded. `None` denotes invalid input or exhaustion of the bounded search.
+/// [`nurbs_contains_point`] for a pcurve.
 pub fn nurbs_pcurve_contains_point(
     degree: u32,
     knots: &[f64],
@@ -2751,8 +2747,32 @@ pub fn nurbs_pcurve_contains_point(
     point: Point2,
     tolerance: f64,
 ) -> Option<bool> {
-    let degree_usize = usize::try_from(degree).ok()?;
+    let pole = |index| control_points.get(index).copied().map(<[f64; 2]>::from);
     let count = control_points.len();
+    nurbs_contains_point(degree, knots, count, pole, weights, point.into(), tolerance)
+}
+
+/// Return whether a point lies within `tolerance` of the domain of a NURBS
+/// curve in the plane or in space, using evaluated witnesses and
+/// Lipschitz-bounded interval rejection.
+///
+/// Positive rational weights make both the homogeneous curve and its
+/// derivative convex combinations of their control polygons. Their norms
+/// therefore bound Euclidean curve speed after the quotient rule. The search
+/// accepts only an evaluated curve point within tolerance; intervals whose
+/// midpoint distance minus the maximum possible travel exceeds tolerance are
+/// discarded. `None` denotes invalid input or exhaustion of the bounded search.
+pub fn nurbs_contains_point<const D: usize>(
+    degree: u32,
+    knots: &[f64],
+    count: usize,
+    pole: impl Fn(usize) -> Option<[f64; D]>,
+    weights: Option<&[f64]>,
+    point: [f64; D],
+    tolerance: f64,
+) -> Option<bool> {
+    const { assert!(D <= 3) };
+    let degree_usize = usize::try_from(degree).ok()?;
     let required_knots = count
         .checked_add(degree_usize)
         .and_then(|value| value.checked_add(1))?;
@@ -2761,7 +2781,7 @@ pub fn nurbs_pcurve_contains_point(
         || knots.len() != required_knots
         || !tolerance.is_finite()
         || tolerance < 0.0
-        || !point.is_finite()
+        || !point.iter().all(|coordinate| coordinate.is_finite())
         || weights.is_some_and(|values| {
             values.len() != count || values.iter().any(|&w| !w.is_finite() || w <= 0.0)
         })
@@ -2772,29 +2792,21 @@ pub fn nurbs_pcurve_contains_point(
     }
     let domain = [knots[degree_usize], knots[count]];
     let boundaries = &knots[degree_usize..=count];
-    let mut min = control_points[0];
-    let mut max = min;
-    for pole in control_points {
-        if !pole.is_finite() {
-            return None;
+    let mut low = [f64::INFINITY; D];
+    let mut high = [f64::NEG_INFINITY; D];
+    for index in 0..count {
+        for (axis, coordinate) in pole(index)?.into_iter().enumerate() {
+            if !coordinate.is_finite() {
+                return None;
+            }
+            low[axis] = low[axis].min(coordinate);
+            high[axis] = high[axis].max(coordinate);
         }
-        min.u = min.u.min(pole.u);
-        min.v = min.v.min(pole.v);
-        max.u = max.u.max(pole.u);
-        max.v = max.v.max(pole.v);
     }
-    let scale = min
-        .u
-        .abs()
-        .max(max.u.abs())
-        .max(min.v.abs())
-        .max(max.v.abs());
-    let pad = tolerance + 64.0 * f64::EPSILON * scale.max(1.0);
-    if point.u < min.u - pad
-        || point.u > max.u + pad
-        || point.v < min.v - pad
-        || point.v > max.v + pad
-    {
+    let bounds = low.iter().chain(&high);
+    let scale = bounds.fold(1.0_f64, |scale, bound| scale.max(bound.abs()));
+    let pad = tolerance + 64.0 * f64::EPSILON * scale;
+    if (0..D).any(|axis| point[axis] < low[axis] - pad || point[axis] > high[axis] + pad) {
         let spans = boundaries
             .windows(2)
             .filter(|pair| pair[0] < pair[1])
@@ -2804,10 +2816,10 @@ pub fn nurbs_pcurve_contains_point(
     let speed_bound = speed_bound_by(
         degree,
         knots,
-        control_points.len(),
-        |index| control_points.get(index).map(|point| [point.u, point.v]),
+        count,
+        &pole,
         |index| weights.map_or(1.0, |weights| weights[index]),
-        [point.u, point.v],
+        point,
     )?
     .get();
 
@@ -2826,22 +2838,21 @@ pub fn nurbs_pcurve_contains_point(
         }
         let middle = start.midpoint(end);
         let scratch = decode::Scratch::new(admission::EvaluationAdmission::Standard);
-        let curve_uv = FiniteReal::new(middle)
-            .ok_or(EvaluationFailure::NoValue)
-            .and_then(|middle| {
-                nurbs_pcurve_point_with(
-                    &scratch,
-                    degree,
-                    knots,
-                    control_points.len(),
-                    |index| FinitePoint2::new(*control_points.get(index)?).map(planar_pole),
-                    weights,
-                    middle,
-                )
-            })
-            .ok()
-            .map(Point2::from)?;
-        let distance = (curve_uv.u - point.u).portable_hypot(curve_uv.v - point.v);
+        let pole = |index| {
+            let pole = pole(index)?;
+            let [x, y, z] = std::array::from_fn(|axis| pole.get(axis).copied().unwrap_or(0.0));
+            FinitePoint3::new(Point3::new(x, y, z))
+        };
+        let basis = SpanBasis::at(knots, count, middle)?;
+        let weight = |index| weights.and_then(|weights| weights.get(index).copied());
+        let base = homogeneous_curve_sum(&scratch, &basis.values, pole, weight, basis.first)?;
+        let place = finite_lanes(base.project(base, &[])?)
+            .ok()?
+            .map(FiniteReal::get);
+        let axes = place.iter().zip(point);
+        let distance = axes.fold(0.0_f64, |length, (place, coordinate)| {
+            length.portable_hypot(place - coordinate)
+        });
         if distance <= tolerance {
             return Some(true);
         }
@@ -3191,7 +3202,7 @@ impl SurfacePartials<FinitePoint3, FiniteVector3> {
 
 /// Point, first partials, and optional approximate binary64 second partials
 /// (`[duu, duv, dvv]`) for Newton Hessian formation during foot projection.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, cadmpeg_derive::New)]
 pub struct SurfaceFootJet<P = Point3, V = Vector3> {
     /// Surface point at `(u, v)`.
     pub point: P,
@@ -4479,7 +4490,7 @@ fn model_native_extrusion_point(
         u,
         construction
             .parameter_interval()
-            .map(FiniteVector::finite_components),
+            .map(IncreasingParameterInterval::finite_endpoints),
         carrier_interval,
         extrusion_directrix_reversed(construction.revision_form()),
     )
@@ -4509,7 +4520,7 @@ fn model_native_extrusion_jet(
         u,
         construction
             .parameter_interval()
-            .map(FiniteVector::finite_components),
+            .map(IncreasingParameterInterval::finite_endpoints),
         carrier_interval,
         extrusion_directrix_reversed(construction.revision_form()),
     )
@@ -4647,7 +4658,7 @@ pub(crate) fn procedural_surface_breaks(
                     u,
                     construction
                         .parameter_interval()
-                        .map(FiniteVector::finite_components),
+                        .map(IncreasingParameterInterval::finite_endpoints),
                     carrier_interval,
                     extrusion_directrix_reversed(construction.revision_form()),
                 ))
@@ -5266,52 +5277,26 @@ fn helix_parameter_near_point(
         return Ok(None);
     }
 
-    let mut parameter = seed;
-    for _ in 0..MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS {
+    let search = foot::FootSearch {
+        axes: [foot::FootAxis::Within(angles)],
+        steps: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
+        trials: MODEL_CURVE_PARAMETER_SEARCH_MAX_NEWTON_ITERATIONS,
+        reach: tolerance,
+    };
+    let foot = foot::curve_foot(&search, target, seed, |parameter| {
         let Some(differential) =
             finite_or_refusal(helix_differential(helix_payload, parameter.get()))?
         else {
             return Ok(None);
         };
-        let residual = Vector3::new(
-            differential.point.x - target.x,
-            differential.point.y - target.y,
-            differential.point.z - target.z,
-        );
-        let distance = residual.norm();
-        if distance.is_finite() && distance <= tolerance {
-            return Ok(Some(parameter));
-        }
-        let Some(tangent) = finite_or_refusal(differential.tangent)? else {
-            return Ok(None);
-        };
-        let tangent = tangent.get();
-        let denominator = tangent.dot(tangent);
-        if !denominator.is_finite() || denominator <= 0.0 {
-            break;
-        }
-        let Some(next) = FiniteReal::new(parameter.get() - residual.dot(tangent) / denominator)
-        else {
-            break;
-        };
-        let next = angles.project(ExtendedReal::from_finite(next));
-        if next == parameter {
-            break;
-        }
-        parameter = next;
-    }
-
-    let Some(differential) = finite_or_refusal(helix_differential(helix_payload, parameter.get()))?
-    else {
-        return Ok(None);
-    };
-    let distance = Vector3::new(
-        differential.point.x - target.x,
-        differential.point.y - target.y,
-        differential.point.z - target.z,
-    )
-    .norm();
-    Ok((distance.is_finite() && distance <= tolerance).then_some(parameter))
+        Ok::<_, ResourceLimit>(Some(foot::FootJet {
+            point: differential.point,
+            partials: finite_or_refusal(differential.tangent)?.map(|tangent| [tangent]),
+        }))
+    })?;
+    Ok(foot
+        .filter(|foot| foot.distance <= tolerance)
+        .map(|foot| foot.parameters[0]))
 }
 
 fn subset_parameter_near_point(

@@ -306,24 +306,13 @@ direction. Several FACR instances can belong to one FACE, and second integers
 repeat across instance scopes. Missing current values or unmatched faces do not
 prove absence from an earlier construction state.
 
-### OM-10. Operation suppression fields
+### OM-10. Suppression expression and arrangement state
 
-**Question.** How do the embedded operation state lanes encode suppression?
+**Question.** Which field names the expression that suppresses a feature, and does an arrangement change the state of a feature?
 
-**Known.** `siemens_nx.md` §2 states that no field with an assigned role states the suppression of a feature operation. `siemens_nx.md` §7.1 defines the feature-history journal, status rows, diagnostic messages, `m_rollForwardStates` groups, and object state-counter map. An audit-trail section has a distinct role-gated complete-row grammar and the native decoder retains its ordinal, optional selector, timestamp, tagged value, exact row bytes, and source offsets. The native decoder retains exact status codes and payloads, message values and count/severity words, group rows, and counter-map rows. The retained group tables and counter maps support a counter-row ordinal endpoint domain: every endpoint value is in the row-ordinal range of the following counter map; list positions and the counter rows' object-index values belong to separate lanes. Status code `41` with plain payload is the built, normal state. The first three common-frame state bytes remain an untyped operation-state prefix; bytes 3 through 7 are legacy module inactivity, Parasolid-data mutation, split tracking, and group count. The saved-toggle stream carries independent toggle identities and states. The Parasolid `UGS/ObjectState` class is a one-field code-3 character attribute whose value is an ordinary type-84 string; its owner, when resolved, is a topology attribute-list relation. The OM registry classes `UGS::OM::ObjectStateCollection` and `UGS::OM::ObjectState` are distinct declarations. The `m_objectStateCollection` member has declaration code `78` in both UG_PART and RMFastLoad. That code is not a section-local class ordinal: the UG_PART class ordinals differ, and RMFastLoad does not declare the collection class. The product-anchored control form retains an aligned u32 value lane whose in-range values address same-store data blocks; it does not declare class references. An object record retains its object identifier and bounded bytes, but no class binding or typed field value.
+**Known.** `siemens_nx.md` §7.1 defines the state byte of an operation and its values. `03` states that an expression suppresses the feature, and not which one.
 
-**Need.** We must know the serialized suppression fields to construct operation state for all configurations.
-
-**Conflict.** Neither the common-frame state lane nor the saved-toggle stream identifies a feature suppression value. A status row identifies an object and retains a code, but the code has no suppression meaning by itself. A roll-forward relation row retains two counter-row ordinal endpoints, but a counter-row ordinal does not identify an operation or a typed suppression value. The operation identity, state-object identity, and typed state value require separate unique joins. The `78` member code does not supply the missing class reference. The OM declarations and product-anchored value lane do not provide a relation from a class declaration to an object record or from an object record to a typed state value. The Parasolid `UGS/ObjectState` lane provides a character value and, when present, a topology owner, but no operation owner or suppression domain.
-
-**Note.** Independent raw replay of a group table and its counter map
-establishes their group and counter-row counts; tables of 17 and 38 groups
-with 1,073 to 1,447 counter rows occur. Every endpoint use addresses the
-adjacent counter map. A part can contain a complete raw group and counter table
-even when those arenas emit no rows. An emitted zero therefore does not
-establish raw absence or group-census completeness. The group and counter
-tables provide no independently identified suppressed operation or complete
-operation-to-state-object join.
+**Need.** We must know the reference from the operation to the expression, and whether the state byte holds for each arrangement or for the active one only.
 
 ### OM-11. `DELETE` construction-payload fields
 
@@ -696,13 +685,13 @@ assigns control geometry, continuity, or terminal semantics.
 
 ### OM-68. `Mirror Feature` construction roles
 
-**Question.** Which serialized fields define the seed features and the mirror plane of a `Mirror Feature` operation?
+**Question.** Which serialized fields define the seed features of a `Mirror Feature` operation?
 
-**Known.** `siemens_nx.md` §7.1 defines the `Mirror Feature` label as a mirror of features about a plane. The decoder states the operation as a mirror pattern whose seed feature selection and mirror plane are unread inputs; the operation carries the construction-incomplete loss.
+**Known.** `siemens_nx.md` §7.1 defines the `Mirror Feature` label as a mirror of features about a plane. The decoder resolves the mirror plane from a unique linked `DatumPlane` object or from the inline 3×4 Householder reflection matrix (`ff 06 ff ff ff ff 01 ff 00 00 01 02 <matrix_cls>`). The seed feature selection remains an unread input, so the operation still carries the construction-incomplete loss.
 
-**Need.** We must identify the seed features and the mirror plane to construct a complete neutral feature-mirror operation.
+**Need.** We must identify the seed features to construct a complete neutral feature-mirror operation.
 
-**Conflict.** The operation label identifies the family, but no admitted object-index or payload lane assigns seed-feature or mirror-plane roles.
+**Conflict.** The operation label and reflection matrix identify the family and mirror plane, but no admitted object-index or payload lane assigns the seed-feature role.
 
 ### OM-58. `SUBDIVISION_BODY` construction roles
 
@@ -846,7 +835,7 @@ A current entity of one result `GROUP` can be older than the `GROUP`, or newer o
 
 **Question.** Which serialized OM fields bind the remaining unread operands of `EXTRUDE`, `HOLE PACKAGE`, `CHAMFER`, `BLEND`, `THICKEN_SHEET`, and `RIB` operations (such as face or edge selections, hole thread standards and start/end chamfers, rib wall thickness, and profiles without an earlier owning sketch)?
 
-**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project `EXTRUDE` limits, direction, Boolean mode, and owning sketch profile, `SWP104` revolve and tube operands, `BLEND` constant radius, `CHAMFER` size expressions, `SHELL` wall thickness, `DRAFT` angle, pull direction, and neutral plane, `Mirror Feature` datum plane, `CYLINDER`, `SPHERE`, and `BLOCK` primitive dimensions and placements, `THICKEN_SHEET` one-side wall thickness, `SIMPLE HOLE` / `HOLE PACKAGE` / `CBORE_HOLE` / `CSUNK_HOLE` diameters, depths, counterbore/countersink heads, drill-point or flat bottoms, and placements, and linear/circular `Pattern Feature` and `Pattern Geometry` layouts, while charging `nx/feature.construction-incomplete` for selections and operands not read from the OM payload (such as edge, face, or seed picks, hole thread standards, rib operands, and profile curves without an earlier owning sketch).
+**Known.** `siemens_nx.md` §7.1 defines cross-section OM joins that project `EXTRUDE` limits (including `UGS::SNAP_TO_selected` as `Limit::ToGeometry` with an unread target and no offset), direction, Boolean mode, and owning sketch profile, `SWP104` revolve and tube operands, `BLEND` constant radius, `CHAMFER` size expressions, `SHELL` wall thickness, `DRAFT` angle, pull direction, and neutral plane, `Mirror Feature` datum plane or inline Householder reflection matrix, `CYLINDER`, `SPHERE`, and `BLOCK` primitive dimensions and placements, `THICKEN_SHEET` one-side wall thickness, `SIMPLE HOLE` / `HOLE PACKAGE` / `CBORE_HOLE` / `CSUNK_HOLE` diameters, depths, until-selected limits (with an unread target and no offset), counterbore/countersink heads, drill-point or flat bottoms, and placements, and linear/circular `Pattern Feature` and `Pattern Geometry` layouts, while charging `nx/feature.construction-incomplete` for selections and operands not read from the OM payload (such as edge, face, or seed picks, until-selected target references and offset frames, hole thread standards, rib operands, and profile curves without an earlier owning sketch).
 
 **Need.** For each family, save a minimal single-feature part twice, changing one authored control (edge or face selection, thread standard, or rib thickness) per save, and compare the operation payload frames and referenced objects.
 
@@ -974,7 +963,18 @@ The closure test only exercises already-populated `ParasolidAttributeFieldUse` v
 
 **Question.** Which JT major versions decode to tessellations, and which reject or yield nothing?
 
-**Known.** `jt.md` §1 parses the `Version ` major and minor components and rejects missing, nondecimal, or oversized components. Scene-graph nodes use the pre-10 framing below major 10 and the byte-wide version at major 10 and later. Tri-strip shape-LOD elements decode at major 9 with pre-10 partition and range-LOD nodes. Shape segments at other majors, and major 10 and later scene segments, pass through decode unhandled.
+**Known.** `jt.md` §1 parses the `Version ` major and minor components and rejects missing, nondecimal, or oversized components. The table records current support per stage in the NX `DisplayJT` path (`cadmpeg-jt` parses both pre-10 and major-10 headers, tables of contents, and base-node framing):
+
+| Stage | Major below 9 | 9 | 10 and later |
+|---|---|---|---|
+| Header | Yes (105 bytes) | Yes (105 bytes) | Parsed by `cadmpeg-jt` (109 bytes); skipped in NX `DisplayJT` |
+| Table of contents, segments | Yes (28-byte entries) | Yes (28-byte entries) | No (32-byte entries not admitted in NX `DisplayJT`) |
+| Common node data | Yes | Yes | No in NX `DisplayJT` (`cadmpeg-jt` has byte-wide version framing) |
+| Partition and range-LOD nodes | Yes | Yes | No |
+| Group, instance, transform, material, tri-strip nodes | No | Yes | No |
+| Meshes | No | Yes | No |
+
+A document with a non-9 major version, non-little-endian byte order, or a segment using an unsupported compression algorithm emits `nx/container.display-jt-unread` once per document naming the reason.
 
 **Need.** We must record the version envelope to distinguish an unsupported JT generation from a malformed document.
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The body changes after the last feature that states a result.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::{work_units, WorkBudget};
 use cadmpeg_core::parallelism::Schedule;
@@ -13,7 +13,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use super::body_closures::{BodyClosures, WalkedClosures};
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::chain::{gallop_partition_point, SlidingTopologies};
-use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::PlacedState;
 use cadmpeg_f3d_native::history_records::tail::TailRecord;
 use cadmpeg_f3d_native::history_records::{
@@ -148,13 +148,11 @@ pub(crate) fn collect(
 }
 
 fn unique_history_ids(histories: &[AsmHistory]) -> Vec<bool> {
-    let mut counts: FastMap<&str, usize> = FastMap::default();
-    for history in histories {
-        *counts.entry(history.id.as_str()).or_default() += 1;
-    }
+    let unique_ids =
+        cadmpeg_core::decode::unique_keys(histories.iter().map(|history| history.id.as_str()));
     histories
         .iter()
-        .map(|history| counts.get(history.id.as_str()).copied() == Some(1))
+        .map(|history| unique_ids.contains(history.id.as_str()))
         .collect()
 }
 
@@ -488,7 +486,7 @@ fn collect_with_work(
     }
     let unique_histories = unique_history_ids(histories);
     let workers = cadmpeg_core::parallelism();
-    if workers > 1 && !jobs.is_empty() {
+    if !jobs.is_empty() && !work.exhausted() {
         let mut by_history = BTreeMap::<usize, Vec<(usize, &BodyId, &Change<'_>)>>::new();
         for (job_index, &(history_index, body, change)) in jobs.iter().enumerate() {
             by_history
@@ -505,121 +503,106 @@ fn collect_with_work(
             (weight.is_some(), std::cmp::Reverse(weight), *history_index)
         });
         let limit = work.remaining();
-        let pool = std::sync::Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(limit, workers));
-        let group_weight = |history_index: usize, group_len: usize| -> Option<usize> {
-            histories[history_index]
-                .states()
-                .len()
-                .checked_mul(group_len)
-        };
-        let mut remaining_weight: Option<usize> = groups.iter().try_fold(0_usize, |acc, (h, g)| {
-            acc.checked_add(group_weight(*h, g.len())?)
-        });
-        let mut heavy_split = 0_usize;
-        while heavy_split < groups.len() {
-            let remaining = groups.len() - heavy_split;
-            let (h_idx, ref g_jobs) = groups[heavy_split];
-            let w = group_weight(h_idx, g_jobs.len());
-            let is_straggler = histories[h_idx].states().len() >= 16
-                && match (w.and_then(|w| w.checked_mul(workers)), remaining_weight) {
-                    (Some(scaled), Some(total)) => scaled > total,
-                    (None, _) => true,
-                    (Some(_), None) => false,
-                };
-            if remaining < workers || is_straggler {
-                remaining_weight = match (remaining_weight, w) {
-                    (Some(total), Some(weight)) => total.checked_sub(weight),
-                    _ => None,
-                };
-                heavy_split += 1;
-            } else {
-                break;
-            }
-        }
-        let (heavy_groups, balanced_groups) = groups.split_at(heavy_split);
-        let mut results = Vec::with_capacity(groups.len());
-        for &(history_index, ref group_jobs) in heavy_groups {
-            results.push(eval_group_with_precompute(
-                changes,
-                histories,
-                &unique_histories,
-                (history_index, group_jobs),
-                (&pool, limit, workers),
-            ));
-        }
-        if !balanced_groups.is_empty() {
-            let balanced_results = Schedule::at_once(workers).map(balanced_groups.len(), |g| {
-                let (history_index, group_jobs) = &balanced_groups[g];
-                let history_index = *history_index;
-                let history = &histories[history_index];
-                if history.states().len() >= 8 && group_jobs.len() >= 2 {
-                    return eval_group_with_precompute(
-                        changes,
-                        histories,
-                        &unique_histories,
-                        (history_index, group_jobs),
-                        (&pool, limit, 1),
-                    );
-                }
-                let unique_history = unique_histories[history_index];
-                let local = WorkBudget::drawing_from(&pool, limit);
-                let states =
-                    cadmpeg_f3d_native::history_records::states::history_state_index(history);
-                let mut window = SlidingTopologies::new(history);
-                let mut ordered_jobs = group_jobs.clone();
-                if let Some(ref win) = window {
-                    ordered_jobs.sort_by_key(|&(job_index, _, change)| {
-                        let pos = change
-                            .placement
-                            .filter(|placement| placement.history == history_index)
-                            .and_then(|placement| {
-                                let state = states.get(&placement.state_id).copied().flatten()?;
-                                win.position_of(state)
-                            })
-                            .map(|pos| {
-                                if pos + 1 == history.states().len() {
-                                    0
-                                } else {
-                                    pos
-                                }
-                            });
-                        (pos.is_none(), pos, job_index)
-                    });
-                }
-                let mut touch_cache = FastMap::default();
-                let mut revisions = None;
-                let mut group_tails = Vec::new();
-                let mut cached_closures = None;
-                let mut store = TouchStore::Window {
-                    cache: &mut touch_cache,
-                    window: &mut window,
-                    closures: &mut cached_closures,
-                };
-                for (job_index, body, change) in ordered_jobs {
-                    if let Some(tail) = eval_job(
-                        changes,
-                        unique_history,
-                        (history_index, history, body, change),
-                        &local,
-                        &states,
-                        (&mut store, &mut revisions, None),
-                    ) {
-                        group_tails.push((job_index, tail));
-                    }
-                }
-                drop(window);
-                (!local.exhausted()).then_some(group_tails)
-            });
-            results.extend(balanced_results);
-        }
-        if results.iter().all(Option::is_some) && work.charge_by(limit - pool.remaining()) {
-            let mut indexed = results.into_iter().flatten().flatten().collect::<Vec<_>>();
+        let finish = |results: Vec<Vec<(usize, BodyHistoryTail)>>, unread| {
+            let mut indexed = results.into_iter().flatten().collect::<Vec<_>>();
             indexed.sort_unstable_by_key(|(job_index, _)| *job_index);
             let tails = indexed
                 .into_iter()
                 .map(|(_, tail)| tail)
                 .collect::<Vec<_>>();
-            return BodyHistoryTails { tails, unread };
+            BodyHistoryTails { tails, unread }
+        };
+        if workers > 1 {
+            let pool =
+                std::sync::Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(limit, workers));
+            let group_weight = |history_index: usize, group_len: usize| -> Option<usize> {
+                histories[history_index]
+                    .states()
+                    .len()
+                    .checked_mul(group_len)
+            };
+            let mut remaining_weight: Option<usize> =
+                groups.iter().try_fold(0_usize, |acc, (h, g)| {
+                    acc.checked_add(group_weight(*h, g.len())?)
+                });
+            let mut heavy_split = 0_usize;
+            while heavy_split < groups.len() {
+                let remaining = groups.len() - heavy_split;
+                let (h_idx, ref g_jobs) = groups[heavy_split];
+                let w = group_weight(h_idx, g_jobs.len());
+                let is_straggler = histories[h_idx].states().len() >= 16
+                    && match (w.and_then(|w| w.checked_mul(workers)), remaining_weight) {
+                        (Some(scaled), Some(total)) => scaled > total,
+                        (None, _) => true,
+                        (Some(_), None) => false,
+                    };
+                if remaining < workers || is_straggler {
+                    remaining_weight = match (remaining_weight, w) {
+                        (Some(total), Some(weight)) => total.checked_sub(weight),
+                        _ => None,
+                    };
+                    heavy_split += 1;
+                } else {
+                    break;
+                }
+            }
+            let (heavy_groups, balanced_groups) = groups.split_at(heavy_split);
+            let mut results = Vec::with_capacity(groups.len());
+            let mut ok = true;
+            for &(history_index, ref group_jobs) in heavy_groups {
+                let Some(group_tails) = eval_group_with_precompute(
+                    changes,
+                    histories,
+                    &unique_histories,
+                    (history_index, group_jobs),
+                    (&pool, limit, workers),
+                ) else {
+                    ok = false;
+                    break;
+                };
+                results.push(group_tails);
+            }
+            if ok && !balanced_groups.is_empty() {
+                let balanced_results = Schedule::at_once(workers).map(balanced_groups.len(), |g| {
+                    let (history_index, group_jobs) = &balanced_groups[g];
+                    eval_group_with_precompute(
+                        changes,
+                        histories,
+                        &unique_histories,
+                        (*history_index, group_jobs),
+                        (&pool, limit, 1),
+                    )
+                });
+                for result in balanced_results {
+                    let Some(group_tails) = result else {
+                        ok = false;
+                        break;
+                    };
+                    results.push(group_tails);
+                }
+            }
+            if ok && work.charge_by(limit - pool.remaining()) {
+                return finish(results, unread);
+            }
+        }
+        let serial_pool = std::sync::Arc::new(cadmpeg_core::decode::AtomicWorkPool::new(limit, 1));
+        let mut results = Vec::with_capacity(groups.len());
+        let mut ok = true;
+        for &(history_index, ref group_jobs) in &groups {
+            let Some(group_tails) = eval_group_with_precompute(
+                changes,
+                histories,
+                &unique_histories,
+                (history_index, group_jobs),
+                (&serial_pool, limit, 1),
+            ) else {
+                ok = false;
+                break;
+            };
+            results.push(group_tails);
+        }
+        if ok && work.charge_by(limit - serial_pool.remaining()) {
+            return finish(results, unread);
         }
     }
     let tails = collect_group(changes, histories, &unique_histories, &jobs, work);
@@ -717,6 +700,28 @@ fn eval_group_with_precompute(
         .is_empty()
         .then(|| SlidingTopologies::new(history))
         .flatten();
+    let sorted_jobs = window.as_ref().map(|win| {
+        let mut ordered = group_jobs.to_vec();
+        ordered.sort_by_key(|&(job_index, _, change)| {
+            let pos = change
+                .placement
+                .filter(|placement| placement.history == history_index)
+                .and_then(|placement| {
+                    let state = states.get(&placement.state_id).copied().flatten()?;
+                    win.position_of(state)
+                })
+                .map(|pos| {
+                    if pos + 1 == history.states().len() {
+                        0
+                    } else {
+                        pos
+                    }
+                });
+            (pos.is_none(), pos, job_index)
+        });
+        ordered
+    });
+    let jobs_to_run = sorted_jobs.as_deref().unwrap_or(group_jobs);
     let mut cached_closures = None;
     let mut store = if window.is_some() {
         TouchStore::Window {
@@ -727,7 +732,7 @@ fn eval_group_with_precompute(
     } else {
         TouchStore::Local(&mut touch_cache)
     };
-    for &(job_index, body, change) in group_jobs {
+    for &(job_index, body, change) in jobs_to_run {
         if let Some(tail) = eval_job(
             changes,
             unique_history,
@@ -747,7 +752,7 @@ fn precompute_touch_cache<'h>(
     changes: &[Change<'_>],
     history_index: usize,
     history: &'h AsmHistory,
-    states: &HashMap<i64, Option<&'h AsmDeltaState>>,
+    states: &FastMap<i64, Option<&'h AsmDeltaState>>,
     group_jobs: &[(usize, &BodyId, &Change<'_>)],
     (pool, limit, workers): (
         &std::sync::Arc<cadmpeg_core::decode::AtomicWorkPool>,
@@ -1160,7 +1165,7 @@ fn eval_job<'h>(
     unique_history: bool,
     (history_index, history, body, change): (usize, &'h AsmHistory, &BodyId, &Change<'_>),
     work: &WorkBudget,
-    states: &HashMap<i64, Option<&AsmDeltaState>>,
+    states: &FastMap<i64, Option<&AsmDeltaState>>,
     (touch_store, revisions, inverted): (
         &mut TouchStore<'_, 'h>,
         &mut Option<Revisions<'h>>,
@@ -2119,16 +2124,86 @@ fn same_body_slots(
         return false;
     };
     let lookup = |versions: StateRevisions<'_>, topology: &AsmHistoricalTopology| {
-        left_slots
-            .iter()
-            .map(|slot| {
-                work.charge_by(1);
-                topology
-                    .has_slot(*slot)
-                    .then(|| versions.get(*slot))
-                    .flatten()
-            })
-            .collect::<Vec<_>>()
+        #[inline]
+        fn advance_cursor(
+            family: &cadmpeg_f3d_native::history_records::PagedSlots,
+            cursor: &mut usize,
+            target: i64,
+        ) -> bool {
+            let len = family.len();
+            let mut i = *cursor;
+            if i >= len {
+                return false;
+            }
+            let cur = family[i];
+            if cur >= target {
+                return cur == target;
+            }
+            let mut step = 1_usize;
+            while i + step < len {
+                let next = i + step;
+                if family[next] >= target {
+                    let mut lo = i + 1;
+                    let mut hi = next;
+                    while lo < hi {
+                        let mid = lo + (hi - lo) / 2;
+                        if family[mid] < target {
+                            lo = mid + 1;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    *cursor = lo;
+                    return family[lo] == target;
+                }
+                i = next;
+                step <<= 1;
+            }
+            let mut lo = i + 1;
+            let mut hi = len;
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if family[mid] < target {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                }
+            }
+            *cursor = lo;
+            lo < len && family[lo] == target
+        }
+
+        let families = topology.families();
+        let all_sorted = families.iter().all(|f| f.in_key_order())
+            && left_slots.windows(2).all(|w| w[0] <= w[1]);
+        if all_sorted {
+            let mut cursors = [0_usize; 12];
+            left_slots
+                .iter()
+                .map(|&slot| {
+                    work.charge_by(1);
+                    let mut found = false;
+                    for (family, cursor) in families.iter().zip(&mut cursors) {
+                        if advance_cursor(family, cursor, slot) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    found.then(|| versions.get(slot)).flatten()
+                })
+                .collect::<Vec<_>>()
+        } else {
+            left_slots
+                .iter()
+                .map(|slot| {
+                    work.charge_by(1);
+                    topology
+                        .has_slot(*slot)
+                        .then(|| versions.get(*slot))
+                        .flatten()
+                })
+                .collect::<Vec<_>>()
+        }
     };
     let older = lookup(older, left);
     let newer = lookup(newer, right);
@@ -2207,13 +2282,8 @@ fn attribute_only(
     let old_deleted = lookup(old, &records.deleted);
     let new_updated = lookup(new, &records.updated);
     let new_inserted = lookup(new, &records.inserted);
-    let updated = (bodies.updated.len() > 8).then(|| {
-        bodies
-            .updated
-            .iter()
-            .copied()
-            .collect::<std::collections::HashSet<_>>()
-    });
+    let updated =
+        (bodies.updated.len() > 8).then(|| bodies.updated.iter().copied().collect::<FastSet<_>>());
     for ((slot, left), right) in records.updated.iter().zip(old_updated).zip(new_updated) {
         let (Some(left), Some(right)) = (left, right) else {
             return false;
@@ -2333,7 +2403,7 @@ pub(crate) fn losses(found: &BodyHistoryTails, definitions: &[ProductDefinition]
             "No single decoded history holds body {body}; changes after feature {feature} are not checked."
         )));
     }
-    let mut owners = HashMap::new();
+    let mut owners = FastMap::default();
     if !found.tails.is_empty() {
         for (index, definition) in definitions.iter().enumerate() {
             for body in &definition.bodies {
@@ -3231,5 +3301,315 @@ mod cached_closure_tests {
             &WorkBudget::new(1 << 22),
         );
         assert_eq!(format!("{serial:?}"), format!("{parallel:?}"));
+    }
+
+    #[test]
+    fn collect_with_work_1t_eq_16t_across_tight_budgets_multi_history_and_one_job_straggler() {
+        use crate::test_support::history::{delta_state, history as build_history};
+        use cadmpeg_f3d_native::history_records::{
+            AsmEntityVersion, AsmHistoricalCarrierBinding, AsmHistoricalRelation,
+        };
+
+        let make_history = |name: &str, num_states: i64, body_base: i64, num_bodies: i64| {
+            let history_id = format!("f3d:BREP.{name}:asm-history#0");
+            // Keep body offset 0 untouched across all states so both fast-path and collect_group
+            // must walk the full history; mutate bystander bodies (1..num_bodies) on every state.
+            let mutable_bodies = (num_bodies - 1).max(1);
+            let make_topo = |s: i64| {
+                let mut bodies = Vec::new();
+                let mut regions = Vec::new();
+                let mut shells = Vec::new();
+                let mut faces = Vec::new();
+                let mut surfaces = Vec::new();
+                let mut body_regions = Vec::new();
+                let mut region_shells = Vec::new();
+                let mut shell_faces = Vec::new();
+                let mut shell_wire_edges = Vec::new();
+                let mut shell_free_vertices = Vec::new();
+                let mut face_loops = Vec::new();
+                let mut face_surfaces = Vec::new();
+                let touched_b = if num_bodies > 1 {
+                    1 + (s % mutable_bodies)
+                } else {
+                    0
+                };
+                for b in 0..num_bodies {
+                    let body_slot = body_base + b;
+                    let region_slot = body_base * 10 + b;
+                    let shell_slot = body_base * 20 + b;
+                    let face_slot = body_base * 30 + b * 2;
+                    let surf_slot = body_base * 40 + b * 2;
+                    bodies.push(body_slot);
+                    regions.push(region_slot);
+                    shells.push(shell_slot);
+                    faces.push(face_slot);
+                    surfaces.push(surf_slot);
+                    body_regions.push(AsmHistoricalRelation {
+                        owner_ref: body_slot,
+                        member_refs: vec![region_slot],
+                    });
+                    region_shells.push(AsmHistoricalRelation {
+                        owner_ref: region_slot,
+                        member_refs: vec![shell_slot],
+                    });
+                    let mut my_faces = vec![face_slot];
+                    face_loops.push(AsmHistoricalRelation {
+                        owner_ref: face_slot,
+                        member_refs: Vec::new(),
+                    });
+                    face_surfaces.push(AsmHistoricalCarrierBinding {
+                        entity: face_slot,
+                        carrier: surf_slot,
+                    });
+                    if b == touched_b {
+                        let extra_face = face_slot + 1;
+                        let extra_surf = surf_slot + 1;
+                        faces.push(extra_face);
+                        surfaces.push(extra_surf);
+                        my_faces.push(extra_face);
+                        face_loops.push(AsmHistoricalRelation {
+                            owner_ref: extra_face,
+                            member_refs: Vec::new(),
+                        });
+                        face_surfaces.push(AsmHistoricalCarrierBinding {
+                            entity: extra_face,
+                            carrier: extra_surf,
+                        });
+                    }
+                    shell_faces.push(AsmHistoricalRelation {
+                        owner_ref: shell_slot,
+                        member_refs: my_faces,
+                    });
+                    shell_wire_edges.push(AsmHistoricalRelation {
+                        owner_ref: shell_slot,
+                        member_refs: Vec::new(),
+                    });
+                    shell_free_vertices.push(AsmHistoricalRelation {
+                        owner_ref: shell_slot,
+                        member_refs: Vec::new(),
+                    });
+                }
+                AsmHistoricalTopology {
+                    bodies: bodies.into(),
+                    regions: regions.into(),
+                    shells: shells.into(),
+                    faces: faces.into(),
+                    surfaces: surfaces.into(),
+                    body_regions: body_regions.into(),
+                    region_shells: region_shells.into(),
+                    shell_faces: shell_faces.into(),
+                    shell_wire_edges: shell_wire_edges.into(),
+                    shell_free_vertices: shell_free_vertices.into(),
+                    face_loops: face_loops.into(),
+                    face_surfaces: face_surfaces.into(),
+                    ..Default::default()
+                }
+            };
+            let mut raw_states = Vec::new();
+            for rev_idx in 0..usize::try_from(num_states).unwrap() {
+                let s = num_states - i64::try_from(rev_idx).unwrap();
+                let node_index = s - 1;
+                let next_ref = (s > 1).then_some(s - 2);
+                let mut st = delta_state(
+                    format!("f3d:BREP.{name}:asm-delta-state#{s}"),
+                    &history_id,
+                    s,
+                );
+                st.node_index = node_index;
+                st.next_ref = next_ref;
+                let versions = (0..num_bodies)
+                    .map(|b| AsmEntityVersion {
+                        entity_ref: body_base + b,
+                        record_ref: if b == 0 { b + 1 } else { s * 1000 + b },
+                    })
+                    .collect();
+                raw_states.push((st, Some(make_topo(s)), versions));
+            }
+            let mut built = build_history(history_id, 0, None, false, raw_states);
+            built.set_tail_records(FastMap::default());
+            built
+        };
+
+        // 1-job straggler (40 states, 12 bodies in topology, 1 job on untouched body 0)
+        // + 1 heavy multi-job history (24 states, 18 jobs >= 16 to exercise TouchStore::Layered)
+        // + 16 balanced histories (mix of 1-job >=8 states, 2-job >=8 states, and <8-state Window).
+        let mut history_names = Vec::new();
+        let mut histories = Vec::new();
+        history_names.push("straggler.smbh".to_owned());
+        histories.push(make_history("straggler.smbh", 40, 100, 12));
+        history_names.push("layered.smbh".to_owned());
+        histories.push(make_history("layered.smbh", 24, 200, 18));
+        for h in 0..16_usize {
+            let name = format!("balanced_{h}.smbh");
+            let states = if h < 4 { 5 } else { 10 };
+            let bodies = if h % 2 == 0 { 4 } else { 5 };
+            histories.push(make_history(
+                &name,
+                states,
+                i64::try_from(1000 + h * 100).unwrap(),
+                bodies,
+            ));
+            history_names.push(name);
+        }
+
+        let mut body_ids = Vec::new();
+        let mut body_meta = Vec::new();
+        for (h_idx, hist) in histories.iter().enumerate() {
+            let (base, jobs_for_history) = match h_idx {
+                0 => (100_i64, 1_i64),
+                1 => (200_i64, 18_i64),
+                _ => {
+                    let b = h_idx - 2;
+                    (
+                        i64::try_from(1000 + b * 100).unwrap(),
+                        if b % 2 == 0 { 1 } else { 2 },
+                    )
+                }
+            };
+            let head = hist
+                .states_oldest_first()
+                .and_then(|o| o.last().copied())
+                .map(|idx| hist.states()[idx].state_id)
+                .unwrap();
+            for offset in 0..jobs_for_history {
+                let slot = base + offset;
+                body_ids.push(
+                    BodyId::mint(format!(
+                        "f3d:brep/{}/brep:entity#{slot}",
+                        history_names[h_idx]
+                    ))
+                    .unwrap(),
+                );
+                body_meta.push((h_idx, offset, head));
+            }
+        }
+        let features: Vec<FeatureId> = (0..2)
+            .map(|i| FeatureId::mint(format!("test:model:feature#{i}")).unwrap())
+            .collect();
+        let mut changes = Vec::new();
+        for (idx, &(h_idx, offset, head)) in body_meta.iter().enumerate() {
+            let body = &body_ids[idx];
+            // Place at state 1 (so full history interval is walked); for every third layered body,
+            // also place at head to exercise interior_gap alongside changed_after.
+            changes.push(Change {
+                feature: &features[0],
+                ordinal: 1,
+                bodies: std::slice::from_ref(body),
+                placement: Some(PlacedState {
+                    history: h_idx,
+                    state_id: 1,
+                }),
+            });
+            if h_idx == 1 && offset % 3 == 0 {
+                changes.push(Change {
+                    feature: &features[1],
+                    ordinal: 2,
+                    bodies: std::slice::from_ref(body),
+                    placement: Some(PlacedState {
+                        history: h_idx,
+                        state_id: head,
+                    }),
+                });
+            }
+        }
+
+        let full = 1 << 22;
+        let serial_budget = WorkBudget::new(full);
+        let serial_full = cadmpeg_core::parallelism::serially(|| {
+            collect_with_work(&changes, &histories, Some("straggler.smbh"), &serial_budget)
+        });
+        let w_1t_fast = full - serial_budget.remaining();
+
+        let parallel_budget = WorkBudget::new(full);
+        let parallel_full = collect_with_work(
+            &changes,
+            &histories,
+            Some("straggler.smbh"),
+            &parallel_budget,
+        );
+        let w_par = full - parallel_budget.remaining();
+        assert_eq!(format!("{serial_full:?}"), format!("{parallel_full:?}"));
+        assert!(serial_full.unread.is_empty());
+        assert!(w_1t_fast > 0);
+        assert!(
+            w_par >= w_1t_fast,
+            "parallel work ({w_par}) must never be below 1T fast work ({w_1t_fast})"
+        );
+
+        let mut latest = BTreeMap::<&BodyId, &Change<'_>>::new();
+        for change in &changes {
+            for body in change.bodies {
+                if latest
+                    .get(body)
+                    .is_none_or(|previous| previous.ordinal < change.ordinal)
+                {
+                    latest.insert(body, change);
+                }
+            }
+        }
+        let jobs: Vec<_> = latest
+            .into_iter()
+            .filter_map(|(body, change)| {
+                let h = crate::history::brep_source::output_history(
+                    [body],
+                    &histories,
+                    Some("straggler.smbh"),
+                )?;
+                Some((h, body, change))
+            })
+            .collect();
+        let unique = unique_history_ids(&histories);
+        let group_budget = WorkBudget::new(full);
+        let _ = collect_group(&changes, &histories, &unique, &jobs, &group_budget);
+        let w_collect_group = full - group_budget.remaining();
+        assert!(
+            w_collect_group > w_1t_fast,
+            "fixture must separate W_1T_fast ({w_1t_fast}) from W_collect_group ({w_collect_group})"
+        );
+
+        let mut budgets = vec![
+            0,
+            1,
+            w_1t_fast / 2,
+            w_1t_fast.saturating_sub(1),
+            w_1t_fast,
+            w_1t_fast + 1,
+            w_1t_fast.midpoint(w_par),
+            w_par.saturating_sub(1),
+            w_par,
+            w_1t_fast.midpoint(w_collect_group),
+            w_collect_group.saturating_sub(1),
+            w_collect_group,
+            full,
+        ];
+        budgets.sort_unstable();
+        budgets.dedup();
+        for budget in budgets {
+            let serial = cadmpeg_core::parallelism::serially(|| {
+                collect_with_work(
+                    &changes,
+                    &histories,
+                    Some("straggler.smbh"),
+                    &WorkBudget::new(budget),
+                )
+            });
+            let parallel = collect_with_work(
+                &changes,
+                &histories,
+                Some("straggler.smbh"),
+                &WorkBudget::new(budget),
+            );
+            assert_eq!(
+                format!("{serial:?}"),
+                format!("{parallel:?}"),
+                "1T != 16T at budget {budget} (w_1t_fast={w_1t_fast}, w_par={w_par}, w_collect_group={w_collect_group})"
+            );
+            if budget >= w_1t_fast {
+                assert!(
+                    serial.tails.iter().all(|tail| !tail.bounded),
+                    "expected unbounded 1T fast path at budget {budget} >= {w_1t_fast}"
+                );
+            }
+        }
     }
 }

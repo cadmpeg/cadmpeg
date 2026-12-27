@@ -8,6 +8,7 @@
 //! recursively. A component that is not available stays an external
 //! definition, with the loss that says so.
 
+use cadmpeg_core::error::readable;
 use cadmpeg_core::text::{is_guid_hyphenated, NamedCount};
 use cadmpeg_ir::math::array::cross;
 use std::collections::{BTreeMap, BTreeSet};
@@ -212,16 +213,13 @@ fn decode_assembly_with_facts<'a>(
     }
     facts.configurations = configurations::stated(&part);
     let own = own_reference(ctx, container)?;
-    let prop_meta = match container.stream(ctx, PROPERTIES_STREAM) {
-        Ok(stream) => crate::properties::read_and_verify(stream, &part, DocumentKind::Assembly),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => None,
-    };
-    let light_config_carried = match container.stream(ctx, LIGHT_CONFIGURATION_STREAM) {
-        Ok(stream) => crate::light_config::is_carried(stream, &part, DocumentKind::Assembly),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => false,
-    };
+    let prop_meta = readable(container.stream(ctx, PROPERTIES_STREAM))?.and_then(|stream| {
+        crate::properties::read_and_verify(stream, &part, DocumentKind::Assembly)
+    });
+    let light_config_carried = readable(container.stream(ctx, LIGHT_CONFIGURATION_STREAM))?
+        .is_some_and(|stream| {
+            crate::light_config::is_carried(stream, &part, DocumentKind::Assembly)
+        });
     let version_carried = own
         .as_ref()
         .is_some_and(|record| record.is_carried_version(2));
@@ -241,11 +239,8 @@ fn decode_assembly_with_facts<'a>(
         classification.layers()?,
         cadmpeg_core::text::named_entries("the alibre assembly", attributes)?,
     ));
-    let constituents = match container.stream(ctx, CONSTITUENTS_STREAM) {
-        Ok(stream) => references::constituents(stream),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => None,
-    };
+    let constituents =
+        readable(container.stream(ctx, CONSTITUENTS_STREAM))?.and_then(references::constituents);
     let mut carried = Vec::new();
     if constituents
         .as_deref()
@@ -508,11 +503,7 @@ fn own_reference<'a>(
     ctx: &DecodeContext<'a>,
     container: &AlibreContainer<'a>,
 ) -> Result<Option<references::Record>, CodecError> {
-    match container.stream(ctx, VERSION_STREAM) {
-        Ok(stream) => Ok(references::version(stream)),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(None),
-    }
+    Ok(readable(container.stream(ctx, VERSION_STREAM))?.and_then(references::version))
 }
 
 fn reference_losses(
@@ -686,26 +677,9 @@ struct Opened<'a> {
     view: View<'a>,
 }
 
-fn largest_tolerances(stated: &[(String, Tolerances)]) -> Option<Tolerances> {
-    stated
-        .iter()
-        .map(|(_, tolerances)| *tolerances)
-        .reduce(|largest, next| Tolerances {
-            linear: if next.linear.get() > largest.linear.get() {
-                next.linear
-            } else {
-                largest.linear
-            },
-            angular: if next.angular.get() > largest.angular.get() {
-                next.angular
-            } else {
-                largest.angular
-            },
-        })
-}
-
 fn state_tolerances(build: &mut Build) {
-    let Some(largest) = largest_tolerances(&build.tolerances) else {
+    let stated = build.tolerances.iter().map(|(_, tolerances)| *tolerances);
+    let Some(largest) = stated.reduce(Tolerances::larger) else {
         return;
     };
     build.ir.tolerances = largest;
@@ -1181,11 +1155,8 @@ fn own(
 
 fn nested_visibility(steps: &[OccurrenceId], visible: bool) -> NestedOverride {
     NestedOverride {
-        path: steps.iter().cloned().collect(),
-        transform: None,
-        suppressed: None,
         visible: Some(visible),
-        representation: None,
+        ..NestedOverride::new(steps.iter().cloned().collect())
     }
 }
 
@@ -1468,14 +1439,10 @@ fn mate(
         }
     };
     Ok(Feature {
-        unstated: None,
-        id: joint_id(constraint),
         name: NonBlankString::new(constraint.name.clone()).map(|name| name.as_str().to_owned()),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Joint(Box::new(Joint {
-                connectors: [first.connector, second.connector],
-                kind,
+        ..Feature::new(
+            joint_id(constraint),
+            FeatureDefinition::new(FeatureOperation::Joint(Box::new(Joint {
                 alignment,
                 native_options: NativeOptions::from([(
                     cadmpeg_ir::codec_name!("alibre:mate-logicals"),
@@ -1487,16 +1454,9 @@ fn mate(
                             .collect(),
                     ),
                 )]),
-                source_settings: NativeOptions::new(),
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
+                ..Joint::new([first.connector, second.connector], kind)
+            }))),
+        )
     })
 }
 
@@ -1659,30 +1619,22 @@ fn configure(
                         OccurrenceOverride {
                             suppressed,
                             visible,
-                            representation: None,
-                            transform: None,
-                            configuration: None,
-                            prototype: None,
-                            grounded: None,
                             flexible,
                             nested,
+                            ..OccurrenceOverride::new()
                         },
                     );
                 }
             }
         }
         records.push(DesignConfiguration {
-            id: ConfigurationId::compose(&namespace, configuration.id),
-            scope: root.clone(),
             name: cadmpeg_core::text::NonBlankString::new(configuration.name.clone()),
             position: configuration.position,
-            parent: None,
-            comment: None,
-            overrides,
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            unstated: None,
-            native_ref: None,
+            ..DesignConfiguration::new(
+                ConfigurationId::compose(&namespace, configuration.id),
+                root.clone(),
+                overrides,
+            )
         });
     }
     build.ir.design.configurations.extend(records);

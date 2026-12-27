@@ -34,6 +34,7 @@ mod order;
 pub(crate) mod parameters;
 pub(crate) mod profile_check;
 mod read;
+mod replayed_states;
 mod sheet_metal;
 mod sheet_native;
 mod sketch;
@@ -71,11 +72,12 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use crate::container::ContainerScan;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::design_read::DesignRead;
-use crate::history::configuration::configuration_lane_assignments;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
+use crate::resolved_features::assembly::configuration_lane_assignments;
 use crate::resolved_features::assembly::ConfigurationMaps;
 use crate::resolved_features::datums::Datums;
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::rollback::{Reading, StoredMarks, Unread};
 use crate::sole::sole;
@@ -97,7 +99,7 @@ pub(crate) struct Part<'a> {
     pub(crate) read: &'a DesignRead,
     pub(crate) histories: &'a [FeatureHistory],
     pub(crate) parameter_histories: &'a [FeatureHistory],
-    pub(crate) configuration_samples: &'a crate::history::configuration::ConfigurationSamples,
+    pub(crate) configuration_samples: &'a crate::design_read::configurations::ConfigurationSamples,
     pub(crate) lanes: &'a [FeatureInputLane],
     pub(crate) form_padding: Option<usize>,
     pub(crate) witnessed: Witnessed<'a>,
@@ -131,7 +133,7 @@ pub(crate) struct Projection {
     /// geometry (§5.5).
     pub(crate) retired: BTreeMap<String, ConfigurationId>,
     pub(crate) annotations: Annotations,
-    pub(crate) shared_point_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
+    pub(crate) left_out_relations: Vec<cadmpeg_ir::design::ids::SketchConstraintId>,
 }
 
 fn sketch_helper_left_out_note(left: &sketch::LeftOut) -> Option<LossNote> {
@@ -380,7 +382,7 @@ pub(crate) fn project(
     let edge_flanges = crate::resolved_features::edge_flanges::read(histories, lanes);
     let hems = crate::resolved_features::hems::read(histories, lanes);
     let corner_reliefs = crate::resolved_features::corner_reliefs::read(histories, lanes);
-    let conversions = crate::resolved_features::conversions::read(ctx, histories, lanes)?;
+    let conversions = crate::resolved_features::conversions::read(histories, lanes);
     if !listed
         && !global_parameters
         && read.sketches.is_empty()
@@ -397,7 +399,16 @@ pub(crate) fn project(
     losses.extend(entries.outside(&read.parameters));
     let mut decoded = parameters::Decoded::new(&read.parameters, lanes, configuration_maps);
     decoded.hold_companion_dimensions(histories, lanes);
+    decoded.hold_dimensions_after_nested(histories, lanes, witnessed.exact_profiles);
+    entries.own = decoded.own_dimensions(histories, length, length_places);
     decoded.repeat_dimensions(histories);
+    entries.shown = parameters::repeats::shown_records(
+        histories,
+        &edge_flanges,
+        lanes,
+        witnessed.exact_profiles,
+    );
+    decoded.hold_dimensions_by_name(histories, lanes, &entries.shown);
     decoded.hold_displayed_dimensions(histories, lanes, witnessed.exact_profiles);
     decoded.hold_loose_parameters(histories, witnessed.exact_profiles);
     let mut readings = parameters::Readings::new(
@@ -408,8 +419,8 @@ pub(crate) fn project(
             entries.owned(feature, name).cloned()
         }),
     );
-    entries.shown = parameters::repeats::shown_records(histories, &edge_flanges);
-    let templates = crate::resolved_features::template_dimensions::read(histories, lanes);
+    let votes = StreamVotes::new(active);
+    let templates = crate::resolved_features::template_dimensions::read(histories, lanes, &votes);
     readings.exact = sheet_metal::exact_lengths(histories, &templates, &timeline, &entries);
     entries.mark_configuration_only(
         configurations.active.as_ref(),
@@ -426,9 +437,9 @@ pub(crate) fn project(
         sheet_allowances,
         losses,
     );
-    let part_version = scan.and_then(crate::container::part_version);
+    let part_version = scan.and_then(crate::dialect::part_version);
     let body_thicknesses =
-        crate::resolved_features::template_dimensions::body_thicknesses(histories, lanes);
+        crate::resolved_features::template_dimensions::body_thicknesses(histories, lanes, &votes);
     let overridden = sheet_metal::overridden_templates(histories, &templates, &body_thicknesses);
     let restated = sheet_metal::restatements(histories, |record| {
         let Some(owner) = timeline.features_by_record.get(record) else {
@@ -482,9 +493,9 @@ pub(crate) fn project(
                         .map_or(&read.nodes[..], Vec::as_slice),
                     histories,
                     lane,
-                    form_padding,
+                    (form_padding, part_version),
                     witnessed,
-                    part_version,
+                    &votes,
                 )?,
                 ir.tolerances,
             ),
@@ -495,9 +506,9 @@ pub(crate) fn project(
         &read.nodes,
         histories,
         lanes,
-        form_padding,
+        (form_padding, part_version),
         witnessed,
-        part_version,
+        &votes,
     )?;
     let current = configurations.active.as_ref();
     if let Some((_, read)) = configured.iter_mut().find(|(id, _)| current == Some(id)) {
@@ -764,7 +775,7 @@ pub(crate) fn project(
             }
         };
         let (mut rollback, mut at) = Rollback::built_through(&id, &members, built);
-        if let Position::After(Member::Feature(feature)) = &at {
+        if let Some(feature) = at.feature() {
             if joins.as_ref().is_some_and(|joined| joined.earlier(feature)) {
                 (rollback, at) = Rollback::built_through(&id, &members, None);
             }
@@ -1212,7 +1223,11 @@ pub(crate) fn project(
         root: Some(root),
         external: typed.external,
         retired: states.retired,
-        shared_point_relations: sketches.single_point,
+        left_out_relations: sketches
+            .single_point
+            .into_iter()
+            .chain(sketches.not_applied)
+            .collect(),
         annotations: annotations.build(),
     })
 }
@@ -1375,12 +1390,7 @@ fn root(
 ) -> ProductDefinition {
     let mut root = ProductDefinition::root(definition, ExternalDocument::default());
     root.kind = Some(ProductDefinitionKind::Part);
-    root.units = length.map(|length| UnitSystem {
-        length,
-        angle: None,
-        mass: None,
-        time: None,
-    });
+    root.units = length.map(UnitSystem::new);
     root.bodies = bodies;
     root
 }
@@ -1397,14 +1407,13 @@ fn stated(features: &[Feature], reading: Reading) -> Result<(usize, Option<Unrea
     };
     let index = |name: String| {
         let found = {
-            let mut named = features
-                .iter()
-                .enumerate()
-                .filter(|(_, feature)| feature.name.as_deref() == Some(name.as_str()));
-            match (named.next(), named.next()) {
-                (Some((index, _)), None) => Some(index),
-                _ => None,
-            }
+            sole(
+                features
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, feature)| feature.name.as_deref() == Some(name.as_str())),
+            )
+            .map(|(index, _)| index)
         };
         found.ok_or(Unread::FeatureUnresolved { name })
     };
@@ -1460,15 +1469,15 @@ fn container_id(key: impl Into<cadmpeg_ir::ids::IdentityKey>) -> ContainerId {
 
 fn current_state(at: Position, bodies: Vec<BodyId>, stale: bool) -> CurrentState {
     CurrentState {
-        at,
         bodies,
-        poses: BTreeMap::new(),
-        status: if stale {
-            EvaluationStatus::Stale
-        } else {
-            EvaluationStatus::Current
-        },
-        native_ref: None,
+        ..CurrentState::new(
+            at,
+            if stale {
+                EvaluationStatus::Stale
+            } else {
+                EvaluationStatus::Current
+            },
+        )
     }
 }
 
@@ -1476,6 +1485,7 @@ fn note_names_entity(note: &LossNote) -> bool {
     [
         SldprtLossCode::SketchHandleUnresolved,
         SldprtLossCode::SketchLineDegenerate,
+        SldprtLossCode::SketchArcRecordConflict,
     ]
     .iter()
     .any(|code| note.code == code.kind())

@@ -118,31 +118,9 @@ fn unresolved_chamfer_dimensions_remain_in_loss_count_after_ordinal_filtering() 
     let raw = [raw_parameter(40), raw_parameter(41), raw_parameter(42)];
     let design = crate::design::DesignInventory {
         parameters: raw.to_vec(),
-        expressions: Vec::new(),
-        units: Vec::new(),
-        parameter_tables: Vec::new(),
-        model_roots: Vec::new(),
-        brep_segments: Vec::new(),
-        issues: Vec::new(),
-        opaque_base_units: std::collections::HashMap::default(),
-        assembly: crate::design::AssemblyDesignRecords::default(),
-        display_units: crate::design::DocumentDisplayUnits::default(),
+        ..crate::design::DesignInventory::default()
     };
-    let sketch = crate::sketch::SketchInventory {
-        projection_links: Vec::new(),
-        edge_items: Vec::new(),
-        selector_sources: Vec::new(),
-        sketches: Vec::new(),
-        entities: Vec::new(),
-        transforms: Vec::new(),
-        directions: Vec::new(),
-        constraints: Vec::new(),
-        text_members: Vec::new(),
-        patterns: Vec::new(),
-        block_definitions: Vec::new(),
-        block_folders: Vec::new(),
-        issues: Vec::new(),
-    };
+    let sketch = crate::sketch::SketchInventory::default();
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
@@ -153,18 +131,9 @@ fn unresolved_chamfer_dimensions_remain_in_loss_count_after_ordinal_filtering() 
         (1, 2.0, true, 2, 0),
     ] {
         let mut inventory = FeatureInventory {
-            record_types: std::collections::HashMap::new(),
             features: vec![chamfer_source(100)],
-            pattern_features: Vec::new(),
-            terminators: Vec::new(),
             properties: chamfer_properties(form),
-            dimensions: Vec::new(),
             labels: vec![test_label(100, 1, CHAMFER_CLASS_ID, &[])],
-            entity_style_links: Vec::new(),
-            kernel_entity_links: Vec::new(),
-            work_planes: Vec::new(),
-            issues: Vec::new(),
-            edge_inputs: crate::feature::edge_selection::EdgeInventory::default(),
             ..Default::default()
         };
         if duplicate {

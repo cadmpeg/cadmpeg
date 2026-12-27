@@ -1060,9 +1060,11 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         &design.design_record_headers,
         &design.design_placement_constructions,
     )?);
-    crate::design::decode::placement_construction::joint_origins::bind(
-        &mut design.design_parameter_scopes,
-        &design.design_placement_constructions,
+    losses.extend(
+        crate::design::decode::placement_construction::joint_origins::bind(
+            &mut design.design_parameter_scopes,
+            &design.design_placement_constructions,
+        ),
     );
     losses.extend(untyped_placements);
 
@@ -2055,6 +2057,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     )?;
     let trimmed =
         crate::design::trimmed_regions::TrimmedRegions::within(geometry.tolerances.linear.get());
+    let selection_work = crate::design::geometry::ProfileGeometryWork::new();
     let mut selected = crate::history::swept_selections::read(
         (&extrusions, &targets),
         &revolutions,
@@ -2068,6 +2071,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             entities: &sketches.entities,
             trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
+            work: &selection_work,
         },
     );
     selected.drop_faces(|group| {
@@ -2176,8 +2180,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             entities: &sketches.entities,
             trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
+            work: &selection_work,
         },
     );
+    losses.extend(selection_work.losses());
     crate::history::binding_histories::bind_tail_history_sweep(
         ctx,
         crate::history::binding_histories::TailHistoryInputs {
@@ -3336,6 +3342,7 @@ fn extend_related_design_records(
         &design.design_parameter_scopes,
         crate::design::decode::operands::datum_inputs::DatumInputRecords {
             headers: &design.design_record_headers,
+            groups: &design.design_construction_operand_groups,
             recipes: &prereqs.construction_recipes,
             sketch_points,
             types: &prereqs.design_types,

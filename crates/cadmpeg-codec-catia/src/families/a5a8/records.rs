@@ -8,8 +8,8 @@ use crate::wire::bytes::{compact_int, f64_le, f64_point, read_f64_array};
 #[cfg(test)]
 use crate::wire::records::consolidated_records;
 use crate::wire::records::{
-    family_frames_from_records, physical_offset, ConsolidatedFamily, ConsolidatedFrame,
-    ConsolidatedRecord, SourceExtent,
+    family_frames_from_records, ConsolidatedFamily, ConsolidatedFrame, ConsolidatedRecord,
+    LogicalExtents, SourceExtent,
 };
 use crate::wire::tokens::object_ref;
 use cadmpeg_core::decode::{u64_from_index, View};
@@ -1136,6 +1136,28 @@ pub(in crate::families) fn a5_rolling_curve_on_construction_radius(
         .find(|jet| jet.extended_v_end.is_none())
 }
 
+pub(in crate::families) fn a5_rolling_curve_from_record_in_sources(
+    data: &[u8],
+    sources: &[Vec<SourceExtent>],
+    record: &ConsolidatedRecord,
+    owned: bool,
+    construction_radius: Option<f64>,
+) -> Option<A5FreeformCurve> {
+    if record.family() != ConsolidatedFamily::A || record.class() != 0x32 {
+        return None;
+    }
+    let payload = record.payload_bytes(data, sources)?;
+    let check_header = data.get(record.byte_offset()) == Some(&0xa5);
+    parse_a5_curve_payload(
+        &payload,
+        record.byte_offset(),
+        record.header_token(),
+        check_header,
+        owned,
+        construction_radius,
+    )
+}
+
 fn a5_rolling_curves<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
@@ -1152,13 +1174,28 @@ fn parse_a5_curve(
     owned: bool,
     construction_radius: Option<f64>,
 ) -> Option<A5FreeformCurve> {
-    let ConsolidatedFrame {
-        pos,
-        payload,
-        end,
-        header_token,
-    } = frame;
-    data.get(frame.payload..frame.end)?;
+    let check_header = data.get(frame.pos) == Some(&0xa5);
+    parse_a5_curve_payload(
+        data.get(frame.payload..frame.end)?,
+        frame.pos,
+        frame.header_token,
+        check_header,
+        owned,
+        construction_radius,
+    )
+}
+
+fn parse_a5_curve_payload(
+    data: &[u8],
+    source_pos: usize,
+    header_token: u32,
+    check_header: bool,
+    owned: bool,
+    construction_radius: Option<f64>,
+) -> Option<A5FreeformCurve> {
+    let pos = source_pos;
+    let payload = 0;
+    let end = data.len();
 
     let A5CurveLayout {
         count,
@@ -1168,7 +1205,7 @@ fn parse_a5_curve(
         chart_v_end: (chart_v_end, extended_v_end),
         tail_flag_inferred,
     } = (|| {
-        if data.get(pos) == Some(&0xa5) {
+        if check_header {
             let header_byte = u8::try_from(header_token).ok()?;
             a5_int(header_byte)?;
         }
@@ -1764,8 +1801,13 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
         let ddu = scan_finite(&mut at)?;
         let ddv = scan_finite(&mut at)?;
         let range = [f64_le(data, at)?, f64_le(data, at + 8)?];
+        let knots = [f64_le(data, knot_start)?.get(), previous_knot?.get()];
         at += 16;
-        if data.get(at) != Some(&0x07) || mode % 4 != 1 || range[0] >= range[1] || end != at + 1 {
+        if data.get(at) != Some(&0x07)
+            || mode % 4 != 1
+            || !crate::math::range_in_knots(range.map(FiniteReal::get), knots)
+            || end != at + 1
+        {
             return None;
         }
         Some((
@@ -1838,39 +1880,12 @@ pub(in crate::families) fn a8_surfaces_in_sources(
 ) -> Result<Vec<FreeformSurface>, CodecError> {
     let mut surfaces = Vec::new();
     for source in sources {
-        let mut length = 0usize;
-        let mut contiguous = true;
-        let mut physical_end = None;
-        for extent in source {
-            let range = extent.range();
-            if data.get(range.clone()).is_none() {
-                return Err(CodecError::malformed(
-                    "A8 source extent is outside the image",
-                ));
-            }
-            contiguous &= physical_end.is_none_or(|end| end == range.start);
-            physical_end = Some(range.end);
-            length = length
-                .checked_add(range.len())
-                .ok_or_else(|| CodecError::malformed("A8 logical source length overflow"))?;
-        }
-        let Some(first) = source.first() else {
-            continue;
-        };
-        let physical = |offset: usize| physical_offset(source, offset).unwrap_or(offset);
-        let decoded = if contiguous {
-            a8_surfaces_located(
-                &data[first.range().start..physical_end.unwrap_or(first.range().start)],
-                &physical,
-                refusal,
-            )?
-        } else {
-            let mut bytes = Vec::new();
-            for extent in source {
-                bytes.extend_from_slice(&data[extent.range()]);
-            }
-            a8_surfaces_located(&bytes, &physical, refusal)?
-        };
+        let extents = LogicalExtents::of_source(source)?;
+        let bytes = extents
+            .read_all(data)
+            .ok_or_else(|| CodecError::malformed("A8 source extent is outside the image"))?;
+        let physical = |offset: usize| extents.physical(offset).unwrap_or(offset);
+        let decoded = a8_surfaces_located(&bytes, &physical, refusal)?;
         for mut surface in decoded {
             surface.pos = physical(surface.pos);
             surfaces.push(surface);

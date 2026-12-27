@@ -4,7 +4,7 @@
 use super::scopes::shared_frames::zeros;
 use crate::layout::sheet_metal_bend_allowance as allowance_layout;
 use crate::layout::sheet_metal_rule_prefix as rule_layout;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::{lp_utf16_bounded, take_reference};
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::sheet_metal_settings::{DesignRuleReliefs, SETTINGS_GUID};
@@ -43,6 +43,33 @@ struct Tail {
     name: Option<String>,
 }
 
+/// Skip the members before the first entry word of a rule. Version 0 stores a
+/// list of settings references there.
+fn skip_rule_head(
+    view: &mut View<'_>,
+    version: u32,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<()> {
+    view.skip(rule_layout::ZERO_RUN_11)?;
+    zeros(view, rule_layout::ENTRY_WORD - rule_layout::ZERO_RUN_11)?;
+    if version == 0 {
+        settings_references(view, types)?;
+    }
+    Some(())
+}
+
+/// The first entry of a rule when its name is `Thickness`.
+pub(super) fn first_entry_thickness(
+    mut view: View<'_>,
+    version: u32,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+) -> Option<Located<PositiveReal>> {
+    skip_rule_head(&mut view, version, types)?;
+    view.skip(rule_layout::FIRST_ENTRY_NAME - rule_layout::ENTRY_WORD)?;
+    (text(&mut view)? == "Thickness").then_some(())?;
+    positive(Located::read(&mut view, View::f64_le)?)
+}
+
 pub(super) fn read<'a>(
     mut view: View<'a>,
     version: u32,
@@ -52,14 +79,7 @@ pub(super) fn read<'a>(
     if !matches!(version, 0 | 1) {
         return None;
     }
-    view.skip(rule_layout::ZERO_RUN_11)?;
-    zeros(
-        &mut view,
-        rule_layout::ENTRY_WORD - rule_layout::ZERO_RUN_11,
-    )?;
-    if version == 0 {
-        settings_references(&mut view, types)?;
-    }
+    skip_rule_head(&mut view, version, types)?;
     let three_bend_shape = view.u32_le()?;
     let three_bend_radius = entry(&mut view)?;
     if version == 0 && !matches!(view.u8()?, 0 | 1) {
@@ -80,10 +100,7 @@ pub(super) fn read<'a>(
     let two_bend_size = entry(&mut view)?;
     let tail = if version == 0 {
         text(&mut view)?;
-        let k_factor = Located {
-            offset: u64_from_index(view.position()),
-            value: view.f64_le()?,
-        };
+        let k_factor = Located::read(&mut view, View::f64_le)?;
         text(&mut view)?;
         let gap = entry(&mut view)?;
         let name = text(&mut view)?;
@@ -223,10 +240,7 @@ fn finite(value: Located<f64>) -> Option<Located<FiniteReal>> {
 
 fn entry(view: &mut View<'_>) -> Option<Located<f64>> {
     text(view)?;
-    Some(Located {
-        offset: u64_from_index(view.position()),
-        value: view.f64_le()?,
-    })
+    Located::read(view, View::f64_le)
 }
 
 fn reference(view: &mut View<'_>) -> Option<u32> {
@@ -283,10 +297,7 @@ fn allowance<'a>(
         &mut view,
         allowance_layout::K_FACTOR - allowance_layout::ZERO_RUN,
     )?;
-    Some(Located {
-        offset: u64_from_index(view.position()),
-        value: FiniteReal::new(view.f64_le()?)?,
-    })
+    Located::read(&mut view, |view| FiniteReal::new(view.f64_le()?))
 }
 
 #[cfg(test)]

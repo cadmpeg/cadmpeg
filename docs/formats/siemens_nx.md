@@ -76,10 +76,9 @@ no component suppression or controlling-expression relation.
 An absent declaration, duplicate declaration, multiple defaults, type mismatch,
 or unequal name does not form the relation.
 
-No field with an assigned role states the suppression of a feature operation.
-That a feature produces a current body, or that a feature which produces one
-depends on it, does not state that the feature is not suppressed. A feature has
-no suppression state in the decoded history.
+The state byte of a feature operation states whether the feature is suppressed
+(§7.1). That a feature produces a current body, or that a feature which produces
+one depends on it, does not state it.
 
 NX expressions and their evaluated parameters belong to the part's current
 parameter graph. Arrangements do not select parameter-value maps or parameter
@@ -524,7 +523,7 @@ duplicates. JT and LWPA payloads are preview meshes.
 
 `/Root/UG_PART/DisplayJT` begins with `version:u32 LE, count:u32 LE`, followed by `count` rows. Each row is `value:word_swapped_u64, header_offset:word_swapped_u64`. A word-swapped integer stores its high and low 32-bit words in significance order, with each word encoded little-endian: `integer = u32_le(first) << 32 | u32_le(second)`. The count and every row value are nonzero. Header offsets fit `u32`, are strictly increasing, follow the complete row table, remain within the stream, and address ASCII `Version ` JT headers. The index and rows retain their exact source offsets. The row value has no assigned byte-length, identity, topology, or presentation role. A missing row, zero value, oversized or nonmonotone offset, or missing JT header rejects the index atomically.
 
-Each indexed JT document extends from its header offset to the next indexed header or the `DisplayJT` stream boundary. The JT document header, table of contents, segment headers, compression envelopes, element framing, logical scene-graph nodes and attributes, Int32 Compressed Data Packet Mk. 2 encoding, and JT 9 topological dual-mesh representation are specified in [`jt.md`](jt.md). Embedded NX `DisplayJT` documents require little-endian byte order (`byte_order = 0`), segment ranges beginning after the table of contents, and exact ZLIB compression (`compression_flag = 2`, `algorithm = 2`). Each retained arena rejects atomically on invalid framing, range disagreement, or unsupported versions.
+Each indexed JT document extends from its header offset to the next indexed header or the `DisplayJT` stream boundary. The JT document header, table of contents, segment headers, compression envelopes, element framing, logical scene-graph nodes and attributes, Int32 Compressed Data Packet Mk. 2 encoding, and JT 9 topological dual-mesh representation are specified in [`jt.md`](jt.md). Embedded NX `DisplayJT` documents require little-endian byte order (`byte_order = 0`), segment ranges beginning after the table of contents, and exact ZLIB compression (`compression_flag = 2`, `algorithm = 2`). When a document declares a non-9 major version, non-little-endian byte order, or a segment with an unsupported compression algorithm, the decoder charges `nx/container.display-jt-unread` once for that document naming the reason; a segment with an unsupported compression algorithm stays in the segment list without an inflated payload while other valid segments continue to decode. Each retained arena rejects atomically on invalid framing or range disagreement.
 
 A canonical NX `DisplayJT` tessellation requires one exact `JT_LLPROP_SHAPEIMPL` property-table binding from the owning logical shape node to the type-7 segment and payload object containing the coordinate and topology records. Transform and material attributes accumulate along each acyclic root-to-shape path as defined in [`jt.md`](jt.md) §4. Each path transforms serialized metre coordinates before conversion to document millimetres, computes normals via the normalized inverse transpose of the linear part, and reverses triangle winding when the linear part reverses orientation. When normals, colors, texture coordinates, or vertex flags are bound, triangle corners are deindexed so each output vertex carries its corner coordinate and mask-selected attribute record. Normals become the parallel canonical normal vector; RGBA binary32 values use codec-owned channel kind `nx:jt-color-binding-<n>`, vertex flags use `nx:jt-vertex-flags`, and texture channels use `nx:jt-texture-<ordinal>-channel-<channel>-binding-<nibble>`. A complete effective diffuse RGBA value becomes the tessellation source-object color when no vertex-color array is bound or when the effective material overrides bound vertex colors. The canonical tessellation has no body association until a separate NX body-to-scene-node relation is present.
 
@@ -1144,9 +1143,8 @@ The object state-counter map is the contiguous suffix
 Modern row kinds are `01` and `02`. The map retains every row and its exact
 trailing bytes. A section without the field-declared group table may carry
 message records directly before this map. The state block does not assign
-feature suppression from a status code, group endpoint, common-frame byte, or
-empty collection without both serialized operation-to-state-object and
-state-object-to-value relations.
+feature suppression: a status code, a group endpoint or an empty collection does
+not state it.
 
 An audit-trail record area in an `audit_trail` or `assembly` OM section follows
 the record-area product header and its `41 00` marker. A complete audit row is
@@ -1184,18 +1182,18 @@ Inside `model`-section objects:
   - `POINT` (reference at payload offset 7 after `<control:u8> 00 00 01 00 00 00` and before `00 ff*9`) resolves to a `UGS::POINT` object (`FinitePoint3`).
 - **Feature construction operands.** Cross-section `ExtLinkTable` joins into `model` and `expressions` project typed operands onto core feature definitions while retaining unprojected selections as `Unread` (scaling raw OM coordinate triples from part length units to millimetres when all declared length expressions use inches):
   - **`UGS::ModlUtils::BooleanComponent`** (`e0 7f ff ff ff 01 ... <mode:u8> 01 00 00 01 00 (00|01) 01 00`) maps mode `01` (without target marker) to `NewBody` and modes `02`, `03`, `04` (with target marker `01 01 02` or `00 01 02`) to `Join`, `Cut`, and `Intersect`.
-  - **`EXTRUDE`** decodes limits at payload offset 21 (`00 03 00, limits_cls:u8`), handling `UGS::LIMITS_SYMMETRIC` (single `UGS::SNAP_TO_distance` expression before `00 00 (01|02)`, mapped to symmetric total span) and `UGS::LIMITS_NON_SYMMETRIC` (start side `01` and end side `00` items of `UGS::SNAP_TO_distance`, `UGS::SNAP_TO_thru_all`, or `UGS::SNAP_TO_thru_next` before `00 00 (01|02)` or a repeated limits block), an extrusion direction `UGS::DIRR` anchored at `a0 3c 01 <dir_ref>` (falling back to a unique `UGS::DIRR` in the payload), Boolean mode, and owning sketch profile.
+  - **`EXTRUDE`** decodes limits at payload offset 21 (`00 03 00, limits_cls:u8`), handling `UGS::LIMITS_SYMMETRIC` (single `UGS::SNAP_TO_distance` expression before `00 00 (01|02)`, mapped to symmetric total span) and `UGS::LIMITS_NON_SYMMETRIC` (start side `01` and end side `00` items of `UGS::SNAP_TO_distance`, `UGS::SNAP_TO_thru_all`, `UGS::SNAP_TO_thru_next`, or `UGS::SNAP_TO_selected` before `00 00 (01|02)` or a repeated limits block), an extrusion direction `UGS::DIRR` anchored at `a0 3c 01 <dir_ref>` (falling back to a unique `UGS::DIRR` in the payload), Boolean mode, and owning sketch profile. `UGS::SNAP_TO_selected` uses either `<cls> 03 03 00 <side> 00 (ff | <offset_exp_ref>) <compact_u15>` or `<cls> 01 06 (00|01) 00 00 ff <compact_u15>`, mapping to `Limit::ToGeometry` with an unread target and no offset (because the stored offset reference does not distinguish a normal offset from a translation along the extrusion direction).
   - **`SWP104`** distinguishes revolved features (`(01|81) 00 00 00, start_angle_ref, end_angle_ref, ff ff ff, axis_ref` resolving to a `UGS::AXIS` and angle expressions, plus Boolean mode and owning sketch profile, emitted as `Revolve`) from tube features (`UGS::SWEEP_cable_parms` carrying outer and optional inner diameter expressions plus Boolean mode, emitted as `Sweep` with a generated circular section).
   - **`BLEND`** decodes a unique constant rolling-ball radius expression preceding `ff 01 01 00 00 00 00 00` and a shifted binary64 tolerance, or in the legacy edge-blend form `00 00 01 02 <collector_ref> 01 02 <rad_ref> 00 ff ff 00 01 02 <cls> ff ff 00 01 01 01 00 00 ff 01 03 01 02`.
   - **`CHAMFER`** decodes the three nullable expression slots after `<cls> 00 00 01 00 <tol:8> 01 02 <collector> 01 02 <chain_cls>` or the legacy `<cls> 00 00 01 00 <tol:8> <15 om_scalars> <d1> <d2> <angle> ff` form as symmetric, asymmetric, or offset-and-angle.
   - **`SHELL`** decodes the wall-thickness expression following `<cls> 00 00 01 00 <tol:8>` and six OM scalars before `ff ff`.
   - **`DRAFT`** decodes a unique slope-angle expression, `UGS::DIRR` pull direction, and `DatumPlane` neutral plane.
-  - **`Mirror Feature`** decodes a unique `DatumPlane` mirror plane.
+  - **`Mirror Feature`** decodes a unique `DatumPlane` mirror plane, or falls back to the inline 3×4 Householder reflection matrix `[M | t]` encoded as twelve OM scalars between `ff 06 ff ff ff ff 01 ff 00 00 01 02 <matrix_cls>` and `00 00 00 01 01 03 02 01 01 00 00 ff`. The normal `n` is extracted from the largest-norm row of `M - I` and verified to satisfy `M = I - 2 n n^T`, `det(M) = -1`, and `t = 2 (n · p0) n`, giving a plane origin `0.5 * (t · n) * n` scaled from part length units to millimetres and an arbitrary orthonormal in-plane `x_axis`.
   - **`CYLINDER`** decodes eight consecutive expression references (six unnamed constant scalars for origin and unit axis, plus named diameter and height expressions).
   - **`SPHERE`** decodes `<cls> 00 00 01 00 01 00 00 01 01 00 00 <cx> <cy> <cz> <diameter_exp> ff` as center point and diameter expression.
   - **`BLOCK`** decodes the 18-expression layout `<cls> 00 00 01 00 00 <origin:3> <size:3> <corners:6> <x_axis:3> <y_axis:3>` as orthonormal `FrameValue` placement and three length expressions.
   - **`THICKEN_SHEET`** decodes the first and second offset expressions after `00 00 01 00 <om_scalar>`; when one offset is zero and the other is nonzero, the nonzero offset states one-side wall thickness (`Outside` when positive, `Inside` with negated dimension when negative).
-  - **`SIMPLE HOLE`**, **`HOLE PACKAGE`**, **`CBORE_HOLE`**, and **`CSUNK_HOLE`** anchor at `ff (01|02) 02 <ext_code: 01..06> 01 00 00 01 00` followed by six nullable placement/direction constant-scalar slots (or `UGS::POINT` objects referenced before the anchor in a `HOLE PACKAGE` header) and dimension expressions: blind holes (`ext_code = 1`) carry three references `(diameter, depth, tip_angle)` for simple bores or five references `(diameter, head_diameter, depth, head_second, tip_angle)` for counterbored/countersunk bores; non-blind holes (`ext_code = 3|4` through, `ext_code = 2` until-selected) replace depth with a compact tag. The quantity of `head_second` disambiguates counterbore depth (length) from countersink included angle (angle), and blind tip angle maps `0` to `HoleBottom::Flat` and `(0, π)` to `HoleBottom::DrillPoint`.
+  - **`SIMPLE HOLE`**, **`HOLE PACKAGE`**, **`CBORE_HOLE`**, and **`CSUNK_HOLE`** anchor at `ff (01|02) 02 <ext_code: 01..06> 01 00 00 01 00` followed by six nullable placement/direction constant-scalar slots (or `UGS::POINT` objects referenced before the anchor in a `HOLE PACKAGE` header) and dimension expressions: blind holes (`ext_code = 1`) carry three references `(diameter, depth, tip_angle)` for simple bores or five references `(diameter, head_diameter, depth, head_second, tip_angle)` for counterbored/countersunk bores; non-blind holes (`ext_code = 3|4` through, mapped to `Limit::ThroughAll`; `ext_code = 2` until-selected, mapped to `Limit::ToGeometry` with an unread target and no offset) replace depth with a compact tag. The quantity of `head_second` disambiguates counterbore depth (length) from countersink included angle (angle), and blind tip angle maps `0` to `HoleBottom::Flat` and `(0, π)` to `HoleBottom::DrillPoint`.
   - **`Pattern Feature`** and **`Pattern Geometry`** decode linear patterns (two `<cls> <count_exp> ff 00 [ff] (01|02) <pitch_exp> <span_exp>` runs followed by `ff <cls> <angle_exp> <ref_dir> ff 00 00 01 <dir1> (<dir2>|ff)`) into `PatternLayout::Linear` and circular patterns (`<cls> <count_exp> ff 00 [ff] (01|02) <pitch_angle_exp> <rad_aux> <span_angle_exp> 01`, radial run, and `ff <cls> <offset_angle> <ref_dir> ff 00 [00] <axis_ref>`) into `PatternLayout::Circular`, reading integer counts from `UGS::EXP_expression` scalars and binding pitch expressions with `PatternSeeds::Features` or `PatternSeeds::Bodies`.
 
 A complete sketch construction-input record requires exactly one joined sketch operation record, a consistent declared count, contiguous reference ordinals, exactly `max(declared_count-1, 0)` leading member references, one final terminal reference, and unique data-block resolution for every reference. It retains the leading member lane and separated terminal reference as distinct ordered fields. Any missing, duplicated, inconsistent, noncontiguous, multiply terminal, or unresolved field is rejected atomically.
@@ -1499,11 +1497,42 @@ byte is the Boolean `m_modifiesParasolidData`. For either Boolean field, `00` is
 false, `01` is true, and another value retains the state lane without a typed
 Boolean value. The sixth and seventh state bytes are the exact two-byte
 `m_splitTrackingData` representation. The eighth state byte is the unsigned
-`m_groupCount`. The first three state bytes are retained as an untyped
-operation-state prefix. They do not identify a Boolean suppression value or
-an operation-state object. A suppression assignment requires the independent
-operation-to-state-object and state-object-to-typed-value relations defined in
-OM-10; neither relation follows from the common-frame bytes.
+`m_groupCount`. The first state byte is the state of the operation. The second
+and third state bytes have no assigned meaning.
+
+The state byte is the first byte of `state[8]` in every operation payload. A
+payload holds one state frame:
+
+```text
+00 00  object  feature_number  tagged_value  (01 | tagged_value)  u8[2]
+compact_index[3]  (01 | 03)  (01 | 02)  state[8]  ordinal[2]
+```
+
+`object` is `ff`, a payload reference or a feature reference. `feature_number` is
+a compact index. `tagged_value` has the forms of the operation-state tagged
+integers, and `ordinal` those of a canonical feature reference. The sixth and the
+eighth state byte, the second and the third state byte and `u8[2]` are at most
+`0f`, and the seventh state byte is `00`. The common frame above is the end of this
+frame in its two exact layouts.
+
+| State byte | Operation |
+| ---: | --- |
+| `01` | active |
+| `02` | suppressed, itself or with a feature that it depends on |
+| `03` | suppressed by an expression |
+| `05` | not suppressed; its construction failed or gives a warning |
+| `06` | the value of each `DELETE` operation |
+
+The high digit `1` says that the operation follows the current feature, and the low
+digit is its state: `11` is active and `12` is suppressed.
+
+A feature takes `suppressed` from the low digit: false for `1` and `5`, true for `2` and
+`3`. The decoder does not read which expression suppresses a feature. Another value, or
+a payload without exactly one state frame, does not state whether the feature is
+suppressed and charges `feature.suppression-unresolved`. The decoder does not state that
+a feature failed or that it follows the current feature, and charges
+`feature.state-omitted` for them. Operations that belong to one feature, such as the
+sketch inside an extrude, each have a state byte of their own.
 When the nullable object index is non-null and exactly one offset-only store
 contains that ordinal in its indexed block range, the common frame retains the
 corresponding native data-block identity. Otherwise it retains the exact

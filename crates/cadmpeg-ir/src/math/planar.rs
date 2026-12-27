@@ -2,7 +2,7 @@
 //! Planar intersection arithmetic with scaled products.
 
 use super::{
-    sum::{fast_dot, ExactSignedSum},
+    sum::{fast_dot, two_sum, ExactSignedSum},
     Point2,
 };
 use crate::math::portable::Portable;
@@ -65,15 +65,48 @@ pub fn ray_crosses(point: Point2, start: Point2, end: Point2) -> bool {
 /// lowest are infinite and the highest are negatively infinite.
 #[must_use]
 pub fn bounds(points: &[[f64; 2]]) -> [[f64; 2]; 2] {
-    let mut low = [f64::INFINITY; 2];
-    let mut high = [f64::NEG_INFINITY; 2];
-    for point in points {
-        for axis in 0..2 {
-            low[axis] = low[axis].min(point[axis]);
-            high[axis] = high[axis].max(point[axis]);
-        }
-    }
-    [low, high]
+    let nothing = [f64::INFINITY, f64::NEG_INFINITY].map(|end| Point2::new(end, end));
+    points
+        .iter()
+        .fold(nothing, |found, point| {
+            joined_bounds(found, [Point2::from(*point); 2])
+        })
+        .map(|corner| [corner.u, corner.v])
+}
+
+/// The box that holds two boxes, each a low and a high corner.
+#[must_use]
+pub fn joined_bounds(
+    [low, high]: [Point2; 2],
+    [other_low, other_high]: [Point2; 2],
+) -> [Point2; 2] {
+    [
+        Point2::new(low.u.min(other_low.u), low.v.min(other_low.v)),
+        Point2::new(high.u.max(other_high.u), high.v.max(other_high.v)),
+    ]
+}
+
+/// The box that holds all of `boxes`, each a low and a high corner.
+pub fn merged_bounds(boxes: impl IntoIterator<Item = [Point2; 2]>) -> Option<[Point2; 2]> {
+    boxes.into_iter().reduce(joined_bounds)
+}
+
+/// The low and the high corner of the box of `points`.
+pub fn points_bounds(points: impl IntoIterator<Item = Point2>) -> Option<[Point2; 2]> {
+    merged_bounds(points.into_iter().map(|point| [point; 2]))
+}
+
+/// Whether two boxes are at most `tolerance` apart along each axis.
+pub fn boxes_overlap(left: [Point2; 2], right: [Point2; 2], tolerance: f64) -> bool {
+    left[0].u <= right[1].u + tolerance
+        && left[1].u >= right[0].u - tolerance
+        && left[0].v <= right[1].v + tolerance
+        && left[1].v >= right[0].v - tolerance
+}
+
+/// Whether `point` is at most `tolerance` outside a box along each axis.
+pub fn point_in_box(point: Point2, bounds: [Point2; 2], tolerance: f64) -> bool {
+    boxes_overlap([point; 2], bounds, tolerance)
 }
 
 /// Whether the closed ring of `corners` encloses `point` by the even-odd rule.
@@ -141,13 +174,6 @@ fn fast_polygon_area_twice(points: &[Point2]) -> Option<FiniteReal> {
     fn in_safe_range(v: f64) -> bool {
         let a = v.abs();
         a == 0.0 || (SAFE_LOW..=SAFE_HIGH).contains(&a)
-    }
-    #[inline]
-    fn two_sum(a: f64, b: f64) -> (f64, f64) {
-        let s = a + b;
-        let bb = s - a;
-        let e = (a - (s - bb)) + (b - bb);
-        (s, e)
     }
     let n = points.len();
     if !(3..=(1 << 20)).contains(&n) {
@@ -579,6 +605,17 @@ pub fn line_circle_touch(
     );
     let distance = (foot.u - center.u).portable_hypot(foot.v - center.v);
     ((distance - radius).abs() <= contact).then_some((parameter, FinitePoint2::new(foot)?))
+}
+
+/// Whether two circles are one within `tolerance`: their centers, and their
+/// radii, are no farther apart.
+pub fn same_circle(
+    (center, radius): (Point2, f64),
+    (other_center, other_radius): (Point2, f64),
+    tolerance: f64,
+) -> bool {
+    (center.u - other_center.u).portable_hypot(center.v - other_center.v) <= tolerance
+        && (radius - other_radius).abs() <= tolerance
 }
 
 /// Where two circles touch, from the outside or from the inside, to within

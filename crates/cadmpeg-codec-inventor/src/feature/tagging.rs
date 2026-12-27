@@ -3,13 +3,13 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
-    unique_owner, ClassId, FeatureInventory, PmDcFeature, PmDcFeatureProperty,
-    PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, OBJECT_COLLECTION_TYPE, SURFACE_BODY_TYPE,
+    unique_owner, FeatureInventory, PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind,
+    PmDcFeatureReferenceFamily, OBJECT_COLLECTION_TYPE, SURFACE_BODY_TYPE,
 };
+use crate::label::ClassId;
 use crate::loss::InventorLossCode;
 use crate::pmdc::{type_id_string, PmDcReference};
 
@@ -111,7 +111,7 @@ fn property<'a>(
 fn tagging_label<'a>(
     inventory: &'a FeatureInventory,
     feature: &PmDcFeature,
-) -> Option<&'a super::PmDcFeatureLabel> {
+) -> Option<&'a crate::label::PmDcFeatureLabel> {
     if !unique_owner(&inventory.labels, feature) {
         return None;
     }
@@ -206,24 +206,8 @@ pub(crate) fn native_losses(inventory: &FeatureInventory) -> Vec<LossNote> {
     {
         return Vec::new();
     }
-    let features = unique_index(inventory.features.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
-    let properties = unique_index(inventory.properties.iter().map(|record| {
-        (
-            (
-                record.identity.segment_token.as_str(),
-                record.identity.record_ordinal,
-            ),
-            record,
-        )
-    }));
+    let features = crate::record_identity::record_index(&inventory.features);
+    let properties = crate::record_identity::record_index(&inventory.properties);
     let mut counts = BTreeMap::new();
     let mut owners = HashSet::new();
     for label in inventory

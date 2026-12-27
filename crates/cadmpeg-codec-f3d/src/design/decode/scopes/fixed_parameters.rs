@@ -11,6 +11,7 @@ use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::ids::native_stream;
+use cadmpeg_f3d_native::records::feature::chamfer_set::DesignChamferSetSpec;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeExtent;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudePrologue;
 use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedChamferDistance;
@@ -21,6 +22,7 @@ use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedExtrudeSc
 use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedFilletGroup;
 use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedFilletParameters;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::parameters::DesignParameter;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
@@ -534,21 +536,19 @@ pub(super) fn exact_fixed_fillet_parameters(
     Some(DesignFixedFilletParameters { groups })
 }
 
+/// The fixed lanes of a Chamfer. `specs` are the specifications that the scope
+/// states; the one that names both lanes gives them their roles.
 pub(super) fn exact_fixed_chamfer_parameters(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameter_owners: &[DesignParameterOwner],
+    specs: impl Iterator<Item = DesignChamferSetSpec>,
 ) -> Option<DesignFixedChamferParameters> {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Chamfer) {
         return None;
     }
-    let stream = native_stream(&scope.id);
-    if parameter_owners.iter().any(|owner| {
-        stream.is_some()
-            && native_stream(owner.id()) == stream
-            && owner.scope_record_index() == scope.record_index
-    }) {
+    if scope.owners_among(parameter_owners).next().is_some() {
         return None;
     }
     let mut lanes = [None; 2];
@@ -573,72 +573,69 @@ pub(super) fn exact_fixed_chamfer_parameters(
         })
     });
     let first = distances.next()??;
-    Some(match distances.next() {
-        Some(Some(second)) => DesignFixedChamferParameters::TwoDistances { first, second },
-        None => DesignFixedChamferParameters::EqualDistance { distance: first },
-        Some(None) => return None,
-    })
-}
-
-pub(super) fn unique_revolve_angle_owner<'a>(
-    scope: &DesignParameterScope,
-    parameter_owners: &'a [DesignParameterOwner],
-    record_index: Option<u32>,
-    local_ordinal: u32,
-) -> Option<&'a DesignParameterOwner> {
-    revolve_angle_owner(
-        scope,
-        parameter_owners,
-        record_index,
-        local_ordinal,
-        |angle| angle > 0.0,
-    )
-}
-
-pub(super) fn referenced_revolve_angle_owner<'a>(
-    scope: &DesignParameterScope,
-    parameter_owners: &'a [DesignParameterOwner],
-    record_index: u32,
-) -> Option<&'a DesignParameterOwner> {
-    revolve_angle_owner(scope, parameter_owners, Some(record_index), 0, |_| true)
-}
-
-pub(super) fn two_sides_revolve_angle_owner<'a>(
-    scope: &DesignParameterScope,
-    parameter_owners: &'a [DesignParameterOwner],
-    record_index: u32,
-) -> Option<&'a DesignParameterOwner> {
-    revolve_angle_owner(scope, parameter_owners, Some(record_index), 1, |_| true)
-}
-
-pub(super) fn to_object_revolve_owner<'a>(
-    scope: &DesignParameterScope,
-    parameter_owners: &'a [DesignParameterOwner],
-    record_index: u32,
-) -> Option<&'a DesignParameterOwner> {
-    revolve_angle_owner(scope, parameter_owners, Some(record_index), 0, |value| {
-        value == 0.0
-    })
-}
-
-fn revolve_angle_owner<'a>(
-    scope: &DesignParameterScope,
-    parameter_owners: &'a [DesignParameterOwner],
-    record_index: Option<u32>,
-    local_ordinal: u32,
-    admits: impl Fn(f64) -> bool,
-) -> Option<&'a DesignParameterOwner> {
-    let mut candidates = parameter_owners.iter().filter(|owner| {
-        native_stream(owner.id()) == native_stream(&scope.id)
-            && owner.scope_record_index() == scope.record_index
-            && scope
-                .reference_members()
-                .values()
-                .any(|value| value == &owner.record_index())
-            && record_index.is_none_or(|index| owner.record_index() == index)
-            && owner.local_ordinal() == local_ordinal
-            && admits(owner.evaluated_value().get())
+    let Some(second) = distances.next() else {
+        return Some(DesignFixedChamferParameters::EqualDistance { distance: first });
+    };
+    let second = second?;
+    let mut named = specs.filter_map(|spec| {
+        let lane = |record: u32| {
+            [&first, &second]
+                .into_iter()
+                .find(|lane| lane.record_index == record)
+                .cloned()
+        };
+        match spec {
+            DesignChamferSetSpec::EqualDistance { .. } => None,
+            DesignChamferSetSpec::TwoDistances {
+                first_owner_record_index,
+                second_owner_record_index,
+            } => Some(DesignFixedChamferParameters::TwoDistances {
+                first: lane(first_owner_record_index)?,
+                second: lane(second_owner_record_index)?,
+            }),
+            DesignChamferSetSpec::DistanceAngle {
+                distance_owner_record_index,
+                angle_owner_record_index,
+            } => Some(DesignFixedChamferParameters::DistanceAngle {
+                distance: lane(distance_owner_record_index)?,
+                angle: lane(angle_owner_record_index)?,
+            }),
+        }
     });
-    let angle = candidates.next()?;
-    candidates.next().is_none().then_some(angle)
+    match (named.next(), named.next()) {
+        (Some(parameters), None) => Some(parameters),
+        _ => Some(DesignFixedChamferParameters::Unnamed { first, second }),
+    }
+}
+
+/// The value that an angle owner of a `Revolve` can hold.
+#[derive(Clone, Copy)]
+pub(super) enum RevolveAngleRule {
+    Positive,
+    Any,
+    Zero,
+}
+
+impl RevolveAngleRule {
+    fn admits(self, angle: f64) -> bool {
+        match self {
+            Self::Positive => angle > 0.0,
+            Self::Any => true,
+            Self::Zero => angle == 0.0,
+        }
+    }
+}
+
+pub(super) fn revolve_angle_owner<'a>(
+    scope: &DesignParameterScope,
+    parameter_owners: &'a [DesignParameterOwner],
+    record_index: Option<u32>,
+    local_ordinal: u32,
+    rule: RevolveAngleRule,
+) -> Option<&'a DesignParameterOwner> {
+    sole(scope.referenced_owners(parameter_owners).filter(|owner| {
+        record_index.is_none_or(|index| owner.record_index() == index)
+            && owner.local_ordinal() == local_ordinal
+            && rule.admits(owner.evaluated_value().get())
+    }))
 }

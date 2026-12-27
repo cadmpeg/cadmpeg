@@ -253,7 +253,7 @@ Confirmed faces drop `reading` and `candidates`. Conflicting faces report `consi
 
 **Evaluated constructions.** Curve-bounded constructions inherit their support chart. Without a solved cache, the IR model-surface evaluator directly evaluates:
 
-- NURBS-directrix extrusions with no separate carrier or directrix interval and no revision form (`u` along the directrix)
+- Extrusions with no separate carrier or directrix interval and no revision form (`u` along the directrix)
 - Linear sweeps of a directrix (`u` along the directrix)
 - Axis revolutions of a directrix (`u` as the angle with period `2*pi`, `v` along the directrix)
 - Offsets whose support chain ends at one of these constructions or at a NURBS carrier
@@ -268,7 +268,7 @@ The chart is the evaluated point and first partials under the body placement (`N
 
 **Procedural carrier sampling.** A procedural surface without an admitted measurement chart uses the IR's parameter-preserving surface sampler (shared with the STEP writer):
 
-- A successful fit supplies a NURBS chart whose sampled residual limit enters the face's `model_uncertainty`.
+- A successful fit supplies a NURBS chart. Measurement compares the chart with the surface at points of its own in each knot span, because the writers use the same fitter. The larger of the residual limit that the fitter states and the distance found enters the face's `model_uncertainty`. A surface without a point at a check is not fitted.
 - An unsuccessful fit retains the carrier's unavailable reason, and a session resource refusal ends the measurement.
 - A curve-bounded construction whose own boundary is the outer boundary is not sampled: its stored pcurves bound only its holes, so they do not define the patch domain, and the carrier retains `carrier.procedural-unevaluated`.
 - The fit of a constant-radius circular blend with no native construction uses the normal of its canal chart (pointing away from the ball center). At the middle of the fit's `u` domain, the section is an arc shorter than a half circle, so its midpoint lies away from the center beyond the chord between its `v` ends; where `S_u x S_v` points the other way, the fit records a reversed normal.

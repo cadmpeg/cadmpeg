@@ -38,6 +38,7 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "SubSurfaceConstructionWire"))]
 #[serde(try_from = "SubSurfaceConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SubSurfaceConstruction {
     /// Embedded support surface whose parameterization is retained.
     support: SurfaceId,
@@ -95,6 +96,7 @@ impl TryFrom<SubSurfaceConstructionWire> for SubSurfaceConstruction {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "TaperSurfaceConstructionWire"))]
 #[serde(try_from = "TaperSurfaceConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TaperSurfaceConstruction {
     /// Base surface being tapered.
     support: SurfaceId,
@@ -239,6 +241,7 @@ impl TryFrom<TaperSurfaceConstructionWire> for TaperSurfaceConstruction {
     schemars(with = "ExtrusionSurfaceConstructionWire")
 )]
 #[serde(try_from = "ExtrusionSurfaceConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ExtrusionSurfaceConstruction {
     /// Curve swept along `direction` to form the surface.
     directrix: CurveId,
@@ -246,7 +249,7 @@ pub struct ExtrusionSurfaceConstruction {
     /// source. The neutral surface-carrier interval is in
     /// `ProceduralSurface::record_bounds`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    parameter_interval: Option<FiniteVector<2>>,
+    parameter_interval: Option<IncreasingParameterInterval>,
     /// Length-bearing sweep direction, in document length units.
     direction: FiniteVector3,
     /// Native model-space position following the sweep direction, when carried.
@@ -331,9 +334,10 @@ impl ExtrusionSurfaceConstruction {
             directrix,
             parameter_interval: parameter_interval
                 .map(|range| {
-                    FiniteVector::new(range).ok_or(ProceduralGeometryError::Payload(
-                        "Extrusion.parameter_interval is not finite",
-                    ))
+                    admit_increasing_interval(
+                        range,
+                        "Extrusion.parameter_interval must be finite and strictly increasing",
+                    )
                 })
                 .transpose()?,
             direction: FiniteVector3::new(direction).ok_or(ProceduralGeometryError::Payload(
@@ -350,13 +354,13 @@ impl ExtrusionSurfaceConstruction {
         })
     }
     /// Build the construction with a legacy cache contract from admitted
-    /// parts. The interval, direction and position types state finiteness,
+    /// parts. The interval, direction and position types state their contracts,
     /// and a legacy cache contract has no condition of its own, so nothing is
     /// checked.
     #[must_use]
     pub fn legacy(
         directrix: CurveId,
-        parameter_interval: Option<FiniteVector<2>>,
+        parameter_interval: Option<IncreasingParameterInterval>,
         direction: FiniteVector3,
         native_position: Option<FinitePoint3>,
         cache: Option<LegacyCache>,
@@ -373,9 +377,20 @@ impl ExtrusionSurfaceConstruction {
     pub fn directrix(&self) -> &CurveId {
         &self.directrix
     }
+    /// Replace the directrix while preserving every other admitted field.
+    pub fn set_directrix(&mut self, directrix: CurveId) {
+        self.directrix = directrix;
+    }
     /// Return the parameter interval.
-    pub fn parameter_interval(&self) -> Option<FiniteVector<2>> {
+    pub const fn parameter_interval(&self) -> Option<IncreasingParameterInterval> {
         self.parameter_interval
+    }
+    /// Replace the parameter interval while preserving every other admitted field.
+    pub fn set_parameter_interval(
+        &mut self,
+        parameter_interval: Option<IncreasingParameterInterval>,
+    ) {
+        self.parameter_interval = parameter_interval;
     }
     /// Return the direction.
     pub fn direction(&self) -> &FiniteVector3 {
@@ -440,7 +455,7 @@ pub fn admit_revolution_axis_from_parts(
     Ok((origin, direction))
 }
 
-fn admit_revolution_interval(
+fn admit_increasing_interval(
     range: [f64; 2],
     message: &'static str,
 ) -> Result<IncreasingParameterInterval, ProceduralGeometryError> {
@@ -455,6 +470,7 @@ fn admit_revolution_interval(
     schemars(with = "RevolutionSurfaceConstructionWire")
 )]
 #[serde(try_from = "RevolutionSurfaceConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct RevolutionSurfaceConstruction {
     /// Curve revolved about the axis to form the surface.
     directrix: CurveId,
@@ -567,13 +583,13 @@ impl RevolutionSurfaceConstruction {
                 )
             })
             .transpose()?;
-        let angular_interval = admit_revolution_interval(
+        let angular_interval = admit_increasing_interval(
             angular_interval,
             "revolution angular_interval must be finite and strictly increasing",
         )?;
         let angular_parameter_interval = angular_parameter_interval
             .map(|range| {
-                admit_revolution_interval(
+                admit_increasing_interval(
                     range,
                     "revolution angular_parameter_interval must be finite and strictly increasing",
                 )
@@ -581,7 +597,7 @@ impl RevolutionSurfaceConstruction {
             .transpose()?;
         let parameter_interval = parameter_interval
             .map(|range| {
-                admit_revolution_interval(
+                admit_increasing_interval(
                     range,
                     "revolution parameter_interval must be finite and strictly increasing",
                 )
@@ -627,6 +643,10 @@ impl RevolutionSurfaceConstruction {
     pub fn directrix(&self) -> &CurveId {
         &self.directrix
     }
+    /// Replace the directrix while preserving every other admitted field.
+    pub fn set_directrix(&mut self, directrix: CurveId) {
+        self.directrix = directrix;
+    }
     /// Return the admitted axis origin.
     #[must_use]
     pub const fn axis_origin(&self) -> FinitePoint3 {
@@ -661,6 +681,13 @@ impl RevolutionSurfaceConstruction {
     pub const fn parameter_interval(&self) -> Option<IncreasingParameterInterval> {
         self.parameter_interval
     }
+    /// Replace the parameter interval while preserving every other admitted field.
+    pub fn set_parameter_interval(
+        &mut self,
+        parameter_interval: Option<IncreasingParameterInterval>,
+    ) {
+        self.parameter_interval = parameter_interval;
+    }
     /// Whether the first surface parameter turns about the axis.
     pub fn transposed(&self) -> &bool {
         &self.transposed
@@ -694,6 +721,7 @@ impl TryFrom<RevolutionSurfaceConstructionWire> for RevolutionSurfaceConstructio
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "OffsetSurfaceConstructionWire"))]
 #[serde(try_from = "OffsetSurfaceConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct OffsetSurfaceConstruction {
     /// Surface this surface is offset from.
     support: SurfaceId,
@@ -827,6 +855,10 @@ impl OffsetSurfaceConstruction {
     pub fn distance(&self) -> FiniteReal {
         self.distance
     }
+    /// Replace the signed offset distance while preserving every other field.
+    pub fn set_distance(&mut self, distance: FiniteReal) {
+        self.distance = distance;
+    }
     /// Return the ASM record, when one was stated.
     pub fn asm(&self) -> Option<&OffsetAsm<FiniteReal>> {
         self.asm.as_ref()
@@ -873,6 +905,7 @@ impl TryFrom<OffsetSurfaceConstructionWire> for OffsetSurfaceConstruction {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "SubsetSurfaceConstructionWire"))]
 #[serde(try_from = "SubsetSurfaceConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SubsetSurfaceConstruction {
     /// Surface being restricted.
     support: SurfaceId,
@@ -986,9 +1019,17 @@ impl SubsetSurfaceConstruction {
     pub fn support(&self) -> &SurfaceId {
         &self.support
     }
+    /// Replace the support identity while preserving every other field.
+    pub fn set_support(&mut self, support: SurfaceId) {
+        self.support = support;
+    }
     /// Return the parameter ranges.
     pub fn parameter_ranges(&self) -> [DirectedParameterRange; 2] {
         self.parameter_ranges
+    }
+    /// Replace the parameter ranges while preserving every other field.
+    pub fn set_parameter_ranges(&mut self, parameter_ranges: [DirectedParameterRange; 2]) {
+        self.parameter_ranges = parameter_ranges;
     }
     /// Return the u sense.
     pub fn u_sense(&self) -> &Option<bool> {
@@ -1021,6 +1062,7 @@ impl TryFrom<SubsetSurfaceConstructionWire> for SubsetSurfaceConstruction {
     schemars(with = "ParallelOffsetSurfaceConstructionWire")
 )]
 #[serde(try_from = "ParallelOffsetSurfaceConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ParallelOffsetSurfaceConstruction {
     /// Surface being offset.
     support: SurfaceId,
@@ -1063,9 +1105,17 @@ impl ParallelOffsetSurfaceConstruction {
     pub fn support(&self) -> &SurfaceId {
         &self.support
     }
+    /// Replace the support identity while preserving every other field.
+    pub fn set_support(&mut self, support: SurfaceId) {
+        self.support = support;
+    }
     /// Return the distance.
     pub fn distance(&self) -> FiniteReal {
         self.distance
+    }
+    /// Replace the signed offset distance while preserving every other field.
+    pub fn set_distance(&mut self, distance: FiniteReal) {
+        self.distance = distance;
     }
     /// Return the self intersect.
     pub fn self_intersect(&self) -> &Option<bool> {
@@ -1088,6 +1138,7 @@ impl TryFrom<ParallelOffsetSurfaceConstructionWire> for ParallelOffsetSurfaceCon
     schemars(with = "LinearSweepSurfaceConstructionWire")
 )]
 #[serde(try_from = "LinearSweepSurfaceConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct LinearSweepSurfaceConstruction {
     /// Curve swept along `direction`.
     directrix: CurveId,
@@ -1152,6 +1203,7 @@ impl TryFrom<LinearSweepSurfaceConstructionWire> for LinearSweepSurfaceConstruct
     schemars(with = "AxisRevolutionSurfaceConstructionWire")
 )]
 #[serde(try_from = "AxisRevolutionSurfaceConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct AxisRevolutionSurfaceConstruction {
     /// Curve revolved about the axis.
     directrix: CurveId,
@@ -1199,6 +1251,10 @@ impl AxisRevolutionSurfaceConstruction {
     pub fn directrix(&self) -> &CurveId {
         &self.directrix
     }
+    /// Replace the directrix while preserving every other admitted field.
+    pub fn set_directrix(&mut self, directrix: CurveId) {
+        self.directrix = directrix;
+    }
     /// Return the admitted axis origin.
     #[must_use]
     pub const fn axis_origin(&self) -> FinitePoint3 {
@@ -1231,6 +1287,7 @@ impl TryFrom<AxisRevolutionSurfaceConstructionWire> for AxisRevolutionSurfaceCon
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "SumSurfaceConstructionWire"))]
 #[serde(try_from = "SumSurfaceConstructionWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SumSurfaceConstruction {
     /// First curve, varying in the first surface parameter.
     first: CurveId,
@@ -1342,6 +1399,7 @@ impl TryFrom<SumSurfaceConstructionWire> for SumSurfaceConstruction {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "ExactSurfacePayloadWire"))]
 #[serde(try_from = "ExactSurfacePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ExactSurfacePayload {
     /// Active U and V parameter rectangle of the spline.
     #[serde(
@@ -1458,6 +1516,7 @@ impl TryFrom<ExactSurfacePayloadWire> for ExactSurfacePayload {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "CompoundSurfacePayloadWire"))]
 #[serde(try_from = "CompoundSurfacePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct CompoundSurfacePayload {
     components: Vec<CompoundComponent<SurfaceId, FiniteReal>>,
     /// Solved-cache fit contract this construction states itself.
@@ -1518,6 +1577,7 @@ impl TryFrom<CompoundSurfacePayloadWire> for CompoundSurfacePayload {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub enum LoftClosure<R = f64> {
     /// The surface is open.
     Open {},
@@ -1549,6 +1609,7 @@ pub enum LoftClosure<R = f64> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub enum LoftLayout<R = f64> {
     /// Pre-revision loft record.
     Legacy {
@@ -1586,6 +1647,7 @@ pub enum LoftLayout<R = f64> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "LoftSurfacePayloadWire"))]
 #[serde(try_from = "LoftSurfacePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct LoftSurfacePayload {
     sections: [LoftSection<FiniteReal, FiniteVector3>; 2],
 
@@ -1669,6 +1731,7 @@ impl TryFrom<LoftSurfacePayloadWire> for LoftSurfacePayload {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "CompoundLoftSurfacePayloadWire"))]
 #[serde(try_from = "CompoundLoftSurfacePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct CompoundLoftSurfacePayload {
     construction: Box<CompoundLoftConstruction<FiniteReal, FiniteVector3>>,
     /// Solved-cache fit contract this construction states itself.
@@ -1731,6 +1794,7 @@ impl TryFrom<CompoundLoftSurfacePayloadWire> for CompoundLoftSurfacePayload {
     schemars(with = "ScaledCompoundLoftSurfacePayloadWire")
 )]
 #[serde(try_from = "ScaledCompoundLoftSurfacePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ScaledCompoundLoftSurfacePayload {
     construction: Box<ScaledCompoundLoftConstruction<FiniteReal, FiniteVector3>>,
     /// Solved-cache fit contract this construction states itself.
@@ -1786,6 +1850,7 @@ impl TryFrom<ScaledCompoundLoftSurfacePayloadWire> for ScaledCompoundLoftSurface
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "LawSurfacePayloadWire"))]
 #[serde(try_from = "LawSurfacePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct LawSurfacePayload {
     construction: Box<LawSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3>>,
 }
@@ -1827,6 +1892,7 @@ impl TryFrom<LawSurfacePayloadWire> for LawSurfacePayload {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "SkinSurfacePayloadWire"))]
 #[serde(try_from = "SkinSurfacePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SkinSurfacePayload {
     construction: Box<SkinSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3>>,
     /// Solved-cache fit contract this construction states itself.
@@ -1882,6 +1948,7 @@ impl TryFrom<SkinSurfacePayloadWire> for SkinSurfacePayload {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "NetSurfacePayloadWire"))]
 #[serde(try_from = "NetSurfacePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct NetSurfacePayload {
     construction: Box<NetSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3>>,
     /// Solved-cache fit contract this construction states itself.
@@ -1935,6 +2002,7 @@ impl TryFrom<NetSurfacePayloadWire> for NetSurfacePayload {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "SweepSurfacePayloadWire"))]
 #[serde(try_from = "SweepSurfacePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct SweepSurfacePayload {
     profile: CurveId,
 
@@ -2007,6 +2075,7 @@ impl TryFrom<SweepSurfacePayloadWire> for SweepSurfacePayload {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "DeformableSurfacePayloadWire"))]
 #[serde(try_from = "DeformableSurfacePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct DeformableSurfacePayload {
     construction: Box<DeformableSurfaceConstruction<FiniteReal, FiniteVector3, FinitePoint3>>,
 }
@@ -2050,6 +2119,7 @@ impl TryFrom<DeformableSurfacePayloadWire> for DeformableSurfacePayload {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "G2BlendSurfacePayloadWire"))]
 #[serde(try_from = "G2BlendSurfacePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct G2BlendSurfacePayload {
     construction: Box<G2BlendConstruction<FiniteReal, FiniteVector3>>,
     /// Solved-cache fit contract this construction states itself.
@@ -2104,6 +2174,7 @@ impl TryFrom<G2BlendSurfacePayloadWire> for G2BlendSurfacePayload {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "VariableBlendSurfacePayloadWire"))]
 #[serde(try_from = "VariableBlendSurfacePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct VariableBlendSurfacePayload {
     construction: Box<VariableBlendConstruction<FiniteReal, FiniteVector3, FinitePoint3>>,
     #[serde(skip)]
@@ -2165,6 +2236,7 @@ impl TryFrom<VariableBlendSurfacePayloadWire> for VariableBlendSurfacePayload {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "VertexBlendSurfacePayloadWire"))]
 #[serde(try_from = "VertexBlendSurfacePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct VertexBlendSurfacePayload {
     construction: Box<VertexBlendConstruction<FiniteReal, FiniteVector3, FinitePoint3>>,
 }
@@ -2216,7 +2288,9 @@ impl TryFrom<VertexBlendSurfacePayloadWire> for VertexBlendSurfacePayload {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub(crate) struct OrderedOptionalRange([Option<FiniteReal>; 2]);
 
 impl OrderedOptionalRange {
@@ -2234,6 +2308,7 @@ impl OrderedOptionalRange {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(with = "BlendSurfacePayloadWire"))]
 #[serde(try_from = "BlendSurfacePayloadWire")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct BlendSurfacePayload {
     supports: [Option<BlendSupport>; 2],
 
@@ -2856,8 +2931,6 @@ cadmpeg_core::named_optional_field!(
 cadmpeg_core::named_optional_field!(deserialize_cache, LegacyCache, "cache");
 cadmpeg_core::named_optional_field!(deserialize_native, Box<SweepSurfaceConstruction>, "native");
 cadmpeg_core::named_optional_field!(deserialize_spine, CurveId, "spine");
-
-mod identity_rewrite;
 
 cadmpeg_core::named_optional_field!(deserialize_self_intersect, bool, "self_intersect");
 cadmpeg_core::named_optional_field!(deserialize_contract<F>, CacheContract<F>, "cache");

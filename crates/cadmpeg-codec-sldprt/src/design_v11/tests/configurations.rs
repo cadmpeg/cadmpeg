@@ -248,7 +248,7 @@ fn project_samples(
     use super::super::configurations::{values::project, Configurations};
 
     let mut read = crate::design_read::ConfigurationValues::new();
-    let mut samples = crate::history::configuration::ConfigurationSamples::new();
+    let mut samples = crate::design_read::configurations::ConfigurationSamples::new();
     for &(configuration, values) in values {
         let parameters = values
             .iter()
@@ -345,10 +345,7 @@ fn a_missing_intermediate_sample_uses_its_inherited_expression() {
     c.name = Some(cadmpeg_core::nonblank_literal!("C"));
     let step = Node::literal(1.0, UnitSymbol::Mm.into()).unwrap();
     c.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::add(
-        Node::Reference(ParameterRef {
-            target: RefTarget::Parameter(b.id.clone()),
-            through: None,
-        }),
+        Node::Reference(ParameterRef::new(RefTarget::Parameter(b.id.clone()))),
         AddOp::Add,
         step,
     ))));
@@ -374,8 +371,8 @@ fn a_missing_intermediate_sample_uses_its_inherited_expression() {
     assert_eq!(
         overrides[&parameter_named(&ir, "C").id],
         ParameterOverride {
-            expression: None,
             value: Some(number(41.0)),
+            ..ParameterOverride::new()
         }
     );
     assert!(losses.is_empty(), "{losses:#?}");
@@ -396,10 +393,9 @@ fn a_driven_value_of_the_base_does_not_give_another_configuration_an_expression(
         after.name = Some(cadmpeg_core::nonblank_literal!("C"));
         after.definition =
             ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::add(
-                Node::Reference(cadmpeg_ir::design::dimension::ParameterRef {
-                    target: cadmpeg_ir::design::dimension::RefTarget::Parameter(id.clone()),
-                    through: None,
-                }),
+                Node::Reference(cadmpeg_ir::design::dimension::ParameterRef::new(
+                    cadmpeg_ir::design::dimension::RefTarget::Parameter(id.clone()),
+                )),
                 cadmpeg_ir::design::expr::AddOp::Add,
                 Node::literal(1.0, UnitSymbol::Mm.into()).unwrap(),
             ))));
@@ -414,8 +410,8 @@ fn a_driven_value_of_the_base_does_not_give_another_configuration_an_expression(
     };
     let base = ("Default", &[("D2", length(20.0)), ("C", length(21.0))][..]);
     let value = |value: f64| ParameterOverride {
-        expression: None,
         value: Some(number(value)),
+        ..ParameterOverride::new()
     };
 
     let mut ir = part();
@@ -723,11 +719,7 @@ fn the_alternatives_of_a_lane_are_stated_and_not_its_dimensions() {
         ended(Limit::Amount(Dimension::Parameter(id)))(extrude);
     };
     let base = edited(&ended(depth(10.0)));
-    let unread = Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    };
+    let unread = Selection::new(Anchor::Input, Picks::Unread);
     let face = Limit::ToGeometry {
         target: unread,
         offset: None,
@@ -855,8 +847,6 @@ fn a_partial_turn_the_other_way_is_named() {
             direction: UnitVector3::new(Vector3::new(0.0, 0.0, z)).unwrap(),
         };
         feature.definition.operation = FeatureOperation::Revolve(Box::new(Revolve {
-            profile: extrude.profile.clone(),
-            loops: None,
             axis: Some(Construction {
                 inputs: Vec::new(),
                 after: Vec::new(),
@@ -869,10 +859,7 @@ fn a_partial_turn_the_other_way_is_named() {
                 start: Box::new(Limit::AtOrigin),
                 end: Box::new(Limit::Amount(Dimension::Literal(angle))),
             }),
-            fit: None,
-            output: extrude.output.clone(),
-            native_options: cadmpeg_ir::design::options::NativeOptions::new(),
-            source_settings: cadmpeg_ir::design::options::NativeOptions::new(),
+            ..Revolve::new(extrude.profile.clone(), extrude.output.clone())
         }));
         feature
     };
@@ -1116,7 +1103,7 @@ fn a_configuration_sample_without_a_design_parameter_is_named() {
     };
     let values = std::collections::BTreeMap::from([(missing.clone(), length(42.0))]);
     let decoded = crate::design_read::ConfigurationValues::from([(alternate.clone(), values)]);
-    let samples = crate::history::configuration::ConfigurationSamples::from([(
+    let samples = crate::design_read::configurations::ConfigurationSamples::from([(
         alternate.clone(),
         std::collections::HashSet::from([missing.clone()]),
     )]);
@@ -1149,7 +1136,7 @@ fn an_unchanged_missing_parameter_does_not_charge_a_configuration_loss() {
         (active, value.clone()),
         (alternate.clone(), value),
     ]);
-    let samples = crate::history::configuration::ConfigurationSamples::from([(
+    let samples = crate::design_read::configurations::ConfigurationSamples::from([(
         alternate,
         std::collections::HashSet::from([missing.clone()]),
     )]);
@@ -1180,10 +1167,7 @@ fn an_unobserved_base_equation_does_not_get_a_computed_cache() {
         .unwrap();
     parameter.value = None;
     parameter.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(
-        Node::Reference(ParameterRef {
-            target: RefTarget::Parameter(source),
-            through: None,
-        }),
+        Node::Reference(ParameterRef::new(RefTarget::Parameter(source))),
     )));
     let (_, losses) = project_samples(
         &mut ir,

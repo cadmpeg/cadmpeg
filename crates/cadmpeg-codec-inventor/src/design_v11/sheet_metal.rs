@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sheet-metal style defaults in the part scope.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -15,7 +13,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::CadIr;
 
-use crate::design::{PmDcUnitDimension, ReadParameter};
+use crate::design::{ParameterIndex, PmDcUnitDimension, ReadParameter};
 use crate::feature::sheet_metal::{style::Style, unfold};
 use crate::feature::FeatureInventory;
 use crate::loss::InventorLossCode;
@@ -31,37 +29,22 @@ pub(super) fn project(
     read: &[ReadParameter],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let raw = unique_index(parameters.iter().map(|parameter| {
-        (
-            (
-                parameter.identity.segment_token.as_str(),
-                parameter.identity.record_ordinal,
-            ),
-            parameter,
+    let index = ParameterIndex::new(parameters, read);
+    let properties = crate::record_identity::record_index(&inventory.properties);
+    let named = |style: &Style, reference: PmDcReference| {
+        index.at(
+            style.identity.segment_token.as_str(),
+            reference.record_ordinal()?,
         )
-    }));
-    let properties = property_index(inventory);
-    let values = unique_index(
-        read.iter()
-            .filter(|parameter| parameter.number.is_some())
-            .map(|parameter| (parameter.native_ref.as_str(), parameter)),
-    );
-    let length = |style: &Style, reference: PmDcReference| {
-        let parameter = raw
-            .get(&(
-                style.identity.segment_token.as_str(),
-                reference.record_ordinal()?,
-            ))?
-            .as_ref()?;
-        stored_length(values.get(parameter.id().as_str())?.as_ref()?)
     };
+    let length = |style: &Style, reference| stored_length(named(style, reference)?);
     let style_factor = |style: &Style| {
         let parameter = match style_factor_source(parameters, style) {
             FactorSource::Absent => return StyleFactor::Absent,
             FactorSource::Several => return StyleFactor::Unresolved,
             FactorSource::One(parameter) => parameter,
         };
-        match values.get(parameter.id().as_str()).and_then(Option::as_ref) {
+        match index.read(&parameter.id()) {
             Some(ReadParameter {
                 dimension: PmDcUnitDimension::Dimensionless,
                 number: Some(value),
@@ -85,13 +68,8 @@ pub(super) fn project(
             .filter_map(|parameter| Some((parameter.native_ref.as_ref()?.as_str(), parameter))),
     );
     let binding = |style: &Style, reference: PmDcReference| {
-        let parameter = raw
-            .get(&(
-                style.identity.segment_token.as_str(),
-                reference.record_ordinal()?,
-            ))?
-            .as_ref()?;
-        let parameter = design.get(parameter.id().as_str())?.as_ref()?;
+        let read = named(style, reference)?;
+        let parameter = design.get(read.native_ref.as_str())?.as_ref()?;
         (parameter.kind
             == Some(cadmpeg_ir::design::units::ValueKind::Quantity(
                 cadmpeg_ir::design::units::Quantity::LENGTH,
@@ -162,8 +140,8 @@ pub(super) fn project(
             rule.bend.relief = Some(Relief {
                 shape,
                 width,
-                width_ratio: None,
                 depth,
+                ..Relief::new()
             });
         }
         if let Some(active) = &active {
@@ -203,20 +181,6 @@ fn style_factor_source<'a>(
         (Some(parameter), None) => FactorSource::One(parameter),
         (Some(_), Some(_)) => FactorSource::Several,
     }
-}
-
-pub(super) fn property_index(
-    inventory: &FeatureInventory,
-) -> std::collections::HashMap<(&str, u32), Option<&crate::feature::PmDcFeatureProperty>> {
-    unique_index(inventory.properties.iter().map(|property| {
-        (
-            (
-                property.identity.segment_token.as_str(),
-                property.identity.record_ordinal,
-            ),
-            property,
-        )
-    }))
 }
 
 struct DocumentRule<'a> {
@@ -273,9 +237,10 @@ fn rules(
         let radius = length(style, style.bend_radius)
             .and_then(|radius| NonNegativeLength::try_from(radius).ok())
             .map(Dimension::Literal);
-        let id =
-            SheetMetalRuleId::mint(crate::feature::history_feature_id(&style.identity)?.as_str())
-                .map_err(CodecError::malformed)?;
+        let id = SheetMetalRuleId::mint(
+            crate::record_identity::history_feature_id(&style.identity)?.as_str(),
+        )
+        .map_err(CodecError::malformed)?;
         let allowance = match (active.is_some(), factor, style_factor(style)) {
             (_, Some(rule), StyleFactor::Absent) => Some(rule),
             (_, Some(rule), StyleFactor::Value(parameter)) if parameter == rule => Some(rule),
@@ -306,19 +271,17 @@ fn rules(
             (false, None, StyleFactor::Absent) | (true, None, _) => None,
         };
         rules.push(SheetMetalRule {
-            id,
-            scope: part.id.clone(),
-            name: None,
             thickness: literal(style.thickness),
-            bend: BendSpec {
-                radius,
-                radius_side: None,
-                relief: None,
-            },
             allowance: allowance.map(|value| BendAllowance::KFactor(Dimension::Literal(value))),
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
             native_ref: native_record_id(style.id()),
+            ..SheetMetalRule::new(
+                id,
+                part.id.clone(),
+                BendSpec {
+                    radius,
+                    ..BendSpec::new()
+                },
+            )
         });
     }
     Ok(rules)
@@ -343,26 +306,9 @@ pub(super) fn feature_reliefs(
             .iter()
             .map(|style| (style.identity.segment_token.as_str(), style)),
     );
-    let sources = unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|source| (source.id(), source)),
-    );
-    let properties = property_index(inventory);
-    let raw = unique_index(parameters.iter().map(|parameter| {
-        (
-            (
-                parameter.identity.segment_token.as_str(),
-                parameter.identity.record_ordinal,
-            ),
-            parameter,
-        )
-    }));
-    let values = unique_index(
-        read.iter()
-            .map(|parameter| (parameter.native_ref.as_str(), parameter)),
-    );
+    let sources = crate::record_identity::records_by_id(&inventory.features);
+    let properties = crate::record_identity::record_index(&inventory.properties);
+    let index = ParameterIndex::new(parameters, read);
     for feature in &mut ir.design.features {
         let FeatureOperation::SheetMetal(operation) = &mut feature.definition.operation else {
             continue;
@@ -431,12 +377,7 @@ pub(super) fn feature_reliefs(
             })
             .map(ReliefShape::Native);
         let length = |reference: PmDcReference| {
-            let parameter = raw
-                .get(&(token, reference.record_ordinal()?))
-                .and_then(Option::as_ref)?;
-            let parameter = values
-                .get(parameter.id().as_str())
-                .and_then(Option::as_ref)?;
+            let parameter = index.at(token, reference.record_ordinal()?)?;
             Some((parameter.id.clone(), stored_length(parameter)?))
         };
         let positive = |reference| {
@@ -447,8 +388,8 @@ pub(super) fn feature_reliefs(
         bend.relief = Some(Relief {
             shape,
             width: positive(*width),
-            width_ratio: None,
             depth: positive(*depth),
+            ..Relief::new()
         });
         for (key, reference) in [
             (

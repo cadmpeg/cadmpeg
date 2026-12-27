@@ -2,10 +2,10 @@
 //! Bounded Rhino 3DM container scanning and summary construction.
 
 use crate::loss::Diagnostics;
+use crate::records::{object_record_id, OpaqueRecord, Record, Table};
 use cadmpeg_core::container::{ContainerRole, EntryStorage, VerbatimLabel};
 
 use std::collections::BTreeMap;
-use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::dialect::DialectMatch;
@@ -13,8 +13,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
-use cadmpeg_ir::ids::{IdentityKey, UnknownId};
-use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
@@ -98,99 +97,6 @@ const TCODE_RENDER_USERDATA: u32 = 0x2000_8136;
 const TCODE_HISTORICAL_UNUSED_SETTINGS: u32 = 0x2000_803e;
 const TCODE_ANONYMOUS: u32 = 0x4000_8000;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Record {
-    pub(crate) typecode: u32,
-    pub(crate) range: std::ops::Range<usize>,
-    form: RecordBody,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum RecordBody {
-    Short(i64),
-    Long(std::ops::Range<usize>),
-}
-
-impl Record {
-    pub(crate) fn short(typecode: u32, range: std::ops::Range<usize>, value: i64) -> Self {
-        Self {
-            typecode,
-            range,
-            form: RecordBody::Short(value),
-        }
-    }
-
-    pub(crate) fn long(
-        typecode: u32,
-        range: std::ops::Range<usize>,
-        body: std::ops::Range<usize>,
-    ) -> Self {
-        Self {
-            typecode,
-            range,
-            form: RecordBody::Long(body),
-        }
-    }
-
-    fn from_chunk(chunk: &crate::chunks::Chunk) -> Self {
-        match chunk.short_value() {
-            Some(value) => Self::short(chunk.typecode, chunk.range(), value),
-            None => Self::long(chunk.typecode, chunk.range(), chunk.body()),
-        }
-    }
-
-    pub(crate) fn body(&self) -> std::ops::Range<usize> {
-        match &self.form {
-            RecordBody::Short(_) => self.range.end..self.range.end,
-            RecordBody::Long(body) => body.clone(),
-        }
-    }
-
-    pub(crate) fn is_short(&self) -> bool {
-        matches!(self.form, RecordBody::Short(_))
-    }
-
-    pub(crate) fn short_value(&self) -> Option<i64> {
-        match self.form {
-            RecordBody::Short(value) => Some(value),
-            RecordBody::Long(_) => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct OpaqueRecord {
-    pub(crate) table_typecode: u32,
-    pub(crate) record: Record,
-}
-
-impl OpaqueRecord {
-    pub(crate) fn id(&self) -> UnknownId {
-        opaque_record_id(self.table_typecode, &self.record)
-    }
-}
-
-pub(crate) fn opaque_record_id(table_typecode: u32, record: &Record) -> UnknownId {
-    let table_key = table_typecode.to_be_bytes();
-    let record_key = record.typecode.to_be_bytes();
-    let offset_key = (cadmpeg_core::decode::u64_from_index(record.range.start)).to_be_bytes();
-    let key = IdentityKey::hex_byte(table_key[0])
-        .with_hex_bytes(&table_key[1..])
-        .dash(IdentityKey::hex_byte(record_key[0]).with_hex_bytes(&record_key[1..]))
-        .dash(IdentityKey::hex_byte(offset_key[0]).with_hex_bytes(&offset_key[1..]));
-    UnknownId::compose(
-        &cadmpeg_ir::identity_namespace!("rhino", "opaque", "record"),
-        key,
-    )
-}
-
-pub(crate) fn object_record_id(source_order: usize) -> UnknownId {
-    UnknownId::compose(
-        &cadmpeg_ir::identity_namespace!("rhino", "object", "record"),
-        IdentityKey::zero_padded(cadmpeg_core::decode::u64_from_index(source_order), 6),
-    )
-}
-
 /// The part a framed object record is (`rhino_3dm.md` §21).
 pub(crate) const OBJECT_RECORD_PART: &str = "object-record";
 /// The part a framed table record is (`rhino_3dm.md` §21).
@@ -241,7 +147,8 @@ pub(crate) fn commit_given_up(
     ir: &mut CadIr,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
     mut given_up: Vec<GivenUpPart>,
-) -> Result<Vec<LossNote>, CodecError> {
+    losses: &mut Vec<LossNote>,
+) -> Result<(), CodecError> {
     let mut coverage = std::collections::BTreeMap::new();
     let mut cover = |stream: &str, start: u64, end: u64, insert: bool| {
         let spans = coverage
@@ -297,7 +204,7 @@ pub(crate) fn commit_given_up(
             cover(part.retained().stream(), start, end, true);
         }
     }
-    GivenUpPart::commit_all(given_up, ctx, ir, fidelity)
+    GivenUpPart::commit_all(given_up, ctx, ir, fidelity, losses)
 }
 
 pub(crate) fn give_up_object_record(
@@ -345,58 +252,6 @@ pub(crate) struct NativeInstall {
     pub(crate) given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Table {
-    pub(crate) typecode: u32,
-    range: std::ops::Range<usize>,
-    body: std::ops::Range<usize>,
-    framing: NonZeroU32,
-    pub(crate) records: Vec<Record>,
-    record_count: usize,
-    object_typecodes: BTreeMap<u32, usize>,
-}
-
-impl Table {
-    pub(crate) fn new(
-        typecode: u32,
-        range: std::ops::Range<usize>,
-        body: std::ops::Range<usize>,
-        records: Vec<Record>,
-        record_count: usize,
-        object_typecodes: BTreeMap<u32, usize>,
-    ) -> Option<Self> {
-        (body.start <= body.end && body.start >= range.start && body.end <= range.end)
-            .then_some(())?;
-        let framing = range.len().checked_sub(body.len())?;
-        let framing = NonZeroU32::new(u32::try_from(framing).ok()?)?;
-        Some(Self {
-            typecode,
-            range,
-            body,
-            framing,
-            records,
-            record_count,
-            object_typecodes,
-        })
-    }
-
-    fn range(&self) -> &std::ops::Range<usize> {
-        &self.range
-    }
-
-    fn body_bytes<'a>(&self, data: &'a [u8]) -> Option<&'a [u8]> {
-        data.get(self.body.clone())
-    }
-
-    fn body(&self) -> &std::ops::Range<usize> {
-        &self.body
-    }
-
-    fn framing(&self) -> NonZeroU32 {
-        self.framing
-    }
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct Scan<'a> {
     pub(crate) data: &'a [u8],
@@ -410,11 +265,11 @@ pub(crate) struct Scan<'a> {
     pub(crate) metadata: crate::settings::DocumentMetadata,
 }
 
-fn acquire(root: View<'_>) -> &[u8] {
+pub(crate) fn acquire(root: View<'_>) -> &[u8] {
     root.window()
 }
 
-fn framing_error(error: FramingError) -> CodecError {
+pub(crate) fn framing_error(error: FramingError) -> CodecError {
     match error {
         FramingError::Resource(limit) => CodecError::ResourceLimit(limit),
         FramingError::Truncated { offset, .. } => CodecError::truncated(
@@ -442,130 +297,66 @@ fn checksum_warning(
     archive: ArchiveVersion,
 ) -> Result<Option<String>, CodecError> {
     let chunk = chunk_at(data, offset, parent_end, archive, false).map_err(framing_error)?;
-    let status = if typecode & TCODE_TABLE != 0
-        || matches!(
-            typecode,
-            TCODE_OBJECT_RECORD
-                | TCODE_BITMAP_RECORD
-                | TCODE_MATERIAL_RECORD
-                | TCODE_LAYER_RECORD
-                | TCODE_LIGHT_RECORD
-                | TCODE_GROUP_RECORD
-                | TCODE_OBSOLETE_LAYERSET_RECORD
-                | TCODE_FONT_RECORD
-                | TCODE_DIMSTYLE_RECORD
-                | TCODE_INSTANCE_DEFINITION_RECORD
-                | TCODE_HATCH_PATTERN_RECORD
-                | TCODE_LINETYPE_RECORD
-                | TCODE_TEXTURE_MAPPING_RECORD
-                | TCODE_HISTORY_RECORD
-        ) {
-        crate::chunks::verify_checksum_ranges(
-            data,
-            &chunk,
-            std::iter::empty::<std::ops::Range<usize>>(),
-        )
-    } else if matches!(
-        typecode,
-        TCODE_NAMED_PLANES | TCODE_NAMED_VIEWS | TCODE_VIEWS
-    ) {
-        let children = match list_checksum_children(data, &chunk, archive) {
+    let direct = |children: Result<Vec<std::ops::Range<usize>>, FramingError>| {
+        let children = match children {
             Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
+            Err(error @ FramingError::Resource(_)) => return Err(error),
+            Err(error) => return Ok(Err(checksum_children_warning(typecode, offset, &error))),
         };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if matches!(
-        typecode,
-        TCODE_RENDER_MESH_SETTINGS | TCODE_ANALYSIS_MESH_SETTINGS
-    ) {
-        let children = match mesh_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_RENDER_SETTINGS {
-        let children = match render_settings_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_SETTINGS_ATTRIBUTES {
-        let children = match settings_attributes_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_PLUGIN_LIST {
-        let children = match plugin_list_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_RENDER_USERDATA {
-        let children = match checksum_children_through_class_end(
+        let direct = direct_checksum_ranges(&chunk.body(), &children)?;
+        verify_checksum_ranges(data, &chunk, &direct).map(Ok)
+    };
+    let whole = || {
+        let children = std::iter::empty::<std::ops::Range<usize>>();
+        verify_checksum_ranges(data, &chunk, children).map(Ok)
+    };
+    let status = match typecode {
+        _ if typecode & TCODE_TABLE != 0 => whole(),
+        TCODE_OBJECT_RECORD
+        | TCODE_BITMAP_RECORD
+        | TCODE_MATERIAL_RECORD
+        | TCODE_LAYER_RECORD
+        | TCODE_LIGHT_RECORD
+        | TCODE_GROUP_RECORD
+        | TCODE_OBSOLETE_LAYERSET_RECORD
+        | TCODE_FONT_RECORD
+        | TCODE_DIMSTYLE_RECORD
+        | TCODE_INSTANCE_DEFINITION_RECORD
+        | TCODE_HATCH_PATTERN_RECORD
+        | TCODE_LINETYPE_RECORD
+        | TCODE_TEXTURE_MAPPING_RECORD
+        | TCODE_HISTORY_RECORD => whole(),
+        TCODE_NAMED_PLANES | TCODE_NAMED_VIEWS | TCODE_VIEWS => {
+            direct(list_checksum_children(data, &chunk, archive))
+        }
+        TCODE_RENDER_MESH_SETTINGS | TCODE_ANALYSIS_MESH_SETTINGS => {
+            direct(mesh_checksum_children(data, &chunk, archive))
+        }
+        TCODE_RENDER_SETTINGS => direct(render_settings_checksum_children(data, &chunk, archive)),
+        TCODE_SETTINGS_ATTRIBUTES => {
+            direct(settings_attributes_checksum_children(data, &chunk, archive))
+        }
+        TCODE_PLUGIN_LIST => direct(plugin_list_checksum_children(data, &chunk, archive)),
+        TCODE_RENDER_USERDATA => direct(checksum_children_through_class_end(
             data,
             chunk.body().clone(),
             archive,
             CHECKSUM_CHILD_CAP,
             "render-settings userdata",
-        ) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_COMPRESSED_PREVIEW {
-        let children = match compressed_preview_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_USER_TABLE_UUID {
-        let children = match user_table_uuid_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else {
-        verify_checksum(data, &chunk)
+        )),
+        TCODE_COMPRESSED_PREVIEW => {
+            direct(compressed_preview_checksum_children(data, &chunk, archive))
+        }
+        TCODE_USER_TABLE_UUID => direct(user_table_uuid_checksum_children(data, &chunk, archive)),
+        _ => verify_checksum(data, &chunk).map(Ok),
     }
     .map_err(framing_error)?;
     match status {
-        ChecksumStatus::Mismatch { expected, actual } => Ok(Some(format!(
+        Err(unverified) => Ok(Some(unverified)),
+        Ok(ChecksumStatus::Mismatch { expected, actual }) => Ok(Some(format!(
             "CRC mismatch at offset {offset} for typecode {typecode:#x}: expected {expected:#x}, got {actual:#x}"
         ))),
-        _ => Ok(None),
+        Ok(_) => Ok(None),
     }
 }
 
@@ -1353,7 +1144,8 @@ fn scan_with_record_limit<'a>(
                 archive,
                 &mut warnings,
                 chunk.typecode,
-            )?;
+            )
+            .map_err(framing_error)?;
             history = parsed.records;
 
             opaque_records.extend(parsed.opaque_records);
@@ -1667,23 +1459,6 @@ pub(crate) fn inspect(
         ));
     }
     Ok(summarize(&scan(ctx, data)?))
-}
-
-pub(crate) fn decode(
-    ctx: &DecodeContext<'_>,
-    token: NativeToken,
-    root: View<'_>,
-) -> Result<Decoded, CodecError> {
-    let data = acquire(root);
-    let header = parse_header(data).map_err(framing_error)?;
-    if header.archive_version == ArchiveVersion::V1 {
-        return crate::legacy::decode_v1(crate::mesh::MeshExpand::new(ctx, root), token);
-    }
-    let scan = scan(ctx, data)?;
-    if ctx.container_only() && scan.archive.is_chunked() {
-        return container_only_result(&scan);
-    }
-    crate::decode::decode(token, &scan, crate::mesh::MeshExpand::new(ctx, root))
 }
 
 #[cfg(test)]

@@ -153,13 +153,11 @@ fn validate_value_root(
 }
 
 pub(crate) fn association(owner: &str) -> Result<SourceObjectAssociation, CodecError> {
-    Ok(SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("fcstd"),
-        object_id: cadmpeg_core::text::NonBlankString::new(owner.to_owned())
+    Ok(SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("fcstd"),
+        cadmpeg_core::text::NonBlankString::new(owner.to_owned())
             .ok_or_else(|| CodecError::malformed("source object_id must not be empty"))?,
-        instance_path: Vec::new(),
-    })
+    ))
 }
 
 fn parse_mesh(property: &PropertyRecord, bytes: &[u8]) -> Result<Tessellation, CodecError> {
@@ -227,7 +225,7 @@ fn parse_mesh(property: &PropertyRecord, bytes: &[u8]) -> Result<Tessellation, C
         Vec::new(),
     )
     .map_err(|err| CodecError::Malformed(err.to_string()))?
-    .with_of(Meshed::definition(crate::product::document_definition_id()?))
+    .with_of(Meshed::definition(crate::native::document_definition_id()?))
     .with_source_object(Some(association(&property.owner)?)))
 }
 

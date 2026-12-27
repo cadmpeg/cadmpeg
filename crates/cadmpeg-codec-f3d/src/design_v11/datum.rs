@@ -5,7 +5,6 @@ use crate::design::decode::placement_construction::work_planes::{
     ANGLE_REF_TYPE, TANGENT_REF_TYPE,
 };
 use cadmpeg_ir::design::construction::Construction;
-use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -35,6 +34,7 @@ use cadmpeg_f3d_native::records::feature::work_geometry::{
     DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
 };
 
+mod line_angle;
 mod one_selection;
 
 #[cfg(test)]
@@ -42,10 +42,8 @@ mod tests;
 
 fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::Datum(Box::new(Datum {
-        element,
-        link: None,
         native_options,
-        source_settings: BTreeMap::default(),
+        ..Datum::new(element)
     }))
 }
 
@@ -262,7 +260,7 @@ fn offset_parent(source: &mut Source<'_>, distance: &ScalarDimension) -> Option<
         offset_parent_witness(&work_plane(source.scope, &source.read.tolerances)?, value)?;
     let mut pick = match offset_recipe_parent_record(source) {
         Some(record) => read::named(PickTarget::Native { within: None }, record),
-        None => selections::picked(PickTarget::Native { within: None }),
+        None => Picked::new(PickTarget::Native { within: None }),
     };
     pick.witness = Some(witness);
     source.mark(
@@ -394,7 +392,7 @@ fn offset_known_parent(source: &Source<'_>, distance: f64) -> Option<Picked> {
         DesignWorkPlaneInput::SketchProfile(profile) => {
             if !source.read.sole_type(&stream, record).is_some_and(|design_type| {
                 design_type.version == 0
-                    && design_type.type_guid.as_str().eq_ignore_ascii_case(
+                    && design_type.is_type(
                         crate::design::decode::operands::work_constructions::SKETCH_PROFILE_TYPE_GUID,
                     )
             }) {
@@ -473,8 +471,7 @@ fn extra_offset_zero(
 
 fn design_stream(source: &Source<'_>) -> Result<String, &'static str> {
     cadmpeg_f3d_native::ids::native_stream(&source.scope.id)
-        .and_then(|stream| stream.strip_prefix("f3d:"))
-        .and_then(cadmpeg_core::text::percent_decoded)
+        .and_then(cadmpeg_f3d_native::ids::stream_entry_name)
         .ok_or("its stream is not a Design stream")
 }
 
@@ -634,10 +631,15 @@ fn plane_rule(source: &mut Source<'_>) -> Option<Result<RuleReading, &'static st
             })
             .collect()
     };
+    let unchecked = if ref_type == MIDPLANE_REF_TYPE {
+        "the faces that its inputs select in its input state do not prove those roles against its solved frame"
+    } else {
+        "it does not resolve the inputs to check those roles against its solved frame"
+    };
     Some(Ok((
         ref_type,
         inputs,
-        Some(format!("the plane states the roles of its inputs from placement refType {ref_type}, by the rule of the documented generation for every generation; it does not resolve the inputs to check those roles against its solved frame")),
+        Some(format!("the plane states the roles of its inputs from placement refType {ref_type}, by the rule of the documented generation for every generation; {unchecked}")),
     )))
 }
 
@@ -736,22 +738,48 @@ fn angle_with_one_selection(source: &mut Source<'_>) -> Option<Result<RuleReadin
         {
             return Err("its compact angle input is not one persistent entity selection");
         }
-        let angle = source
+        let (angle, value) = source
             .owner(*owner, &ValueKind::Quantity(Quantity::ANGLE))
-            .filter(|parameter| {
-                super::pattern::has_role(parameter, "RotateAngle") && evaluated(parameter).is_some()
-            })
-            .ok_or("its placement value names no evaluated RotateAngle parameter of the plane")?
-            .id
-            .clone();
-        let axis = match compact_angle_axis(source, *axis) {
+            .filter(|parameter| super::pattern::has_role(parameter, "RotateAngle"))
+            .and_then(|parameter| Some((parameter.id.clone(), evaluated(parameter)?)))
+            .ok_or("its placement value names no evaluated RotateAngle parameter of the plane")?;
+        let named = compact_angle_axis(source, *axis);
+        let line = named
+            .as_ref()
+            .and_then(|pick| source.read.sketch_line(&pick.target));
+        let parent = line.and_then(|line| line_angle::parent(source, line, value));
+        let unchecked = match (line.is_some(), parent.is_some()) {
+            (_, true) => "the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, the sketch line taken as the axis, and no parent-plane selection; its solved frame agrees with the turn about that line, right-handed from its start to its end, from the normal +z without its part along the line, or +y for a line parallel to z; that normal and that sense of the turn are assumed (open item DR-12)",
+            (true, false) => "the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, the sketch line taken as the axis, and no parent-plane selection; its solved frame is not the plane of that line at the RotateAngle value to the reference normal of the line, so the parent remains unread",
+            (false, false) => "the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, taken as the axis, and no parent-plane selection, so the parent remains unread and the relation is not checked against the solved frame",
+        };
+        let axis = match named {
             Some(pick) => source.selection(vec![pick], "the axis of the plane"),
             None => source.records([*axis], "the axis of the plane"),
         };
-        Ok((ANGLE_REF_TYPE, vec![ConstructionInput::coincident(axis), ConstructionInput {
-            value: Some(ScalarDimension::Angle(Dimension::Parameter(angle))),
-            ..body::input(selections::unread(), Some((Subject::Whole, Relation::Angle)))
-        }], Some("the plane takes its angle relation from placement refType 3 and its RotateAngle owner; its compact table stores one entity selection, taken as the axis, and no parent-plane selection, so the parent remains unread and the relation is not checked against the solved frame".to_owned())))
+        let parent = match parent {
+            Some(witness) => {
+                let mut pick = Picked::new(PickTarget::Native { within: None });
+                pick.witness = Some(witness);
+                source.mark(
+                    "value.element.value.inputs.1.reference.value.picks.value.0.witness",
+                    cadmpeg_ir::Exactness::Inferred,
+                );
+                source.selection(vec![pick], "the parent plane")
+            }
+            None => selections::unread(),
+        };
+        Ok((
+            ANGLE_REF_TYPE,
+            vec![
+                ConstructionInput::coincident(axis),
+                ConstructionInput {
+                    value: Some(ScalarDimension::Angle(Dimension::Parameter(angle))),
+                    ..body::input(parent, Some((Subject::Whole, Relation::Angle)))
+                },
+            ],
+            Some(unchecked.to_owned()),
+        ))
     })())
 }
 
@@ -936,9 +964,7 @@ fn frame_turn(source: &Source<'_>, axis: usize, normal: usize, angle: f64) -> Tu
     {
         return Turn::Contradicted;
     }
-    let (sin, cos) = angle.portable_sin_cos();
-    let turned = canonical.scale(cos) + turn.cross(canonical).scale(sin);
-    if normal.dot(turned) > 0.0 && normal.cross(turned).norm() <= angular.portable_sin() {
+    if line_angle::is_turned(normal, canonical, turn, angle, angular.portable_sin()) {
         Turn::Signed
     } else {
         Turn::Unsigned

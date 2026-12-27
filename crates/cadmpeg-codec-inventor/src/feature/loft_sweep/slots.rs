@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record types selected by loft and sweep property slots.
 
-use crate::feature::{ClassId, PmDcFeature};
+use crate::feature::PmDcFeature;
+use crate::label::ClassId;
 use crate::pmdc::type_id_string;
 
 pub(crate) const SWEEP_CLASS: ClassId = ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([

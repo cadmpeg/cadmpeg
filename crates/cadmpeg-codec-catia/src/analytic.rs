@@ -20,6 +20,55 @@ use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use crate::wire::cursor::Cursor;
 
+/// The map from the stored chart of a surface record to the parameters of its
+/// carrier: `(stored - origin) * factor / divisor` on each axis.
+#[derive(Clone, Copy)]
+pub(crate) struct ChartMap {
+    pub(crate) origin: [f64; 2],
+    pub(crate) factor: [f64; 2],
+    pub(crate) divisor: [f64; 2],
+}
+
+impl ChartMap {
+    pub(crate) const IDENTITY: Self = Self {
+        origin: [0.0; 2],
+        factor: [1.0; 2],
+        divisor: [1.0; 2],
+    };
+
+    /// The chart of a cone: arc lengths along the azimuth and slant lengths,
+    /// with the origin of the carrier at the lower slant limit.
+    pub(crate) fn cone(
+        azimuth_sense: f64,
+        angular_scale: PositiveReal,
+        slant_origin: f64,
+        radial_angle: f64,
+    ) -> Self {
+        Self {
+            origin: [0.0, slant_origin],
+            factor: [azimuth_sense, radial_angle.sin()],
+            divisor: [angular_scale.get(), 1.0],
+        }
+    }
+
+    /// A chart of arc lengths on circles with the radii `divisor`.
+    pub(crate) fn arc_lengths(azimuth_sense: f64, divisor: [f64; 2]) -> Self {
+        Self {
+            factor: [azimuth_sense, 1.0],
+            divisor,
+            ..Self::IDENTITY
+        }
+    }
+
+    pub(crate) fn point(&self, stored: [f64; 2]) -> [f64; 2] {
+        self.derivative(std::array::from_fn(|axis| stored[axis] - self.origin[axis]))
+    }
+
+    pub(crate) fn derivative(&self, stored: [f64; 2]) -> [f64; 2] {
+        std::array::from_fn(|axis| stored[axis] * self.factor[axis] / self.divisor[axis])
+    }
+}
+
 pub(crate) fn azimuth_sense(frame: &OrthonormalFrame3, direction_y: Vector3) -> f64 {
     let normal = frame.reference().as_raw().cross(direction_y);
     normal.dot(*frame.axis().as_raw()).signum()
@@ -74,6 +123,20 @@ pub(crate) fn torus_tube_range_is_valid(
         && range[1] <= domain[1] + TOLERANCE
         && (domain[0] + limit).abs() <= TOLERANCE
         && (domain[1] - limit).abs() <= TOLERANCE
+}
+
+/// The chart origin that a sphere record repeats: the lower end of the
+/// full-turn chart whose middle is the middle of the azimuth range. A sphere
+/// with angular ranges outside the turn or outside the poles has none.
+pub(crate) fn sphere_chart_origin(
+    azimuth_range: [f64; 2],
+    latitude_range: [f64; 2],
+    construction_radius: PositiveLength,
+) -> Option<f64> {
+    let middle = (azimuth_range[0] + azimuth_range[1]) * 0.5;
+    let origin = construction_radius.get() * (middle - std::f64::consts::PI);
+    (sphere_angular_ranges_are_valid(azimuth_range, latitude_range) && origin.is_finite())
+        .then_some(origin)
 }
 
 pub(crate) fn sphere_angular_ranges_are_valid(

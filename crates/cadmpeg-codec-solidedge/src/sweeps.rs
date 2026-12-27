@@ -8,12 +8,12 @@
 //! A feature whose traces or first section do not read stays unresolved and
 //! adds `feature.extent-unread`.
 
-use std::collections::BTreeMap;
-
-use crate::construction_features::INTERSECTION_FUNCTION;
-use crate::extents::ScalarSlot::Double;
 use crate::extents::{output, FeatureSlots};
+use crate::feature_list::{
+    feature_id, project_part_functions, Kind, Listed, ListedIndex, INTERSECTION_FUNCTION,
+};
 use crate::layout::{smooth_edge_proxy, sweep_scale};
+use crate::slots::ScalarSlot::Double;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -26,7 +26,6 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::features::{feature_id, project_part_functions, Kind, Listed, ListedIndex};
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, curve_path, edge_selection, has_counted_name, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
@@ -172,10 +171,7 @@ fn sweep(
         let guide = trace(cluster, types, listed, ir, object.id, *guide, "guide")?;
         incomplete |= !guide.stated;
         dropped.extend(guide.losses);
-        guide_curves.push(SweepGuide {
-            path: guide.selection,
-            extent: None,
-        });
+        guide_curves.push(SweepGuide::new(guide.selection));
     }
     if !further.is_empty() {
         incomplete = true;
@@ -196,24 +192,17 @@ fn sweep(
         }
     };
     let operation = FeatureOperation::Sweep(Box::new(Sweep {
-        section: SweepSection::Profile(section),
-        path: path.selection,
-        controls: SweepControls {
-            orientation: None,
-            twist: None,
-            scaling,
-        },
         guides: guide_curves,
-        extent: None,
-        placement: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        transition: None,
-        output: output(cut),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Sweep::new(
+            SweepSection::Profile(section),
+            path.selection,
+            SweepControls {
+                scaling,
+                ..SweepControls::new()
+            },
+            SpineLimits::new(),
+            output(cut),
+        )
     }));
     Ok((operation, incomplete, dropped))
 }

@@ -202,37 +202,33 @@ fn geometry_diff_detects_a_moved_signature_body() {
 }
 
 /// Each `FreeCAD` corpus file against itself. Identical documents give
-/// identical rows, so nothing disagrees and no body is unmatched. A body
-/// whose faces lie on procedural carriers without an admitted cache
-/// (`Sweep`) has no comparable quantity, so the document's union box is
-/// not compared either; a datum has no body (§6.2). A document whose
-/// occurrences place bodies
-/// (`core_design_product`) compares its instances; its faces on placed
-/// carriers tessellate, so it agrees. Faces that cannot be tessellated
-/// make the surface comparison inconclusive.
+/// identical rows, so nothing disagrees, no body is unmatched, and every
+/// body is measured; a datum has no body (§6.2). Warnings during decode
+/// (`core_operations.FCStd`) still make the comparison inconclusive. A
+/// document whose occurrences place bodies (`core_design_product`) compares
+/// its instances; its faces on placed carriers tessellate, so it agrees.
+/// Faces that cannot be tessellated make the surface comparison
+/// inconclusive.
 #[cfg(feature = "fcstd")]
 #[test]
 fn geometry_diff_self_comparison() {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus/freecad_fcstd/fixtures");
-    for (file, verdict, unmeasured, causes) in [
+    let cases: [(&str, &str, &[&str], &[&str]); 3] = [
         (
             "core_operations.FCStd",
             "inconclusive",
-            &["#Sweep:"][..],
-            &[
-                "compare.unavailable",
-                "compare.unmeasured-body",
-                "compare.incomplete-decode",
-            ][..],
+            &[],
+            &["compare.incomplete-decode"],
         ),
         (
             "geometry_topology.FCStd",
             "inconclusive",
-            &[][..],
-            &["compare.surface-unverified"][..],
+            &[],
+            &["compare.surface-unverified"],
         ),
-        ("core_design_product.FCStd", "agree", &[][..], &[][..]),
-    ] {
+        ("core_design_product.FCStd", "agree", &[], &[]),
+    ];
+    for (file, verdict, unmeasured, causes) in cases {
         let path = corpus.join(file);
         let (code, report) = geometry_json(path.to_str().unwrap(), path.to_str().unwrap());
         let comparison = &report["geometry"]["comparison"];
@@ -452,11 +448,10 @@ fn polyhedron(points: &[[f64; 3]], faces: &[Vec<usize>]) -> cadmpeg_ir::document
             FinitePoint3::new(point).unwrap(),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: id!(VertexId, "vertex", i),
-            point: id!(PointId, "point", i),
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(
+            id!(VertexId, "vertex", i),
+            id!(PointId, "point", i),
+        ));
     }
     let mut edges = HashMap::new();
     let mut partners: HashMap<usize, Vec<CoedgeId>> = HashMap::new();
@@ -471,9 +466,9 @@ fn polyhedron(points: &[[f64; 3]], faces: &[Vec<usize>]) -> cadmpeg_ir::document
             .unwrap();
         let surface = id!(SurfaceId, "surface", face_index);
         let loop_id = id!(LoopId, "loop", face_index);
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     origin,
                     normal,
@@ -481,8 +476,7 @@ fn polyhedron(points: &[[f64; 3]], faces: &[Vec<usize>]) -> cadmpeg_ir::document
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let mut ring = Vec::new();
         for i in 0..face.len() {
             let a = face[i];
@@ -492,48 +486,42 @@ fn polyhedron(points: &[[f64; 3]], faces: &[Vec<usize>]) -> cadmpeg_ir::document
                 let index = ir.geometry.edges.len();
                 let direction = point(key.1).vector_from(point(key.0));
                 let length = direction.norm();
-                ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: id!(CurveId, "curve", index),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                ir.geometry.curves.push(Curve::new(
+                    id!(CurveId, "curve", index),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Line(
                         cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                             point(key.0),
                             direction.scale(1.0 / length),
                         )
                         .unwrap(),
                     )),
-                    source_object: None,
-                });
+                ));
                 ir.geometry.edges.push(Edge {
-                    id: id!(EdgeId, "edge", index),
-                    carrier: EdgeCarrier::new(
-                        Some(id!(CurveId, "curve", index)),
-                        Some([0.0, length]),
-                    )
-                    .unwrap(),
                     ends: Some(EdgeEnds::new(
                         id!(VertexId, "vertex", key.0),
                         id!(VertexId, "vertex", key.1),
                     )),
-                    tolerance: None,
+                    ..Edge::new(
+                        id!(EdgeId, "edge", index),
+                        EdgeCarrier::new(Some(id!(CurveId, "curve", index)), Some([0.0, length]))
+                            .unwrap(),
+                    )
                 });
                 index
             });
             let coedge = id!(CoedgeId, "coedge", coedge_index);
             coedge_index += 1;
-            ir.geometry.coedges.push(Coedge {
-                id: coedge.clone(),
-                owner_loop: loop_id.clone(),
-                edge: id!(EdgeId, "edge", edge_index),
-                radial_next: coedge.clone(),
-                sense: if a == key.0 {
+            ir.geometry.coedges.push(Coedge::new(
+                coedge.clone(),
+                loop_id.clone(),
+                id!(EdgeId, "edge", edge_index),
+                coedge.clone(),
+                if a == key.0 {
                     Sense::Forward
                 } else {
                     Sense::Reversed
                 },
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+            ));
             partners.entry(edge_index).or_default().push(coedge.clone());
             ring.push(coedge);
         }
@@ -542,16 +530,13 @@ fn polyhedron(points: &[[f64; 3]], faces: &[Vec<usize>]) -> cadmpeg_ir::document
             face: id!(FaceId, "face", face_index),
             boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
         });
-        ir.geometry.faces.push(Face {
-            id: id!(FaceId, "face", face_index),
-            shell: id!(ShellId, "shell", 0_usize),
+        ir.geometry.faces.push(Face::new(
+            id!(FaceId, "face", face_index),
+            id!(ShellId, "shell", 0_usize),
             surface,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(vec![loop_id]),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            Sense::Forward,
+            FaceLoops::unspecified(vec![loop_id]),
+        ));
     }
     for coedge in &mut ir.geometry.coedges {
         let pair = partners
@@ -570,15 +555,9 @@ fn polyhedron(points: &[[f64; 3]], faces: &[Vec<usize>]) -> cadmpeg_ir::document
         id!(BodyId, "body", 0_usize),
         vec![id!(ShellId, "shell", 0_usize)],
     ));
-    ir.geometry.bodies.push(Body {
-        unstated: None,
-        id: id!(BodyId, "body", 0_usize),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-    });
+    ir.geometry
+        .bodies
+        .push(Body::new(id!(BodyId, "body", 0_usize), BodyKind::Solid));
     cadmpeg_ir::examples::add_document_root(&mut ir);
     ir.finalize();
     ir

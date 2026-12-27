@@ -18,15 +18,13 @@
 //! records it names and each record that needs them, then the next part of
 //! the design scope's form, then the design scope.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edge_ranges::{unstated_edge_ranges, vertex_positions};
-use cadmpeg_ir::codec::write::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
-use cadmpeg_ir::codec::write::subset_lowering::{lower_subset_curves, SubsetLowering};
 use cadmpeg_ir::codec::write::{
     leave_out, output_empty, partial_topology_omitted, record_invalid, MissingStateForm,
     NativeDisposition, NativeDispositions,
@@ -37,22 +35,26 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::closure;
-use cadmpeg_ir::geometry::carrier_use::reach_named_carriers;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, EdgeId, Identity, IdentityKeyTail, PointId, ShellId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::carrier_use::reach_bodies;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
-use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
+use cadmpeg_ir::string_values::{string_values, strings_in};
+use cadmpeg_ir::topology::body_reach::BodyIndex;
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::{
     BodyKind, Color, EdgeCarrier, EdgeEnds, FaceLoops, LoopBoundary, Point, ShellMember, Vertex,
 };
 use cadmpeg_ir::units::binding_allowance;
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_lower::edge_ranges::{unstated_edge_ranges, vertex_positions};
+use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
+use cadmpeg_lower::subset_lowering::{lower_subset_curves, SubsetLowering};
 use serde_json::Value;
 
 use crate::design_v11::configurations::rebase::rebased_features;
@@ -936,22 +938,12 @@ impl<'a> Reduction<'a> {
     }
 
     fn named_edge_uses(&self) -> std::collections::HashSet<String> {
-        fn collect(value: &Value, names: &mut std::collections::HashSet<String>) {
-            match value {
-                Value::String(text) => {
-                    names.insert(text.clone());
-                }
-                Value::Array(items) => items.iter().for_each(|item| collect(item, names)),
-                Value::Object(fields) => fields.values().for_each(|item| collect(item, names)),
-                _ => {}
-            }
-        }
         let mut names = std::collections::HashSet::new();
         if let Some(namespace) = self.ir.native.own(self.token) {
             for record in namespace.arenas().values().flatten() {
                 if let Ok(fields) = record.fields() {
                     for value in fields.values() {
-                        collect(value, &mut names);
+                        names.extend(strings_in(value));
                     }
                 }
             }
@@ -970,13 +962,10 @@ impl<'a> Reduction<'a> {
     fn omit_partial_bodies(&mut self) -> Result<(), CodecError> {
         let geometry = &self.ir.geometry;
         let lists = geometry.child_lists();
-        let (partial, kept): (Vec<_>, Vec<_>) = geometry.bodies.iter().partition(|body| {
-            lists.complete_body_regions(&body.id).is_none_or(|regions| {
-                regions
-                    .iter()
-                    .any(|region| lists.complete_shells(region).is_none())
-            })
-        });
+        let (partial, kept): (Vec<_>, Vec<_>) = geometry
+            .bodies
+            .iter()
+            .partition(|body| lists.complete_body_shells(&body.id).is_none());
         if partial.is_empty() {
             return Ok(());
         }
@@ -1131,16 +1120,7 @@ impl<'a> Reduction<'a> {
             return Ok(());
         }
         let linear = self.ir.tolerances.linear;
-        let curves = geometry
-            .curves
-            .iter()
-            .map(|curve| (curve.id.as_str(), curve))
-            .collect::<HashMap<_, _>>();
-        let fits = geometry
-            .procedural_curves
-            .iter()
-            .filter_map(|row| Some((row.id.as_str(), row.cache_fit_tolerance()?.get())))
-            .collect::<HashMap<_, _>>();
+        let records = TopologyRecords::new(geometry);
         let mut starts = Vec::new();
         let mut omitted = Vec::new();
         for (index, edge) in geometry.edges.iter().enumerate() {
@@ -1149,18 +1129,22 @@ impl<'a> Reduction<'a> {
             }
             let fit = edge
                 .curve()
-                .and_then(|curve| curves.get(curve.as_str()))
+                .and_then(|curve| records.curves(curve.as_str()))
                 .and_then(|curve| curve.geometry.procedural_construction())
-                .and_then(|construction| fits.get(construction.as_str()));
+                .and_then(|construction| {
+                    records
+                        .procedural_curves(construction.as_str())?
+                        .cache_fit_tolerance()
+                });
             let allowance = binding_allowance(
                 linear,
                 &[
                     edge.tolerance.map(cadmpeg_ir::scalar::PositiveLength::get),
-                    fit.copied(),
+                    fit.map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
                 ],
             );
             let start =
-                closed_curve_start(edge, &curves, allowance, self.ctx)?.and_then(|position| {
+                closed_curve_start(edge, &records, allowance, self.ctx)?.and_then(|position| {
                     let point = PointId::mint(format!("{}/start-point", edge.id))
                         .map_err(|error| error.to_string())?;
                     let vertex = VertexId::mint(format!("{}/start-vertex", edge.id))
@@ -1179,9 +1163,8 @@ impl<'a> Reduction<'a> {
                 .push(Point::new(point.clone(), position, None));
             let edge = &mut geometry.edges[index];
             geometry.vertices.push(Vertex {
-                id: vertex.clone(),
-                point,
                 tolerance: edge.tolerance,
+                ..Vertex::new(vertex.clone(), point)
             });
             edge.ends = Some(EdgeEnds::new(vertex.clone(), vertex));
         }
@@ -1892,7 +1875,7 @@ impl<'a> Reduction<'a> {
         let mut pending = vec![(bodies.as_slice(), None::<Rc<CadIr>>)];
         while let Some((group, whole)) = pending.pop() {
             let records = whole.as_deref().map_or(geometry, |whole| &whole.geometry);
-            let used = used_by(self.ctx, &index, records, group)?;
+            let used = reach_bodies(self.ctx, &index, records, group)?;
             let mut alone = CadIr::empty();
             alone.tolerances = self.ir.tolerances;
             alone.geometry = records.subset(|id| used.contains(id));
@@ -2060,15 +2043,15 @@ impl<'a> Reduction<'a> {
 
 fn closed_curve_start(
     edge: &cadmpeg_ir::topology::Edge,
-    curves: &HashMap<&str, &cadmpeg_ir::geometry::Curve>,
+    records: &TopologyRecords<'_>,
     allowance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Result<FinitePoint3, String>, CodecError> {
     let Some(curve) = edge.curve() else {
         return Ok(Err("it has no curve".into()));
     };
-    let Some(solved) = curves
-        .get(curve.as_str())
+    let Some(solved) = records
+        .curves(curve.as_str())
         .and_then(|curve| curve.geometry.solved())
     else {
         return Ok(Err(format!("its curve {curve} has no solved form")));
@@ -2200,16 +2183,7 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
             curves.contains(curve).then_some((edge.id.as_str(), curve))
         })
         .collect::<HashMap<_, _>>();
-    let coedge_edges = geometry
-        .coedges
-        .iter()
-        .map(|coedge| (coedge.id.as_str(), coedge.edge.as_str()))
-        .collect::<HashMap<_, _>>();
-    let loops = geometry
-        .loops
-        .iter()
-        .map(|row| (row.id.as_str(), row))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(geometry);
     let owners = geometry.body_owners();
     let mut written = HashSet::new();
     let mut unwritable = BTreeMap::<String, Vec<(String, String)>>::new();
@@ -2222,9 +2196,13 @@ fn unwritable_faces(ir: &CadIr) -> BTreeMap<String, Vec<(String, String)>> {
         } else {
             face.loops
                 .stated()
-                .filter_map(|id| loops.get(id.as_str()))
-                .flat_map(|row| row.coedges())
-                .filter_map(|coedge| coedge_edges.get(coedge.as_str()))
+                .filter_map(|id| records.loops(id.as_str()))
+                .flat_map(cadmpeg_ir::topology::Loop::coedges)
+                .filter_map(|coedge| {
+                    records
+                        .coedges(coedge.as_str())
+                        .map(|coedge| coedge.edge.as_str())
+                })
                 .find_map(|edge| {
                     edge_curves
                         .get(edge)
@@ -2335,12 +2313,9 @@ fn allocated_guid(id: &str) -> String {
 }
 
 fn mentions(value: &Value, removed: &BTreeSet<String>) -> bool {
-    match value {
-        Value::String(text) => removed.contains(text),
-        Value::Array(items) => items.iter().any(|item| mentions(item, removed)),
-        Value::Object(fields) => fields.values().any(|item| mentions(item, removed)),
-        Value::Null | Value::Bool(_) | Value::Number(_) => false,
-    }
+    let mut found = false;
+    let read = string_values(value, &mut |text| found |= removed.contains(text));
+    found || read.is_err()
 }
 
 pub(super) fn named_loss<I: IntoIterator<Item = String>>(
@@ -2491,24 +2466,6 @@ fn procedural_reductions(ir: &CadIr) -> Vec<ProceduralReduction> {
     reductions
 }
 
-/// The identities of `bodies` and of every record of `geometry` that they
-/// use, with what the carriers of these are built from.
-fn used_by<'a: 'g, 'g>(
-    ctx: &DecodeContext<'_>,
-    index: &BodyIndex<'a>,
-    geometry: &'g Topology,
-    bodies: impl IntoIterator<Item = &'a BodyId>,
-) -> Result<ReachedIds<'g>, CodecError> {
-    let mut used = ReachedIds::default();
-    for body in bodies {
-        index.walk(UsedRecord::Body(body), |record| {
-            used.insert(record.as_str())
-        });
-    }
-    reach_named_carriers(ctx, geometry, &mut used)?;
-    Ok(used)
-}
-
 macro_rules! for_each_geometry_arena {
     ($apply:ident) => {
         $apply!(
@@ -2655,7 +2612,7 @@ fn retain_bodies(
 ) -> Result<BTreeSet<String>, CodecError> {
     let geometry = &ir.geometry;
     let bodies = geometry.bodies.iter().map(|body| &body.id);
-    let used = used_by(
+    let used = reach_bodies(
         ctx,
         &BodyIndex::new(geometry),
         geometry,

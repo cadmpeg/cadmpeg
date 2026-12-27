@@ -714,21 +714,15 @@ pub(crate) fn native_kind_losses(
                 .join(", ")
         )));
     }
-    if attached_plates != 0 {
-        losses.push(InventorLossCode::FeatureSheetMetalAttachmentControlsNative.note(format!(
+    losses.extend(InventorLossCode::FeatureSheetMetalAttachmentControlsNative.counted(attached_plates, |attached_plates| format!(
             "Retained {attached_plates} attached plate(s) as native history features: the operands, controls, style defaults, or attachment selections do not close the neutral construction."
         )));
-    }
-    if bends != 0 {
-        losses.push(InventorLossCode::FeatureSheetMetalBendControlsNative.note(format!(
+    losses.extend(InventorLossCode::FeatureSheetMetalBendControlsNative.counted(bends, |bends| format!(
             "Retained {bends} separate bend record(s) as native history features: the attached plate or repeated bend operands do not close the neutral construction."
         )));
-    }
-    if corner_rounds != 0 {
-        losses.push(InventorLossCode::FeatureSheetMetalCornerRoundOperandsNative.note(format!(
+    losses.extend(InventorLossCode::FeatureSheetMetalCornerRoundOperandsNative.counted(corner_rounds, |corner_rounds| format!(
             "Retained {corner_rounds} sheet-metal corner round(s) as native: the edge selections, radius operands, controls, or result references do not close the neutral fillet."
         )));
-    }
     for (node, family) in nodes.native() {
         if family == "SheetMetalCorner" {
             losses.push(InventorLossCode::FeatureSheetMetalCornerEffectNative.note(format!(
@@ -761,21 +755,8 @@ pub(crate) fn unexplained_losses(
     nodes: super::node::Nodes<'_>,
     refused: impl Fn(&str) -> bool,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let sources = cadmpeg_core::decode::unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|source| (source.id(), source)),
-    );
-    let labels = cadmpeg_core::decode::unique_index(inventory.labels.iter().map(|label| {
-        (
-            (
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal(),
-            ),
-            label,
-        )
-    }));
+    let sources = crate::record_identity::records_by_id(&inventory.features);
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let flange_of = |source: &super::PmDcFeature| {
         inventory.sheet_metal_flanges.iter().find(|flange| {
             flange.identity.segment_token == source.identity.segment_token
@@ -802,7 +783,7 @@ pub(crate) fn unexplained_losses(
         let label = labels
             .get(&(
                 source.identity.segment_token.as_str(),
-                Some(source.identity.record_ordinal),
+                source.identity.record_ordinal,
             ))
             .and_then(Option::as_ref);
         let flange = flange_of(source);
@@ -872,15 +853,7 @@ pub(crate) fn native_kind_counts(
         .native()
         .map(|(node, _)| node.record.as_str())
         .collect();
-    let labels = cadmpeg_core::decode::unique_index(inventory.labels.iter().map(|label| {
-        (
-            (
-                label.identity.segment_token.as_str(),
-                label.header.owner.record_ordinal(),
-            ),
-            label,
-        )
-    }));
+    let labels = crate::label::labels_by_owner(&inventory.labels);
     let mut plates = 0;
     let mut bends = 0;
     let mut corner_rounds = 0;
@@ -892,7 +865,7 @@ pub(crate) fn native_kind_counts(
         }
         let Some(Some(label)) = labels.get(&(
             feature.identity.segment_token.as_str(),
-            Some(feature.identity.record_ordinal),
+            feature.identity.record_ordinal,
         )) else {
             continue;
         };
@@ -909,8 +882,9 @@ pub(crate) fn native_kind_counts(
     (plates, bends, corner_rounds)
 }
 
-pub(super) const BEND_CLASS: super::ClassId = super::ClassId(NativeBytes::new(BEND_CLASS_ID));
-pub(super) const CORNER_CLASS: super::ClassId = super::ClassId(NativeBytes::new([
+pub(super) const BEND_CLASS: crate::label::ClassId =
+    crate::label::ClassId(NativeBytes::new(BEND_CLASS_ID));
+pub(super) const CORNER_CLASS: crate::label::ClassId = crate::label::ClassId(NativeBytes::new([
     0x7f, 0x58, 0x80, 0x68, 0xb7, 0x43, 0x78, 0xa0, 0x55, 0x95, 0x15, 0x94, 0x6f, 0x7a, 0x1c, 0x12,
 ]));
 pub(super) const HEM_CLASS_BYTES: [u8; 16] = [

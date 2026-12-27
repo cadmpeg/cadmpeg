@@ -109,11 +109,11 @@ fn middle_radii_out_of_position_order_are_stated_in_order_with_a_loss() {
             .into_iter()
             .zip(radii)
             .map(|(position, radius)| ValueStation {
-                at: StationAt::Parameter {
+                value: Some(Dimension::Literal(NonNegativeLength::new(radius).unwrap())),
+                ..ValueStation::new(StationAt::Parameter {
                     along: Along::Chain {},
                     fraction: Some(Dimension::Literal(Fraction::new(position).unwrap())),
-                },
-                value: Some(Dimension::Literal(NonNegativeLength::new(radius).unwrap())),
+                })
             })
             .collect::<Vec<_>>();
         for (point, expected) in stations.points.iter().zip(&expected) {

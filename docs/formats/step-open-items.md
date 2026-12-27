@@ -18,28 +18,6 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ## 1. External resources
 
-### ER-01. AP242 Edition 4 without a dialect row or schema variant
-
-**Question.** Is AP242 Edition 4 an intended CADIR exchange grammar, and which
-`FILE_SCHEMA` identifier selects it?
-
-**Known.** `step.md` §6 lists the supported schema identifiers through AP242
-Edition 3 (`{ 1 0 10303 442 4 1 4 }`).
-`crates/cadmpeg-codec-step/src/options.rs:73-86` defines `StepSchema` through
-`Ap242Edition3` with no Edition 4 variant, and
-`crates/cadmpeg-codec-step/src/dialect.rs:252-261` maps the Edition 1
-through 3 object identifiers and the ISO/TS 10303-442:2018 identifier
-(`442 2`, as Edition 2) to rows. An Edition 4 declaration
-(`{ 1 0 10303 442 7 1 4 }`) therefore classifies as `Unknown` and is read
-with the nearest-strategy grammar. `step.md` §1 names the Edition 4 object
-identifier as a Part 28 derivation input. `docs/evaluations.toml` declares no
-Edition 4 dialect.
-
-**Need.** An Edition 4 source is decoded with a grammar no row declares for
-it. The answer either adds the Edition 4 row, schema variant, and evaluation,
-or records Edition 4 as out of scope, marking future sources at the
-nearest-strategy fallback.
-
 ### ER-06. AP242 edition of the ISO/TS 10303-442:2018 module identifier
 
 **Question.** Which AP242 edition does a `FILE_SCHEMA` identifier with the
@@ -56,23 +34,21 @@ the decode report carries the loss.
 entity vocabulary. The answer either confirms the Edition 2 row or gives the
 module its own row and write target.
 
-### ER-02. `step:ap242-e3` as the weakest supported row
+### ER-02. No external evaluation for `step:ap242-e3`
 
-**Question.** Does an AP242 Edition 3 source decode to the Edition 3 grammar
-it declares?
+**Question.** Does `step:ap242-e3` reach the full read level across real AP242
+Edition 3 files?
 
-**Known.** `crates/cadmpeg-registry/docs/dialect-support.toml` records
-`step:ap242-e3` as read `detected`: no fixture in
-`crates/cadmpeg-codec-step/tests/fixtures/` declares the Edition 3 schema, and
-no evaluation in `docs/evaluations.toml` declares `step:ap242-e3`. The write
-cell is `verified` only through `explicit_ap242_e3` arms that export other
-rows' sources to an Edition 3 target. Four encode goldens freeze those arms;
-no golden freezes a decode of an Edition 3 source.
+**Known.** `crates/cadmpeg-codec-step/tests/fixtures/ap242_e3_solid.p21`
+declares `{ 1 0 10303 442 4 1 4 }` and its golden
+`tests/golden/decode/ap242_e3_solid.json` pins `step:ap242-e3` at `L3` in
+`crates/cadmpeg-registry/docs/dialect-support.toml`. The write cell is
+`verified` through the `explicit_ap242_e3` arms of the four encode goldens.
+No evaluation in `docs/evaluations.toml` declares `step:ap242-e3`.
 
-**Need.** Every other verified read row has a declaring fixture and an
-evaluation. The answer adds an Edition 3 fixture, its golden, and its
-evaluation, or lowers the row until that evidence exists so the matrix marks
-it apart from verified rows.
+**Need.** A recorded evaluation of real Edition 3 files in
+`docs/evaluations.toml` is needed before raising the row past its committed
+fixture floor.
 
 ### ER-03. Encode goldens cover 4 of 19 fixtures
 
@@ -121,25 +97,6 @@ the STEP default for an absent attribute does not repair an invalid supplied
 attribute. The answer either keeps geometry that depends on this placement on
 the opaque path, or defines an explicit inferred-carrier representation that a
 consumer cannot mistake for the placement declared by the source.
-
-### GC-17. Substitution for a missing `TRIMMED_CURVE` master selector
-
-**Question.** Can a `TRIMMED_CURVE` transfer when the selector form named by
-`master_representation` is absent?
-
-**Known.** A trim select can contain parameter values, Cartesian points, or
-both, and `master_representation` identifies the preferred representation.
-`crates/cadmpeg-codec-step/src/reader/geometry.rs:4604-4653` uses the requested
-form when it is present. When it is absent, the decoder evaluates the other
-form and uses that result as the trim endpoint. It reports the substitution in
-a document warning, but the resulting neutral curve carries no per-curve
-indication that its declared master selector was unavailable.
-
-**Need.** The substituted selector can select a parameter only through the
-decoder's geometric inversion and tolerance policy. The answer states whether
-the other selector is authoritative in this malformed case. If it is a salvage
-result, its status must remain attached to the transferred curve and not only
-to a document warning.
 
 ### GC-4065. Logical `UNKNOWN` periodicity on B-spline curves and surfaces
 
@@ -248,11 +205,11 @@ form stays traceable to its source edge.
 
 ### TP-4065A. Face declaring more than one `FACE_OUTER_BOUND` loop
 
-**Question.** Which bound loop is the outer boundary when a single face declares two or more `FACE_OUTER_BOUND` records?
+**Question.** Which bound loop is the outer boundary when a face with curved edges, a face on a curved surface, or a planar face with no loop that encloses the others, declares two or more `FACE_OUTER_BOUND` records?
 
-**Known.** `crates/cadmpeg-codec-step/src/reader/topology.rs:3454-3467` keeps every bound loop in source order without outer/inner classification and charges `topology.face-multiple-outer-bounds`. `step.md` documents this rule.
+**Known.** `step.md` gives the outer role to the straight-edged loop that encloses the other straight-edged loops in the plane of a planar face. On another face the reader keeps every bound loop in source order without outer/inner classification. Both cases charge `topology.face-multiple-outer-bounds`. On a closed surface such as a cylinder, two loops can each bound the face and neither encloses the other.
 
-**Need.** Exports containing faces with multiple `FACE_OUTER_BOUND` loops opened in receiving CAD systems to determine whether receivers infer outer loops geometrically or treat all bounds as co-equal outer islands.
+**Need.** Exports of such faces opened in receiving CAD systems, to determine whether receivers infer outer loops geometrically, treat all bounds as co-equal, or divide the face into one face for each outer bound.
 
 ### TP-16. Wire-shell free vertices without an export carrier
 
@@ -316,66 +273,19 @@ dropped measure needs no record.
 
 ## 7. Annotation, presentation, and tessellation
 
-### AP-14. Override precedence for a complex styled item
-
-**Question.** How must the reader find the attributes of an
-`OVER_RIDING_STYLED_ITEM` that is a complex instance?
-
-**Known.** `step.md` §8 "`OVER_RIDING_STYLED_ITEM` is the explicit precedence
-relation: its style takes" gives the override precedence. In a complex instance,
-each simple record holds the attributes of its own entity type only.
-`OVER_RIDING_STYLED_ITEM` gives one attribute of its own, so its partial holds
-one parameter. `crates/cadmpeg-codec-step/src/reader/presentation.rs:1111-1126`
-reads the target from position `len - 2` and the style set from position
-`len - 3` of that partial. Both positions are absent when the partial holds one
-parameter, and the `?` operator then gives `None` for the full function, so the
-`STYLED_ITEM` branch at
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:1127-1139` does not run.
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:301-327` collects only the
-records that give parts, and then makes the set of overridden records from that
-collection. A complex `OVER_RIDING_STYLED_ITEM` is therefore absent from both
-sets: its style does not apply, its `over_ridden_style` is not marked, and the
-overridden style applies. No loss records this. The test
-`complex_styled_item_decodes_color_and_owns_its_curve` in
-`crates/cadmpeg-codec-step/src/reader/presentation/tests.rs` writes the
-`OVER_RIDING_STYLED_ITEM` partial with three parameters, so it holds the
-inherited attributes and does not exercise the one-parameter form.
-
-**Conflict.** The specification gives precedence to the overriding style. For a
-complex instance in the form that Part 21 gives, the decoder applies the
-overridden style instead, and reports nothing.
-
-**Need.** A color that a file overrides is a visible result. The answer reads
-the `STYLED_ITEM` partial for the inherited style set and target, and reads the
-`OVER_RIDING_STYLED_ITEM` partial for `over_ridden_style`. Add a witness that
-writes each partial with its own attributes only, and that shows the overriding
-color in the output.
-
 ### AP-15. Transparency value outside its permitted range
 
-**Question.** What must the reader do with a `SURFACE_STYLE_TRANSPARENT` value
-that is finite and outside `0..=1`?
+**Question.** What does a producer state by a `SURFACE_STYLE_TRANSPARENT` value
+that is finite and outside `0.0..1.0`?
 
-**Known.** `step.md` §8 "CADIR decision: if a malformed rendering record contains
-multiple finite" makes more than one finite value a conflict that omits
-transparency and records `presentation.surface-transparency-conflict`.
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:1671-1698` admits
-values that `Fraction` accepts, so a value outside `0..=1` stays out of the
-candidates.
-`crates/cadmpeg-codec-step/src/reader/presentation.rs:1699-1708` counts what
-remains. A record with two finite values, of which one is outside the range,
-therefore keeps one candidate and applies it, and no conflict loss is reported. A
-record with one finite value outside the range keeps no candidate, so the
-rendering becomes opaque, and no loss is reported. The specification records
-the ISO 10303-46 §6.4.65 range (`0.0..1.0`) for this value; the out-of-range
-decoder rule is unspecified.
+**Known.** ISO 10303-46 §6.4.65 restricts the value to `0.0..1.0`. `step.md` §8
+reads a sole value outside the range as the nearer end of the range and
+reports `presentation.surface-transparency-out-of-range`.
 
-**Need.** A dropped transparency gives an appearance that a consumer cannot
-separate from a file that declares no transparency. The two rules also disagree:
-the specification counts finite values, and the decoder counts values inside the
-range. Give the range rule and its loss, or count each finite value as the
-specification gives. Add a witness with one out-of-range value, and a witness
-with one value inside the range and one value outside it.
+**Need.** A value such as 50 can be a percentage, and the nearer end of the
+range then makes a half-transparent surface fully transparent. A file with such
+a value, together with the transparency that its source system shows, settles
+the scale.
 
 ### AP-16. Projection of distinct positive and negative surface styles
 

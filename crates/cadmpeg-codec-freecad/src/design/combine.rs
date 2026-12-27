@@ -54,12 +54,12 @@ pub(super) fn read(
         super::singular_operand(properties, name).map(|property| links.selection(property))
     };
     let operands = if kind == "PartDesign::Boolean" {
-        let group = required!(super::property(properties, "Group"));
+        let group = required!(crate::native::property(properties, "Group"));
         if group.links().is_empty() {
             return Ok(None);
         }
         let mut tools = links.selection(group);
-        let target = if super::property(properties, "BaseFeature").is_some_and(|property| {
+        let target = if crate::native::property(properties, "BaseFeature").is_some_and(|property| {
             property
                 .links()
                 .iter()
@@ -76,15 +76,15 @@ pub(super) fn read(
             }
         };
         ReadOperands::TargetTools { target, tools }
-    } else if super::property(properties, "Base").is_some()
-        || super::property(properties, "Tool").is_some()
+    } else if crate::native::property(properties, "Base").is_some()
+        || crate::native::property(properties, "Tool").is_some()
     {
         ReadOperands::TargetTools {
             target: required!(operand("Base")),
             tools: required!(operand("Tool")),
         }
     } else {
-        let shapes = required!(super::property(properties, "Shapes"));
+        let shapes = required!(crate::native::property(properties, "Shapes"));
         if shapes.links().len() < 2 {
             return Ok(None);
         }
@@ -101,7 +101,7 @@ pub(super) fn read_compound(
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Option<ReadSelection> {
-    let members = super::property(properties, "Links")?;
+    let members = crate::native::property(properties, "Links")?;
     (!members.links().is_empty()).then(|| links.selection(members))
 }
 
@@ -109,6 +109,6 @@ pub(super) fn read_source(
     properties: &[&PropertyRecord],
     links: &Links<'_>,
 ) -> Option<ReadSelection> {
-    let source = super::property(properties, "Source")?;
+    let source = crate::native::property(properties, "Source")?;
     (source.links().len() == 1).then(|| links.selection(source))
 }

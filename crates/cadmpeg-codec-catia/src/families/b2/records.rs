@@ -23,7 +23,7 @@ use std::mem::size_of;
 
 use crate::analytic::{
     angular_range_is_in_turn, azimuth_sense, cone_radius_at, periodic_angular_range_is_valid,
-    sphere_angular_ranges_are_valid,
+    sphere_chart_origin, ChartMap,
 };
 use crate::checked::{
     ExactDeviation, ExactHypotUnitVector3, ExactNormUnitVector3, ExactUnitVector3, HypotLength,
@@ -32,8 +32,7 @@ use crate::checked::{
 use crate::families::a5a8::records::FreeformSurface;
 use crate::families::chart_curve::LineRecord;
 use crate::families::offset_record::OffsetRecord;
-use crate::native::owner_chart::{CatiaOwnerChartMiddleControl, CatiaOwnerChartTerminalControl};
-use crate::native::owner_numeric_tail::CatiaOwnerNumericTail;
+use crate::families::owner_numeric_tail::CatiaOwnerNumericTail;
 use crate::wire::bytes::persistent_ref;
 use crate::wire::bytes::{
     allocation_reference, compact_int, f64_le, f64_point, finite_f64_lane, read_f64_array,
@@ -304,7 +303,7 @@ pub(crate) struct B2OwnerIdentityTarget {
     pub(crate) distance: u32,
     /// Selected class-`0x5d` or class-`0x5e` record offset.
     pub(crate) target_pos: usize,
-    pub(crate) target_class: crate::native::CatiaOwnerIdentityClass,
+    pub(crate) target_class: crate::families::b2::records::CatiaOwnerIdentityClass,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -419,7 +418,7 @@ pub(crate) struct B2Class5b5cRecord {
     pub(crate) frame: ConsolidatedRawFrame,
     pub(crate) source_index: usize,
     pub(crate) source_offset: usize,
-    pub(crate) class: crate::native::class5b5c::CatiaClass5b5c,
+    pub(crate) class: crate::families::b2::records::CatiaClass5b5c,
 }
 
 /// Target encoding of a structurally complete class-`0x5f` node.
@@ -902,7 +901,8 @@ pub(crate) fn b2_owner_identity_targets_from_records(
                 continue;
             };
             let target = &records[target_index];
-            let Ok(target_class) = crate::native::CatiaOwnerIdentityClass::try_from(target.class())
+            let Ok(target_class) =
+                crate::families::b2::records::CatiaOwnerIdentityClass::try_from(target.class())
             else {
                 continue;
             };
@@ -926,10 +926,9 @@ pub(in crate::families) fn b2_closed_owner_boundary_edges(
     let [first, second, third, fourth] = targets else {
         return None;
     };
-    if targets
-        .iter()
-        .any(|target| target.target_class != crate::native::CatiaOwnerIdentityClass::Edge)
-    {
+    if targets.iter().any(|target| {
+        target.target_class != crate::families::b2::records::CatiaOwnerIdentityClass::Edge
+    }) {
         return None;
     }
     let edge = |target: &B2OwnerIdentityTarget| {
@@ -1402,7 +1401,8 @@ pub(crate) fn b2_class5b5c_records_from_records(
         if record.family() != ConsolidatedFamily::B {
             continue;
         }
-        let Ok(class) = crate::native::class5b5c::CatiaClass5b5c::try_from(record.class()) else {
+        let Ok(class) = crate::families::b2::records::CatiaClass5b5c::try_from(record.class())
+        else {
             continue;
         };
         let Some(payload) = record.payload().and_then(|range| data.get(range)) else {
@@ -1895,7 +1895,7 @@ pub(in crate::families) fn b2_cylinder_point(
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B2Circle {
     pub(crate) pos: usize,
-    pub(crate) layout: crate::native::CatiaCircleLayout,
+    pub(crate) layout: crate::families::b2::records::CatiaCircleLayout,
     pub(crate) record_id: u32,
     pub(crate) frame_token: u8,
     pub(crate) center_pair: FiniteVector<2>,
@@ -2025,12 +2025,32 @@ pub(crate) struct B2Cone {
 }
 
 impl B2Cone {
-    pub(in crate::families) fn azimuth_sense(&self) -> f64 {
-        azimuth_sense(self.surface.frame(), Vector3::from(self.t2.get()))
+    pub(in crate::families) fn chart(&self) -> ChartMap {
+        ChartMap::cone(
+            azimuth_sense(self.surface.frame(), Vector3::from(self.t2.get())),
+            self.angular_scale,
+            self.slant_range.lower(),
+            self.radial_angle.get(),
+        )
     }
 
-    pub(in crate::families) fn axial_per_slant(&self) -> f64 {
-        self.radial_angle.get().sin()
+    /// The cone at `distance` outside this one, on the same chart.
+    pub(in crate::families) fn offset(self, distance: f64) -> Option<Self> {
+        let moved = SolvedSurfaceGeometry::Cone(self.surface).analytic_offset(distance)?;
+        let SolvedSurfaceGeometry::Cone(surface) = moved else {
+            return None;
+        };
+        let shift = surface
+            .origin()
+            .get()
+            .vector_from(self.surface.origin().get());
+        let growth = surface.radius().get() - self.surface.radius().get();
+        Some(Self {
+            origin: FinitePoint3::new(self.origin.get().translated(shift, 1.0))?,
+            reference_radius: FiniteReal::new(self.reference_radius.get() + growth)?,
+            surface,
+            ..self
+        })
     }
 
     pub(in crate::families) fn surface_from_apex(&self) -> Option<ConeSurface> {
@@ -2053,7 +2073,7 @@ impl B2Cone {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B2Revolution {
     pub(crate) pos: usize,
-    pub(crate) reference_token: crate::native::CatiaRevolutionReferenceToken,
+    pub(crate) reference_token: crate::families::b2::records::CatiaRevolutionReferenceToken,
     pub(crate) profile_reference: u16,
     pub(crate) origin: FinitePoint3,
     pub(crate) profile_frame: UnitFrame3<ExactDeviation, SquaredLength>,
@@ -2110,18 +2130,17 @@ pub(crate) struct B2Torus {
 }
 
 impl B2Sphere {
-    pub(in crate::families) fn angles(&self, uv: [f64; 2]) -> [f64; 2] {
-        uv.map(|stored| stored / self.construction_radius.get())
+    pub(in crate::families) fn chart(&self) -> ChartMap {
+        ChartMap::arc_lengths(1.0, [self.construction_radius.get(); 2])
     }
 }
 
 impl B2Torus {
-    pub(in crate::families) fn angles(&self, [u, v]: [f64; 2]) -> [f64; 2] {
-        let sense = azimuth_sense(&self.frame.into(), Vector3::from(self.direction_y.get()));
-        [
-            sense * u / self.major_scale.get(),
-            v / self.minor_scale.get(),
-        ]
+    pub(in crate::families) fn chart(&self) -> ChartMap {
+        ChartMap::arc_lengths(
+            azimuth_sense(&self.frame.into(), Vector3::from(self.direction_y.get())),
+            [self.major_scale.get(), self.minor_scale.get()],
+        )
     }
 }
 
@@ -2252,7 +2271,8 @@ pub(crate) fn b2_revolutions_from_records<'a>(
         let frame = frames.next()?;
         let p = frame.payload;
         let Ok(reference_token) = data.get(p).copied().ok_or(()).and_then(|token| {
-            crate::native::CatiaRevolutionReferenceToken::try_from(token).map_err(|_| ())
+            crate::families::b2::records::CatiaRevolutionReferenceToken::try_from(token)
+                .map_err(|_| ())
         }) else {
             continue;
         };
@@ -2498,20 +2518,16 @@ pub(crate) fn b2_spheres_from_records<'a>(
         let radius = values[12];
         let azimuth_range = [values[13], values[14]];
         let latitude_range = [values[15], values[16]];
-        let construction_radius = values[17];
+        let construction_radius = PositiveLength::new(values[17])?;
         let chart_origin = values[18];
-        let expected_chart_origin = construction_radius
-            * ((azimuth_range[0] + azimuth_range[1]) * 0.5 - std::f64::consts::PI);
-        let chart_origin_tolerance = (construction_radius.abs()
+        let expected_chart_origin =
+            sphere_chart_origin(azimuth_range, latitude_range, construction_radius)?;
+        let chart_origin_tolerance = (construction_radius.get()
             * (azimuth_range[0].abs() + azimuth_range[1].abs() + std::f64::consts::PI)
             + expected_chart_origin.abs())
             * f64::EPSILON;
-        (sphere_angular_ranges_are_valid(azimuth_range, latitude_range)
-            && expected_chart_origin.is_finite()
-            && (chart_origin - expected_chart_origin).abs() <= chart_origin_tolerance)
-            .then_some(())?;
+        ((chart_origin - expected_chart_origin).abs() <= chart_origin_tolerance).then_some(())?;
         let radius = PositiveLength::new(radius)?;
-        let construction_radius = PositiveLength::new(construction_radius)?;
         let unit_direction =
             |stored: [f64; 3]| ExactHypotUnitVector3::from_scaled(stored, radius.get());
         let direction_x = unit_direction(stored_x)?;
@@ -2693,7 +2709,9 @@ pub(crate) fn b2_circles_from_records<'a>(
         let pos = frame.pos;
         let Some(layout) = u8::try_from(frame.end - frame.payload)
             .ok()
-            .and_then(|layout| crate::native::CatiaCircleLayout::try_from(layout).ok())
+            .and_then(|layout| {
+                crate::families::b2::records::CatiaCircleLayout::try_from(layout).ok()
+            })
         else {
             continue;
         };
@@ -2873,6 +2891,243 @@ pub(in crate::families) fn offset_support_carriers(
         bindings.push(if ambiguous { None } else { selected });
     }
     bindings
+}
+
+/// Selected class of a fixed-nine owner identity target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub(crate) enum CatiaOwnerIdentityClass {
+    /// Class-`0x5d` vertex record.
+    Vertex,
+    /// Class-`0x5e` edge record.
+    Edge,
+}
+
+impl From<CatiaOwnerIdentityClass> for u8 {
+    fn from(value: CatiaOwnerIdentityClass) -> Self {
+        match value {
+            CatiaOwnerIdentityClass::Vertex => 0x5d,
+            CatiaOwnerIdentityClass::Edge => 0x5e,
+        }
+    }
+}
+
+impl TryFrom<u8> for CatiaOwnerIdentityClass {
+    type Error = String;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0x5d => Ok(Self::Vertex),
+            0x5e => Ok(Self::Edge),
+            other => Err(format!("target_class {other:#x} is not 0x5d or 0x5e")),
+        }
+    }
+}
+
+/// Payload-layout discriminator of a consolidated arc-length circle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub(crate) enum CatiaCircleLayout {
+    /// Identity packed in six bits (`0x32`).
+    PackedSix,
+    /// Identity packed in one byte (`0x33`).
+    Byte,
+    /// Identity packed in two bytes (`0x34`).
+    Word,
+}
+
+impl From<CatiaCircleLayout> for u8 {
+    fn from(value: CatiaCircleLayout) -> Self {
+        match value {
+            CatiaCircleLayout::PackedSix => 0x32,
+            CatiaCircleLayout::Byte => 0x33,
+            CatiaCircleLayout::Word => 0x34,
+        }
+    }
+}
+
+impl TryFrom<u8> for CatiaCircleLayout {
+    type Error = String;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0x32 => Ok(Self::PackedSix),
+            0x33 => Ok(Self::Byte),
+            0x34 => Ok(Self::Word),
+            other => Err(format!("layout {other:#x} is not 0x32..=0x34")),
+        }
+    }
+}
+
+/// Reference-token dialect of a consolidated surface of revolution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub(crate) enum CatiaRevolutionReferenceToken {
+    /// Reference lead `0x08` followed by a two-byte value.
+    Lead08,
+    /// Reference lead `0x0a` followed by a two-byte value.
+    Lead0a,
+}
+
+impl From<CatiaRevolutionReferenceToken> for u8 {
+    fn from(value: CatiaRevolutionReferenceToken) -> Self {
+        match value {
+            CatiaRevolutionReferenceToken::Lead08 => 0x08,
+            CatiaRevolutionReferenceToken::Lead0a => 0x0a,
+        }
+    }
+}
+
+impl TryFrom<u8> for CatiaRevolutionReferenceToken {
+    type Error = String;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0x08 => Ok(Self::Lead08),
+            0x0a => Ok(Self::Lead0a),
+            other => Err(format!("reference_token {other:#x} is not 0x08 or 0x0a")),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CatiaOwnerChartMiddleControl {
+    Control03,
+    Control05,
+}
+
+impl CatiaOwnerChartMiddleControl {
+    pub(crate) fn from_byte(value: u8) -> Option<Self> {
+        match value {
+            0x03 => Some(Self::Control03),
+            0x05 => Some(Self::Control05),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_byte(self) -> u8 {
+        match self {
+            Self::Control03 => 0x03,
+            Self::Control05 => 0x05,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CatiaOwnerChartTerminalControl {
+    Control01,
+    Control05,
+}
+
+impl CatiaOwnerChartTerminalControl {
+    pub(crate) fn from_byte(value: u8) -> Option<Self> {
+        match value {
+            0x01 => Some(Self::Control01),
+            0x05 => Some(Self::Control05),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_byte(self) -> u8 {
+        match self {
+            Self::Control01 => 0x01,
+            Self::Control05 => 0x05,
+        }
+    }
+}
+
+/// Record class of a consolidated B-family class-`0x5b` or class-`0x5c` frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub(crate) enum CatiaClass5b5c {
+    /// Class `0x5b`.
+    Class5b,
+    /// Class `0x5c`.
+    Class5c,
+}
+
+impl From<CatiaClass5b5c> for u8 {
+    fn from(value: CatiaClass5b5c) -> Self {
+        match value {
+            CatiaClass5b5c::Class5b => 0x5b,
+            CatiaClass5b5c::Class5c => 0x5c,
+        }
+    }
+}
+
+impl TryFrom<u8> for CatiaClass5b5c {
+    type Error = String;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        match value {
+            0x5b => Ok(Self::Class5b),
+            0x5c => Ok(Self::Class5c),
+            other => Err(format!("class {other:#x} is not 0x5b or 0x5c")),
+        }
+    }
+}
+
+pub(crate) struct PackedRoster<'a> {
+    pub(crate) count: usize,
+    pub(crate) zero_prefix: bool,
+    pub(crate) packed: &'a [u8],
+}
+
+impl PackedRoster<'_> {
+    pub(crate) fn control(&self) -> u8 {
+        self.packed[0] & 0x0f
+    }
+
+    pub(crate) fn member_bit(&self, index: usize) -> bool {
+        let bit = index + 4;
+        self.packed[bit / 8] & (1 << (bit % 8)) != 0
+    }
+}
+
+pub(crate) fn packed_roster(payload: &[u8]) -> Option<PackedRoster<'_>> {
+    if payload.len() > usize::from(u8::MAX) {
+        return None;
+    }
+    let count = usize::from(payload.first()?.checked_sub(0x80)?);
+    if count == 0 {
+        return None;
+    }
+    let mut at = 1;
+    for _ in 0..count {
+        allocation_reference(payload, &mut at)?;
+    }
+    let width = (count + 4).div_ceil(8);
+    let tail = payload.get(at..)?;
+    let zero_prefix = tail.len() == width + 2 && tail.first() == Some(&0);
+    let tail = if zero_prefix { tail.get(1..)? } else { tail };
+    let (&terminal, packed) = tail.split_last()?;
+    let used_last_bits = (count + 4) % 8;
+    if terminal != 0x03
+        || packed.len() != width
+        || used_last_bits != 0 && packed.last()? >> used_last_bits != 0
+    {
+        return None;
+    }
+    Some(PackedRoster {
+        count,
+        zero_prefix,
+        packed,
+    })
+}
+
+pub(crate) fn singleton_face_orientation_bit(
+    bytes: &[u8],
+    record: &ConsolidatedRecord,
+) -> Option<bool> {
+    if record.family() != ConsolidatedFamily::B
+        || record.class() != 0x61
+        || record.flag() != ConsolidatedFrameFlag::Flag03
+    {
+        return None;
+    }
+    let payload = bytes.get(record.payload()?)?;
+    let roster = packed_roster(payload)?;
+    (roster.count == 1 && roster.control() == 3).then(|| roster.member_bit(0))
 }
 
 #[cfg(test)]

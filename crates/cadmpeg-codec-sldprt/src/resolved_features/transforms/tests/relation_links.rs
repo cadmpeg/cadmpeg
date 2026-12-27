@@ -7,6 +7,7 @@ use crate::records::{
     FeatureInputScalarRole, SketchInputKind, SketchInputLink, SketchRelationKind,
 };
 use crate::resolved_features::endpoints::inferred_point_coordinates_by_index;
+use crate::resolved_features::relation_loci::MarkerLoci;
 use crate::resolved_features::typed_relations::marker_owns_constraint;
 use crate::resolved_features::typed_relations::typed_marker_relation_definition;
 use crate::test_support::history::bare_lane;
@@ -34,7 +35,7 @@ fn self_link_does_not_make_a_relation_operand_bearing() {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &relation,
             &markers,
-            &HashMap::new()
+            &MarkerLoci::default()
         )
         .unwrap(),
         None
@@ -67,7 +68,7 @@ fn self_link_does_not_make_a_relation_operand_bearing() {
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &relation,
             &markers,
-            &HashMap::new()
+            &MarkerLoci::default()
         )
         .unwrap(),
         None
@@ -167,4 +168,42 @@ fn a_layered_marker_link_graph_resolves_each_marker_once() {
     )
     .unwrap();
     assert_eq!(entities, vec![first, second]);
+}
+
+#[test]
+fn a_marker_link_graph_that_is_too_large_to_walk_names_no_entity() {
+    const MARKERS: usize = 10;
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let id = |index: usize| format!("marker-{index}");
+    let markers = (0..MARKERS)
+        .map(|index| {
+            let mut node = marker(&id(index), None);
+            node.links = crate::records::SketchInputLinks::new(
+                0,
+                (0..MARKERS)
+                    .filter(|other| *other != index)
+                    .map(|other| SketchInputLink {
+                        local_id: u16::try_from(other).unwrap(),
+                        entity_ref: id(other),
+                    })
+                    .collect(),
+            );
+            node
+        })
+        .collect::<Vec<_>>();
+    let entity = mint::<SketchEntityId>("synthetic:test:id#first");
+    let loci_by_marker = HashMap::from([(id(1), vec![SketchLocus::Start(entity)])]);
+    let markers_by_id = markers
+        .iter()
+        .map(|marker| (marker.id(), marker))
+        .collect::<HashMap<_, _>>();
+    let entities = crate::resolved_features::transforms::marker_entities(
+        &ctx,
+        "marker-0",
+        &markers_by_id,
+        &loci_by_marker,
+        crate::resolved_features::transforms::MarkerEntityFilter::All,
+    )
+    .unwrap();
+    assert!(entities.is_empty(), "{entities:?}");
 }

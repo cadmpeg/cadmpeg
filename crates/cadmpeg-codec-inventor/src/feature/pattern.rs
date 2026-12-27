@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Rectangular-pattern operands and bounded neutral projection.
 
+use super::result::FeatureResult;
 use super::{
-    charge_history_feature, history, history_feature_id, length_reference, resolve_property,
-    result::FeatureResult, result_from_collection, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcPatternFamily, PmDcPatternFeature, ProjectionIndex, WORK_AXIS_TYPE,
+    charge_history_feature, history, length_reference, resolve_property, result_from_collection,
+    PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcPatternFamily, PmDcPatternFeature,
+    ProjectionIndex,
 };
 use crate::layout::{
     pm_dc_content_header as header, pm_dc_content_header_v28 as header_v28,
@@ -17,7 +18,9 @@ use crate::layout::{
 };
 use crate::pmdc::{content_header, state_content_header};
 use crate::reader::Cursor;
+use crate::record_identity::history_feature_id;
 use crate::record_identity::{Located, RecordPayload, RecordTypeId};
+use crate::sketch::spatial::WORK_AXIS_TYPE;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
@@ -577,18 +580,10 @@ fn direction(
         .get(&(token, reference.record_ordinal()?))
         .and_then(Option::as_ref)
     {
-        if record.entity_flags != 0
-            || record.parameter.get() != 0.0
-            || record.extension.is_some_and(|value| value != 0)
-        {
+        if !record.is_plain() {
             return None;
         }
-        return cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(
-            record.direction[0].get(),
-            record.direction[1].get(),
-            record.direction[2].get(),
-        ))
-        .map(NonzeroVector3::from);
+        return record.unit().map(NonzeroVector3::from);
     }
     let Operand::Line {
         state,

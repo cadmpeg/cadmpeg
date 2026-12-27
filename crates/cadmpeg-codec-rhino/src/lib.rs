@@ -21,20 +21,25 @@ use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::ContainerSummary;
 
+use crate::chunks::{parse_header, ArchiveVersion};
+use crate::container::{acquire, container_only_result, framing_error, scan};
+
 mod annotations;
 mod brep;
 mod cage;
 mod chunks;
+mod class_wrapper;
 mod container;
 mod coverage;
-mod curve_on_surface;
 mod curves;
 mod decode;
+mod decoded_curve;
 mod detail;
 mod dialect;
 mod dimensions;
 mod document_data;
 mod extrusion;
+mod geometry_error;
 mod hatch;
 mod history;
 mod instances;
@@ -45,10 +50,12 @@ mod loss;
 mod mesh;
 mod mesh_modifiers;
 mod morph;
+mod nurbs_join;
 mod objects;
 mod polyedge;
 mod presentation;
 mod product;
+mod records;
 mod retention;
 mod rich_text;
 mod settings;
@@ -172,8 +179,48 @@ impl CodecBackend for RhinoCodec {
         token: NativeToken,
         root: View<'_>,
     ) -> Result<Decoded, CodecError> {
-        container::decode(ctx, token, root)
+        decode(ctx, token, root)
     }
+}
+
+fn decode(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    root: View<'_>,
+) -> Result<Decoded, CodecError> {
+    let data = acquire(root);
+    let header = parse_header(data).map_err(framing_error)?;
+    if header.archive_version == ArchiveVersion::V1 {
+        return crate::legacy::decode_v1(crate::mesh::MeshExpand::new(ctx, root), token);
+    }
+    let mut scan = scan(ctx, data)?;
+    let needs_material_colors = scan.objects.iter().any(|object| {
+        object
+            .framed()
+            .and_then(|descriptor| descriptor.attributes.parsed())
+            .is_some_and(|attributes| {
+                attributes.color_source == crate::objects::ColorSource::Material
+            })
+    });
+    if needs_material_colors {
+        let materials = crate::presentation::material_diffuse_colors(
+            ctx,
+            data,
+            scan.archive,
+            scan.metadata.properties.writer_version,
+            &scan.tables,
+        )?;
+        crate::objects::resolve_material_colors(
+            &mut scan.objects,
+            &scan.metadata,
+            &materials,
+            &mut scan.warnings,
+        );
+    }
+    if ctx.container_only() && scan.archive.is_chunked() {
+        return container_only_result(&scan);
+    }
+    crate::decode::decode(token, &scan, crate::mesh::MeshExpand::new(ctx, root))
 }
 
 impl EncoderBackend for RhinoCodec {

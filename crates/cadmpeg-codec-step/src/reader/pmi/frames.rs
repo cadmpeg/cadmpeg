@@ -99,13 +99,7 @@ pub(super) fn in_plane(plane: Transform, carrier: Transform) -> Option<Placement
 }
 
 pub(super) fn unstated_display() -> DimensionDisplay {
-    DimensionDisplay {
-        number_format: None,
-        negated: None,
-        line_directions: None,
-        anchors: Vec::new(),
-        line_at: None,
-    }
+    DimensionDisplay::new()
 }
 
 pub(super) fn leader_path(

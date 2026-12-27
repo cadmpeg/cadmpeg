@@ -58,12 +58,7 @@ pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: View<'_>) -> Result<Confid
         xml::looks_like_manifest_prefix,
     )?;
     if evidence != PackageEvidence::None {
-        return Ok(match evidence {
-            PackageEvidence::Signed => Confidence::High,
-            PackageEvidence::Named | PackageEvidence::Listed => Confidence::Medium,
-            PackageEvidence::Zip => Confidence::Low,
-            PackageEvidence::None => Confidence::No,
-        });
+        return Ok(evidence.confidence());
     }
     Ok(xml::detect_standalone_xml(prefix.window()))
 }
@@ -73,7 +68,7 @@ pub(crate) fn detect_whole(
     root: View<'_>,
 ) -> Result<Confidence, CodecError> {
     let bytes = root.window();
-    if ArchiveSnapshot::starts_with_member(bytes) || ArchiveSnapshot::has_footer(bytes) {
+    if ArchiveSnapshot::is_archive(bytes, |_| false) {
         let snapshot = match ArchiveSnapshot::new(ctx, root) {
             Ok(snapshot) => snapshot,
             Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
@@ -106,7 +101,7 @@ pub(crate) fn open<'a>(
     root: View<'a>,
 ) -> Result<OpenedContainer<'a>, CodecError> {
     let bytes = root.window();
-    if !ArchiveSnapshot::starts_with_member(bytes) && !ArchiveSnapshot::has_footer(bytes) {
+    if !ArchiveSnapshot::is_archive(bytes, |_| false) {
         if xml::detect_standalone_xml(bytes) != Confidence::No {
             return Ok(OpenedContainer {
                 source: OpenedSource::StandaloneXml { view: root },
@@ -131,11 +126,8 @@ pub(crate) fn open<'a>(
     let manifest_name = manifest_entry.name.clone();
 
     let mut losses = Vec::new();
-    if let Some(reason) = snapshot.recovery_reason() {
-        losses.push(
-            ThreeDxmlLossCode::ContainerNoncanonical
-                .note(format!("ZIP directory recovered: {reason}")),
-        );
+    if let Some(note) = snapshot.recovery_note() {
+        losses.push(ThreeDxmlLossCode::ContainerNoncanonical.note(note));
     }
 
     let manifest = read_manifest(ctx, &snapshot, &manifest_name, &mut losses)?;

@@ -4,6 +4,7 @@
 mod offset;
 mod pattern;
 
+use crate::history::POINT_ROLE_AGREEMENT_MM;
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::{
     ConstructionInput, FrameValue, InputReference, InputRole, Relation, Subject,
@@ -15,17 +16,21 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchRelation,
 };
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityForm, PlanarCurve, Sketch, SketchPlane, SketchText,
-    TextLayout,
+    DefiningRole, EntityDefinition, EntityForm, PlanarCurve, SketchPlane, SketchText, TextLayout,
 };
 use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::design::regions::EPS_CUT_MM;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::planar::segment::{angle_in_sweep, counterclockwise_sweep};
-use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::math::{point_grid::PointGrid, Point2, Vector3};
+use cadmpeg_ir::string_values::string_values;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+
+// Millimetres. The region search closes a gap of this size between two curve ends.
+const JOINT_GAP_MM: f64 = 4.0 * EPS_CUT_MM;
 
 fn refuse(message: &str) -> CodecError {
     CodecError::NotImplemented(format!("SolidCraft sketch {message}"))
@@ -152,6 +157,7 @@ fn weld(welds: &mut BTreeMap<usize, usize>, a: usize, b: usize) -> bool {
     a != b
 }
 
+/// The bits of `point`, equal for equal points.
 fn place(point: [f64; 2]) -> [u64; 2] {
     point.map(|v| if v == 0.0 { 0 } else { v.to_bits() })
 }
@@ -159,7 +165,7 @@ fn place(point: [f64; 2]) -> [u64; 2] {
 struct CurveEnd {
     of: SketchEntityId,
     is_start: bool,
-    place: [u64; 2],
+    place: Point2,
 }
 
 fn free_ends(
@@ -181,7 +187,7 @@ fn free_ends(
             ends.extend(end.map(|point| CurveEnd {
                 of: id.clone(),
                 is_start,
-                place: place(points[point]),
+                place: Point2::new(points[point][0], points[point][1]),
             }));
         }
     }
@@ -202,7 +208,8 @@ fn assume_joints(
             weld(&mut joined, p, q);
         }
     }
-    let mut first = BTreeMap::new();
+    let mut places = PointGrid::<Point2, 2>::new(JOINT_GAP_MM);
+    let mut first = Vec::new();
     let stated = constraints.len();
     for end in ends {
         let indices = &entities.0[&end.of];
@@ -213,7 +220,11 @@ fn assume_joints(
         }) else {
             continue;
         };
-        let &mut (of, held) = first.entry(end.place).or_insert((&end.of, point));
+        let at = places.weld(end.place);
+        if at == first.len() {
+            first.push((&end.of, point));
+        }
+        let (of, held) = first[at];
         if *of != end.of && weld(&mut joined, held, point) {
             push_named(
                 constraints,
@@ -557,11 +568,11 @@ fn snap_line_ends_onto_rounds(
                 continue;
             }
             if let Some((prev_center, prev_radius)) = found {
-                let same_circle = (carrier.center[0] - prev_center[0])
-                    .hypot(carrier.center[1] - prev_center[1])
-                    <= SAME_CARRIER_AGREEMENT_MM
-                    && (carrier.radius - prev_radius).abs() <= SAME_CARRIER_AGREEMENT_MM;
-                if same_circle {
+                if same_circle(
+                    (carrier.center.into(), carrier.radius),
+                    (prev_center.into(), prev_radius),
+                    SAME_CARRIER_AGREEMENT_MM,
+                ) {
                     continue;
                 }
                 found = None;
@@ -837,13 +848,17 @@ fn line_line_distance(
         cadmpeg_ir::scalar::Length::get,
         " mm",
     )?;
-    let Some(gap) = line_to_center(other_from, other_to, from) else {
-        return Err(refuse("distance has unsupported operands"));
-    };
-    if gap <= DISTANCE_GAP_AGREEMENT_MM && number <= DISTANCE_GAP_AGREEMENT_MM {
-        return Err(refuse("distance has unsupported operands"));
-    }
-    if !gap_matches(number, gap) {
+    let gaps = [
+        line_to_center(other_from, other_to, from),
+        line_to_center(other_from, other_to, to),
+        line_to_center(from, to, other_from),
+        line_to_center(from, to, other_to),
+    ];
+    let least = gaps.iter().flatten().copied().fold(f64::INFINITY, f64::min);
+    let most = gaps.iter().flatten().copied().fold(0.0, f64::max);
+    if most.max(number) <= DISTANCE_GAP_AGREEMENT_MM
+        || !gap_matches(number, number.clamp(least, most.max(least)))
+    {
         return Err(refuse("distance has unsupported operands"));
     }
     let start = map
@@ -888,6 +903,11 @@ fn distance_record(
         cadmpeg_ir::scalar::Length::get,
         " mm",
     )?;
+    let ((a, b), number) = if number < 0.0 && binding.is_none() {
+        ((b, a), -number)
+    } else {
+        ((a, b), number)
+    };
     let record = match (
         dist_end(source.ir, map, origin, a),
         dist_end(source.ir, map, origin, b),
@@ -1323,7 +1343,119 @@ fn constraint(
     Ok(Some(record))
 }
 
-const POINT_ROLE_AGREEMENT_MM: f64 = 1.0e-5;
+/// Whether `relation` holds an entity to an axis of the sketch frame.
+fn names_an_axis(relation: &SketchRelation<Planar>) -> bool {
+    let axis = |operand: &Operand<Planar>| {
+        matches!(
+            operand,
+            Operand::Frame(PrincipalEntity::XAxis | PrincipalEntity::YAxis)
+        )
+    };
+    match relation {
+        SketchRelation::Coincident { a, b }
+        | SketchRelation::Parallel { a, b }
+        | SketchRelation::Perpendicular { a, b }
+        | SketchRelation::Collinear { a, b }
+        | SketchRelation::Tangent { a, b, .. }
+        | SketchRelation::Distance { a, b, .. }
+        | SketchRelation::Angle {
+            between: AngleOperands::Between([a, b]),
+            ..
+        } => axis(a) || axis(b),
+        SketchRelation::Symmetric { a, b, about } => axis(a) || axis(b) || axis(about),
+        SketchRelation::Midpoint { of, .. } => axis(of),
+        SketchRelation::Equal { members } => members.iter().any(axis),
+        _ => false,
+    }
+}
+
+/// Adds the records of a relation that is no offset and no pattern.
+fn relation_records(
+    source: &SketchSource<'_>,
+    lineage: &super::lower::Lineage,
+    map: &SketchEntityMap,
+    origin: usize,
+    sketch: &SketchId,
+    relation: &SketchRelation<Planar>,
+    constraints: &mut Vec<Value>,
+) -> Result<(), CodecError> {
+    if let SketchRelation::Equal { members } = relation {
+        if members.len() < 2 {
+            return Err(refuse("equal constraint needs two curves"));
+        }
+        for pair in members.windows(2) {
+            let a = map
+                .curve(&pair[0])
+                .ok_or_else(|| refuse("equal constraint has an unsupported curve"))?;
+            let b = map
+                .curve(&pair[1])
+                .ok_or_else(|| refuse("equal constraint has an unsupported curve"))?;
+            constraints.push(
+                json!({"id": format!("k{}", constraints.len() + 1), "type":"equal", "a":a, "b":b}),
+            );
+        }
+        return Ok(());
+    }
+    if let SketchRelation::Tangent { a, b, contact } = relation {
+        let left = map
+            .curve(a)
+            .ok_or_else(|| refuse("tangent constraint has an unsupported curve"))?;
+        let right = map
+            .curve(b)
+            .ok_or_else(|| refuse("tangent constraint has an unsupported curve"))?;
+        push_named(
+            constraints,
+            json!({"type": "tangent", "a": left, "b": right}),
+        );
+        match contact {
+            None => {}
+            Some(Contact::Via(point)) => {
+                let index = map
+                    .point(&Operand::Entity(point.clone()), origin)
+                    .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
+                for (curve, curve_index) in [(a, left), (b, right)] {
+                    let Operand::Entity(id) = curve else {
+                        return Err(refuse("tangent constraint has an unsupported curve"));
+                    };
+                    let already = map.0.get(id).is_some_and(|entry| {
+                        entry.start == Some(index) || entry.end == Some(index)
+                    });
+                    if !already {
+                        push_named(
+                            constraints,
+                            json!({"type": "point_on_curve", "p": index, "c": curve_index}),
+                        );
+                    }
+                }
+            }
+            Some(Contact::Ends([p, q])) => {
+                let first = map
+                    .point(&Operand::Entity(p.clone()), origin)
+                    .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
+                let second = map
+                    .point(&Operand::Entity(q.clone()), origin)
+                    .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
+                if first != second {
+                    push_named(
+                        constraints,
+                        json!({"type": "coincident", "p": first, "q": second}),
+                    );
+                }
+            }
+        }
+        return Ok(());
+    }
+    if let Some(records) = line_line_distance(source, lineage, map, origin, sketch, relation)? {
+        for record in records {
+            push_named(constraints, record);
+        }
+        return Ok(());
+    }
+    if let Some(value) = constraint(source, lineage, map, origin, relation)? {
+        push_named(constraints, value);
+    }
+    Ok(())
+}
 
 const EMITTED_FRAME_AGREEMENT: f64 = 1.0e-6;
 
@@ -1415,30 +1547,21 @@ struct TextReferences {
     targets: BTreeSet<String>,
 }
 impl TextReferences {
-    fn collect(&mut self, value: &Value, role_owner: Option<&str>) {
+    /// Collects the ids that `value` holds outside its source settings, and
+    /// the targets of its picks.
+    fn collect(&mut self, value: &Value) {
         match value {
             Value::String(id) => {
-                if let Some(owner) = role_owner {
-                    self.roles
-                        .entry(id.clone())
-                        .or_default()
-                        .insert(owner.to_owned());
-                } else {
-                    self.ids.insert(id.clone());
-                }
+                self.ids.insert(id.clone());
             }
-            Value::Array(items) => {
-                for item in items {
-                    self.collect(item, role_owner);
-                }
-            }
+            Value::Array(items) => items.iter().for_each(|item| self.collect(item)),
             Value::Object(fields) => {
                 if let Some(target) = fields.get("target") {
                     self.targets.insert(target.to_string());
                 }
                 for (key, item) in fields {
                     if key != "source_settings" {
-                        self.collect(item, role_owner);
+                        self.collect(item);
                     }
                 }
             }
@@ -1448,7 +1571,7 @@ impl TextReferences {
     fn inspect(&mut self, value: impl serde::Serialize) -> Result<(), CodecError> {
         let record = cadmpeg_core::serde_erase::json::to_value(value)
             .map_err(|_| refuse("cannot check sketch text references"))?;
-        self.collect(&record, None);
+        self.collect(&record);
         Ok(())
     }
 }
@@ -1507,9 +1630,10 @@ fn check_text_references<'a>(
 fn collect_references(ir: &CadIr) -> Result<TextReferences, CodecError> {
     let mut text = TextReferences::default();
     for entity in &ir.design.sketch_entities {
-        let roles = cadmpeg_core::serde_erase::json::to_value(&entity.roles)
-            .map_err(|_| refuse("cannot check sketch text references"))?;
-        text.collect(&roles, Some(entity.id.as_str()));
+        string_values(&entity.roles, &mut |id| {
+            let owners = text.roles.entry(id.to_owned()).or_default();
+            owners.insert(entity.id.as_str().to_owned());
+        })?;
         text.inspect(&entity.native_options)?;
         if let EntityDefinition::Defined { form, .. } = &entity.definition {
             match form.as_ref() {
@@ -1598,15 +1722,29 @@ fn principal_origin_plane(
     super::planes::origin_plane(principal_plane(plane)?).ok()
 }
 
-pub(super) fn fixed_normal(sketch: &Sketch) -> Option<UnitVector3> {
-    let SketchPlane::Placed(plane) = &sketch.plane else {
-        return None;
-    };
-    if plane.built_from_value().is_none() && principal_plane(plane).is_none() {
-        return None;
-    }
-    let (_, [x, y, z]) = sketch_plane_frame(plane)?;
-    UnitVector3::new(Vector3::new(x, y, z))
+/// The plane of a sketch with the frame `frame` on the datum plane `datum`,
+/// whose axes are not those of the sketch. `distance` is that of the datum from
+/// an origin plane.
+fn placed_plane(
+    datum: &super::lower::PlaneFrame,
+    distance: &str,
+    frame: &FrameValue,
+) -> Option<Value> {
+    let origin = frame.origin.get();
+    let origin = [origin.x, origin.y, origin.z];
+    let [x, y, z] = [frame.x_axis, frame.y_axis, frame.z_axis].map(|axis| {
+        let axis = Vector3::from(axis);
+        [axis.x, axis.y, axis.z]
+    });
+    let along = (0..3).find(|&axis| datum.normal[axis] == 1.0)?;
+    let mut on_datum = origin;
+    on_datum[along] = datum.origin[along];
+    let normal = datum.normal.map(|n| n * z[along].signum());
+    (agrees(on_datum, origin) && agrees(normal, z)).then(|| {
+        let mut stated = origin.map(|coordinate| format!("{coordinate} mm"));
+        distance.clone_into(&mut stated[along]);
+        json!({"type": "placed", "origin": stated, "x_dir": x, "y_dir": y})
+    })
 }
 
 pub(super) fn sketch_plane_frame(
@@ -1686,18 +1824,18 @@ pub(super) fn record(
             };
             match &pick.target {
                 PickTarget::Datum { feature, part } => {
-                    plane_ref = lineage
-                        .datum_planes
-                        .get(feature)
-                        .filter(|_| {
-                            places_sketch(input)
-                                && part.is_none()
-                                && lineage
-                                    .datum_plane_frames
-                                    .get(feature)
-                                    .is_some_and(|datum| has_frame(datum, frame))
-                        })
-                        .map(|target| json!({"type": "construction", "feature": target}));
+                    let datum = lineage.datum_plane_frames.get(feature);
+                    let datum = datum.filter(|_| places_sketch(input) && part.is_none());
+                    plane_ref = match (datum, lineage.datum_planes.get(feature)) {
+                        (Some(datum), Some(target)) if has_frame(datum, frame) => {
+                            Some(json!({"type": "construction", "feature": target}))
+                        }
+                        (Some(datum), _) => lineage
+                            .datum_offsets
+                            .get(feature)
+                            .and_then(|distance| placed_plane(datum, distance, frame)),
+                        _ => None,
+                    };
                     severed.get_or_insert_with(|| format!("plane {feature}"));
                 }
                 PickTarget::Entity(_) if places_sketch(input) => {
@@ -1712,7 +1850,9 @@ pub(super) fn record(
                 PickTarget::Entity(_) => {
                     severed.get_or_insert_with(|| "face or edge that orients it".to_owned());
                 }
-                _ => {}
+                _ => {
+                    severed.get_or_insert_with(|| "reference that it states".to_owned());
+                }
             }
         }
         if let Some(severed) = severed.filter(|_| plane_ref.is_none()) {
@@ -1945,81 +2085,25 @@ pub(super) fn record(
             patterns.push(pattern::lower(&ctx, pattern, &mut constraints)?);
             continue;
         }
-        if let SketchRelation::Equal { members } = relation {
-            if members.len() < 2 {
-                return Err(refuse("equal constraint needs two curves"));
+        let written = constraints.len();
+        match relation_records(
+            source,
+            lineage,
+            &entities,
+            origin_index,
+            id,
+            relation,
+            &mut constraints,
+        ) {
+            Err(CodecError::NotImplemented(reason)) if names_an_axis(relation) => {
+                constraints.truncate(written);
+                lineage.losses.borrow_mut().push(
+                    crate::loss::SolidcraftLossCode::WriterSketchRelationOmitted.note(format!(
+                        "The writer omits a relation of sketch {id} to a sketch axis. {reason}."
+                    )),
+                );
             }
-            for pair in members.windows(2) {
-                let a = entities
-                    .curve(&pair[0])
-                    .ok_or_else(|| refuse("equal constraint has an unsupported curve"))?;
-                let b = entities
-                    .curve(&pair[1])
-                    .ok_or_else(|| refuse("equal constraint has an unsupported curve"))?;
-                constraints.push(json!({"id": format!("k{}", constraints.len() + 1), "type":"equal", "a":a, "b":b}));
-            }
-            continue;
-        }
-        if let SketchRelation::Tangent { a, b, contact } = relation {
-            let left = entities
-                .curve(a)
-                .ok_or_else(|| refuse("tangent constraint has an unsupported curve"))?;
-            let right = entities
-                .curve(b)
-                .ok_or_else(|| refuse("tangent constraint has an unsupported curve"))?;
-            push_named(
-                &mut constraints,
-                json!({"type": "tangent", "a": left, "b": right}),
-            );
-            match contact {
-                None => {}
-                Some(Contact::Via(point)) => {
-                    let index = entities
-                        .point(&Operand::Entity(point.clone()), origin_index)
-                        .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
-                    for (curve, curve_index) in [(a, left), (b, right)] {
-                        let Operand::Entity(id) = curve else {
-                            return Err(refuse("tangent constraint has an unsupported curve"));
-                        };
-                        let already = entities.0.get(id).is_some_and(|entry| {
-                            entry.start == Some(index) || entry.end == Some(index)
-                        });
-                        if !already {
-                            push_named(
-                                &mut constraints,
-                                json!({"type": "point_on_curve", "p": index, "c": curve_index}),
-                            );
-                        }
-                    }
-                }
-                Some(Contact::Ends([p, q])) => {
-                    let first = entities
-                        .point(&Operand::Entity(p.clone()), origin_index)
-                        .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
-                    let second = entities
-                        .point(&Operand::Entity(q.clone()), origin_index)
-                        .ok_or_else(|| refuse("tangent contact has an unsupported point"))?;
-                    if first != second {
-                        push_named(
-                            &mut constraints,
-                            json!({"type": "coincident", "p": first, "q": second}),
-                        );
-                    }
-                }
-            }
-            continue;
-        }
-        if let Some(records) =
-            line_line_distance(source, lineage, &entities, origin_index, id, relation)?
-        {
-            for record in records {
-                push_named(&mut constraints, record);
-            }
-            continue;
-        }
-        if let Some(mut value) = constraint(source, lineage, &entities, origin_index, relation)? {
-            value["id"] = json!(format!("k{}", constraints.len() + 1));
-            constraints.push(value);
+            done => done?,
         }
     }
     let assumed = assume_joints(&ends, &entities, &mut constraints);
@@ -2164,6 +2248,97 @@ mod tests {
         .0)
     }
 
+    fn lowered(
+        ir: &CadIr,
+        lineage: &super::super::lower::Lineage,
+    ) -> Result<(Value, SketchEntityMap), CodecError> {
+        let id = cadmpeg_test_support::design::sketch_id("Sketch");
+        record(
+            &SketchSource::new(ir),
+            &id,
+            1,
+            "Sketch",
+            false,
+            false,
+            lineage,
+        )
+    }
+
+    #[test]
+    fn curve_ends_that_the_region_search_joins_are_tied() {
+        use cadmpeg_test_support::design::line;
+        for (gap, ties) in [(1.0e-9, 1), (1.0e-5, 1), (1.0e-3, 0)] {
+            let ir = line_sketch(vec![
+                line([0.0, 0.0], [1.0, 0.0]),
+                line([1.0, gap], [1.0, 1.0]),
+            ]);
+            let lineage = super::super::lower::Lineage::default();
+            let (written, _) = lowered(&ir, &lineage).unwrap();
+            let constraints = written["sketch"]["constraints"].as_array().unwrap();
+            assert_eq!(constraints.len(), ties, "{gap}");
+            assert_eq!(lineage.losses.borrow().len(), ties, "{gap}");
+        }
+    }
+
+    #[test]
+    fn a_distance_of_almost_parallel_lines_is_any_value_between_their_gaps() {
+        use cadmpeg_test_support::design;
+        let slope = 9.0e-7;
+        for (value, written) in [
+            (10.0, true),
+            (10.0005, true),
+            (10.0009, true),
+            (10.01, false),
+        ] {
+            let mut ir = line_sketch(vec![
+                design::line([0.0, 0.0], [1000.0, 0.0]),
+                design::line([0.0, 10.0], [1000.0, 10.0 + 1000.0 * slope]),
+            ]);
+            let of = |key| Operand::Entity(design::entity_id(key));
+            design::push_constraint(
+                &mut ir,
+                "Sketch",
+                "gap",
+                SketchRelation::Distance {
+                    a: of("Sketch-0"),
+                    b: of("Sketch-1"),
+                    along: None,
+                    doubled: None,
+                    value: Dimension::Literal(cadmpeg_ir::scalar::Length::new(value).unwrap()),
+                },
+            );
+            assert_eq!(write_sketch(&ir, "Sketch").is_ok(), written, "{value}");
+        }
+    }
+
+    #[test]
+    fn a_turned_frame_on_an_origin_plane_costs_the_link_and_a_loss() {
+        use cadmpeg_ir::units::UnitVector3;
+        use cadmpeg_test_support::design;
+        let mut ir = line_sketch(vec![design::line([0.0, 0.0], [1.0, 0.0])]);
+        let SketchPlane::Placed(plane) = &mut ir.design.sketches[0].plane else {
+            panic!("placed sketch");
+        };
+        let frame = plane.resolved.as_mut().unwrap();
+        frame.y_axis = UnitVector3::new(frame.x_axis.as_raw().scale(-1.0)).unwrap();
+        frame.x_axis = UnitVector3::Y_AXIS;
+        plane.inputs = vec![ConstructionInput::coincident(design::picked(
+            PickTarget::Principal {
+                entity: PrincipalEntity::XyPlane,
+                container: None,
+            },
+        ))];
+        let lineage = super::super::lower::Lineage::default();
+        let (written, _) = lowered(&ir, &lineage).unwrap();
+        assert_eq!(written["plane"]["type"], "custom");
+        let losses = lineage.losses.borrow();
+        let baked = crate::loss::SolidcraftLossCode::WriterSketchPlaneBaked.kind();
+        assert_eq!(
+            cadmpeg_test_support::losses::charged_kind(&losses, &baked).len(),
+            1
+        );
+    }
+
     #[test]
     fn a_principal_plane_without_a_resolved_frame_is_an_origin_plane() {
         use cadmpeg_ir::design::construction::{
@@ -2188,8 +2363,7 @@ mod tests {
                     container: None,
                 },
             ))),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         }];
         let value = write_sketch(&ir, "Sketch").unwrap();
         assert_eq!(value["plane"], json!({"type": "origin", "name": "XY"}));
@@ -2238,7 +2412,7 @@ mod tests {
             ..solved.clone()
         };
         let (plane, losses) = place(xz(), turned);
-        assert_eq!((&plane["type"], losses), (&json!("custom"), 0));
+        assert_eq!((&plane["type"], losses), (&json!("custom"), 1));
 
         let unwritten = PickTarget::Datum {
             feature: design::feature_id("Plane"),
@@ -2337,8 +2511,7 @@ mod tests {
                     ),
                     native: None,
                 })),
-                value: None,
-                reversed: None,
+                ..ConstructionInput::new()
             }
         }
 
@@ -2362,10 +2535,7 @@ mod tests {
         let definition = perpendicular.design.scopes[0].definition.clone();
         let qualified = place(
             Relation::Coincident,
-            Some(PickContext::Definition(DefinitionRef {
-                definition,
-                configuration: None,
-            })),
+            Some(PickContext::Definition(DefinitionRef::new(definition))),
             None,
         );
         assert!(
@@ -2414,45 +2584,36 @@ mod tests {
         configuration_overrides.parameters.insert(
             width.clone(),
             ParameterOverride {
-                expression: None,
                 value: Some(ParameterValue::Number(FiniteReal::new(35.0).unwrap())),
+                ..ParameterOverride::new()
             },
         );
         let mut arrangement_overrides = Overrides::default();
         arrangement_overrides.parameters.insert(
             width.clone(),
             ParameterOverride {
-                expression: None,
                 value: Some(ParameterValue::Number(FiniteReal::new(42.0).unwrap())),
+                ..ParameterOverride::new()
             },
         );
         let mut active_arrangements = BTreeSet::new();
         active_arrangements.insert(arrangement_id.clone());
         ir.design.configurations.push(DesignConfiguration {
-            id: configuration.clone(),
-            scope: ir.design.scopes[0].definition.clone(),
-            name: None,
-            position: None,
-            parent: None,
-            comment: None,
-            overrides: configuration_overrides,
             active_arrangements,
-            materials: Vec::new(),
-            unstated: None,
-            native_ref: None,
+            ..DesignConfiguration::new(
+                configuration.clone(),
+                ir.design.scopes[0].definition.clone(),
+                configuration_overrides,
+            )
         });
         ir.design.arrangements.push(Arrangement {
-            id: arrangement_id,
-            scope: ir.design.scopes[0].definition.clone(),
-            name: None,
             kind: Some(ArrangementKind::Positional),
             configuration: Some(configuration.clone()),
-            overrides: arrangement_overrides,
-            appearances: Vec::new(),
-            moves: Vec::new(),
-            nested: Vec::new(),
-            unstated: None,
-            native_ref: None,
+            ..Arrangement::new(
+                arrangement_id,
+                ir.design.scopes[0].definition.clone(),
+                arrangement_overrides,
+            )
         });
         ir.design.scopes[0].active_configuration = Some(configuration);
         design::push_constraint(
@@ -2664,7 +2825,7 @@ mod tests {
             "offset",
             SketchRelation::Offset(SketchOffset {
                 pairs: vec![[design::entity_id("Sketch-0"), design::entity_id("Sketch-1")]],
-                distance: Dimension::Literal(Length::new(1.0).unwrap()),
+                ..SketchOffset::new(Dimension::Literal(Length::new(1.0).unwrap()))
             }),
         );
         let Err(CodecError::NotImplemented(message)) = write_sketch(&ir, "Sketch") else {
@@ -2756,11 +2917,9 @@ mod tests {
             PlanarCurve::Point(design::point(1.0, 1.0)),
         );
         text.definition = EntityDefinition::Defined {
-            form: Box::new(EntityForm::Text(Box::new(SketchText {
-                text: cadmpeg_core::serde_erase::json::from_value(json!({"content":"Label"}))
-                    .unwrap(),
-                layout: None,
-            }))),
+            form: Box::new(EntityForm::Text(Box::new(SketchText::new(
+                cadmpeg_core::serde_erase::json::from_value(json!({"content":"Label"})).unwrap(),
+            )))),
             solved: None,
         };
         ir.design.sketch_entities.push(text);
@@ -2782,6 +2941,7 @@ mod tests {
             region: SketchRegion {
                 outer: vec![BoundaryUse::whole(design::entity_id("Sketch-0"))],
                 holes: vec![vec![BoundaryUse::whole(design::entity_id("label"))]],
+                ..SketchRegion::new()
             },
         });
         refused(&ir);
@@ -2824,11 +2984,10 @@ mod tests {
         design::push_length::<Length>(&mut parameter, "Sketch", "measured", 1.0);
         parameter.design.parameters.last_mut().unwrap().definition =
             ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Measure(Box::new(
-                Measure {
-                    kind: MeasureKind::Length,
-                    of: MeasureTarget::Selection(design::picked(PickTarget::SketchEntity(label))),
-                    cached: None,
-                },
+                Measure::new(
+                    MeasureKind::Length,
+                    MeasureTarget::Selection(design::picked(PickTarget::SketchEntity(label))),
+                ),
             )))));
         refused(&parameter);
     }
@@ -2837,15 +2996,13 @@ mod tests {
     fn a_solved_projection_is_not_a_free_curve() {
         let mut ir = annotated_sketch();
         ir.design.sketch_entities[1].definition = EntityDefinition::Defined {
-            form: Box::new(EntityForm::Derived(Box::new(Derivation {
-                mode: DerivationMode::Project,
-                source: cadmpeg_test_support::design::picked(PickTarget::Principal {
+            form: Box::new(EntityForm::Derived(Box::new(Derivation::new(
+                DerivationMode::Project,
+                cadmpeg_test_support::design::picked(PickTarget::Principal {
                     entity: PrincipalEntity::Origin,
                     container: None,
                 }),
-                piece: None,
-                link: None,
-            }))),
+            )))),
             solved: Some(cadmpeg_test_support::design::circle([1.0, 2.0], 3.0)),
         };
         assert!(refused(&ir).contains("defined entity"));
@@ -2926,18 +3083,17 @@ mod tests {
                 "turn",
                 SketchRelation::Pattern(Box::new(SketchPattern {
                     seeds: vec![design::entity_id("Sketch-0")],
-                    layout: SketchPatternLayout::Circular {
+                    instances: (1..=3)
+                        .map(|i| SketchPatternInstance {
+                            entities: vec![design::entity_id(&format!("Sketch-{i}"))],
+                            ..SketchPatternInstance::new(InstanceIndex(vec![i]))
+                        })
+                        .collect(),
+                    ..SketchPattern::new(SketchPatternLayout::Circular {
                         center: Operand::Frame(PrincipalEntity::Origin),
                         spacing,
                         sides: None,
-                    },
-                    instances: (1..=3)
-                        .map(|i| SketchPatternInstance {
-                            index: InstanceIndex(vec![i]),
-                            entities: vec![design::entity_id(&format!("Sketch-{i}"))],
-                            suppressed: None,
-                        })
-                        .collect(),
+                    })
                 })),
             );
             let written = write(&ir).unwrap().0;
@@ -2969,14 +3125,14 @@ mod tests {
             "chain",
             SketchRelation::Offset(SketchOffset {
                 pairs: (0..n).map(|i| [id(i), id(i + n)]).collect(),
-                distance: Dimension::Literal(Length::new(1.0).unwrap()),
+                ..SketchOffset::new(Dimension::Literal(Length::new(1.0).unwrap()))
             }),
         );
         ir
     }
 
     #[test]
-    fn offsets_refuse_cycle_and_oversized_distance() {
+    fn an_offset_cycle_loses_one_offset_and_an_oversized_distance_is_refused() {
         use cadmpeg_ir::design::ops::sketch::SketchOffset;
         use cadmpeg_ir::scalar::Length;
         use cadmpeg_test_support::design;
@@ -2990,10 +3146,13 @@ mod tests {
             "back",
             SketchRelation::Offset(SketchOffset {
                 pairs: vec![[design::entity_id("Sketch-1"), design::entity_id("Sketch-0")]],
-                distance: Dimension::Literal(Length::new(-1.0).unwrap()),
+                ..SketchOffset::new(Dimension::Literal(Length::new(-1.0).unwrap()))
             }),
         );
-        refused(&cycle);
+        let lineage = super::super::lower::Lineage::default();
+        let (written, _) = lowered(&cycle, &lineage).unwrap();
+        assert_eq!(written["sketch"]["offsets"].as_array().unwrap().len(), 1);
+        assert_eq!(lineage.losses.borrow().len(), 1);
 
         let mut oversized = offset_sketch(vec![
             design::circle([0.0, 0.0], 1.0e9 + 1.0),
@@ -3136,7 +3295,6 @@ mod tests {
     fn distance_operands_outside_the_native_constraints_stay_refused() {
         use cadmpeg_ir::design::dimension::Dimension;
         use cadmpeg_ir::design::ops::sketch::{DistanceAxis, Operand, SketchRelation};
-        use cadmpeg_ir::design::selection::PrincipalEntity;
         use cadmpeg_ir::scalar::Length;
         use cadmpeg_test_support::design;
 
@@ -3221,43 +3379,70 @@ mod tests {
             },
         );
         assert!(refused(&center).contains("does not match a circle edge gap"));
+    }
 
-        let mut axis = line_sketch(vec![design::line([0.0, 0.0], [2.0, 2.0])]);
-        design::push_constraint(
-            &mut axis,
-            "Sketch",
-            "y",
-            SketchRelation::Angle {
-                between: AngleOperands::Between([
-                    Operand::Frame(PrincipalEntity::YAxis),
-                    line("Sketch-0"),
-                ]),
-                sector: None,
-                value: Dimension::Literal(cadmpeg_ir::scalar::Angle::new(0.0).unwrap()),
-            },
-        );
-        assert!(refused(&axis).contains("unsupported curve"));
+    #[test]
+    fn a_relation_to_a_sketch_axis_without_a_record_does_not_cost_the_sketch() {
+        use cadmpeg_ir::scalar::{Angle, Length};
+        use cadmpeg_test_support::design;
 
-        axis.design.sketch_constraints.clear();
-        design::push_constraint(
-            &mut axis,
-            "Sketch",
-            "clockwise",
-            SketchRelation::Angle {
-                between: AngleOperands::Between([
-                    Operand::Frame(PrincipalEntity::XAxis),
-                    line("Sketch-0"),
-                ]),
-                sector: Some(AngleSector::Directed {
-                    second_reversed: false,
-                    clockwise: true,
-                }),
-                value: Dimension::Literal(
-                    cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
-                ),
+        let line = || Operand::Entity(design::entity_id("Sketch-0"));
+        let axis = || Operand::Frame(PrincipalEntity::YAxis);
+        let angle = |sector| SketchRelation::Angle {
+            between: AngleOperands::Between([axis(), line()]),
+            sector,
+            value: Dimension::Literal(Angle::new(std::f64::consts::FRAC_PI_4).unwrap()),
+        };
+        for relation in [
+            angle(None),
+            angle(Some(AngleSector::Directed {
+                second_reversed: false,
+                clockwise: true,
+            })),
+            SketchRelation::Parallel {
+                a: line(),
+                b: axis(),
             },
-        );
-        assert!(refused(&axis).contains("unsupported angle"));
+            SketchRelation::Equal {
+                members: vec![line(), axis()],
+            },
+            SketchRelation::Tangent {
+                a: axis(),
+                b: line(),
+                contact: None,
+            },
+            SketchRelation::Symmetric {
+                a: Operand::Entity(design::entity_id("p")),
+                b: Operand::Entity(design::entity_id("q")),
+                about: axis(),
+            },
+            SketchRelation::Distance {
+                a: axis(),
+                b: Operand::Entity(design::entity_id("p")),
+                along: None,
+                doubled: None,
+                value: Dimension::Literal(Length::new(1.0).unwrap()),
+            },
+        ] {
+            let mut ir = line_sketch(vec![design::line([0.0, 0.0], [2.0, 2.0])]);
+            for (key, u) in [("p", 1.0), ("q", -1.0)] {
+                ir.design.sketch_entities.push(design::entity(
+                    &design::sketch_id("Sketch"),
+                    key,
+                    PlanarCurve::Point(design::point(u, 0.0)),
+                ));
+            }
+            design::push_constraint(&mut ir, "Sketch", "axis", relation);
+            let lineage = super::super::lower::Lineage::default();
+            let (written, _) = lowered(&ir, &lineage).unwrap();
+            assert_eq!(written["sketch"]["constraints"], json!([]));
+            let losses = lineage.losses.borrow();
+            let omitted = crate::loss::SolidcraftLossCode::WriterSketchRelationOmitted.kind();
+            assert_eq!(
+                cadmpeg_test_support::losses::charged_kind(&losses, &omitted).len(),
+                1
+            );
+        }
     }
 
     #[test]

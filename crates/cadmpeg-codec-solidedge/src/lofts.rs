@@ -7,8 +7,6 @@
 //! than two stated sections stays unresolved and adds
 //! `feature.extent-unread`.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionForm};
@@ -16,9 +14,8 @@ use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::extents::ScalarSlot::Double;
-use crate::extents::{is, output, slot, FeatureSlots};
-use crate::features::{feature_id, project_part_functions, Listed};
+use crate::extents::{output, slot, FeatureSlots};
+use crate::feature_list::{feature_id, project_part_functions, Listed};
 use crate::layout::loft_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_selection, PROXY_CLASS};
@@ -28,6 +25,8 @@ use crate::sketches::{
     loft_section_words, profiles_selection, LOFT_CUTOUT_FUNCTION, LOFT_FUNCTION,
     LOFT_SECTION_STRIDE,
 };
+use crate::slots::is;
+use crate::slots::ScalarSlot::Double;
 
 const MIN_SECTIONS: usize = 2;
 /// Bytes from the end of the function name to the two extent slots of a loft
@@ -105,14 +104,7 @@ fn loft(
         } else {
             profiles_selection(ir, cluster, types, owner, &[profile], false, "section")?
         };
-        sections.push(Section {
-            form: SectionForm::Profile(selection),
-            flip: None,
-            seam: None,
-            condition: None,
-            trim_support: None,
-            spine_point: None,
-        });
+        sections.push(Section::new(SectionForm::Profile(selection)));
     }
     if sections.len() < MIN_SECTIONS {
         return Err(format!(
@@ -135,13 +127,22 @@ fn loft(
     let mut guides = Vec::new();
     let stored = loft_guides(cluster, types, object, end, sections.len());
     for word in stored.words {
-        let profile = word.map_err(|()| "the guide list does not read".to_owned())?;
-        let selection = profiles_selection(ir, cluster, types, owner, &[profile], false, "guide")?;
-        guides.push(Guide {
-            path: selection,
-            tangency: None,
-            influence: None,
-        });
+        let path = word
+            .map_err(|()| "the guide list does not read to its end".to_owned())
+            .and_then(|profile| {
+                profiles_selection(ir, cluster, types, owner, &[profile], false, "guide")
+            });
+        match path {
+            Ok(path) => guides.push(Guide::new(path)),
+            Err(reason) => {
+                incomplete = true;
+                losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                    "loft feature object {:#x}: {reason}; the loft states its sections and its \
+                     other guides",
+                    object.id
+                )));
+            }
+        }
     }
     if stored.assumed {
         losses.push(SolidEdgeLossCode::FeatureLoftGuidesAssumed.note(format!(
@@ -152,27 +153,15 @@ fn loft(
     let closed = closed(cluster, types, object, end, sections.len()).map(Dimension::Literal);
     Ok((
         FeatureOperation::Loft(Box::new(Loft {
-            start: None,
             sections,
-            end: None,
-            cross: Vec::new(),
-            spine: None,
             guides,
-            correspondence: None,
-            shape: LoftShape {
-                style: None,
-                max_degree: None,
-                rebuild: None,
-                ruled: None,
-                closed,
-                relimit: None,
-                merge_tangent_faces: None,
-                smoothing: None,
-                section_law: None,
-            },
-            output: output(cut),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..Loft::new(
+                LoftShape {
+                    closed,
+                    ..LoftShape::new()
+                },
+                output(cut),
+            )
         })),
         incomplete,
     ))

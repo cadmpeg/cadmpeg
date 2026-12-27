@@ -2,6 +2,7 @@
 //! The vertices and the count of faces of the stored bodies, which a stated
 //! operation is compared with.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::document::Topology;
@@ -35,25 +36,18 @@ impl<'a> StoredShapes<'a> {
                 shape.faces += 1;
             }
         }
-        let loops = geometry
-            .loops
-            .iter()
-            .filter_map(|ring| Some((ring.id.as_str(), faces.get(&ring.face)?.as_str())))
-            .collect::<HashMap<_, _>>();
-        let edges = geometry
-            .edges
-            .iter()
-            .map(|edge| (edge.id.as_str(), edge))
-            .collect::<HashMap<_, _>>();
-        let points = geometry
-            .points
-            .iter()
-            .map(|point| (point.id.as_str(), point.position().get()))
-            .collect::<HashMap<_, _>>();
+        let records = TopologyRecords::new(geometry);
         let positions = geometry
             .vertices
             .iter()
-            .filter_map(|vertex| Some((vertex.id.as_str(), *points.get(vertex.point.as_str())?)))
+            .filter_map(|vertex| {
+                Some((
+                    vertex.id.as_str(),
+                    records
+                        .points(vertex.point.as_str())
+                        .map(|point| point.position().get())?,
+                ))
+            })
             .collect::<HashMap<_, _>>();
         let placements = geometry
             .bodies
@@ -61,22 +55,12 @@ impl<'a> StoredShapes<'a> {
             .filter_map(|body| Some((body.id.as_str(), body.transform?)))
             .collect::<HashMap<_, _>>();
 
-        let of_coedges = geometry.coedges.iter().filter_map(|coedge| {
-            let body = *loops.get(coedge.owner_loop.as_str())?;
-            Some((body, coedge.edge.as_str()))
-        });
-        let of_wires = geometry.shells.iter().flat_map(|shell| {
-            let body = owners.of_shell(&shell.id).map(BodyId::as_str);
-            shell
-                .wire_edges()
-                .filter_map(move |edge| Some((body?, edge.as_str())))
-        });
-        let of_edges = of_coedges.chain(of_wires).flat_map(|(body, edge)| {
-            edges
-                .get(edge)
+        let of_edges = geometry.body_edges().flat_map(|(body, edge)| {
+            records
+                .edges(edge.as_str())
                 .into_iter()
-                .flat_map(|edge| edge.vertices())
-                .map(move |vertex| (body, vertex.as_str()))
+                .flat_map(cadmpeg_ir::topology::Edge::vertices)
+                .map(move |vertex| (body.as_str(), vertex.as_str()))
         });
         let free = geometry.shells.iter().flat_map(|shell| {
             let body = owners.of_shell(&shell.id).map(BodyId::as_str);

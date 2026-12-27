@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashSet};
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
@@ -16,24 +17,23 @@ use super::projection::{self, Members};
 use super::refusal::{require, PlateError, PlateRefusal, Refuse};
 use super::style::Style;
 use super::SheetMetalProperty;
-use crate::feature::edge_selection::historical;
+use crate::feature::edge_selection::{geometry::EdgeGeometry, historical};
 use crate::feature::operation::operands::PlateSide;
 use crate::feature::result::FeatureResult;
 use crate::feature::{
-    length_reference, resolve_property, FeatureInventory, PmDcFeature, PmDcFeatureLabel,
-    PmDcFeatureProperty, PmDcFeaturePropertyKind, ProjectionIndex,
+    length_reference, resolve_property, FeatureInventory, PmDcFeature, PmDcFeatureProperty,
+    PmDcFeaturePropertyKind, ProjectionIndex,
 };
+use crate::label::PmDcFeatureLabel;
 use crate::pmdc::PmDcReference;
+use crate::units::MM_PER_CM;
 
 pub(in crate::feature) mod attachment;
-
-const EPS_TRAVEL_NORMAL: f64 = 1.0e-10;
-const INTERNAL_CM_TO_MM: f64 = 10.0;
 
 const RESERVED_SLOTS: [usize; 3] = [5, 6, 14];
 const CORNER_SHARED: [(usize, usize); 4] = [(9, 0), (12, 3), (0, 4), (15, 6)];
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct AttachmentEdges {
     pub(crate) selection: PmDcReference,
     #[serde(
@@ -45,7 +45,7 @@ pub(crate) struct AttachmentEdges {
     pub(crate) edges: Vec<AttachmentEdge>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct AttachmentEdge {
     pub(crate) item: PmDcReference,
     pub(crate) selector_source: u32,
@@ -56,6 +56,10 @@ pub(crate) struct AttachmentEdge {
         deserialize_with = "deserialize_attachment_revision"
     )]
     pub(crate) revision: Option<i64>,
+    /// The geometry of the selected edge revision, which the design selection
+    /// states as its witness.
+    #[serde(skip)]
+    pub(crate) sample: Option<EdgeGeometry>,
 }
 
 cadmpeg_core::named_optional_field!(
@@ -77,7 +81,8 @@ fn attachment_edges<'a>(
     for collection in operands::attachment_list(property(selection)?, &property)? {
         for (item, source) in historical::selection_sources(collection, &property)? {
             let owner = resolve(item, source)?;
-            if source == 0 || owner < 0 || !sources.insert(source) || !owners.insert(owner) {
+            if source == 0 || owner < 0 || !sources.insert((item, source)) || !owners.insert(owner)
+            {
                 return None;
             }
             edges.push(AttachmentEdge {
@@ -85,6 +90,7 @@ fn attachment_edges<'a>(
                 selector_source: source,
                 entity_index: owner,
                 revision: None,
+                sample: None,
             });
         }
     }
@@ -146,7 +152,7 @@ pub(crate) struct ContourOperands {
 pub(crate) fn travel_length(value: &crate::design::ParameterValue) -> Option<Length> {
     match value {
         crate::design::ParameterValue::Length(length) => Some(*length),
-        crate::design::ParameterValue::Real(value) => Length::new(value.get() * INTERNAL_CM_TO_MM),
+        crate::design::ParameterValue::Real(value) => Length::new(value.get() * MM_PER_CM),
         crate::design::ParameterValue::Angle(_) => None,
     }
 }
@@ -213,12 +219,12 @@ pub(crate) fn operands<'a>(
             }
             _ => return Err(PlateRefusal::ReservedSlot),
         };
-        if !operands::part_operation(property(slots[16]), 3) {
+        if property(slots[16]).and_then(PmDcFeatureProperty::part_operation) != Some(3) {
             return Err(PlateRefusal::EdgeAttached(attachment.edges.len()));
         }
     } else {
         require(
-            operands::part_operation(property(slots[16]), 1),
+            property(slots[16]).and_then(PmDcFeatureProperty::part_operation) == Some(1),
             PlateRefusal::PartOperation,
         )?;
     }
@@ -251,7 +257,7 @@ pub(crate) fn operands<'a>(
         .refuse(PlateRefusal::Side)?;
     let travel = direction(slots[1]).refuse(PlateRefusal::Direction)?;
     require(
-        travel.as_raw().dot(*normal.as_raw()).abs() >= 1.0 - EPS_TRAVEL_NORMAL,
+        ExtrudeDirection::reversal_against_normal(travel, normal).is_some(),
         PlateRefusal::TravelDirection,
     )?;
     let distance = length(slots[3])
@@ -443,14 +449,7 @@ fn project<'a>(
             |reference| index.parameter_value(token, reference.record_ordinal()?),
             |reference| length_reference(token, reference.index(), index),
         ),
-        |reference| {
-            let record = direction(reference)?;
-            UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(
-                record.direction[0].get(),
-                record.direction[1].get(),
-                record.direction[2].get(),
-            ))
-        },
+        |reference| direction(reference)?.unit(),
         |reference| direction(reference).is_some(),
         normal,
     )?;

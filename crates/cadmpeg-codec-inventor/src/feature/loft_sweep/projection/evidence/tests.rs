@@ -600,11 +600,22 @@ fn a_loft_whose_cap_a_later_feature_consumed_or_copied_is_proved_by_its_state() 
         assert!(loft_result(&later, 17, [19, 23], legacy_curves, no_points).is_none());
         assert!(matches!(proof(Some(&later), None), Err(Unproved::Result)));
         assert!(matches!(proof(None, None), Err(Unproved::Result)));
-        let states = FixedStates::holding(legacy_model());
+        let states = FixedStates::holding(unmerged());
         assert!(proof(Some(&later), Some(&states)).is_ok());
         assert!(proof(None, Some(&states)).is_ok());
         assert_eq!(*states.asked.borrow(), [17, 17]);
     }
+}
+
+#[test]
+fn a_new_body_loft_whose_own_state_holds_a_face_of_another_feature_is_not_proved() {
+    let later = consumed_cap();
+    let states = FixedStates::holding(legacy_model());
+    assert!(matches!(
+        proof(Some(&later), Some(&states)),
+        Err(Unproved::Result)
+    ));
+    assert!(proof(Some(&legacy_model()), Some(&states)).is_ok());
 }
 
 #[test]
@@ -687,6 +698,20 @@ fn a_face_that_a_later_feature_re_surfaced_does_not_contradict_the_loft() {
     assert!(!contradicted(&modern));
     modern.model.attributes[2].values[21] = Some(AttributeValue::Integer(0));
     assert!(contradicted(&modern));
+
+    // A legacy NMx attribute modified by a later feature (multi-pair source
+    // list whose first pair is not `(generator, -1)`) matches the modern
+    // ATTRIB_CUSTOM rule and does not contradict the loft, even with a tail
+    // that names another section.
+    let mut legacy_modified = consumed_cap();
+    let mut values = legacy_modified.model.attributes[0].values[..6].to_vec();
+    values.extend(
+        [2, 999, 2, 17, -1, 0, 99, 260]
+            .into_iter()
+            .map(|value| Some(AttributeValue::Integer(value))),
+    );
+    legacy_modified.model.attributes[0].values = values;
+    assert!(!contradicted(&legacy_modified));
 }
 
 #[test]

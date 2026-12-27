@@ -31,16 +31,17 @@
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{
     intersection_curves::IntcurveSupportSide, procedural_curves::ProceduralCurveDefinition,
-    procedural_surfaces::ProceduralSurfaceDefinition, Curve, CurveGeometry, ProceduralCurve,
-    ProceduralSurface, SolvedCurveGeometry, Surface, SurfaceGeometry,
+    procedural_surfaces::ProceduralSurfaceDefinition, CurveGeometry, SolvedCurveGeometry,
+    SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
+use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, SumSquaresUnitVector3};
 
@@ -142,10 +143,7 @@ impl Chart {
 
 pub(in crate::xt::encode) struct ChartIndex<'a> {
     face_surfaces: BTreeSet<&'a SurfaceId>,
-    surfaces: BTreeMap<&'a SurfaceId, &'a Surface>,
-    curves: BTreeMap<&'a CurveId, &'a Curve>,
-    procedural_curves: BTreeMap<&'a ProceduralCurveId, &'a ProceduralCurve>,
-    procedural_surfaces: BTreeMap<&'a ProceduralSurfaceId, &'a ProceduralSurface>,
+    pub(in crate::xt::encode) records: TopologyRecords<'a>,
     /// The model whose supports the reader evaluates.
     evaluated: &'a CadIr,
     model: OnceCell<ModelIndex<'a>>,
@@ -183,16 +181,15 @@ impl<'a> ChartIndex<'a> {
     /// them.
     pub(in crate::xt::encode) fn evaluated_on(ir: &'a CadIr, evaluated: &'a CadIr) -> Self {
         let model = &ir.geometry;
-        let curves: BTreeMap<_, _> = model
-            .curves
-            .iter()
-            .map(|curve| (&curve.id, curve))
-            .collect();
+        let records = TopologyRecords::new(model);
         let mut edge_ends = BTreeMap::<_, Vec<f64>>::new();
         for edge in &model.edges {
-            let construction = edge
-                .curve()
-                .and_then(|curve| curves.get(curve)?.geometry.procedural_construction());
+            let construction = edge.curve().and_then(|curve| {
+                records
+                    .curves(curve.as_str())?
+                    .geometry
+                    .procedural_construction()
+            });
             if let (Some(construction), Some(range)) = (construction, edge.param_range()) {
                 edge_ends
                     .entry(construction)
@@ -202,22 +199,7 @@ impl<'a> ChartIndex<'a> {
         }
         Self {
             face_surfaces: model.faces.iter().map(|face| &face.surface).collect(),
-            surfaces: model
-                .surfaces
-                .iter()
-                .map(|surface| (&surface.id, surface))
-                .collect(),
-            curves,
-            procedural_curves: model
-                .procedural_curves
-                .iter()
-                .map(|procedural| (&procedural.id, procedural))
-                .collect(),
-            procedural_surfaces: model
-                .procedural_surfaces
-                .iter()
-                .map(|procedural| (&procedural.id, procedural))
-                .collect(),
+            records,
             evaluated,
             model: OnceCell::new(),
             chart_work: WorkBudget::new(MAX_POINT_CHART_GEOMETRY_WORK),
@@ -257,8 +239,8 @@ pub(in crate::xt::encode) fn chart(
     }
     let (Some(ends), Some(tolerance)) = (
         index.edge_ends.get(construction),
-        (index.procedural_curves.get(construction))
-            .and_then(|procedural| procedural.cache_fit_tolerance()),
+        (index.records.procedural_curves(construction.as_str()))
+            .and_then(cadmpeg_ir::geometry::ProceduralCurve::cache_fit_tolerance),
     ) else {
         return Ok(None);
     };
@@ -509,7 +491,7 @@ fn unscaled_chart(
     construction: &ProceduralCurveId,
     cache: &NurbsCurve,
 ) -> Option<(Chart, Vec<f64>)> {
-    let procedural = *index.procedural_curves.get(construction)?;
+    let procedural = index.records.procedural_curves(construction.as_str())?;
     let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() else {
         return None;
     };
@@ -651,7 +633,7 @@ fn written_support<'a>(
     if index.face_surfaces.contains(id) {
         return true;
     }
-    let Some(surface) = index.surfaces.get(id) else {
+    let Some(surface) = index.records.surfaces(id.as_str()) else {
         return false;
     };
     match &surface.geometry {
@@ -668,8 +650,8 @@ fn written_support<'a>(
                 return false;
             }
             let written = index
-                .procedural_surfaces
-                .get(construction)
+                .records
+                .procedural_surfaces(construction.as_str())
                 .is_some_and(|procedural| {
                     written_construction(index, procedural.definition(), walk)
                 });
@@ -706,7 +688,7 @@ fn written_construction<'a>(
 }
 
 fn written_curve(index: &ChartIndex<'_>, id: &CurveId) -> bool {
-    index.curves.get(id).is_some_and(|curve| {
+    index.records.curves(id.as_str()).is_some_and(|curve| {
         matches!(
             curve.geometry,
             CurveGeometry::Solved(
@@ -728,7 +710,7 @@ fn written_curve(index: &ChartIndex<'_>, id: &CurveId) -> bool {
 }
 
 fn solved_curve(index: &ChartIndex<'_>, id: &CurveId) -> bool {
-    index.curves.get(id).is_some_and(|curve| {
+    index.records.curves(id.as_str()).is_some_and(|curve| {
         matches!(
             curve.geometry,
             CurveGeometry::Solved(
@@ -881,7 +863,7 @@ pub(super) fn write(
     out: &mut Sink,
     profile: &EmitterProfile<'_>,
     xmt: u32,
-    owner: u32,
+    owner: super::Attachment,
     plan: &IntersectionPlan,
     supports: [u32; 2],
 ) -> Result<(), CodecError> {
@@ -895,10 +877,7 @@ pub(super) fn write(
     node(out, kind::INTERSECTION, xmt, |f| {
         f.u32(xmt);
         f.ptr(1)?;
-        f.ptr(owner)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
-        f.ptr(1)?;
+        f.carrier(owner)?;
         f.byte(b'+');
         f.ptr(supports[0])?;
         f.ptr(supports[1])?;

@@ -160,7 +160,6 @@ fn project(
             keep_tools,
         } => FeatureOperation::Combine(Box::new(body_ops::Combine {
             target: Some(selections::set(selections::state_body(Some(target))?)?),
-            tools: selections::state_body(Some(tools))?,
             op: Some(match op {
                 CombineOp::Join => BooleanOp::Join,
                 CombineOp::Cut => BooleanOp::Cut,
@@ -171,9 +170,7 @@ fn project(
             } else {
                 cadmpeg_ir::design::ops::shared::ToolDisposition::Consumed
             }),
-            new_component: None,
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
+            ..body_ops::Combine::new(selections::state_body(Some(tools))?)
         })),
         Operation::Trim {
             targets,
@@ -276,36 +273,27 @@ fn project(
         }
         Operation::Stitch { bodies, gap } => {
             FeatureOperation::Knit(Box::new(cadmpeg_ir::design::ops::surface::Knit {
-                elements: selections::state_body(Some(bodies))?,
                 tolerance: gap.as_ref().map(|gap| {
                     Dimension::Literal(cadmpeg_ir::scalar::NonNegativeLength::from(*gap))
                 }),
-                simplify: None,
-                healing: None,
-                federation: None,
-                output: cadmpeg_ir::design::options::SheetOutput {
-                    solid: None,
-                    boolean: None,
-                },
-                native_options: BTreeMap::default(),
-                source_settings: BTreeMap::default(),
+                ..cadmpeg_ir::design::ops::surface::Knit::new(
+                    selections::state_body(Some(bodies))?,
+                    cadmpeg_ir::design::options::SheetOutput::new(),
+                )
             }))
         }
         Operation::Patch { profile } => {
-            FeatureOperation::Patch(Box::new(cadmpeg_ir::design::ops::surface::Patch {
-                bounds: cadmpeg_ir::design::ops::surface::PatchBounds::Profile(
-                    selections::state_profile(Some(profile), sketches)?,
-                ),
-                passing: None,
-                planar: None,
-                simplified: None,
-                output: cadmpeg_ir::design::options::SheetOutput {
+            FeatureOperation::Patch(Box::new(cadmpeg_ir::design::ops::surface::Patch::new(
+                cadmpeg_ir::design::ops::surface::PatchBounds::Profile(selections::state_profile(
+                    Some(profile),
+                    sketches,
+                )?),
+                cadmpeg_ir::design::options::SheetOutput {
                     solid: Some(cadmpeg_ir::design::options::Solidify::Sheet),
                     boolean: Some(cadmpeg_ir::design::options::Boolean::NewBody),
+                    ..cadmpeg_ir::design::options::SheetOutput::new()
                 },
-                native_options: BTreeMap::default(),
-                source_settings: BTreeMap::default(),
-            }))
+            )))
         }
         Operation::Extrude {
             profile_normal,
@@ -333,14 +321,12 @@ fn project(
             op,
             options,
         } => FeatureOperation::HelicalSweep(Box::new(new::HelicalSweep {
-            section: new::HelicalSection::Profile(selections::state_profile(
-                Some(profile),
-                sketches,
-            )?),
-            helix: (**helix).clone(),
-            output: swept::output(*op, Some(true)),
             native_options: options.clone(),
-            source_settings: BTreeMap::default(),
+            ..new::HelicalSweep::new(
+                new::HelicalSection::Profile(selections::state_profile(Some(profile), sketches)?),
+                (**helix).clone(),
+                swept::output(*op, Some(true)),
+            )
         })),
         Operation::Revolve {
             profile,
@@ -351,8 +337,6 @@ fn project(
             op,
             ..
         } => FeatureOperation::Revolve(Box::new(new::Revolve {
-            profile: selections::state_profile(Some(profile), sketches)?,
-            loops: None,
             axis: Some(swept::axis(*origin, *direction)?),
             span: Some({
                 let angle = Angle::new(angle.get()).ok_or("the angle is invalid")?;
@@ -363,34 +347,23 @@ fn project(
                     Span::one_side(Limit::Amount(angle))
                 }
             }),
-            fit: None,
-            output: swept::output(*op, Some(true)),
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
+            ..new::Revolve::new(
+                selections::state_profile(Some(profile), sketches)?,
+                swept::output(*op, Some(true)),
+            )
         })),
-        Operation::Sweep { profile, path, op } => FeatureOperation::Sweep(Box::new(new::Sweep {
-            section: new::SweepSection::Profile(selections::state_profile(
-                Some(profile),
-                sketches,
-            )?),
-            path: selections::path_read(path)?,
-            controls: new::SweepControls {
-                orientation: Some(new::SweepOrientation::FollowPath),
-                twist: None,
-                scaling: None,
-            },
-            guides: Vec::new(),
-            extent: None,
-            placement: None,
-            limits: new::SpineLimits {
-                start: None,
-                end: None,
-            },
-            transition: None,
-            output: swept::output(*op, Some(true)),
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-        })),
+        Operation::Sweep { profile, path, op } => {
+            FeatureOperation::Sweep(Box::new(new::Sweep::new(
+                new::SweepSection::Profile(selections::state_profile(Some(profile), sketches)?),
+                selections::path_read(path)?,
+                new::SweepControls {
+                    orientation: Some(new::SweepOrientation::FollowPath),
+                    ..new::SweepControls::new()
+                },
+                new::SpineLimits::new(),
+                swept::output(*op, Some(true)),
+            )))
+        }
         Operation::Loft {
             sections,
             op,
@@ -398,40 +371,13 @@ fn project(
         } => {
             let mut profiles = Vec::new();
             for section in sections {
-                profiles.push(new::Section {
-                    form: new::SectionForm::Profile(selections::state_profile(
-                        Some(section),
-                        sketches,
-                    )?),
-                    flip: None,
-                    seam: None,
-                    condition: None,
-                    trim_support: None,
-                    spine_point: None,
-                });
+                profiles.push(new::Section::new(new::SectionForm::Profile(
+                    selections::state_profile(Some(section), sketches)?,
+                )));
             }
             FeatureOperation::Loft(Box::new(new::Loft {
-                start: None,
                 sections: profiles,
-                end: None,
-                cross: Vec::new(),
-                spine: None,
-                guides: Vec::new(),
-                correspondence: None,
-                shape: new::LoftShape {
-                    style: None,
-                    max_degree: None,
-                    rebuild: None,
-                    ruled: None,
-                    closed: None,
-                    relimit: None,
-                    merge_tangent_faces: None,
-                    smoothing: None,
-                    section_law: None,
-                },
-                output: swept::output(*op, Some(*solid)),
-                native_options: BTreeMap::default(),
-                source_settings: BTreeMap::default(),
+                ..new::Loft::new(new::LoftShape::new(), swept::output(*op, Some(*solid)))
             }))
         }
         Operation::Fillet { sets } => dressup::fillet(sets)?,
@@ -458,6 +404,7 @@ fn project(
             distance,
             unread_controls,
         } => dressup::offset(faces, *distance, *unread_controls)?,
+        Operation::DeleteFaces { faces } => dressup::delete_faces(faces)?,
         Operation::MoveFaces {
             faces,
             direction,
@@ -491,10 +438,8 @@ fn project(
         | Operation::Corner { .. }
         | Operation::Unfold { .. }
         | Operation::Refold => FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: sheet_metal::kind(operation, sketches, nodes)?,
-            allowance: None,
             native_options: sheet_metal::native_options(operation)?,
-            source_settings: BTreeMap::default(),
+            ..SheetMetal::new(sheet_metal::kind(operation, sketches, nodes)?)
         })),
         Operation::Stored { bodies, .. } => stored(bodies),
     };
@@ -530,7 +475,14 @@ fn extrude(
             lengths_along_normal: None,
         },
     });
-    let draft = profile_plane_draft(origin, extent, &output);
+    let span = match extrude_span(extent) {
+        Ok(span) => Some(span),
+        Err(reason) => {
+            reasons.push(format!("extent: {reason}"));
+            None
+        }
+    };
+    let draft = profile_plane_draft(span.as_ref(), origin, extent, &output);
     let origin = Some(match origin {
         ExtrudeOrigin::ProfilePlane => new::ExtrudeOrigin::ProfilePlane,
         ExtrudeOrigin::Plane(target) => new::ExtrudeOrigin::Plane(plane_of(target)?),
@@ -541,13 +493,6 @@ fn extrude(
     if extrusion_termination_unread(extent) {
         reasons.push("extent: the extrusion termination is unread".to_owned());
     }
-    let span = match extrude_span(extent) {
-        Ok(span) => Some(span),
-        Err(reason) => {
-            reasons.push(format!("extent: {reason}"));
-            None
-        }
-    };
     let profile = match selections::state_profile(Some(profile), sketches) {
         Ok(profile) => profile,
         Err(reason) => {
@@ -557,24 +502,18 @@ fn extrude(
     };
     Ok((
         FeatureOperation::Extrude(Box::new(new::Extrude {
-            profile,
-            loops: None,
             direction: travel,
             origin,
             span,
             draft,
-            fit: None,
-            outside: None,
-            sheet_cut: None,
-            output,
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
+            ..new::Extrude::new(profile, output)
         })),
         reasons,
     ))
 }
 
 fn profile_plane_draft(
+    span: Option<&Span<Length>>,
     origin: &ExtrudeOrigin,
     extent: &Extent,
     output: &SolidOutput,
@@ -592,12 +531,14 @@ fn profile_plane_draft(
         return None;
     }
     let angle = Angle::new(-side.draft?.get())?;
-    Some(new::ExtrudeDraft {
-        end: Some(Dimension::Literal(angle)),
-        start: None,
-        neutral: Some(new::DraftNeutral::Origin),
-        holes: None,
-    })
+    new::ExtrudeDraft::for_span(
+        span,
+        Some(Dimension::Literal(angle)),
+        None,
+        false,
+        Some(new::DraftNeutral::Origin),
+        None,
+    )
 }
 
 fn drafted(extent: &Extent) -> bool {
@@ -616,7 +557,7 @@ fn extrude_span(extent: &Extent) -> Projected<Span<Length>> {
         ),
         Extent::Symmetric(side) => match termination(&side.termination)? {
             Limit::Amount(amount) => Span::symmetric(amount, SymmetricMeasure::Total),
-            Limit::ThroughAll => Span::between(Limit::ThroughAll, Limit::ThroughAll),
+            Limit::ThroughAll => Span::each_side(Limit::ThroughAll),
             _ => return Err("the symmetric termination has no symmetric v11 limit"),
         },
     })
@@ -723,11 +664,6 @@ fn move_body(
     };
     Ok(FeatureOperation::TransformBodies(Box::new(
         body_ops::TransformBodies {
-            bodies: selections::set(selections::state_body(Some(bodies))?)?,
-            transformation: body_ops::Transformation {
-                steps,
-                resolved: None,
-            },
             mode: Some(if copies == 0 {
                 body_ops::TransformMode::Move
             } else {
@@ -736,8 +672,13 @@ fn move_body(
                     divisions: None,
                 }
             }),
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
+            ..body_ops::TransformBodies::new(
+                selections::set(selections::state_body(Some(bodies))?)?,
+                body_ops::Transformation {
+                    steps,
+                    ..body_ops::Transformation::new()
+                },
+            )
         },
     )))
 }

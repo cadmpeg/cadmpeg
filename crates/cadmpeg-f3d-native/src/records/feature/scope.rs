@@ -932,7 +932,6 @@ cadmpeg_core::named_optional_field!(
 macro_rules! design_feature_kinds {
     (data { $($variant:ident => $lit:literal : $payload:ty),+ $(,)? }
      fixed { $($fixed:ident => $fixed_lit:literal : $fixed_payload:ty),+ $(,)? }
-     required { $($required:ident => $required_lit:literal : $required_payload:ty),+ $(,)? }
      names { $($unit:ident => $unit_lit:literal),+ $(,)? }) => {
         /// Feature family selected by a type identity or stored name.
         #[derive(Debug, Clone, PartialEq, Eq, Hash, Deserialize)]
@@ -940,7 +939,6 @@ macro_rules! design_feature_kinds {
         pub enum DesignFeatureKind {
             $($variant,)+
             $($fixed,)+
-            $($required,)+
             $($unit,)+
             /// Source name without a specialized construction grammar.
             Native(DesignNativeFeatureName),
@@ -951,7 +949,6 @@ macro_rules! design_feature_kinds {
                 match self {
                     $(Self::$variant => $lit,)+
                     $(Self::$fixed => $fixed_lit,)+
-                    $(Self::$required => $required_lit,)+
                     $(Self::$unit => $unit_lit,)+
                     Self::Native(name) => &name.0,
                 }
@@ -967,7 +964,6 @@ macro_rules! design_feature_kinds {
                     "" => Err("Design feature kind must not be empty"),
                     $($lit => Ok(Self::$variant),)+
                     $($fixed_lit => Ok(Self::$fixed),)+
-                    $($required_lit => Ok(Self::$required),)+
                     $($unit_lit => Ok(Self::$unit),)+
                     _ => Ok(Self::Native(DesignNativeFeatureName(name.into()))),
                 }
@@ -988,7 +984,6 @@ macro_rules! design_feature_kinds {
         pub enum DesignScopePayload {
             $($variant($payload),)+
             $($fixed($fixed_payload),)+
-            $($required($required_payload),)+
             $($unit,)+
             Native(DesignNativeFeatureName),
         }
@@ -1008,7 +1003,6 @@ macro_rules! design_feature_kinds {
                 match self {
                     $(Self::$variant(value) => ScopePayloadCompleteness::is_uninterpreted(value),)+
                     $(Self::$fixed(value) => ScopePayloadCompleteness::is_uninterpreted(value),)+
-                    $(Self::$required(_) => false,)+
                     $(Self::$unit => false,)+
                     Self::Native(_) => false,
                 }
@@ -1029,7 +1023,6 @@ macro_rules! design_feature_kinds {
                 match kind {
                     $(DesignFeatureKind::$variant => Ok(Self::$variant(Default::default())),)+
                     $(DesignFeatureKind::$fixed => Ok(Self::$fixed(Default::default())),)+
-                    $(DesignFeatureKind::$required => Err(concat!($required_lit, " requires its operation")),)+
                     $(DesignFeatureKind::$unit => Ok(Self::$unit),)+
                     DesignFeatureKind::Native(name) => Ok(Self::Native(name)),
                 }
@@ -1041,7 +1034,6 @@ macro_rules! design_feature_kinds {
                 match self {
                     $(Self::$variant(_) => DesignFeatureKind::$variant,)+
                     $(Self::$fixed(_) => DesignFeatureKind::$fixed,)+
-                    $(Self::$required(_) => DesignFeatureKind::$required,)+
                     $(Self::$unit => DesignFeatureKind::$unit,)+
                     Self::Native(name) => DesignFeatureKind::Native(name.clone()),
                 }
@@ -1051,7 +1043,6 @@ macro_rules! design_feature_kinds {
                 match self {
                     $(Self::$variant(_) => $lit,)+
                     $(Self::$fixed(_) => $fixed_lit,)+
-                    $(Self::$required(_) => $required_lit,)+
                     $(Self::$unit => $unit_lit,)+
                     Self::Native(name) => &name.0,
                 }
@@ -1106,6 +1097,8 @@ design_feature_kinds! {
         SurfaceExtend => "SurfaceExtend": Option<DesignSurfaceExtendOperation>,
         SurfaceOffset => "SurfaceOffset": Option<DesignSurfaceOffsetOperation>,
         SurfaceUntrim => "SurfaceUntrim": Option<DesignSurfaceUntrimOperation>,
+        SurfaceStitch => "SurfaceStitch": Option<DesignSurfaceStitchOperation>,
+        SurfaceRuled => "SurfaceRuled": Option<DesignRuledSurfaceOperation>,
         Hole => "Hole": crate::records::feature::hole::DesignHoleScope,
         Scale => "Scale": Option<DesignScaleOperation>,
         MotionLink => "MotionLink": Option<super::motion_link::DesignLinkedMotions>,
@@ -1141,10 +1134,6 @@ design_feature_kinds! {
         TorusPrimitive => "TorusPrimitive": Option<DesignTorusPrimitive>,
         BoxPrimitive => "BoxPrimitive": Option<DesignBoxPrimitive>,
         CylinderPrimitive => "CylinderPrimitive": Option<DesignCylinderPrimitive>,
-    }
-    required {
-        SurfaceStitch => "SurfaceStitch": DesignSurfaceStitchOperation,
-        SurfaceRuled => "SurfaceRuled": DesignRuledSurfaceOperation,
     }
     names {
         SurfaceTrim => "SurfaceTrim",
@@ -1265,7 +1254,8 @@ pub struct DesignParameterScope {
     /// What the scope reads of the history states before its feature.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub input_states: Vec<super::input_state::DesignInputState>,
-    /// What the records that a datum takes as its inputs select.
+    /// What the input records of a datum, or the point limits of an Extrude,
+    /// select.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub datum_inputs: Vec<super::datum_input::DesignDatumInput>,
     /// The bodies that the feature makes or changes.
@@ -3056,11 +3046,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             DesignFeatureKind::SurfaceOffset => {
                 DesignScopePayload::SurfaceOffset(wire.surface_offset_operation.take())
             }
-            DesignFeatureKind::SurfaceRuled => DesignScopePayload::SurfaceRuled(
-                wire.ruled_surface_operation.take().ok_or_else(|| {
-                    DesignParameterScopePayloadError("ruled_surface_operation is required".into())
-                })?,
-            ),
+            DesignFeatureKind::SurfaceRuled => {
+                DesignScopePayload::SurfaceRuled(wire.ruled_surface_operation.take())
+            }
             DesignFeatureKind::SurfaceTrim => DesignScopePayload::SurfaceTrim,
             DesignFeatureKind::BoundaryFill => {
                 DesignScopePayload::BoundaryFill(super::boundary_fill::DesignBoundaryFillScope {
@@ -3153,11 +3141,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             }
             DesignFeatureKind::CustomFeature => DesignScopePayload::CustomFeature,
             DesignFeatureKind::Form => DesignScopePayload::Form,
-            DesignFeatureKind::SurfaceStitch => DesignScopePayload::SurfaceStitch(
-                wire.surface_stitch_operation.take().ok_or_else(|| {
-                    DesignParameterScopePayloadError("surface_stitch_operation is required".into())
-                })?,
-            ),
+            DesignFeatureKind::SurfaceStitch => {
+                DesignScopePayload::SurfaceStitch(wire.surface_stitch_operation.take())
+            }
             DesignFeatureKind::BaseFeature => {
                 DesignScopePayload::BaseFeature(wire.base_feature_construction.take())
             }
@@ -3856,11 +3842,11 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             DesignScopePayload::GenerateFaceGroups(value)
             | DesignScopePayload::CombineFaceGroups(value) => wire.mesh_face_groups = value,
             DesignScopePayload::UnStitch(value) => wire.unstitch_operation = value,
-            DesignScopePayload::SurfaceStitch(value) => wire.surface_stitch_operation = Some(value),
+            DesignScopePayload::SurfaceStitch(value) => wire.surface_stitch_operation = value,
             DesignScopePayload::SurfaceExtend(value) => wire.surface_extend_operation = value,
             DesignScopePayload::SurfaceUntrim(value) => wire.surface_untrim_operation = value,
             DesignScopePayload::SurfaceOffset(value) => wire.surface_offset_operation = value,
-            DesignScopePayload::SurfaceRuled(value) => wire.ruled_surface_operation = Some(value),
+            DesignScopePayload::SurfaceRuled(value) => wire.ruled_surface_operation = value,
             DesignScopePayload::SurfacePatch(value) => {
                 wire.surface_patch_boundaries = value.boundaries;
                 wire.surface_patch_normal = value.normal;
@@ -4539,33 +4525,6 @@ impl DesignParameterScope {
             .take(index_from_u32(ordinal))
             .any(|record| self.unclosed_construction_operand_groups.contains(record))
     }
-    pub fn names_owner(&self, owner: &crate::records::parameters::DesignParameterOwner) -> bool {
-        self.record_index == owner.scope_record_index()
-            && self
-                .reference_members
-                .values()
-                .any(|record_index| *record_index == owner.record_index())
-    }
-    pub fn owners_at<'s, 'a: 's>(
-        &'s self,
-        record_index: u32,
-        owners: &'a [crate::records::parameters::DesignParameterOwner],
-    ) -> impl Iterator<Item = &'a crate::records::parameters::DesignParameterOwner> + 's {
-        let stream = crate::ids::native_stream(&self.id);
-        let scope_record_index = self.record_index;
-        owners.iter().filter(move |owner| {
-            owner.record_index() == record_index
-                && owner.scope_record_index() == scope_record_index
-                && crate::ids::native_stream(owner.id()) == stream
-        })
-    }
-    pub fn sole_owner_at<'a>(
-        &self,
-        record_index: u32,
-        owners: &'a [crate::records::parameters::DesignParameterOwner],
-    ) -> Option<&'a crate::records::parameters::DesignParameterOwner> {
-        super::scope_layout::sole(self.owners_at(record_index, owners))
-    }
     pub fn payload(&self) -> &DesignScopePayload {
         &self.payload
     }
@@ -4786,7 +4745,7 @@ impl DesignParameterScope {
 
     pub fn surface_stitch_operation(&self) -> Option<&DesignSurfaceStitchOperation> {
         match &self.payload {
-            DesignScopePayload::SurfaceStitch(value) => Some(value),
+            DesignScopePayload::SurfaceStitch(value) => value.as_ref(),
             _ => None,
         }
     }
@@ -4821,14 +4780,14 @@ impl DesignParameterScope {
 
     pub fn ruled_surface_operation(&self) -> Option<&DesignRuledSurfaceOperation> {
         match &self.payload {
-            DesignScopePayload::SurfaceRuled(value) => Some(value),
+            DesignScopePayload::SurfaceRuled(value) => value.as_ref(),
             _ => None,
         }
     }
 
     pub fn ruled_surface_operation_mut(&mut self) -> Option<&mut DesignRuledSurfaceOperation> {
         match &mut self.payload {
-            DesignScopePayload::SurfaceRuled(value) => Some(value),
+            DesignScopePayload::SurfaceRuled(value) => value.as_mut(),
             _ => None,
         }
     }

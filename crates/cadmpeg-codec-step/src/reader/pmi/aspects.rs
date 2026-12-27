@@ -600,14 +600,11 @@ impl<'a> Aspects<'a> {
         for usage in usages {
             let id = occurrence_id(usage);
             held &= self.occurrences.contains(&id);
-            steps.push(PathStep {
-                occurrence: if held {
-                    StepRef::Occurrence(id)
-                } else {
-                    StepRef::Native(native_name(usage))
-                },
-                configuration: None,
-            });
+            steps.push(PathStep::new(if held {
+                StepRef::Occurrence(id)
+            } else {
+                StepRef::Native(native_name(usage))
+            }));
         }
         OccurrencePath(steps)
     }

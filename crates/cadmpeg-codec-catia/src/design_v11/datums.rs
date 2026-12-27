@@ -15,16 +15,15 @@ use cadmpeg_ir::design::ops::surface::CurveDefinition;
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, PrincipalEntity};
 
-use super::placements::{principal, Placed};
+use super::placements::principal;
 use super::selections::{self, Reach};
+use crate::operation::Placed;
 use crate::operation::{Definition, Input, Pick, PrincipalPlane, Reference, Target};
 
 pub(super) fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::Datum(Box::new(Datum {
-        element,
-        link: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Datum::new(element)
     }))
 }
 
@@ -43,8 +42,7 @@ pub(super) fn origin(plane: PrincipalPlane, at: Anchor) -> Result<DatumElement, 
             relation: Relation::Coincident,
         }),
         reference: Some(InputReference::Picks(selections::named(at, vec![pick])?)),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     };
     Ok(DatumElement::Plane(Construction::new(
         vec![input],
@@ -127,6 +125,7 @@ fn inputs(stated: &[Input], reach: Reach<'_>) -> Result<Vec<ConstructionInput>, 
                     .transpose()?,
                 value: input.value.clone(),
                 reversed: input.reversed,
+                ..ConstructionInput::new()
             })
         })
         .collect()
@@ -156,7 +155,6 @@ pub(super) fn on_support(
         reference: Some(InputReference::Picks(
             reach.picks(&[Pick::Record(support.clone())])?,
         )),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     })
 }

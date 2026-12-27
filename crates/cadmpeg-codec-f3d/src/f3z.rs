@@ -7,7 +7,7 @@
 //! occurrence-scoped graph composition to [`merge`].
 
 use cadmpeg_asm::history::ExecutionAuthority;
-use cadmpeg_core::decode::{ArenaClass, DecodeContext, DecodeDepth, Product};
+use cadmpeg_core::decode::{wave_ranges, ArenaClass, DecodeContext, DecodeDepth, Product};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -265,6 +265,7 @@ fn compose_with_workers(
             .cloned(),
         &mut ir,
         &mut fidelity,
+        &mut Vec::new(),
     )?;
     if let Some(drawing_root) = &session.omitted_drawing_root {
         push_loss(&mut report.losses, F3dLossCode::DrawingDocumentOmitted, format_args!(
@@ -938,22 +939,19 @@ fn finalize_result(
                             continue;
                         }
                     } else {
-                        let mut wave_end = committed + 1;
-                        let mut wave_bytes = job_weights[committed];
-                        while wave_end < jobs.len() && wave_end - committed < max_light_wave {
-                            let w = job_weights[wave_end];
-                            let Some(next_bytes) = wave_bytes.checked_add(w) else {
-                                break;
-                            };
-                            if w >= HEAVY_MEMBER_WORKING_BYTES
-                                || next_bytes > LIGHT_WAVE_WORKING_BYTES
-                            {
-                                break;
-                            }
-                            wave_bytes = next_bytes;
-                            wave_end += 1;
-                        }
-                        let wave_count = wave_end - committed;
+                        let light = job_weights[committed..]
+                            .iter()
+                            .take(max_light_wave)
+                            .take_while(|&&weight| weight < HEAVY_MEMBER_WORKING_BYTES)
+                            .count();
+                        let wave_count = wave_ranges(
+                            &job_weights[committed..committed + light],
+                            max_light_wave,
+                            LIGHT_WAVE_WORKING_BYTES,
+                            |&weight| weight,
+                        )
+                        .next()
+                        .map_or(0, |wave| wave.len());
                         if wave_count < 2 {
                             let result = run_coordinator(&ir, committed, workers);
                             settle(&mut ir, &mut held, committed, result)?;
@@ -962,7 +960,12 @@ fn finalize_result(
                         }
                         let outer = wave_count.min(max_light_wave);
                         let inner = (workers / outer).clamp(1, 4);
-                        (wave_end, outer, inner, Some(LIGHT_WAVE_INFLIGHT_WEIGHT))
+                        (
+                            committed + wave_count,
+                            outer,
+                            inner,
+                            Some(LIGHT_WAVE_INFLIGHT_WEIGHT),
+                        )
                     };
                 let wave: Vec<usize> = (committed..wave_end).collect();
                 #[cfg(test)]
@@ -1134,9 +1137,13 @@ fn finalize_result(
                 }
             })
             .collect();
-        let mut resolved =
-            crate::design_v11::state_picks::resolve_scopes(&mut ir, &records, &requests)?
-                .into_iter();
+        let mut resolved = crate::design_v11::state_picks::resolve_scopes(
+            &mut ir,
+            &records,
+            &requests,
+            &ctx.policy().limits,
+        )?
+        .into_iter();
         let mut cleared = std::collections::BTreeSet::new();
         for member in pending_picks {
             body.losses.extend(member.losses);

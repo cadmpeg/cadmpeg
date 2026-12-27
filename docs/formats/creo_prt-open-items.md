@@ -117,9 +117,10 @@ or scalar roles in other fields.
 ### SE-09. Remaining plane-envelope scalar forms
 
 **Question.** Which complete encodings, numeric values, and state transitions
-apply to the remaining positional plane-envelope and bounded outline forms?
+apply to plane envelopes without a complete admitted row rotation, and to
+bounded named outline forms?
 
-**Known.** `creo_prt.md` §3.4 "Plane row bodies contain envelope/domain data" through `creo_prt.md` §3.4 "In the frame-bound held-coordinate outline form" define the standard stateful envelope scalars (with the angular-stream scalar production of §4.1.1 as fallback when that lane does not consume all ten slots, including constant-replacement heads and counted `e7` repeats), the complete literal fallback and four-unit domain compatibility production, the leading-compact and structural-prefix terminal scalar frames, the held-coordinate form, and the planar-envelope plane forms. Section 8.1 defines the bounded datum-outline
+**Known.** `creo_prt.md` §3.4 "A complete positional plane row stores two scalar groups." defines the ten envelope slots, canonical terminal reference, twelve rotation and origin slots, positional first-instance wrapper, scalar widths, bounded repeats, rectangle-to-box check, and point-box placement. `creo_prt.md` §3.4 "Plane row bodies contain envelope/domain data" through `creo_prt.md` §3.4 "In the frame-bound held-coordinate outline form" define the standard stateful envelope scalars (with the angular-stream scalar production of §4.1.1 as fallback when that lane does not consume all ten slots, including constant-replacement heads and counted `e7` repeats), the complete literal fallback and four-unit domain compatibility production, the leading-compact and structural-prefix terminal scalar frames, the held-coordinate form, and the planar-envelope plane forms. Section 8.1 defines the bounded datum-outline
 `73` and `bb` mappings to IEEE high words `3f e8` and `bf e8`. Those two
 mappings do not define every scalar prefix or every envelope field.
 
@@ -231,11 +232,11 @@ that stores the same real in text form and in binary form shows it.
 
 ### GS-01. Cone half-angle overrides
 
-**Question.** What complete grammar, scalar roles, and placement apply to per-instance cone bodies outside the terminal positive-DICT, complete support-apex, and complete planar-envelope productions?
+**Question.** What complete grammar, scalar roles, and placement apply to per-instance cone bodies outside the terminal positive-DICT, complete local-system, and complete planar-envelope productions?
 
-**Known.** `creo_prt.md` §3.2 defines the terminal positive-DICT half-angle, the complete support-apex operand whose angle need not terminate the row, and the planar-envelope distance/radial-bound construction. A lexical angle followed by `e3` does not select the support-apex form without its complete preceding fields.
+**Known.** `creo_prt.md` §3.2 defines the terminal positive-DICT half-angle, the complete local-system operand whose angle need not terminate the row, and the planar-envelope distance/radial-bound construction. A lexical angle followed by `e3` does not select the local-system form without its complete preceding fields.
 
-**Need.** Establish each remaining body's complete boundaries, scalar roles, and unique carrier construction before deriving its angle or placement. Resolve the support-apex three-byte field before assigning it a geometric role. Agreement on an angle alone does not establish ownership or a frame.
+**Need.** Establish each remaining body's complete boundaries, scalar roles, and unique carrier construction before deriving its angle or placement. Resolve the value of a model-reference origin image before placing an apex with it. Agreement on an angle alone does not establish ownership or a frame.
 
 ### GS-02. Torus and sphere radius overrides
 
@@ -305,7 +306,9 @@ that stores the same real in text form and in binary form shows it.
 
 **Need.** Establish the Y coordinate lane, including the `41` form, and the join from the complete corners, axial bounds, local system and radius to one signed axis and origin. The decoded carriers must retain every vertex that adjacent carriers already establish.
 
-**Conflict.** A plane chart beside a short axial cylinder can map a shared vertex off the cylinder ruling. The row between them then lacks a line that contains both endpoints, and its curve stays unsolved. Reading the envelope selects the ruling and removes other vertices that adjacent carriers establish.
+**Conflict.** A neutral chart derived from a held-coordinate plane outline
+does not establish the origin or reference direction of its native UV chart.
+A plane chart beside a short axial cylinder can map a shared vertex off the cylinder ruling. The row between them then lacks a line that contains both endpoints, and its curve stays unsolved. Reading the envelope selects the ruling and removes other vertices that adjacent carriers establish.
 
 ### GS-15. Other bare curve-matrix declarations
 
@@ -2389,3 +2392,23 @@ the placement instructions, `moved_comp`, and `bom_count`.
 **Known.** `creo_prt.md` §2.3 reads `2d` as positive and `46` as negative in the chart bounds, outline corners and local-system origin of positional plane and cylinder rows. The decoder's token walk over a positional surface row still reads `2d` as negative and `46` as positive, and some round-envelope frames take their corners from those tokens. Cone, torus, sphere, spline and fillet rows have no envelope that was checked against their surface.
 
 **Need.** One part with a rounded edge, a cone and a torus whose outlines span both sides of the origin in each axis, saved at two positions that differ by a translation along all three axes, so that each stored coordinate changes by a known signed amount.
+
+### GS-5204. Curve-body scalar lanes and competing suffixes
+
+**Question.** Which complete owned productions select one scalar lane for all
+curve-body slots and separate counted chart samples from cap-circle points?
+
+**Known.** Complete eight-slot endpoint frames and complete four-column sample
+runs can select one competing topology-suffix start without a materialized
+face. Token-boundary `0d` is positive one quarter in endpoint and two-chart
+bodies, and repeats inherit that value. The remaining curve readers retain
+field-specific constant replacements, grouped scalar forms, and cap-circle
+point productions. Raw type `05` alone does not select an endpoint grammar.
+A complete scalar extent does not establish a carrier placement or an arc's
+side. Successor and predecessor links can constrain suffix faces independently
+of a scalar extent, but unresolved or competing links do not select a row.
+
+**Need.** Save controlled curves with each remaining constant replacement,
+filled scalar, and raw-type-05 body. Change one parameter at a time and retain
+complete row bounds. Establish chart agreement and independent edge placement
+for each production before unifying scalar lanes or classifying divided bodies.

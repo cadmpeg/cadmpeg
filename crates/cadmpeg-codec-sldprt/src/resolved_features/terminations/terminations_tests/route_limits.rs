@@ -2,11 +2,13 @@
 
 use super::super::enrich_history_extrusion_terminations;
 use super::{Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureSource, ObjectId};
+use crate::layout::identity_reference_header::MARKER_VALUE;
 use std::collections::BTreeMap;
 
-fn legacy_face_fixture() -> (Vec<FeatureHistory>, FeatureInputLane) {
+fn declared_face_fixture(cells: u32) -> (Vec<FeatureHistory>, FeatureInputLane) {
     let anchor = 20;
     let mut payload = vec![0; 260];
+    payload.resize(260 + usize::try_from(cells).unwrap() * 20, 0);
     payload[anchor..anchor + 2].copy_from_slice(&[0x0c, 0x8e]);
     payload[anchor + 4] = 1;
     payload[anchor + 18] = 4;
@@ -21,14 +23,17 @@ fn legacy_face_fixture() -> (Vec<FeatureHistory>, FeatureInputLane) {
     let control = body + 44;
     payload[control..control + 2].copy_from_slice(&[0x1e, 0x81]);
     payload[control + 2..control + 6].copy_from_slice(&1u32.to_le_bytes());
-    payload[control + 10..control + 14].copy_from_slice(&1u32.to_le_bytes());
+    payload[control + 10..control + 14].copy_from_slice(&cells.to_le_bytes());
     payload[control + 14..control + 18].copy_from_slice(&[0, 2, 0, 0]);
-    payload[control + 22..control + 38].fill(1);
-    let entry = control + 40;
-    payload[entry..entry + 4].copy_from_slice(&[0x32, 0x80, 0, 0]);
-    payload[entry + 4..entry + 16].fill(1);
-    payload[entry + 16..entry + 20].copy_from_slice(&7u32.to_le_bytes());
-    payload[entry + 20..entry + 28].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
+    payload[control + 22..control + 38].copy_from_slice(&MARKER_VALUE);
+    let mut entry = control + 40;
+    for _ in 0..cells {
+        payload[entry..entry + 4].copy_from_slice(&[0x32, 0x80, 0, 0]);
+        payload[entry + 4..entry + 16].fill(1);
+        payload[entry + 16..entry + 20].copy_from_slice(&7u32.to_le_bytes());
+        entry += 20;
+    }
+    payload[entry..entry + 8].copy_from_slice(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
     let histories = vec![FeatureHistory {
         id: "history".into(),
         part_name: None,
@@ -80,72 +85,29 @@ fn legacy_face_fixture() -> (Vec<FeatureHistory>, FeatureInputLane) {
 }
 
 #[test]
-fn extrusion_termination_enrichment_refuses_nesting_limit() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-    let (histories, lane) = legacy_face_fixture();
-    let arena = DecodeArena::new();
-    let (service, _) =
-        DecodeContext::from_root_bytes(&lane.native_payload, &arena, &DecodePolicy::service())
-            .unwrap();
-    let mut admitted = histories.clone();
+fn a_declared_face_path_of_more_than_64_cells_is_read() {
+    let (mut histories, lane) = declared_face_fixture(70);
+    let selections = crate::resolved_features::selections::compact_surface_selections(
+        &histories,
+        &lane,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert_eq!(selections.len(), 1);
+    assert_eq!(selections[0].components.len(), 70);
+
     enrich_history_extrusion_terminations(
-        &service,
-        &mut admitted,
+        &mut histories,
         std::slice::from_ref(&lane),
-        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+        &crate::design_read::WalkedStartTags::default(),
     )
     .unwrap();
     assert_eq!(
-        admitted[0].features[0]
+        histories[0].features[0]
             .properties
             .get("EndCondition")
             .map(String::as_str),
         Some("ToFace")
-    );
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = 1;
-    let (limited, _) =
-        DecodeContext::from_root_bytes(&lane.native_payload, &arena, &policy).unwrap();
-    let mut refused = histories;
-    let error = enrich_history_extrusion_terminations(
-        &limited,
-        &mut refused,
-        std::slice::from_ref(&lane),
-        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
-    )
-    .unwrap_err();
-    assert!(
-        matches!(error, cadmpeg_core::CodecError::ResourceLimit(limit)
-        if limit.dimension == ResourceDimension::RecursionDepth)
-    );
-}
-
-#[test]
-fn compact_surface_selections_refuses_legacy_path_nesting_limit() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
-    let (histories, lane) = legacy_face_fixture();
-    let arena = DecodeArena::new();
-    let (service, _) =
-        DecodeContext::from_root_bytes(&lane.native_payload, &arena, &DecodePolicy::service())
-            .unwrap();
-    let selections = crate::resolved_features::selections::compact_surface_selections(
-        &service, &histories, &lane,
-    )
-    .unwrap();
-    assert_eq!(selections.len(), 1);
-    assert_eq!(selections[0].components.len(), 1);
-    assert_eq!(selections[0].components[0].local_id, Some(7));
-    let mut policy = DecodePolicy::service();
-    policy.limits.max_recursion_depth = 1;
-    let (limited, _) =
-        DecodeContext::from_root_bytes(&lane.native_payload, &arena, &policy).unwrap();
-    let error = crate::resolved_features::selections::compact_surface_selections(
-        &limited, &histories, &lane,
-    )
-    .unwrap_err();
-    assert!(
-        matches!(error, cadmpeg_core::CodecError::ResourceLimit(limit)
-        if limit.dimension == ResourceDimension::RecursionDepth)
     );
 }
 
@@ -219,10 +181,9 @@ fn extrusion_delimiters_end_every_successor_through_all() {
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     enrich_history_extrusion_terminations(
-        &ctx,
         &mut histories,
         &[lane],
-        &crate::resolved_features::extrusion_start::WalkedStartTags::default(),
+        &crate::design_read::WalkedStartTags::default(),
     )
     .unwrap();
     for feature in &histories[0].features {
@@ -232,28 +193,4 @@ fn extrusion_delimiters_end_every_successor_through_all() {
         );
     }
     assert!(ctx.resource_refusal().is_none());
-}
-
-#[test]
-fn legacy_face_path_search_ends_where_equal_readings_repeat() {
-    const ENTRIES: usize = 60;
-    let mut payload = Vec::new();
-    for _ in 0..ENTRIES {
-        payload.extend([0x32, 0x80, 0, 0]);
-        payload.extend([1; 12]);
-        payload.extend([0; 4]);
-    }
-    payload.extend([1; 8]);
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let mut search = super::super::LegacyFacePathSearch {
-        ctx: &ctx,
-        payload: &payload,
-        entries: Vec::new(),
-        complete: None,
-        ambiguous: false,
-        failed: std::collections::HashSet::new(),
-    };
-    assert!(!search.visit(0, ENTRIES, false).unwrap());
-    assert!(search.complete.is_none());
-    assert!(!search.ambiguous);
 }

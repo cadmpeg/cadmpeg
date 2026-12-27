@@ -14,7 +14,8 @@ use crate::brep::{
     RawLoopKind, RawTrimIso, RawTrimKind, ValidatedRawBrep,
 };
 use crate::chunks::Chunk;
-use crate::curves::{join_nurbs_segments, GeometryError};
+use crate::geometry_error::GeometryError;
+use crate::nurbs_join::join_nurbs_segments;
 use crate::settings::{CoordinateLane, Interval, MillimeterScale};
 use crate::surfaces::{nurbs_curve, nurbs_surface, stored_poles, validate_stored_domain};
 

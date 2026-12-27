@@ -15,7 +15,6 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::{number_length, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::parameter_expression_matches;
 use cadmpeg_ir::design::expr::{CanonicalText, Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Planar, RadialMeasure, SketchConstraint, SketchRelation};
@@ -25,12 +24,13 @@ use cadmpeg_ir::design::parameter::{
 use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::edit::parameter_expression_matches;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::extents::MM_PER_M;
-use crate::features::feature_id;
+use crate::dimension::parse_jdim_tail;
+use crate::feature_list::feature_id;
 use crate::layout::{
     assoc_relation_header, assoc_relation_port, double_value_object, jdim_kind_header,
     name_manager_header,
@@ -38,6 +38,7 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
 use crate::sketches::{constraint_id, sketch_profile_ids};
+use crate::units::MM_PER_M;
 use crate::{counted_rows, counted_span, counted_words};
 
 const NAME_MANAGER_CLASSES: [&str; 2] = ["Name Manager object", "CLSID_JNameMgr"];
@@ -54,16 +55,6 @@ const NM_SHEET_METAL_GROUP: u32 = 4;
 
 const DVO_FLAG_SHADOW: u16 = 0x0100;
 const DVO_FLAG_SHEET_NUMERIC: u16 = 0x0200;
-
-const JDIM_MARKER: [u8; 2] = [0x01, 0x00];
-const JDIM_TAIL_KIND_PLAIN: u8 = 0x01;
-const JDIM_TAIL_KIND_ALT: u8 = 0x0F;
-const JDIM_TAIL_STR_ORDER: [u8; 5] = [0x10, 0x04, 0x02, 0x01, 0x08];
-const JDIM_TAIL_COMMENT_BIT: u8 = 0x10;
-const JDIM_TAIL_KNOWN_BITS: u8 = 0x1F;
-const JDIM_TAIL_MAX_BACKSCAN: usize = 300;
-const JDIM_TAIL_MIN_ZERO_LEN: usize = 36;
-const JDIM_TAIL_MAX_ZERO_LEN: usize = 74;
 
 const ASSOC_PORT_OUTPUT: u16 = 0x4000;
 const ASSOC_PORT_INPUT: u16 = 0x8000;
@@ -85,8 +76,6 @@ const MAX_ASSOC_PORTS: usize = 64;
 const MAX_ASSOC_SIG_BYTES: usize = 256;
 // resource-cap: MAX_ASSOC_TEXT_UNITS = 1
 const MAX_ASSOC_TEXT_UNITS: usize = 4096;
-// resource-cap: MAX_JDIM_STR_UNITS = 1
-const MAX_JDIM_STR_UNITS: usize = 128;
 
 const SAME_VALUE_TOLERANCE: f64 = 1e-9;
 
@@ -127,10 +116,7 @@ pub(super) struct BoundParam {
 
 impl BoundParam {
     fn reference(&self) -> ParameterRef {
-        ParameterRef {
-            target: RefTarget::Parameter(self.id.clone()),
-            through: None,
-        }
+        ParameterRef::new(RefTarget::Parameter(self.id.clone()))
     }
 
     fn holds(&self, stored: f64, quantity: Quantity) -> bool {
@@ -253,22 +239,17 @@ pub(crate) fn project(
             }
         }
         ir.design.parameters.push(DesignParameter {
-            id: item.id,
-            scope: definition.clone(),
             owner,
             position: Some(item.ordinal),
             name: NonBlankString::new(item.entry.name),
             kind,
-            unit: None,
-            definition: ParameterDefinition::Expression(expression),
             value,
-            display: None,
-            tolerance: None,
-            decimals: None,
             comment: item.read.and_then(|read| read.comment),
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: None,
+            ..DesignParameter::new(
+                item.id,
+                definition.clone(),
+                ParameterDefinition::Expression(expression),
+            )
         });
         emitted = true;
     }
@@ -493,109 +474,6 @@ fn read_dimension_value(
         value,
         comment,
     })
-}
-
-/// Reads the trailing `(f64 value, 0x01 0x00 <kind> <flags>, optional UTF-16LE
-/// strings, zero tail)` block of a `CLSID_JDim` object.
-pub(crate) fn parse_jdim_tail(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-) -> Option<(f64, Option<String>)> {
-    let len = bytes.len();
-    if len >= 12 {
-        let mpos = len - 4;
-        if bytes[mpos..mpos + 2] == JDIM_MARKER
-            && matches!(bytes[mpos + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
-            && bytes[mpos + 3] == 0
-        {
-            if let Some(value) = View::f64_le_at(bytes, mpos - 8).filter(|v| v.is_finite()) {
-                return Some((value, None));
-            }
-        }
-    }
-    for tlen in (JDIM_TAIL_MIN_ZERO_LEN..=JDIM_TAIL_MAX_ZERO_LEN).step_by(2) {
-        let Some(end) = len.checked_sub(tlen) else {
-            break;
-        };
-        if end < 20 {
-            break;
-        }
-        if bytes[end] > 3
-            || bytes[end + 1..end + 4] != [0, 0, 0]
-            || bytes[end + 4..].iter().any(|byte| *byte != 0)
-        {
-            continue;
-        }
-        let mpos = end - 4;
-        if bytes[mpos..mpos + 2] == JDIM_MARKER
-            && matches!(bytes[mpos + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
-            && bytes[mpos + 3] == 0
-        {
-            if let Some(value) = View::f64_le_at(bytes, mpos - 8).filter(|v| v.is_finite()) {
-                return Some((value, None));
-            }
-        }
-        let floor = end
-            .checked_sub(JDIM_TAIL_MAX_BACKSCAN)
-            .unwrap_or(16)
-            .max(16);
-        let Some(mut scan) = end.checked_sub(6) else {
-            continue;
-        };
-        while scan >= floor {
-            if bytes[scan..scan + 2] == JDIM_MARKER
-                && matches!(bytes[scan + 2], JDIM_TAIL_KIND_PLAIN | JDIM_TAIL_KIND_ALT)
-            {
-                let flags = bytes[scan + 3];
-                if flags != 0 && (flags & !JDIM_TAIL_KNOWN_BITS) == 0 {
-                    let mut comment = None;
-                    if parse_jdim_tail_strings(ctx, bytes, scan + 4, end, flags, &mut comment) {
-                        if let Some(value) =
-                            View::f64_le_at(bytes, scan - 8).filter(|v| v.is_finite())
-                        {
-                            return Some((value, comment));
-                        }
-                    }
-                }
-            }
-            if scan == 0 {
-                break;
-            }
-            scan -= 1;
-        }
-    }
-    None
-}
-
-fn parse_jdim_tail_strings(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    mut at: usize,
-    end: usize,
-    flags: u8,
-    comment: &mut Option<String>,
-) -> bool {
-    *comment = None;
-    for bit in JDIM_TAIL_STR_ORDER {
-        if flags & bit == 0 {
-            continue;
-        }
-        let Some((raw, next)) = bytes.get(..end).and_then(|tail| counted_span(tail, at, 2)) else {
-            return false;
-        };
-        let units = raw.len() / 2;
-        if units == 0 || units > MAX_JDIM_STR_UNITS {
-            return false;
-        }
-        let Ok(text) = ctx.utf16le_text(raw, units, false, "Solid Edge dimension string") else {
-            return false;
-        };
-        if bit == JDIM_TAIL_COMMENT_BIT && !text.is_empty() {
-            *comment = Some(text);
-        }
-        at = next;
-    }
-    at == end
 }
 
 fn parse_name_manager(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameEntry>, String> {

@@ -3,11 +3,10 @@
 
 use super::{
     axis_construction, features, picks, signed, Angle, Construction, Context, FeatureOperation,
-    Length, NativeOptions, Reading, Source,
+    Length, Reading, Source,
 };
 use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep, Transformation};
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
-use std::collections::BTreeMap;
 
 pub(super) fn move_face(
     source: &Source<'_>,
@@ -47,14 +46,11 @@ pub(super) fn move_face(
             .account(&["direction", "axis", "translationDistance", "angle"]);
         return Ok(FeatureOperation::Offset(Box::new(Offset {
             sets: vec![OffsetSet {
-                faces,
                 distance: Some(distance),
+                ..OffsetSet::new(faces)
             }],
-            result: OffsetResult::Move {},
-            join: None,
-            face_meeting: None,
             native_options: source.unread(),
-            source_settings: NativeOptions::new(),
+            ..Offset::new(OffsetResult::Move {})
         })));
     }
     let key = match mode {
@@ -84,14 +80,10 @@ pub(super) fn move_face(
     } else {
         source.usage.account(&["axis", "angle", "offsetDistance"]);
         TransformStep::Translate {
-            direction: Construction {
-                resolved: axis_construction(&axis)?.resolved.map(|a| a.direction),
-                inputs: Vec::new(),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved_in: BTreeMap::new(),
-            },
+            direction: Construction::new(
+                Vec::new(),
+                axis_construction(&axis)?.resolved.map(|a| a.direction),
+            ),
             distance: Some(signed(
                 source,
                 "translationDistance",
@@ -107,13 +99,14 @@ pub(super) fn move_face(
     };
     source.usage.account(&[key]);
     Ok(FeatureOperation::MoveFaces(Box::new(MoveFaces {
-        faces,
-        transformation: Transformation {
-            steps: vec![step],
-            resolved: None,
-        },
         native_options: source.unread(),
-        source_settings: NativeOptions::new(),
+        ..MoveFaces::new(
+            faces,
+            Transformation {
+                steps: vec![step],
+                ..Transformation::new()
+            },
+        )
     })))
 }
 

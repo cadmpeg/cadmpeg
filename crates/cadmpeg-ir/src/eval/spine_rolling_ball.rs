@@ -10,13 +10,16 @@ use std::collections::HashMap;
 
 use super::admission;
 use super::admit_point;
+use super::canal::section_turn;
 use super::edge_range::closure;
+use super::foot::{surface_foot, FootAxis, FootSearch, SecondOrderJet};
 use super::minor_circular_arc_point;
 use super::model_curve_differential_by_id_inner;
 use super::normal_pair::NormalPair;
 use super::offset;
 use super::surface_first_order;
 use super::surface_jet;
+use super::swept::{SweepMotion, SweptSurface};
 use super::EvaluationFailure;
 use super::UNREACHED_POINT;
 use crate::geometry::analytic::Nappe;
@@ -25,8 +28,11 @@ use crate::geometry::nurbs::NurbsSurface;
 use crate::geometry::surface_payloads::BlendSurfacePayload;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::{CurveId, SurfaceId};
+use crate::math::natural_cubic::second_derivatives;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
+use crate::scalar::FiniteReal;
+use crate::topology::ParameterInterval;
 use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::convert::f64_from_index;
 
@@ -36,6 +42,20 @@ const SECTION_RESIDUAL: f64 = 1.0e-10;
 const SECTION_PLANE_RESIDUAL: f64 = 1.0e-7;
 const SECTION_MIN_DETERMINANT: f64 = 1.0e-12;
 const INTERSECTION_MIN_DETERMINANT: f64 = 1.0e-9;
+/// Steps of an intersection solve in which each foot on a rolling ball is itself
+/// a section solve.
+const BALL_INTERSECTION_ITERATIONS: usize = 16;
+/// Distance in millimetres from a ball's contact to another surface within which
+/// the ball touches that surface.
+const RAIL_DISTANCE: f64 = 1.0e-8;
+/// Pairs of support sides on which a ball can roll.
+const BALL_STARTS: usize = 4;
+/// Fraction of the radius within which one pair of support sides must fit a
+/// point, and by which it must fit better than each other pair, before the solve
+/// tries it first for later points.
+const BALL_SIDE_MARGIN: f64 = 1.0e-3;
+/// Sine of the angle between two directions below which they count as parallel.
+const PARALLEL_SINE: f64 = 1.0e-6;
 const NURBS_ITERATIONS: usize = 32;
 const SPINE_SEARCH_STEPS: usize = 128;
 const SPINE_BISECTIONS: usize = 48;
@@ -584,33 +604,466 @@ pub fn surface_intersection_point_near<'surface>(
     seed: Point3,
     beside: Point3,
 ) -> Result<Option<(Point3, Vector3)>, EvaluationFailure<Point3>> {
-    let supports = supports.map(|geometry| {
+    let mut supports = supports.map(|geometry| {
         let mut support = Support::from_section(admission, geometry.into());
         support.nappe = support.nappe_at(beside);
         support
     });
-    Ok(intersection_point_with_tangent(supports, seed)?
-        .and_then(|(point, tangent)| tangent.map(|tangent| (point, tangent))))
+    Ok(intersection_point_with_tangent(
+        SECTION_ITERATIONS,
+        |side, point| supports[side].foot_and_normal(point),
+        seed,
+    )?
+    .and_then(|(point, tangent)| tangent.map(|tangent| (point, tangent))))
+}
+
+/// Two surfaces of a model under successive intersection solves. Each solve
+/// starts its searches from the parameters of the previous one, so that seeds
+/// along one curve do not scan the surfaces again.
+pub struct SurfaceIntersection<'surface, 'ctx, 'arena> {
+    admission: admission::EvaluationAdmission<'ctx, 'arena>,
+    operands: [Operand<'surface, 'ctx, 'arena>; 2],
+    /// The operand that is a rolling ball and the side of it that rolls on the
+    /// other operand, once a point has shown it.
+    rail: Option<(usize, usize)>,
+    /// Whether a point has shown that the surfaces cross.
+    crosses: bool,
+}
+
+impl<'surface, 'ctx, 'arena> SurfaceIntersection<'surface, 'ctx, 'arena> {
+    /// The pair of `surfaces`. A constant circular blend without a solved
+    /// carrier is read as the envelope of its ball; another surface is read as
+    /// [`support_geometry`] reads it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the admission failure, or `NoValue` for a missing carrier.
+    pub fn of_model(
+        admission: admission::EvaluationAdmission<'ctx, 'arena>,
+        index: &crate::index::ModelIndex<'surface>,
+        surfaces: &[SurfaceId; 2],
+    ) -> Result<Self, EvaluationFailure<Point3>> {
+        let [first, second] = surfaces;
+        Ok(Self {
+            admission,
+            operands: [
+                Operand::of_model(admission, index, first)?,
+                Operand::of_model(admission, index, second)?,
+            ],
+            rail: None,
+            crosses: false,
+        })
+    }
+
+    /// Whether one of the surfaces is read as the envelope of a rolling ball.
+    #[must_use]
+    pub fn has_rolling_ball(&self) -> bool {
+        self.operands
+            .iter()
+            .any(|operand| matches!(operand, Operand::Ball(_)))
+    }
+
+    /// The point on both surfaces nearest `seed`: the ball's contact where a ball
+    /// rolls on the other surface, and otherwise the intersection. `None` when
+    /// the solve does not converge or the surfaces meet tangentially elsewhere.
+    ///
+    /// # Errors
+    ///
+    /// Returns the admission failure, or `NoValue` for a support that has no
+    /// normal.
+    pub fn point_near(
+        &mut self,
+        seed: Point3,
+    ) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
+        if let Some((operand, side)) = self.rail {
+            return self.rail_contact(operand, side, seed);
+        }
+        if !self.crosses {
+            for (operand, side) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let contact = match self.rail_contact(operand, side, seed) {
+                    Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => None,
+                    contact => contact?,
+                };
+                if contact.is_some() {
+                    self.rail = Some((operand, side));
+                    return Ok(contact);
+                }
+            }
+        }
+        let iterations = if self.has_rolling_ball() {
+            BALL_INTERSECTION_ITERATIONS
+        } else {
+            SECTION_ITERATIONS
+        };
+        let (admission, operands) = (self.admission, &mut self.operands);
+        let crossing = intersection_point_with_tangent(
+            iterations,
+            |side, point| {
+                admission.model_step()?;
+                operands[side].foot_and_normal(point)
+            },
+            seed,
+        )?
+        .and_then(|(point, tangent)| tangent.map(|_| point));
+        self.crosses |= crossing.is_some();
+        Ok(crossing)
+    }
+
+    /// The contact on `side` of the ball `operand` in the section that holds
+    /// `seed`, where that contact touches the other operand. Two surface records
+    /// can state one support, so the geometry decides and not the identity.
+    fn rail_contact(
+        &mut self,
+        operand: usize,
+        side: usize,
+        seed: Point3,
+    ) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
+        let [first, second] = &mut self.operands;
+        let (ball, other) = if operand == 0 {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        let Operand::Ball(ball) = ball else {
+            return Ok(None);
+        };
+        self.admission.model_step()?;
+        let Some(section) = ball.section_near(seed, Some(side))? else {
+            return Ok(None);
+        };
+        let contact = section.contacts[side];
+        let (Some(arm), Some((foot, normal))) = (
+            unit(difference(contact, section.center)),
+            other.foot_and_normal(contact)?,
+        ) else {
+            return Ok(None);
+        };
+        Ok((difference(contact, foot).norm() <= RAIL_DISTANCE
+            && normal.cross(arm).norm() <= PARALLEL_SINE)
+            .then_some(contact))
+    }
+}
+
+/// One surface of an intersection solve.
+enum Operand<'surface, 'ctx, 'arena> {
+    Surface(Box<Support<'surface, 'ctx, 'arena>>),
+    Ball(Box<RollingBall<'surface, 'ctx, 'arena>>),
+}
+
+impl<'surface, 'ctx, 'arena> Operand<'surface, 'ctx, 'arena> {
+    fn of_model(
+        admission: admission::EvaluationAdmission<'ctx, 'arena>,
+        index: &crate::index::ModelIndex<'surface>,
+        surface: &SurfaceId,
+    ) -> Result<Self, EvaluationFailure<Point3>> {
+        let support = |surface: &SurfaceId| {
+            support_geometry(admission, index, surface)
+                .map(|geometry| Support::from_section(admission, geometry))
+        };
+        Ok(match constant_blend(admission, index, surface)? {
+            Some(([first, second], radius)) => Self::Ball(Box::new(RollingBall {
+                supports: [support(first)?, support(second)?],
+                radius,
+                starts: [None; 3],
+            })),
+            None => Self::Surface(Box::new(support(surface)?)),
+        })
+    }
+
+    fn foot_and_normal(
+        &mut self,
+        point: Point3,
+    ) -> Result<Option<(Point3, Vector3)>, EvaluationFailure<Point3>> {
+        match self {
+            Self::Surface(support) => support.foot_and_normal(point),
+            Self::Ball(ball) => {
+                let Some(section) = ball.section_near(point, None)? else {
+                    return Ok(None);
+                };
+                Ok(unit(difference(point, section.center))
+                    .map(|outward| (offset(section.center, &[(ball.radius, outward)]), outward)))
+            }
+        }
+    }
+}
+
+/// A ball of constant radius that rolls on two supports.
+struct RollingBall<'surface, 'ctx, 'arena> {
+    supports: [Support<'surface, 'ctx, 'arena>; 2],
+    radius: f64,
+    /// The sides of the supports that last fitted a point clearly best, as an
+    /// index of the starts of [`RollingBall::start_at`], for each anchor and for
+    /// no anchor.
+    starts: [Option<usize>; 3],
+}
+
+/// The search parameters of the two supports of a ball.
+type SupportParameters = [Option<[f64; 2]>; 2];
+
+/// A section solved for one pair of support sides.
+struct BallFit {
+    /// Distance of the point from the section's contact or from its ball.
+    miss: f64,
+    section: RollingBallSection,
+    parameters: SupportParameters,
+}
+
+impl RollingBall<'_, '_, '_> {
+    /// The section whose plane holds `point`, or holds it through the contact
+    /// on the support `anchor`. The pair of support sides that last fitted a
+    /// point clearly best is tried first. Where it does not fit `point`, the
+    /// solve tries every pair and takes the section that passes nearest `point`,
+    /// and keeps the last pair where no other pair is clearly nearer. Balls on
+    /// both sides of a support touch at its contact, so a point there does not
+    /// settle the side.
+    fn section_near(
+        &mut self,
+        point: Point3,
+        anchor: Option<usize>,
+    ) -> Result<Option<RollingBallSection>, EvaluationFailure<Point3>> {
+        let mode = anchor.unwrap_or(2);
+        let margin = BALL_SIDE_MARGIN * self.radius;
+        let entry = self.parameters();
+        let mut fits: [Option<BallFit>; BALL_STARTS] = [const { None }; BALL_STARTS];
+        let hint = self.starts[mode];
+        if let Some(start) = hint {
+            let fit = self.fit_from(start, point, anchor)?;
+            if let Some(fit) = fit {
+                if fit.miss <= margin {
+                    return Ok(Some(fit.section));
+                }
+                fits[start] = Some(fit);
+            }
+        }
+        for support in &mut self.supports {
+            support.nappe = support.nappe.or_else(|| support.nappe_at(point));
+        }
+        let mut runner_up = f64::INFINITY;
+        let mut best: Option<(usize, f64)> = None;
+        for (start, fit) in fits.iter_mut().enumerate() {
+            if hint != Some(start) {
+                self.set_parameters(entry);
+                *fit = self.fit_from(start, point, anchor)?;
+            }
+            let Some(miss) = fit.as_ref().map(|fit| fit.miss) else {
+                continue;
+            };
+            match best {
+                Some((_, nearest)) if miss >= nearest => runner_up = runner_up.min(miss),
+                previous => {
+                    runner_up = previous.map_or(f64::INFINITY, |(_, nearest)| nearest);
+                    best = Some((start, miss));
+                }
+            }
+        }
+        let Some((nearest, miss)) = best else {
+            self.set_parameters(entry);
+            return Ok(None);
+        };
+        if miss <= margin && runner_up.is_finite() && runner_up - miss > margin {
+            self.starts[mode] = Some(nearest);
+        }
+        let kept = self.starts[mode]
+            .filter(|start| {
+                fits[*start]
+                    .as_ref()
+                    .is_some_and(|fit| fit.miss <= miss + margin)
+            })
+            .unwrap_or(nearest);
+        Ok(fits[kept].take().map(|fit| {
+            self.set_parameters(fit.parameters);
+            fit.section
+        }))
+    }
+
+    /// The section solved from `start`, or `None` where that pair of support
+    /// sides has none.
+    fn fit_from(
+        &mut self,
+        start: usize,
+        point: Point3,
+        anchor: Option<usize>,
+    ) -> Result<Option<BallFit>, EvaluationFailure<Point3>> {
+        let section = match self.section_from(start, point, anchor) {
+            Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => None,
+            section => section?,
+        };
+        Ok(section.map(|section| BallFit {
+            miss: match anchor {
+                Some(side) => difference(section.contacts[side], point).norm(),
+                None => (difference(point, section.center).norm() - self.radius).abs(),
+            },
+            section,
+            parameters: self.parameters(),
+        }))
+    }
+
+    fn parameters(&self) -> SupportParameters {
+        self.supports.each_ref().map(|support| support.parameters)
+    }
+
+    fn set_parameters(&mut self, parameters: SupportParameters) {
+        for (support, parameters) in self.supports.iter_mut().zip(parameters) {
+            support.parameters = parameters;
+        }
+    }
+
+    fn section_from(
+        &mut self,
+        start: usize,
+        point: Point3,
+        anchor: Option<usize>,
+    ) -> Result<Option<RollingBallSection>, EvaluationFailure<Point3>> {
+        let Some(center) = self.start_at(start, point, anchor)? else {
+            return Ok(None);
+        };
+        let [first, second] = &mut self.supports;
+        let (Some(first_foot), Some(second_foot)) =
+            (first.closest_foot(center)?, second.closest_foot(center)?)
+        else {
+            return Ok(None);
+        };
+        // Parallel arms leave the section plane undefined.
+        let Some(tangent) = NormalPair::from_contacts(center, [first_foot, second_foot])
+            .map(|(normals, _)| normals.cross())
+            .filter(|cross| cross.norm() > PARALLEL_SINE)
+        else {
+            return Ok(None);
+        };
+        Ok(anchored_rolling_ball_section(
+            |side, position| {
+                let support = &mut self.supports[side];
+                support.admission.model_step()?;
+                support.closest_foot(position)
+            },
+            center,
+            point,
+            anchor,
+            tangent,
+            self.radius,
+        )?
+        .filter(|section| hold_contacts(&self.supports, section)))
+    }
+
+    /// The first estimate of the ball center near `point`. Bit 0 and bit 1 of
+    /// `start` select the side of each support. With an anchor or an edge
+    /// support, one surface places the ball and bit 0 selects its side.
+    fn start_at(
+        &mut self,
+        start: usize,
+        point: Point3,
+        anchor: Option<usize>,
+    ) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
+        let reach = |bit: usize| {
+            if start & bit == 0 {
+                self.radius
+            } else {
+                -self.radius
+            }
+        };
+        let [first_reach, second_reach] = [reach(1), reach(2)];
+        let placing = anchor.or_else(|| {
+            self.supports
+                .iter()
+                .position(|support| support.edge.is_some())
+                .map(|edge| 1 - edge)
+        });
+        if let Some(side) = placing {
+            if start & 2 != 0 {
+                return Ok(None);
+            }
+            return Ok(self.supports[side]
+                .foot_and_normal(point)?
+                .map(|(foot, normal)| offset(foot, &[(first_reach, normal)])));
+        }
+        let [first, second] = &mut self.supports;
+        let (Some((first_foot, first_normal)), Some((second_foot, second_normal))) = (
+            first.foot_and_normal(point)?,
+            second.foot_and_normal(point)?,
+        ) else {
+            return Ok(None);
+        };
+        // The center lies one radius from the tangent plane at each foot, in the
+        // plane through the point that both normals span.
+        let cosine = first_normal.dot(second_normal);
+        let determinant = 1.0 - cosine * cosine;
+        if determinant < SECTION_MIN_DETERMINANT {
+            return Ok(None);
+        }
+        let first_lift = first_reach - difference(point, first_foot).dot(first_normal);
+        let second_lift = second_reach - difference(point, second_foot).dot(second_normal);
+        Ok(Some(offset(
+            point,
+            &[
+                (
+                    (first_lift - cosine * second_lift) / determinant,
+                    first_normal,
+                ),
+                (
+                    (second_lift - cosine * first_lift) / determinant,
+                    second_normal,
+                ),
+            ],
+        )))
+    }
+}
+
+/// The supports and the radius of the constant circular blend that `surface`
+/// states without a solved carrier. A blend of zero radius is an edge.
+fn constant_blend<'ir>(
+    admission: admission::EvaluationAdmission<'_, '_>,
+    index: &crate::index::ModelIndex<'ir>,
+    surface: &SurfaceId,
+) -> Result<Option<([&'ir SurfaceId; 2], f64)>, EvaluationFailure<Point3>> {
+    let solved = index
+        .surfaces(surface.as_str(), admission)
+        .map_err(EvaluationFailure::from)?
+        .is_some_and(|owner| owner.geometry.solved().is_some());
+    let procedural = index
+        .procedural_surface_for_surface(surface.as_str(), admission)
+        .map_err(EvaluationFailure::from)?;
+    let Some(crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Blend(payload)) =
+        procedural.map(crate::geometry::ProceduralSurface::definition)
+    else {
+        return Ok(None);
+    };
+    let (BlendRadiusLaw::Constant { signed_radius }, [Some(first), Some(second)]) =
+        (payload.radius(), payload.supports())
+    else {
+        return Ok(None);
+    };
+    let radius = signed_radius.get().abs();
+    Ok(
+        (!solved && radius > 0.0 && *payload.cross_section() == BlendCrossSection::Circular)
+            .then_some(([&first.surface, &second.surface], radius)),
+    )
 }
 
 fn intersection_point(
-    supports: [Support<'_, '_, '_>; 2],
+    mut supports: [Support<'_, '_, '_>; 2],
     seed: Point3,
 ) -> Result<Option<Point3>, EvaluationFailure<Point3>> {
-    Ok(intersection_point_with_tangent(supports, seed)?.map(|(point, _)| point))
+    Ok(intersection_point_with_tangent(
+        SECTION_ITERATIONS,
+        |side, point| supports[side].foot_and_normal(point),
+        seed,
+    )?
+    .map(|(point, _)| point))
 }
 
+/// The point and optional unit tangent of the intersection of two surfaces
+/// nearest `seed`, within `iterations` steps. `foot` gives the closest point and
+/// the unit normal of one of the surfaces.
 fn intersection_point_with_tangent(
-    mut supports: [Support<'_, '_, '_>; 2],
+    iterations: usize,
+    mut foot: impl FnMut(usize, Point3) -> Result<Option<(Point3, Vector3)>, EvaluationFailure<Point3>>,
     seed: Point3,
 ) -> Result<Option<(Point3, Option<Vector3>)>, EvaluationFailure<Point3>> {
     let mut point = seed;
-    for _ in 0..SECTION_ITERATIONS {
-        let [first_support, second_support] = &mut supports;
-        let (Some((first, first_normal)), Some((second, second_normal))) = (
-            first_support.foot_and_normal(point)?,
-            second_support.foot_and_normal(point)?,
-        ) else {
+    for _ in 0..iterations {
+        let (Some((first, first_normal)), Some((second, second_normal))) =
+            (foot(0, point)?, foot(1, point)?)
+        else {
             return Ok(None);
         };
         let normals = NormalPair::new([first_normal, second_normal]);
@@ -744,7 +1197,7 @@ fn section_parameter(section: RollingBallSection, point: Point3) -> Option<f64> 
     let axis = unit(normal)?;
     let sweep = normal.norm().portable_atan2(first.dot(second));
     let angle = axis.dot(first.cross(arm)).portable_atan2(first.dot(arm));
-    (sweep > 0.0).then_some(angle / sweep)
+    (sweep > 0.0).then(|| section_turn(angle, sweep, 0.5))
 }
 
 fn unwrapped(parameters: &[f64], period: f64) -> Vec<f64> {
@@ -837,26 +1290,21 @@ pub fn support_geometry<'ir>(
         .map_err(EvaluationFailure::from)?
         .ok_or(EvaluationFailure::NoValue)?;
     if owner.geometry.solved().is_none() {
-        use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition as Definition;
-        let mut definition = procedural.map(crate::geometry::ProceduralSurface::definition);
-        let mut distance = 0.0;
-        if let Some(Definition::Offset(payload)) = definition {
-            distance = payload.distance().get();
-            definition = index
-                .procedural_surface_for_surface(payload.support().as_str(), admission)
-                .map_err(EvaluationFailure::from)?
-                .map(crate::geometry::ProceduralSurface::definition);
-        }
-        if let Some(Definition::LinearSweep(payload)) = definition {
+        if let Some(SweptSurface {
+            directrix,
+            motion: SweepMotion::Line(direction),
+            offset: distance,
+        }) = SweptSurface::of(index, surface)
+        {
             let curve = index
-                .curves(payload.directrix().as_str(), admission)
+                .curves(directrix.as_str(), admission)
                 .map_err(EvaluationFailure::from)?
                 .and_then(|curve| curve.geometry.solved())
                 .ok_or(EvaluationFailure::NoValue)?;
             return Ok(SectionSupport::Sweep {
                 geometry: &owner.geometry,
                 curve,
-                direction: unit(payload.direction().get()).ok_or(EvaluationFailure::NoValue)?,
+                direction: unit(direction).ok_or(EvaluationFailure::NoValue)?,
                 distance,
             });
         }
@@ -921,10 +1369,13 @@ fn sweep_foot(
                 }
                 _ => ([0.0, std::f64::consts::TAU], true),
             };
+            let interval =
+                ParameterInterval::new(domain).map_err(|_| EvaluationFailure::NoValue)?;
+            let along = FootAxis::over(interval, closed);
             let descended = match previous {
-                Some(start) => descend_to_sweep_foot(
-                    admission, curve, direction, point, domain, closed, start,
-                )?,
+                Some(start) => {
+                    descend_to_sweep_foot(admission, curve, direction, point, along, start)?
+                }
                 None => None,
             };
             if let Some(parameter) = descended {
@@ -943,9 +1394,8 @@ fn sweep_foot(
                         start = u;
                     }
                 }
-                let Some(parameter) = descend_to_sweep_foot(
-                    admission, curve, direction, point, domain, closed, start,
-                )?
+                let Some(parameter) =
+                    descend_to_sweep_foot(admission, curve, direction, point, along, start)?
                 else {
                     return Ok(None);
                 };
@@ -972,51 +1422,53 @@ fn descend_to_sweep_foot(
     curve: &SolvedCurveGeometry,
     direction: Vector3,
     point: Point3,
-    domain: [f64; 2],
-    closed: bool,
+    along: FootAxis,
     start: f64,
 ) -> Result<Option<f64>, EvaluationFailure<Point3>> {
-    let project = |v: Vector3| v - super::scale_vector(direction, v.dot(direction));
-    let state = |t: f64| -> Result<(f64, f64, f64), EvaluationFailure<Point3>> {
-        let p = super::decode::curve_point_solved(admission, curve, t)?.get();
-        let tangent = project(
-            super::curve_tangent_solved(admission, curve, t)
-                .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
-                .get(),
-        );
-        let acceleration = project(
-            super::curve_second_derivative_solved(admission, curve, t)
-                .map_err(|failure| failure.map(|()| UNREACHED_POINT))?
-                .get(),
-        );
-        let arm = project(difference(p, point));
-        Ok((
-            arm.dot(tangent),
-            tangent.dot(tangent) + arm.dot(acceleration),
-            tangent.norm(),
-        ))
+    let arm = |parameter: f64| -> Result<Vector3, EvaluationFailure<Point3>> {
+        let place = super::decode::curve_point_solved(admission, curve, parameter)?;
+        Ok(difference(point, place.get()))
     };
-    let mut t = start;
-    for _ in 0..NURBS_ITERATIONS {
-        let (slope, curvature, _) = state(t)?;
-        if curvature == 0.0 {
-            return Ok(None);
-        }
-        let next = t - slope / curvature;
-        let next = if closed && (next < domain[0] || next > domain[1]) {
-            domain[0] + (next - domain[0]).rem_euclid(domain[1] - domain[0])
-        } else {
-            next.clamp(domain[0], domain[1])
-        };
-        if next == t {
-            break;
-        }
-        t = next;
-    }
-    let (slope, curvature, speed) = state(t)?;
+    let bend = |parameter: f64| {
+        super::curve_second_derivative_solved(admission, curve, parameter)
+            .map_err(|failure| failure.map(|()| UNREACHED_POINT))
+    };
+    let (Some(direction), Some(start), Some(moved)) = (
+        FiniteVector3::new(direction),
+        FiniteReal::new(start),
+        FiniteReal::new(arm(start)?.dot(direction)),
+    ) else {
+        return Ok(None);
+    };
+    let search = FootSearch {
+        axes: [along, FootAxis::Free],
+        steps: NURBS_ITERATIONS,
+        trials: 16,
+        reach: 0.0,
+    };
+    let foot = surface_foot(&search, point, [start, moved], |[along, moved], _| {
+        let place = super::decode::curve_point_solved(admission, curve, along.get())?.get();
+        let tangent = super::curve_tangent_solved(admission, curve, along.get())
+            .map_err(|failure| failure.map(|()| UNREACHED_POINT))?;
+        let bend = bend(along.get())?;
+        let place = place.translated(direction.get(), moved.get());
+        Ok::<_, EvaluationFailure<Point3>>(FinitePoint3::new(place).map(|point| SecondOrderJet {
+            point,
+            partials: Some([tangent, direction]),
+            second: Some([bend, FiniteVector3::ZERO, FiniteVector3::ZERO]),
+            noise: 0.0,
+        }))
+    })?;
+    let Some((foot, [tangent, _])) = foot.and_then(|foot| Some((foot, foot.partials?))) else {
+        return Ok(None);
+    };
+    let project = |v: Vector3| v - super::scale_vector(direction.get(), v.dot(direction.get()));
+    let parameter = foot.parameters[0].get();
+    let (arm, tangent) = (project(arm(parameter)?), project(tangent.get()));
+    let curvature = tangent.dot(tangent) - arm.dot(project(bend(parameter)?.get()));
     Ok(
-        (slope.is_finite() && slope.abs() <= SECTION_RESIDUAL * speed && curvature > 0.0)
-            .then_some(t),
+        (arm.dot(tangent).abs() <= SECTION_RESIDUAL * tangent.norm() && curvature > 0.0)
+            .then_some(parameter),
     )
 }
 
@@ -1062,8 +1514,8 @@ fn supported_section(
     Ok(section.filter(|section| hold_contacts(&supports, section)))
 }
 
-/// The closest point on a NURBS surface and its parameters, refined by Gauss-Newton
-/// steps from `start` or from the nearest control point.
+/// The closest point on a NURBS surface and its parameters, from `start` or
+/// from the nearest control point.
 fn closest_nurbs_point(
     admission: admission::EvaluationAdmission<'_, '_>,
     geometry: &SurfaceGeometry,
@@ -1071,119 +1523,47 @@ fn closest_nurbs_point(
     point: Point3,
     start: Option<[f64; 2]>,
 ) -> Result<Option<(Point3, [f64; 2])>, EvaluationFailure<Point3>> {
-    let domain = |knots: &[f64]| Some([*knots.first()?, *knots.last()?]);
-    let (Some(u_domain), Some(v_domain)) = (
-        domain(nurbs.u_knots().as_slice()),
-        domain(nurbs.v_knots().as_slice()),
+    let nearest_pole = || nurbs.nearest_pole_parameters(point).map(|at| [at.u, at.v]);
+    let (Some(axes), Some([Some(u), Some(v)])) = (
+        FootAxis::over_nurbs(nurbs),
+        start
+            .or_else(nearest_pole)
+            .map(|at| at.map(FiniteReal::new)),
     ) else {
         return Ok(None);
     };
-    let nearest_pole = || nurbs.nearest_pole_parameters(point).map(|at| [at.u, at.v]);
-    let Some(mut uv) = start.or_else(nearest_pole) else {
-        return Ok(None);
+    let search = FootSearch {
+        axes,
+        steps: NURBS_ITERATIONS,
+        trials: 16,
+        reach: 0.0,
     };
-    let mut current = nurbs_foot(admission, geometry, point, uv)?;
-    for _ in 0..NURBS_ITERATIONS {
-        let Some(at) = current else {
-            return Ok(None);
+    let foot = surface_foot(&search, point, [u, v], |[u, v], _| {
+        let jet = match surface_jet(admission, geometry, u.get(), v.get()) {
+            Ok(jet) => jet,
+            Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => return Ok(None),
+            Err(failure) => return Err(failure),
         };
-        let Some(step) = at.step() else {
-            return Ok(None);
-        };
-        let target = [
-            (uv[0] + step[0]).clamp(u_domain[0], u_domain[1]),
-            (uv[1] + step[1]).clamp(v_domain[0], v_domain[1]),
-        ];
-        let moved =
-            (target[0] - uv[0]).abs() * at.du.norm() + (target[1] - uv[1]).abs() * at.dv.norm();
-        if moved <= SECTION_RESIDUAL * 0.01 {
-            return Ok(Some((at.foot, target)));
-        }
-        let mut scale = 1.0;
-        let accepted = loop {
-            let trial = [
-                uv[0] + (target[0] - uv[0]) * scale,
-                uv[1] + (target[1] - uv[1]) * scale,
-            ];
-            let found = nurbs_foot(admission, geometry, point, trial)?;
-            if let Some(found) = found {
-                if found.arm.norm() <= at.arm.norm() {
-                    break Some((trial, found));
-                }
-            }
-            scale /= 2.0;
-            if moved * scale <= SECTION_RESIDUAL * 0.01 {
-                break None;
-            }
-        };
-        let Some((trial, found)) = accepted else {
-            return Ok(Some((at.foot, uv)));
-        };
-        uv = trial;
-        current = Some(found);
+        Ok(Some(SecondOrderJet {
+            point: jet.point,
+            partials: present(jet.first)?,
+            second: present(jet.second)?,
+            noise: 0.0,
+        }))
+    })?;
+    Ok(foot
+        .filter(|foot| foot.settled)
+        .map(|foot| (foot.point.get(), foot.parameters.map(FiniteReal::get))))
+}
+
+fn present<T>(
+    partials: Result<T, EvaluationFailure<()>>,
+) -> Result<Option<T>, EvaluationFailure<Point3>> {
+    match partials {
+        Ok(partials) => Ok(Some(partials)),
+        Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(())) => Ok(None),
+        Err(failure) => Err(failure.map(|()| UNREACHED_POINT)),
     }
-    Ok(None)
-}
-
-struct NurbsFoot {
-    foot: Point3,
-    arm: Vector3,
-    du: Vector3,
-    dv: Vector3,
-    second: Option<[Vector3; 3]>,
-}
-
-impl NurbsFoot {
-    fn step(&self) -> Option<[f64; 2]> {
-        let (du, dv, arm) = (self.du, self.dv, self.arm);
-        let (right_u, right_v) = (arm.dot(du), arm.dot(dv));
-        let solve = |uu: f64, uv: f64, vv: f64| {
-            let determinant = uu * vv - uv * uv;
-            (uu > 0.0 && determinant > f64::EPSILON * uu * vv).then(|| {
-                [
-                    (vv * right_u - uv * right_v) / determinant,
-                    (uu * right_v - uv * right_u) / determinant,
-                ]
-            })
-        };
-        let (uu, uv, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));
-        self.second
-            .and_then(|[duu, duv, dvv]| {
-                solve(uu - arm.dot(duu), uv - arm.dot(duv), vv - arm.dot(dvv))
-            })
-            .or_else(|| solve(uu, uv, vv))
-    }
-}
-
-fn nurbs_foot(
-    admission: admission::EvaluationAdmission<'_, '_>,
-    geometry: &SurfaceGeometry,
-    point: Point3,
-    uv: [f64; 2],
-) -> Result<Option<NurbsFoot>, EvaluationFailure<Point3>> {
-    let jet = match surface_jet(admission, geometry, uv[0], uv[1]) {
-        Ok(jet) => jet,
-        Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(_)) => return Ok(None),
-        Err(failure) => return Err(failure),
-    };
-    let foot = jet.point.get();
-    let [du, dv] = match jet.first {
-        Ok(first) => first.map(FiniteVector3::get),
-        Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(())) => return Ok(None),
-        Err(failure) => return Err(failure.map(|()| UNREACHED_POINT)),
-    };
-    let second = match jet.second {
-        Ok(second) => Some(second.map(FiniteVector3::get)),
-        Err(EvaluationFailure::NoValue | EvaluationFailure::NonFinite(())) => None,
-        Err(failure) => return Err(failure.map(|()| UNREACHED_POINT)),
-    };
-    Ok(Some(NurbsFoot {
-        foot,
-        arm: difference(point, foot),
-        du,
-        dv,
-        second,
-    }))
 }
 
 enum SpineSeeds<'a> {
@@ -1235,7 +1615,8 @@ impl<'a> SpineSeeds<'a> {
 /// continuous curvature keeps a solved section smooth across the nodes.
 pub struct SmoothChart {
     parameters: Vec<f64>,
-    axes: [(Vec<f64>, Vec<f64>); 3],
+    points: Vec<[f64; 3]>,
+    curvatures: Vec<[f64; 3]>,
 }
 
 impl SmoothChart {
@@ -1258,72 +1639,48 @@ impl SmoothChart {
         if parameters.windows(2).any(|pair| pair[0] >= pair[1]) {
             return None;
         }
-        let coordinate = |select: fn(&Point3) -> f64| {
-            let values = points.iter().map(select).collect::<Vec<_>>();
-            let curvatures = natural_spline_curvatures(parameters, &values);
-            (values, curvatures)
-        };
+        let spans: Vec<_> = parameters
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .collect();
+        let points: Vec<_> = points.iter().copied().map(<[f64; 3]>::from).collect();
         Some(Self {
+            curvatures: second_derivatives(&spans, &points),
             parameters: parameters.to_vec(),
-            axes: [
-                coordinate(|p| p.x),
-                coordinate(|p| p.y),
-                coordinate(|p| p.z),
-            ],
+            points,
         })
     }
 
     fn sample(&self, u: f64) -> (Point3, Vector3) {
-        let [(x, dx), (y, dy), (z, dz)] = self
-            .axes
-            .each_ref()
-            .map(|(values, curvatures)| spline_value(&self.parameters, values, curvatures, u));
-        (Point3::new(x, y, z), Vector3::new(dx, dy, dz))
+        let parameters = &self.parameters;
+        let span = (parameters
+            .partition_point(|parameter| *parameter <= u)
+            .max(1)
+            - 1)
+        .min(parameters.len() - 2);
+        let width = parameters[span + 1] - parameters[span];
+        let after = (parameters[span + 1] - u) / width;
+        let before = (u - parameters[span]) / width;
+        let [values, curvatures] =
+            [&self.points, &self.curvatures].map(|lane| [lane[span], lane[span + 1]]);
+        let point = std::array::from_fn(|axis| {
+            after * values[0][axis]
+                + before * values[1][axis]
+                + ((after * after * after - after) * curvatures[0][axis]
+                    + (before * before * before - before) * curvatures[1][axis])
+                    * width
+                    * width
+                    / 6.0
+        });
+        let slope = std::array::from_fn(|axis| {
+            (values[1][axis] - values[0][axis]) / width
+                + ((3.0 * before * before - 1.0) * curvatures[1][axis]
+                    - (3.0 * after * after - 1.0) * curvatures[0][axis])
+                    * width
+                    / 6.0
+        });
+        (Point3::from(point), Vector3::from(slope))
     }
-}
-
-fn natural_spline_curvatures(parameters: &[f64], values: &[f64]) -> Vec<f64> {
-    let count = parameters.len();
-    let mut curvatures = vec![0.0; parameters.len()];
-    let mut upper = vec![0.0; parameters.len()];
-    let mut right = vec![0.0; parameters.len()];
-    for node in 1..count - 1 {
-        let before = parameters[node] - parameters[node - 1];
-        let after = parameters[node + 1] - parameters[node];
-        let slope_change =
-            (values[node + 1] - values[node]) / after - (values[node] - values[node - 1]) / before;
-        let pivot = 2.0 * (before + after) - before * upper[node - 1];
-        upper[node] = after / pivot;
-        right[node] = (6.0 * slope_change - before * right[node - 1]) / pivot;
-    }
-    for node in (1..count - 1).rev() {
-        curvatures[node] = right[node] - upper[node] * curvatures[node + 1];
-    }
-    curvatures
-}
-
-fn spline_value(parameters: &[f64], values: &[f64], curvatures: &[f64], u: f64) -> (f64, f64) {
-    let span = (parameters
-        .partition_point(|parameter| *parameter <= u)
-        .max(1)
-        - 1)
-    .min(parameters.len() - 2);
-    let width = parameters[span + 1] - parameters[span];
-    let after = (parameters[span + 1] - u) / width;
-    let before = (u - parameters[span]) / width;
-    let value = after * values[span]
-        + before * values[span + 1]
-        + ((after * after * after - after) * curvatures[span]
-            + (before * before * before - before) * curvatures[span + 1])
-            * width
-            * width
-            / 6.0;
-    let slope = (values[span + 1] - values[span]) / width
-        + ((3.0 * before * before - 1.0) * curvatures[span + 1]
-            - (3.0 * after * after - 1.0) * curvatures[span])
-            * width
-            / 6.0;
-    (value, slope)
 }
 
 fn rolling_ball_section(
@@ -1433,7 +1790,7 @@ mod tests {
     use crate::geometry::analytic::{ConeSurface, CylinderSurface, PlaneSurface};
     use crate::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
     use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
-    use crate::ids::CurveId;
+    use crate::ids::{CurveId, SurfaceId};
     use crate::math::{Point3, Vector3};
     use crate::units::FinitePoint3;
 
@@ -2591,5 +2948,236 @@ mod tests {
         assert!(((middle.x - low.x) - (high.x - middle.x)).abs() < 1.0e-7);
         assert!(((middle.y - low.y) - (high.y - middle.y)).abs() < 1.0e-7);
         assert!(SmoothChart::new(&[0.0, 0.0], &points[..2]).is_none());
+    }
+
+    #[test]
+    fn closest_nurbs_point_respects_evaluable_domain_on_unclamped_surface() {
+        let surface = NurbsSurface::new(
+            NurbsSurfaceAxis::new(1, vec![-10.0, 0.0, 1.0, 10.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsPoleGrid::Polynomial {
+                rows: vec![
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+                ],
+            },
+            false,
+        )
+        .unwrap();
+        let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface));
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = &geometry else {
+            panic!("unexpected branch");
+        };
+        let (foot, parameters) = closest_nurbs_point(
+            EvaluationAdmission::Standard,
+            &geometry,
+            nurbs,
+            Point3::new(10.0, 0.5, 0.0),
+            Some([0.5, 0.5]),
+        )
+        .unwrap()
+        .expect("unclamped surface foot should settle at evaluable boundary");
+        assert!((parameters[0] - 1.0).abs() < 1.0e-9, "{parameters:?}");
+        assert!(distance(foot, Point3::new(1.0, 0.5, 0.0)) < 1.0e-9);
+    }
+
+    #[test]
+    fn closest_nurbs_point_crosses_periodic_seam_and_slides_along_corner() {
+        let q = std::f64::consts::FRAC_PI_2;
+        let tau = std::f64::consts::TAU;
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let ring = [
+            (10.0, 0.0, 1.0),
+            (10.0, 10.0, w),
+            (0.0, 10.0, 1.0),
+            (-10.0, 10.0, w),
+            (-10.0, 0.0, 1.0),
+            (-10.0, -10.0, w),
+            (0.0, -10.0, 1.0),
+            (10.0, -10.0, w),
+            (10.0, 0.0, 1.0),
+        ];
+        let rows = ring
+            .iter()
+            .map(|&(x, y, _)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 5.0)])
+            .collect();
+        let weights = ring.iter().map(|&(_, _, wt)| vec![wt, wt]).collect();
+        let periodic = NurbsSurface::from_lanes(
+            NurbsSurfaceAxis::new(
+                2,
+                vec![
+                    0.0,
+                    0.0,
+                    0.0,
+                    q,
+                    q,
+                    2.0 * q,
+                    2.0 * q,
+                    3.0 * q,
+                    3.0 * q,
+                    tau,
+                    tau,
+                    tau,
+                ],
+                true,
+            ),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            crate::geometry::nurbs::NurbsSurfaceLanes::new(rows, Some(weights)),
+            false,
+        )
+        .unwrap();
+        let target = crate::eval::decode::nurbs_surface_point(
+            EvaluationAdmission::Standard,
+            &periodic,
+            tau - 0.1,
+            0.5,
+        )
+        .unwrap()
+        .get();
+        let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(periodic));
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) = &geometry else {
+            panic!("unexpected branch");
+        };
+        let (foot, parameters) = closest_nurbs_point(
+            EvaluationAdmission::Standard,
+            &geometry,
+            nurbs,
+            target,
+            Some([0.05, 0.5]),
+        )
+        .unwrap()
+        .expect("periodic seam foot");
+        assert!(
+            distance(foot, target) < 1.0e-9,
+            "foot={foot:?} target={target:?} params={parameters:?}"
+        );
+        assert!(
+            parameters[0] > std::f64::consts::PI,
+            "expected wrapped u near TAU - 0.1, got {}",
+            parameters[0]
+        );
+
+        let skew = NurbsSurface::new(
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsPoleGrid::Polynomial {
+                rows: vec![
+                    vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.8, 0.6, 0.0)],
+                    vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.8, 0.6, 0.0)],
+                ],
+            },
+            false,
+        )
+        .unwrap();
+        let skew_geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(skew));
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(skew_nurbs)) = &skew_geometry
+        else {
+            panic!("unexpected branch");
+        };
+        let (_, skew_params) = closest_nurbs_point(
+            EvaluationAdmission::Standard,
+            &skew_geometry,
+            skew_nurbs,
+            Point3::new(1.9, 0.3, 0.0),
+            Some([0.5, 0.5]),
+        )
+        .unwrap()
+        .expect("skew boundary foot");
+        assert!(
+            (skew_params[0] - 1.0).abs() < 1.0e-9 && (skew_params[1] - 0.9).abs() < 1.0e-9,
+            "expected (1.0, 0.9), got {skew_params:?}"
+        );
+    }
+
+    #[test]
+    fn support_geometry_unwraps_stacked_offsets_over_linear_sweep() {
+        use crate::document::CadIr;
+        use crate::geometry::analytic::LineCurve;
+        use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use crate::geometry::surface_payloads::{
+            LinearSweepSurfaceConstruction, OffsetSurfaceConstruction,
+        };
+        use crate::geometry::{Curve, CurveGeometry, ProceduralSurface, Surface};
+        use crate::ids::ProceduralSurfaceId;
+        use crate::index::ModelIndex;
+        use crate::scalar::FiniteReal;
+
+        let mut ir = CadIr::empty();
+        let directrix = CurveId::mint("test:ir:curve#directrix").unwrap();
+        ir.geometry.curves.push(Curve {
+            id: directrix.clone(),
+            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
+                    .unwrap(),
+            )),
+            parameter_range: None,
+            source_object: None,
+        });
+        let sweep_id = SurfaceId::mint("test:ir:surface#sweep").unwrap();
+        let sweep_proc = ProceduralSurfaceId::mint("test:ir:proc#sweep").unwrap();
+        ir.geometry.surfaces.push(Surface {
+            id: sweep_id.clone(),
+            geometry: SurfaceGeometry::Procedural {
+                construction: sweep_proc.clone(),
+                cache: None,
+            },
+            source_object: None,
+        });
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            sweep_proc,
+            ProceduralSurfaceDefinition::LinearSweep(
+                LinearSweepSurfaceConstruction::try_new(directrix, Vector3::new(0.0, 0.0, 1.0))
+                    .unwrap(),
+            ),
+            None,
+        ));
+        let inner_id = SurfaceId::mint("test:ir:surface#offset-1").unwrap();
+        let inner_proc = ProceduralSurfaceId::mint("test:ir:proc#offset-1").unwrap();
+        ir.geometry.surfaces.push(Surface {
+            id: inner_id.clone(),
+            geometry: SurfaceGeometry::Procedural {
+                construction: inner_proc.clone(),
+                cache: None,
+            },
+            source_object: None,
+        });
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            inner_proc,
+            ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+                sweep_id,
+                FiniteReal::new(0.5).unwrap(),
+            )),
+            None,
+        ));
+        let outer_id = SurfaceId::mint("test:ir:surface#offset-2").unwrap();
+        let outer_proc = ProceduralSurfaceId::mint("test:ir:proc#offset-2").unwrap();
+        ir.geometry.surfaces.push(Surface {
+            id: outer_id.clone(),
+            geometry: SurfaceGeometry::Procedural {
+                construction: outer_proc.clone(),
+                cache: None,
+            },
+            source_object: None,
+        });
+        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+            outer_proc,
+            ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+                inner_id,
+                FiniteReal::new(1.0).unwrap(),
+            )),
+            None,
+        ));
+        let index = ModelIndex::new_model_only(&ir);
+        let support =
+            super::support_geometry(EvaluationAdmission::Standard, &index, &outer_id).unwrap();
+        match support {
+            super::SectionSupport::Sweep { distance, .. } => {
+                assert!(
+                    (distance - 1.5).abs() < 1.0e-12,
+                    "expected total offset 1.5, got {distance}"
+                );
+            }
+            _ => panic!("expected 2-layer stacked offset over LinearSweep to unwrap to Sweep"),
+        }
     }
 }

@@ -9,9 +9,13 @@ use crate::loss::Diagnostics;
 use std::ops::Range;
 
 use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
-use crate::objects::{next_class_wrapper, UserdataDescriptor};
-use crate::settings::{plane, utf16_retained, CoordinateLane, MillimeterScale, Plane};
-use crate::wire::{scaled_coordinate, uuid, Uuid};
+use crate::class_wrapper::{
+    next_class_wrapper, userdata_records, UserdataDescriptor, UserdataSource,
+};
+use crate::settings::{
+    plane, scaled_coordinate, utf16_retained, CoordinateLane, MillimeterScale, Plane,
+};
+use crate::wire::{uuid, Uuid};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveAngle, PositiveReal};
 use cadmpeg_ir::units::FiniteVector;
@@ -1360,14 +1364,13 @@ pub(crate) fn apply_userdata(
         ..
     } = &mut dimension.definition
     {
-        if let Some(extra) =
-            userdata
-                .iter()
-                .filter_map(UserdataDescriptor::known)
-                .find(|userdata| {
-                    userdata.class_uuid == V5_ANGULAR_EXTRA
-                        && userdata.item_uuid == V5_ANGULAR_EXTRA
-                })
+        if let Some(extra) = userdata_records(
+            userdata,
+            V5_ANGULAR_EXTRA,
+            V5_ANGULAR_EXTRA,
+            UserdataSource::Any,
+        )
+        .next()
         {
             let (mut reader, _next, _minor) = anonymous(
                 data,
@@ -1392,10 +1395,8 @@ pub(crate) fn apply_userdata(
             reader.skip_remaining()?;
         }
     }
-    let Some(extra) = userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .find(|userdata| userdata.class_uuid == V5_DIM_EXTRA && userdata.item_uuid == V5_DIM_EXTRA)
+    let Some(extra) =
+        userdata_records(userdata, V5_DIM_EXTRA, V5_DIM_EXTRA, UserdataSource::Any).next()
     else {
         return Ok(());
     };
@@ -1498,8 +1499,8 @@ pub(crate) mod tests {
         V5_ANGULAR_EXTRA, V5_DIM_EXTRA, V5_LINEAR, V5_ORDINATE, V5_RADIAL,
     };
     use crate::chunks::{ArchiveVersion, BoundedReader};
-    use crate::objects::ClassUserdata;
-    use crate::objects::UserdataDescriptor;
+    use crate::class_wrapper::ClassUserdata;
+    use crate::class_wrapper::UserdataDescriptor;
     use crate::settings::MillimeterScale;
     use crate::test_support::test_dump::{anonymous_chunk, utf16_bytes};
     use crate::test_support::{push_counted_points, v2_annotation_payload};

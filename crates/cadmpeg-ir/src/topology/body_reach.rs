@@ -9,13 +9,16 @@ use cadmpeg_core::CodecError;
 use super::ShellMember;
 use crate::document::Topology;
 use crate::geometry::pcurve::{Pcurve, PcurveMetadata};
-use crate::geometry::{CompositeCurveSegments, CurveGeometry, SolvedCurveGeometry};
+use crate::geometry::{
+    CompositeCurveSegments, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    Surface, SurfaceGeometry,
+};
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
     SubdId, SurfaceId, VertexId,
 };
 use crate::index::records::TopologyRecords;
-use crate::index::FastBuildHasher;
 use crate::schema::EntitySchema;
 
 /// The identities of the records that a walk met.
@@ -95,6 +98,26 @@ impl<'a> UsedRecord<'a> {
     }
 }
 
+macro_rules! used_arenas {
+    ($apply:ident) => {
+        $apply!(
+            points Point,
+            surfaces Surface,
+            pcurves Pcurve,
+            curves Curve,
+            vertices Vertex,
+            edges Edge,
+            coedges Coedge,
+            loops Loop,
+            faces Face,
+            subds Subd,
+            shells Shell,
+            regions Region,
+            bodies Body
+        )
+    };
+}
+
 /// One index of a topology, shared by every body walked in it.
 ///
 /// A body uses its stated regions, their shells, faces, wire edges, free
@@ -112,6 +135,12 @@ impl<'a> BodyIndex<'a> {
     #[must_use]
     pub const fn new(geometry: &'a Topology) -> Self {
         Self(TopologyRecords::new(geometry))
+    }
+
+    /// The records of the topology.
+    #[must_use]
+    pub const fn records(&self) -> &TopologyRecords<'a> {
+        &self.0
     }
 
     /// Visits each record that `record` names below it. A record that names
@@ -227,6 +256,59 @@ impl<'a> BodyIndex<'a> {
         self.walk(start, |record| reached.insert(record.as_str()));
         reached
     }
+
+    /// The records that `starts` use, in the order of their arenas, with each
+    /// radial ring closed past the coedges left out. A coedge whose ring does
+    /// not lead back to the part names itself.
+    #[must_use]
+    pub fn part(&self, starts: impl IntoIterator<Item = UsedRecord<'a>>) -> Topology {
+        let mut met = Vec::new();
+        let mut reached = ReachedIds::default();
+        for start in starts {
+            self.walk(start, |record| {
+                let new = reached.insert(record.as_str());
+                if new {
+                    met.push(record);
+                }
+                new
+            });
+        }
+        let records = self.records();
+        let mut part = Topology::default();
+        macro_rules! copy {
+            ($($arena:ident $record:ident),*) => {$(
+                let mut held: Vec<_> = (met.iter())
+                    .filter_map(|record| match record {
+                        UsedRecord::$record(id) => records.$arena(id.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                held.sort_unstable_by_key(|record| std::ptr::from_ref(*record));
+                part.$arena = held.into_iter().cloned().collect();
+            )*};
+        }
+        used_arenas!(copy);
+        let mut left_out = Vec::new();
+        for coedge in &part.coedges {
+            let mut next = &coedge.radial_next;
+            while !reached.contains(next.as_str()) {
+                let Some(record) = records.coedges(next.as_str()) else {
+                    break;
+                };
+                reached.insert(record.id.as_str());
+                left_out.push((record.id.as_str(), &record.radial_next));
+                next = &record.radial_next;
+            }
+        }
+        super::radial_rings::close(&mut part.coedges, left_out);
+        let held: ReachedIds<'_> = met.iter().map(|record| record.as_str()).collect();
+        for coedge in &mut part.coedges {
+            if !held.contains(coedge.radial_next.as_str()) {
+                coedge.radial_next = coedge.id.clone();
+            }
+        }
+        part
+    }
 }
 
 pub(crate) fn composite_segments(geometry: &CurveGeometry) -> Option<&CompositeCurveSegments> {
@@ -284,6 +366,27 @@ pub fn is_self_contained(
     Ok(inside && held == reached.len())
 }
 
+/// Whether each surface and each curve of `reached` has a solved form, its own
+/// or the cache of its construction, that is not unknown.
+#[must_use]
+pub fn has_solved_geometry(geometry: &Topology, reached: &ReachedIds<'_>) -> bool {
+    let surface = |surface: &Surface| {
+        !matches!(
+            surface.geometry.solved(),
+            None | Some(SolvedSurfaceGeometry::Unknown { .. })
+        )
+    };
+    let curve = |curve: &Curve| {
+        !matches!(
+            curve.geometry.solved(),
+            None | Some(SolvedCurveGeometry::Unknown { .. })
+        )
+    };
+    let holds = |id: &str| reached.contains(id);
+    (geometry.surfaces.iter().filter(|at| holds(at.identity()))).all(surface)
+        && (geometry.curves.iter().filter(|at| holds(at.identity()))).all(curve)
+}
+
 pub(crate) fn select_where(geometry: &Topology, keep: impl Fn(&str) -> bool) -> Topology {
     let mut selected = Topology::default();
     macro_rules! copy {
@@ -299,6 +402,17 @@ pub(crate) fn select_where(geometry: &Topology, keep: impl Fn(&str) -> bool) -> 
 }
 
 impl Topology {
+    /// Each record that a body can use, and each body.
+    pub(crate) fn used_records(&self) -> impl Iterator<Item = UsedRecord<'_>> {
+        let records = std::iter::empty();
+        macro_rules! chain {
+            ($($arena:ident $record:ident),*) => {
+                records$(.chain(self.$arena.iter().map(|at| UsedRecord::$record(&at.id))))*
+            };
+        }
+        used_arenas!(chain)
+    }
+
     /// The records whose identities `keep` accepts, in the order of their
     /// arenas, with each radial ring closed past the coedges left out.
     #[must_use]
@@ -312,6 +426,31 @@ impl Topology {
                     .filter(|coedge| !keep(coedge.id.as_str()))
                     .map(|coedge| (coedge.id.as_str(), &coedge.radial_next)),
             );
+        }
+        subset
+    }
+
+    /// [`Self::subset`] with each surface and each curve that has a cached
+    /// construction in its solved form, and without references to source
+    /// objects.
+    #[must_use]
+    pub fn solved_subset(&self, keep: impl Fn(&str) -> bool) -> Self {
+        let mut subset = self.subset(keep);
+        for surface in &mut subset.surfaces {
+            surface.source_object = None;
+            if let SurfaceGeometry::Procedural { cache, .. } = &mut surface.geometry {
+                if let Some(cache) = cache.take() {
+                    surface.geometry = SurfaceGeometry::Solved(cache);
+                }
+            }
+        }
+        for curve in &mut subset.curves {
+            curve.source_object = None;
+            if let CurveGeometry::Procedural { cache, .. } = &mut curve.geometry {
+                if let Some(cache) = cache.take() {
+                    curve.geometry = CurveGeometry::Solved(cache);
+                }
+            }
         }
         subset
     }

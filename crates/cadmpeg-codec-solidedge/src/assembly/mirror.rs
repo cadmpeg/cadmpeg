@@ -18,7 +18,6 @@ use cadmpeg_ir::design::ops::assembly::{
     mirrored_placement, MirrorComponents, MirrorOrientation, MirrorPivot, MirrorResult,
     MirrorReversal,
 };
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, OccurrencePath, OrderedSelection, PathStep, PickContext, PickTarget, Picked,
     Picks, Selection, StepRef,
@@ -27,7 +26,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 
 use super::relations::Placements;
-use crate::features::feature_id;
+use crate::feature_list::feature_id;
 use crate::layout::{assembly_copy_header as header, assembly_copy_links as links};
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::reference_planes;
@@ -111,7 +110,8 @@ fn read_ext_ref_reversal(
         _ => return None,
     };
     let stored_seed =
-        super::placement(bytes, EXT_REF_ROTATION, EXT_REF_TRANSLATION, EXT_REF_UNIT).ok()?;
+        crate::placement::placement(bytes, EXT_REF_ROTATION, EXT_REF_TRANSLATION, EXT_REF_UNIT)
+            .ok()?;
     if !stored_seed.agrees_with(seed_transform, EPS_MIRROR_MM, EPS_MIRROR_ROT) {
         return None;
     }
@@ -133,16 +133,10 @@ fn read_ext_ref_reversal(
 
 fn component_pick(occurrence: &OccurrenceId) -> Picked {
     Picked {
-        target: PickTarget::Component,
-        context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(occurrence.clone()),
-            configuration: None,
-        }]))),
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        context: Some(PickContext::Occurrence(OccurrencePath(vec![
+            PathStep::new(StepRef::Occurrence(occurrence.clone())),
+        ]))),
+        ..Picked::new(PickTarget::Component)
     }
 }
 
@@ -222,36 +216,23 @@ fn read_mirror(
         copy_ids.push(copy_id);
         seed_picks.push(component_pick(&seed_placed.occurrence));
         results.push(MirrorResult {
-            occurrence: copy_placed.occurrence.clone(),
             orientation: (!opposite_hand).then_some(orientation),
+            ..MirrorResult::new(copy_placed.occurrence.clone())
         });
     }
-    let seeds: OrderedSelection = Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(seed_picks).ok()?),
-        native: None,
-    };
+    let seeds: OrderedSelection =
+        Selection::new(Anchor::Input, Picks::Named(Members::new(seed_picks).ok()?));
     let feature = Feature {
-        id: feature_id(object.id),
         name: (!name.is_empty()).then_some(name),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::MirrorComponents(Box::new(MirrorComponents {
-                seeds,
-                plane: plane_construction,
-                results,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
+        ..Feature::new(
+            feature_id(object.id),
+            FeatureDefinition::new(FeatureOperation::MirrorComponents(Box::new(
+                MirrorComponents {
+                    results,
+                    ..MirrorComponents::new(seeds, plane_construction)
+                },
+            ))),
+        )
     };
     Some(DecodedMirror {
         object: object.id,

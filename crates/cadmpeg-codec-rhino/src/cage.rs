@@ -7,7 +7,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 
 use crate::chunks::{chunk_at, ArchiveVersion};
-use crate::curves::GeometryError;
+use crate::geometry_error::GeometryError;
 use crate::mesh::MeshExpand;
 use crate::settings::MillimeterScale;
 use crate::wire::Uuid;
@@ -286,7 +286,7 @@ pub(crate) fn decode_at(
 mod tests {
     use super::{decode, ANONYMOUS};
     use crate::chunks::ArchiveVersion;
-    use crate::curves::GeometryError;
+    use crate::geometry_error::GeometryError;
     use crate::test_support::test_dump::crc_chunk;
 
     fn rational_cage_body() -> Vec<u8> {

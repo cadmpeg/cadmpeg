@@ -10,6 +10,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use super::paths::LocalOccurrencePaths;
 use crate::loss::F3dLossCode;
+use crate::xref::pose_rows;
 use cadmpeg_f3d_native::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignCopyPasteComponentOperation,
     DesignDerivedInstanceConstruction, DesignPlacedOccurrences,
@@ -20,8 +21,8 @@ use cadmpeg_f3d_native::records::feature::patterns::{
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
-use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
-use cadmpeg_f3d_native::records::xref::{XrefPlacementTransform, XrefReference};
+use cadmpeg_f3d_native::records::sketch_placement::placements_agree;
+use cadmpeg_f3d_native::records::xref::XrefReference;
 
 pub(crate) struct Sources<'a> {
     pub(crate) references: &'a [XrefReference],
@@ -204,10 +205,8 @@ fn pasted(
                 .is_none_or(|component| component == carrier.component_record_index)
         })
         .map(|carrier| {
-            let stored = carrier
-                .transform()
-                .map_or(SketchPlacementMatrix::IDENTITY, |frame| frame.value);
-            (carrier.id.as_str(), stored.rows())
+            let stored = pose_rows(carrier.transform().map(|frame| frame.value));
+            (carrier.id.as_str(), stored)
         });
     let external = sources
         .references
@@ -217,12 +216,7 @@ fn pasted(
                 source.stream == stream && source.carrier_record_index == u64::from(record)
             })
         })
-        .map(|reference| {
-            let stored = reference
-                .transform
-                .map_or(crate::xref::IDENTITY_ROWS, XrefPlacementTransform::rows);
-            (reference.id.as_str(), stored)
-        });
+        .map(|reference| (reference.id.as_str(), pose_rows(reference.transform)));
     let mut joined = local
         .into_iter()
         .chain(external)
@@ -244,7 +238,7 @@ fn pasted(
     };
     let reason = match intent.target_transform {
         None => Some("which does not read"),
-        Some(target) => (Some(target.rows()) != Some(stored))
+        Some(target) => (!placements_agree(target.rows(), stored))
             .then_some("which is not the placement that its occurrence stores"),
     };
     if let Some(reason) = reason {

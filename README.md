@@ -109,15 +109,23 @@ Each format has an integer level on the support ladder (L0 to L9). Run `cadmpeg 
 | [OpenUSD layers](docs/format-support.md#openusd-layers)                                                              | L2    | Geometry       | Yes   |
 | [Solid Edge `.par`, `.psm`, and `.asm`](docs/format-support.md#solid-edge-par-psm-and-asm)                           | L2    | Geometry       | No    |
 | [SolidWorks eDrawings `.eprt`, `.easm`, and `.edrw`](docs/format-support.md#solidworks-edrawings-eprt-easm-and-edrw) | L2    | Geometry       | No    |
+| [Vectorworks `.vwx`](docs/format-support.md#vectorworks-vwx)                                                         | L2    | Geometry       | No    |
 | [Creo Parametric `.prt`](docs/format-support.md#creo-parametric-prt)                                                 | L1    | Opened         | No    |
 | [Siemens JT `.jt`](docs/format-support.md#siemens-jt-jt)                                                             | L1    | Opened         | No    |
 | [3DXML (`.3dxml`)](docs/format-support.md#3dxml-3dxml)                                                               | L0    | Parsed         | No    |
+| [Ansys SpaceClaim and Discovery](docs/format-support.md#ansys-spaceclaim-and-discovery)                              | L0    | Parsed         | No    |
 | [AutoCAD `.dwg`](docs/format-support.md#autocad-dwg)                                                                 | L0    | Parsed         | No    |
+| [AutoCAD `.dxf`](docs/format-support.md#autocad-dxf)                                                                 | L0    | Parsed         | No    |
+| [Autodesk Alias `.wire`](docs/format-support.md#autodesk-alias-wire)                                                 | L0    | Parsed         | No    |
 | [Autodesk Revit `.rvt` and `.rfa`](docs/format-support.md#autodesk-revit-rvt-and-rfa)                                | L0    | Parsed         | No    |
+| [Bentley MicroStation `.dgn`](docs/format-support.md#bentley-microstation-dgn)                                       | L0    | Parsed         | No    |
+| [CATIA V4 `.model` and `.exp`](docs/format-support.md#catia-v4-model-and-exp)                                        | L0    | Parsed         | No    |
+| [Graphisoft ArchiCAD `.pln` and `.pla`](docs/format-support.md#graphisoft-archicad-pln-and-pla)                      | L0    | Parsed         | No    |
 | [Parasolid transmit files](docs/format-support.md#parasolid-transmit-files)                                          | L0    | Parsed         | Yes   |
+| [Plasticity `.plasticity`](docs/format-support.md#plasticity-plasticity)                                             | L0    | Parsed         | No    |
 | [PRC and 3D PDF `.prc` and `.pdf`](docs/format-support.md#prc-and-3d-pdf-prc-and-pdf)                                | L0    | Parsed         | No    |
 | [SketchUp `.skp`](docs/format-support.md#sketchup-skp)                                                               | L0    | Parsed         | No    |
-| [Vectorworks `.vwx`](docs/format-support.md#vectorworks-vwx)                                                         | L0    | Parsed         | No    |
+| [SolveSpace `.slvs`](docs/format-support.md#solvespace-slvs)                                                         | L0    | Parsed         | No    |
 | [ZW3D `.z3`, `.z3prt`, and `.z3asm`](docs/format-support.md#zw3d-z3-z3prt-and-z3asm)                                 | L0    | Parsed         | No    |
 
 <!-- /generated: capability-lines -->

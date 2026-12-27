@@ -1438,6 +1438,14 @@ pub(crate) mod copy_paste_prefix {
     pub(crate) const SOURCE_TRANSFORM: usize = 34;
 }
 
+/// Byte offsets for the `copy_paste_identity_source_prefix` record.
+///
+/// Spec §3.1. Record length 62 B.
+pub(crate) mod copy_paste_identity_source_prefix {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 62;
+}
+
 /// Byte offsets for the `component_insert_identity_scope_272_prefix` record.
 ///
 /// Spec §3.1. Record length 126 B.

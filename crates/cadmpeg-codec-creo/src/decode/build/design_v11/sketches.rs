@@ -14,8 +14,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::nonblank_literal;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec_id;
 use cadmpeg_ir::design::construction::{
     kinds, Construction, ConstructionInput, FrameValue, InputReference, ScalarDimension,
 };
@@ -30,7 +32,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::stated_relation::{
-    CurvePoint, EntityClass, Place, SketchPlaces, Statement,
+    CurvePoint, EntityClass, Place, SketchPlaces, Statement, StoredOperand,
 };
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::CadIr;
@@ -52,8 +54,8 @@ use crate::decode::sketch_ids::{
     feature_definition_has_sketch_design, model_sketch_id, section_owner_feature_id,
     sketch_feature_id,
 };
-use crate::decode::uniqueness::exactly_one;
 use crate::loss::CreoLossCode;
+use crate::uniqueness::exactly_one;
 
 const SKETCH_POINT: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "model", "sketch_point");
@@ -292,12 +294,12 @@ pub(super) fn project(
             Anchor::Current
         };
         ctx.charge_entities(1, "project Creo v11 sketch")?;
-        let mut sketch = project_sketch(section, owner, at, options);
+        let mut sketch = project_sketch(section, owner, at.clone(), options);
         if let Some(record) = listed {
             sketch.source_settings = options::source_settings(record)?;
         }
         ir.design.sketches.push(sketch);
-        let mut points = Points::new(section)?;
+        let mut points = Points::new(section, at)?;
         let first = ir.design.sketch_entities.len();
         for curve in &section.curves {
             ctx.charge_entities(1, "project Creo v11 sketch entity")?;
@@ -379,37 +381,26 @@ fn project_sketch(
         Vec::new()
     } else {
         vec![ConstructionInput {
-            role: None,
-            reference: Some(InputReference::Picks(Selection {
-                at,
-                picks: Picks::Unread,
-                native: None,
-            })),
-            value: None,
-            reversed: None,
+            reference: Some(InputReference::Picks(Selection::new(at, Picks::Unread))),
+            ..ConstructionInput::new()
         }]
     };
     Sketch {
-        loops: Vec::new(),
-        id: section.id.clone(),
-        owner: owner.clone(),
-        name: None,
-        plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
-            inputs,
-            resolved,
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved_in: BTreeMap::new(),
-        })),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
         native_options,
-        source_settings: BTreeMap::new(),
         native_ref: section.native_ref.clone().and_then(native_record_id),
+        ..Sketch::new(
+            section.id.clone(),
+            owner.clone(),
+            SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
+                inputs,
+                resolved,
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved_in: BTreeMap::new(),
+            })),
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     }
 }
 
@@ -441,16 +432,9 @@ fn project_entity(
         (None, _) => native_form("curve")?,
     };
     Ok(SketchEntity {
-        id: curve.stored.id.clone(),
-        sketch: section.id.clone(),
-        definition,
-        roles: Vec::new(),
         construction: Some(curve.stored.construction),
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
         native_ref: record(section, curve.stored.native_ref.as_ref()).and_then(native_record_id),
+        ..SketchEntity::new(curve.stored.id.clone(), section.id.clone(), definition)
     })
 }
 
@@ -464,6 +448,7 @@ enum Standing {
 }
 
 struct Points {
+    at: Anchor,
     sketch: SketchId,
     native_ref: Option<String>,
     unread_point: NonBlankString,
@@ -476,8 +461,9 @@ struct Points {
 }
 
 impl Points {
-    fn new(section: &Section) -> Result<Self, CodecError> {
+    fn new(section: &Section, at: Anchor) -> Result<Self, CodecError> {
         let mut points = Self {
+            at,
             sketch: section.id.clone(),
             native_ref: section.native_ref.clone(),
             unread_point: NonBlankString::new("creo:point")
@@ -562,16 +548,8 @@ impl Points {
         self.minted.insert(
             id.clone(),
             SketchEntity {
-                id,
-                sketch: self.sketch.clone(),
-                definition,
-                roles: Vec::new(),
-                construction: None,
-                centerline: None,
-                native: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
                 native_ref: self.native_ref.clone().and_then(native_record_id),
+                ..SketchEntity::new(id, self.sketch.clone(), definition)
             },
         );
     }
@@ -648,7 +626,14 @@ impl Points {
 
 impl SketchPlaces<Planar> for Points {
     fn entity(&self, entity: &SketchEntityId) -> Operand<Planar> {
-        Operand::Entity(entity.clone())
+        if self.curves.contains_key(entity) || self.minted.contains_key(entity) {
+            return Operand::Entity(entity.clone());
+        }
+        StoredOperand {
+            record: Some(entity.as_str()),
+            ..StoredOperand::new(&nonblank_literal!("creo:section_entity"))
+        }
+        .unresolved(codec_id!("creo"), &self.at)
     }
 
     fn point(&mut self, curve: &SketchEntityId, point: CurvePoint) -> Option<Operand<Planar>> {

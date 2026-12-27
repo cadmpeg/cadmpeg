@@ -7,15 +7,17 @@ use crate::layout::edge_flange_reference_groups_wide as groups;
 use crate::layout::edge_flange_reference_side_v7 as v7_side;
 use crate::layout::hem_common_controls as controls;
 use crate::layout::hem_operation_tail as tail;
-use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::feature::sheet_metal::{
     DesignHemForm, DesignHemFrame, DesignHemOperation, DesignHemParameterOwners,
     SheetMetalHemBendPosition,
 };
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::parameters::{DesignParameter, DesignParameterOwner};
 use cadmpeg_ir::scalar::PositiveReal;
 
@@ -53,17 +55,9 @@ pub(in crate::design::decode::scopes) fn bind_hem_operation_from_parameters(
         return;
     };
     let has_kind = |record_index: u32, expected: &str| {
-        let mut matches = parameter_owners
-            .iter()
-            .filter(|owner| {
-                native_stream(owner.id()) == Some(stream)
-                    && owner.scope_record_index() == scope.record_index
-                    && owner.record_index() == record_index
-                    && scope
-                        .reference_members()
-                        .values()
-                        .any(|value| value == &owner.record_index())
-            })
+        let mut matches = scope
+            .owners_at(record_index, parameter_owners)
+            .filter(|owner| scope.names_owner(owner))
             .flat_map(|owner| {
                 parameters
                     .iter()
@@ -105,18 +99,31 @@ fn exact_hem_operation(
     references: &[u32],
     has_kind: &impl Fn(u32, &str) -> bool,
 ) -> Option<DesignHemOperation> {
-    let mut resolved = SHEET_METAL_HEADER_SHIFTS.into_iter().filter_map(|shift| {
-        let mut view = frame;
-        view.skip(OPERATION.checked_add(shift)?)?;
-        operation(
-            view,
-            version == Some(CONTROL_WORD_VERSION),
-            references.to_vec(),
-        )
-        .filter(|operation| parameter_kinds_match(&operation.parameter_owners, has_kind))
-    });
-    let operation = resolved.next()?;
-    resolved.next().is_none().then_some(operation)
+    let control_word = version == Some(CONTROL_WORD_VERSION);
+    resolve_shifted_hem(frame, has_kind, |_, view| {
+        std::iter::once(operation(view, control_word, references.to_vec()))
+    })
+}
+
+/// The one operation that a header shift gives and whose parameters have the
+/// kinds of their slots. `read` gets the shift and the view at the operation.
+fn resolve_shifted_hem<'a, I: IntoIterator<Item = Option<DesignHemOperation>>>(
+    frame: View<'a>,
+    has_kind: &impl Fn(u32, &str) -> bool,
+    read: impl Fn(usize, View<'a>) -> I,
+) -> Option<DesignHemOperation> {
+    sole(
+        SHEET_METAL_HEADER_SHIFTS
+            .into_iter()
+            .filter_map(|shift| {
+                let mut view = frame;
+                view.skip(OPERATION.checked_add(shift)?)?;
+                Some(read(shift, view))
+            })
+            .flatten()
+            .flatten()
+            .filter(|operation| parameter_kinds_match(&operation.parameter_owners, has_kind)),
+    )
 }
 
 fn parameter_kinds_match(
@@ -232,8 +239,7 @@ fn operation(
     let parameter_owners = owners(slots);
     let form = form(view.u32_le()?, &parameter_owners, !control_word)?;
     zeros(&mut view, tail::THICKNESS_COPY - tail::ZERO)?;
-    let thickness_copy_offset = u64_from_index(view.position());
-    let thickness_copy = PositiveReal::new(view.f64_le()?)?;
+    let thickness_copy = Located::read(&mut view, |view| PositiveReal::new(view.f64_le()?))?;
     if control_word && view.u32_le()? != v7_side::RADIUS_CONTROL_CODE_VALUE {
         return None;
     }
@@ -267,8 +273,8 @@ fn operation(
         aggregate_group_record_index: aggregate_group.try_into().ok()?,
         parameter_owners,
         settings_record_index: common.settings,
-        thickness_copy,
-        thickness_copy_offset,
+        thickness_copy: thickness_copy.value,
+        thickness_copy_offset: thickness_copy.offset,
         frame: if control_word {
             DesignHemFrame::VersionSeven
         } else {
@@ -284,19 +290,13 @@ fn fixed_hem_operation(
     references: &[u32],
     has_kind: &impl Fn(u32, &str) -> bool,
 ) -> Option<DesignHemOperation> {
-    let mut resolved = SHEET_METAL_HEADER_SHIFTS.into_iter().flat_map(|shift| {
-        FIXED_FRAMES.into_iter().filter_map(move |(present, len)| {
-            if frame.remaining() != len.checked_add(shift)? {
-                return None;
-            }
-            let mut view = frame;
-            view.skip(OPERATION.checked_add(shift)?)?;
-            fixed_operation(view, present, references.to_vec())
-                .filter(|operation| parameter_kinds_match(&operation.parameter_owners, has_kind))
-        })
-    });
-    let operation = resolved.next()?;
-    resolved.next().is_none().then_some(operation)
+    let length = frame.remaining();
+    resolve_shifted_hem(frame, has_kind, |shift, view| {
+        FIXED_FRAMES
+            .into_iter()
+            .filter(move |(_, len)| len.checked_add(shift) == Some(length))
+            .map(move |(present, _)| fixed_operation(view, present, references.to_vec()))
+    })
 }
 
 fn fixed_operation(
@@ -317,8 +317,7 @@ fn fixed_operation(
     let parameter_owners = owners(slots);
     let form = form(view.u32_le()?, &parameter_owners, true)?;
     view.skip(tail::THICKNESS_COPY - tail::ZERO)?;
-    let thickness_copy_offset = u64_from_index(view.position());
-    let thickness_copy = PositiveReal::new(view.f64_le()?)?;
+    let thickness_copy = Located::read(&mut view, |view| PositiveReal::new(view.f64_le()?))?;
     view.skip(tail::RESULT_COUNT - tail::EXTENT_ZERO + FIXED_RESULTS_LEN)?;
     let aggregate_group = unclaimed.required(&mut view)?;
     view.skip(groups::GROUP_COUNT + 4)?;
@@ -332,8 +331,8 @@ fn fixed_operation(
         aggregate_group_record_index: aggregate_group.try_into().ok()?,
         parameter_owners,
         settings_record_index: common.settings,
-        thickness_copy,
-        thickness_copy_offset,
+        thickness_copy: thickness_copy.value,
+        thickness_copy_offset: thickness_copy.offset,
         frame: DesignHemFrame::Fixed,
         form,
         gap_form: None,

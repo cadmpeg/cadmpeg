@@ -97,6 +97,8 @@ pub(super) struct Out {
     free_positions: Vec<FeatureId>,
     face_named_seeds: Vec<FeatureId>,
     copied_seeds: Vec<FeatureId>,
+    /// The fill patterns.
+    fill_patterns: Vec<FeatureId>,
     named_bodies: Vec<FeatureId>,
     partly_named_seeds: Vec<FeatureId>,
     contradicted_axes: Vec<FeatureId>,
@@ -309,7 +311,8 @@ impl Out {
             notes.push(
                 SldprtLossCode::DesignFilletDistanceSideAssumed.note(format!(
                     "{} fillets have two distances and do not tell which face each lies on: {}. \
-                 Assumed: the first distance lies on the face whose loop runs with the edge.",
+                 Assumed: the first distance lies on the face whose loop runs with the edge, or on \
+                 the first faces of a face fillet.",
                     self.fillet_distances.len(),
                     NamedCount::of(&self.fillet_distances),
                 )),
@@ -559,6 +562,15 @@ impl Out {
             };
             notes.push(code.note(format!("{operand}: {}", NamedCount::of(features))));
         }
+        if !self.fill_patterns.is_empty() {
+            let features = self.fill_patterns.iter();
+            notes.push(SldprtLossCode::DesignPatternLayoutNative.note(format!(
+                "{} fill patterns keep their layout, and the seed that a pattern makes itself, as \
+                 native options: {}",
+                self.fill_patterns.len(),
+                NamedCount::of(features),
+            )));
+        }
         notes.extend(operand_note(&merge_unread(&self.unread, configured_unread)));
         notes
     }
@@ -729,6 +741,7 @@ pub(super) fn project(features: &mut [Feature], context: &Context<'_>) -> Out {
             let free = !shown
                 && names.any(|name| {
                     let parameter = context.entries.owned(&feature.id, name);
+                    let parameter = parameter.filter(|own| !context.entries.repeats(own));
                     parameter.is_some_and(|parameter| {
                         let mut held = out.bound[bound..].iter().map(|(held, _)| held);
                         !((offset && name == "D1") || held.any(|held| held == parameter))

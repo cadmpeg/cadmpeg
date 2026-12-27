@@ -46,6 +46,8 @@ use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::topology::Face;
 
 use crate::brep::attrib::NativeIdentity;
+use crate::classification::TreeNodeRole;
+use crate::history::classify::{HistoryMetadata, HistoryRoles};
 use crate::records::FeatureHistory;
 use crate::resolved_features::hops::{
     circular_instance, code, split_wrapped, wrapper_words, Wrapped,
@@ -169,7 +171,22 @@ impl<'a> Names<'a> {
         histories: &[FeatureHistory],
         features: &HashMap<String, FeatureId>,
     ) -> Self {
-        let records = histories.iter().flat_map(|history| &history.features);
+        // A node of the tree, such as a folder, makes no geometry, so a feature can have its number.
+        let mut records = Vec::new();
+        for history in histories {
+            let metadata = HistoryMetadata::new(&history.features);
+            let roles = HistoryRoles::new(&history.features);
+            records.extend(history.features.iter().filter(|record| {
+                matches!(roles.role(record), Some(TreeNodeRole::ModelOrigin) | None)
+                    && !metadata.contains(record)
+            }));
+        }
+        let linked = records.iter().filter(|record| {
+            let class = record.input_class.as_deref();
+            class.is_some_and(|class| LINKED_CLASSES.contains(&class))
+        });
+        let linked = linked.filter_map(|record| record.source_value()).collect();
+        let records = records.into_iter();
         let records: HashMap<_, _> =
             unique_entries(records.filter_map(|record| Some((record.source_value()?, record))));
         let producers = records
@@ -179,14 +196,6 @@ impl<'a> Names<'a> {
         let copies = records
             .into_iter()
             .filter_map(|(source, record)| Some((source, Copies::of(record)?)))
-            .collect();
-        let linked = histories.iter().flat_map(|history| &history.features);
-        let linked = linked
-            .filter(|record| {
-                let class = record.input_class.as_deref();
-                class.is_some_and(|class| LINKED_CLASSES.contains(&class))
-            })
-            .filter_map(crate::records::Feature::source_value)
             .collect();
         let (faces, bodies) = persistent.maps();
         Self {
@@ -335,8 +344,8 @@ impl<'a> Names<'a> {
                 table.insert(
                     EntityRef::Body(body.clone()),
                     NameEntry {
-                        name: None,
                         native: Some(native(values)),
+                        ..NameEntry::new()
                     },
                 );
             }
@@ -590,6 +599,50 @@ mod tests {
             linked: HashSet::new(),
             generators: HashMap::new(),
         }
+    }
+
+    /// A folder of the tree can have the number of a feature. It is no feature of the design.
+    #[test]
+    fn a_feature_makes_the_face_where_a_node_has_its_number() {
+        let boss = mint::<FeatureId>("synthetic:test:feature#boss");
+        let hole = mint::<FeatureId>("synthetic:test:feature#hole");
+        let made = |order: &[&str], known: &[(&str, &FeatureId)]| {
+            let records = order
+                .iter()
+                .map(|name| format!(r#"<Feature Name="{name}" id="45"/>"#));
+            let records = records.collect::<String>();
+            let keywords = format!(r#"<Keywords Name="Part">{records}</Keywords>"#);
+            let ir = crate::design_v11::tests::part_with_history(keywords.as_bytes(), &[]);
+            let mut native = crate::test_support::native::sldprt_native(&ir);
+            for record in &mut native.feature_histories[0].features {
+                let folder = record.name == "Folder";
+                record.input_class = folder.then(|| "moCommentsFolder_c".to_owned());
+            }
+            let histories = &native.feature_histories;
+            let records = histories[0].features.iter();
+            let features = records.filter_map(|record| {
+                let (_, feature) = known.iter().find(|(name, _)| *name == record.name)?;
+                Some((record.id.clone(), (*feature).clone()))
+            });
+            let persistent = Persistent {
+                faces: &[],
+                wrapped: &[],
+                bodies: &[],
+            };
+            let names = Names::new(persistent, histories, &features.collect());
+            names.face(&[74, 45, 3, 0, 5], |_| true).is_some()
+        };
+        let own = [("boss", &boss)];
+        for order in [&["Folder", "boss"][..], &["boss", "Folder"], &["boss"]] {
+            assert!(made(order, &own));
+        }
+        assert!(!made(&["Folder"], &own));
+        // A feature that the timeline leaves out is no node.
+        assert!(!made(&["skipped", "boss"], &own));
+        assert!(!made(
+            &["boss", "hole"],
+            &[("boss", &boss), ("hole", &hole)]
+        ));
     }
 
     #[test]

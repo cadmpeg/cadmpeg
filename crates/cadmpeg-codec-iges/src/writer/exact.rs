@@ -9,7 +9,6 @@ use super::{
 use crate::entities::curve_conversion::{ANGULAR_TOLERANCE, TURN_ARCS};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::parameter_line::ParameterLine;
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis};
@@ -26,6 +25,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, LoopBoundaryRole, PcurveUse, Sense};
 use cadmpeg_ir::units::{FinitePoint2, FiniteVector};
 use cadmpeg_ir::CadIr;
+use cadmpeg_lower::parameter_line::ParameterLine;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
@@ -60,13 +60,13 @@ pub(super) fn state_pcurves<'ir>(
         .iter()
         .filter(|face| admitted(face.surface.as_str()))
     {
-        let Some(surface) = index.surfaces.get(face.surface.as_str()).copied() else {
+        let Some(surface) = index.records.surfaces(face.surface.as_str()) else {
             continue;
         };
         let Some(loops) = face
             .loops
             .stated()
-            .map(|loop_id| index.loops.get(loop_id.as_str()).copied())
+            .map(|loop_id| index.records.loops(loop_id.as_str()))
             .collect::<Option<Vec<_>>>()
         else {
             continue;
@@ -74,7 +74,7 @@ pub(super) fn state_pcurves<'ir>(
         let Some(coedges) = loops
             .iter()
             .flat_map(|loop_| loop_.coedges())
-            .map(|coedge_id| index.coedges.get(coedge_id.as_str()).copied())
+            .map(|coedge_id| index.records.coedges(coedge_id.as_str()))
             .collect::<Option<Vec<_>>>()
         else {
             continue;
@@ -125,11 +125,7 @@ pub(super) fn state_pcurves<'ir>(
         if let Some(coedge) = coedges.get_mut(&coedge_id) {
             coedge.pcurves = pcurves
                 .iter()
-                .map(|pcurve| PcurveUse {
-                    pcurve: pcurve.id.clone(),
-                    isoparametric: None,
-                    parameter_range: None,
-                })
+                .map(|pcurve| PcurveUse::new(pcurve.id.clone()))
                 .collect();
             stated.geometry.pcurves.extend(pcurves);
         }
@@ -144,8 +140,8 @@ fn plane_pcurve(
     coedge: &Coedge,
 ) -> Option<Pcurve> {
     let id = computed_pcurve_id(index, coedge)?;
-    let edge = index.edges.get(coedge.edge.as_str()).copied()?;
-    let curve = index.curves.get(edge.curve()?.as_str()).copied()?;
+    let edge = index.records.edges(coedge.edge.as_str())?;
+    let curve = index.records.curves(edge.curve()?.as_str())?;
     let geometry = flatten_curve(solved_curve(curve).ok()?).ok()?;
     let span = edge_span(ctx, index, edge, &geometry).ok()?;
     let nurbs = geometry
@@ -179,7 +175,7 @@ fn named_pcurve_id(index: &TopologyIndex<'_>, kind: &str, coedge: &Coedge) -> Op
         coedge.id.as_str().replace('#', "/")
     ))
     .ok()?;
-    (!index.pcurves.contains_key(id.as_str())).then_some(id)
+    (index.records.pcurves(id.as_str()).is_none()).then_some(id)
 }
 
 struct Segment<'ir> {
@@ -200,8 +196,8 @@ fn segment_candidate<'ir>(
     form: &RevolvedForm,
     coedge: &'ir Coedge,
 ) -> Option<(Segment<'ir>, CurveGeometry)> {
-    let edge = index.edges.get(coedge.edge.as_str()).copied()?;
-    let curve = index.curves.get(edge.curve()?.as_str()).copied()?;
+    let edge = index.records.edges(coedge.edge.as_str())?;
+    let curve = index.records.curves(edge.curve()?.as_str())?;
     let geometry = flatten_curve(solved_curve(curve).ok()?).ok()?;
     let span = edge_span(ctx, index, edge, &geometry).ok()?;
     let range = span.range.finite_components().map(FiniteReal::get);
@@ -253,7 +249,7 @@ fn revolved_loop_segments<'ir>(
     for loop_ in loops {
         let mut loop_segments = Vec::new();
         for coedge_id in loop_.coedges() {
-            let Some(coedge) = index.coedges.get(coedge_id.as_str()).copied() else {
+            let Some(coedge) = index.records.coedges(coedge_id.as_str()) else {
                 return Ok(None);
             };
             let Some(segment) = revolved_segment(ctx, index, surface, form, coedge)? else {
@@ -572,7 +568,7 @@ pub(super) fn forward_supports(ir: &CadIr) -> Cow<'_, CadIr> {
     let index = TopologyIndex::new(ir);
     let mut changed = BTreeMap::<&str, (&Surface, Vec<Exchange<'_>>)>::new();
     for face in &geometry.faces {
-        let Some(surface) = index.surfaces.get(face.surface.as_str()).copied() else {
+        let Some(surface) = index.records.surfaces(face.surface.as_str()) else {
             continue;
         };
         if !matches!(
@@ -684,7 +680,7 @@ fn face_pcurves<'ir>(
 ) -> impl Iterator<Item = &'ir Pcurve> + 'ir {
     face.loops
         .stated()
-        .filter_map(|id| index.loops.get(id.as_str()).copied())
+        .filter_map(|id| index.records.loops(id.as_str()))
         .flat_map(|loop_| {
             let vertex_uses = match &loop_.boundary {
                 cadmpeg_ir::topology::LoopBoundary::Vertex { pcurves, .. } => pcurves.clone(),
@@ -697,11 +693,11 @@ fn face_pcurves<'ir>(
             loop_
                 .coedges()
                 .iter()
-                .filter_map(|id| index.coedges.get(id.as_str()).copied())
+                .filter_map(|id| index.records.coedges(id.as_str()))
                 .flat_map(|coedge| coedge.pcurves.clone())
                 .chain(vertex_uses)
         })
-        .filter_map(|use_| index.pcurves.get(use_.pcurve.as_str()).copied())
+        .filter_map(|use_| index.records.pcurves(use_.pcurve.as_str()))
 }
 
 fn support_with(geometry: &SurfaceGeometry, exchanged: bool) -> Option<SurfaceGeometry> {

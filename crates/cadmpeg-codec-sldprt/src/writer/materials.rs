@@ -6,12 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
-use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
 use cadmpeg_ir::display::DisplayIndex;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
 use cadmpeg_ir::topology::Color;
+use cadmpeg_lower::capacity::{TextCapacity, TextUnit};
 
 use crate::loss::SldprtLossCode;
 

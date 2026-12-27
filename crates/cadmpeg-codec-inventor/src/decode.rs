@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! High-level Inventor structural decode.
 
+pub(crate) mod design_records;
 mod presentation_native_projection;
 mod rse_native_projection;
 
@@ -10,7 +11,7 @@ use cadmpeg_ir::native::{native_record_id, NativeToken};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_asm::brep::annotations::annotate;
-use cadmpeg_asm::brep::loss::{retain_records, AsmLoss};
+use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
 use cadmpeg_asm::brep::transfer::{transfer_into_ir, AsmTransferRemainder};
 use cadmpeg_asm::brep::AsmBrep;
 use cadmpeg_container::property_set::value::Value;
@@ -93,7 +94,7 @@ fn decode_container<'a>(
     )?;
     assembly_inventory.issues.extend(constraint_issues);
     let mut presentation_inventory = crate::presentation::inventory(ctx, &container.rse)?;
-    let mut design_inventory = crate::design::inventory(ctx, &container.rse)?;
+    let (mut design_inventory, assembly_design) = design_records::inventory(ctx, &container.rse)?;
     let mut sketch_inventory = crate::sketch::inventory(ctx, &container.rse)?;
     let mut spatial_inventory = crate::sketch::spatial::inventory(ctx, &container.rse)?;
     sketch_inventory
@@ -108,7 +109,7 @@ fn decode_container<'a>(
         &mut feature_inventory.issues,
     ]
     .into_iter()
-    .map(|issues| crate::pmdc::class_offsets::take_derived_issues(&container.rse, issues))
+    .map(|issues| crate::rse::take_derived_issues(&container.rse, issues))
     .sum::<usize>();
     let mut ir = CadIr::empty();
     let delivered = if ctx.container_only() {
@@ -295,7 +296,7 @@ fn decode_container<'a>(
     let protein_parts = protein.give_ups(ctx)?;
     let protein_members_unread = !protein_parts.is_empty();
     let protein_instances = protein.members;
-    let material_catalog =
+    let mut material_catalog =
         crate::materials::project_catalog(ctx, &protein_instances, &mut admitted_entities)?;
     let ProteinNativeRecords {
         assets: protein_assets,
@@ -303,7 +304,7 @@ fn decode_container<'a>(
         rejected: protein_rejected,
     } = project_protein_records(ctx, protein_instances)?;
     let mut ufrx_rejected = Rejections::default();
-    ir.model.appearances = material_catalog.appearances;
+    ir.model.appearances = std::mem::take(&mut material_catalog.appearances);
     let protein_appearance_count = ir.model.appearances.len();
     let ufrx = project_ufrx_state(ctx, &container.ufrx, &mut ufrx_rejected)?;
     let protein_issue_records = protein_rejected.records;
@@ -614,29 +615,17 @@ fn decode_container<'a>(
             .collect::<Result<Vec<_>, CodecError>>()?;
         namespace.set_arena(ctx, "am_dc_constraints", &records)?;
     }
-    if !design_inventory.assembly.feature_items.is_empty() {
-        namespace.set_arena(
-            ctx,
-            "am_dc_feature_items",
-            &design_inventory.assembly.feature_items,
-        )?;
+    if !assembly_design.feature_items.is_empty() {
+        namespace.set_arena(ctx, "am_dc_feature_items", &assembly_design.feature_items)?;
     }
-    if !design_inventory.assembly.work_planes.is_empty() {
-        namespace.set_arena(
-            ctx,
-            "am_dc_work_planes",
-            &design_inventory.assembly.work_planes,
-        )?;
+    if !assembly_design.work_planes.is_empty() {
+        namespace.set_arena(ctx, "am_dc_work_planes", &assembly_design.work_planes)?;
     }
-    if !design_inventory.assembly.work_axes.is_empty() {
-        namespace.set_arena(ctx, "am_dc_work_axes", &design_inventory.assembly.work_axes)?;
+    if !assembly_design.work_axes.is_empty() {
+        namespace.set_arena(ctx, "am_dc_work_axes", &assembly_design.work_axes)?;
     }
-    if !design_inventory.assembly.work_points.is_empty() {
-        namespace.set_arena(
-            ctx,
-            "am_dc_work_points",
-            &design_inventory.assembly.work_points,
-        )?;
+    if !assembly_design.work_points.is_empty() {
+        namespace.set_arena(ctx, "am_dc_work_points", &assembly_design.work_points)?;
     }
     namespace.set_arena(ctx, "assembly_record_issues", &assembly_inventory.issues)?;
     namespace.set_arena(ctx, "pm_app_default_styles", &pm_app_default_styles)?;
@@ -898,11 +887,11 @@ fn decode_container<'a>(
         .filter_map(|record| record.asm_face_key.map(|key| (record.face.clone(), key)))
         .collect::<HashMap<_, _>>();
     let (_, remainder) = transfer_into_ir(ctx, &mut ir, token, kernel_brep)?;
-    let kernel_losses = remainder
-        .losses()
-        .iter()
-        .filter_map(kernel_loss)
-        .collect::<Vec<_>>();
+    let kernel_losses = settle_losses(
+        remainder.losses(),
+        &ir.geometry.procedural_curves,
+        kernel_loss,
+    );
     let AsmTransferRemainder {
         unknowns: mut kernel_unknowns,
         stats: kernel_stats,
@@ -935,7 +924,10 @@ fn decode_container<'a>(
             ctx,
             &ir,
             &container.rse,
-            &design_inventory,
+            &DesignInventories {
+                design: &design_inventory,
+                assembly: &assembly_design,
+            },
             &SketchInventories {
                 sketch: &sketch_inventory,
                 spatial: &spatial_inventory,
@@ -994,7 +986,7 @@ fn decode_container<'a>(
     if document_kind == DocumentKind::Assembly && delivered >= DecodeDepth::Design {
         history_nodes.extend(crate::assembly::work_geometry::nodes(
             ctx,
-            &design_inventory,
+            &assembly_design,
         )?);
     }
     let mut stored_body_losses = Vec::new();
@@ -1282,6 +1274,7 @@ fn decode_container<'a>(
         && !ctx.container_only()
         && delivered >= DecodeDepth::Geometry
     {
+        let curves_before = ir.geometry.procedural_curves.len();
         if let Some(remainder) = crate::assembly::changed_solids::emit(
             ctx,
             token,
@@ -1291,7 +1284,11 @@ fn decode_container<'a>(
             &mut given_up,
         )? {
             geometry_transferred = true;
-            losses.extend(remainder.losses().iter().filter_map(kernel_loss));
+            losses.extend(settle_losses(
+                remainder.losses(),
+                &ir.geometry.procedural_curves[curves_before..],
+                kernel_loss,
+            ));
             kernel_unknowns.extend(remainder.unknowns);
             kernel_annotations.extend(remainder.annotation_records);
             changed_solid_stats = Some(remainder.stats);
@@ -1339,7 +1336,7 @@ fn decode_container<'a>(
         {
             for (offset, record) in &kernel_withheld {
                 given_up.push(ctx.give_up_part(
-                    withheld_part(carrier, *offset, record),
+                    crate::rse::withheld_part(carrier, *offset, record),
                     record.cause,
                     record.error(),
                 )?);
@@ -1365,11 +1362,9 @@ fn decode_container<'a>(
             .filter_map(|segment| segment.record_table())
             .map(|table| table.unread.len())
             .sum::<usize>();
-        if unread_pmdc_records != 0 {
-            losses.push(InventorLossCode::RsePmDcRecordUnread.note(format!(
+        losses.extend(InventorLossCode::RsePmDcRecordUnread.counted(unread_pmdc_records, |unread_pmdc_records| format!(
                 "Retained {unread_pmdc_records} record(s) of PmDc and PmBRep segments of major versions 10, 11, 12, and 13 whose type has no class-offset layout; their stored bytes are not read."
             )));
-        }
         let (past_table, unpaged) = container
             .rse
             .segments
@@ -1384,21 +1379,15 @@ fn decode_container<'a>(
                     (past, unpaged + 1)
                 }
             });
-        if unpaged != 0 {
-            losses.push(InventorLossCode::RseRecordSelectorAssumed.note(format!(
+        losses.extend(InventorLossCode::RseRecordSelectorAssumed.counted(unpaged, |unpaged| format!(
                 "Read the type of {unpaged} RSe record(s) from the selector low byte: the selector has page 0 or nonzero bits 16 to 31."
             )));
-        }
-        if past_table != 0 {
-            losses.push(InventorLossCode::RseRecordSelectorAssumed.note(format!(
+        losses.extend(InventorLossCode::RseRecordSelectorAssumed.counted(past_table, |past_table| format!(
                 "Read the type of {past_table} RSe record(s) from the selector low byte: the paged index is past the type table."
             )));
-        }
-        if unparsed_derived_records != 0 {
-            losses.push(InventorLossCode::RsePmDcRecordUnread.note(format!(
+        losses.extend(InventorLossCode::RsePmDcRecordUnread.counted(unparsed_derived_records, |unparsed_derived_records| format!(
                 "Retained {unparsed_derived_records} record(s) of PmDc and PmBRep segments of major versions 10, 11, 12, and 13 that do not parse without their class-offset words; their stored bytes are not read."
             )));
-        }
         for segment in &container.rse.segments {
             if segment.kind != crate::rse::SegmentKind::PmDc {
                 continue;
@@ -1472,21 +1461,17 @@ fn decode_container<'a>(
             }))
             .collect();
         let unnamed_labels = feature_inventory.unnamed_optional_label_count(&fixed_label_owners);
-        if unnamed_labels != 0 {
-            losses.push(InventorLossCode::FeatureLabelUnusable.note(format!(
+        losses.extend(InventorLossCode::FeatureLabelUnusable.counted(unnamed_labels, |unnamed_labels| format!(
                 "{unnamed_labels} optional feature label(s) have no display name; their exact native records are retained."
             )));
-        }
         let replaced_names = feature_inventory
             .labels
             .iter()
             .filter(|label| label.name_replaced())
             .count();
-        if replaced_names != 0 {
-            losses.push(InventorLossCode::FeatureLabelNameReplaced.note(format!(
+        losses.extend(InventorLossCode::FeatureLabelNameReplaced.counted(replaced_names, |replaced_names| format!(
                 "{replaced_names} feature label name(s) store unpaired UTF-16 surrogates; their neutral names replace each with U+FFFD, and their exact native code units are retained."
             )));
-        }
         let patterns: std::collections::HashSet<_> = feature_inventory
             .pattern_features
             .iter()
@@ -1532,12 +1517,7 @@ fn decode_container<'a>(
                     "Inventor non-solid Tagging selection exceeds unresolved feature count",
                 )
             })?;
-        if unresolved.features != 0 {
-            losses.push(InventorLossCode::FeatureOperationGraphOpen.note(format!(
-                "{} typed Inventor feature record(s) have an operation graph that is not closed: each is retained as a native record, has no history placement, has a chamfer edge group that is unresolved, or is typed with a native profile or section selection.",
-                unresolved.features
-            )));
-        }
+        losses.extend(InventorLossCode::FeatureOperationGraphOpen.counted(unresolved.features, |count| format!("{count} typed Inventor feature record(s) have an operation graph that is not closed: each is retained as a native record, has no history placement, has a chamfer edge group that is unresolved, or is typed with a native profile or section selection.")));
         losses.extend(stored_body_losses);
         losses.extend(crate::feature::derived::native_source_loss(
             &feature_inventory.labels,
@@ -1589,15 +1569,13 @@ fn decode_container<'a>(
         ));
         losses.extend(unresolved.extrusion_losses);
         losses.extend(unresolved.revolve_losses);
-        losses.extend(crate::feature::delete_face::native_losses(
-            &feature_inventory,
-            read,
+        losses.extend(crate::feature::delete_face::heal_loss(
+            &projected_operations,
         ));
         losses.extend(unresolved.edge_treatment_losses);
         losses.extend(unresolved.loft_losses);
         losses.extend(unresolved.split_losses);
-        losses.extend(unresolved.thicken_losses);
-        losses.extend(unresolved.bend_part_losses);
+        losses.extend(unresolved.operand_losses);
         losses.extend(unresolved.plate_losses);
         losses.extend(unresolved.mirror_losses);
         losses.extend(crate::feature::work_plane::native_losses(&history_nodes));
@@ -1648,11 +1626,9 @@ fn decode_container<'a>(
             .values()
             .filter(|operation| matches!(operation, Operation::Shell { .. }))
             .count();
-        if partial_shells != 0 {
-            losses.push(InventorLossCode::FeatureShellDefinitionPartial.note(format!(
+        losses.extend(InventorLossCode::FeatureShellDefinitionPartial.counted(partial_shells, |partial_shells| format!(
                 "Transferred {partial_shells} Inventor shell operation(s) with wall thickness, direction where read, removed-face selections, and unequal face thicknesses; corner and intersection controls remain native."
             )));
-        }
         losses.extend(crate::feature::shell::direction_losses(
             projected_operations.values(),
         ));
@@ -1661,45 +1637,15 @@ fn decode_container<'a>(
             &projected_operations,
         ));
         losses.extend(unresolved.profile_losses);
-        if unresolved.profile_bodies != 0 {
-            losses.push(InventorLossCode::FeatureProfileBodyUndecoded.note(format!(
-                "{} PmDc profile body record(s) did not decode; extrusions whose profiles select them keep their native profile selection.",
-                unresolved.profile_bodies
-            )));
-        }
-        if unresolved.feature_states != 0 {
-            losses.push(InventorLossCode::FeatureStateUnresolved.note(format!(
-                "Transferred {} Inventor operation(s) with unresolved suppression and dependency state.",
-                unresolved.feature_states
-            )));
-        }
-        if unresolved.parameter_scopes != 0 {
-            losses.push(InventorLossCode::ParameterScopeUnresolved.note(format!(
-                "Retained {} Inventor parameter record(s) whose parameter table has no established owning model.",
-                unresolved.parameter_scopes
-            )));
-        }
-        if unresolved.parameters != 0 {
-            losses.push(InventorLossCode::ParameterGraphOpen.note(format!(
-                "Retained {} Inventor parameter record(s) whose unit or expression graph is not closed.",
-                unresolved.parameters
-            )));
-        }
-        if unresolved.value_only_parameters != 0 {
-            losses.push(InventorLossCode::ParameterExpressionNative.note(format!(
-                "Transferred {} Inventor parameter(s) with their exact value and no expression text: the unit record of the root literal has an undefined base-unit type and stays native.",
-                unresolved.value_only_parameters
-            )));
-        }
+        losses.extend(InventorLossCode::FeatureProfileBodyUndecoded.counted(unresolved.profile_bodies, |count| format!("{count} PmDc profile body record(s) did not decode; extrusions whose profiles select them keep their native profile selection.")));
+        losses.extend(InventorLossCode::FeatureStateUnresolved.counted(unresolved.feature_states, |count| format!("Transferred {count} Inventor operation(s) with unresolved suppression and dependency state.")));
+        losses.extend(InventorLossCode::ParameterScopeUnresolved.counted(unresolved.parameter_scopes, |count| format!("Retained {count} Inventor parameter record(s) whose parameter table has no established owning model.")));
+        losses.extend(InventorLossCode::ParameterGraphOpen.counted(unresolved.parameters, |count| format!("The unit or expression graph of {count} Inventor parameter record(s) is not closed: a parameter whose unit resolves transfers with its exact value and no expression text, and the others are retained natively.")));
+        losses.extend(InventorLossCode::ParameterExpressionNative.counted(unresolved.value_only_parameters, |count| format!("Transferred {count} Inventor parameter(s) with their exact value and no expression text: the unit record of the root literal has an undefined base-unit type and stays native.")));
         losses.extend(crate::design::layout_assumed_loss(
             &unresolved.layout_assumed_parameters,
         ));
-        if unresolved.formula_mismatches != 0 {
-            losses.push(InventorLossCode::ParameterFormulaValueMismatch.note(format!(
-                "Transferred {} Inventor parameter(s) with their stored value as a literal expression: the stored formula does not reproduce the stored value.",
-                unresolved.formula_mismatches
-            )));
-        }
+        losses.extend(InventorLossCode::ParameterFormulaValueMismatch.counted(unresolved.formula_mismatches, |count| format!("Transferred {count} Inventor parameter(s) with their stored value as a literal expression: the stored formula does not reproduce the stored value.")));
         losses.extend(crate::design::bounded_expression_loss(
             unresolved.bounded_parameters,
         ));
@@ -1720,30 +1666,10 @@ fn decode_container<'a>(
             unresolved.sketch_entities,
             unresolved.sketch_constraints,
         ));
-        if unresolved.sketch_relation_map_native != 0 {
-            losses.push(InventorLossCode::SketchConstraintMapNative.note(format!(
-                "Transferred {} Inventor sketch relation(s) as native relations with their operands: the constraint maps stay native, their locus semantics outside the solved solver hints unresolved.",
-                unresolved.sketch_relation_map_native
-            )));
-        }
-        if unresolved.sketch_relation_parameter_native != 0 {
-            losses.push(InventorLossCode::SketchDimensionParameterNative.note(format!(
-                "Transferred {} Inventor dimension relation(s) as native relations with their operands and no parameter binding: the parameter record stays native with its own loss.",
-                unresolved.sketch_relation_parameter_native
-            )));
-        }
-        if unresolved.sketch_construction != 0 {
-            losses.push(InventorLossCode::SketchConstructionUnresolved.note(format!(
-                "{} Inventor sketch curve(s) carry entity flags whose construction meaning is unresolved; they project as geometry and stay out of the sketch profile tables.",
-                unresolved.sketch_construction
-            )));
-        }
-        if unresolved.sketch_projection_sources != 0 {
-            losses.push(InventorLossCode::SketchProjectionSourceUnresolved.note(format!(
-                "{} Inventor projection link(s) name a curve whose source edge does not resolve; the curves project as free geometry.",
-                unresolved.sketch_projection_sources
-            )));
-        }
+        losses.extend(InventorLossCode::SketchConstraintMapNative.counted(unresolved.sketch_relation_map_native, |count| format!("Transferred {count} Inventor sketch relation(s) as native relations with their operands: the constraint maps stay native, their locus semantics outside the solved solver hints unresolved.")));
+        losses.extend(InventorLossCode::SketchDimensionParameterNative.counted(unresolved.sketch_relation_parameter_native, |count| format!("Transferred {count} Inventor dimension relation(s) as native relations with their operands and no parameter binding: the parameter record stays native with its own loss.")));
+        losses.extend(InventorLossCode::SketchConstructionUnresolved.counted(unresolved.sketch_construction, |count| format!("{count} Inventor sketch curve(s) carry entity flags whose construction meaning is unresolved; they project as geometry and stay out of the sketch profile tables.")));
+        losses.extend(InventorLossCode::SketchProjectionSourceUnresolved.counted(unresolved.sketch_projection_sources, |count| format!("{count} Inventor projection link(s) name a curve whose source edge does not resolve; the curves project as free geometry.")));
         losses.extend(crate::sketch::carrier_conflict_loss(
             unresolved.sketch_carrier_conflicts,
         ));
@@ -1753,14 +1679,12 @@ fn decode_container<'a>(
         losses.extend(crate::sketch::rounded_line_loss(
             unresolved.sketch_rounded_lines,
         ));
-        if unresolved.assembly_face_sketches != 0 {
-            losses.push(InventorLossCode::AssemblySketchFaceNative.note(format!(
+        losses.extend(InventorLossCode::AssemblySketchFaceNative.counted(unresolved.assembly_face_sketches, |count| format!(
                 "Retained {} Inventor assembly sketch record(s) with {} sketch entity record(s) and {} sketch constraint record(s) as native records: a face-placement record names each sketch's transform, so the sketch sits on a face of a body, and the join from that face to a transferred occurrence is not established.",
-                unresolved.assembly_face_sketches,
+                count,
                 unresolved.assembly_face_entities,
                 unresolved.assembly_face_constraints
             )));
-        }
         losses.extend(crate::sketch::point_tail::paired_association_loss(
             unresolved.paired_associations,
         ));
@@ -1783,28 +1707,24 @@ fn decode_container<'a>(
             unresolved.native_spline_points,
         ));
         let kept = property_set_issues.len() - malformed_property_set_count;
-        if kept != 0 {
-            losses.push(
-                InventorLossCode::PropertySetStreamMalformed
-                    .note(format!("{kept} OLE property-set stream(s) are malformed.")),
-            );
-        }
-        if assumed_property_code_pages != 0 {
-            losses.push(InventorLossCode::PropertySetCodePageAssumed.note(format!(
+        losses.extend(
+            InventorLossCode::PropertySetStreamMalformed.counted(kept, |kept| {
+                format!("{kept} OLE property-set stream(s) are malformed.")
+            }),
+        );
+        losses.extend(InventorLossCode::PropertySetCodePageAssumed.counted(assumed_property_code_pages, |assumed_property_code_pages| format!(
                 "Decoded text in {assumed_property_code_pages} OLE property section(s) as Windows-1252 because the code-page property is absent."
             )));
-        }
         losses.extend(omitted_controls.into_iter().map(|name| {
             InventorLossCode::HeaderControlsOmitted.note(format!(
                 "The control characters in the document {name} are left out of its source attribute."
             ))
         }));
-        if metadata.unmapped != 0 {
-            losses.push(InventorLossCode::MetadataPropertyUnmapped.note(format!(
-                "Retained {} property value(s) without neutral metadata mapping.",
-                metadata.unmapped
-            )));
-        }
+        losses.extend(
+            InventorLossCode::MetadataPropertyUnmapped.counted(metadata.unmapped, |count| {
+                format!("Retained {count} property value(s) without neutral metadata mapping.")
+            }),
+        );
         match &container.protein {
             ProteinState::Package(_) => {
                 for rejection in &protein_rejections {
@@ -1827,39 +1747,36 @@ fn decode_container<'a>(
                                 "The Protein package contains no decoded appearance assets.",
                             ));
                     }
-                } else if presentation_projection.unresolved_defaults != 0 {
-                    losses.push(InventorLossCode::AppearanceDefaultUnresolved.note(format!(
-                        "Could not resolve {} PmApp document-default appearance assignment(s).",
-                        presentation_projection.unresolved_defaults
-                    )));
+                } else {
+                    losses.extend(InventorLossCode::AppearanceDefaultUnresolved.counted(
+                        presentation_projection.unresolved_defaults,
+                        |count| {
+                            format!("Could not resolve {count} PmApp document-default appearance assignment(s).")
+                        },
+                    ));
                 }
                 if !material_catalog.ambiguous_textures.is_empty() {
                     losses.push(InventorLossCode::ProteinGuidAmbiguous.note(format!(
-                        "The Protein catalog contains {} GUID(s) that name different textures; their texture joins were refused.",
+                        "The Protein catalog contains {} GUID(s) that name different textures; the first texture of each was used.",
                         material_catalog.ambiguous_textures.len()
                     )));
                 }
+                losses.extend(
+                    material_catalog
+                        .unresolved_texture_messages()
+                        .map(|message| InventorLossCode::MaterialTextureUnresolved.note(message)),
+                );
                 if !material_catalog.invalid_transparencies.is_empty() {
                     losses.push(InventorLossCode::MaterialTransparencyInvalid.note(format!(
                         "{} Protein appearance(s) state a transparency outside [0, 1]; their base colors keep the opacity of the color member.",
                         material_catalog.invalid_transparencies.len()
                     )));
                 }
-                if material_catalog.untyped_distances != 0 {
-                    losses.push(InventorLossCode::MaterialDistanceUnitUntyped.note(format!(
-                        "{} Protein texture Distance property value(s) retain an untyped unit tag; their typed texture carriers were omitted.",
-                        material_catalog.untyped_distances
-                    )));
-                }
+                losses.extend(InventorLossCode::MaterialDistanceUnitUntyped.counted(material_catalog.untyped_distances, |count| format!("{count} Protein texture Distance property value(s) retain an untyped unit tag; their typed texture carriers were omitted.")));
             }
             ProteinState::Absent | ProteinState::Empty { .. } | ProteinState::Malformed { .. } => {}
         }
-        if presentation_projection.additional_style_bindings != 0 {
-            losses.push(InventorLossCode::AppearanceAdditionalStyleNative.note(format!(
-                "{} PmGraphics face binding(s) retain additional style references without neutral channel assignments.",
-                presentation_projection.additional_style_bindings
-            )));
-        }
+        losses.extend(InventorLossCode::AppearanceAdditionalStyleNative.counted(presentation_projection.additional_style_bindings, |count| format!("{count} PmGraphics face binding(s) retain additional style references without neutral channel assignments.")));
         for (cause, count) in &presentation_projection.unresolved_face_overrides {
             losses.push(
                 InventorLossCode::AppearanceFaceOverrideUnresolved.note(format!(
@@ -1869,12 +1786,9 @@ fn decode_container<'a>(
             );
         }
         let kept = ufrx_issue_count - ufrx_issue_records.len();
-        if kept != 0 {
-            losses.push(
-                InventorLossCode::UfrxTableMalformed
-                    .note(format!("Skipped {kept} invalid UFRxDoc native record(s).")),
-            );
-        }
+        losses.extend(InventorLossCode::UfrxTableMalformed.counted(kept, |kept| {
+            format!("Skipped {kept} invalid UFRxDoc native record(s).")
+        }));
         for (record, detail) in &ufrx_issue_records {
             losses.push(
                 GivenUpRecord::new(
@@ -1889,34 +1803,39 @@ fn decode_container<'a>(
             matches!(container.ufrx, UfrxState::Parsed(_)) || !component_instances.is_empty();
         if occurrence_table && matches!(document_kind, DocumentKind::Assembly) {
             let component_references = external_references.len() + database_references.len();
-            if component_references != 0 {
-                losses.push(InventorLossCode::AssemblyComponentExternal.note(format!(
+            losses.extend(InventorLossCode::AssemblyComponentExternal.counted(
+                component_references,
+                |component_references| {
+                    format!(
                     "Retained {component_references} unresolved external component reference(s)."
-                )));
-            }
+                )
+                },
+            ));
             losses.extend(nested_visibility_loss(assembly_projection.nested_hidden));
+            losses.extend(InventorLossCode::AssemblyVisibilityUnread.counted(
+                assembly_inventory.visibility_unread,
+                |count| format!("{count} visibility record(s) of a schema-26 design view are not read; no component instance is stated as hidden."),
+            ));
+            losses.extend(InventorLossCode::AssemblyDesignViewUnmatched.counted(
+                assembly_projection.view_unmatched,
+                |count| format!("Retained {count} visibility record(s) in native records: the document does not name exactly one stored design-view representation as active, so no occurrence is stated as hidden."),
+            ));
+            losses.extend(instance_state_loss(assembly_projection.state_unlinked));
             losses.extend(suppression_assumed_loss(
                 assembly_projection.suppressed_flagged,
             ));
             losses.extend(occurrence_without_block_loss(assembly_projection.unblocked));
             if let UfrxState::Parsed(document) = &container.ufrx {
                 losses.extend(document.occurrence_stop.as_ref().map(occurrence_stop_loss));
-                if document.extended_lod_table_entries != 0 {
-                    losses.push(InventorLossCode::AssemblyLodTableUnattributed.note(format!(
-                        "Read {} extended level-of-detail table entries without neutral state semantics.",
-                        document.extended_lod_table_entries
-                    )));
-                }
+                losses.extend(InventorLossCode::AssemblyLodTableUnattributed.counted(document.extended_lod_table_entries, |count| format!("Read {count} extended level-of-detail table entries without neutral state semantics.")));
                 let name_blocks = document
                     .occurrences
                     .iter()
                     .filter(|occurrence| occurrence.header_name.is_some())
                     .count();
-                if name_blocks != 0 {
-                    losses.push(InventorLossCode::AssemblyOccurrenceNameBlockUnattributed.note(format!(
+                losses.extend(InventorLossCode::AssemblyOccurrenceNameBlockUnattributed.counted(name_blocks, |name_blocks| format!(
                         "Retained {name_blocks} occurrence name block(s) in native occurrence records; the block name is not stated as an occurrence name."
                     )));
-                }
             }
             let mut kept = assembly_projection
                 .unresolved_placements
@@ -2001,12 +1920,7 @@ fn decode_container<'a>(
         kernel_unknowns,
     )?;
     let kernel_unknown_record_count = ir.native_unknowns("inventor")?.len();
-    losses.extend(GivenUpPart::commit_all(
-        given_up,
-        ctx,
-        &mut ir,
-        &mut source_fidelity,
-    )?);
+    GivenUpPart::commit_all(given_up, ctx, &mut ir, &mut source_fidelity, &mut losses)?;
     let appearance_binding_count = ir.model.appearance_bindings.len();
     let transferred_occurrence_count = ir.model.occurrences.len();
     let design_parameter_count = projected
@@ -2329,7 +2243,7 @@ fn decode_container<'a>(
                 crate::design_v11::body_producers::project(ir, &results)?;
                 crate::design_v11::outputs::project(ir, &results, &joined);
                 crate::design_v11::omissions::charge(
-                    token,
+                    (&ctx.policy().limits, token),
                     ir,
                     reads,
                     (&results, &joined),
@@ -2431,7 +2345,7 @@ fn decode_container<'a>(
                     )
                 },
             )?;
-            let joins = crate::assembly::features::joins(ctx, &container.rse, &design_inventory);
+            let joins = crate::assembly::features::joins(ctx, &container.rse, &assembly_design);
             let feature_counts = project_layer(
                 ctx,
                 &cadmpeg_ir::codec_id!("inventor"),
@@ -2554,8 +2468,7 @@ struct UnresolvedDesign {
     refused_surface_lofts: std::collections::HashSet<String>,
     whole_edge_joints: std::collections::HashSet<cadmpeg_ir::design::ids::FeatureId>,
     split_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    thicken_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
-    bend_part_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
+    operand_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     plate_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     mirror_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
@@ -2577,19 +2490,26 @@ struct SketchInventories<'a> {
     spatial: &'a crate::sketch::spatial::Inventory,
 }
 
+struct DesignInventories<'a> {
+    design: &'a crate::design::DesignInventory,
+    assembly: &'a crate::assembly::AssemblyDesignRecords,
+}
+
 fn project_design(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     rse: &crate::rse::RseInventory<'_>,
-    design: &crate::design::DesignInventory,
+    designs: &DesignInventories<'_>,
     sketches: &SketchInventories<'_>,
     feature: &crate::feature::FeatureInventory,
     result_states: Option<&dyn crate::feature::history_views::ResultStates>,
 ) -> Result<ProjectedDesign, CodecError> {
+    let design = designs.design;
     let sketch = sketches.sketch;
     let spatial = sketches.spatial;
     let mut admitted_entities = 0_u64;
-    let scopes = crate::design::parameter_scopes(design)?;
+    let scopes =
+        crate::design::parameter_scopes(design, &designs.assembly.roots, &designs.assembly.tables)?;
     let parameters = crate::design::project_parameters(
         ctx,
         design,
@@ -2599,7 +2519,7 @@ fn project_design(
         &mut admitted_entities,
     )?;
     let mut sketches = crate::sketch::project(ctx, sketch, &parameters.reads)?;
-    crate::sketch::exclude_face_placed(&mut sketches, sketch, &design.assembly.face_placements)?;
+    crate::sketch::exclude_face_placed(&mut sketches, sketch, &designs.assembly.face_placements)?;
     crate::sketch::block::attach_folders(&mut sketches, sketch, &feature.labels);
     let profile_bodies = crate::feature::profile::decode_profile_bodies(ctx, rse)?;
     let features = crate::feature::project(
@@ -2626,7 +2546,7 @@ fn project_design(
         .max()
         .map_or(Some(0), |ordinal| ordinal.checked_add(1))
         .ok_or_else(|| CodecError::malformed("Inventor feature ordinal overflows"))?;
-    let model_nodes = crate::design::scope::project_model_nodes(
+    let model_nodes = crate::feature::node::project_model_nodes(
         ctx,
         &design.model_roots,
         &design.brep_segments,
@@ -2671,8 +2591,7 @@ fn project_design(
             refused_surface_lofts: features.refused_surface_lofts,
             whole_edge_joints: features.whole_edge_joints,
             split_losses: features.split_losses,
-            thicken_losses: features.thicken_losses,
-            bend_part_losses: features.bend_part_losses,
+            operand_losses: features.operand_losses,
             plate_losses: features.plate_losses,
             mirror_losses: features.mirror_losses,
         },
@@ -2753,13 +2672,15 @@ fn project_document_properties(
     ir.model
         .attributes
         .extend(named.into_iter().map(|property| SourceAttribute {
-            id: AttributeId::compose(
-                &cadmpeg_ir::identity_namespace!("inventor", "property", "attribute"),
-                property.key,
-            ),
-            target: target.clone().into(),
-            name: property.name,
             values: vec![Some(property.value)],
+            ..SourceAttribute::new(
+                AttributeId::compose(
+                    &cadmpeg_ir::identity_namespace!("inventor", "property", "attribute"),
+                    property.key,
+                ),
+                target.clone().into(),
+                property.name,
+            )
         }));
     Ok(())
 }
@@ -2892,22 +2813,6 @@ fn carrier_part<'a>(carrier: &crate::kernel::ActiveCarrier<'a>) -> (Part<'a>, (S
             carrier.record_ordinal,
         ),
     )
-}
-
-pub(crate) fn withheld_part<'r>(
-    carrier: &crate::kernel::ActiveCarrier<'_>,
-    offset: u64,
-    record: &'r cadmpeg_asm::brep::given_up::WithheldRecord,
-) -> Part<'r> {
-    crate::rse::bulk_record_part(
-        record.kind,
-        (&carrier.segment_token, carrier.record_ordinal),
-        offset,
-        &record.bytes,
-        ArenaClass::Model,
-    )
-    .dropping(record.dropped.iter().cloned())
-    .marking(record.marked.iter().cloned())
 }
 
 fn carrier_unknown_id(carrier: &crate::kernel::ActiveCarrier<'_>) -> UnknownId {
@@ -3161,27 +3066,27 @@ fn project_protein_records(
 }
 
 pub(crate) fn nested_visibility_loss(nested_hidden: usize) -> Option<LossNote> {
-    (nested_hidden != 0).then(|| {
-        InventorLossCode::AssemblyVisibilityNestedNative.note(format!(
+    InventorLossCode::AssemblyVisibilityNestedNative.counted(nested_hidden, |nested_hidden| format!(
             "Retained {nested_hidden} hidden occurrence(s) below a root occurrence in native records."
         ))
-    })
+}
+
+pub(crate) fn instance_state_loss(unlinked: usize) -> Option<LossNote> {
+    InventorLossCode::AssemblyInstanceStateUnlinked.counted(unlinked, |unlinked| format!(
+        "Placed {unlinked} component instance(s) by the transform of the instance record: the graphics placement that joins the state record is missing or ambiguous, so suppression and grounding are not known."
+    ))
 }
 
 pub(crate) fn suppression_assumed_loss(suppressed: usize) -> Option<LossNote> {
-    (suppressed != 0).then(|| {
-        InventorLossCode::AssemblySuppressionAssumed.note(format!(
+    InventorLossCode::AssemblySuppressionAssumed.counted(suppressed, |suppressed| format!(
             "Read {suppressed} occurrence(s) as suppressed from the suppression bit of their occurrence state record."
         ))
-    })
 }
 
 pub(crate) fn occurrence_without_block_loss(unblocked: usize) -> Option<LossNote> {
-    (unblocked != 0).then(|| {
-        InventorLossCode::AssemblyOccurrenceWithoutBlock.note(format!(
+    InventorLossCode::AssemblyOccurrenceWithoutBlock.counted(unblocked, |unblocked| format!(
             "Retained {unblocked} occurrence identity record(s) that no UFRxDoc occurrence names in native records."
         ))
-    })
 }
 
 fn occurrence_stop_loss(stop: &crate::external_reference::UfrxOccurrenceStop) -> LossNote {
@@ -3492,6 +3397,7 @@ fn apply_kernel_header(
     header: &cadmpeg_asm::kernel_header::KernelHeader,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) {
+    header.state_tolerances(&mut ir.tolerances);
     for field in header.unreadable_product_fields() {
         losses.push(
             InventorLossCode::KernelHeaderMetadataUnresolved.note(format!(
@@ -3499,7 +3405,7 @@ fn apply_kernel_header(
             )),
         );
     }
-    for (name, value) in header.state_tolerances(&mut ir.tolerances) {
+    for (name, value) in header.refused_tolerances() {
         losses.push(InventorLossCode::KernelHeaderToleranceUnresolved.note(format!(
             "kernel {name} tolerance {value} cannot supply a positive finite tolerance; keeping the default"
         )));
@@ -4010,23 +3916,21 @@ fn state_helix_losses(
         })
 }
 
-fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
+fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
     let code = match loss {
         AsmLoss::FaceBoundaryUnstated(_) => {
-            return Some(InventorLossCode::TopologyFaceBoundaryUnstated.note(format!("ASM {loss}.")))
+            return InventorLossCode::TopologyFaceBoundaryUnstated.note(format!("ASM {loss}."))
         }
         AsmLoss::SurfaceUndecoded { faces } => {
-            return Some(
-                InventorLossCode::GeometryProceduralSurfaceNotTransferred.note(format!(
-                    "{} face(s) use procedural surfaces without a decoded carrier.",
-                    faces.values().sum::<usize>()
-                )),
-            )
+            return InventorLossCode::GeometryProceduralSurfaceNotTransferred.note(format!(
+                "{} face(s) use procedural surfaces without a decoded carrier.",
+                faces.values().sum::<usize>()
+            ))
         }
         AsmLoss::HelixAxisAssumed { curves } => {
-            return Some(InventorLossCode::GeometryHelixAxisAssumed.note(format!(
+            return InventorLossCode::GeometryHelixAxisAssumed.note(format!(
                 "{curves} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor."
-            )))
+            ))
         }
         AsmLoss::FacesWithoutSurface { .. } => InventorLossCode::TopologyFacesNotEmitted,
         AsmLoss::SurfaceDelegatedToMesh { .. } => {
@@ -4044,15 +3948,27 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> Option<LossNote> {
         AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             InventorLossCode::GeometryTolerantCoedgeExtensionTailUnread
         }
-        AsmLoss::RecordRetained(_) => return None,
         AsmLoss::SurfaceCacheUntyped { .. } => InventorLossCode::GeometryProceduralSurfaceUntyped,
         AsmLoss::SurfaceFieldsUnprojected { .. } => {
             InventorLossCode::GeometryProceduralSurfaceFieldsUnprojected
         }
         AsmLoss::BlendSupportPartial { .. } => InventorLossCode::GeometryBlendSupportPartial,
-        AsmLoss::RecordsUnread { .. } => InventorLossCode::KernelRecordsUnread,
+        AsmLoss::RecordRetained(RetainedKind::Vertex) => {
+            InventorLossCode::GeometryVertexToleranceUnresolved
+        }
+        AsmLoss::RecordRetained(RetainedKind::Edge) => {
+            InventorLossCode::GeometryEdgeToleranceUnresolved
+        }
+        AsmLoss::RecordRetained(RetainedKind::Shell) => InventorLossCode::TopologyShellUnprojected,
+        AsmLoss::RecordRetained(RetainedKind::Unnamed) => {
+            InventorLossCode::KernelRecordNameUnresolved
+        }
+        AsmLoss::RecordsUnread(_) => InventorLossCode::KernelRecordsUnread,
+        AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
+            return InventorLossCode::GeometrySupportChartUnresolved.note(loss.to_string())
+        }
     };
-    Some(code.note(format!("{loss}.")))
+    code.note(format!("{loss}."))
 }
 
 #[cfg(test)]

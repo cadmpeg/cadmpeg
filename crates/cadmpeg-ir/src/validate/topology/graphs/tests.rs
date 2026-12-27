@@ -93,11 +93,7 @@ fn vertex_loop_model(faces: &[(&str, usize, &[&str])], shell_count: usize) -> cr
 
 fn disconnected_shells(ir: &crate::CadIr) -> Vec<String> {
     let mut findings = Vec::new();
-    super::check_shell_connectivity(
-        &crate::index::ModelIndex::new_model_only(ir),
-        &mut findings,
-        None,
-    );
+    super::check_shell_connectivity(&crate::index::ModelIndex::new_model_only(ir), &mut findings);
     findings
         .into_iter()
         .map(|finding| {
@@ -498,7 +494,7 @@ fn dense_graph_checks_match_expected_findings_above_parallel_threshold() {
     check_wire_topology(&ir, &mut wire, None);
     let index = crate::index::ModelIndex::build(&ir);
     let mut shells = Vec::new();
-    check_shell_connectivity(&index, &mut shells, None);
+    check_shell_connectivity(&index, &mut shells);
     let mut solid_uses = Vec::new();
     check_solid_edge_uses(&index, &mut solid_uses, None);
     assert_eq!(recip.len(), pair_count * 2);

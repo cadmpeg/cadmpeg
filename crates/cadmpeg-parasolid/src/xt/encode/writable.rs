@@ -42,12 +42,12 @@
 //! the interval between the points of the control polyline nearest the
 //! vertices. Every other carrier stays as decoded, and the writers refuse it.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimit};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::solved_form_pcurves::with_redrawn_pcurves;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -64,6 +64,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse};
+use cadmpeg_lower::solved_form_pcurves::with_redrawn_pcurves;
 
 use super::construction::{curve_has_record, surface_has_record, CarrierId, NamedCarriers};
 use super::describe;
@@ -531,20 +532,17 @@ fn restated_sweep_vectors(ir: &CadIr) -> Vec<String> {
 }
 
 fn restated_offset_extensions(ir: &CadIr) -> Vec<String> {
-    let definitions: BTreeMap<&ProceduralSurfaceId, &ProceduralSurfaceDefinition> = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .map(|procedural| (&procedural.id, procedural.definition()))
-        .collect();
-    let surfaces: BTreeMap<&SurfaceId, &SurfaceGeometry> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, &surface.geometry))
-        .collect();
-    let definition = |id: &ProceduralSurfaceId| definitions.get(id).copied();
-    let surface_of = |id: &SurfaceId| surfaces.get(id).copied();
+    let records = TopologyRecords::new(&ir.geometry);
+    let definition = |id: &ProceduralSurfaceId| {
+        records
+            .procedural_surfaces(id.as_str())
+            .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
+    };
+    let surface_of = |id: &SurfaceId| {
+        records
+            .surfaces(id.as_str())
+            .map(|surface| &surface.geometry)
+    };
     ir.geometry
         .surfaces
         .iter()
@@ -978,16 +976,14 @@ impl<'a> EdgeIntervalIndex<'a> {
                 edges.entry(curve).or_default().push(edge);
             }
         }
-        let points: BTreeMap<_, _> = model
-            .points
-            .iter()
-            .map(|point| (&point.id, point.position().get()))
-            .collect();
+        let records = TopologyRecords::new(model);
         let vertices = model
             .vertices
             .iter()
             .filter_map(|vertex| {
-                let position = *points.get(&vertex.point)?;
+                let position = records
+                    .points(vertex.point.as_str())
+                    .map(|point| point.position().get())?;
                 Some((
                     &vertex.id,
                     (
@@ -1090,11 +1086,7 @@ fn without_unwritten_orphans(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<Omitted
             omitted_surfaces.insert(surface.id.clone());
         }
     }
-    let curve_definitions: BTreeMap<_, _> = model
-        .procedural_curves
-        .iter()
-        .map(|procedural| (&procedural.id, procedural.definition()))
-        .collect();
+    let records = TopologyRecords::new(model);
     let mut omitted_curves = BTreeSet::new();
     for curve in &model.curves {
         if !referenced.contains(&CarrierId::Curve(&curve.id)) && unwritten_curve(&curve.geometry) {
@@ -1102,7 +1094,9 @@ fn without_unwritten_orphans(ir: Cow<'_, CadIr>) -> (Cow<'_, CadIr>, Vec<Omitted
                 curve
                     .geometry
                     .procedural_construction()
-                    .and_then(|construction| curve_definitions.get(construction)),
+                    .and_then(|construction| records
+                        .procedural_curves(construction.as_str())
+                        .map(cadmpeg_ir::geometry::ProceduralCurve::definition)),
                 Some(ProceduralCurveDefinition::SurfaceCurve { .. })
             );
             omitted.push(OmittedCarrier {

@@ -16,15 +16,13 @@ use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, SketchConstraint,
     SketchEntity, SketchRelation,
 };
-use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::current_members::curve_ends;
 use super::KEYPOINT_CLASS;
-use crate::features::ListedIndex;
+use crate::feature_list::ListedIndex;
 use crate::layout::{align_2d, intersect_2d, keypoint_2d, point_on_2d};
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -96,7 +94,8 @@ impl RelationCtx<'_, '_> {
 
 pub(super) struct SketchContext {
     pub(super) profile: u32,
-    pub(super) owner_object: u32,
+    /// The first feature that uses the sketch.
+    pub(super) user_object: u32,
     pub(super) sketch: SketchId,
     pub(super) frame: FrameValue,
     pub(super) curves: BTreeMap<u32, (SketchEntityId, PlanarCurve)>,
@@ -257,16 +256,12 @@ impl Keypoints {
                     .collect();
                 ctx.charge_entities(1, "project Solid Edge sketch keypoint entity")?;
                 out.entities.push(SketchEntity {
-                    id: id.clone(),
-                    sketch: self.sketch.clone(),
-                    definition: EntityDefinition::Free(PlanarCurve::Point(position)),
                     roles,
-                    construction: None,
-                    centerline: None,
-                    native: None,
-                    native_options: NativeOptions::new(),
-                    source_settings: NativeOptions::new(),
-                    native_ref: None,
+                    ..SketchEntity::new(
+                        id.clone(),
+                        self.sketch.clone(),
+                        EntityDefinition::Free(PlanarCurve::Point(position)),
+                    )
                 });
                 if kind == PointKind::Midpoint {
                     let ns =
@@ -333,16 +328,7 @@ pub(super) fn make_constraint(
     sketch: SketchId,
     relation: SketchRelation<Planar>,
 ) -> SketchConstraint<Planar> {
-    SketchConstraint {
-        id,
-        sketch,
-        relation,
-        name: None,
-        active: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    }
+    SketchConstraint::new(id, sketch, relation)
 }
 
 pub(super) fn aligned_to_x(dx: f64, dy: f64) -> bool {
@@ -477,11 +463,12 @@ fn project_keypoint(
     )
 }
 
-fn origin_fit(kind: PointRelationKind, (u, v): (f64, f64)) -> bool {
+fn origin_fit(kind: PointRelationKind, (u, v): (f64, f64), (tu, tv): (f64, f64)) -> bool {
+    let (du, dv) = (u - tu, v - tv);
     match kind {
-        PointRelationKind::Coincident => u.hypot(v) <= EPS_ORIGIN_FIT_MM,
-        PointRelationKind::Horizontal => v.abs() <= EPS_ORIGIN_FIT_MM,
-        PointRelationKind::Vertical => u.abs() <= EPS_ORIGIN_FIT_MM,
+        PointRelationKind::Coincident => du.hypot(dv) <= EPS_ORIGIN_FIT_MM,
+        PointRelationKind::Horizontal => dv.abs() <= EPS_ORIGIN_FIT_MM,
+        PointRelationKind::Vertical => du.abs() <= EPS_ORIGIN_FIT_MM,
     }
 }
 
@@ -528,9 +515,10 @@ fn project_points(
         } else {
             (second, sel_b, first, sel_a, true)
         };
-        if origin_proxy::resolves_to_frame_origin(
+        if let Some(target) = origin_proxy::resolve_origin_point(
             rctx.cluster,
             rctx.types,
+            rctx.listed_index,
             &rctx.sketch.frame,
             proxy_member,
             proxy_sel,
@@ -541,19 +529,13 @@ fn project_points(
             if rctx
                 .keypoints
                 .coords(&plan)
-                .is_some_and(|coords| origin_fit(kind, coords))
+                .is_some_and(|coords| origin_fit(kind, coords, (target.u, target.v)))
             {
                 let entity = rctx.keypoints.realize(rctx.ctx, plan, rctx.out)?;
                 let (a, b) = if proxy_first {
-                    (
-                        Operand::Frame(PrincipalEntity::Origin),
-                        Operand::Entity(entity),
-                    )
+                    (target.operand, Operand::Entity(entity))
                 } else {
-                    (
-                        Operand::Entity(entity),
-                        Operand::Frame(PrincipalEntity::Origin),
-                    )
+                    (Operand::Entity(entity), target.operand)
                 };
                 rctx.emit(
                     constraint_id(rctx.source_profile, object.id),
@@ -609,7 +591,7 @@ fn project_point_on(
         rctx.cluster,
         rctx.types,
         rctx.listed_index,
-        rctx.sketch.owner_object,
+        rctx.sketch.user_object,
         &rctx.sketch.frame,
         curve,
     ) {
