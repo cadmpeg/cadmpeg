@@ -2572,3 +2572,27 @@ unknown_kind = "detect-unreachable"
 title = "Input outside Graphisoft ArchiCAD PLN/PLA container signatures"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-pln/src/container.rs"
+
+# --------------------------------------------------------------------------
+# SolveSpace (.slvs)
+# --------------------------------------------------------------------------
+# A SolveSpace .slvs file opens with the 3-byte prefix 0xB1 0xB2 0xB3 followed
+# by the ASCII signature `SolveSpaceREVa` and a line terminator (LF or CRLF).
+[format.slvs]
+complete = false
+
+[[dialect]]
+id = "slvs:rev-a"
+title = "SolveSpace text format (SolveSpaceREVa)"
+discriminants = { header = "SolveSpaceREVa", revision = "a" }
+witness = "spec:docs/formats/slvs.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `slvs:rev-a`.
+id = "slvs:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the SolveSpaceREVa identity"
+discriminants = { header = "any other input" }
+witness = "code:crates/cadmpeg-codec-slvs/src/parser.rs"
