@@ -106,10 +106,9 @@ fn admit_harmonic_basis(
     Ok((center, cosine, sine))
 }
 
-macro_rules! two_radius_conic_pcurve {
+macro_rules! two_radius_conic_pcurve_impl {
     (
-        $(#[$doc:meta])*
-        pub struct $name:ident ($wire:ident = $wire_str:literal) {
+        $name:ident ($wire:ident) {
             center_doc: $center_doc:literal,
             major_doc: $major_doc:literal,
             minor_doc: $minor_doc:literal,
@@ -118,19 +117,6 @@ macro_rules! two_radius_conic_pcurve {
             minor_err: $minor_err:literal,
         }
     ) => {
-        $(#[$doc])*
-        #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
-        #[cfg_attr(feature = "schema", derive(JsonSchema))]
-        #[serde(try_from = $wire_str)]
-        #[derive(cadmpeg_derive::OneZero)]
-        pub struct $name {
-            center: FinitePoint2,
-            x_axis: FinitePoint2,
-            y_axis: FinitePoint2,
-            major_radius: PositiveReal,
-            minor_radius: PositiveReal,
-        }
-
         #[derive(Deserialize)]
         #[cfg_attr(feature = "schema", derive(JsonSchema))]
         #[serde(deny_unknown_fields)]
@@ -900,9 +886,21 @@ impl TryFrom<CirclePcurveWire> for CirclePcurve {
     }
 }
 
-two_radius_conic_pcurve! {
-    /// Parameter-space ellipse with positive radii and finite nonzero axes.
-    pub struct EllipsePcurve (EllipsePcurveWire = "EllipsePcurveWire") {
+/// Parameter-space ellipse with positive radii and finite nonzero axes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(try_from = "EllipsePcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
+pub struct EllipsePcurve {
+    center: FinitePoint2,
+    x_axis: FinitePoint2,
+    y_axis: FinitePoint2,
+    major_radius: PositiveReal,
+    minor_radius: PositiveReal,
+}
+
+two_radius_conic_pcurve_impl! {
+    EllipsePcurve (EllipsePcurveWire) {
         center_doc: "Parameter-space ellipse center.",
         major_doc: "Major semiaxis radius in parameter space.",
         minor_doc: "Minor semiaxis radius in parameter space.",
@@ -1133,9 +1131,21 @@ impl TryFrom<ParabolaPcurveWire> for ParabolaPcurve {
     }
 }
 
-two_radius_conic_pcurve! {
-    /// Parameter-space hyperbola with positive radii and finite nonzero axes.
-    pub struct HyperbolaPcurve (HyperbolaPcurveWire = "HyperbolaPcurveWire") {
+/// Parameter-space hyperbola with positive radii and finite nonzero axes.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(try_from = "HyperbolaPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
+pub struct HyperbolaPcurve {
+    center: FinitePoint2,
+    x_axis: FinitePoint2,
+    y_axis: FinitePoint2,
+    major_radius: PositiveReal,
+    minor_radius: PositiveReal,
+}
+
+two_radius_conic_pcurve_impl! {
+    HyperbolaPcurve (HyperbolaPcurveWire) {
         center_doc: "Parameter-space hyperbola center.",
         major_doc: "Transverse semiaxis radius in parameter space.",
         minor_doc: "Conjugate semiaxis radius in parameter space.",

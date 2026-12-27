@@ -46211,6 +46211,7 @@
               "$ref": "#/$defs/RevisionCompoundLoftConstruction"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "construction"
@@ -46277,6 +46278,7 @@
               "$ref": "#/$defs/RevisionSkinConstruction"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "construction"
@@ -46362,6 +46364,7 @@
               "$ref": "#/$defs/RevisionG2BlendConstruction"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "construction"
@@ -46643,6 +46646,7 @@
               "$ref": "#/$defs/TSplineSurfaceConstruction"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "construction"
@@ -46661,6 +46665,7 @@
               "$ref": "#/$defs/HelixSurfaceConstruction"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "construction"
@@ -46787,6 +46792,7 @@
               "$ref": "#/$defs/Transform"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "source",
@@ -46836,6 +46842,7 @@
               "type": "boolean"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "select_outer"
@@ -46872,6 +46879,7 @@
               "type": "boolean"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "support",
@@ -46901,6 +46909,7 @@
               "$ref": "#/$defs/LegacyCache"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind",
             "first",
@@ -47002,6 +47011,7 @@
               "$ref": "#/$defs/LegacyCache"
             }
           },
+          "additionalProperties": false,
           "required": [
             "kind"
           ]
