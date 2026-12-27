@@ -685,8 +685,8 @@ mod tests {
                     "id": 3,
                     "name": "Draft1",
                     "type": "draft",
-                    "faces": [[5.0, 0.0, 2.0]],
-                    "face_names": ["F2:side:c1"],
+                    "faces": [[5.0, 5.0, 5.0]],
+                    "face_names": ["F2:top"],
                     "neutral": "XY",
                     "pull": [0.0, 0.0, 1.0],
                     "angle": "3 deg"

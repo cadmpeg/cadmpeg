@@ -827,12 +827,12 @@ mod tests {
         use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
         let mut ir = CadIr::empty();
-        let p0 = PointId::mint("test:p#0").unwrap();
-        let p1 = PointId::mint("test:p#1").unwrap();
-        let v0 = VertexId::mint("test:v#0").unwrap();
-        let v1 = VertexId::mint("test:v#1").unwrap();
-        let c0 = CurveId::mint("test:c#0").unwrap();
-        let e0 = EdgeId::mint("test:e#0").unwrap();
+        let p0 = PointId::mint("test:model:point#0").unwrap();
+        let p1 = PointId::mint("test:model:point#1").unwrap();
+        let v0 = VertexId::mint("test:model:vertex#0").unwrap();
+        let v1 = VertexId::mint("test:model:vertex#1").unwrap();
+        let c0 = CurveId::mint("test:model:curve#0").unwrap();
+        let e0 = EdgeId::mint("test:model:edge#0").unwrap();
         let line = LineCurve::new(
             FinitePoint3::new(Point3::new(0.0, 0.0, 10.0)).unwrap(),
             UnitVector3::X_AXIS,

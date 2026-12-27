@@ -670,13 +670,20 @@ fn omit_marker(
     lineage.losses.borrow_mut().push(loss);
 }
 
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum HistoryState {
+    #[default]
+    Written,
+    Partial,
+    Frozen,
+}
+
 #[derive(Default)]
 struct Omissions {
     occurrences: bool,
     components: bool,
     sketches: BTreeSet<cadmpeg_ir::design::ids::SketchId>,
-    frozen_features: bool,
-    all_features_frozen: bool,
+    history: HistoryState,
 }
 
 struct BuiltDocument {
@@ -2349,10 +2356,13 @@ fn build_document(
                 .filter(|sketch| write.suppressed.contains(&sketch.owner))
                 .map(|sketch| sketch.id.clone())
                 .collect(),
-            frozen_features: !ir.design.features.is_empty() && imports != (0, 0),
-            all_features_frozen: !ir.design.features.is_empty()
-                && imports != (0, 0)
-                && live_count == 0,
+            history: if ir.design.features.is_empty() || imports == (0, 0) {
+                HistoryState::Written
+            } else if live_count == 0 {
+                HistoryState::Frozen
+            } else {
+                HistoryState::Partial
+            },
         },
         appearances: appearances.coverage,
         losses,
@@ -2664,17 +2674,17 @@ fn coverage(
         solver_settings: Omitted,
         declared_measures: Omitted,
         design: DesignArenaDispositions {
-            scopes: if omissions.all_features_frozen {
+            scopes: if omissions.history == HistoryState::Frozen {
                 Reported
             } else {
                 Written
             },
-            containers: if omissions.all_features_frozen {
+            containers: if omissions.history == HistoryState::Frozen {
                 Reported
             } else {
                 Written
             },
-            features: if omissions.frozen_features {
+            features: if omissions.history != HistoryState::Written {
                 Reported
             } else {
                 Written
