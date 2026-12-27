@@ -62,7 +62,7 @@ fn classify(cluster: &Cluster<'_>, types: &TypeTable, profiles: &[u32]) -> Optio
                 ..SketchEntity::<Planar>::new(
                     id,
                     sketch.clone(),
-                    EntityDefinition::Free(in_frame(curve, &frame, &base)?),
+                    EntityDefinition::Free(in_frame(&curve, &frame, &base)?),
                 )
             });
         }
@@ -119,7 +119,7 @@ fn classify(cluster: &Cluster<'_>, types: &TypeTable, profiles: &[u32]) -> Optio
     )
 }
 
-fn in_frame(curve: PlanarCurve, from: &FrameValue, to: &FrameValue) -> Option<PlanarCurve> {
+fn in_frame(curve: &PlanarCurve, from: &FrameValue, to: &FrameValue) -> Option<PlanarCurve> {
     let x = Vector3::from(to.x_axis);
     let y = Vector3::from(to.y_axis);
     let point = |point: FinitePoint2| {
@@ -132,7 +132,7 @@ fn in_frame(curve: PlanarCurve, from: &FrameValue, to: &FrameValue) -> Option<Pl
             Vector3::from(from.x_axis).scale(cos) + Vector3::from(from.y_axis).scale(sin);
         Angle::new(direction.dot(y).atan2(direction.dot(x)))
     };
-    Some(match curve {
+    Some(match *curve {
         PlanarCurve::Line { start, end } => PlanarCurve::Line {
             start: point(start)?,
             end: point(end)?,

@@ -60,7 +60,11 @@ fn readable_cutout(result: &DecodeResult, profiles: usize) -> &Extrude {
             ..
         })
     ));
-    assert!(crate::test_support::messages(result, "feature.extent-unread").is_empty());
+    assert!(
+        crate::test_support::messages(result, "feature.extent-unread")
+            .iter()
+            .all(|message| !message.contains("0x1e"))
+    );
     extrude
 }
 

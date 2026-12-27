@@ -165,6 +165,8 @@ fn cutout_combination_keeps_assumptions_for_touching_shared_or_more_crossings() 
 
 #[test]
 fn cutout_combination_keeps_assumptions_for_other_functions_and_curve_forms() {
+    const POLES: [[f64; 2]; 4] = [[0.0, 0.0], [0.003, 0.003], [0.006, 0.003], [0.01, 0.0]];
+    const KNOTS: [(u32, f64); 2] = [(4, 0.0), (4, 1.0)];
     let nested = [(xy(), circle(0.0, 0.003)), (xy(), circle(0.0, 0.001))];
     check("JMProtrusionFunction", &nested, true);
     check(crate::feature_list::SHEET_CUTOUT_FUNCTION, &nested, true);
@@ -176,8 +178,6 @@ fn cutout_combination_keeps_assumptions_for_other_functions_and_curve_forms() {
     let mut open = rectangle([0.0, 0.0], [0.01, 0.01]);
     let closing = vec![open.pop().unwrap()];
     cut(vec![open, closing], true);
-    const POLES: [[f64; 2]; 4] = [[0.0, 0.0], [0.003, 0.003], [0.006, 0.003], [0.01, 0.0]];
-    const KNOTS: [(u32, f64); 2] = [(4, 0.0), (4, 1.0)];
     cut(
         vec![
             vec![
