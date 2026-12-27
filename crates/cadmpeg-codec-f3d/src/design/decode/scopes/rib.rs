@@ -120,7 +120,11 @@ pub(super) fn decode(
     let mut view = View::over_retained(bytes.get(..end)?);
     view.seek(cursor)?;
     let profile_groups = located_references(&mut view, false)?;
-    if profile_groups.is_empty() || !profile_groups.iter().all(|group| named(group.value)) {
+    if profile_groups.is_empty()
+        || !profile_groups
+            .iter()
+            .all(|group| scope.names_record(group.value))
+    {
         return None;
     }
     cursor = view.position();
