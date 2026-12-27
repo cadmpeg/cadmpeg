@@ -787,7 +787,7 @@ fn an_imported_feature_states_the_untouched_bodies_that_its_entries_name() {
             ("Imported3", None)
         ]
     );
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
