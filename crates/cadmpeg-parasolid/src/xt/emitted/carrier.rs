@@ -10,7 +10,7 @@ use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
 
 /// The native linear resolution in millimetres.
 pub const LINEAR_RESOLUTION_MM: f64 = 1.0e-5;
@@ -382,6 +382,11 @@ pub struct IntersectionCarrier {
 #[derive(Clone, Copy)]
 pub(crate) enum Support<'a> {
     Surface(&'a SurfaceGeometry),
+    /// The surface `directrix(u) + v * direction`.
+    LinearSweep {
+        directrix: &'a SolvedCurveGeometry,
+        direction: Vector3,
+    },
 }
 
 #[cfg(test)]

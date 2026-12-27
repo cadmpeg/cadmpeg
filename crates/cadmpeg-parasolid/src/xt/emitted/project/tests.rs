@@ -32,6 +32,7 @@ mod curve_orientation;
 mod cylindrical_pcurve;
 mod linear_sweep_patch;
 mod revolved_circle;
+mod swept_supports;
 
 fn key(name: &str) -> String {
     format!("test:model:entity#synthetic:{name}")
