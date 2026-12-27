@@ -137,6 +137,7 @@ pub(super) struct Sketches {
     pub(super) unplaced: Vec<SketchConstraintId>,
     pub(super) ambiguous: Vec<String>,
     pub(super) single_point: Vec<SketchConstraintId>,
+    pub(super) not_applied: Vec<SketchConstraintId>,
     pub(super) native_relations: Vec<SketchConstraintId>,
     pub(super) helpers: Helpers,
     pub(super) repeated: Vec<Repeated>,
@@ -811,6 +812,12 @@ fn restate(
         texts,
         ..
     } = context.records.planar(&record.id).unwrap_or(&unread);
+    let (not_applied, relations) = relations
+        .iter()
+        .copied()
+        .partition::<Vec<_>, _>(|constraint| constraint.definition.not_applied());
+    out.not_applied
+        .extend(not_applied.iter().map(|constraint| constraint.id.clone()));
     let mut sketch_entities = Vec::with_capacity(entities.len());
     let mut outside_profile = Vec::new();
     let forms = entities

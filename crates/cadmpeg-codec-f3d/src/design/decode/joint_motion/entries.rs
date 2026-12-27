@@ -198,24 +198,19 @@ fn activation(
 /// The freedom entry at `view`, whose code is one of `codes` when they are
 /// known.
 pub(super) fn freedom_entry(view: &mut View<'_>, codes: Option<&[u32]>) -> Option<FreedomEntry> {
-    let lock_offset = u64_from_index(view.position());
-    let locked = Located {
-        value: match view.u8()? {
-            0 => false,
-            1 => true,
-            _ => return None,
-        },
-        offset: lock_offset,
-    };
+    let locked = Located::read(view, |view| match view.u8()? {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
+    })?;
     let units = usize::try_from(view.u32_le()?).ok()?;
     let expression = Utf16View::new(view.take(units.checked_mul(2)?)?)?;
     let expression = NonBlankString::new(expression.to_owned_string());
     let maximum = view.f64_le()?;
     let word = view.u32_le()?;
-    let offset = u64_from_index(view.position());
-    let code = view.u32_le()?;
+    let code = Located::read(view, View::u32_le)?;
     let value = view.f64_le()?;
-    if codes.is_some_and(|codes| !codes.contains(&code))
+    if codes.is_some_and(|codes| !codes.contains(&code.value))
         || !maximum.is_finite()
         || !value.is_finite()
     {
@@ -223,10 +218,7 @@ pub(super) fn freedom_entry(view: &mut View<'_>, codes: Option<&[u32]>) -> Optio
     }
     let unlimited = maximum.to_bits() == std::f64::consts::PI.to_bits();
     Some(FreedomEntry {
-        code: Located {
-            value: code,
-            offset,
-        },
+        code,
         word: DesignJointFreedomWord {
             word,
             maximum: (!unlimited).then_some(maximum),

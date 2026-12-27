@@ -11,8 +11,8 @@ use super::laws::FiniteLawFormula;
 #[cfg(feature = "schema")]
 use super::laws::LawFormula;
 use super::legacy_cache::{
-    clear_revision_form_tolerance, CacheContractError, FitTolerance, LegacyCache, LegacyCacheHome,
-    RevisionCacheWrite, ToleranceWrite, NO_LEGACY_SLOT, PARAMETERIZED_NO_SOLVED_CACHE,
+    CacheContractError, FitTolerance, LegacyCache, LegacyCacheHome, RevisionCacheWrite,
+    ToleranceWrite, NO_LEGACY_SLOT, PARAMETERIZED_NO_SOLVED_CACHE,
 };
 use super::pcurve::PcurveGeometry;
 use super::revision_forms::RevisionCacheForm;
@@ -41,7 +41,7 @@ pub struct CompoundComponent<T, R = f64> {
 }
 
 /// A non-empty compound curve with finite construction parameters.
-#[derive(Debug, Clone, PartialEq, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "CompoundCurveConstructionWire")]
 #[derive(cadmpeg_derive::Identities)]
@@ -58,7 +58,7 @@ pub struct CompoundCurveConstruction {
     pub(super) cache: Option<LegacyCache>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub(super) struct CompoundCurveConstructionWire {
@@ -247,21 +247,19 @@ impl ProceduralCurveDefinition {
     /// Effective fit tolerance of the solved cache.
     #[must_use]
     pub fn cache_fit_tolerance(&self) -> Option<FitTolerance> {
-        match self.revision_cache() {
-            Some(RevisionCacheForm::SolvedCache { fit_tolerance }) => Some(*fit_tolerance),
-            Some(RevisionCacheForm::Parameterization(_)) => None,
-            None => self.legacy_cache().map(|cache| cache.fit_tolerance()),
-        }
+        self.revision_cache().map_or_else(
+            || self.legacy_cache().map(|cache| cache.fit_tolerance()),
+            RevisionCacheForm::fit_tolerance,
+        )
     }
 
     /// Fit tolerance of the solved cache as the source record states it.
     #[must_use]
     pub fn stated_cache_fit_tolerance(&self) -> Option<FitTolerance> {
-        match self.revision_cache() {
-            Some(RevisionCacheForm::SolvedCache { fit_tolerance }) => Some(*fit_tolerance),
-            Some(RevisionCacheForm::Parameterization(_)) => None,
-            None => self.legacy_cache().map(|cache| cache.stated()),
-        }
+        self.revision_cache().map_or_else(
+            || self.legacy_cache().map(|cache| cache.stated()),
+            RevisionCacheForm::fit_tolerance,
+        )
     }
 
     /// Change the effective fit tolerance without permitting a parameterized
@@ -279,30 +277,22 @@ impl ProceduralCurveDefinition {
                 return Err(CacheContractError::Layout(SURFACE_CURVE_ONE_FIT_HOME));
             }
         }
-        if self.owns_revision_cache() {
-            return match value {
-                Some(value) => self
-                    .write_revision_fit_tolerance(ToleranceWrite::State(value))
-                    .into_set_result(),
-                None => clear_revision_form_tolerance(self.revision_cache()),
-            };
-        }
-        match value {
-            Some(value) => self.set_legacy_cache(LegacyCache::new(value)),
-            None => {
-                self.clear_legacy_cache();
-                Ok(())
-            }
-        }
+        self.write_revision_fit_tolerance(ToleranceWrite::State(value))
+            .or_legacy(value.is_some(), || match value {
+                Some(value) => self.set_legacy_cache(LegacyCache::new(value)),
+                None => {
+                    self.clear_legacy_cache();
+                    Ok(())
+                }
+            })
     }
 
     pub(super) fn scale_cache_fit_tolerance(
         &mut self,
         scale: crate::scalar::PositiveReal,
     ) -> Result<(), CacheContractError> {
-        match self.write_revision_fit_tolerance(ToleranceWrite::Scale(scale)) {
-            RevisionCacheWrite::Written | RevisionCacheWrite::Parameterized => Ok(()),
-            RevisionCacheWrite::NoForm => {
+        self.write_revision_fit_tolerance(ToleranceWrite::Scale(scale))
+            .or_legacy(false, || {
                 if let Self::SurfaceCurve { fit_tolerance, .. } = self {
                     if let Some(current) = *fit_tolerance {
                         let scaled = current.scaled(scale).ok_or_else(|| {
@@ -321,11 +311,7 @@ impl ProceduralCurveDefinition {
                     *cache = cache.scaled(scale)?;
                 }
                 Ok(())
-            }
-            RevisionCacheWrite::InvalidValue(value) => {
-                Err(CacheContractError::InvalidValue { value })
-            }
-        }
+            })
     }
 
     /// State that a solved carrier of this construction was fitted to `value`,
@@ -345,11 +331,10 @@ impl ProceduralCurveDefinition {
         value: FitTolerance,
     ) -> Result<(), CacheContractError> {
         match self.write_revision_fit_tolerance(ToleranceWrite::Raise(value)) {
-            RevisionCacheWrite::Written => Ok(()),
             RevisionCacheWrite::Parameterized => {
                 Err(CacheContractError::Layout(PARAMETERIZED_NO_SOLVED_CACHE))
             }
-            RevisionCacheWrite::NoForm => {
+            write => write.or_legacy(true, || {
                 if let Self::SurfaceCurve { fit_tolerance, .. } = self {
                     if fit_tolerance.is_none_or(|current| value.get() > current.get()) {
                         *fit_tolerance = Some(value);
@@ -364,10 +349,7 @@ impl ProceduralCurveDefinition {
                     None => slot.set(Some(LegacyCache::new(value))),
                 }
                 Ok(())
-            }
-            RevisionCacheWrite::InvalidValue(value) => {
-                Err(CacheContractError::InvalidValue { value })
-            }
+            }),
         }
     }
 }

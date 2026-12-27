@@ -739,11 +739,12 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
             &crate::identity::VISIBGEOM_SURFACE,
             row.id,
         )?;
-        transferred += usize::from(source_carriers.admit_row_surface(
+        let is_plane = matches!(prototype, SupportedPrototype::Plane(_));
+        let admitted = source_carriers.admit_row_surface(
             ctx,
             ir,
             annotations,
-            id,
+            id.clone(),
             geometry,
             CarrierRecord {
                 section: section.name(),
@@ -751,7 +752,11 @@ pub(in super::super) fn transfer_first_instance_prototype_surfaces(
                 tag: "first_instance_surface_prototype",
                 object: format_args!("{}:{}", section.name(), row.id),
             },
-        )?);
+        )?;
+        if admitted && is_plane {
+            source_carriers.mark_prototype_plane(id);
+        }
+        transferred += usize::from(admitted);
     }
     Ok(transferred)
 }

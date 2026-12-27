@@ -30,6 +30,7 @@ use crate::geometry::nurbs::NurbsSurface;
 use crate::geometry::surface_payloads::BlendSurfacePayload;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::ids::{CurveId, SurfaceId};
+use crate::math::natural_cubic::second_derivatives;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
@@ -1975,7 +1976,8 @@ impl<'a> SpineSeeds<'a> {
 /// nodes of a closed chart repeat past its ends, so that its seam is smooth too.
 pub struct SmoothChart {
     parameters: Vec<f64>,
-    axes: [(Vec<f64>, Vec<f64>); 3],
+    points: Vec<[f64; 3]>,
+    curvatures: Vec<[f64; 3]>,
 }
 
 impl SmoothChart {
@@ -2001,27 +2003,47 @@ impl SmoothChart {
         if parameters.windows(2).any(|pair| pair[0] >= pair[1]) {
             return None;
         }
-        let coordinate = |select: fn(&Point3) -> f64| {
-            let values = points.iter().map(select).collect::<Vec<_>>();
-            let curvatures = natural_spline_curvatures(parameters, &values);
-            (values, curvatures)
-        };
+        let spans: Vec<_> = parameters
+            .windows(2)
+            .map(|pair| pair[1] - pair[0])
+            .collect();
+        let points: Vec<_> = points.iter().copied().map(<[f64; 3]>::from).collect();
         Some(Self {
+            curvatures: second_derivatives(&spans, &points),
             parameters: parameters.to_vec(),
-            axes: [
-                coordinate(|p| p.x),
-                coordinate(|p| p.y),
-                coordinate(|p| p.z),
-            ],
+            points,
         })
     }
 
     fn sample(&self, u: f64) -> (Point3, Vector3) {
-        let [(x, dx), (y, dy), (z, dz)] = self
-            .axes
-            .each_ref()
-            .map(|(values, curvatures)| spline_value(&self.parameters, values, curvatures, u));
-        (Point3::new(x, y, z), Vector3::new(dx, dy, dz))
+        let parameters = &self.parameters;
+        let span = (parameters
+            .partition_point(|parameter| *parameter <= u)
+            .max(1)
+            - 1)
+        .min(parameters.len() - 2);
+        let width = parameters[span + 1] - parameters[span];
+        let after = (parameters[span + 1] - u) / width;
+        let before = (u - parameters[span]) / width;
+        let [values, curvatures] =
+            [&self.points, &self.curvatures].map(|lane| [lane[span], lane[span + 1]]);
+        let point = std::array::from_fn(|axis| {
+            after * values[0][axis]
+                + before * values[1][axis]
+                + ((after * after * after - after) * curvatures[0][axis]
+                    + (before * before * before - before) * curvatures[1][axis])
+                    * width
+                    * width
+                    / 6.0
+        });
+        let slope = std::array::from_fn(|axis| {
+            (values[1][axis] - values[0][axis]) / width
+                + ((3.0 * before * before - 1.0) * curvatures[1][axis]
+                    - (3.0 * after * after - 1.0) * curvatures[0][axis])
+                    * width
+                    / 6.0
+        });
+        (Point3::from(point), Vector3::from(slope))
     }
 }
 
@@ -2041,50 +2063,6 @@ fn wrapped_nodes(parameters: &[f64], points: &[Point3]) -> Option<(Vec<f64>, Vec
     let after = (1..=SEAM_NODES).map(|ahead| turned((ahead - 1) % spans + 1, turns(ahead)));
     let nodes = parameters.iter().copied().zip(points.iter().copied());
     Some(before.chain(nodes).chain(after).unzip())
-}
-
-fn natural_spline_curvatures(parameters: &[f64], values: &[f64]) -> Vec<f64> {
-    let count = parameters.len();
-    let mut curvatures = vec![0.0; parameters.len()];
-    let mut upper = vec![0.0; parameters.len()];
-    let mut right = vec![0.0; parameters.len()];
-    for node in 1..count - 1 {
-        let before = parameters[node] - parameters[node - 1];
-        let after = parameters[node + 1] - parameters[node];
-        let slope_change =
-            (values[node + 1] - values[node]) / after - (values[node] - values[node - 1]) / before;
-        let pivot = 2.0 * (before + after) - before * upper[node - 1];
-        upper[node] = after / pivot;
-        right[node] = (6.0 * slope_change - before * right[node - 1]) / pivot;
-    }
-    for node in (1..count - 1).rev() {
-        curvatures[node] = right[node] - upper[node] * curvatures[node + 1];
-    }
-    curvatures
-}
-
-fn spline_value(parameters: &[f64], values: &[f64], curvatures: &[f64], u: f64) -> (f64, f64) {
-    let span = (parameters
-        .partition_point(|parameter| *parameter <= u)
-        .max(1)
-        - 1)
-    .min(parameters.len() - 2);
-    let width = parameters[span + 1] - parameters[span];
-    let after = (parameters[span + 1] - u) / width;
-    let before = (u - parameters[span]) / width;
-    let value = after * values[span]
-        + before * values[span + 1]
-        + ((after * after * after - after) * curvatures[span]
-            + (before * before * before - before) * curvatures[span + 1])
-            * width
-            * width
-            / 6.0;
-    let slope = (values[span + 1] - values[span]) / width
-        + ((3.0 * before * before - 1.0) * curvatures[span + 1]
-            - (3.0 * after * after - 1.0) * curvatures[span])
-            * width
-            / 6.0;
-    (value, slope)
 }
 
 fn rolling_ball_section(

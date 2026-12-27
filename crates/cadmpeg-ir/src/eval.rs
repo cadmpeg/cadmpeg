@@ -41,7 +41,7 @@ use crate::scalar::{
 };
 use crate::topology::{IncreasingParameterInterval, ParameterInterval};
 use crate::transform::{Transform, Turn};
-use crate::units::{FinitePoint2, FiniteVector, UnitVector3};
+use crate::units::{FinitePoint2, UnitVector3};
 use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::CodecError;
@@ -4467,7 +4467,7 @@ fn model_native_extrusion_point(
         u,
         construction
             .parameter_interval()
-            .map(FiniteVector::finite_components),
+            .map(IncreasingParameterInterval::finite_endpoints),
         carrier_interval,
         extrusion_directrix_reversed(construction.revision_form()),
     )
@@ -4497,7 +4497,7 @@ fn model_native_extrusion_jet(
         u,
         construction
             .parameter_interval()
-            .map(FiniteVector::finite_components),
+            .map(IncreasingParameterInterval::finite_endpoints),
         carrier_interval,
         extrusion_directrix_reversed(construction.revision_form()),
     )
@@ -4635,7 +4635,7 @@ pub(crate) fn procedural_surface_breaks(
                     u,
                     construction
                         .parameter_interval()
-                        .map(FiniteVector::finite_components),
+                        .map(IncreasingParameterInterval::finite_endpoints),
                     carrier_interval,
                     extrusion_directrix_reversed(construction.revision_form()),
                 ))

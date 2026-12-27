@@ -878,6 +878,59 @@ fn a_hole_scope_of_identifiers_names_the_body_that_they_run_back_to() {
     }
 }
 
+/// A feature that changes a body can state no Boolean. The identifiers run through it.
+#[test]
+fn a_hole_scope_runs_through_the_features_that_change_a_body() {
+    use cadmpeg_ir::design::names::TopoName;
+    use cadmpeg_ir::design::options::Targets;
+    use cadmpeg_ir::design::selection::PickTarget;
+
+    for (class, through) in [
+        ("moMoveFace_c", true),
+        ("moHoleWzd_c", true),
+        ("moMirrorSolid_c", true),
+        ("Fillet_c", true),
+        ("moThicken_c", false),
+    ] {
+        let ir = part_with_history(
+            br#"<Keywords Name="Part"><Feature Name="Knit" id="42"/><Feature Name="Change" id="43"/><Hole Name="Hole1" id="44"/></Keywords>"#,
+            &[
+                ("moSewRefSurface_c", "Knit", 42),
+                (class, "Change", 43),
+                ("moHoleWzd_c", "Hole1", 44),
+            ],
+        );
+        let native = crate::test_support::native::sldprt_native(&ir);
+        let id = |name: &str| {
+            let mut records = native.feature_histories[0].features.iter();
+            let record = records.find(|record| record.name == name);
+            record.unwrap().id.clone()
+        };
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.operations.clear();
+        objects.hole_bodies.insert(id("Hole1"), vec![102, 101]);
+        let makers = vec![id("Change"), id("Knit")];
+        objects.hole_makers.insert(id("Hole1"), makers);
+        let (timeline, _, _) = typed_timeline_with(&ir, &native, None, objects);
+        let knit = &timeline_feature(&timeline, "Knit").id;
+        let Operation::Hole(hole) = &timeline_feature(&timeline, "Hole1").definition.operation
+        else {
+            panic!("expected hole")
+        };
+        let Some(Targets::Selected(bodies)) = &hole.targets else {
+            panic!("the hole selects bodies")
+        };
+        let Picks::Named(picks) = &bodies.picks else {
+            panic!("the bodies are named")
+        };
+        let named = matches!(picks.as_slice(), [pick] if matches!(
+            &pick.target,
+            PickTarget::Entity(TopoName::Generated { feature, .. }) if feature == knit
+        ));
+        assert_eq!(named, through, "{class}");
+    }
+}
+
 #[test]
 fn a_hole_scope_that_runs_back_to_no_maker_keeps_its_identifiers() {
     use cadmpeg_ir::design::options::Targets;

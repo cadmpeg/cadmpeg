@@ -3,6 +3,7 @@
 //! hold"): each item is dropped or degraded with a loss naming it, and the
 //! rest of the document is written.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -41,12 +42,7 @@ pub(super) fn edge_ranges_omitted(
     annotations: &Annotations,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<LossNote>, CodecError> {
-    let points = ir
-        .geometry
-        .points
-        .iter()
-        .map(|point| (point.id.as_str(), point.position().get()))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(&ir.geometry);
     let vertices = ir
         .geometry
         .vertices
@@ -57,15 +53,14 @@ pub(super) fn edge_ranges_omitted(
             });
             Some((
                 vertex.id.as_str(),
-                (*points.get(vertex.point.as_str())?, bound),
+                (
+                    records
+                        .points(vertex.point.as_str())
+                        .map(|point| point.position().get())?,
+                    bound,
+                ),
             ))
         })
-        .collect::<HashMap<_, _>>();
-    let curves = ir
-        .geometry
-        .curves
-        .iter()
-        .map(|curve| (curve.id.as_str(), &curve.geometry))
         .collect::<HashMap<_, _>>();
     let mut omitted = Vec::new();
     for edge in &ir.geometry.edges {
@@ -76,7 +71,7 @@ pub(super) fn edge_ranges_omitted(
             omitted.push(edge.id.as_str());
             continue;
         };
-        let stated = match curves.get(curve.as_str()) {
+        let stated = match records.curves(curve.as_str()).map(|curve| &curve.geometry) {
             Some(CurveGeometry::Solved(SolvedCurveGeometry::Line(_))) | None => false,
             Some(CurveGeometry::Solved(geometry)) => {
                 range_stated_by_vertices(ctx, edge, geometry, &vertices)?
@@ -410,18 +405,7 @@ pub(super) fn cache_tolerances_omitted(
     ir: &CadIr,
     placed: &HashMap<String, FitTolerance>,
 ) -> Option<LossNote> {
-    let procedural_surfaces = ir
-        .geometry
-        .procedural_surfaces
-        .iter()
-        .map(|surface| (&surface.id, surface.cache_fit_tolerance()))
-        .collect::<HashMap<_, _>>();
-    let procedural_curves = ir
-        .geometry
-        .procedural_curves
-        .iter()
-        .map(|curve| (&curve.id, curve.cache_fit_tolerance()))
-        .collect::<HashMap<_, _>>();
+    let topology_records = TopologyRecords::new(&ir.geometry);
     let used_surfaces = ir
         .geometry
         .faces
@@ -440,9 +424,9 @@ pub(super) fn cache_tolerances_omitted(
             continue;
         }
         let tolerance = match &surface.geometry {
-            SurfaceGeometry::Procedural { construction, .. } => {
-                procedural_surfaces.get(construction).copied().flatten()
-            }
+            SurfaceGeometry::Procedural { construction, .. } => topology_records
+                .procedural_surfaces(construction.as_str())
+                .and_then(cadmpeg_ir::geometry::ProceduralSurface::cache_fit_tolerance),
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) => {
                 nurbs.cache_fit_tolerance()
             }
@@ -458,9 +442,9 @@ pub(super) fn cache_tolerances_omitted(
             continue;
         }
         let tolerance = match &curve.geometry {
-            CurveGeometry::Procedural { construction, .. } => {
-                procedural_curves.get(construction).copied().flatten()
-            }
+            CurveGeometry::Procedural { construction, .. } => topology_records
+                .procedural_curves(construction.as_str())
+                .and_then(cadmpeg_ir::geometry::ProceduralCurve::cache_fit_tolerance),
             CurveGeometry::Solved(_) => placed.get(curve.id.as_str()).copied(),
         };
         if let Some(tolerance) = tolerance {
@@ -491,26 +475,15 @@ pub(super) fn cache_tolerances_omitted(
 /// contradict their twins, and every face that uses one is written as the
 /// document states it and may not read back.
 pub(super) fn unchained_face_loops(ir: &CadIr) -> Option<LossNote> {
-    let edges = ir
-        .geometry
-        .edges
-        .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<HashMap<_, _>>();
-    let coedges = ir
-        .geometry
-        .coedges
-        .iter()
-        .map(|coedge| (&coedge.id, coedge))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(&ir.geometry);
     let mut broken = std::collections::HashSet::new();
     for lp in &ir.geometry.loops {
         let ends = lp
             .coedges()
             .iter()
             .map(|id| {
-                let coedge = coedges.get(id)?;
-                let ends = edges.get(&coedge.edge)?.ends.as_ref()?;
+                let coedge = records.coedges(id.as_str())?;
+                let ends = records.edges(coedge.edge.as_str())?.ends.as_ref()?;
                 Some((&coedge.edge, ends.along(coedge.sense)))
             })
             .collect::<Option<Vec<_>>>();
@@ -525,18 +498,16 @@ pub(super) fn unchained_face_loops(ir: &CadIr) -> Option<LossNote> {
     if broken.is_empty() {
         return None;
     }
-    let loop_faces = ir
-        .geometry
-        .loops
-        .iter()
-        .map(|lp| (&lp.id, lp.face.as_str()))
-        .collect::<HashMap<_, _>>();
     let faces = ir
         .geometry
         .coedges
         .iter()
         .filter(|coedge| broken.contains(&coedge.edge))
-        .filter_map(|coedge| loop_faces.get(&coedge.owner_loop))
+        .filter_map(|coedge| {
+            records
+                .loops(coedge.owner_loop.as_str())
+                .map(|lp| lp.face.as_str())
+        })
         .map(|face| (*face).to_owned())
         .collect::<std::collections::BTreeSet<_>>();
     note(
@@ -594,14 +565,9 @@ pub(super) fn unwritable_carriers(
     }
     let owners = ir.geometry.body_owners();
     let mut reasons = std::collections::BTreeMap::<String, Vec<String>>::new();
-    let faces = ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| (face.id.as_str(), face))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(&ir.geometry);
     for (face, reason) in dangling {
-        if let Some(body) = faces.get(face).and_then(|face| owners.of_face(face)) {
+        if let Some(body) = records.faces(face).and_then(|face| owners.of_face(face)) {
             reasons
                 .entry(body.as_str().to_owned())
                 .or_default()
@@ -690,21 +656,7 @@ fn dangling_references(geometry: &cadmpeg_ir::document::Topology) -> Vec<(&str, 
         .iter()
         .map(|row| row.id.as_str())
         .collect::<HashSet<_>>();
-    let vertices = geometry
-        .vertices
-        .iter()
-        .map(|row| (row.id.as_str(), row.point.as_str()))
-        .collect::<HashMap<_, _>>();
-    let edges = geometry
-        .edges
-        .iter()
-        .map(|row| (row.id.as_str(), row))
-        .collect::<HashMap<_, _>>();
-    let loops = geometry
-        .loops
-        .iter()
-        .map(|row| (row.id.as_str(), row))
-        .collect::<HashMap<_, _>>();
+    let records = TopologyRecords::new(geometry);
     let loop_faces = geometry
         .faces
         .iter()
@@ -723,7 +675,7 @@ fn dangling_references(geometry: &cadmpeg_ir::document::Topology) -> Vec<(&str, 
             ));
         }
         for loop_ in face.loops.stated() {
-            match loops.get(loop_.as_str()) {
+            match records.loops(loop_.as_str()) {
                 None => {
                     dangling.push((face.id.as_str(), format!("missing loop {}", loop_.as_str())));
                 }
@@ -744,7 +696,7 @@ fn dangling_references(geometry: &cadmpeg_ir::document::Topology) -> Vec<(&str, 
         let Some(&face) = loop_faces.get(coedge.owner_loop.as_str()) else {
             continue;
         };
-        let Some(edge) = edges.get(coedge.edge.as_str()) else {
+        let Some(edge) = records.edges(coedge.edge.as_str()) else {
             dangling.push((face, format!("missing edge {}", coedge.edge.as_str())));
             continue;
         };
@@ -755,7 +707,10 @@ fn dangling_references(geometry: &cadmpeg_ir::document::Topology) -> Vec<(&str, 
             dangling.push((face, format!("missing curve {}", curve.as_str())));
         }
         for vertex in edge.vertices() {
-            match vertices.get(vertex.as_str()) {
+            match records
+                .vertices(vertex.as_str())
+                .map(|row| row.point.as_str())
+            {
                 None => dangling.push((face, format!("missing vertex {}", vertex.as_str()))),
                 Some(point) if !points.contains(point) => {
                     dangling.push((face, format!("missing point {point}")));
