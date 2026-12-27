@@ -1614,7 +1614,7 @@ mod tests {
             variables: Some(crate::feature::definitions::test_support::with_points(
                 FeatureVariableTable {
                     rows_end: 0,
-                    declared_count: 0,
+                    declared_count: 4,
                     entity_ref: None,
                     rows: Vec::new(),
                     offset: 0,
@@ -1672,7 +1672,7 @@ mod tests {
             }),
             relations: Some(FeatureRelationTable {
                 rows_end: None,
-                declared_count: 1,
+                declared_count: 3,
                 entity_ref: None,
                 rows: vec![FeatureRelation {
                     relation_id: 1,
@@ -1710,7 +1710,7 @@ mod tests {
             variables: Some(crate::feature::definitions::test_support::with_points(
                 FeatureVariableTable {
                     rows_end: 0,
-                    declared_count: 0,
+                    declared_count: 6,
                     entity_ref: None,
                     rows: Vec::new(),
                     offset: 0,
@@ -1809,7 +1809,7 @@ mod tests {
             }),
             relations: Some(FeatureRelationTable {
                 rows_end: None,
-                declared_count: 3,
+                declared_count: 5,
                 entity_ref: None,
                 rows: vec![
                     FeatureRelation {

@@ -230,6 +230,21 @@ fn thicken_operation_names_present_source_surface_as_generated() {
     scan.features
         .entity_tables
         .push(crate::feature::entity::FeatureEntityTable::new(
+            10,
+            29,
+            vec![crate::feature::entity::FeatureEntityTableEntry {
+                entity_id: 1,
+                payload: crate::feature::entity::entry_payload(200, None, None, None),
+                prefixed: false,
+                offset: 0,
+                end_offset: 1,
+            }],
+            &std::collections::BTreeSet::from([1]),
+            0,
+        ));
+    scan.features
+        .entity_tables
+        .push(crate::feature::entity::FeatureEntityTable::new(
             20,
             29,
             vec![
