@@ -1395,15 +1395,8 @@ pub(super) struct StoredConic {
 }
 
 impl StoredConic {
-    /// The conic over its angular parameter. A negative ratio turns the minor
-    /// axis, which an analytic carrier states as the opposite normal.
     pub(super) fn geometry(&self, bounds: [Option<f64>; 2]) -> Option<CurveGeometry> {
-        let axis = if self.ratio < 0.0 {
-            self.normal.map(|component| -component)
-        } else {
-            self.normal
-        };
-        analytic::ellipse(self.center, axis, self.major, self.ratio)
+        analytic::ellipse(self.center, self.normal, self.major, self.ratio)
             .or_else(|| self.nurbs(bounds).map(SolvedCurveGeometry::Nurbs))
             .map(CurveGeometry::Solved)
     }
