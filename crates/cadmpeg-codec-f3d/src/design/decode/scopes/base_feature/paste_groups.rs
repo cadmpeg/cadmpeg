@@ -30,7 +30,7 @@ pub(in crate::design::decode::scopes) fn group_sources(
 ) -> Result<HashMap<u64, DesignPasteSource>, CodecError> {
     let bytes = root.window();
     let frames = record_frames(meta, bytes)?;
-    let nodes = selected_nodes(root, meta, &frames)?;
+    let nodes = selected_nodes(root, meta, &frames);
     Ok(entities_of(meta, |guid| {
         OPERAND_GROUP_TYPE_GUID.eq_ignore_ascii_case(guid)
     })
@@ -57,7 +57,7 @@ fn selected_nodes(
     root: View<'_>,
     meta: &MetaStream,
     frames: &HashMap<u64, PrimaryRecordFrame>,
-) -> Result<HashMap<u64, PrimaryRecordFrame>, CodecError> {
+) -> HashMap<u64, PrimaryRecordFrame> {
     let nodes = entities_of(meta, |guid| {
         BROWSER_NODE_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
@@ -70,7 +70,7 @@ fn selected_nodes(
             selected.insert(frame.entity_id, *node);
         }
     });
-    Ok(selected)
+    selected
 }
 
 /// The groups that name moved bodies, and the group of each removal scope.
@@ -118,7 +118,7 @@ pub(in crate::design::decode::scopes) fn move_groups(
 ) -> Result<MoveGroups, CodecError> {
     let bytes = root.window();
     let frames = record_frames(meta, bytes)?;
-    let nodes = selected_nodes(root, meta, &frames)?;
+    let nodes = selected_nodes(root, meta, &frames);
     let locators = entities_of(meta, |guid| {
         OPERAND_PATH_LOCATOR_TYPE_GUID.eq_ignore_ascii_case(guid)
     });
