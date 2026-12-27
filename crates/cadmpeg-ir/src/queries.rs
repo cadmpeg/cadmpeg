@@ -32,7 +32,7 @@ pub mod formulas;
 pub mod history;
 pub mod listed;
 pub mod outputs;
-pub(crate) mod placed;
+pub mod placed;
 pub mod presence;
 pub mod process;
 pub(crate) mod resolve;
