@@ -186,6 +186,9 @@ fn spline(chain: &[V3], shapes: [&Shape; 2]) -> Option<EdgeCurve> {
 
 /// The curve on both `shapes` along the vertices of an edge.
 pub(super) fn fit(chain: &[V3], shapes: [&Shape; 2]) -> Option<EdgeCurve> {
+    if !chain.iter().all(|&p| on(shapes, p)) {
+        return None;
+    }
     if let Some(found) = line(chain, shapes) {
         return Some(found);
     }

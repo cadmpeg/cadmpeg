@@ -287,6 +287,24 @@ impl<'a> Curved<'a> {
             .max_by_key(|patch| patch.members.len())
     }
 
+    /// The patch, or a larger one around `middle` with the same axis. Each ring
+    /// of a torus is a cone of its own.
+    fn widened(&self, patch: Patch, middle: usize) -> Patch {
+        let Some(axis) = patch.shape.axis() else {
+            return patch;
+        };
+        let wide = std::iter::once(&middle)
+            .chain(&self.facets[middle].smooth)
+            .filter(|&&facet| !self.taken[facet])
+            .filter_map(|&facet| self.turned(facet, &[axis]))
+            .filter(|wide| wide.members.contains(&middle))
+            .max_by_key(|wide| wide.members.len());
+        match wide {
+            Some(wide) if wide.members.len() > patch.members.len() => wide,
+            _ => patch,
+        }
+    }
+
     fn take(&mut self, patches: &mut Vec<Patch>, patch: Patch) {
         for &facet in &patch.members {
             self.taken[facet] = true;
@@ -301,7 +319,7 @@ impl<'a> Curved<'a> {
                 if self.taken[middle] || self.facets[middle].smooth.len() < 2 {
                     continue;
                 }
-                if let Some(patch) = self.seeded(middle) {
+                if let Some(patch) = self.seeded(middle).map(|patch| self.widened(patch, middle)) {
                     if patch.members.len() >= least {
                         self.take(&mut patches, patch);
                     }
