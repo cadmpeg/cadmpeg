@@ -21,12 +21,13 @@ use cadmpeg_ir::scalar::Angle;
 
 use self::bends::bend_faces;
 use super::{millimetres, option_key};
-use crate::extents::{named, slot};
+use crate::extents::slot;
 use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::unfold_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
+use crate::slots::named;
 
 const UNFOLD_FUNCTION: &str = "JMUnfoldFunction";
 const REFOLD_FUNCTION: &str = "JMRefoldFunction";

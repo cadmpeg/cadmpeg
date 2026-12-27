@@ -4,8 +4,8 @@
 //! The decode wrapper's normalizer rewrites the same targets, so a decoded
 //! document holds none.
 
-use crate::design::normalize::states::{each_target, Reach, States};
 use crate::document::CadIr;
+use crate::normalize::states::{each_target, Reach, States};
 use crate::report::check::Finding;
 
 pub(super) fn check(ir: &CadIr, findings: &mut Vec<Finding>) {
@@ -92,7 +92,7 @@ mod tests {
             state("base", after("fillet")),
             state("large", after("fillet")),
         ]);
-        crate::design::normalize::normalize(&mut ir, &DecodePolicy::default()).unwrap();
+        crate::normalize::normalize(&mut ir, &DecodePolicy::default()).unwrap();
         assert_eq!(ir.model.pmi[0].targets[0].state, None);
         assert!(flagged(&ir).is_empty());
     }

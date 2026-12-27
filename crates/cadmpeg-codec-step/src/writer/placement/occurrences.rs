@@ -19,20 +19,19 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
-use cadmpeg_ir::geometry::carrier_use::{reach_bodies, BodyPart};
 use cadmpeg_ir::geometry::placement::image::Linear;
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AttributeId, BodyId, CurveId, EdgeId, FaceId, OccurrenceId, PmiId,
     PointId, ProductDefinitionId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, PmiTarget};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::queries::carrier_use::{reach_bodies, BodyPart};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
-use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
+use cadmpeg_ir::topology::body_reach::BodyIndex;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;

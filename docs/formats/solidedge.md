@@ -449,6 +449,9 @@ reads the synchronous section as empty, does not state this feature and
 charges `feature.synchronous-empty-assumed`. When the count is not `0`, the
 feature is a native operation. See DR-4065A.
 
+When the sections list an object more than one time, the decoder keeps the first
+entry and charges `feature.storage-unread` for each other entry.
+
 A `CLSID_JMPart` or `CLSID_JMGroup` object can be absent from all sections.
 The carrier part of a listed group (§4.2, §8.1) and the results of a listed
 mirror or smart-pattern group (§8.3) belong to that group. A listed multi-hole
@@ -1064,8 +1067,9 @@ The operands end at the first word that starts neither a slot nor a list. The
 an operand list has no guide curve. When all entries of an operand list name
 profiles, the decoder reads them as guide curves and charges
 `feature.loft-guides-assumed`. A list that names a profile and an object of
-another class, or operands without the end marker, leave the loft unresolved
-with `feature.extent-unread`.
+another class, or operands without the end marker, leave out the guides that do
+not read. The loft states its sections and its other guides, the decoder adds
+`feature.extent-unread`, and the members of the loft are marked as unstated.
 
 Two `Double Value Object` identifiers are 140 + 20·`n` and 224 + 20·`n` bytes
 after the end of the function name. Both store `44` for an open loft and both
@@ -1786,7 +1790,10 @@ The decoder reads hole extent kind `14` as `Limit::Next`, with
 in §6.2 to the hole slot at name-end + 208. A hole of kind `14` stores `0` in
 the slot at name-end + 264. Offset 72 of its `CLSID_JMHolePropData` object can
 keep a depth that is not the depth of the hole, and the decoder does not use it.
-Other unlisted extent kinds stay unresolved.
+With another unlisted extent kind, the hole states no extent. A hole whose
+diameter, head size, extent or side does not read states its positions and its
+other operands. The decoder adds `feature.dressup-unread` for each operand that
+does not read and marks the members of the hole as unstated.
 
 The final body can confirm kind `14`, and the decoder then omits
 `feature.hole-extent-assumed`. The faces that name the hole as their producer
@@ -1938,8 +1945,9 @@ cases it does not state the propagation.
 
 A radius slot can name a `Double Value Object` in place of a `CLSID_JDim`. The
 decoder reads its value (§6.1) as the constant radius of the set in metres and
-charges `feature.round-radius-assumed`. A value that is not a positive length
-leaves the round unresolved.
+charges `feature.round-radius-assumed`. A set whose kind or radius does not read
+keeps its edges and states no radius. The decoder adds `feature.dressup-unread`
+for it and marks the members of the round as unstated.
 
 Set kind `2` is a variable radius. In a round of one set of kind `2`, the
 radius slot of the set holds `0`. The vertex proxies follow: `m` consecutive
@@ -2099,6 +2107,8 @@ is a pick without geometry, named by the object identifier of the proxy and the
 zero-based index of the record, and the feature charges
 `feature.selection-unread`. A flange or a hem charges
 `sheet-metal.flange-field-unread` or `sheet-metal.hem-field-unread` instead.
+A value that needs one edge or one vertex reads only from a proxy that states
+one record and holds one record.
 
 The fields at record offsets 1, 25 and 49 have the same positions as
 the center, normal and radius vector of the arc record in §15.6. The arc
@@ -2628,6 +2638,10 @@ assembly. A point `p` of the referenced document, as a row vector, is at
 `p` `R` + `t` in the assembly. Occurrences of one document name one
 `CLSID_JSite` object.
 
+An occurrence object that does not read is left out. The root definition and its
+design scope then state `unstated: members`. An occurrence whose state word is
+unknown, and that no ground relation grounds, marks only the scope.
+
 ### 9.3 Referenced document
 
 A `CLSID_JSite` object with identifier `N` has its link data in the stream
@@ -2700,7 +2714,8 @@ precedes one record per site. Each site record stores:
 When the Unicode extension size word is `0`, the extension ends immediately
 after that size word. A reader can take a site's document path from
 `Attachments` when the site's `JSite<N>/\x01Ole` stream is absent or
-unreadable.
+unreadable. The decoder does this for each site object that an assembly, a
+drawing view or a part copy names.
 
 A site states one external product definition. Where its link does not read,
 the definition has no path and states `unstated: members`.
@@ -2749,8 +2764,11 @@ occurrence. A hidden occurrence keeps its entry.
 The cluster-0 object of class `Constraints Collection Object` lists the
 relations of an assembly document. The `u32` at object offset 16 is the
 relation count `n`. The collection form byte selects the entry grammar.
-Form 3 stores `ceil(n / 8)` bitmap bytes after the count, then `n` entries of
-five bytes. An entry is a `u32` relation identifier and one zero byte. Form 1 uses a four-byte control after the count and eight-byte entries.
+Form 3 has the entries of form 3 of the occurrence list (§9.1), with a relation
+identifier in the place of the occurrence identifier. An entry that states no
+name is five bytes long: the identifier and a zero count byte. The decoder
+charges `assembly.relation-unread` when fewer than `n` entries read. Form 1 uses
+a four-byte control after the count and eight-byte entries.
 Each eight-byte entry stores a relation identifier and an entry control word.
 The control word takes values 0 and 1. The decoder reads a list with another
 form byte as form 3 and charges `assembly.old-list-assumed`.
@@ -3468,6 +3486,12 @@ inverse gives the edge range in carrier parameter units. If either inverse
 fails or both parameters are equal on a nonperiodic carrier, the edge keeps
 its carrier without a range and charges `edge.trim-unresolved`.
 
+A vertexless edge on a TRIMMED_CURVE of a CIRCLE, ELLIPSE or B_CURVE takes its
+vertex at the low limit of the trim. The limits must traverse the closed basis
+once ([`parasolid.md`](parasolid.md) §5.3); an edge with another interval does
+not read and charges `record.unreadable`. A body whose `body_type` states no
+kind takes the kind of its edge uses ([`parasolid.md`](parasolid.md) §5.3).
+
 A FACE whose `loop` pointer is null on a plane, cylinder, or cone states no
 boundary. The face is stated partial with the loss
 `topology.face-boundary-unstated`.
@@ -3504,7 +3528,18 @@ bound, lets the departure vary linearly between the ends, and charges
 `curve.blend-parameter-assumed`. Such a curve depends on the vertices, so each
 edge has its own, also when two edges name one SP_CURVE. The section parameter runs from the support
 that the spine direction selects; the decoder reads the direction that reaches
-the vertices. A blend with another spine keeps the unsampled-carrier loss. This path adds no coedge pcurve.
+the vertices. A blend with another spine keeps the unsampled-carrier loss.
+
+A fin whose `curve` is an SP_CURVE, or a TRIMMED_CURVE of one, on the surface
+of its face states the parameter curve of its coedge. The shared parameter map
+gives the curve in model parameters, and `parm_1` to `parm_2` of a trim is the
+interval along the fin. The curve must reach the ends of the edge within the
+tolerance of the edge or of its vertices, or the document linear resolution. A
+fin whose curve lies on another surface or misses the ends of the edge states no
+parameter curve, nor does a fin on a surface without a parameter map, such as a
+blend. The loss `edge.pcurve-unattached` counts these fins. Each check has a work
+limit of its own. The loss `edge.pcurve-unchecked` counts the fins whose check
+reaches the limit.
 
 The reader transfers analytic planes, cylinders, cones, spheres and tori,
 and B-surfaces through the shared Parasolid geometry reader. It also transfers
@@ -3541,9 +3576,6 @@ curve if no edge has added it. The profile parameter and the revolution angle
 are the construction parameters. Base coordinates convert from metres to
 millimetres. An unreadable profile or axis, or a construction that fails
 admission, keeps an unknown carrier with `surface.spun-unsupported`.
-The decoder assumes the profile curve parameter direction and positive
-right-hand rotation about the stated axis. The bytes do not settle those
-two parameter directions; this reading charges `surface.spun-direction-assumed`.
 A SPUN_SURF whose `start`, `end`, `start_param` or `end_param` limit is not
 null states a partial revolution. The decoder transfers it as the full
 revolution about its profile, as the shared reading does, and charges
@@ -3900,7 +3932,7 @@ unread.
 ### 12.3 Body records of CLSID_JMPartOwner
 
 A `CLSID_JMPartOwner` object that owns bodies holds a `u32` count `N` at
-offset 33. For `N` greater than 0, `E` is `60 + floor((N - 1) / 8)`.
+offset 33. For `N` greater than 0, `E` is `59 + ceil(N / 8)`.
 
 From offset `E`, `N` blocks of 16 bytes follow. Each of the first `N - 1`
 blocks is an entry: a feature object identifier, four bytes, the owner object
@@ -4327,7 +4359,8 @@ record and two selector bytes. These bytes can resemble extra line scalars
 when the count and entry boundaries are ignored. The model identifier can name a face for a silhouette.
 
 Kind `0x73` stores an ellipse: centre, major radius, major-axis rotation in
-radians, minor/major ratio and flags. Ratio 1 selects a circle. Its byte
+radians, ratio of the second radius to the first, and flags. Ratio 1 selects a
+circle. A ratio above 1 makes the second axis the major axis. Its byte
 42 is the final curve selector. Selector 6 selects one arc for each interval,
 and each other value selects a complete curve. Full conic parameters start at
 zero and end at one turn.
@@ -4472,7 +4505,10 @@ lists the density and accuracy records. A sheet-metal document (`.psm`) lists
 those records together with the sheet-metal rule records (`4` to `10` or `4`
 to `13`). Group `0` records with identifiers `1` or `14` to `255` are validated
 for record layout and finite value and then ignored by the sheet-metal rule and
-density readers; duplicate checks apply to known keys only. An assembly
+density readers. A record with an unknown key, unit type, object or value, and
+the second record of a known key, are left out alone, and
+`sheet-metal.rule-unread` names them. The decoder states no density when the
+density record does not read. An assembly
 document lists no record or only the weld-bead density record. The key
 identifiers are:
 
@@ -4757,7 +4793,8 @@ these object identifiers after the end of its function name:
 
 The projection side at offset 180 is the side value of §6.2: `1` extends the
 flange against the profile normal, `2` along it, and `3` to both sides of the
-profile plane. The extent distance is the distance from the profile plane for
+profile plane. An inside bend radius of `0` is a sharp bend, here and in a
+flange (§15.3). The extent distance is the distance from the profile plane for
 a one-sided extent and the total extent for the symmetric extent `3`.
 
 The thickness side at offset 124 is `1` or `2`. It selects the side of the open
@@ -4967,7 +5004,15 @@ emitted appearance carries its name, its diffuse RGB colour and opacity
 `1.0 - transparency`, the four scalar properties (`shininess`, `transparency`,
 `reflectivity`, `refraction`), and the remaining RGBA channels (`ambient.*`,
 `specular.*`, `secondary.*`, `emission.*`, each with `.r`, `.g`, `.b`, `.a`).
-View styles are not emitted as surface appearances.
+View styles are not emitted as surface appearances. A diffuse component or a
+transparency that is not from `0` to `1` is left out alone: the colour is opaque
+when only the transparency is wrong. The image paths of the texture slots are
+not transferred. For each used style, `display.style-field-unread` names the
+fields and the images that are left out.
+
+A library reads up to the first record that does not parse. The decoder keeps
+the records before it and adds `display.stream-unread`. When two face styles with
+one key differ, the key binds no appearance and `display.stream-unread` names it.
 
 `Display/Styles/DefaultStyles` is 12 bytes (`default_styles`): little-endian
 `u32 1`, `u32` model style key, and `u32` construction style key. When a body
@@ -5004,7 +5049,8 @@ bounding-box coordinates in metres (`min_x`, `min_y`, `min_z`, `max_x`,
 `size` is `85`, and closing byte `0xED`.
 
 Level streams are named `L<k>-T1` (packed; the smallest `k` is the finest
-level). `L<k>-T0` streams are not decoded. A level starts with a 4-byte header
+level). The decoder transfers the finest level that reads and adds
+`display.stream-unread` for each finer one. `L<k>-T0` streams are not decoded. A level starts with a 4-byte header
 (`display_cache_level_header`): magic `04 00`, `u8 version`, and `u8 flag`
 (`1` or `2`), holds repeated face records, and ends with `0xED`.
 
@@ -5044,7 +5090,13 @@ the face follow.
 
 A vertex whose `x` coordinate equals `f64::MAX` ends a triangle strip. Strips
 with at least three vertices alternate winding starting counter-clockwise from
-outside. Positions are scaled from metres to millimetres.
+outside. Positions are scaled from metres to millimetres. A vertex whose stored
+normal has no direction takes the normal of a triangle of its strip, and the
+decoder adds `display.stream-unread`.
+
+A face record that does not read leaves out only its own triangles when its
+stated sizes lead to its two closing bytes and to the next record. Otherwise the
+level reads up to that record. Both cases add `display.stream-unread`.
 
 When every face of a cache states one `owner_id` that matches a decoded body
 identifier from `MONIKER/BODY_ID_ATTRIB` (§12.1), the cache is emitted as a

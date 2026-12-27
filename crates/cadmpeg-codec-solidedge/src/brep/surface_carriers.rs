@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Construction surface carriers and their dependency boundary.
 
-use super::{curve_id, ptr, resolved_surface, surface_id, Emitted, MM_PER_METRE};
+use super::{curve_id, ptr, resolved_surface, surface_id, Emitted};
 use crate::carrier;
 use crate::carrier::Nodes;
 use crate::loss::SolidEdgeLossCode;
+use crate::units::MM_PER_M;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::swept::{walk_offset_lineage, OffsetStep};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
-use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::{BlendSurfacePayload, OffsetSurfaceConstruction};
 use cadmpeg_ir::geometry::ProceduralSurface;
@@ -17,6 +17,7 @@ use cadmpeg_ir::geometry::{
     Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{FaceId, Identity, ProceduralSurfaceId, SurfaceId};
+use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::dropped_with;
 use cadmpeg_ir::CadIr;
@@ -279,7 +280,7 @@ fn construction_surface_inner(
                 return Ok(false);
             };
             let offsets = [first, second];
-            let Some(radius) = cadmpeg_ir::scalar::Length::new(radii[0] * MM_PER_METRE) else {
+            let Some(radius) = cadmpeg_ir::scalar::Length::new(radii[0] * MM_PER_M) else {
                 return Ok(false);
             };
             let Ok(payload) = BlendSurfacePayload::try_new(
@@ -333,8 +334,7 @@ fn construction_surface_inner(
                     node.char("sense") == Some(b'-'),
                 ),
             };
-            let Some(distance) =
-                cadmpeg_ir::scalar::FiniteReal::new(distance * MM_PER_METRE * factor)
+            let Some(distance) = cadmpeg_ir::scalar::FiniteReal::new(distance * MM_PER_M * factor)
             else {
                 return Ok(false);
             };
@@ -456,15 +456,10 @@ pub(super) fn spun_surface(
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
         });
-    } else {
-        losses.push(SolidEdgeLossCode::SurfaceSpunDirectionAssumed.note(
-            "SPUN_SURF uses the profile curve parameter direction and positive right-hand rotation about the stated axis; the bytes do not settle these parameter directions",
+    } else if !states_full_revolution(node) {
+        losses.push(SolidEdgeLossCode::SurfaceSpunLimitsAssumed.note(
+            "SPUN_SURF states revolution limits; the partial revolution transfers as the full revolution about its profile",
         ));
-        if !states_full_revolution(node) {
-            losses.push(SolidEdgeLossCode::SurfaceSpunLimitsAssumed.note(
-                "SPUN_SURF states revolution limits; the partial revolution transfers as the full revolution about its profile",
-            ));
-        }
     }
     Ok(())
 }

@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::graph::keyed_cycles;
 
-use super::records::{DesignRecords, MemberKey};
 use crate::design::container::{Container, Rollback};
+use crate::queries::design::{DesignRecords, MemberKey};
 use crate::report::check::Finding;
 
 pub(super) fn check_containers(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {

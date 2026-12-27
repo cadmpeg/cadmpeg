@@ -6,7 +6,7 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::carrier_use::BodyPart;
+use cadmpeg_ir::queries::carrier_use::BodyPart;
 use cadmpeg_ir::topology::{BodyKind, Coedge};
 use cadmpeg_ir::CadIr;
 

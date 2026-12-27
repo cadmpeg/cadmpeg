@@ -60,6 +60,10 @@ fn invalid_reference_planes_stay_native() {
             feature.definition.operation,
             FeatureOperation::Native { .. }
         ));
+        assert_eq!(
+            feature.unstated,
+            Some(cadmpeg_ir::topology::Unstated::Members)
+        );
         assert!(result
             .report()
             .losses
