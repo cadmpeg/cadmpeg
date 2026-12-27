@@ -961,6 +961,128 @@ fn parallel_invalidate_and_complete_ext11_match_serial() {
     });
 }
 
+#[test]
+fn nurbs_continuation_seed_refines_past_loose_chordal_tolerance() {
+    use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve};
+    use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
+
+    let surface_id = SurfaceId::mint("test:model:surface#1").unwrap();
+    let other_id = SurfaceId::mint("test:model:surface#2").unwrap();
+    let curve_id = CurveId::mint("test:model:curve#1").unwrap();
+    let proc_id = ProceduralCurveId::mint("test:model:intersection#1").unwrap();
+    let nurbs = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 1.0, 0.0)],
+                vec![Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 1.0, 0.0)],
+            ],
+            None,
+        ),
+        false,
+    )
+    .unwrap();
+    let mut ir = CadIr::empty();
+    for (id, surface) in [
+        (surface_id.clone(), nurbs.clone()),
+        (other_id.clone(), nurbs),
+    ] {
+        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
+            id,
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+            source_object: None,
+        });
+    }
+    ir.geometry.procedural_curves.push(ProceduralCurve::new(
+        proc_id.clone(),
+        ProceduralCurveDefinition::Intersection {
+            context: IntcurveSupportContext::try_new(
+                [
+                    IntcurveSupportSide {
+                        surface: Some(surface_id),
+                        pcurve: None,
+                    },
+                    IntcurveSupportSide {
+                        surface: Some(other_id),
+                        pcurve: None,
+                    },
+                ],
+                [0.0, 0.1],
+                [Vec::new(), Vec::new(), Vec::new()],
+            )
+            .unwrap(),
+            asm: None,
+            cache: None,
+        },
+    ));
+    ir.geometry.curves.push(Curve {
+        id: curve_id,
+        geometry: CurveGeometry::Procedural {
+            construction: proc_id.clone(),
+            cache: None,
+        },
+        parameter_range: None,
+        source_object: None,
+    });
+    let points = vec![
+        Point3::new(0.2, 0.3, 0.0),
+        Point3::new(0.25, 0.3, 0.0),
+        Point3::new(0.3, 0.3, 0.0),
+    ];
+    let pending = vec![(
+        proc_id,
+        super::ChartSamples::from_test_values(points.clone(), vec![0.0, 0.05, 0.1]).unwrap(),
+        0.1,
+        super::SerializedSupportUv::from_ext11([None, None]),
+    )];
+    crate::test_support::with_decode_context(|ctx| {
+        let support_budget = WorkBudget::new(1_000);
+        let budget = GeometryWorkBudget::from_context(ctx, 100_000);
+        let ledger = super::CompletionLedger::default();
+        complete_support_uv_with_budget_and_endpoint_witnesses(
+            &mut ir,
+            &pending,
+            (&support_budget, &budget),
+            (&support_budget, &budget),
+            super::SupportUvCompletionScope {
+                raises: &ledger,
+                endpoint_witnesses: &mut BTreeMap::new(),
+                lane_work: super::SupportUvLaneWork::default(),
+                workers: 1,
+            },
+        )
+        .unwrap();
+        let ProceduralCurveDefinition::Intersection { context, .. } =
+            ir.geometry.procedural_curves[0].definition()
+        else {
+            panic!("expected intersection context");
+        };
+        let PcurveGeometry::Nurbs { nurbs: pcurve } =
+            &context.sides()[0].pcurve.as_ref().expect("pcurve").geometry
+        else {
+            panic!("expected NURBS pcurve");
+        };
+        let poles = pcurve.control_points();
+        assert_eq!(poles.len(), 3);
+        for (pole, expected) in poles.iter().zip(points.iter()) {
+            let p = pole.get();
+            assert!(
+                (p.u - expected.x).abs() <= 1.0e-5,
+                "u={p:?} vs {expected:?}"
+            );
+            assert!(
+                (p.v - expected.y).abs() <= 1.0e-5,
+                "v={p:?} vs {expected:?}"
+            );
+        }
+    });
+}
+
 mod completed_departure;
 mod equivalence;
 mod lane_work;

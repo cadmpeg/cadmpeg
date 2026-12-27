@@ -18,7 +18,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::StreamHandle;
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::{
     blends::BlendCrossSection,
@@ -35,6 +34,7 @@ use cadmpeg_ir::ids::{
     SurfaceId, UnknownId, VertexId,
 };
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::topology::{BodyKind, Point, Vertex};
 use cadmpeg_ir::units::Tolerances;
 use cadmpeg_ir::unknown::part::GivenUpPart;
@@ -379,7 +379,8 @@ pub(crate) fn spun_frame_assumption(
     )
 }
 
-fn stored_body_kind(body_type: u8) -> Option<BodyKind> {
+/// The kind that a BODY `body_type` byte states (`parasolid.md` §5.3).
+pub fn stored_body_kind(body_type: u8) -> Option<BodyKind> {
     match body_type {
         1 => Some(BodyKind::Solid),
         2 => Some(BodyKind::Wire),

@@ -14,7 +14,6 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use super::records::{DesignRecords, MemberKey};
 use super::walk::{BoundDimension, Collect};
 use super::{Held, Holder};
 use crate::design::dimension::{Bound, Dimension};
@@ -23,6 +22,7 @@ use crate::design::parameter::{ParameterDefinition, ParameterValue};
 use crate::design::units::ValueKind;
 use crate::design::walk::Walk;
 use crate::ids::ProductDefinitionId;
+use crate::queries::design::{DesignRecords, MemberKey};
 use crate::report::check::Finding;
 
 pub(super) fn check_dimensions(

@@ -2620,7 +2620,7 @@ impl<'a> ScopeStates<'a> {
         }
 
         let limits = cadmpeg_core::decode::ResourceLimits::default();
-        let mut chains = cadmpeg_ir::design::edit::state_view::StateChains::new(
+        let mut chains = cadmpeg_ir::queries::state_view::StateChains::new(
             scope_evals.iter().copied(),
             scope
                 .current

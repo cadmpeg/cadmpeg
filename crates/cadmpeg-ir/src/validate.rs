@@ -17,7 +17,6 @@ use crate::report::{
 use crate::source_fidelity::SourceFidelity;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
-use std::collections::BTreeMap;
 
 /// Narrow admissibility predicates as documented `Check` subsets.
 #[doc(hidden)]
@@ -25,11 +24,11 @@ pub mod admit;
 pub use pmi::PmiContexts;
 mod annotations_native;
 mod appearance_attributes;
-pub(crate) mod carriers_parameterization;
+mod carriers_parameterization;
 pub(crate) mod design;
 mod drawings;
 pub(crate) mod evaluation_cycles;
-pub mod geometry_consistency;
+mod geometry_consistency;
 mod geometry_payloads;
 mod identity_order;
 mod native_links;
@@ -58,14 +57,6 @@ use topology::graphs::{
 };
 use topology::procedural_owners::check_procedural_owners;
 use topology::{check_subdivision_schemes, check_tolerances, check_topology_tolerances};
-
-fn by_id<'a, T>(records: &'a [T], id: impl Fn(&'a T) -> &'a str) -> BTreeMap<&'a str, &'a T> {
-    let mut index = BTreeMap::new();
-    for record in records {
-        index.entry(id(record)).or_insert(record);
-    }
-    index
-}
 
 /// Whether `message` names the record `id`: holds it as a word of its own,
 /// which punctuation can enclose.
@@ -524,7 +515,7 @@ fn validate_model_findings_with_index<'ir>(
     ids.warm_geometry();
 
     let mut findings = Vec::new();
-    let design_records = std::sync::Arc::new(design::records::DesignRecords::new(ir));
+    let design_records = std::sync::Arc::new(crate::queries::design::DesignRecords::new(ir));
     let state_records: std::sync::OnceLock<std::sync::Arc<design::states::States<'_>>> =
         std::sync::OnceLock::new();
     let states = || -> &std::sync::Arc<design::states::States<'_>> {

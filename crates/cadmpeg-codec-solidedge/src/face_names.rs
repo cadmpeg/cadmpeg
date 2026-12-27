@@ -24,7 +24,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::design::walk::{VisitMut, WalkMut};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, LoopId, VertexId};
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;

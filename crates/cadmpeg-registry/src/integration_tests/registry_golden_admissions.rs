@@ -458,6 +458,8 @@ fn classify_parasolid_layer(
         "nx" => cadmpeg_codec_nx::NxCodec::VERIFIED_PARASOLID_GRAMMARS,
         #[cfg(feature = "sldprt")]
         "sldprt" => cadmpeg_codec_sldprt::SldprtCodec::VERIFIED_PARASOLID_GRAMMARS,
+        #[cfg(feature = "solidedge")]
+        "solidedge" => cadmpeg_codec_solidedge::SolidEdgeCodec::VERIFIED_PARASOLID_GRAMMARS,
         #[cfg(feature = "ironcad")]
         "ironcad" => cadmpeg_codec_ironcad::IronCadCodec::VERIFIED_PARASOLID_GRAMMARS,
         #[cfg(feature = "xt")]
@@ -527,6 +529,11 @@ fn check_parasolid_capabilities(registry: &RegistryRows) -> Result<(), Admission
         (
             "sldprt",
             cadmpeg_codec_sldprt::SldprtCodec::VERIFIED_PARASOLID_GRAMMARS,
+        ),
+        #[cfg(feature = "solidedge")]
+        (
+            "solidedge",
+            cadmpeg_codec_solidedge::SolidEdgeCodec::VERIFIED_PARASOLID_GRAMMARS,
         ),
         #[cfg(feature = "ironcad")]
         (
