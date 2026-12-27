@@ -269,6 +269,13 @@ pub(crate) fn encode(
             writable.degenerate_edge_curves.len()
         )));
     }
+    if let Some(first) = writable.point_edges.first() {
+        losses.push(XtLossCode::WriterDegenerateCurveOmitted.note(format!(
+            "the transmit stream states {} edge(s) that are one point as their vertex alone, \
+             first {first}; XT has no EDGE at a pole of a surface",
+            writable.point_edges.len()
+        )));
+    }
     if let Some(first) = writable.dropped_edge_intervals.first() {
         losses.push(XtLossCode::WriterEdgeIntervalDropped.note(format!(
             "the transmit stream states the procedural carrier of {} edge(s) as its solved \
