@@ -841,11 +841,9 @@ fn alignment_layout_with_layout(
         at = at.checked_add(stride)?.checked_add(layout.frame_zeros)?;
         if frame.transform_offset == start.checked_add(u64_from_index(at))? {
             at = at.checked_add(1)?;
-            let identity: cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix =
-                std::array::from_fn(|i| std::array::from_fn(|j| f64::from(u8::from(i == j))))
-                    .try_into()
-                    .ok()?;
-            if frame.transform != identity {
+            if frame.transform
+                != cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix::IDENTITY
+            {
                 return None;
             }
         } else if frame.transform_offset == start.checked_add(u64_from_index(at + 1))? {
