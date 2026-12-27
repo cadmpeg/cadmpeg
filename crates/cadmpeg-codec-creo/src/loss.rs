@@ -25,6 +25,8 @@ pub(crate) enum CreoLossCode {
     CompressedSectionUnexpanded,
     PhysicalGeometryOwnerUnresolved,
     SurfaceRowRepeated,
+    ConstructionPlaneUnread,
+    ConstructionPlaneEnvelopeAssumed,
     ReferenceConicPrefixUnresolved,
     SourceDialectUnverified,
     HeaderControlsOmitted,
@@ -211,6 +213,10 @@ impl CreoLossCode {
             Self::ContainerCensus => "container.census",
             Self::CompressedSectionUnexpanded => "container.compressed-section-unexpanded",
             Self::PhysicalGeometryOwnerUnresolved => "container.physical-geometry-owner-unresolved",
+            Self::ConstructionPlaneUnread => "geometry.construction-plane-unread",
+            Self::ConstructionPlaneEnvelopeAssumed => {
+                "geometry.construction-plane-envelope-assumed"
+            }
             Self::SurfaceRowRepeated => "container.surface-row-repeated",
             Self::ReferenceConicPrefixUnresolved => "reference.conic-prefix-unresolved",
             Self::SourceDialectUnverified => "source.dialect-unverified",
@@ -447,7 +453,8 @@ impl CreoLossCode {
             | Self::TopologyExplicitUnownedSurface
             | Self::TopologyVertexIdentifierUnstatable
             | Self::ExtrusionBodyRejected => Severity::Blocking,
-            Self::GeometryLengthUnitAssumed
+            Self::ConstructionPlaneEnvelopeAssumed
+            | Self::GeometryLengthUnitAssumed
             | Self::TopologyRowOwnersInferred
             | Self::RevolvedRowExtentAssumed
             | Self::PmiAssociationsUnresolved
@@ -473,6 +480,7 @@ impl CreoLossCode {
             | Self::SplineRowExtentsAssumed
             | Self::CompressedSectionUnexpanded
             | Self::PhysicalGeometryOwnerUnresolved
+            | Self::ConstructionPlaneUnread
             | Self::SurfaceRowRepeated
             | Self::ReferenceConicPrefixUnresolved
             | Self::SurfacePrototypeFieldRetained
@@ -616,7 +624,8 @@ impl CreoLossCode {
             | Self::PmiDatumLabelUnresolved
             | Self::PmiDatumTargetUnresolved
             | Self::PmiTargetNamespaceAmbiguous => LossTaxonomy::PmiOmitted,
-            Self::GeometryLengthUnitAssumed
+            Self::ConstructionPlaneEnvelopeAssumed
+            | Self::GeometryLengthUnitAssumed
             | Self::TopologyRowOwnersInferred
             | Self::RevolvedRowExtentAssumed
             | Self::PmiDimensionLimitFormAssumed
@@ -636,6 +645,7 @@ impl CreoLossCode {
             | Self::SurfaceRowCompactReading => LossTaxonomy::DecodeDiagnostic,
             Self::CompressedSectionUnexpanded
             | Self::PhysicalGeometryOwnerUnresolved
+            | Self::ConstructionPlaneUnread
             | Self::SurfaceRowRepeated
             | Self::ReferenceConicPrefixUnresolved
             | Self::TocScanCapped
@@ -821,6 +831,8 @@ mod tests {
                 "container.compressed-section-unexpanded",
                 "container.physical-geometry-owner-unresolved",
                 "container.surface-row-repeated",
+                "geometry.construction-plane-unread",
+                "geometry.construction-plane-envelope-assumed",
                 "reference.conic-prefix-unresolved",
                 "source.dialect-unverified",
                 "metadata.header-controls-omitted",

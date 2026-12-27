@@ -119,6 +119,7 @@ fn segment_body_lineage_statuses_cover_every_bound_image() {
             value: "EXTRUDE".to_string(),
             objects: crate::om::header_references::HeaderReferences([None; 4]),
             stable_identity: None,
+            chain_place: None,
             source_offset: 0,
         },
         FeatureOperationLabel {
@@ -128,6 +129,7 @@ fn segment_body_lineage_statuses_cover_every_bound_image() {
             value: "UNITE".to_string(),
             objects: crate::om::header_references::HeaderReferences([None; 4]),
             stable_identity: None,
+            chain_place: None,
             source_offset: 1,
         },
     ];
@@ -418,6 +420,7 @@ fn feature_body_lineage_closes_overlapping_alias_pairs_transitively() {
         value: value.to_string(),
         objects: crate::om::header_references::HeaderReferences([None; 4]),
         stable_identity: None,
+        chain_place: None,
         source_offset: 1 - u64::from(ordinal),
     };
     let labels = [label(1, "UNITE"), label(0, "EXTRUDE")];
@@ -577,6 +580,7 @@ fn section_label(
         value: value.to_string(),
         objects: crate::om::header_references::HeaderReferences([None; 4]),
         stable_identity: None,
+        chain_place: None,
         source_offset,
     }
 }
@@ -586,6 +590,23 @@ fn chronological_values(labels: &[FeatureOperationLabel]) -> Vec<&str> {
         .into_iter()
         .map(|label| label.value.as_str())
         .collect()
+}
+
+#[test]
+fn operation_history_follows_the_chain_of_its_section() {
+    let mut labels = [
+        section_label("only", 0, "second", 100),
+        section_label("only", 1, "apart", 200),
+        section_label("only", 2, "first", 300),
+        section_label("only", 3, "third", 400),
+    ];
+    for (label, place) in labels.iter_mut().zip([Some(1), None, Some(0), Some(2)]) {
+        label.chain_place = place;
+    }
+    assert_eq!(
+        chronological_values(&labels),
+        ["apart", "first", "second", "third"]
+    );
 }
 
 #[test]

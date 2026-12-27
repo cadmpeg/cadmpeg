@@ -273,6 +273,7 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
         value: "SKETCH".to_string(),
         objects: crate::om::header_references::HeaderReferences([None; 4]),
         stable_identity: None,
+        chain_place: None,
         source_offset: 40,
     };
     let group = crate::native::features::FeatureSketchPointGroup {

@@ -819,6 +819,7 @@ mod tests {
             value: value.to_string(),
             objects: crate::om::header_references::HeaderReferences([None; 4]),
             stable_identity: None,
+            chain_place: None,
             source_offset: 0,
         }
     }

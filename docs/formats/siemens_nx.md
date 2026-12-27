@@ -377,10 +377,13 @@ saved terminal image is the body's pre-operation geometry.
 
 `DELETE` is a body-deletion operation only when its bounded record contains the
 primary-body field. A `DELETE` record without that field does not identify a
-body target. It remains native, except where it names no object at all: its
-parameter class is `UGS::CM_STUB_PARMS`, every reference slot of its record
-header and its payload is null, and it has no body write. Such a record has
-no operand and no result, and projects as a history node.
+body target. Where its parameter class is `UGS::CM_STUB_PARMS` and it has no body
+write, the record is the stand-in of the part: a part has one, whether its history
+has other operations or none, and it stands in no operation chain (§7.1). It is no
+step of the construction and creates no neutral feature. Its native record remains.
+The slots of its payload can name objects of the `model` section through the
+external-object link table: a datum plane, a datum axis and three others. Another
+`DELETE` record without the primary-body field remains native.
 
 A `DELETE` payload begins with one nullable reference field `control:u8, 00 00 01 00 01, count:u8, nullable-reference[count-1], 00`. The control byte is the one-based class-registry ordinal for `UGS::CM_STUB_PARMS`. A non-null reference uses the canonical payload object-index form `f0, value:u8` for `0..255` or `f1, value:u16 BE` for `256..65535`; a null slot is one `ff` byte. Every non-null slot independently uses the unique-store resolution rule. The field retains the control byte, all ordered nullable indices, exact tokens, resolved blocks, and source offsets. The count includes one implicit slot and lies in `2..255`. A fixed-byte mismatch, a reference-count mismatch, noncanonical or truncated reference, missing terminator, or wrong operation family rejects the field atomically without rejecting the bounded operation record. The field does not identify a body target.
 
@@ -1075,13 +1078,67 @@ A printable OM string value is framed as `66 32 03, declared_len:u8, text[declar
 
 A labeled feature-history operation record begins at the fixed operation-header marker and ends at its complete family-specific boundary, or otherwise at the next validated operation header or the record-area boundary. Its label is `03, declared_len:u8, printable_name[declared_len-2], 00`. The operation payload begins immediately after that null terminator and extends through the operation-record boundary. Payload strings use `04, declared_len:u8, utf8_text[declared_len-2], 00`; the text is non-empty valid UTF-8 and contains no control characters.
 
-Within one feature-history record area, operation records are stored in reverse
-construction order. Exact native records and labels retain source order.
-Neutral feature ordinals and dependency precedence order labels by descending
-absolute label source offset within each record area. Record areas are ordered
-by the ascending absolute source offset of their first label. These serialized
-offsets are the construction-order fields; no sequence field, timestamp, or
-predecessor reference is required.
+**The operation chain.** A feature-history section has an object table: ascending
+`u32 LE` object offsets from byte 12 of the section, a `u32 LE` count, and that many
+distinct `u32 LE` object ids. Each object starts with two numbers: `01..7f`, or `80..9f`,
+`a0..bf` or `c0..df` with one, two or three more bytes. Where both take one byte, they end
+at the boundary that **Externalized record boundaries** gives with its `base` of 14. An
+operation record lies in one object. After the two numbers, the object has a link to the
+next operation in construction order, in the form of a model-object reference: `00..7f` is relative to the object that holds it, where `40` is the object
+itself, `80..8f` and one byte, `90` and two bytes, and `a0..af` and two bytes are object
+numbers, and `ff` ends the chain. One chain links all operations of the section but the stand-in `DELETE` (§2),
+which is no step of the construction. The order of the records in the section is not the construction
+order.
+
+Exact native records and labels retain source order, and each label retains its place in
+the chain. Neutral feature ordinals and dependency precedence follow the chain. Where the
+table or the links do not give one chain of all operations but the stand-in, also where
+a `DELETE` that names a body stands outside it, they order the labels by
+descending absolute source offset. Record areas are ordered by the ascending absolute
+source offset of their first label.
+
+**Edge names.** An object of the section can be the name record of an edge. The record
+ends with the name:
+
+```text
+number:u8  record_ref[2]  label[2]  (ff | payload_ref)  entity
+entity = (record_ref | ff)  node  93 8a    the edge exists
+       | 01 01 01                          the edge no longer exists
+```
+
+A `record_ref` has the form of the link of an operation, and is relative to the name
+record. `label` and `node` have the form of the object ids of the external-object link
+table, so a one-byte value is stored plus one. The two `record_ref` name the operations
+that made the two faces beside the edge, and the two `label`, in the same order, name
+the faces in these operations. `number` is `01..3f`. It counts the edges of the same two
+faces from 1. An edge record can name one operation twice with `00` as the second label;
+such an edge has no name here. The name record of a face ends with `01 record_ref label
+(ff | payload_ref) record_ref node 93 8c`, with the one operation that made the face.
+
+**Picked edges.** A `BLEND` and a `CHAMFER` list the name records of the edges that they
+change. A `length` is a compact index whose one-byte form is stored plus one. A
+`record_ref` is relative to the object of the operation.
+
+```text
+BLEND            01 00 00 00 (00|01) 00  tolerance:8  ff 01  length  item[length]  00 00 01 02
+item             class ff ff ff 01 01 01 00  tolerance:8  record_ref  00 ff ff ff ff 00 (00|01)
+
+CHAMFER          class 00 00 01 00  tolerance:8  01 02 payload_ref  01 02 class  size[3]
+                 01  length  chain[length]
+size             ff | payload_ref
+chain            class 01  length  record_ref[length]  01  length  (00|01)[length]
+                 (00|01) 00
+
+CHAMFER, older   class 00 00 01 00  tolerance:8  scalar[15]  payload_ref[3]  ff
+                 01  length  record_ref[length]  00  length  01
+```
+
+The decoder states each picked edge by the two faces: the feature that made the face, and
+the label as the index of the face in it. `number` is the index of the edge. The role of
+the `(00|01)` fields is not known. Where a list or a name does not read, or names a
+feature that is not earlier in the history, the edges of the operation are unread. The
+name records state no geometry; the decoder does not join them to the edges of a stored
+body.
 
 The feature-history state block follows the operation records. Its object-index
 token is one byte for `00..7f`, `80..8f` plus one low byte for
@@ -1166,14 +1223,14 @@ A `SKETCH` operation carries one ordered counted-reference field beginning `01 0
 
 Cross-section projection from `feature_history` into the `model` and `expressions` OM sections uses three framing structures:
 
-- **Extended `feature_history` external-object link table.** At the end of a `feature_history` OM section (immediately before the 16-byte section trailer ending in `c0 d1 f1 ed`), a contiguous sequence of rows `05, section_kind:u8, object_id, introduced, modified, 4e` maps each zero-based `f0`/`f1` feature reference index to `(section_kind, object_id)`. `section_kind` is `01` or `02`; `object_id` uses the 1..4-byte state-index encoding (`00..7f`, `80..8f lo`, `90|f1 hi lo`, `a0..af hi lo`, `c0..df b1 b2 b3`); `introduced` and `modified` use compact `u15` (`00..7f` or `80..fe lo`).
+- **Extended `feature_history` external-object link table.** At the end of a `feature_history` OM section (immediately before the 16-byte section trailer ending in `c0 d1 f1 ed`), a contiguous sequence of rows `05, section_kind:u8, object_id, introduced, modified, 4e` maps each zero-based `f0`/`f1` feature reference index to `(section_kind, object_id)`. `section_kind` is `01` or `02`; `object_id` uses the 1..4-byte state-index encoding (`01..7f`, `80..8f lo`, `90|f1 hi lo`, `a0..af hi lo`, `c0..df b1 b2 b3`). The one-byte form is the id plus one, so it holds the ids 0 to 126, and the longer forms start at 127; `introduced` and `modified` use compact `u15` (`00..7f` or `80..fe lo`).
 - **`model` OM section indexed object table.** Inside a framed `OM` section (`ff ff ff ff 00 00 00 00, payload_len:u32 BE, "OM"`), object byte offsets are measured from `section_start + 15`. The table begins with `00 00 00 00`, followed by `count + 1` or `count + 2` monotone little-endian `u32` byte offsets (`offs[0..count]` delimiting each object `[offs[i], offs[i+1])`), followed by `count:u32 LE` and `object_ids[count]:u32 LE`.
 - **`expressions` OM section indexed object table.** Inside a framed `OM` section declaring `UGS::EXP_expression`, the index table uses the same structure except `run` may equal `count` (omitting the trailing sentinel offset) and object starts are measured from `section_start + 14` (one byte before the `model` base). Named expressions begin `04, len:u8, name[len-2], 00` (optionally after a two-byte leading prefix) and carry either a direct numeric literal formula `04, len:u8, text[len-2], 00` or an evaluated OM scalar after `ff 00 (0a|0b) 00*10 11 <u15> <b1> <b2> (01 00 | <u15> 01 [00])` before `ff`, `00 00 ff`, or `f0 00`; unnamed constant scalar expressions begin `00 00 ff 00 00 21 01 01 01`, followed by `01 01 00` or `41 01`, one OM scalar, and a terminating `ff` (with optional zero padding).
 
 Inside `model`-section objects:
 
 - **Self-delimiting OM scalars** encode exact one-byte constants `00`/`80` (`±0.0`), `01`/`81` (`±1.0`), `02`/`82` (`±2.0`), `03`/`83` (`±0.5`), and `04`/`84` (`±0.25`); eight-byte shifted binary64 values with lead byte `20..3f` or `a0..bf` (`raw[0] = b0 + 0x10`, big-endian IEEE-754 binary64 multiplied by `0.25`); and four-byte values with lead byte `40..5f` or `c0..df` in the four-byte pattern-atom expansion: `b0 b1 b2 b3` states the big-endian binary64 `(b0 - 0x10) b1 b2 b2 b2 b2 b2 b3`, multiplied by `0.25`. `4f f9 99 9a` is `0.4`. Non-finite values are rejected.
-- **Intra-section object references** at object index `self_idx` encode `ff` as null, `01..7f` as relative index `self_idx + (b0 - 0x40)`, `80..8f lo` as `((b0 - 0x80) << 8) | lo`, `90 hi lo` as `(hi << 8) | lo`, and `a0..af hi lo` as `((b0 - 0xa0) << 16) | (hi << 8) | lo`.
+- **Intra-section object references** at object index `self_idx` encode `ff` as null, `00..7f` as relative index `self_idx + (b0 - 0x40)`, `80..8f lo` as `((b0 - 0x80) << 8) | lo`, `90 hi lo` as `(hi << 8) | lo`, and `a0..af hi lo` as `((b0 - 0xa0) << 16) | (hi << 8) | lo`.
 - **`UGS::MATRIX`** contains `00 38 01, (03|07), refcount:compact_u15` (optionally preceded by an object-header prefix) followed by six OM scalars `(ux, uy, uz, vx, vy, vz)` with `w = u × v`, admitted only when `u` and `v` are unit-length and mutually orthogonal.
 - **`UGS::CSYS`** carries `e0 40 01 00 61, model_ref` (`UGS::MATRIX`) and `cc 04 00 20 01 04` followed by three OM scalars `(ox, oy, oz)` stating an orthonormal `FrameValue`.
 - **`UGS::DIRR`** carries `80 d9 01 03 01 c0, b1:u8, 00 00, b2:u8, (01|02) 00, (01|03)` followed by three unit-length OM scalars `(dx, dy, dz)`.
@@ -1286,7 +1343,8 @@ A `DELETE` operation with a primary-body field projects as a neutral
 delete-selected-bodies feature. The field identifies the selected body, not an
 output. A uniquely bound body image resolves the selection; an ambiguous body
 binding retains the native selection. Without the primary-body field, the
-record does not identify a body target and remains a native operation.
+record does not identify a body target; §2 states which of these records is the
+stand-in of the part, and the others remain native operations.
 
 A `TEXT` operation is a history feature that builds curves, the outlines of a
 text. §7.1 "The `TEXT` operation label identifies a text curve." defines its
@@ -2169,11 +2227,12 @@ the label alone does not assign a body result.
 
 A `BLEND` operation with a body-write frame identifies a body-affecting
 edge-blend construction. A complete owned circular blend-carrier projection
-may supply a neutral fillet family and constant radius. Otherwise its edge
-selection, radius law, tangency, created-face relation, and Boolean result mode
-remain unresolved until the serialized construction roles establish a complete
-fillet operation. A record without the body-write frame remains native because
-the label alone does not assign a body result.
+may supply a neutral fillet family and constant radius. Its edge selection is
+the picked edges of §7.1. Otherwise its radius law, tangency, created-face
+relation, and Boolean result mode remain unresolved until the serialized
+construction roles establish a complete fillet operation. A record without the
+body-write frame remains native because the label alone does not assign a body
+result.
 
 A `FACE_BLEND` operation with a body-write frame identifies a body-affecting
 face-blend construction. A complete owned circular blend-carrier projection
