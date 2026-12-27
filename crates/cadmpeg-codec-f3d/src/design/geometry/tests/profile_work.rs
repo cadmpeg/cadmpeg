@@ -4,6 +4,7 @@ use crate::design::geometry::profile_notes::ProfileNotes;
 use std::cell::RefCell;
 
 use super::*;
+use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::report::loss::LossNote;
 

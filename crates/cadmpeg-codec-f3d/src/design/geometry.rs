@@ -1898,12 +1898,11 @@ pub(super) fn arrangement_regions_matching_member_rings(
 pub(super) fn arrangement_regions_matching_counted_rings(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
-    rings: &CountedMemberRings,
+    (rings, every_ring_counted): (&CountedMemberRings, bool),
     (unnamed, later): (
         &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
         &HashSet<cadmpeg_ir::design::ids::SketchEntityId>,
     ),
-    every_ring_counted: bool,
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,

@@ -344,9 +344,8 @@ fn counted_selection_after(
         super::super::super::arrangement_regions_matching_counted_rings(
             sketch,
             entities,
-            &rings,
+            (&rings, false),
             (&std::collections::HashSet::new(), later),
-            false,
             PROFILE_PROGRAM_TOLERANCE,
             &ProfileGeometryWork::new(),
             ctx,

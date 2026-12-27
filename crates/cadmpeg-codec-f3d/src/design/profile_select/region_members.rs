@@ -192,9 +192,8 @@ fn resolve_with_bridge(
     let selected = crate::design::geometry::arrangement_regions_matching_counted_rings(
         sketch,
         entities,
-        &rings,
+        (&rings, false),
         (&unnamed, &later),
-        false,
         resolution.linear_tolerance,
         resolution.profile_work,
         resolution.ctx,
@@ -329,9 +328,8 @@ fn add_open_exteriors(
         let Some(selected) = crate::design::geometry::arrangement_regions_matching_counted_rings(
             sketch,
             entities,
-            &[inside],
+            (&[inside], false),
             (unnamed, &std::collections::HashSet::new()),
-            false,
             resolution.linear_tolerance,
             resolution.profile_work,
             resolution.ctx,
@@ -424,9 +422,8 @@ fn resolve_atomic_regions(
                 crate::design::geometry::arrangement_regions_matching_counted_rings(
                     sketch,
                     entities,
-                    &rings,
+                    (&rings, false),
                     (&unnamed, &std::collections::HashSet::new()),
-                    false,
                     resolution.linear_tolerance,
                     resolution.profile_work,
                     resolution.ctx,

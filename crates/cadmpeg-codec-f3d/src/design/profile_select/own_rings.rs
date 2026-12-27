@@ -407,9 +407,8 @@ fn region_of_one_face(
     let Some(selected) = crate::design::geometry::arrangement_regions_matching_counted_rings(
         sketch,
         &own,
-        rings,
+        (rings, true),
         (&HashSet::new(), &HashSet::new()),
-        true,
         tolerance,
         work,
         ctx,

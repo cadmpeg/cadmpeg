@@ -516,35 +516,29 @@ fn divide_loop_regions(
     sketches: &[crate::design::sketches::Sketch],
     resolution: &ExtrudeProfileResolution<'_>,
     fast: Option<&ExtrudeFastIndex<'_>>,
-) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
+) -> Option<crate::design::profiles::PlanarProfileRef> {
     use crate::design::profiles::{PlanarProfileRef, ProfileRef};
     let ProfileRef::Planar(PlanarProfileRef::SketchRegions { sketch, regions }) = profile else {
-        return Ok(None);
+        return None;
     };
     let source = match fast {
         Some(fast) => fast.sketches_by_id.get(sketch.as_str()).copied(),
         None => sketches.iter().find(|source| source.id == *sketch),
     };
-    let Some(source) = source else {
-        return Ok(None);
-    };
-    let Some(atomic) = crate::design::geometry::loop_nesting::atomic_loop_regions(
+    let source = source?;
+    let atomic = crate::design::geometry::loop_nesting::atomic_loop_regions(
         source,
         resolution.entities,
         regions,
         resolution.linear_tolerance,
         resolution.profile_work,
-    ) else {
-        return Ok(None);
-    };
-    let Ok(atomic) = atomic.try_into() else {
-        return Ok(None);
-    };
+    )?;
+    let atomic = atomic.try_into().ok()?;
     let regions = std::mem::replace(regions, atomic);
-    Ok(Some(PlanarProfileRef::SketchRegions {
+    Some(PlanarProfileRef::SketchRegions {
         sketch: sketch.clone(),
         regions,
-    }))
+    })
 }
 
 fn own_ring_profile(
@@ -2230,7 +2224,7 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
-        if let Some(whole) = divide_loop_regions(profile, sketches, &resolution, fast)? {
+        if let Some(whole) = divide_loop_regions(profile, sketches, &resolution, fast) {
             let own = own_ring_profile(
                 scope,
                 false,
@@ -6007,9 +6001,8 @@ fn resolve_profile_curve_arrangement_regions_with_unions(
                             crate::design::geometry::arrangement_regions_matching_counted_rings(
                                 source,
                                 resolution.sketch_entities,
-                                &rings,
+                                (&rings, false),
                                 (&empty, &empty),
-                                false,
                                 scoped.linear_tolerance,
                                 scoped.profile_work,
                                 scoped.ctx,
@@ -6029,9 +6022,8 @@ fn resolve_profile_curve_arrangement_regions_with_unions(
                                 crate::design::geometry::arrangement_regions_matching_counted_rings(
                                     source,
                                     &subset_entities,
-                                    &rings,
+                                    (&rings, false),
                                     (&empty, &empty),
-                                    false,
                                     scoped.linear_tolerance,
                                     scoped.profile_work,
                                     scoped.ctx,
