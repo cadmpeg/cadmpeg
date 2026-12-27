@@ -629,17 +629,9 @@ fn placed_plane_pcurve_mapping_uses_source_origin() {
         ))
     };
     let mut source_carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
-    source_carriers.record_surface(&Surface {
-        id: id.clone(),
-        geometry: plane(1.0),
-        source_object: None,
-    });
+    source_carriers.record_surface(&Surface::new(id.clone(), plane(1.0)));
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id,
-        geometry: plane(25.4),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(id, plane(25.4)));
 
     let mapped = crate::decode::with_service_context(|ctx| {
         super::map_pcurve_paths(
@@ -1340,14 +1332,13 @@ fn settle_admitted_sampled_pcurve_losses_withdraws_only_when_all_charts_agree() 
         11,
         plane_geometry([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
     ));
-    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        parameter_range: None,
-        id: crate::identity::compose_checked::<cadmpeg_ir::ids::CurveId>(
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+        crate::identity::compose_checked::<cadmpeg_ir::ids::CurveId>(
             &crate::identity::VISIBGEOM_CURVE,
             42,
         )
         .expect("curve id"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -1356,8 +1347,7 @@ fn settle_admitted_sampled_pcurve_losses_withdraws_only_when_all_charts_agree() 
             )
             .expect("circle"),
         )),
-        source_object: None,
-    });
+    ));
     let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
     let mut losses = vec![super::sampled_path_loss(42, 10)];
     crate::decode::with_service_context(|ctx| {

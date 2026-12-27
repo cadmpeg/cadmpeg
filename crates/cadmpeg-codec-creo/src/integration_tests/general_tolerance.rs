@@ -60,6 +60,7 @@ fn inch_arrays() -> GeneralTolerance {
     GeneralTolerance {
         linear: Some(LinearGeneral::ByDecimals(linear.into_iter().collect())),
         angular: Some(half_degree()),
+        ..GeneralTolerance::new()
     }
 }
 
@@ -96,6 +97,7 @@ fn a_text_iso_model_states_its_class() {
         let expected = GeneralTolerance {
             linear: Some(LinearGeneral::Iso2768(class)),
             angular: Some(half_degree()),
+            ..GeneralTolerance::new()
         };
         assert_eq!(
             stated(text_model(MILLIMETRE, &rest)),

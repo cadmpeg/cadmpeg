@@ -146,6 +146,7 @@ impl Names {
                 .producer(kind, id)
                 .map(|feature| Self::name(kind, feature)),
             native: Some(native(id)),
+            ..NameEntry::new()
         }
     }
 

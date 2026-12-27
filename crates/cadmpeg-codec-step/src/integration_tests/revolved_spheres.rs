@@ -122,10 +122,11 @@ fn spin_spheres(ir: &mut CadIr, bounds: Option<[f64; 2]>) {
         )
         .unwrap();
         ir.geometry.curves.push(Curve {
-            id: profile.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
             parameter_range: bounds.map(|range| IncreasingParameterInterval::new(range).unwrap()),
-            source_object: None,
+            ..Curve::new(
+                profile.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+            )
         });
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction.clone(),
@@ -455,9 +456,9 @@ fn a_circle_beside_the_axis_keeps_its_revolution() {
     let (_, _, mut ir) = written_and_decoded(&torus, StepSchema::Ap214);
     let profile = CurveId::mint("test:model:curve#torus-profile").unwrap();
     let construction = ProceduralSurfaceId::mint("test:model:spin#torus").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: profile.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    ir.geometry.curves.push(Curve::new(
+        profile.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
                 Point3::new(10.0, 0.0, 0.0),
                 Vector3::new(0.0, -1.0, 0.0),
@@ -466,9 +467,7 @@ fn a_circle_beside_the_axis_keeps_its_revolution() {
             )
             .unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction.clone(),
         ProceduralSurfaceDefinition::AxisRevolution(
