@@ -999,7 +999,7 @@ fn decode_container<'a>(
         history_nodes.extend(crate::assembly::work_geometry::nodes(
             ctx,
             &assembly_design,
-            &mut body.losses,
+            &mut losses,
         )?);
     }
     let mut stored_body_losses = Vec::new();

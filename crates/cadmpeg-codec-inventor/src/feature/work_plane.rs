@@ -10,7 +10,7 @@ use super::operation::PlaneFrame;
 use super::PmDcWorkPlane;
 use crate::units::MM_PER_CM;
 
-use crate::units::{EPS_FRAME_TIGHT, MM_PER_CM};
+use crate::units::EPS_FRAME_TIGHT;
 pub(crate) const NATIVE_KIND: &str = "WorkPlane";
 
 pub(crate) fn frame(record: &PmDcWorkPlane) -> Option<PlaneFrame> {

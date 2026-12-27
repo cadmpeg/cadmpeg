@@ -23,7 +23,7 @@ use super::historical::EdgeKey;
 use super::{is_edge, EdgeName, Selector};
 use crate::units::MM_PER_CM;
 
-use crate::units::{EPS_COARSE, EPS_EXACT, EPS_POINT_MM, MM_PER_CM};
+use crate::units::{EPS_COARSE, EPS_EXACT, EPS_POINT_MM};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct EdgeGeometry {

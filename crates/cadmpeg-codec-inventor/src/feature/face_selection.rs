@@ -129,7 +129,7 @@ pub(in crate::feature) enum Surface {
     },
 }
 
-use crate::units::{EPS_COARSE, EPS_EXACT, MM_PER_CM};
+use crate::units::{EPS_COARSE, EPS_EXACT};
 
 pub(super) fn parse(
     ctx: &DecodeContext<'_>,

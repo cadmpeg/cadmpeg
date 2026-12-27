@@ -1782,7 +1782,7 @@ mod tests {
     fn assembly_occurrence(occurrence_id: u32) -> AssemblyOccurrenceRecord {
         AssemblyOccurrenceRecord {
             id: format!("inventor:assembly:occurrence#{occurrence_id}"),
-            occurrence: AssemblyOccurrence {
+            occurrence: crate::native::AssemblyOccurrence {
                 segment_token: "synthetic".into(),
                 record_ordinal: occurrence_id,
                 header_value: 0,

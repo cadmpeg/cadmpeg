@@ -60,7 +60,6 @@ use records::{
     TEXT_TYPE, TOLERANCE_DEVIATION, TOLERANCE_FEATURE, TOLERANCE_SYMMETRIC, WORK_AXIS,
 };
 
-use crate::units::MM_PER_CM as MILLIMETRES_PER_CENTIMETRE;
 const EDGE_SELECTOR_TAIL_LEN: usize = 13;
 const AXIS_SELECTOR_TAIL_LEN: usize = 12;
 /// The basic minor diameter of an ISO metric internal thread is its major

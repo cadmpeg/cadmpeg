@@ -19,7 +19,7 @@ use crate::sketch::spline::{verify_endpoint_points, EPS_SPLINE_END_ON_POLE_CM};
 use crate::sketch::{PmDcSketchEntity, PmDcSketchEntityKind, SketchInventory};
 use crate::units::MM_PER_CM;
 
-use crate::units::{EPS_POINT_CM, MM_PER_CM};
+use crate::units::EPS_POINT_CM;
 
 /// A planar curve in centimetres of the sketch plane, in the direction of its
 /// kernel record.
