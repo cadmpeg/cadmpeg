@@ -16,6 +16,7 @@ use super::nurbs::{NurbsError, NurbsSurface};
 use super::sampled::GeometryLayoutError;
 use super::{InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::scalar::{NonZeroLength, PositiveLength, PositiveReal};
+use crate::transform::Transform;
 use crate::units::FinitePoint3;
 
 /// A unit scaling that a solved carrier refuses.

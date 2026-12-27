@@ -2221,7 +2221,7 @@ placed_carrier! {
     /// Affine replica of a parent pcurve in the same parameter space.
     ///
     /// `try_new` is the only constructor and refuses a chain deeper than
-    /// [`MAX_GEOMETRY_NESTING`], so no [`PcurveGeometry`] value nests past the
+    /// [`MAX_GEOMETRY_NESTING`](super::MAX_GEOMETRY_NESTING), so no [`PcurveGeometry`] value nests past the
     /// bound however it was built or read.
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
     #[cfg_attr(feature = "schema", derive(JsonSchema))]
