@@ -30,7 +30,7 @@ use crate::failure::{settle, Measure, MeasureFailure, Missing, Outcome};
 use crate::geom::{combine, Aabb};
 use crate::length::{curve_length, Length};
 use crate::owners::Owners;
-use crate::quadrature::{extrema, integrate, Target};
+use crate::quadrature::{extrema, integrate_point, RuleSpec, Target, GK15};
 use crate::reason::UnavailableReason;
 use crate::report::{
     CurveKind, EdgeMeasures, EdgeParameters, PlacementClass, RowStatus, StatusTally,
@@ -290,13 +290,15 @@ fn pcurve_trace<'a>(
     for span in &resolved.spans {
         let mut charge = |units| eval.charge(units);
         let mut speed = |t: f64| -> Measure<[f64; 1]> { Ok([velocity(span, t)?.1.norm()]) };
-        let integral = integrate(
+        let integral = integrate_point(
             &mut charge,
             &mut speed,
+            None,
             span.t0.min(span.t1),
             span.t0.max(span.t1),
             &span.breaks(),
-            Target::outer([scale]),
+            &GK15,
+            RuleSpec::gk15(Target::outer([scale])),
         )?;
         if !integral.converged {
             return Err(MeasureFailure::unavailable(

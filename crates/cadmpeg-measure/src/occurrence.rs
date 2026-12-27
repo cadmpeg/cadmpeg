@@ -18,8 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use cadmpeg_ir::ids::{BodyId, OccurrenceId};
 use cadmpeg_ir::products::{
-    instance_bodies, owner, sole, InstanceState, Occurrence, Placements, Presence,
-    ProductDefinition, Storage,
+    owner, sole, InstanceState, Occurrence, Placements, Presence, ProductDefinition, Storage,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
@@ -145,12 +144,14 @@ pub(crate) fn space<'ir>(
     let path = chain.clone().unwrap_or_else(|| vec![occurrence]);
     let root = owner(definitions, &path[0].id).filter(|_| chain.is_some());
     let shown = |path: &[&'ir Occurrence]| -> &'ir [BodyId] {
-        root.and_then(|root| instance_bodies(root, path, |id| local.get(id.as_str()).copied()))
-            .or_else(|| {
-                let prototype = path.last().and_then(|last| definition(last))?;
-                Some(&prototype.bodies)
-            })
-            .unwrap_or_default()
+        let fallback = path.last().and_then(|last| definition(last));
+        match (root, fallback) {
+            (Some(root), Some(prototype)) => {
+                crate::instances::resolve_shown_bodies(root, prototype, path, &local)
+            }
+            (_, Some(prototype)) => &prototype.bodies,
+            _ => &[],
+        }
     };
     let chain_transforms: Vec<Transform> = (1..=path.len()).map(|to| placed(&path[..to])).collect();
     match &chain {

@@ -738,7 +738,9 @@ mod tests {
                 placement: Ok(identity),
                 flux_origin: Some(cadmpeg_ir::math::Point3::new(-5.0, -5.0, -5.0)),
             };
-            let mut result = input.measure(&eval, face).unwrap();
+            let mut result = input
+                .measure(&eval, face, crate::face::FaceNeeds::Report)
+                .unwrap();
             result.verdict = super::Verdict::Confirmed;
             faces.insert(face.id.as_str(), result);
         }

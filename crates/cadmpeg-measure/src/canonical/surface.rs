@@ -202,6 +202,20 @@ fn no_value(message: &str) -> MeasureFailure {
     )
 }
 
+pub(super) fn eval_placed_partials<R>(
+    eval: &Eval<'_, '_>,
+    placement: &Placement,
+    run: impl for<'slice> FnOnce(
+        cadmpeg_ir::eval::admission::EvaluationAdmission<'slice, 'slice>,
+    ) -> Result<
+        cadmpeg_ir::eval::SurfacePartials<FinitePoint3, FiniteVector3>,
+        cadmpeg_ir::eval::EvaluationFailure<R>,
+    >,
+) -> Measure<Partials> {
+    let local = eval.work.evaluate(eval.ctx, run)?;
+    Ok(placement.partials(local.point, local.du, local.dv))
+}
+
 impl<'ir> NurbsChart<'ir> {
     pub(crate) fn new(surface: &'ir NurbsSurface, placement: Placement) -> Option<Self> {
         let domain = |degree, knots: &[f64], count| {
@@ -346,6 +360,23 @@ impl<'ir> NurbsChart<'ir> {
         })
     }
 
+    fn eval_in_domain<T>(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        v: f64,
+        fast: impl FnOnce([f64; 2]) -> Measure<Option<T>>,
+        project: impl FnOnce(Partials) -> T,
+    ) -> Measure<T> {
+        let uv = self.in_domain([u, v]);
+        if self.evaluation.is_none() {
+            if let Some(value) = fast(uv)? {
+                return Ok(value);
+            }
+        }
+        Ok(project(self.evaluated_partials(eval, uv[0], uv[1])?))
+    }
+
     fn partials_with_hint(
         &self,
         eval: &Eval<'_, '_>,
@@ -353,20 +384,22 @@ impl<'ir> NurbsChart<'ir> {
         v: f64,
         span_hint: &mut Option<(usize, usize)>,
     ) -> Measure<Partials> {
-        let [u, v] = self.in_domain([u, v]);
-        if self.evaluation.is_none() {
-            if let Some(fast) = super::column::nurbs_surface_partials_fast_in_domain_with_hint(
-                eval,
-                self.surface,
-                [u, v],
-                self.domain,
-                &self.placement,
-                span_hint,
-            )? {
-                return Ok(fast);
-            }
-        }
-        self.evaluated_partials(eval, u, v)
+        self.eval_in_domain(
+            eval,
+            u,
+            v,
+            |uv| {
+                super::column::nurbs_surface_partials_fast_in_domain_with_hint(
+                    eval,
+                    self.surface,
+                    uv,
+                    self.domain,
+                    &self.placement,
+                    span_hint,
+                )
+            },
+            |p| p,
+        )
     }
 
     #[inline]
@@ -378,33 +411,32 @@ impl<'ir> NurbsChart<'ir> {
         span_hint: &mut Option<(usize, usize)>,
         patch: &mut Option<super::column::LocalSurfacePatch<'ir>>,
     ) -> Measure<Partials> {
-        let [u, v] = self.in_domain([u, v]);
-        if self.evaluation.is_none() {
-            if let Some(fast) = super::column::nurbs_surface_partials_fast_in_domain_patched(
-                eval,
-                self.surface,
-                [u, v],
-                self.domain,
-                &self.placement,
-                span_hint,
-                patch,
-            )? {
-                return Ok(fast);
-            }
-        }
-        self.evaluated_partials(eval, u, v)
+        self.eval_in_domain(
+            eval,
+            u,
+            v,
+            |uv| {
+                super::column::nurbs_surface_partials_fast_in_domain_patched(
+                    eval,
+                    self.surface,
+                    uv,
+                    self.domain,
+                    &self.placement,
+                    span_hint,
+                    patch,
+                )
+            },
+            |p| p,
+        )
     }
 
     fn evaluated_partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
-        let local = eval
-            .work
-            .evaluate(eval.ctx, |admission| match self.evaluation {
-                Some(surface) => cadmpeg_ir::eval::model_surface_partials_by_id(
-                    admission, eval.index, surface, u, v,
-                ),
-                None => cadmpeg_ir::eval::nurbs_surface_partials(admission, self.surface, u, v),
-            })?;
-        Ok(self.placement.partials(local.point, local.du, local.dv))
+        eval_placed_partials(eval, &self.placement, |admission| match self.evaluation {
+            Some(surface) => {
+                cadmpeg_ir::eval::model_surface_partials_by_id(admission, eval.index, surface, u, v)
+            }
+            None => cadmpeg_ir::eval::nurbs_surface_partials(admission, self.surface, u, v),
+        })
     }
 
     fn point_with_hint(
@@ -414,20 +446,22 @@ impl<'ir> NurbsChart<'ir> {
         v: f64,
         span_hint: &mut Option<(usize, usize)>,
     ) -> Measure<Point3> {
-        let [u, v] = self.in_domain([u, v]);
-        if self.evaluation.is_none() {
-            if let Some(fast) = super::column::nurbs_surface_point_fast_in_domain_with_hint(
-                eval,
-                self.surface,
-                [u, v],
-                self.domain,
-                &self.placement,
-                span_hint,
-            )? {
-                return Ok(fast);
-            }
-        }
-        Ok(self.evaluated_partials(eval, u, v)?.point)
+        self.eval_in_domain(
+            eval,
+            u,
+            v,
+            |uv| {
+                super::column::nurbs_surface_point_fast_in_domain_with_hint(
+                    eval,
+                    self.surface,
+                    uv,
+                    self.domain,
+                    &self.placement,
+                    span_hint,
+                )
+            },
+            |p| p.point,
+        )
     }
 
     fn second_partials(
@@ -645,7 +679,7 @@ fn distinct_knots(knots: &[f64]) -> usize {
     knots.windows(2).filter(|pair| pair[0] != pair[1]).count() + usize::from(!knots.is_empty())
 }
 
-impl Chart<'_> {
+impl<'ir> Chart<'ir> {
     pub(crate) fn isoline_breaks(&self, axis: usize) -> (&[f64], f64) {
         match self {
             Self::Nurbs(nurbs) => {
@@ -706,26 +740,24 @@ impl Chart<'_> {
         }
     }
 
-    pub(crate) fn settled(self, eval: &Eval<'_, '_>) -> Measure<Self> {
+    fn map_canal(
+        self,
+        f: impl FnOnce(CanalChart<'ir>) -> Measure<CanalChart<'ir>>,
+    ) -> Measure<Self> {
         match self {
-            Self::Canal(canal) => canal
-                .as_ref()
-                .clone()
-                .settled(eval)
-                .map(|canal| Self::Canal(std::sync::Arc::new(canal))),
+            Self::Canal(canal) => {
+                f(canal.as_ref().clone()).map(|canal| Self::Canal(std::sync::Arc::new(canal)))
+            }
             chart => Ok(chart),
         }
     }
 
+    pub(crate) fn settled(self, eval: &Eval<'_, '_>) -> Measure<Self> {
+        self.map_canal(|canal| canal.settled(eval))
+    }
+
     pub(crate) fn settled_at(self, eval: &Eval<'_, '_>, t: f64) -> Measure<Self> {
-        match self {
-            Self::Canal(canal) => canal
-                .as_ref()
-                .clone()
-                .settled_at(eval, t)
-                .map(|canal| Self::Canal(std::sync::Arc::new(canal))),
-            chart => Ok(chart),
-        }
+        self.map_canal(|canal| canal.settled_at(eval, t))
     }
 
     pub(crate) fn domain(&self) -> Option<[[f64; 2]; 2]> {
@@ -766,153 +798,86 @@ impl Chart<'_> {
 
     fn closed_second_partials(&self, u: f64, v: f64) -> Option<SecondPartials> {
         let zero = Vector3::new(0.0, 0.0, 0.0);
-        match self {
-            Self::Plane(plane) => Some(SecondPartials {
-                first: Partials {
-                    point: offset(
-                        plane.origin,
-                        combine(&[(plane.h * u, plane.eu), (plane.h * v, plane.ev)]),
-                    ),
-                    du: plane.eu.scale(plane.h),
-                    dv: plane.ev.scale(plane.h),
-                },
-                second: [zero; 3],
-            }),
+        let (u_trig, second) = match self {
+            Self::Plane(_) => ((0.0, 0.0), [zero; 3]),
             Self::Cylinder(cylinder) => {
-                let (sine, cosine) = u.sin_cos();
+                let trig = u.sin_cos();
                 let r = cylinder.radius;
-                Some(SecondPartials {
-                    first: Partials {
-                        point: offset(
-                            cylinder.origin,
-                            combine(&[
-                                (r * cosine, cylinder.e1),
-                                (r * sine, cylinder.e2),
-                                (cylinder.h * v, cylinder.axis),
-                            ]),
-                        ),
-                        du: combine(&[(-r * sine, cylinder.e1), (r * cosine, cylinder.e2)]),
-                        dv: cylinder.axis.scale(cylinder.h),
-                    },
-                    second: [
-                        combine(&[(-r * cosine, cylinder.e1), (-r * sine, cylinder.e2)]),
+                (
+                    trig,
+                    [
+                        combine(&[(-r * trig.1, cylinder.e1), (-r * trig.0, cylinder.e2)]),
                         zero,
                         zero,
                     ],
-                })
+                )
             }
             Self::Cone(cone) => {
-                let (sine, cosine) = u.sin_cos();
+                let trig = u.sin_cos();
                 let rho = cone.rho0 + cone.tau * v;
                 let k = cone.ratio;
-                Some(SecondPartials {
-                    first: Partials {
-                        point: offset(
-                            cone.origin,
-                            combine(&[
-                                (rho * cosine, cone.e1),
-                                (rho * k * sine, cone.e2),
-                                (cone.h * v, cone.axis),
-                            ]),
-                        ),
-                        du: combine(&[(-rho * sine, cone.e1), (rho * k * cosine, cone.e2)]),
-                        dv: combine(&[
-                            (cone.tau * cosine, cone.e1),
-                            (cone.tau * k * sine, cone.e2),
-                            (cone.h, cone.axis),
-                        ]),
-                    },
-                    second: [
-                        combine(&[(-rho * cosine, cone.e1), (-rho * k * sine, cone.e2)]),
+                (
+                    trig,
+                    [
+                        combine(&[(-rho * trig.1, cone.e1), (-rho * k * trig.0, cone.e2)]),
                         combine(&[
-                            (-cone.tau * sine, cone.e1),
-                            (cone.tau * k * cosine, cone.e2),
+                            (-cone.tau * trig.0, cone.e1),
+                            (cone.tau * k * trig.1, cone.e2),
                         ]),
                         zero,
                     ],
-                })
+                )
             }
             Self::Sphere(sphere) => {
-                let (u_sine, u_cosine) = u.sin_cos();
+                let trig = u.sin_cos();
                 let (v_sine, v_cosine) = v.sin_cos();
                 let r = sphere.radius;
-                Some(SecondPartials {
-                    first: Partials {
-                        point: offset(
-                            sphere.center,
-                            combine(&[
-                                (r * v_cosine * u_cosine, sphere.e1),
-                                (r * v_cosine * u_sine, sphere.e2),
-                                (r * v_sine, sphere.axis),
-                            ]),
-                        ),
-                        du: combine(&[
-                            (-r * v_cosine * u_sine, sphere.e1),
-                            (r * v_cosine * u_cosine, sphere.e2),
-                        ]),
-                        dv: combine(&[
-                            (-r * v_sine * u_cosine, sphere.e1),
-                            (-r * v_sine * u_sine, sphere.e2),
-                            (r * v_cosine, sphere.axis),
-                        ]),
-                    },
-                    second: [
+                (
+                    trig,
+                    [
                         combine(&[
-                            (-r * v_cosine * u_cosine, sphere.e1),
-                            (-r * v_cosine * u_sine, sphere.e2),
+                            (-r * v_cosine * trig.1, sphere.e1),
+                            (-r * v_cosine * trig.0, sphere.e2),
                         ]),
                         combine(&[
-                            (r * v_sine * u_sine, sphere.e1),
-                            (-r * v_sine * u_cosine, sphere.e2),
+                            (r * v_sine * trig.0, sphere.e1),
+                            (-r * v_sine * trig.1, sphere.e2),
                         ]),
                         combine(&[
-                            (-r * v_cosine * u_cosine, sphere.e1),
-                            (-r * v_cosine * u_sine, sphere.e2),
+                            (-r * v_cosine * trig.1, sphere.e1),
+                            (-r * v_cosine * trig.0, sphere.e2),
                             (-r * v_sine, sphere.axis),
                         ]),
                     ],
-                })
+                )
             }
             Self::Torus(torus) => {
-                let (u, v) = torus.standard(u, v);
+                let (u_std, v_std) = torus.standard(u, v);
                 let direction = if torus.reversed { -1.0 } else { 1.0 };
-                let (u_sine, u_cosine) = u.sin_cos();
-                let (v_sine, v_cosine) = v.sin_cos();
+                let trig = u_std.sin_cos();
+                let (v_sine, v_cosine) = v_std.sin_cos();
                 let ring = torus.major + torus.minor * v_cosine;
                 let r = torus.minor;
-                Some(SecondPartials {
-                    first: Partials {
-                        point: offset(
-                            torus.center,
-                            combine(&[
-                                (ring * u_cosine, torus.e1),
-                                (ring * u_sine, torus.e2),
-                                (r * v_sine, torus.axis),
-                            ]),
-                        ),
-                        du: combine(&[(-ring * u_sine, torus.e1), (ring * u_cosine, torus.e2)]),
-                        dv: combine(&[
-                            (-direction * r * v_sine * u_cosine, torus.e1),
-                            (-direction * r * v_sine * u_sine, torus.e2),
-                            (direction * r * v_cosine, torus.axis),
-                        ]),
-                    },
-                    second: [
-                        combine(&[(-ring * u_cosine, torus.e1), (-ring * u_sine, torus.e2)]),
+                (
+                    trig,
+                    [
+                        combine(&[(-ring * trig.1, torus.e1), (-ring * trig.0, torus.e2)]),
                         combine(&[
-                            (direction * r * v_sine * u_sine, torus.e1),
-                            (-direction * r * v_sine * u_cosine, torus.e2),
+                            (direction * r * v_sine * trig.0, torus.e1),
+                            (-direction * r * v_sine * trig.1, torus.e2),
                         ]),
                         combine(&[
-                            (-r * v_cosine * u_cosine, torus.e1),
-                            (-r * v_cosine * u_sine, torus.e2),
+                            (-r * v_cosine * trig.1, torus.e1),
+                            (-r * v_cosine * trig.0, torus.e2),
                             (-r * v_sine, torus.axis),
                         ]),
                     ],
-                })
+                )
             }
-            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => None,
-        }
+            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
+        };
+        let first = self.closed_partials_with_u_trig(u, v, u_trig)?;
+        Some(SecondPartials { first, second })
     }
 
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
@@ -1381,7 +1346,7 @@ impl Chart<'_> {
     }
 }
 
-impl Chart<'_> {
+impl<'ir> Chart<'ir> {
     pub(crate) fn apex(&self) -> Option<(f64, Point3)> {
         match self {
             Self::Cone(cone) if cone.tau != 0.0 => {

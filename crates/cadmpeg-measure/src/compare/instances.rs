@@ -113,7 +113,7 @@ fn min_bottleneck_distance(first: &[Transform], second: &[Transform], scale: f64
     let mut candidates: Vec<f64> = distances.iter().map(|&(_, _, d)| d).collect();
     candidates.sort_unstable_by(f64::total_cmp);
     candidates.dedup();
-    let mut adj: Vec<Vec<(usize, f64)>> = vec![Vec::with_capacity(n); n];
+    let mut adj: Vec<Vec<(usize, f64)>> = (0..n).map(|_| Vec::with_capacity(n)).collect();
     for (i, j, d) in distances {
         adj[i].push((j, d));
     }

@@ -23,8 +23,8 @@ use crate::canonical::surface::{Chart, FaceSpanBases};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::quadrature::{
-    gauss_kronrod_nodes, integrate, integrate_gk7, integrate_gk7_panels, integrate_panels,
-    nodes_gk7, Target, NODES, NODES_GK7,
+    gauss_kronrod_nodes, integrate_panels, integrate_point, nodes_gk7, RuleSpec, Target, GK15, GK7,
+    NODES, NODES_GK7,
 };
 use crate::reason::UnavailableReason;
 use crate::region::{ClosedRegion, LoopIntegral, LoopShape, Region};
@@ -158,13 +158,15 @@ fn cut_loop_integral(
                 bridge.swept(eval, chart, t, sample.uv, sample.swept)?,
             ])
         };
-        let integral = integrate(
+        let integral = integrate_point(
             &mut charge,
             &mut integrand,
+            None,
             piece.t0,
             piece.t1,
             &LoopCut::breaks(cut.as_ref(), position, piece.breaks()),
-            target,
+            &GK15,
+            RuleSpec::gk15(target),
         )?;
         value += integral.value[0];
         error += integral.error[0];
@@ -247,7 +249,8 @@ fn isoline_area(
         from,
         to,
         breaks,
-        Target::inner([scale * scale / width]),
+        &GK15,
+        RuleSpec::gk15(Target::inner([scale * scale / width])),
     )?;
     if !integral.converged {
         return Err(MeasureFailure::unavailable(
@@ -392,14 +395,17 @@ fn isoline_area_coarse(
     }
     let mut charge = |units| eval.charge(units);
     let mut eval_panel = |a: f64, b: f64| eval_gk7_normals(eval, column, a, b);
-    let integral = integrate_gk7_panels(
+    let integral = integrate_panels(
         &mut charge,
         &mut eval_panel,
         from,
         to,
         breaks,
-        Target::inner([scale * scale / width]).with_relative(COARSE_INNER_RELATIVE),
-        COARSE_INNER_PANELS,
+        &GK7,
+        RuleSpec::gk7(
+            Target::inner([scale * scale / width]).with_relative(COARSE_INNER_RELATIVE),
+            COARSE_INNER_PANELS,
+        ),
     )?;
     Ok(integral
         .converged
@@ -509,14 +515,15 @@ fn generic_loop_integral_coarse(
         }
         let mut charge = |units| eval.charge(units);
         let mut integrand = |t: f64| node(t, piece.sample(eval, chart, t)?);
-        let integral = integrate_gk7(
+        let integral = integrate_point(
             &mut charge,
             &mut integrand,
+            None,
             piece.t0,
             piece.t1,
             &breaks,
-            target,
-            COARSE_OUTER_PANELS,
+            &GK7,
+            RuleSpec::gk7(target, COARSE_OUTER_PANELS),
         )?;
         if uncertain.get() || !integral.converged {
             return Ok(None);
@@ -599,13 +606,15 @@ pub(crate) fn domain_area_with_bases(
         let (column, column_error) = inner(eval, chart, u, v, scale, bases)?;
         Ok([column, column_error])
     };
-    let integral = integrate(
+    let integral = integrate_point(
         &mut charge,
         &mut integrand,
+        None,
         u0,
         u1,
         nurbs.u_breaks(),
-        Target::outer([scale * scale, scale * scale]),
+        &GK15,
+        RuleSpec::gk15(Target::outer([scale * scale, scale * scale])),
     )?;
     let numeric_error = integral.error[0] + integral.value[1].abs();
     accept(numeric_error, scale)?;

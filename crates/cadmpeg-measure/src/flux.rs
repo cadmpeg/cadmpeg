@@ -26,8 +26,8 @@ use crate::canonical::surface::{Chart, Partials, PlaneChart};
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::quadrature::{
-    compensated, gauss_kronrod_nodes, gk7_panel_value_error, integrate, integrate_panels,
-    nodes_gk7, Target, NODES, NODES_GK7,
+    compensated, gauss_kronrod_nodes, integrate_panels, integrate_point, nodes_gk7, RuleSpec,
+    Target, GK15, GK7, NODES, NODES_GK7,
 };
 use crate::reason::UnavailableReason;
 use crate::region::Region;
@@ -932,7 +932,7 @@ fn gk7_first_inner_orientation(
         let xs7 = nodes_gk7(a, b);
         if let Some(vals7) = column.sample_span_orientation_flux::<NODES_GK7>(eval, &xs7, origin)? {
             eval.charge(NODES_GK7)?;
-            let (v7, e7) = gk7_panel_value_error(a, b, &vals7);
+            let (v7, e7) = GK7.value_error(a, b, &vals7);
             let accepted = (0..ORIENTATION_FLUX).all(|k| {
                 let goal = target.relative * v7[k].abs().max(target.scale[k] * span_frac);
                 v7[k].is_finite() && e7[k].is_finite() && e7[k] <= goal
@@ -944,7 +944,15 @@ fn gk7_first_inner_orientation(
         let mut charge = |units| eval.charge(units);
         let mut eval_panel =
             |pa: f64, pb: f64| eval_gk15_orientation_panel(eval, column, pa, pb, origin);
-        let integral = integrate_panels(&mut charge, &mut eval_panel, a, b, &[], target)?;
+        let integral = integrate_panels(
+            &mut charge,
+            &mut eval_panel,
+            a,
+            b,
+            &[],
+            &GK15,
+            RuleSpec::gk15(target),
+        )?;
         if !integral.converged {
             return Err(not_converged());
         }
@@ -1028,11 +1036,45 @@ impl FluxFrame<'_, '_> {
         let mut charge = |units| eval.charge(units);
         let mut eval_panel =
             |a: f64, b: f64| eval_gk15_orientation_panel(eval, column, a, b, self.origin);
-        let integral = integrate_panels(&mut charge, &mut eval_panel, from, to, breaks, target)?;
+        let integral = integrate_panels(
+            &mut charge,
+            &mut eval_panel,
+            from,
+            to,
+            breaks,
+            &GK15,
+            RuleSpec::gk15(target),
+        )?;
         if !integral.converged {
             return Err(not_converged());
         }
         Ok((integral.value, integral.error))
+    }
+
+    fn inner_components<const N: usize>(
+        &self,
+        eval: &Eval<'_, '_>,
+        u: f64,
+        interval: [f64; 2],
+        span_bases: Option<&[Option<SpanBasis>]>,
+        orientation_only: bool,
+        integrand: impl Fn(&Partials) -> [f64; N],
+        extra_exact: impl FnOnce() -> Option<([f64; N], [f64; N])>,
+        isoline: impl FnOnce(&Column<'_, '_>, (&[f64], f64)) -> Measure<([f64; N], [f64; N])>,
+    ) -> Measure<([f64; N], [f64; N])> {
+        if let Some(exact) =
+            analytic_inner_polynomial(self.chart, u, interval, orientation_only, integrand)
+        {
+            eval.charge(1)?;
+            return Ok(exact);
+        }
+        if let Some(exact) = extra_exact() {
+            eval.charge(1)?;
+            return Ok(exact);
+        }
+        let column =
+            Column::new_with_bases_in_range(eval, self.chart, u, span_bases, Some(interval))?;
+        isoline(&column, self.chart.isoline_breaks(0))
     }
 
     fn inner_orientation(
@@ -1042,21 +1084,20 @@ impl FluxFrame<'_, '_> {
         interval: [f64; 2],
         span_bases: Option<&[Option<SpanBasis>]>,
     ) -> Measure<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])> {
-        if let Some(exact) = analytic_inner_polynomial(self.chart, u, interval, true, |partials| {
-            orientation_density(partials, self.origin)
-        }) {
-            eval.charge(1)?;
-            return Ok(exact);
-        }
-        if self.exact_orientation {
-            if let Some(exact) = revolution_orientation(self.chart, u, interval, self.origin) {
-                eval.charge(1)?;
-                return Ok(exact);
-            }
-        }
-        let column =
-            Column::new_with_bases_in_range(eval, self.chart, u, span_bases, Some(interval))?;
-        self.isoline_orientation(eval, &column, interval, self.chart.isoline_breaks(0))
+        self.inner_components(
+            eval,
+            u,
+            interval,
+            span_bases,
+            true,
+            |partials| orientation_density(partials, self.origin),
+            || {
+                self.exact_orientation
+                    .then(|| revolution_orientation(self.chart, u, interval, self.origin))
+                    .flatten()
+            },
+            |column, breaks| self.isoline_orientation(eval, column, interval, breaks),
+        )
     }
 
     fn inner_orientation_across(
@@ -1097,7 +1138,10 @@ impl FluxFrame<'_, '_> {
             from,
             to,
             breaks,
-            Target::inner(std::array::from_fn(|k| scale[k] / width)).with_active(self.active),
+            &GK15,
+            RuleSpec::gk15(
+                Target::inner(std::array::from_fn(|k| scale[k] / width)).with_active(self.active),
+            ),
         )?;
         if !integral.converged {
             return Err(not_converged());
@@ -1109,20 +1153,19 @@ impl FluxFrame<'_, '_> {
         &self,
         eval: &Eval<'_, '_>,
         u: f64,
-        [from, to]: [f64; 2],
+        interval: [f64; 2],
         span_bases: Option<&[Option<SpanBasis>]>,
     ) -> Measure<([f64; FLUX], [f64; FLUX])> {
-        if let Some(exact) =
-            analytic_inner_polynomial(self.chart, u, [from, to], false, |partials| {
-                density(partials, self.origin)
-            })
-        {
-            eval.charge(1)?;
-            return Ok(exact);
-        }
-        let column =
-            Column::new_with_bases_in_range(eval, self.chart, u, span_bases, Some([from, to]))?;
-        self.isoline_flux(eval, &column, [from, to], self.chart.isoline_breaks(0))
+        self.inner_components(
+            eval,
+            u,
+            interval,
+            span_bases,
+            false,
+            |partials| density(partials, self.origin),
+            || None,
+            |column, breaks| self.isoline_flux(eval, column, interval, breaks),
+        )
     }
 
     fn inner_across(
@@ -1156,8 +1199,7 @@ impl FluxFrame<'_, '_> {
             return self.loop_flux_tracked::<ORIENTATION_FLUX, { ORIENTATION_TRACKED + 1 }>(
                 eval,
                 resolved,
-                base,
-                cut,
+                (base, cut),
                 {
                     let base = orientation_scales(self.scale, self.reach);
                     let scales = std::array::from_fn(|k| {
@@ -1171,8 +1213,10 @@ impl FluxFrame<'_, '_> {
                     active[ORIENTATION_TRACKED] = false;
                     Target::outer(scales).with_active(active)
                 },
-                |eval, v, u, bases| self.inner_orientation_across(eval, v, u, bases),
-                |eval, u, v, bases| self.inner_orientation(eval, u, v, bases),
+                (
+                    |eval, v, u, bases| self.inner_orientation_across(eval, v, u, bases),
+                    |eval, u, v, bases| self.inner_orientation(eval, u, v, bases),
+                ),
                 |value, error, boundary_err, swept| {
                     let mut flux = orientation_from_tracked(
                         std::array::from_fn(|k| value[k]),
@@ -1217,11 +1261,12 @@ impl FluxFrame<'_, '_> {
         self.loop_flux_tracked::<FLUX, { TRACKED + 1 }>(
             eval,
             resolved,
-            base,
-            cut,
+            (base, cut),
             Target::outer(full_scales).with_active(active),
-            |eval, v, u, bases| self.inner_across(eval, v, u, bases),
-            |eval, u, v, bases| self.inner(eval, u, v, bases),
+            (
+                |eval, v, u, bases| self.inner_across(eval, v, u, bases),
+                |eval, u, v, bases| self.inner(eval, u, v, bases),
+            ),
             |value, error, boundary_err, swept| Flux {
                 value: std::array::from_fn(|k| value[k]),
                 error: std::array::from_fn(|k| {
@@ -1231,28 +1276,28 @@ impl FluxFrame<'_, '_> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn loop_flux_tracked<const C: usize, const T: usize>(
         &self,
         eval: &Eval<'_, '_>,
         resolved: &ResolvedLoop<'_>,
-        base: f64,
-        cut: Option<LoopCut<'_>>,
+        (base, cut): (f64, Option<LoopCut<'_>>),
         target: Target<T>,
-        inner_across: impl Fn(
-                &Eval<'_, '_>,
-                f64,
-                [f64; 2],
-                Option<&[Option<SpanBasis>]>,
-            ) -> Measure<([f64; C], [f64; C])>
-            + Sync,
-        inner: impl Fn(
-                &Eval<'_, '_>,
-                f64,
-                [f64; 2],
-                Option<&[Option<SpanBasis>]>,
-            ) -> Measure<([f64; C], [f64; C])>
-            + Sync,
+        (inner_across, inner): (
+            impl Fn(
+                    &Eval<'_, '_>,
+                    f64,
+                    [f64; 2],
+                    Option<&[Option<SpanBasis>]>,
+                ) -> Measure<([f64; C], [f64; C])>
+                + Sync,
+            impl Fn(
+                    &Eval<'_, '_>,
+                    f64,
+                    [f64; 2],
+                    Option<&[Option<SpanBasis>]>,
+                ) -> Measure<([f64; C], [f64; C])>
+                + Sync,
+        ),
         flux_of: impl Fn([f64; T], [f64; T], [f64; C], f64) -> Flux,
     ) -> Measure<Flux> {
         let along_u = self.along_u();
@@ -1365,13 +1410,15 @@ impl FluxFrame<'_, '_> {
                     }
                 }))
             };
-            let integral = integrate(
+            let integral = integrate_point(
                 &mut charge,
                 &mut integrand,
+                None,
                 u0,
                 u1,
                 u_breaks,
-                Target::outer(orientation_scales(self.scale, self.reach)),
+                &GK15,
+                RuleSpec::gk15(Target::outer(orientation_scales(self.scale, self.reach))),
             )?;
             if !integral.converged {
                 return Err(not_converged());
@@ -1389,13 +1436,17 @@ impl FluxFrame<'_, '_> {
                 }
             }))
         };
-        let integral = integrate(
+        let integral = integrate_point(
             &mut charge,
             &mut integrand,
+            None,
             u0,
             u1,
             u_breaks,
-            Target::outer(scales(self.scale, self.reach)).with_active(self.tracked()),
+            &GK15,
+            RuleSpec::gk15(
+                Target::outer(scales(self.scale, self.reach)).with_active(self.tracked()),
+            ),
         )?;
         if !integral.converged {
             return Err(not_converged());
@@ -1461,7 +1512,7 @@ mod tests {
     fn analytic_inner_polynomial_matches_adaptive_quadrature_on_plane_cylinder_and_cone() {
         use super::{analytic_inner_polynomial, density, orientation_density, FLUX};
         use crate::canonical::surface::{Chart, ConeChart, CylinderChart, PlaneChart};
-        use crate::quadrature::{integrate, Target};
+        use crate::quadrature::{integrate_point, RuleSpec, Target, GK15};
         use cadmpeg_ir::math::{Point3, Vector3};
 
         let origin = Point3::new(1.25, -2.5, 0.75);
@@ -1503,13 +1554,15 @@ mod tests {
                 let p = chart.closed_partials(u, s).expect("closed partials");
                 Ok(density(&p, origin))
             };
-            let ref_full = integrate(
+            let ref_full = integrate_point(
                 &mut charge,
                 &mut eval_full,
+                None,
                 interval[0],
                 interval[1],
                 &[],
-                Target::inner([1.0; FLUX]),
+                &GK15,
+                RuleSpec::gk15(Target::inner([1.0; FLUX])),
             )
             .expect("adaptive quadrature");
             for k in 0..FLUX {
@@ -1558,7 +1611,7 @@ mod tests {
     fn revolution_flux_matches_quadrature_in_both_frames() {
         use super::{orientation_density, revolution_orientation};
         use crate::canonical::surface::{Chart, SphereChart, TorusChart};
-        use crate::quadrature::{integrate, Target};
+        use crate::quadrature::{integrate_point, RuleSpec, Target, GK15};
         use cadmpeg_ir::math::{Point3, Vector3};
         let origin = Point3::new(-2.0, 1.5, -0.5);
         let center = Point3::new(2.0, 0.5, 3.0);
@@ -1595,7 +1648,7 @@ mod tests {
                         let u = 0.4;
                         let (values, _) =
                             revolution_orientation(&chart, u, [from, to], origin).unwrap();
-                        let reference = integrate(
+                        let reference = integrate_point(
                             &mut |_| Ok(()),
                             &mut |v| {
                                 Ok(orientation_density(
@@ -1603,10 +1656,12 @@ mod tests {
                                     origin,
                                 ))
                             },
+                            None,
                             from,
                             to,
                             &[],
-                            Target::inner([1.0; 4]),
+                            &GK15,
+                            RuleSpec::gk15(Target::inner([1.0; 4])),
                         )
                         .unwrap();
                         for (value, expected) in values.into_iter().zip(reference.value) {
@@ -1629,7 +1684,7 @@ mod tests {
         use crate::canonical::placement::Placement;
         use crate::canonical::surface::{Chart, NurbsChart};
         use crate::context::Eval;
-        use crate::quadrature::{integrate, Target};
+        use crate::quadrature::{integrate_point, RuleSpec, Target, GK15};
         use crate::test_support::builders::{service_context, Builder};
         use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
         use cadmpeg_ir::math::Point3;
@@ -1696,13 +1751,15 @@ mod tests {
                         if orient.is_none() && solid.is_none() {
                             continue;
                         }
-                        let reference = integrate(
+                        let reference = integrate_point(
                             &mut |_| Ok(()),
                             &mut |v| Ok(density(&column.partials(&eval, v)?, origin)),
+                            None,
                             from,
                             to,
                             &[0.4],
-                            Target::inner([1.0; FLUX]),
+                            &GK15,
+                            RuleSpec::gk15(Target::inner([1.0; FLUX])),
                         )
                         .unwrap();
                         let compare = |value: f64, index: usize| {
@@ -1742,7 +1799,7 @@ mod tests {
         use crate::canonical::placement::Placement;
         use crate::canonical::surface::{Chart, NurbsChart};
         use crate::context::Eval;
-        use crate::quadrature::{integrate_panels, Target};
+        use crate::quadrature::{integrate_panels, RuleSpec, Target, GK15};
         use crate::test_support::builders::{service_context, Builder};
         use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
         use cadmpeg_ir::math::Point3;
@@ -1804,7 +1861,8 @@ mod tests {
                     interval[0],
                     interval[1],
                     &[],
-                    target,
+                    &GK15,
+                    RuleSpec::gk15(target),
                 )
                 .unwrap();
                 for (k, (&got_k, &want_k)) in got.iter().zip(want.value.iter()).enumerate() {

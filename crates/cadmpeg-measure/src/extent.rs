@@ -190,13 +190,12 @@ pub(crate) fn boundary_parameter_ranges(
     Ok(ranges)
 }
 
-pub(crate) fn angular_sweep(
+fn loop_u_ranges(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
     resolved: &ResolvedFace<'_>,
-    tolerance: f64,
-) -> Measure<AngularSweep> {
-    let period = std::f64::consts::TAU;
+    skip_synthesized: bool,
+) -> Measure<(Vec<[f64; 2]>, bool, f64)> {
     let mut ranges = Vec::new();
     let mut numeric_error: f64 = 0.0;
     let mut wraps = false;
@@ -206,11 +205,25 @@ pub(crate) fn angular_sweep(
             wraps = true;
         }
         for piece in &resolved_loop.pieces {
+            if skip_synthesized && piece.synthesized() {
+                continue;
+            }
             let [(range, error), _] = piece_ranges(eval, chart, piece)?;
             ranges.push(range);
             numeric_error = numeric_error.max(error);
         }
     }
+    Ok((ranges, wraps, numeric_error))
+}
+
+pub(crate) fn angular_sweep(
+    eval: &Eval<'_, '_>,
+    chart: &Chart<'_>,
+    resolved: &ResolvedFace<'_>,
+    tolerance: f64,
+) -> Measure<AngularSweep> {
+    let period = std::f64::consts::TAU;
+    let (ranges, wraps, numeric_error) = loop_u_ranges(eval, chart, resolved, false)?;
     if wraps {
         return Ok(full_sweep(period));
     }
@@ -381,22 +394,7 @@ pub(crate) fn torus_sweep(
     tolerance: f64,
 ) -> Measure<AngularSweep> {
     let member = |uv: [f64; 2]| -> Measure<bool> { Ok(membership.member(uv)? != complement) };
-    let mut ranges = Vec::new();
-    let mut sweep_error: f64 = 0.0;
-    let mut wraps = false;
-    for resolution in &resolved.loops {
-        let resolved_loop = resolution.outcome.as_ref().map_err(Clone::clone)?;
-        if resolved_loop.net_shift[0] != 0 {
-            wraps = true;
-        }
-        for piece in &resolved_loop.pieces {
-            if !piece.synthesized() {
-                let [(range, error), _] = piece_ranges(eval, chart, piece)?;
-                ranges.push(range);
-                sweep_error = sweep_error.max(error);
-            }
-        }
-    }
+    let (ranges, wraps, sweep_error) = loop_u_ranges(eval, chart, resolved, true)?;
     sweep_about_axis(ranges, wraps, sweep_error, &member, tolerance)
 }
 
