@@ -7,6 +7,7 @@ use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
 
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::container;
@@ -19,6 +20,7 @@ use crate::test_support::parasolid::owned_triangle;
 use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::triangle_sheet;
+use crate::writer::digests::LocalDigest;
 use crate::SldprtCodec;
 
 #[test]
@@ -594,14 +596,13 @@ fn an_empty_partition_records_the_tolerance_of_its_imported_bodies_for_the_write
         Some(decoded.ir().tolerances.linear),
         cadmpeg_parasolid::precision::linear_precision(1.0e-6)
     );
-    let digest = crate::writer::linear_tolerance_local_sha256(decoded.ir()).unwrap();
-    assert_eq!(
-        crate::codec_digests::baseline(
-            &decoded.source_fidelity().codec_digests,
-            crate::codec_digests::LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE,
-        ),
-        Some(digest.as_str())
-    );
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::service();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let digests = &decoded.source_fidelity().codec_digests;
+    assert!(LocalDigest::LinearTolerance
+        .matches(&ctx, digests, decoded.ir())
+        .unwrap());
 }
 
 #[test]

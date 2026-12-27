@@ -92,16 +92,17 @@ pub(crate) fn joint_record_version(
     types: &[SegmentType],
 ) -> Option<u32> {
     let joint = u64::from(scope.record_index.checked_sub(1)?);
-    let entry = cadmpeg_f3d_native::ids::native_stream(&scope.id)?
-        .strip_prefix("f3d:")
-        .and_then(cadmpeg_core::text::percent_decoded)?;
+    let entry = cadmpeg_f3d_native::ids::stream_entry_name(
+        cadmpeg_f3d_native::ids::native_stream(&scope.id)?,
+    )?;
     types
         .iter()
         .find(|row| {
             row.is_type(JOINT_TYPE_GUID)
                 && row.entities.values().any(|entity| *entity == joint)
-                && cadmpeg_f3d_native::ids::native_stream(row.id())
-                    .is_some_and(|stream| super::meta::meta_scope_matches_bulk(stream, &entry))
+                && cadmpeg_f3d_native::ids::native_stream(row.id()).is_some_and(|stream| {
+                    cadmpeg_f3d_native::ids::meta_stream_pairs_entry(stream, &entry)
+                })
         })
         .map(|row| row.version)
 }

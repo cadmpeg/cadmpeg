@@ -324,8 +324,9 @@ fn walls_behind_opaque_word(
 
 fn type_version(source: &Source<'_>) -> Option<u32> {
     let scope = source.scope;
-    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
-    let entry = cadmpeg_core::text::percent_decoded(stream)?;
+    let entry = cadmpeg_f3d_native::ids::stream_entry_name(
+        cadmpeg_f3d_native::ids::native_stream(&scope.id)?,
+    )?;
     let record = u64::from(scope.record_index);
     let row = bulk_stream_types(source.read.index.design_types, &entry).find(|row| {
         row.is_type(EXTRUDE_TYPE_GUID) && row.entities.values().any(|entity| *entity == record)

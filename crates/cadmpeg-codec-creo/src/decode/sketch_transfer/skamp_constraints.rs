@@ -42,10 +42,8 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
         .skamps
         .as_ref()
         .is_none_or(SolverSubtable::is_complete);
-    let mut skamp_id_counts = BTreeMap::<u32, usize>::new();
-    for skamp in relations.skamps() {
-        *skamp_id_counts.entry(skamp.id).or_default() += 1;
-    }
+    let unique_skamp_ids =
+        cadmpeg_core::decode::unique_keys(relations.skamps().iter().map(|skamp| skamp.id));
     let available_entities = if let Some(geometry) = geometry {
         let mut ids = std::collections::BTreeSet::new();
         for entity_id in relations
@@ -62,22 +60,22 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
     } else {
         section_entity_external_ids(definition)
     };
-    let mut equation_counts = std::collections::BTreeMap::new();
-    for triple in relations.triples() {
-        if let (Some(id), Some(_)) = (triple.skamp_id, triple.equation_id) {
-            *equation_counts.entry(id).or_insert(0usize) += 1;
-        }
-    }
+    let joined_once = cadmpeg_core::decode::unique_keys(
+        relations
+            .triples()
+            .iter()
+            .filter_map(|triple| triple.skamp_id.filter(|_| triple.equation_id.is_some())),
+    );
     let mut constraints = Vec::new();
     for skamp in relations.skamps() {
         let candidate = (|| {
-            let unique_skamp_id = complete_skamps && skamp_id_counts.get(&skamp.id) == Some(&1);
+            let unique_skamp_id = complete_skamps && unique_skamp_ids.contains(&skamp.id);
             let joined_equation = unique_skamp_id
                 && relations
                     .triples
                     .as_ref()
                     .is_none_or(SolverSubtable::is_complete)
-                && equation_counts.get(&skamp.id) == Some(&1);
+                && joined_once.contains(&skamp.id);
             let active = section_skamp_active(skamp.status);
             let native_constraint = || {
                 let mut entities = Vec::new();

@@ -1302,10 +1302,9 @@ fn attach_feature_operations(
     }
     let mut body_id_candidates = BTreeMap::new();
 
-    let mut record_counts = HashMap::new();
-    for record in operation_records {
-        *record_counts.entry(record.id.as_str()).or_insert(0usize) += 1;
-    }
+    let unique_records = cadmpeg_core::decode::unique_keys(
+        operation_records.iter().map(|record| record.id.as_str()),
+    );
     let mut writes = HashMap::new();
     for write in operation_body_writes {
         writes
@@ -1332,7 +1331,7 @@ fn attach_feature_operations(
             }
             super::parasolid::body_id::BodyIdEncoding::BrepInteger
         };
-        if record_counts.get(record.id.as_str()) != Some(&1) {
+        if !unique_records.contains(record.id.as_str()) {
             continue;
         }
         for write in writes.get(record.id.as_str()).into_iter().flatten() {
@@ -1508,12 +1507,11 @@ fn attach_feature_operations(
             .push(&relation.sketch_operation_label);
     }
     let mut body_identity_writers = BTreeMap::<u8, FeatureId>::new();
-    let mut terminal_counts = HashMap::new();
-    for frame in operation_terminal_frames {
-        *terminal_counts
-            .entry(frame.operation_record.as_str())
-            .or_insert(0usize) += 1;
-    }
+    let unique_terminals = cadmpeg_core::decode::unique_keys(
+        operation_terminal_frames
+            .iter()
+            .map(|frame| frame.operation_record.as_str()),
+    );
     for label in chronological_labels {
         if !projects_neutral_feature(&label.value)
             || hole_packages.internal_operations.contains(&label.id)
@@ -2024,7 +2022,7 @@ fn attach_feature_operations(
                     .get(label.id.as_str())
                     .map_or(0, Vec::len),
                 operation_payload_string_records.len(),
-                record.is_some_and(|record| terminal_counts.get(record.id.as_str()) == Some(&1))
+                record.is_some_and(|record| unique_terminals.contains(record.id.as_str()))
                     && !related_operations.contains(label.id.as_str()),
             );
             let resolved_blend = EdgeBlend {

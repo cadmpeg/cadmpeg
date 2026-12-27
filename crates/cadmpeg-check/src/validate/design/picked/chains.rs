@@ -196,7 +196,8 @@ fn support(condition: &SectionCondition) -> Option<&SetSelection> {
 }
 
 fn touches(topology: &StateTopology<'_>, face: &str, edges: &BTreeSet<&str>) -> bool {
-    let holds = |faces: Option<&BTreeSet<&str>>| faces.is_some_and(|faces| faces.contains(face));
+    let holds =
+        |faces: Option<&Vec<&str>>| faces.is_some_and(|faces| faces.binary_search(&face).is_ok());
     edges.iter().any(|&edge| {
         holds(topology.edge_faces.get(edge))
             || topology.edges.get(edge).is_some_and(|record| {
@@ -496,7 +497,7 @@ impl<'a> Probe<'_, 'a> {
                     topology
                         .loop_edges
                         .get(id)
-                        .is_some_and(|all| all.is_subset(&picked))
+                        .is_some_and(|all| all.iter().all(|edge| picked.contains(edge)))
                 });
                 if !whole {
                     loose.insert(edge);

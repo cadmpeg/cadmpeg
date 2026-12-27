@@ -816,12 +816,16 @@ impl<'a> DecodeContext<'a> {
                             ))
                         }?;
                         let mut proxy_warnings = Diagnostics::new();
+                        let proxy_writer_version = extra
+                            .save_context
+                            .map(|value| i64::from(value.writer_version.cast_unsigned()))
+                            .or(self.scan.metadata.properties.writer_version);
                         let proxy_result = crate::subd::decode_mesh_proxy(
                             self.scan.data,
                             &extra,
                             self.archive(),
                             crate::subd::SubdDecodeOptions {
-                                writer_version: self.scan.metadata.properties.writer_version,
+                                writer_version: proxy_writer_version,
                                 scale,
                                 id: subd_id,
                             },

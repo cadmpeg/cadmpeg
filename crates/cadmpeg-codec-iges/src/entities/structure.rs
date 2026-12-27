@@ -2188,14 +2188,12 @@ pub(super) fn project(
     let sheet_identity = |record: &'_ ParameterRecord| -> Option<(i64, Vec<u8>)> {
         record.integer(2).zip(record.string(3).map(<[u8]>::to_vec))
     };
-    let mut sheets_by_identity = BTreeMap::<_, usize>::new();
-    for identity in directory
-        .iter()
-        .filter(|entry| entry.entity_type == 406 && entry.form == 33)
-        .filter_map(|entry| sheet_identity(records.get(&entry.sequence)?))
-    {
-        *sheets_by_identity.entry(identity).or_default() += 1;
-    }
+    let unique_sheets = cadmpeg_core::decode::unique_keys(
+        directory
+            .iter()
+            .filter(|entry| entry.entity_type == 406 && entry.form == 33)
+            .filter_map(|entry| sheet_identity(records.get(&entry.sequence)?)),
+    );
     let mut decoded = BTreeSet::new();
     let mut losses = Vec::new();
     let planar_pairs = PlanarPairBudget::new(limits);
@@ -2382,7 +2380,7 @@ pub(super) fn project(
             }
             33 => {
                 let unique_identity = sheet_identity(record)
-                    .is_some_and(|identity| sheets_by_identity.get(&identity) == Some(&1));
+                    .is_some_and(|identity| unique_sheets.contains(&identity));
                 let sole_sheet_id = owners.first().is_some_and(|owner| {
                     records.get(owner).is_some_and(|owner_record| {
                         trailing_groups(trailing_pointer_analysis, owner_record.directory_sequence)
