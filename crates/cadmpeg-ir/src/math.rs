@@ -37,20 +37,28 @@ pub mod solve;
 #[doc(hidden)]
 pub mod sum;
 
-/// Writes a float, negative zero as zero: a number has one zero (§2.5).
-pub(crate) fn serialize_one_zero<T: Copy + Into<f64>, S: serde::Serializer>(
-    value: &T,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.serialize_f64((*value).into() + 0.0)
+pub(crate) trait OneZeroFloat: Copy + Serialize {
+    fn normalized_zero(self) -> Self;
 }
 
-/// Writes a binary32 float, negative zero as zero (§2.5).
-pub(crate) fn serialize_one_zero_f32<T: Copy + Into<f32>, S: serde::Serializer>(
+impl OneZeroFloat for f64 {
+    fn normalized_zero(self) -> Self {
+        self + 0.0
+    }
+}
+
+impl OneZeroFloat for f32 {
+    fn normalized_zero(self) -> Self {
+        self + 0.0
+    }
+}
+
+/// Writes a float, negative zero as zero: a number has one zero (§2.5).
+pub(crate) fn serialize_one_zero<T: OneZeroFloat, S: serde::Serializer>(
     value: &T,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    serializer.serialize_f32((*value).into() + 0.0)
+    value.normalized_zero().serialize(serializer)
 }
 
 /// A point in 3D model space, in the document's length unit.

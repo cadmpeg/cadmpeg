@@ -578,12 +578,13 @@ pub enum RollingBallRadiusSelectorSchema<T = f64> {
 impl<T: JsonSchema> JsonSchema for RollingBallRadiusSelector<T> {
     fn schema_name() -> std::borrow::Cow<'static, str> {
         let scalar = T::schema_name();
-        let scalar = match scalar.as_ref() {
-            "double" => "Real",
-            "PositiveI64" => "PositiveInteger",
-            other => other,
-        };
-        format!("RollingBallRadiusSelector_{scalar}").into()
+        crate::schema_name_mapped(
+            "RollingBallRadiusSelector",
+            &[(
+                scalar.as_ref(),
+                &[("double", "Real"), ("PositiveI64", "PositiveInteger")],
+            )],
+        )
     }
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         RollingBallRadiusSelectorSchema::<T>::json_schema(generator)

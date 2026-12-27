@@ -75,18 +75,18 @@ pub(crate) fn take<'a>(
 }
 
 pub(crate) fn utf16_text_units(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     source: &mut View<'_>,
     count: usize,
     field: &'static str,
-    operation: &'static str,
+    _operation: &'static str,
 ) -> Result<(String, Option<Vec<u16>>), CodecError> {
     let len = count
         .checked_mul(2)
         .ok_or_else(|| CodecError::malformed("Inventor UTF-16 byte length overflow"))?;
     let mut candidate = *source;
     let bytes = take(&mut candidate, len, field)?;
-    let value = match ctx.utf16le_text(bytes, count, false, operation) {
+    let value = match cadmpeg_core::decode::utf16le_text(bytes, count, false) {
         Ok(text) => (text, None),
         Err(_) => (utf16le_lossy(bytes), Some(utf16le_units(bytes).collect())),
     };
@@ -95,18 +95,18 @@ pub(crate) fn utf16_text_units(
 }
 
 pub(crate) fn utf16_text(
-    ctx: &DecodeContext<'_>,
+    _ctx: &DecodeContext<'_>,
     source: &mut View<'_>,
     count: usize,
     field: &'static str,
-    operation: &'static str,
+    _operation: &'static str,
 ) -> Result<String, CodecError> {
     let len = count
         .checked_mul(2)
         .ok_or_else(|| CodecError::malformed("Inventor UTF-16 byte length overflow"))?;
     let mut candidate = *source;
     let bytes = take(&mut candidate, len, field)?;
-    let value = ctx.utf16le_text(bytes, count, false, operation)?;
+    let value = cadmpeg_core::decode::utf16le_text(bytes, count, false)?;
     *source = candidate;
     Ok(value)
 }

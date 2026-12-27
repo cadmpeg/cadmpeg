@@ -8,7 +8,7 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness, NativeConvertError, NativeNamespa
 use serde::Serialize;
 
 use super::super::features::{operation_record::FeatureOperationRecord, FeatureOperationBodyWrite};
-use super::super::parasolid::body_id::{resolve, BodyIdEncoding, BodyIdMatch};
+use super::super::parasolid::body_id::{resolve, BodyIdMatch};
 use super::{emit_arena, native_key, note_container, CatalogueRow, NativeModel};
 
 #[derive(Serialize)]
@@ -141,23 +141,7 @@ fn writes(model: &NativeModel) -> Vec<WriteWithEvidence<'_>> {
                         .flatten()
                         .filter(|record| record.operation_label == label)
                 })
-                .and_then(|record| {
-                    if matches!(
-                        record.core,
-                        Some(crate::om::operation_core::OperationCore::CurveMesh(_))
-                    ) {
-                        Some(BodyIdEncoding::CurveMeshIgnored)
-                    } else if labels
-                        .get(record.operation_label.as_str())
-                        .copied()
-                        .flatten()
-                        .is_some_and(|owner| owner.value == "BREP")
-                    {
-                        Some(BodyIdEncoding::BrepInteger)
-                    } else {
-                        None
-                    }
-                });
+                .and_then(|record| crate::native::parasolid::body_id::encoding(record, &labels));
             let body_id = encoding.and_then(|encoding| {
                 *matches
                     .entry((encoding, write.frame.body_identity()))

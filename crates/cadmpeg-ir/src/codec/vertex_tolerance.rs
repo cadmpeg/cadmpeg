@@ -42,7 +42,9 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimit, WorkBudget};
+use cadmpeg_core::decode::{
+    DecodeArena, DecodeContext, DecodeDemand, DecodePolicy, ResourceLimit, WorkBudget,
+};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 
@@ -120,39 +122,39 @@ fn widen_on(
     let arena = DecodeArena::new();
     let computed_keys = build_computed_keys(annotations, workers);
     let read = |key: &str| !computed_keys.contains(key);
-    let measured = DecodeContext::from_root_bytes_limit(&[], &arena, policy)
-        .map_err(CodecError::from)
-        .and_then(|(ctx, _)| {
-            let current = settle_whole(&ctx, ir, &read, workers)?;
-            let mut states = StateWidening::new(&current.widened, measured);
-            let parallel = workers > 1
-                && !cfg!(target_arch = "wasm32")
-                && ir.design.evaluations.len() + ir.process.states.len() > 1;
-            let stopped = if parallel
-                && ctx
-                    .try_transaction(&DecodeArena::new(), |local| {
-                        states.measure_batches(local, ir, &computed_keys, workers)
+    let measured =
+        DecodeContext::from_root_bytes_at(&[], &arena, policy, DecodeDemand::everything())
+            .and_then(|(ctx, _)| {
+                let current = settle_whole(&ctx, ir, &read, workers)?;
+                let mut states = StateWidening::new(&current.widened, measured);
+                let parallel = workers > 1
+                    && !cfg!(target_arch = "wasm32")
+                    && ir.design.evaluations.len() + ir.process.states.len() > 1;
+                let stopped = if parallel
+                    && ctx
+                        .try_transaction(&DecodeArena::new(), |local| {
+                            states.measure_batches(local, ir, &computed_keys, workers)
+                        })
+                        .is_ok()
+                {
+                    None
+                } else {
+                    states = StateWidening::new(&current.widened, measured);
+                    visit_resolved_states(&ctx, ir, &mut |state| {
+                        states.measure(&ctx, ir, &read, &state, workers)
                     })
-                    .is_ok()
-            {
-                None
-            } else {
-                states = StateWidening::new(&current.widened, measured);
-                visit_resolved_states(&ctx, ir, &mut |state| {
-                    states.measure(&ctx, ir, &read, &state, workers)
-                })
-                .err()
-            };
-            let unresolved = unresolved(ir, |id| {
-                states.measured_states.contains(id) || states.unsettled.contains(id)
+                    .err()
+                };
+                let unresolved = unresolved(ir, |id| {
+                    states.measured_states.contains(id) || states.unsettled.contains(id)
+                });
+                let mut unsettled: Vec<String> = states.unsettled.into_iter().collect();
+                if !current.settled {
+                    unsettled.insert(0, "the current geometry".to_owned());
+                }
+                let deltas = states.widened;
+                Ok((current.widened, deltas, stopped, unresolved, unsettled))
             });
-            let mut unsettled: Vec<String> = states.unsettled.into_iter().collect();
-            if !current.settled {
-                unsettled.insert(0, "the current geometry".to_owned());
-            }
-            let deltas = states.widened;
-            Ok((current.widened, deltas, stopped, unresolved, unsettled))
-        });
     let (current, deltas, stopped, unresolved, unsettled) = match measured {
         Ok(measured) => measured,
         Err(error) => {
