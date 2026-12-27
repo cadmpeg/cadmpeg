@@ -67,12 +67,12 @@ pub(in crate::reader) fn visit_representation(
 }
 
 #[derive(Default)]
-pub(in crate::reader) struct SccCondenser<T> {
+pub(in crate::reader) struct GroupCache<T> {
     finished: BTreeMap<u64, usize>,
     sets: Vec<T>,
 }
 
-impl<T> SccCondenser<T> {
+impl<T> GroupCache<T> {
     pub(in crate::reader) fn get(&self, id: u64) -> Option<usize> {
         self.finished.get(&id).copied()
     }
@@ -177,7 +177,7 @@ struct GroupStart {
 
 #[derive(Default)]
 pub(in crate::reader) struct RepresentationBodies {
-    condenser: SccCondenser<Rc<[BodyId]>>,
+    groups: GroupCache<Rc<[BodyId]>>,
 }
 
 impl RepresentationBodies {
@@ -188,7 +188,7 @@ impl RepresentationBodies {
         topology: &TopologyData,
         ctx: &DecodeContext<'_>,
     ) -> Result<Rc<[BodyId]>, CodecError> {
-        let set = self.condenser.resolve(
+        let set = self.groups.resolve(
             representation,
             |rep, links| {
                 let mut bodies = Vec::new();
@@ -226,7 +226,7 @@ impl RepresentationBodies {
                 Ok(sets.len() - 1)
             },
         )?;
-        Ok(Rc::clone(self.condenser.summary(set)))
+        Ok(Rc::clone(self.groups.summary(set)))
     }
 }
 

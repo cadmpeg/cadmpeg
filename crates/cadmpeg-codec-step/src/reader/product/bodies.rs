@@ -2,7 +2,7 @@
 //! Direct product ownership across representation and assembly boundaries.
 
 use super::super::topology::representation_bodies::{
-    visit_representation, RepresentationLink, SccCondenser,
+    visit_representation, GroupCache, RepresentationLink,
 };
 use super::super::topology::TopologyData;
 use super::Usage;
@@ -45,7 +45,7 @@ pub(super) struct RepresentationOwnership<'a> {
     owners: BTreeMap<u64, Rc<BTreeSet<u64>>>,
     children: BTreeMap<u64, BTreeSet<u64>>,
     descendants: BTreeMap<u64, Rc<BTreeSet<u64>>>,
-    unowned: SccCondenser<UnownedSummary>,
+    unowned: GroupCache<UnownedSummary>,
 }
 
 impl<'a> RepresentationOwnership<'a> {
@@ -82,7 +82,7 @@ impl<'a> RepresentationOwnership<'a> {
             owners,
             children,
             descendants: BTreeMap::new(),
-            unowned: SccCondenser::default(),
+            unowned: GroupCache::default(),
         }
     }
 
