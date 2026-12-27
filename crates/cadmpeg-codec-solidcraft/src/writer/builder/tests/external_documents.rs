@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: Apache-2.0
+//! A part beside an external document that no occurrence places.
+
+use super::split_face_pattern::{attach_sketch, body_pattern};
+use super::stored_base::{
+    append_body, box_geometry, remember_records, retarget, stored as stored_operation,
+};
+use super::*;
+use crate::writer::import::test_step_exporter;
+use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::evaluation::CurrentState;
+use cadmpeg_ir::document::Topology;
+use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+
+/// `base` with an external document that no occurrence places.
+fn with_source(base: &CadIr) -> CadIr {
+    let mut ir = base.clone();
+    let mut source = ProductDefinition::new(
+        "synthetic:test:product#source".try_into().unwrap(),
+        Storage::External(ExternalDocument::default()),
+    );
+    source.label = Some("Source".to_owned());
+    ir.model.product_definitions.push(source);
+    ir
+}
+
+fn build(ir: &CadIr) -> Result<BuiltDocument, CodecError> {
+    built_document(ir, Encoding::Json, Some(test_step_exporter))
+}
+
+/// The document of `built` without its components.
+fn part(built: &BuiltDocument) -> Value {
+    let mut document = built.document.clone();
+    document.as_object_mut().unwrap().remove("components");
+    document
+}
+
+fn source_component() -> Value {
+    json!([{"id": 1, "name": "Source", "parent": 0}])
+}
+
+/// States that the geometry of `ir` is current after its last feature.
+fn state_current(ir: CadIr) -> CadIr {
+    let last = ir.design.features.last().unwrap().id.clone();
+    state_after(ir, last, EvaluationStatus::Current)
+}
+
+fn state_after(mut ir: CadIr, feature: FeatureId, status: EvaluationStatus) -> CadIr {
+    ir.design.scopes[0].current = vec![CurrentState {
+        bodies: ir.model.product_definitions[0].bodies.clone(),
+        ..CurrentState::new(Position::After(Member::Feature(feature)), status)
+    }];
+    ir
+}
+
+/// An extrusion of two rectangles, which makes two bodies.
+fn two_rectangles() -> CadIr {
+    let square =
+        |x: f64| design::polygon(&[[x, 0.0], [x + 10.0, 0.0], [x + 10.0, 10.0], [x, 10.0]]);
+    let mut ir = design::cube();
+    append_body(&mut ir, second_box());
+    design::push_sketch(
+        &mut ir,
+        "Rectangles",
+        design::frame(UnitVector3::Z_AXIS),
+        [square(0.0), square(30.0)].concat(),
+    );
+    design::push_extrusion(&mut ir, "Boss", "Rectangles", Boolean::NewBody, 10.0);
+    ir
+}
+
+/// [`two_rectangles`] rolled back to before a later sketch.
+fn rolled_back() -> CadIr {
+    let mut ir = two_rectangles();
+    design::push_sketch(
+        &mut ir,
+        "Later",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[0.0, 0.0], [5.0, 0.0], [5.0, 5.0], [0.0, 5.0]]),
+    );
+    let root = ir.design.scopes[0].roots[0].clone();
+    for container in &mut ir.design.containers {
+        if container.id() == &root {
+            let Container::Ordered { rollback, .. } = container else {
+                panic!("ordered root");
+            };
+            *rollback = Some(Rollback::Before(Member::Feature(design::feature_id(
+                "Later",
+            ))));
+        }
+    }
+    state_after(ir, design::feature_id("Boss"), EvaluationStatus::Current)
+}
+
+fn second_box() -> Topology {
+    box_geometry([10.0, 10.0, 10.0], [30.0, 0.0, 0.0])
+}
+
+fn third_box() -> Topology {
+    let mut geometry = box_geometry([5.0, 5.0, 5.0], [60.0, 0.0, 0.0]);
+    let body = "synthetic:test:body#third".try_into().unwrap();
+    retarget(&mut geometry, &body);
+    geometry
+}
+
+/// States that no feature makes the last body of `ir`.
+fn unproduced_last(ir: CadIr) -> CadIr {
+    let mut ir = state_current(ir);
+    let last = ir.design.scopes[0].current[0].bodies.pop().unwrap();
+    ir.design.scopes[0].unproduced.insert(last);
+    ir
+}
+
+/// [`two_rectangles`] and an extrusion of one square after it.
+fn two_rectangles_and_a_square() -> CadIr {
+    let mut ir = two_rectangles();
+    design::push_sketch(
+        &mut ir,
+        "Square",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[60.0, 0.0], [65.0, 0.0], [65.0, 5.0], [60.0, 5.0]]),
+    );
+    design::push_extrusion(&mut ir, "Pad", "Square", Boolean::NewBody, 5.0);
+    append_body(&mut ir, third_box());
+    ir
+}
+
+fn assert_refused(ir: &CadIr) {
+    let Err(CodecError::NotImplemented(reason)) = build(ir) else {
+        panic!("a feature makes more bodies than the writer counts")
+    };
+    let expected = "has bodies without a producing feature";
+    assert!(reason.ends_with(expected), "{reason}");
+}
+
+/// An extrusion of one rectangle beside a body for which the design states no
+/// feature.
+fn extrusion_and_box() -> CadIr {
+    let mut ir = design::cube_with_extrusion();
+    append_body(&mut ir, second_box());
+    ir
+}
+
+/// A body pattern of an extrusion of one rectangle.
+fn patterned() -> CadIr {
+    let mut ir = extrusion_and_box();
+    design::push_feature(&mut ir, "Copies", body_pattern("Boss", false));
+    remember_records(&mut ir, "Boss", design::cube().geometry);
+    ir
+}
+
+/// An external document that no occurrence places changes no feature of these
+/// parts. A loss names a part with more bodies than the writer counts.
+#[test]
+fn an_unplaced_external_document_adds_only_its_component_to_a_part() {
+    let edited = state_after(
+        two_rectangles(),
+        design::feature_id("Boss"),
+        EvaluationStatus::Stale,
+    );
+    for (base, assumed) in [
+        (state_current(design::cube_with_extrusion()), false),
+        (state_current(two_rectangles()), true),
+        (state_current(extrusion_and_box()), true),
+        (state_current(patterned()), true),
+        (edited, true),
+        (rolled_back(), true),
+    ] {
+        let expected = build(&base).unwrap();
+        assert!(expected.document.get("components").is_none());
+        let mut built = build(&with_source(&base)).unwrap();
+        assert_eq!(built.frozen_imports, 0);
+        assert_eq!(built.document["components"], source_component());
+        assert_eq!(part(&built), part(&expected));
+        let code = SolidcraftLossCode::WriterFeatureBodiesAssumed.kind();
+        let count = built.losses.len();
+        built.losses.retain(|loss| loss.code != code);
+        assert_eq!(count - built.losses.len(), usize::from(assumed));
+        assert_eq!(built.losses, expected.losses);
+    }
+}
+
+/// A body that no feature makes is not left out: the document is refused.
+#[test]
+fn a_part_with_an_unproduced_body_is_refused_beside_an_external_document() {
+    assert_refused(&with_source(&unproduced_last(two_rectangles())));
+}
+
+/// A definition of the design itself is a component, and its owner is no part.
+#[test]
+fn an_embedded_definition_keeps_the_body_count_of_a_component() {
+    let mut ir = with_source(&state_current(two_rectangles()));
+    ir.model.product_definitions[1].storage = Storage::Embedded;
+    assert_refused(&ir);
+}
+
+/// Only the last feature that changes a body can make more bodies than the
+/// writer counts. The state after each earlier one is stated and has the bodies
+/// that the writer counts.
+#[test]
+fn only_the_last_feature_of_a_part_makes_several_bodies_beside_an_external_document() {
+    let base = with_source(&state_current(two_rectangles_and_a_square()));
+    assert_refused(&base);
+    let after_boss = |bodies: &[Topology]| {
+        let mut ir = base.clone();
+        let mut stated = design::cube();
+        stated.geometry = bodies[0].clone();
+        for body in &bodies[1..] {
+            append_body(&mut stated, body.clone());
+        }
+        remember_records(&mut ir, "Boss", stated.geometry);
+        ir
+    };
+    let first = design::cube().geometry;
+    assert_refused(&after_boss(&[first.clone(), second_box()]));
+    let built = build(&after_boss(&[first])).unwrap();
+    assert_eq!(built.frozen_imports, 0);
+    assert_eq!(built.document["features"].as_array().unwrap().len(), 4);
+}
+
+/// `ir` with a later sketch of a small square, and with the extrusion `Later`
+/// of it where `boolean` is stated.
+fn with_later(mut ir: CadIr, boolean: Option<Boolean>) -> CadIr {
+    design::push_sketch(
+        &mut ir,
+        "Small",
+        design::frame(UnitVector3::Z_AXIS),
+        design::polygon(&[[1.0, 1.0], [2.0, 1.0], [2.0, 2.0], [1.0, 2.0]]),
+    );
+    if let Some(boolean) = boolean {
+        design::push_extrusion(&mut ir, "Later", "Small", boolean, 5.0);
+    }
+    ir
+}
+
+fn suppressed(mut ir: CadIr, feature: &str) -> CadIr {
+    design::feature(&mut ir, feature).suppressed = Some(Dimension::Literal(true));
+    ir
+}
+
+/// Only a feature that is not suppressed and that is not a stored result can
+/// make more bodies than the writer counts.
+#[test]
+fn a_feature_that_makes_no_further_body_keeps_the_body_count_beside_an_external_document() {
+    let ir = suppressed(state_current(design::cube_with_extrusion()), "Boss");
+    assert_refused(&with_source(&ir));
+
+    let mut stored = design::cube();
+    let body = stored.geometry.bodies[0].id.clone();
+    design::push_feature(&mut stored, "Base", stored_operation(vec![body]));
+    append_body(&mut stored, second_box());
+    assert_refused(&with_source(&state_current(stored)));
+}
+
+/// The writer knows one name for the bodies of the last feature. A later record
+/// that names a body, or that can make or change one, also of a suppressed or a
+/// rolled-back feature, can be wrong.
+#[test]
+fn no_later_record_depends_on_several_bodies_beside_an_external_document() {
+    let boss = || design::feature_id("Boss");
+    let sketch = with_later(two_rectangles(), None);
+    let current = state_after(sketch.clone(), boss(), EvaluationStatus::Current);
+    assert!(build(&with_source(&current)).is_ok());
+
+    let new_body = with_later(two_rectangles(), Some(Boolean::NewBody));
+    let later = state_after(new_body, boss(), EvaluationStatus::Current);
+    assert_refused(&with_source(&suppressed(later, "Later")));
+
+    let mut on_face = current;
+    let top = TopoName::Generated {
+        kind: NameKind::Face,
+        feature: boss(),
+        role: Some(cadmpeg_ir::design::names::GenerationRole::End),
+        generator: None,
+        index: None,
+    };
+    attach_sketch(&mut on_face, "Small", top, [31.0, 1.0, 10.0]);
+    let plain = build(&on_face).unwrap();
+    assert_eq!(plain.document["features"][2]["plane"]["type"], "face");
+    assert_refused(&with_source(&on_face));
+}
+
+/// The stated states of the design do not hold the body that no feature makes.
+#[test]
+fn a_stated_last_state_holds_each_body_of_a_part_beside_an_external_document() {
+    let small = design::feature_id("Small");
+    let ir = with_later(extrusion_and_box(), None);
+    let mut ir = with_source(&state_after(ir, small, EvaluationStatus::Current));
+    assert!(build(&ir).is_ok());
+    let mut other = ir.clone();
+    remember_records(&mut ir, "Boss", design::cube().geometry);
+    assert_refused(&ir);
+
+    let bodies = &mut other.design.scopes[0].current[0].bodies;
+    let last = bodies.pop().unwrap();
+    let mut second = other.design.scopes[0].current[0].clone();
+    second.bodies = vec![last];
+    other.design.scopes[0].current.push(second);
+    assert_refused(&other);
+}
+
+/// The current state is that after the last feature that changes a body.
+#[test]
+fn the_current_state_follows_the_last_feature_of_a_part_beside_an_external_document() {
+    let early = design::feature_id("Rectangles");
+    let early = state_after(two_rectangles(), early, EvaluationStatus::Current);
+    assert_refused(&with_source(&early));
+
+    let mut ir = with_source(&state_current(two_rectangles()));
+    let Container::Ordered { id, rollback, .. } = &mut ir.design.containers[0] else {
+        panic!("ordered root");
+    };
+    *rollback = None;
+    let at = Position::After(Member::Container(id.clone()));
+    ir.design.scopes[0].current[0].at = at;
+    assert!(build(&ir).is_ok());
+}
+
+/// A state that an edit makes stale does not state the bodies of a feature.
+#[test]
+fn a_stale_earlier_state_states_no_body_count_beside_an_external_document() {
+    let mut ir = with_source(&state_current(two_rectangles_and_a_square()));
+    remember_records(&mut ir, "Boss", design::cube().geometry);
+    assert!(build(&ir).is_ok());
+    ir.design.evaluations[0].status = EvaluationStatus::Stale;
+    assert_refused(&ir);
+}
+
+/// The state after a feature is that of its container, and the writer counts
+/// the bodies of all of them.
+#[test]
+fn features_of_two_containers_keep_the_body_count_beside_an_external_document() {
+    let mut ir = with_source(&state_current(two_rectangles_and_a_square()));
+    remember_records(&mut ir, "Boss", design::cube().geometry);
+    let other = cadmpeg_ir::design::ids::ContainerId::mint("synthetic:test:container#other");
+    let mut container = ir.design.containers[0].clone();
+    let later = design::members(&mut ir).split_off(2);
+    let Container::Ordered { id, members, .. } = &mut container else {
+        panic!("ordered root");
+    };
+    *id = other.unwrap();
+    *members = later;
+    ir.design.scopes[0].roots.push(id.clone());
+    ir.design.containers.push(container);
+    assert_refused(&ir);
+}

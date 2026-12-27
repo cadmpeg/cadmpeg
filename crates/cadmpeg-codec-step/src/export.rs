@@ -12,6 +12,7 @@ use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::codec::taken_names::TakenNames;
 #[cfg(test)]
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
 use cadmpeg_ir::display::{DisplayIndex, Look};
 use cadmpeg_ir::eval::approximation;
 use cadmpeg_ir::eval::helix_nurbs::{helix_nurbs, helix_surface_nurbs, HelixNurbsError};
@@ -35,10 +36,12 @@ use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
+use cadmpeg_ir::references::InstanceTarget;
 #[cfg(test)]
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{MeshProperty, Meshed, Tessellation};
+use cadmpeg_ir::topology::owners::EntityOwners;
 use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundaryRole};
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
@@ -775,6 +778,12 @@ pub(crate) struct Builder<'a> {
     /// assembly and the component.
     occurrence_definitions: FastMap<String, (Ref, Ref)>,
     occurrence_cdsr_refs: BTreeMap<String, (Ref, Ref)>,
+    /// The `REPRESENTATION_RELATIONSHIP` emitted for each occurrence's
+    /// `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`.
+    occurrence_relationship_refs: FastMap<String, Ref>,
+    /// The exact emitted `ProductDefinition` identity placed by each occurrence
+    /// (including variant definitions created for scaled/mirrored copies).
+    occurrence_child_defs: FastMap<String, String>,
     hidden_occurrences: Vec<OccurrenceId>,
     tessellation_step_refs: FastMap<String, Ref>,
     mesh_step_refs: FastMap<String, Ref>,
@@ -1569,6 +1578,8 @@ impl<'a> Builder<'a> {
             occurrence_prototypes: FastMap::default(),
             occurrence_definitions: FastMap::default(),
             occurrence_cdsr_refs: BTreeMap::new(),
+            occurrence_relationship_refs: FastMap::default(),
+            occurrence_child_defs: FastMap::default(),
             hidden_occurrences: Vec::new(),
             tessellation_step_refs: FastMap::default(),
             mesh_step_refs: FastMap::default(),
@@ -1760,7 +1771,7 @@ impl<'a> Builder<'a> {
                 }
             }
         }
-        self.emit_layers();
+        self.emit_layers(context);
         self.emit_layer_visibility();
         self.emit_validation_properties(context);
         self.emit_part_properties(context);
@@ -1923,6 +1934,197 @@ impl<'a> Builder<'a> {
         self.charge_unwritten_carriers();
     }
 
+    fn resolve_occurrence_path(&self, path: &OccurrencePath) -> Option<(Vec<Ref>, &str)> {
+        if path.0.is_empty() {
+            return None;
+        }
+        let mut relationships = Vec::with_capacity(path.0.len());
+        let mut prev_child: Option<Ref> = None;
+        let mut last_occ = None;
+        for step in &path.0 {
+            if step.configuration.is_some() {
+                return None;
+            }
+            let StepRef::Occurrence(occ_id) = &step.occurrence else {
+                return None;
+            };
+            let key = occ_id.as_str();
+            let &rel = self.occurrence_relationship_refs.get(key)?;
+            let &(parent, child) = self.occurrence_definitions.get(key)?;
+            if let Some(prev) = prev_child {
+                if parent != prev {
+                    return None;
+                }
+            }
+            prev_child = Some(child);
+            relationships.push(rel);
+            last_occ = Some(key);
+        }
+        let last_def = self.occurrence_child_defs.get(last_occ?)?;
+        Some((relationships, last_def.as_str()))
+    }
+
+    fn definition_body_owners(&self) -> (FastMap<&'a str, FastSet<&'a str>>, EntityOwners<'a>) {
+        let mut def_bodies: FastMap<&'a str, FastSet<&'a str>> = FastMap::default();
+        for definition in &self.ir.model.product_definitions {
+            if !definition.bodies.is_empty() {
+                let entry = def_bodies.entry(definition.id.as_str()).or_default();
+                for body in &definition.bodies {
+                    entry.insert(body.as_str());
+                }
+            }
+        }
+        (
+            def_bodies,
+            EntityOwners::from_topologies(&[&self.ir.geometry]),
+        )
+    }
+
+    fn definition_owns_appearance_target(
+        &self,
+        def_id: &str,
+        target: &AppearanceTarget,
+        def_bodies: &FastMap<&str, FastSet<&str>>,
+        holders: &EntityOwners<'a>,
+    ) -> bool {
+        let Some(bodies) = def_bodies.get(def_id) else {
+            return match target {
+                AppearanceTarget::Tessellation(mesh_id) => self.ir.model.tessellations.iter().any(|mesh| {
+                    &mesh.id == mesh_id
+                        && matches!(
+                            &mesh.of,
+                            Meshed::Definition { definition, .. } | Meshed::Display { definition }
+                                if definition.as_str() == def_id
+                        )
+                }),
+                _ => false,
+            };
+        };
+        let owned = |owners: &[&str]| owners.iter().any(|owner| bodies.contains(owner));
+        match target {
+            AppearanceTarget::Body(id) => bodies.contains(id.as_str()),
+            AppearanceTarget::Face(id) => owned(&holders.of_face(id.as_str())),
+            AppearanceTarget::Edge(id) => owned(&holders.of_edge(id.as_str())),
+            AppearanceTarget::Vertex(id) => owned(&holders.of_vertex(id.as_str())),
+            AppearanceTarget::Tessellation(mesh_id) => {
+                self.ir.model.tessellations.iter().any(|mesh| {
+                    if &mesh.id != mesh_id {
+                        return false;
+                    }
+                    match &mesh.of {
+                        Meshed::Definition { definition, .. } | Meshed::Display { definition } => {
+                            definition.as_str() == def_id
+                        }
+                        Meshed::Body { body, .. } => bodies.contains(body.as_str()),
+                        Meshed::Presentation { .. } | Meshed::Unresolved => false,
+                    }
+                })
+            }
+            AppearanceTarget::Surface(_)
+            | AppearanceTarget::Curve(_)
+            | AppearanceTarget::Point(_) => true,
+            _ => false,
+        }
+    }
+
+    fn definition_owns_presentation_item(
+        &self,
+        def_id: &str,
+        item: &PresentationItem,
+        def_bodies: &FastMap<&str, FastSet<&str>>,
+        holders: &EntityOwners<'a>,
+    ) -> bool {
+        let target = match item {
+            PresentationItem::Body { body } => AppearanceTarget::Body(body.clone()),
+            PresentationItem::Face { face } => AppearanceTarget::Face(face.clone()),
+            PresentationItem::Edge { edge } => AppearanceTarget::Edge(edge.clone()),
+            PresentationItem::Vertex { vertex } => AppearanceTarget::Vertex(vertex.clone()),
+            PresentationItem::Point { point } => AppearanceTarget::Point(point.clone()),
+            PresentationItem::Curve { curve } => AppearanceTarget::Curve(curve.clone()),
+            PresentationItem::Surface { surface } => AppearanceTarget::Surface(surface.clone()),
+            PresentationItem::Tessellation { tessellation } => {
+                AppearanceTarget::Tessellation(tessellation.clone())
+            }
+            _ => return false,
+        };
+        self.definition_owns_appearance_target(def_id, &target, def_bodies, holders)
+    }
+
+    fn presentation_item_refs(&self, item: &PresentationItem) -> Vec<Ref> {
+        match item {
+            PresentationItem::Body { body } => self
+                .body_item_refs
+                .get(body.as_str())
+                .cloned()
+                .filter(|references| !references.is_empty())
+                .or_else(|| {
+                    self.body_shape_refs
+                        .get(body.as_str())
+                        .copied()
+                        .map(|reference| vec![reference])
+                })
+                .unwrap_or_default(),
+            PresentationItem::Face { face } => self
+                .face_step_refs
+                .get(face.as_str())
+                .copied()
+                .into_iter()
+                .collect(),
+            PresentationItem::Edge { edge } => self
+                .edge_refs
+                .get(edge.as_str())
+                .cloned()
+                .unwrap_or_default(),
+            PresentationItem::Vertex { vertex } => self
+                .vertex_refs
+                .get(vertex.as_str())
+                .copied()
+                .into_iter()
+                .collect(),
+            PresentationItem::Curve { curve } => self
+                .curve_refs
+                .get(curve.as_str())
+                .copied()
+                .into_iter()
+                .collect(),
+            PresentationItem::Surface { surface } => self
+                .written_surface_ref(surface.as_str())
+                .into_iter()
+                .collect(),
+            PresentationItem::Product { product } => self
+                .product_step_refs
+                .get(product.as_str())
+                .copied()
+                .into_iter()
+                .collect(),
+            PresentationItem::Occurrence { occurrence } => self
+                .occurrence_step_refs
+                .get(occurrence.as_str())
+                .copied()
+                .into_iter()
+                .collect(),
+            PresentationItem::Pmi { annotation } => self
+                .pmi_step_refs
+                .get(annotation.as_str())
+                .copied()
+                .into_iter()
+                .collect(),
+            PresentationItem::Point { point } => self
+                .point_refs
+                .get(point.as_str())
+                .copied()
+                .into_iter()
+                .collect(),
+            PresentationItem::Source { .. } | PresentationItem::PointCloud { .. } => Vec::new(),
+            PresentationItem::Tessellation { tessellation } => self
+                .mesh_step_refs
+                .get(tessellation.as_str())
+                .copied()
+                .into_iter()
+                .collect(),
+        }
+    }
+
     fn emit_presentation(&mut self, context: Ref) {
         enum StyleKind {
             Surface,
@@ -1930,8 +2132,19 @@ impl<'a> Builder<'a> {
             Point,
         }
 
+        struct OccurrenceOverride<'a> {
+            binding: &'a AppearanceBinding,
+            same_style_aliases: Vec<&'a AppearanceBindingId>,
+            appearance: &'a Appearance,
+            color: cadmpeg_ir::topology::Color,
+            style_kind: StyleKind,
+            targets: Vec<Ref>,
+            relationships: Vec<Ref>,
+        }
+
         let ir = self.ir;
         let display = DisplayIndex::of(ir);
+        let (def_bodies, holders) = self.definition_body_owners();
         let hides = |id: &Identity| {
             display
                 .bindings(id)
@@ -1939,6 +2152,10 @@ impl<'a> Builder<'a> {
                 .any(|binding| binding.visible == Some(false))
         };
         let mut direct = Vec::new();
+        let mut occurrence_overrides: Vec<OccurrenceOverride<'_>> = Vec::new();
+        let mut override_slots: BTreeMap<(&AppearanceTarget, &OccurrencePath), usize> =
+            BTreeMap::new();
+        let mut bodies_with_occurrence_overrides: FastSet<&str> = FastSet::default();
         for binding in &ir.model.appearance_bindings {
             let Some(appearance) = display.appearance(binding) else {
                 self.dangling_appearance_bindings
@@ -1952,7 +2169,147 @@ impl<'a> Builder<'a> {
             };
             let target = &binding.target;
             if target.current().is_none() {
-                self.instance_appearance_bindings.insert(binding.id.clone());
+                let (Some(path), None) = (&target.path, &target.state) else {
+                    self.instance_appearance_bindings.insert(binding.id.clone());
+                    continue;
+                };
+                if !self.schema.supports_occurrence_style_overrides() {
+                    self.instance_appearance_bindings.insert(binding.id.clone());
+                    continue;
+                }
+                let Some((relationships, last_def)) = self.resolve_occurrence_path(path) else {
+                    self.instance_appearance_bindings.insert(binding.id.clone());
+                    continue;
+                };
+                if !self.definition_owns_appearance_target(
+                    last_def,
+                    &target.entity,
+                    &def_bodies,
+                    &holders,
+                ) {
+                    self.instance_appearance_bindings.insert(binding.id.clone());
+                    continue;
+                }
+                let (kind, id, style_kind, targets): (_, &Identity, _, Vec<Ref>) =
+                    match &target.entity {
+                        AppearanceTarget::Body(id) => {
+                            let mut refs = self
+                                .body_item_refs
+                                .get(id.as_str())
+                                .cloned()
+                                .unwrap_or_default();
+                            if refs.is_empty() {
+                                refs.extend(self.body_shape_refs.get(id.as_str()).copied());
+                            }
+                            let is_wire = self
+                                .bodies
+                                .get(id.as_str())
+                                .is_some_and(|body| body.kind == BodyKind::Wire);
+                            let style_kind = if is_wire {
+                                StyleKind::Curve
+                            } else {
+                                StyleKind::Surface
+                            };
+                            ("body", id.as_ref(), style_kind, refs)
+                        }
+                        AppearanceTarget::Face(id) => (
+                            "face",
+                            id.as_ref(),
+                            StyleKind::Surface,
+                            self.face_step_refs
+                                .get(id.as_str())
+                                .copied()
+                                .into_iter()
+                                .collect(),
+                        ),
+                        AppearanceTarget::Tessellation(id) => (
+                            "tessellation",
+                            id.as_ref(),
+                            StyleKind::Surface,
+                            self.tessellation_step_refs
+                                .get(id.as_str())
+                                .copied()
+                                .into_iter()
+                                .collect(),
+                        ),
+                        AppearanceTarget::Surface(id) => (
+                            "surface",
+                            id.as_ref(),
+                            StyleKind::Surface,
+                            self.written_surface_ref(id.as_str()).into_iter().collect(),
+                        ),
+                        AppearanceTarget::Edge(id) => (
+                            "edge",
+                            id.as_ref(),
+                            StyleKind::Curve,
+                            self.edge_refs.get(id.as_str()).cloned().unwrap_or_default(),
+                        ),
+                        AppearanceTarget::Curve(id) => (
+                            "curve",
+                            id.as_ref(),
+                            StyleKind::Curve,
+                            self.curve_refs
+                                .get(id.as_str())
+                                .copied()
+                                .into_iter()
+                                .collect(),
+                        ),
+                        AppearanceTarget::Point(id) => (
+                            "point",
+                            id.as_ref(),
+                            StyleKind::Point,
+                            self.point_refs
+                                .get(id.as_str())
+                                .copied()
+                                .into_iter()
+                                .collect(),
+                        ),
+                        AppearanceTarget::Vertex(id) => (
+                            "vertex",
+                            id.as_ref(),
+                            StyleKind::Point,
+                            self.vertex_refs
+                                .get(id.as_str())
+                                .copied()
+                                .into_iter()
+                                .collect(),
+                        ),
+                        _ => {
+                            self.instance_appearance_bindings.insert(binding.id.clone());
+                            continue;
+                        }
+                    };
+                if targets.is_empty() {
+                    self.instance_appearance_bindings.insert(binding.id.clone());
+                    continue;
+                }
+                let slot_key = (&target.entity, path);
+                if let Some(&existing_idx) = override_slots.get(&slot_key) {
+                    if same_style(occurrence_overrides[existing_idx].appearance, appearance) {
+                        occurrence_overrides[existing_idx]
+                            .same_style_aliases
+                            .push(&binding.id);
+                    } else {
+                        self.appearance_binding_target_conflicts
+                            .entry((kind, id.as_str().to_owned()))
+                            .or_default()
+                            .insert(binding.id.clone());
+                    }
+                    continue;
+                }
+                if let AppearanceTarget::Body(body_id) = &target.entity {
+                    bodies_with_occurrence_overrides.insert(body_id.as_str());
+                }
+                override_slots.insert(slot_key, occurrence_overrides.len());
+                occurrence_overrides.push(OccurrenceOverride {
+                    binding,
+                    same_style_aliases: Vec::new(),
+                    appearance,
+                    color,
+                    style_kind,
+                    targets,
+                    relationships,
+                });
                 continue;
             }
             let (kind, id, own_item): (_, &Identity, _) = match &target.entity {
@@ -1989,8 +2346,11 @@ impl<'a> Builder<'a> {
         }
 
         // OCCT/VTK viewers read body colors from ADVANCED_FACE and ignore
-        // MANIFOLD_SOLID_BREP. Bodies with no face use the shape carrier.
+        // MANIFOLD_SOLID_BREP. Bodies with no face or with an occurrence-scoped
+        // body override use the shape carrier so face colors keep precedence
+        // and the override applies cleanly to the body in that occurrence.
         let mut style_refs: FastMap<StyleCacheKey<'_>, Ref> = FastMap::default();
+        let mut base_styled_items: FastMap<u64, Ref> = FastMap::default();
         let mut styled = Vec::new();
         for mesh in &ir.model.tessellations {
             let Meshed::Definition { color: own, .. } = &mesh.of else {
@@ -2010,7 +2370,9 @@ impl<'a> Builder<'a> {
             };
             self.note_written_look(&display, look);
             let style = self.surface_style(color, style_name(look), &mut style_refs);
-            styled.push(self.emit_styled_item(style, item, hides(mesh.id.as_ref())));
+            let si = self.emit_styled_item(style, item, hides(mesh.id.as_ref()));
+            base_styled_items.entry(item.0).or_insert(si);
+            styled.push(si);
         }
         let mut faces: Vec<(&FaceId, Ref)> = ir
             .geometry
@@ -2029,12 +2391,19 @@ impl<'a> Builder<'a> {
             };
             let body = display.body(*face_id);
             let own = look.on == AsRef::<Identity>::as_ref(*face_id);
+            if !own
+                && body.is_some_and(|body| bodies_with_occurrence_overrides.contains(body.as_str()))
+            {
+                continue;
+            }
             if own || body.is_some_and(|body| styled_bodies.insert(body)) {
                 self.note_written_look(&display, look);
             }
             let hidden = hides((*face_id).as_ref()) || body.is_some_and(hides);
             let style = self.surface_style(color, style_name(look), &mut style_refs);
-            styled.push(self.emit_styled_item(style, *face, hidden));
+            let si = self.emit_styled_item(style, *face, hidden);
+            base_styled_items.entry(face.0).or_insert(si);
+            styled.push(si);
         }
         let mut direct_unstyled = BTreeSet::new();
         for (binding, id, shown, color, style_kind) in direct {
@@ -2074,7 +2443,9 @@ impl<'a> Builder<'a> {
             self.note_written_look(&display, shown);
             let hidden = hides(id);
             for target in targets {
-                styled.push(self.emit_styled_item(style, target, hidden));
+                let si = self.emit_styled_item(style, target, hidden);
+                base_styled_items.entry(target.0).or_insert(si);
+                styled.push(si);
             }
         }
         for body in &ir.geometry.bodies {
@@ -2116,12 +2487,51 @@ impl<'a> Builder<'a> {
                 self.surface_style(color, name, &mut style_refs)
             };
             let hidden = hides(body.id.as_ref());
-            styled.extend(
-                targets
-                    .into_iter()
-                    .map(|target| self.emit_styled_item(style, target, hidden)),
-            );
+            for target in targets {
+                let si = self.emit_styled_item(style, target, hidden);
+                base_styled_items.entry(target.0).or_insert(si);
+                styled.push(si);
+            }
             styled_bodies.insert(body.id.as_ref());
+        }
+        let mut null_style = None;
+        for ov in occurrence_overrides {
+            let name = ov.appearance.name.as_deref().unwrap_or("");
+            let style = match ov.style_kind {
+                StyleKind::Surface => self.surface_style(ov.color, name, &mut style_refs),
+                StyleKind::Curve => self.curve_style(ov.color, name, &mut style_refs),
+                StyleKind::Point => self.point_style(ov.color, name, &mut style_refs),
+            };
+            let hidden = ov.binding.visible == Some(false);
+            for target in ov.targets {
+                let base_style = *base_styled_items.entry(target.0).or_insert_with(|| {
+                    let psa = *null_style.get_or_insert_with(|| {
+                        self.emitter
+                            .emit("PRESENTATION_STYLE_ASSIGNMENT", "(NULL_STYLE(.NULL.))")
+                    });
+                    let base = self
+                        .emitter
+                        .emit("STYLED_ITEM", &format!("'',({psa}),{target}"));
+                    styled.push(base);
+                    base
+                });
+                let cdorsi = self.emitter.emit(
+                    "CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM",
+                    &format!(
+                        "'color',({style}),{target},{base_style},{}",
+                        refs(&ov.relationships)
+                    ),
+                );
+                if hidden {
+                    self.hidden_appearance_items.push(cdorsi);
+                }
+                styled.push(cdorsi);
+            }
+            self.written_appearance_bindings
+                .insert(ov.binding.id.clone());
+            for alias in ov.same_style_aliases {
+                self.written_appearance_bindings.insert(alias.clone());
+            }
         }
         let unstyled_faces = ir
             .geometry
@@ -2293,12 +2703,25 @@ impl<'a> Builder<'a> {
         assignment
     }
 
-    fn emit_layers(&mut self) {
+    fn emit_layers(&mut self, context: Ref) {
         let hidden: HashSet<LayerId> =
             cadmpeg_ir::presentation::hidden_layers(&self.ir.model.presentation_layers)
                 .into_iter()
                 .cloned()
                 .collect();
+        let (def_bodies, holders) = self.definition_body_owners();
+        let mut emitted_occurrences_by_def: FastMap<String, BTreeSet<String>> = FastMap::default();
+        for (occ_id, child_def) in &self.occurrence_child_defs {
+            if self.occurrence_relationship_refs.contains_key(occ_id) {
+                emitted_occurrences_by_def
+                    .entry(child_def.clone())
+                    .or_default()
+                    .insert(occ_id.clone());
+            }
+        }
+        let mut null_style = None;
+        let mut null_base_styles = BTreeMap::<u64, Ref>::new();
+        let mut layer_styled_items = Vec::new();
         for layer in self.ir.model.presentation_layers.clone() {
             let layer_hidden = hidden.contains(&layer.id);
             if layer.parent.is_some() {
@@ -2314,87 +2737,113 @@ impl<'a> Builder<'a> {
             let mut assigned = Vec::new();
             let mut unsupported = Vec::new();
             let mut widened = Vec::new();
+            let mut by_entity: BTreeMap<PresentationItem, Vec<InstanceTarget<PresentationItem>>> =
+                BTreeMap::new();
             for item in layer.items {
-                let references = match &item.entity {
-                    PresentationItem::Body { body } => self
-                        .body_item_refs
-                        .get(body.as_str())
-                        .cloned()
-                        .filter(|references| !references.is_empty())
-                        .or_else(|| {
-                            self.body_shape_refs
-                                .get(body.as_str())
-                                .copied()
-                                .map(|reference| vec![reference])
-                        })
-                        .unwrap_or_default(),
-                    PresentationItem::Face { face } => self
-                        .face_step_refs
-                        .get(face.as_str())
-                        .copied()
-                        .into_iter()
-                        .collect(),
-                    PresentationItem::Edge { edge } => self
-                        .edge_refs
-                        .get(edge.as_str())
-                        .cloned()
-                        .unwrap_or_default(),
-                    PresentationItem::Vertex { vertex } => self
-                        .vertex_refs
-                        .get(vertex.as_str())
-                        .copied()
-                        .into_iter()
-                        .collect(),
-                    PresentationItem::Curve { curve } => self
-                        .curve_refs
-                        .get(curve.as_str())
-                        .copied()
-                        .into_iter()
-                        .collect(),
-                    PresentationItem::Surface { surface } => self
-                        .written_surface_ref(surface.as_str())
-                        .into_iter()
-                        .collect(),
-                    PresentationItem::Product { product } => self
-                        .product_step_refs
-                        .get(product.as_str())
-                        .copied()
-                        .into_iter()
-                        .collect(),
-                    PresentationItem::Occurrence { occurrence } => self
-                        .occurrence_step_refs
-                        .get(occurrence.as_str())
-                        .copied()
-                        .into_iter()
-                        .collect(),
-                    PresentationItem::Pmi { annotation } => self
-                        .pmi_step_refs
-                        .get(annotation.as_str())
-                        .copied()
-                        .into_iter()
-                        .collect(),
-                    PresentationItem::Point { point } => self
-                        .point_refs
-                        .get(point.as_str())
-                        .copied()
-                        .into_iter()
-                        .collect(),
-                    PresentationItem::Source { .. } | PresentationItem::PointCloud { .. } => {
-                        Vec::new()
-                    }
-                    PresentationItem::Tessellation { tessellation } => self
-                        .mesh_step_refs
-                        .get(tessellation.as_str())
-                        .copied()
-                        .into_iter()
-                        .collect(),
-                };
+                by_entity.entry(item.entity.clone()).or_default().push(item);
+            }
+            for (entity, group) in by_entity {
+                let references = self.presentation_item_refs(&entity);
                 if references.is_empty() {
-                    unsupported.push(item.entity);
+                    for _ in &group {
+                        unsupported.push(entity.clone());
+                    }
+                    continue;
+                }
+                let has_unscoped = group.iter().any(|item| item.path.is_none());
+                if has_unscoped {
+                    assigned.extend(references.iter().copied());
+                    for item in group {
+                        if item.path.is_some() {
+                            widened.push(item);
+                        }
+                    }
+                    continue;
+                }
+                // Check whether single-step paths cover every emitted occurrence
+                // of the entity's owning definition (collapsed to the shared item).
+                let mut single_step_occs: BTreeSet<String> = BTreeSet::new();
+                let mut all_valid_paths = Vec::with_capacity(group.len());
+                let mut single_owner_def: Option<String> = None;
+                let mut can_collapse_all = true;
+                let mut all_scoped_writable = self.schema.supports_occurrence_style_overrides();
+                for item in &group {
+                    let Some(path) = &item.path else {
+                        can_collapse_all = false;
+                        all_scoped_writable = false;
+                        continue;
+                    };
+                    if item.state.is_some() {
+                        can_collapse_all = false;
+                        all_scoped_writable = false;
+                        continue;
+                    }
+                    let Some((relationships, last_def)) = self.resolve_occurrence_path(path) else {
+                        can_collapse_all = false;
+                        all_scoped_writable = false;
+                        continue;
+                    };
+                    let last_def = last_def.to_owned();
+                    if !self.definition_owns_presentation_item(
+                        &last_def,
+                        &entity,
+                        &def_bodies,
+                        &holders,
+                    ) {
+                        can_collapse_all = false;
+                        all_scoped_writable = false;
+                        continue;
+                    }
+                    if path.0.len() == 1 {
+                        if let StepRef::Occurrence(occ_id) = &path.0[0].occurrence {
+                            single_step_occs.insert(occ_id.as_str().to_owned());
+                            match single_owner_def.as_deref() {
+                                None => single_owner_def = Some(last_def),
+                                Some(prev) if prev != last_def => can_collapse_all = false,
+                                Some(_) => {}
+                            }
+                        } else {
+                            can_collapse_all = false;
+                        }
+                    } else {
+                        can_collapse_all = false;
+                    }
+                    all_valid_paths.push(relationships);
+                }
+                let covers_all = can_collapse_all
+                    && single_owner_def.as_deref().is_some_and(|def_id| {
+                        emitted_occurrences_by_def
+                            .get(def_id)
+                            .is_some_and(|all| all.len() > 1 && *all == single_step_occs)
+                    });
+                if covers_all || !all_scoped_writable {
+                    assigned.extend(references.iter().copied());
+                    widened.extend(group);
                 } else {
-                    assigned.extend(references);
-                    if item.path.is_some() {
-                        widened.push(item.entity);
+                    for relationships in all_valid_paths {
+                        for &target in &references {
+                            let psa = *null_style.get_or_insert_with(|| {
+                                self.emitter
+                                    .emit("PRESENTATION_STYLE_ASSIGNMENT", "(NULL_STYLE(.NULL.))")
+                            });
+                            let base_style =
+                                *null_base_styles.entry(target.0).or_insert_with(|| {
+                                    let base = self
+                                        .emitter
+                                        .emit("STYLED_ITEM", &format!("'',({psa}),{target}"));
+                                    layer_styled_items.push(base);
+                                    base
+                                });
+                            let cdorsi = self.emitter.emit(
+                                "CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM",
+                                &format!(
+                                    "'',({psa}),{target},{base_style},{}",
+                                    refs(&relationships)
+                                ),
+                            );
+                            layer_styled_items.push(cdorsi);
+                            assigned.push(cdorsi);
+                        }
                     }
                 }
             }
@@ -2419,7 +2868,7 @@ impl<'a> Builder<'a> {
                          instance of their definition: {}",
                         layer.name,
                         widened.len(),
-                        loss_names::layer_items(&widened)
+                        loss_names::layer_item_targets(&widened)
                     ),
                 );
             }
@@ -2442,6 +2891,12 @@ impl<'a> Builder<'a> {
                     self.hidden_presentation_layer_items.push(assignment);
                 }
             }
+        }
+        if !layer_styled_items.is_empty() {
+            self.emitter.emit(
+                "MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION",
+                &format!("'',{},{context}", refs(&layer_styled_items)),
+            );
         }
     }
 
@@ -2873,6 +3328,14 @@ impl<'a> Builder<'a> {
                 .get(&occurrence.id)
                 .map_or(0, |(_, position)| *position)
         });
+        let mut child_counts = HashMap::<ProductDefinitionId, usize>::new();
+        for product in &products {
+            if product.kind == Some(cadmpeg_ir::products::ProductDefinitionKind::Assembly)
+                || !product.occurrences.is_empty()
+            {
+                child_counts.insert(product.id.clone(), 0);
+            }
+        }
         for (occurrence, &occurrence_name) in emission_order {
             let Some((parent_product, _)) = owners.get(&occurrence.id) else {
                 self.loss(
@@ -2931,6 +3394,7 @@ impl<'a> Builder<'a> {
                     string(occurrence_name)
                 ),
             );
+            *child_counts.entry(parent_product.clone()).or_default() += 1;
             self.occurrence_step_refs
                 .insert(occurrence.id.as_str().to_owned(), usage);
             self.occurrence_definitions.insert(
@@ -2982,6 +3446,20 @@ impl<'a> Builder<'a> {
             if let Some(&child_origin) = product_origins.get(child_product) {
                 self.occurrence_cdsr_refs
                     .insert(occurrence.id.as_str().to_owned(), (cdsr, child_origin));
+            }
+            self.occurrence_relationship_refs
+                .insert(occurrence.id.as_str().to_owned(), relationship);
+            self.occurrence_child_defs.insert(
+                occurrence.id.as_str().to_owned(),
+                child_product.as_str().to_owned(),
+            );
+        }
+        for product in &products {
+            if let Some((&count, &shape)) = child_counts
+                .get(&product.id)
+                .zip(self.definition_shapes.get(product.id.as_str()))
+            {
+                self.emit_child_count(shape, context, count);
             }
         }
     }
