@@ -899,11 +899,11 @@ fn search_blend_surface_foot(
             )
         });
         Ok(Some(FootJet {
-            point: position,
             partials: du
                 .and_then(FiniteVector3::new)
                 .zip(dv.and_then(FiniteVector3::new))
                 .map(|(du, dv)| [du, dv]),
+            ..FootJet::new(position)
         }))
     })
 }
@@ -2574,9 +2574,10 @@ fn exact_ball_contact_with_index_and_budget(
     let closest = std::cell::Cell::new(None);
     surface_foot(&search, center, [seed_u, seed_v], |parameters, limit| {
         let parameters = parameters.map(cadmpeg_ir::scalar::FiniteReal::get);
-        let Some(here) =
-            partials_at(parameters)?.filter(|here| here.point.get().distance(center) <= limit)
-        else {
+        let Some(here) = partials_at(parameters)?.filter(|here| {
+            !definitely_farther(here.point.get(), center, limit)
+                && here.point.get().distance(center) <= limit
+        }) else {
             return Ok(None);
         };
         let offset = here.point.get().vector_from(center);
@@ -3212,7 +3213,10 @@ fn closest_pcurve_parameter_from_seed(
         let partials = tangent
             .and_then(|tangent| FiniteVector3::new(Vector3::new(tangent.u, tangent.v, 0.0)))
             .map(|tangent| [tangent]);
-        Ok(Some(FootJet { point, partials }))
+        Ok(Some(FootJet {
+            partials,
+            ..FootJet::new(point)
+        }))
     })?;
     Ok(foot.map(|foot| foot.parameters[0].get()))
 }

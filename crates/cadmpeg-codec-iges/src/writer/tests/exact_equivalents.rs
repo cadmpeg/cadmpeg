@@ -839,11 +839,7 @@ fn a_face_that_shares_its_edges_with_a_refused_face_is_written() {
         let pole = AnchoredVertexUse {
             vertex,
             after: coedges[0].clone(),
-            pcurves: vec![PcurveUse {
-                pcurve: stray.id.clone(),
-                isoparametric: None,
-                parameter_range: None,
-            }],
+            pcurves: vec![PcurveUse::new(stray.id.clone())],
         };
         loop_.boundary =
             LoopBoundary::Ring(LoopRing::new(coedges, vec![pole]).expect("a ring of coedges"));

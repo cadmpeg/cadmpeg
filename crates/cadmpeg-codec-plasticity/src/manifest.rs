@@ -83,10 +83,9 @@ impl UnitsInfo {
         let angle = self.angle.as_deref().and_then(parse_angle_unit);
         let mass = self.mass.as_deref().and_then(parse_mass_unit);
         Some(UnitSystem {
-            length,
             angle,
             mass,
-            time: None,
+            ..UnitSystem::new(length)
         })
     }
 }

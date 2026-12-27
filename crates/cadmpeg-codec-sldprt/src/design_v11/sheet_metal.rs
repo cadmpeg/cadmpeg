@@ -33,8 +33,8 @@ use crate::records::FeatureHistory;
 use crate::resolved_features::base_flanges::BaseFlange;
 use crate::resolved_features::conversions::Conversion;
 use crate::resolved_features::edge_flanges::EdgeFlange;
-use crate::resolved_features::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
 use crate::resolved_features::template_dimensions::{same_length, TemplateDimensions};
+use crate::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
 use crate::sole::unanimous;
 
 pub(super) fn position(features: &[Feature], record: &str) -> Option<usize> {
@@ -66,10 +66,9 @@ pub(super) fn restate_native(operation: &mut FeatureOperation, kind: SheetMetalK
         return false;
     };
     *operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind,
-        allowance: None,
         native_options: std::mem::take(native_options),
         source_settings: std::mem::take(source_settings),
+        ..SheetMetal::new(kind)
     }));
     true
 }
@@ -388,7 +387,7 @@ pub(super) fn rules(
                     // `D1` is the inner radius (sldprt.md §2, sheet metal).
                     radius_side: radius.is_some().then_some(RadiusSide::Inside),
                     radius: radius.map(Dimension::Parameter),
-                    relief: None,
+                    ..BendSpec::new()
                 },
                 allowance,
                 native_options: NativeOptions::new(),

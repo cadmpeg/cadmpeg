@@ -274,14 +274,10 @@ fn instance_visibility_tracks_each_path_while_hidden_bodies_keep_totals() {
         .unwrap();
     owner_b.visible = None;
     owner_b.overrides.push(NestedOverride {
-        path: OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(occ_id("insert_b")),
-            configuration: None,
-        }]),
-        transform: None,
-        suppressed: None,
         visible: Some(false),
-        representation: None,
+        ..NestedOverride::new(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            occ_id("insert_b"),
+        ))]))
     });
     let report = try_measure(
         &ir,

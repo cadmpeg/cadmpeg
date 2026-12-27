@@ -37,6 +37,7 @@ mod carriers;
 mod configurations;
 mod difference;
 mod reversal;
+mod sketch_write;
 mod sketches;
 mod text;
 

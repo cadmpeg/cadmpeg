@@ -19,11 +19,10 @@ use cadmpeg_test_support::model::{id, push_edge, push_vertex};
 use crate::plane::sub;
 
 pub(super) fn push_surface(ir: &mut CadIr, key: &str, surface: SolvedSurfaceGeometry) {
-    ir.geometry.surfaces.push(Surface {
-        id: id(SurfaceId::mint, "surface", key),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(surface),
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        id(SurfaceId::mint, "surface", key),
+        SurfaceGeometry::Solved(surface),
+    ));
 }
 
 pub(super) fn bilinear_patch(lanes: [[Point3; 2]; 2]) -> SolvedSurfaceGeometry {
@@ -61,10 +60,8 @@ pub(super) fn push_side<K: ToString>(
 pub(super) fn push_point_side(ir: &mut CadIr, key: &str, owner: &str, corner: &str) -> CoedgeId {
     let corner: VertexId = id(VertexId::mint, "vertex", corner);
     ir.geometry.edges.push(Edge {
-        id: id(EdgeId::mint, "edge", key),
-        carrier: EdgeCarrier::Free,
         ends: Some(EdgeEnds::new(corner.clone(), corner)),
-        tolerance: None,
+        ..Edge::new(id(EdgeId::mint, "edge", key), EdgeCarrier::Free)
     });
     push_coedge(ir, key, owner, key, Sense::Forward)
 }
@@ -77,15 +74,13 @@ pub(super) fn push_coedge(
     sense: Sense,
 ) -> CoedgeId {
     let coedge = id(CoedgeId::mint, "coedge", key);
-    ir.geometry.coedges.push(Coedge {
-        id: coedge.clone(),
-        owner_loop: id(LoopId::mint, "loop", owner),
-        edge: id(EdgeId::mint, "edge", edge),
-        radial_next: coedge.clone(),
+    ir.geometry.coedges.push(Coedge::new(
+        coedge.clone(),
+        id(LoopId::mint, "loop", owner),
+        id(EdgeId::mint, "edge", edge),
+        coedge.clone(),
         sense,
-        pcurves: Vec::new(),
-        use_curve: None,
-    });
+    ));
     coedge
 }
 
@@ -111,9 +106,8 @@ pub(super) fn push_line_pcurve(
         .find(|found| found.id == coedge)
         .unwrap();
     coedge.pcurves = vec![PcurveUse {
-        pcurve,
-        isoparametric: None,
         parameter_range: range.map(|range| DirectedParameterRange::new(range).unwrap()),
+        ..PcurveUse::new(pcurve)
     }];
 }
 
@@ -157,15 +151,12 @@ pub(super) fn push_face(
     loops: FaceLoops,
 ) -> FaceId {
     let face = id(FaceId::mint, "face", key);
-    ir.geometry.faces.push(Face {
-        id: face.clone(),
-        shell: id(ShellId::mint, "shell", key),
-        surface: id(SurfaceId::mint, "surface", surface),
+    ir.geometry.faces.push(Face::new(
+        face.clone(),
+        id(ShellId::mint, "shell", key),
+        id(SurfaceId::mint, "surface", surface),
         sense,
         loops,
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ));
     face
 }

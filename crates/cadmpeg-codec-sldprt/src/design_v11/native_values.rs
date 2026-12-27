@@ -18,8 +18,9 @@ use cadmpeg_ir::scalar::Angle;
 use super::ops::source::SourceForm;
 use super::parameters::Entries;
 use super::typed::named;
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::loss::SldprtLossCode;
+use crate::records::classify;
 use crate::records::FeatureHistory;
 
 const NET_BLEND_FIRST_CELL: &str = "NetBlendReferenceCell1";

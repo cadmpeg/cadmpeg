@@ -111,11 +111,7 @@ fn cylinder_sheet(sweep: f64) -> CadIr {
             direction,
             range,
         );
-        ir.geometry.coedges[index].pcurves = vec![PcurveUse {
-            pcurve: pcurve.id.clone(),
-            isoparametric: None,
-            parameter_range: None,
-        }];
+        ir.geometry.coedges[index].pcurves = vec![PcurveUse::new(pcurve.id.clone())];
         ir.geometry.pcurves.push(pcurve);
     }
     ir.finalize();
@@ -212,11 +208,10 @@ fn sheet_with_two_pcurves_on_an_arc(against: bool) -> CadIr {
             let id = pcurve.id.clone();
             ir.geometry.pcurves.push(pcurve);
             PcurveUse {
-                pcurve: id,
-                isoparametric: None,
                 parameter_range: Some(
                     DirectedParameterRange::new(range).expect("a directed range"),
                 ),
+                ..PcurveUse::new(id)
             }
         })
         .collect();
@@ -270,11 +265,9 @@ fn the_pcurves_of_one_coedge_take_one_direction() {
                 Point2::new(direction, 0.0),
                 range,
             );
-            ir.geometry.coedges[0].pcurves.push(PcurveUse {
-                pcurve: pcurve.id.clone(),
-                isoparametric: None,
-                parameter_range: None,
-            });
+            ir.geometry.coedges[0]
+                .pcurves
+                .push(PcurveUse::new(pcurve.id.clone()));
             ir.geometry.pcurves.push(pcurve);
         }
         ir.finalize();
@@ -330,10 +323,9 @@ fn a_face_without_a_nurbs_form_is_left_out_of_an_open_brep() {
 fn a_free_ellipse_is_written_as_its_rational_nurbs_form() {
     let (major, minor) = (3.0, 1.0);
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("cadir:model:curve#ellipse").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("cadir:model:curve#ellipse").expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
             EllipseCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -343,8 +335,7 @@ fn a_free_ellipse_is_written_as_its_rational_nurbs_form() {
             )
             .expect("ellipse fixture"),
         )),
-        source_object: None,
-    });
+    ));
 
     let (decoded, losses) = written(&ir);
     assert!(omitted(&losses).is_empty(), "{losses:?}");

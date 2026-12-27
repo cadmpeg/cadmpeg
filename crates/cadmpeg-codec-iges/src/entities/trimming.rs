@@ -307,11 +307,10 @@ fn create_boundary_vertices_recording(
         ));
         ctx.charge_entities(1, "iges_geometry_trimming")?;
         candidate.geometry_mut().vertices.push(Vertex {
-            id: vertex_id.clone(),
-            point: point_id,
             tolerance: Some(
                 cadmpeg_ir::scalar::PositiveLength::from_assigned_positive_real(tolerance),
             ),
+            ..Vertex::new(vertex_id.clone(), point_id)
         });
         let mut derivation_endpoints = Vec::new();
         for member in &cluster.members {
@@ -2022,10 +2021,9 @@ pub(super) fn clone_boundary_edge(edge: &Edge) -> Edge {
         }
     };
     Edge {
-        id: edge.id.clone(),
-        carrier,
         ends: edge.ends.clone(),
         tolerance: edge.tolerance,
+        ..Edge::new(edge.id.clone(), carrier)
     }
 }
 
@@ -2073,12 +2071,7 @@ fn synthesize_bounded_edge_for_curve(
         return Ok(None);
     };
     Ok(Some((
-        Edge {
-            id: crate::ids::edge(stem),
-            carrier,
-            ends: None,
-            tolerance: None,
-        },
+        Edge::new(crate::ids::edge(stem), carrier),
         start,
         end,
     )))
@@ -3441,12 +3434,10 @@ fn stage_trimmed_entry_reading<'entry>(
             } else if let Some((start, end)) = composed {
                 model_curve = None;
                 (
-                    Edge {
-                        id: crate::ids::edge(&stem.slot(boundary_index).slot(resolved_index)),
-                        carrier: cadmpeg_ir::topology::EdgeCarrier::Free,
-                        ends: None,
-                        tolerance: None,
-                    },
+                    Edge::new(
+                        crate::ids::edge(&stem.slot(boundary_index).slot(resolved_index)),
+                        cadmpeg_ir::topology::EdgeCarrier::Free,
+                    ),
                     start,
                     end,
                     PcurveDirection::Traversal,
@@ -3751,8 +3742,6 @@ fn stage_trimmed_entry_reading<'entry>(
             };
             ctx.charge_entities(1, "iges_geometry_trimming")?;
             candidate.geometry_mut().edges.push(Edge {
-                id: edge_id.clone(),
-                carrier,
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                     start_vertex,
                     end_vertex,
@@ -3762,6 +3751,7 @@ fn stage_trimmed_entry_reading<'entry>(
                         checked_sewing_tolerance,
                     ),
                 ),
+                ..Edge::new(edge_id.clone(), carrier)
             });
             if item
                 .pcurves
@@ -3805,9 +3795,8 @@ fn stage_trimmed_entry_reading<'entry>(
                     ),
                 });
                 pcurve_uses.push(PcurveUse {
-                    pcurve: id,
-                    isoparametric: None,
                     parameter_range: use_range,
+                    ..PcurveUse::new(id)
                 });
             }
             if uses_run_backward {
@@ -3816,16 +3805,17 @@ fn stage_trimmed_entry_reading<'entry>(
             let coedge_id = coedge_ids[segment_index].clone();
             ctx.charge_entities(1, "iges_geometry_trimming")?;
             candidate.geometry_mut().coedges.push(Coedge {
-                id: coedge_id.clone(),
-                owner_loop: loop_id.clone(),
-                edge: edge_id,
-                radial_next: coedge_id,
-                sense: match (item.sense, runs_backward) {
-                    (Sense::Forward, false) | (Sense::Reversed, true) => Sense::Forward,
-                    (Sense::Forward, true) | (Sense::Reversed, false) => Sense::Reversed,
-                },
                 pcurves: pcurve_uses,
-                use_curve: None,
+                ..Coedge::new(
+                    coedge_id.clone(),
+                    loop_id.clone(),
+                    edge_id,
+                    coedge_id,
+                    match (item.sense, runs_backward) {
+                        (Sense::Forward, false) | (Sense::Reversed, true) => Sense::Forward,
+                        (Sense::Forward, true) | (Sense::Reversed, false) => Sense::Reversed,
+                    },
+                )
             });
         }
         if runs_backward {
@@ -3943,14 +3933,6 @@ fn stage_trimmed_entry_reading<'entry>(
         recorded_surface = Some((derived_surface_id.clone(), entry.sequence));
         ctx.charge_entities(1, "iges_geometry_trimming")?;
         candidate.geometry_mut().surfaces.push(Surface {
-            id: derived_surface_id.clone(),
-            geometry: match support_geometry {
-                SurfaceGeometry::Procedural { cache: None, .. } => SurfaceGeometry::Procedural {
-                    construction: derived_construction.clone(),
-                    cache: None,
-                },
-                solved => solved,
-            },
             source_object: Some(match source_object(entry) {
                 Ok(source) => source,
                 Err(error) => {
@@ -3969,6 +3951,18 @@ fn stage_trimmed_entry_reading<'entry>(
                     });
                 }
             }),
+            ..Surface::new(
+                derived_surface_id.clone(),
+                match support_geometry {
+                    SurfaceGeometry::Procedural { cache: None, .. } => {
+                        SurfaceGeometry::Procedural {
+                            construction: derived_construction.clone(),
+                            cache: None,
+                        }
+                    }
+                    solved => solved,
+                },
+            )
         });
         let record_bounds = match support_parameter_bounds
             .map(RecordBounds::try_new)
@@ -4057,14 +4051,14 @@ fn stage_trimmed_entry_reading<'entry>(
     };
     ctx.charge_entities(1, "iges_geometry_trimming")?;
     candidate.geometry_mut().faces.push(Face {
-        id: face_id.clone(),
-        shell: shell_id.clone(),
-        surface: face_surface_id,
-        sense: Sense::Forward,
-        loops: face_loops,
-        name: None,
-        color: None,
         tolerance: checked_face_tolerance,
+        ..Face::new(
+            face_id.clone(),
+            shell_id.clone(),
+            face_surface_id,
+            Sense::Forward,
+            face_loops,
+        )
     });
     ctx.charge_entities(1, "iges_geometry_trimming")?;
     let shell = Shell::new(shell_id.clone(), region_id.clone());
@@ -4077,15 +4071,10 @@ fn stage_trimmed_entry_reading<'entry>(
         region_shells,
     ));
     ctx.charge_entities(1, "iges_geometry_trimming")?;
-    candidate.geometry_mut().bodies.push(Body {
-        id: body_id.clone(),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    candidate
+        .geometry_mut()
+        .bodies
+        .push(Body::new(body_id.clone(), BodyKind::Sheet));
     candidate.model_mut().finalize();
 
     Ok(TrimmedEntryOutcome {

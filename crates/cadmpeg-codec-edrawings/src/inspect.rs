@@ -8,7 +8,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::ContainerSummary;
 
 use crate::package::{MemberRole, Package};
-use crate::stream::{read_wrapper, BoundsShape, Wrapper};
+use crate::stream::{declared_version, read_wrapper, BoundsShape, Wrapper};
 
 const ATTRIBUTE_HSF_VERSION: &str = "hsf_version";
 const ATTRIBUTE_WRAPPER_ERROR: &str = "wrapper_error";
@@ -19,29 +19,23 @@ pub(crate) fn inspect<'a>(
 ) -> Result<ContainerSummary, CodecError> {
     let package = Package::open(ctx, root)?;
     let model = package.model(ctx)?;
-    let wrapper = match read_wrapper(model) {
-        Ok(wrapper) => Ok(wrapper),
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(error) => Err(error),
-    };
-    let classification = crate::dialect::classify(wrapper.as_ref().ok().map(|w| &w.version));
+    let wrapper = read_wrapper(model);
+    let version = declared_version(model);
+    let classification = crate::dialect::classify(version.as_ref());
     let mut entries = package.entries();
     for entry in &mut entries {
         if MemberRole::of(&entry.name) != MemberRole::Model {
             continue;
         }
-        match &wrapper {
-            Ok(wrapper) => {
-                entry.attributes.insert(
-                    ATTRIBUTE_HSF_VERSION.to_owned(),
-                    wrapper.version.text().to_owned(),
-                );
-            }
-            Err(error) => {
-                entry
-                    .attributes
-                    .insert(ATTRIBUTE_WRAPPER_ERROR.to_owned(), error.to_string());
-            }
+        if let Some(version) = &version {
+            entry
+                .attributes
+                .insert(ATTRIBUTE_HSF_VERSION.to_owned(), version.text().to_owned());
+        }
+        if let Err(error) = &wrapper {
+            entry
+                .attributes
+                .insert(ATTRIBUTE_WRAPPER_ERROR.to_owned(), error.to_string());
         }
     }
     let losses = package

@@ -38,12 +38,10 @@ fn omitted<'a>(losses: &'a [String], id: &str) -> Vec<&'a String> {
 }
 
 fn curve(id: &str, geometry: SolvedCurveGeometry) -> Curve {
-    Curve {
-        parameter_range: None,
-        id: CurveId::mint(id).expect("identity grammar"),
-        geometry: CurveGeometry::Solved(geometry),
-        source_object: None,
-    }
+    Curve::new(
+        CurveId::mint(id).expect("identity grammar"),
+        CurveGeometry::Solved(geometry),
+    )
 }
 
 fn nurbs(degree: u32, knots: Vec<f64>, points: Vec<Point3>) -> SolvedCurveGeometry {

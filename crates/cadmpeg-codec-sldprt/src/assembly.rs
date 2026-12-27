@@ -36,8 +36,9 @@ use cadmpeg_core::bytes::contains;
 
 use crate::container::{
     active_configuration_index, is_embedded_document, section_payload, unwrapped_name,
-    virtual_component_key, walk_version, xml_text, ContainerScan,
+    virtual_component_key, xml_text, ContainerScan,
 };
+use crate::dialect::walk_version;
 use crate::loss::{named, SldprtLossCode};
 use crate::sole::{sole, unanimous};
 use crate::stored::NATIVE_TO_IR;
@@ -661,11 +662,7 @@ fn state_joints(decoded: &mut Decoded, joints: Vec<Feature>) -> Result<(), Codec
             .iter()
             .map(|feature| Member::Feature(feature.id.clone()))
             .collect(),
-        folders: vec![Folder {
-            name: None,
-            first: 0,
-            last,
-        }],
+        folders: vec![Folder::new(0, last)],
         rollback: None,
         placement: None,
     };
@@ -1547,6 +1544,13 @@ pub(crate) fn placement(text: &str) -> Option<Transform> {
         row[3] = values[12 + i] * NATIVE_TO_IR;
     }
     Transform::affine(rows)?.component_placement(EPS_PLACEMENT_SIMILARITY)
+}
+
+pub(crate) fn root_definition_id() -> ProductDefinitionId {
+    ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("sldprt", "model", "product-definition"),
+        cadmpeg_ir::identity_key!("root"),
+    )
 }
 
 #[cfg(test)]

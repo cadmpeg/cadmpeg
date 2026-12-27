@@ -5,7 +5,7 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::f64::consts::TAU;
 
 use super::{boundary_use_samples, clearance, ScanRing, CURVE_SAMPLES, MAX_SCANLINES};
-use crate::design::geometry::sketch_geometry_point;
+use crate::design::geometry::{sketch_geometry_point, ProfileGeometryWork};
 use crate::design::profiles::SketchProfileRegion;
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::math::planar::encloses;
@@ -14,6 +14,7 @@ use cadmpeg_ir::math::Point2;
 fn sampled_rings(
     regions: &[SketchProfileRegion],
     entities: &[SketchEntity],
+    work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<Vec<Vec<Point2>>>>, CodecError> {
     let mut sampled = Vec::new();
@@ -29,7 +30,8 @@ fn sampled_rings(
         for boundary in std::iter::once(outer_boundary).chain(hole_boundaries) {
             let mut ring = Vec::new();
             for use_ in boundary {
-                let Some(mut points) = boundary_use_samples(use_, entities, CURVE_SAMPLES, ctx)?
+                let Some(mut points) =
+                    boundary_use_samples(use_, entities, Some(work), CURVE_SAMPLES, ctx)?
                 else {
                     return Ok(None);
                 };
@@ -49,9 +51,10 @@ pub(in crate::design::profile_select) fn regions_are_disjoint(
     regions: &[SketchProfileRegion],
     entities: &[SketchEntity],
     tolerance: f64,
+    work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
-    let Some(sampled) = sampled_rings(regions, entities, ctx)? else {
+    let Some(sampled) = sampled_rings(regions, entities, work, ctx)? else {
         return Ok(false);
     };
     let rings: Vec<Vec<&[Point2]>> = sampled
@@ -66,6 +69,7 @@ pub(in crate::design::profile_select) fn curve_enters_region_interior(
     regions: &[SketchProfileRegion],
     entities: &[SketchEntity],
     tolerance: f64,
+    work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
 ) -> Result<bool, CodecError> {
     let [from, to] = match &curve.geometry {
@@ -78,7 +82,7 @@ pub(in crate::design::profile_select) fn curve_enters_region_interior(
         }) => [start_angle.get(), end_angle.get()],
         _ => return Ok(false),
     };
-    let Some(sampled) = sampled_rings(regions, entities, ctx)? else {
+    let Some(sampled) = sampled_rings(regions, entities, work, ctx)? else {
         return Ok(false);
     };
     let mut points = Vec::new();

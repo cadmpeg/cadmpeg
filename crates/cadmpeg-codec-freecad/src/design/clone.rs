@@ -16,7 +16,8 @@ use super::feature::ReadFeature;
 use super::operand::Links;
 use super::operation::ReadOperation;
 use super::stored_shape::StoredShapes;
-use super::{bool_selector, property, vector_property, PropertyRecord};
+use super::{bool_selector, vector_property, PropertyRecord};
+use crate::native::property;
 use crate::native::ObjectRecord;
 
 #[derive(Debug, Clone, PartialEq)]

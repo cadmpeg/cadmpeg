@@ -2,9 +2,8 @@
 
 use super::component_paths::{
     component_feature_precedes, component_path_features, component_path_terminal_feature,
-    is_dissected_profile_feature, is_profile_feature_object, same_component_path_semantics,
+    is_profile_feature_object, same_component_path_semantics,
 };
-use super::extrusion_start::WalkedStartTags;
 use super::feature_sources::FeatureIndex;
 use super::is_class_token;
 use super::parameters::value_only_scalar_offset;
@@ -20,8 +19,10 @@ use crate::carchive::reader::{
 };
 use crate::carchive::rules::endspec::{up_to_vertex_handle_tail, POINT_BYTES};
 use crate::classification::{native_object_class, NativeClassKind};
+use crate::design_read::WalkedStartTags;
 use crate::layout::{extrusion_end_spec_header as end_spec, mfc_new_class_header};
 use crate::loss::SldprtLossCode;
+use crate::records::is_dissected_profile_feature;
 use crate::records::{indexed_features, FeatureInputComponentPathEntry, FeatureInputLane};
 use crate::sole::{sole, unanimous, unanimous_by};
 use crate::stored::{finite_f64, triple, NATIVE_TO_IR};
@@ -2166,9 +2167,8 @@ const POINT_HANDLE_SENTINEL: [u8; 4] = [0xff; 4];
 /// zero words are followed by i32 `-1` is the handle run of the point
 /// reference and gives no position.
 fn stored_vertex_point(payload: &[u8], child: usize, end: usize) -> Option<[f64; 3]> {
-    use super::extrusion_start::{
-        handle_run_len, handle_run_point, object_pointer_at, vertex_block,
-    };
+    use super::extrusion_start::object_pointer_at;
+    use crate::carchive::start_blocks::{handle_run_len, handle_run_point, vertex_block};
     use crate::layout::extrusion_vertex_point_tail as tail;
     let end = end.min(payload.len());
     let bounded = payload.get(..end)?;

@@ -412,12 +412,10 @@ fn type_126_claims_follow_the_written_minimum_resolution() {
         let mut ir = CadIr::empty();
         ir.tolerances.linear =
             cadmpeg_ir::scalar::PositiveLength::new(resolution).expect("a positive resolution");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::mint(format!("test:model:curve#{name}")).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            CurveId::mint(format!("test:model:curve#{name}")).expect("identity grammar"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+        ));
         let plan =
             plan_at(IgesVersion::V5_3, &ir, None).unwrap_or_else(|error| panic!("{name}: {error}"));
         let mut written = Vec::new();
@@ -472,11 +470,10 @@ fn assert_type_128_properties(
     let mut ir = CadIr::empty();
     ir.tolerances.linear =
         cadmpeg_ir::scalar::PositiveLength::new(resolution).expect("a positive resolution");
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint(format!("test:model:surface#{name}")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        SurfaceId::mint(format!("test:model:surface#{name}")).expect("identity grammar"),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
+    ));
     let plan =
         plan_at(IgesVersion::V5_3, &ir, None).unwrap_or_else(|error| panic!("{name}: {error}"));
     let assumed = plan
@@ -938,12 +935,10 @@ fn encode_nurbs_declares_actual_planarity_and_closedness() {
     ];
     for (name, nurbs, expected) in cases {
         let mut ir = CadIr::empty();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: CurveId::mint(format!("test:model:curve#{name}")).expect("identity grammar"),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            CurveId::mint(format!("test:model:curve#{name}")).expect("identity grammar"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
+        ));
         let plan =
             plan_at(IgesVersion::V5_3, &ir, None).unwrap_or_else(|error| panic!("{name}: {error}"));
         let mut written = Vec::new();
