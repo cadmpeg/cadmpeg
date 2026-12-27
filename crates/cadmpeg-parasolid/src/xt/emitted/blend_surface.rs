@@ -20,7 +20,7 @@ use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::nurbs::bezier::cubic_through;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::blend_patches::{build_surface, spline_closes, BlendPatch, SectionPoles, SpineExtent};

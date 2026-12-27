@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
 use super::geom::{dot, sub, to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;

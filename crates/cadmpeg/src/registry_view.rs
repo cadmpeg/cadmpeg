@@ -12,12 +12,12 @@ use std::collections::BTreeSet;
 use cadmpeg_core::target::TargetCatalog;
 use cadmpeg_ir::codec::write::EditSupport;
 use cadmpeg_registry::{
-    build_encoder, dialect_provenance, dialect_table, format_rows, DialectProvenance,
-    DialectTableError, Format, FormatDialects, InputCatalog, RegistryLoadError,
+    build_encoder, dialect_table, format_rows, DialectTableError, Format, FormatDialects,
+    InputCatalog,
 };
 use serde::Serialize;
 
-use crate::commands::reporting::{command_report_json, ReportBody};
+use crate::reporting::{command_report_json, ReportBody};
 
 pub(crate) fn print_formats(inputs: &InputCatalog, json: bool) -> anyhow::Result<()> {
     let report = formats_report(inputs)?;
@@ -242,60 +242,9 @@ fn dialect_section(inputs: &InputCatalog, section: &FormatDialects) -> DialectSe
     }
 }
 
-pub(crate) fn dialect_lines(
-    dialects: Option<&cadmpeg_core::dialect::DialectLayers>,
-) -> Result<Vec<String>, RegistryLoadError> {
-    let Some(dialects) = dialects else {
-        return Ok(Vec::new());
-    };
-    let DialectProvenance {
-        id,
-        read,
-        write_targets,
-        ..
-    } = dialect_provenance(dialects)?;
-    let id = id.as_str().to_owned();
-
-    let mut clauses = Vec::new();
-    if let Some(read) = read {
-        clauses.push(format!("read {read}"));
-    }
-    if !write_targets.is_empty() {
-        let targets = write_targets
-            .iter()
-            .map(|target| suffix(target.id.as_str()))
-            .collect::<Vec<_>>()
-            .join(", ");
-        clauses.push(format!("write targets {targets}"));
-    }
-    let primary = if clauses.is_empty() {
-        format!("dialect: {id}")
-    } else {
-        format!("dialect: {id} — {}", clauses.join(", "))
-    };
-    let mut carried: Vec<(&str, usize)> = Vec::new();
-    for layer in dialects.iter().skip(1) {
-        let dialect = layer.dialect().as_str();
-        match carried.iter_mut().find(|(seen, _)| *seen == dialect) {
-            Some((_, count)) => *count += 1,
-            None => carried.push((dialect, 1)),
-        }
-    }
-    Ok(std::iter::once(primary)
-        .chain(carried.into_iter().map(|(dialect, count)| match count {
-            1 => format!("dialect: {dialect}"),
-            count => format!("dialect: {dialect} ({count} instances)"),
-        }))
-        .collect())
-}
-
-fn suffix(id: &str) -> &str {
-    id.split_once(':').map_or(id, |(_, rest)| rest)
-}
-
 #[cfg(test)]
 mod tests {
-    use super::dialect_lines;
+    use crate::reporting::dialect_lines;
 
     #[test]
     fn every_classified_layer_gets_a_human_line() {

@@ -38,7 +38,7 @@ pub(super) fn check_appearance_attributes_with<'ir>(
         .collect();
     let mut arenas = ArenaIds::default();
     let mut stated =
-        std::collections::HashMap::with_hasher(crate::index::FastBuildHasher::default());
+        std::collections::HashMap::with_hasher(crate::identity_hash::FastBuildHasher::default());
     for binding in &ir.model.appearance_bindings {
         let owner = binding.id.as_str();
         match &binding.target.entity {
@@ -278,8 +278,8 @@ fn unresolved_target<'t>(
 
 type ArenaIds<'a> = std::collections::HashMap<
     &'static str,
-    std::collections::HashSet<&'a str, crate::index::FastBuildHasher>,
-    crate::index::FastBuildHasher,
+    std::collections::HashSet<&'a str, crate::identity_hash::FastBuildHasher>,
+    crate::identity_hash::FastBuildHasher,
 >;
 
 macro_rules! record_arena_holds {

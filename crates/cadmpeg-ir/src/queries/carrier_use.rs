@@ -13,9 +13,9 @@ use crate::geometry::pcurve::Pcurve;
 use crate::geometry::{
     Curve, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
 };
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::Identity;
 use crate::index::identities::BorrowedIdentities;
-use crate::index::FastBuildHasher;
 use crate::presentation::PresentationItem;
 use crate::schema::rewrite::typed::RewriteIdentities;
 use crate::schema::EntitySchema;

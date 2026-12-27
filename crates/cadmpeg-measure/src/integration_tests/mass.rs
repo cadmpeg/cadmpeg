@@ -7,10 +7,11 @@ use std::f64::consts::PI;
 use cadmpeg_ir::topology::{BodyKind, Sense};
 use cadmpeg_ir::CadIr;
 
+use crate::body::Density;
 use crate::reason::{Category, UnavailableReason};
 use crate::report::{BodyMeasures, MeasureReport, RowStatus};
 use crate::select::Selection;
-use crate::session::{Density, MeasureInput, MeasureOptions, Measurer};
+use crate::session::{MeasureInput, MeasureOptions, Measurer};
 use crate::test_support::builders::{
     assert_measured, cuboid, cylinder_solid, rotated_cuboid, rotation, service_context, Builder,
     Frame, TEST_ABSOLUTE_FLOOR,
