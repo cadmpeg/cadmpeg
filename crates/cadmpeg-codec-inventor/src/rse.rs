@@ -1012,7 +1012,7 @@ fn expand_rse_body<'a>(
     method: u8,
 ) -> Result<View<'a>, CodecError> {
     match method {
-        1 => inflate_zlib_exact(ctx, source, ExpandSpec::Unknown),
+        1 => Ok(inflate_zlib_exact(ctx, source, ExpandSpec::Unknown)?),
         2 => inflate_zstd_exact(ctx, source),
         _ => Err(CodecError::malformed(format_args!(
             "unsupported RSe compression method {method}"
@@ -1618,7 +1618,7 @@ mod tests {
             matches!(
                 &error,
                 cadmpeg_core::CodecError::Malformed(detail)
-                    if detail.contains("zlib member does not exhaust its declared input")
+                    if detail.contains("member does not exhaust its declared input")
             ),
             "{error:?}"
         );

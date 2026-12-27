@@ -1192,6 +1192,84 @@ fn scrub_codepage_1200_lpstr_clears_every_code_unit() {
 }
 
 #[test]
+fn walk_version_prefers_the_declaration_then_the_offset_then_the_storage_name() {
+    assert_eq!(
+        super::stated_walk_version(Some("15000"), &[], Some("10000")),
+        Some(15_000)
+    );
+    let mut config = vec![0; 26];
+    config[22..26].copy_from_slice(&12_000_u32.to_le_bytes());
+    assert_eq!(
+        super::stated_walk_version(None, &config, Some("10000")),
+        Some(12_000)
+    );
+    config[22..26].copy_from_slice(&5_000_u32.to_le_bytes());
+    assert_eq!(
+        super::stated_walk_version(None, &config, Some("10000")),
+        Some(10_000)
+    );
+    assert_eq!(super::stated_walk_version(None, &config, None), None);
+    assert_eq!(
+        super::stated_walk_version(Some("not a version"), &config, None),
+        None
+    );
+}
+
+#[test]
+fn zero_sw_version_is_absent_in_part_and_walk_version() {
+    let mut source = crate::test_support::container::outer_header();
+    source.extend(crate::test_support::container::make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<?xml version="1.0"?><swSolidWorks swVersion="0"/>"#,
+    ));
+    let scan = crate::test_support::container::scan(&source);
+    assert_eq!(container::part_version(&scan), None);
+
+    let mut config = vec![0u8; 26];
+    config[22..26].copy_from_slice(&14_000u32.to_le_bytes());
+    assert_eq!(
+        super::stated_walk_version(Some("0"), &config, Some("13000")),
+        Some(14_000)
+    );
+    assert_eq!(
+        super::stated_walk_version(Some("0"), &[], Some("13000")),
+        Some(13_000)
+    );
+}
+
+#[test]
+fn parse_and_part_version_cover_whitespace_zero_and_storage_fallback() {
+    assert_eq!(container::parse_sw_version(""), None);
+    assert_eq!(container::parse_sw_version("0"), None);
+    assert_eq!(container::parse_sw_version(" 0 "), None);
+    assert_eq!(container::parse_sw_version("SW2019"), None);
+    assert_eq!(container::parse_sw_version(" \t15000\r\n"), Some(15_000));
+
+    let mut storage_only = crate::test_support::container::outer_header();
+    storage_only.extend(crate::test_support::container::make_block(
+        0x44,
+        "_MO_VERSION_14000/Biography",
+        &[0; 4],
+    ));
+    assert_eq!(
+        container::part_version(&crate::test_support::container::scan(&storage_only)),
+        Some(14_000)
+    );
+
+    let mut invalid_over_storage = storage_only;
+    invalid_over_storage.extend(crate::test_support::container::make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<?xml version="1.0"?><swSolidWorks swVersion="0"/>"#,
+    ));
+    assert_eq!(
+        container::part_version(&crate::test_support::container::scan(&invalid_over_storage)),
+        None
+    );
+}
+
+#[test]
 fn scrub_invalid_codepage_control_leaves_set_unchecked() {
     for (offset, replacement) in [
         (56, 9_u32.to_le_bytes()),

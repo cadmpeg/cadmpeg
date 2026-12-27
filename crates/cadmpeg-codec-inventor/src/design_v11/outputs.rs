@@ -8,7 +8,7 @@ use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::{GenerationRole, NameEntry, NameKind, TopoName};
 use cadmpeg_ir::design::options::Boolean;
-use cadmpeg_ir::design::refs::{EntityRef, Member, Position, RecordRef};
+use cadmpeg_ir::design::refs::{EntityRef, Member, RecordRef};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::CadIr;
 
@@ -18,12 +18,12 @@ pub(crate) fn project(ir: &mut CadIr, results: &[FeatureResult], bodies: &HashMa
     let Some(scope) = ir.design.scopes.first() else {
         return;
     };
-    let Some(Position::After(Member::Feature(last))) =
-        scope.current.first().map(|state| state.at.clone())
-    else {
+    let Some(at) = scope.current.first().map(|state| state.at.clone()) else {
         return;
     };
-    let at = Position::After(Member::Feature(last.clone()));
+    let Some(last) = at.feature() else {
+        return;
+    };
     let Some(Container::Ordered { members, .. }) = super::timeline_of(ir, &at) else {
         return;
     };

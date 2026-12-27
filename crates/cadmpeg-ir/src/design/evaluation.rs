@@ -76,8 +76,8 @@ pub struct StateContent {
     pub delta: StateDelta,
 }
 
-/// The status of stored solved values.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+/// The status of stored solved values, in order of severity.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -88,6 +88,18 @@ pub enum EvaluationStatus {
     Stale,
     /// The source records a failure to compute the values.
     Failed,
+}
+
+impl EvaluationStatus {
+    /// The status as the wire names it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::Stale => "stale",
+            Self::Failed => "failed",
+        }
+    }
 }
 
 /// The state a delta applies to. Bases form a forest: no evaluation is its own

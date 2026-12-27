@@ -9,7 +9,7 @@ use super::super::uniqueness::{
 };
 use super::pcurves::{
     add_extrusion_pcurve, revolution_face_sense, revolution_profile_boundary_pcurve,
-    revolved_brep_surface, PcurveAdmission, RevolutionBoundary,
+    revolved_brep_surface, RevolutionBoundary, SweptPcurve,
 };
 use super::profiles::{extrusion_profile_signed_area, resolved_sketch_profiles};
 use super::surfaces::revolved_section_circle;
@@ -297,7 +297,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             let edge_id: EdgeId =
                 revolution_identity(feature_id, format_args!("edge:vertex:{index}"))?;
             let position = section_point_in_model(transform, entity.start());
-            ctx.charge_entities(1, "admit Creo model curves")?;
             source_carriers.admit_curve(
                 ctx,
                 ir,
@@ -353,7 +352,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             let surface_id: SurfaceId =
                 revolution_identity(feature_id, format_args!("surface:{index}"))?;
             let face_id: FaceId = revolution_identity(feature_id, format_args!("face:{index}"))?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
             source_carriers.admit_surface(
                 ctx,
                 ir,
@@ -395,13 +393,16 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                     ctx,
                     ir,
                     annotations,
-                    PcurveAdmission::Existing(source_carriers, &surface_id),
-                    revolution_identity::<PcurveId>(
-                        feature_id,
-                        format_args!("pcurve:{index}:{boundary_key}"),
-                    )?,
-                    transform.offset,
-                    pcurve_geometry,
+                    source_carriers,
+                    &surface_id,
+                    SweptPcurve {
+                        id: revolution_identity::<PcurveId>(
+                            feature_id,
+                            format_args!("pcurve:{index}:{boundary_key}"),
+                        )?,
+                        source_offset: transform.offset,
+                        geometry: pcurve_geometry,
+                    },
                 )?;
                 let ring_coedges = vec![coedge_id.clone()];
                 ctx.charge_entities(1, "admit Creo model loops")?;
