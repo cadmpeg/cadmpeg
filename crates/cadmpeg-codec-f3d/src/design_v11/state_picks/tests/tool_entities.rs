@@ -3,12 +3,12 @@
 
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::shared::ToolDisposition;
-use cadmpeg_ir::design::options::{BooleanOp, NativeOptions};
-use cadmpeg_ir::design::selection::{OccurrencePath, PathStep, PickContext, PickTarget, StepRef};
+use cadmpeg_ir::design::options::BooleanOp;
+use cadmpeg_ir::design::selection::{PickContext, PickTarget};
 
 use super::tail_bodies::{held_topology, pair_wire};
 use super::*;
-use crate::design_v11::body::tests::{noted_with, occurrence, picks, Document, Stated};
+use crate::design_v11::body::tests::{noted_with, picks, Document, Stated};
 use crate::design_v11::extrude::tests::profile_place::{component, path, place, raised};
 use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
 use cadmpeg_f3d_native::records::feature::combine::{
@@ -123,23 +123,16 @@ fn bound(entities: Vec<DesignCombineToolEntity>, map: &[usize], held: &[&str]) -
     let base_id = base.id.clone();
     let tools = TOOLS.map(|record| {
         let mut pick = crate::design_v11::read::named(PickTarget::Native { within: None }, record);
-        pick.context = Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(occurrence(&record.to_string())),
-            configuration: None,
-        }])));
+        pick.context = Some(PickContext::Occurrence(path(&[&record.to_string()])));
         pick
     });
     let combine = feature(
         "f3d:model:feature#combine",
         Some(&scope.id),
         FeatureOperation::Combine(Box::new(Combine {
-            target: None,
-            tools: crate::design_v11::selections::selection(tools.to_vec()).unwrap(),
             op: Some(BooleanOp::Cut),
             tools_after: Some(ToolDisposition::Kept),
-            new_component: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            ..Combine::new(crate::design_v11::selections::selection(tools.to_vec()).unwrap())
         })),
     );
     let (mut ir, definition) = base_ir(vec![base, combine], Some((&base_id, held_topology(held))));
@@ -210,10 +203,11 @@ fn a_tool_that_does_not_read_leaves_the_body_of_the_other_tool() {
             panic!("{reason}: {losses:?}")
         };
         assert_eq!(
-            loss.code,
-            F3dLossCode::FeatureCombineToolEntityUnbound.kind()
+            (&loss.code, loss.message.contains(reason)),
+            (&F3dLossCode::FeatureCombineToolEntityUnbound.kind(), true),
+            "{}",
+            loss.message
         );
-        assert!(loss.message.contains(reason), "{}", loss.message);
     }
 }
 
@@ -277,7 +271,8 @@ fn a_tool_without_a_named_occurrence_is_charged() {
         (absent, "no occurrence"),
     ] {
         let (contexts, stated) = stated(vec![tool(0), entity], 10.0);
-        assert!(contexts[0].is_some() && contexts[1].is_none(), "{reason}");
+        let placed = contexts.iter().map(Option::is_some).collect::<Vec<_>>();
+        assert_eq!(placed, [true, false], "{reason}");
         assert!(noted_with(&stated, UNPLACED, reason), "{:?}", stated.losses);
     }
 }
