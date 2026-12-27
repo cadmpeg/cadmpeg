@@ -17,13 +17,12 @@ use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::Point2;
 
 use crate::axis::Sign;
+use crate::linear_system::{unique_solution, uniquely_solved_variables, LinearRow};
 use crate::psb::{self, compact_int, reference_id};
 use crate::scalar;
 
 const EPS_RELATION_ROUND: f64 = 1.0e-9;
 const EPS_DIMENSION_SOLUTION: f64 = 1.0e-9;
-const EPS_LINEAR_SYSTEM_COEFFICIENT: f64 = 1.0e-12;
-const EPS_LINEAR_SYSTEM_RESIDUAL: f64 = 1.0e-9;
 const EPS_ORDINATE_AGREEMENT: f64 = 1.0e-9;
 const EPS_CIRCLE_RESIDUAL: f64 = 1.0e-9;
 const EPS_ANGLE_AGREEMENT: f64 = 1.0e-6;
@@ -5503,8 +5502,7 @@ fn infer_solve_variable_dimensions(
         });
     }
 
-    let mut axis_rows: [Vec<AffineEquationRow>; 5] =
-        std::array::from_fn(|_| Vec::<AffineEquationRow>::new());
+    let mut axis_rows: [Vec<LinearRow>; 5] = std::array::from_fn(|_| Vec::new());
     let mut axis_variable_keys: [Vec<String>; 5] = std::array::from_fn(|_| Vec::new());
     for (axis, keys) in axis_variable_keys.iter_mut().enumerate() {
         for variable in &variable_keys {
@@ -5518,31 +5516,27 @@ fn infer_solve_variable_dimensions(
             let Some(difference) = left.combine(right, true) else {
                 return Ok(None);
             };
-            let mut coefficients = ctx.alloc_filled(
-                axis_variable_keys[axis].len(),
-                0.0,
-                "creo dimension equation coefficients",
-            )?;
-            for (coefficient, variable) in coefficients.iter_mut().zip(&axis_variable_keys[axis]) {
-                *coefficient = difference
-                    .variables
-                    .get(variable)
-                    .copied()
-                    .unwrap_or_default()
-                    .as_f64()
-                    .ok_or_else(|| {
-                        cadmpeg_core::CodecError::malformed(
-                            "Creo dimension coefficient cannot be represented exactly",
-                        )
-                    })?;
+            let mut coefficients = BTreeMap::new();
+            for (column, variable) in axis_variable_keys[axis].iter().enumerate() {
+                let Some(coefficient) = difference.variables.get(variable) else {
+                    continue;
+                };
+                let coefficient = coefficient.as_f64().ok_or_else(|| {
+                    cadmpeg_core::CodecError::malformed(
+                        "Creo dimension coefficient cannot be represented exactly",
+                    )
+                })?;
+                if coefficient != 0.0 {
+                    coefficients.insert(column, coefficient);
+                }
             }
             let rhs = -difference.constant.as_f64().ok_or_else(|| {
                 cadmpeg_core::CodecError::malformed(
                     "Creo dimension constant cannot be represented exactly",
                 )
             })?;
-            if coefficients.iter().any(|coefficient| *coefficient != 0.0) || rhs != 0.0 {
-                rows.push(AffineEquationRow { coefficients, rhs });
+            if !coefficients.is_empty() || rhs != 0.0 {
+                rows.push(LinearRow { coefficients, rhs });
             }
         }
     }
@@ -5565,22 +5559,18 @@ fn infer_solve_variable_dimensions(
             components[4][index] = dimension.temperature;
         }
     }
-    let mut required_columns = BTreeSet::new();
-    for (index, dimension) in known_dimensions.iter().enumerate() {
-        if dimension.is_none() {
-            required_columns.insert(index);
-        }
-    }
     for (axis, rows) in axis_rows.iter_mut().enumerate() {
-        let Some(solution) =
-            solve_dimension_axis(ctx, rows, variable_keys.len(), &required_columns)?
-        else {
+        let Some(solution) = uniquely_solved_variables(rows, variable_keys.len(), None) else {
             return Ok(None);
         };
-        for (index, value) in solution.into_iter().enumerate() {
-            if known_dimensions[index].is_some() {
+        let solution = solution.into_iter().collect::<BTreeMap<_, _>>();
+        for (index, known) in known_dimensions.iter().enumerate() {
+            if known.is_some() {
                 continue;
             }
+            let Some(&value) = solution.get(&index) else {
+                return Ok(None);
+            };
             let rounded = value.round();
             if !value.is_finite()
                 || (value - rounded).abs() > EPS_DIMENSION_SOLUTION
@@ -5616,60 +5606,6 @@ fn infer_solve_variable_dimensions(
         };
     }
     Ok(Some(dimensions))
-}
-
-fn solve_dimension_axis(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    rows: &mut [AffineEquationRow],
-    variable_count: usize,
-    required_columns: &BTreeSet<usize>,
-) -> Result<Option<Vec<f64>>, cadmpeg_core::CodecError> {
-    let mut pivot_row = 0;
-    let mut pivot_rows = Vec::new();
-    let coefficient_tolerance = EPS_LINEAR_SYSTEM_COEFFICIENT;
-    for column in 0..variable_count {
-        let Some(selected) = (pivot_row..rows.len()).max_by(|&first, &second| {
-            rows[first].coefficients[column]
-                .abs()
-                .total_cmp(&rows[second].coefficients[column].abs())
-        }) else {
-            break;
-        };
-        let divisor = rows[selected].coefficients[column];
-        if divisor.abs() <= coefficient_tolerance {
-            continue;
-        }
-        rows.swap(pivot_row, selected);
-        for coefficient in &mut rows[pivot_row].coefficients {
-            *coefficient /= divisor;
-        }
-        rows[pivot_row].rhs /= divisor;
-        eliminate_pivot_column(rows, pivot_row, column, coefficient_tolerance);
-        pivot_rows.push((column, pivot_row));
-        pivot_row += 1;
-    }
-    let residual_tolerance =
-        EPS_LINEAR_SYSTEM_RESIDUAL * rows.iter().map(|row| row.rhs.abs()).fold(1.0, f64::max);
-    if !rows.iter().all(|row| {
-        let has_coefficients = row
-            .coefficients
-            .iter()
-            .any(|coefficient| coefficient.abs() > coefficient_tolerance);
-        has_coefficients || row.rhs.abs() <= residual_tolerance
-    }) {
-        return Ok(None);
-    }
-    if !required_columns
-        .iter()
-        .all(|required| pivot_rows.iter().any(|(column, _)| column == required))
-    {
-        return Ok(None);
-    }
-    let mut solution = ctx.alloc_filled(variable_count, 0.0, "creo_solve_dimension_axis")?;
-    for (column, row) in pivot_rows {
-        solution[column] = rows[row].rhs;
-    }
-    Ok(Some(solution))
 }
 
 fn solve_affine_expression_block(
@@ -5733,24 +5669,19 @@ fn solve_affine_expression_block(
         let Some(difference) = left.combine(right, true) else {
             return Ok(None);
         };
-        let mut coefficients = ctx.alloc_filled(
-            variable_keys.len(),
-            0.0,
-            "creo affine equation coefficients",
-        )?;
-        for (coefficient, variable) in coefficients.iter_mut().zip(&variable_keys) {
-            *coefficient = difference
-                .coefficients
-                .get(variable)
-                .copied()
-                .unwrap_or(0.0);
-        }
-        rows.push(AffineEquationRow {
+        let coefficients = variable_keys
+            .iter()
+            .enumerate()
+            .filter_map(|(column, variable)| {
+                Some((column, *difference.coefficients.get(variable)?))
+            })
+            .collect();
+        rows.push(LinearRow {
             coefficients,
             rhs: -difference.constant,
         });
     }
-    let Some(solution) = solve_unique_affine_system(ctx, &mut rows, variable_keys.len())? else {
+    let Some(solution) = unique_solution(&mut rows, variable_keys.len()) else {
         return Ok(None);
     };
     let mut values = Vec::new();
@@ -6260,98 +6191,6 @@ fn nonlinear_solutions_close(left: &[f64], right: &[f64]) -> bool {
             (left - right).abs()
                 <= NONLINEAR_SOLVE_SOLUTION_TOLERANCE * left.abs().max(right.abs()).max(1.0)
         })
-}
-
-struct AffineEquationRow {
-    coefficients: Vec<f64>,
-    rhs: f64,
-}
-
-fn eliminate_pivot_column(
-    rows: &mut [AffineEquationRow],
-    pivot_row: usize,
-    column: usize,
-    coefficient_tolerance: f64,
-) {
-    let (before, pivot_and_after) = rows.split_at_mut(pivot_row);
-    let Some((pivot, after)) = pivot_and_after.split_first_mut() else {
-        return;
-    };
-    for row in before.iter_mut().chain(after.iter_mut()) {
-        let factor = row.coefficients[column];
-        if factor.abs() <= coefficient_tolerance {
-            continue;
-        }
-        for (coefficient, pivot_coefficient) in row.coefficients.iter_mut().zip(&pivot.coefficients)
-        {
-            *coefficient -= factor * pivot_coefficient;
-            if coefficient.abs() <= coefficient_tolerance {
-                *coefficient = 0.0;
-            }
-        }
-        row.rhs -= factor * pivot.rhs;
-    }
-}
-
-fn solve_unique_affine_system(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    rows: &mut [AffineEquationRow],
-    variable_count: usize,
-) -> Result<Option<Vec<f64>>, cadmpeg_core::CodecError> {
-    if variable_count == 0 || rows.len() < variable_count {
-        return Ok(None);
-    }
-    for row in rows.iter_mut() {
-        let scale = row
-            .coefficients
-            .iter()
-            .map(|value| value.abs())
-            .fold(0.0, f64::max);
-        if scale > 0.0 {
-            for coefficient in &mut row.coefficients {
-                *coefficient /= scale;
-            }
-            row.rhs /= scale;
-        }
-    }
-    let rhs_scale = rows.iter().map(|row| row.rhs.abs()).fold(1.0, f64::max);
-    let coefficient_tolerance = EPS_LINEAR_SYSTEM_COEFFICIENT;
-    let residual_tolerance = EPS_LINEAR_SYSTEM_RESIDUAL * rhs_scale;
-    for (pivot_row, column) in (0..variable_count).enumerate() {
-        let Some(selected) = (pivot_row..rows.len()).max_by(|&first, &second| {
-            rows[first].coefficients[column]
-                .abs()
-                .total_cmp(&rows[second].coefficients[column].abs())
-        }) else {
-            return Ok(None);
-        };
-        let divisor = rows[selected].coefficients[column];
-        if divisor.abs() <= coefficient_tolerance {
-            return Ok(None);
-        }
-        rows.swap(pivot_row, selected);
-        for coefficient in &mut rows[pivot_row].coefficients {
-            *coefficient /= divisor;
-        }
-        rows[pivot_row].rhs /= divisor;
-        eliminate_pivot_column(rows, pivot_row, column, coefficient_tolerance);
-    }
-    if !rows.iter().skip(variable_count).all(|row| {
-        row.coefficients
-            .iter()
-            .all(|coefficient| coefficient.abs() <= coefficient_tolerance)
-            && row.rhs.abs() <= residual_tolerance
-    }) {
-        return Ok(None);
-    }
-    let mut solution = ctx.alloc_filled(variable_count, 0.0, "creo affine unique solution")?;
-    for (slot, row) in solution.iter_mut().zip(rows.iter()) {
-        *slot = row.rhs;
-    }
-    Ok(solution
-        .iter()
-        .all(|value| value.is_finite())
-        .then_some(solution))
 }
 
 fn evaluate_affine_program(
