@@ -132,6 +132,29 @@ fn an_ellipse_operand_keeps_its_angular_parameter() {
 }
 
 #[test]
+fn a_surface_record_without_a_sweep_or_a_component_states_no_construction() {
+    let line = format!("intcurve F {{ exact_int_cur {LINE_CACHE} 0. }}");
+    let tail = format!("E0 {PLANE_CACHE} 0. L0 L0 L0 L0 L0 L0 F");
+    let extrusion =
+        |direction: &str| format!("{{ cyl_spl_sur L22800 {line} F F {direction} P0,0,0 {tail} }}");
+    let compound = |components: &str| format!("{{ comp_spl_sur {PLANE_CACHE} 0. {components} }}");
+    for (record, stated) in [
+        (extrusion("V0,0,1"), true),
+        (extrusion("V0,0,0"), false),
+        (compound(&format!("L1 0.25 spline {PLANE_CACHE}")), true),
+        (compound("L0"), false),
+    ] {
+        let tokens = tokens(&record);
+        let decoded = with_service_context(&[], |ctx| {
+            procedural_surface_resolving_refs(ctx, &tokens, &empty())
+                .map(|surface| surface.expect("within limits"))
+        })
+        .expect("a context");
+        assert_eq!(decoded.is_some(), stated, "{record}");
+    }
+}
+
+#[test]
 fn a_dropped_support_pcurve_is_reported_by_each_surface_construction() {
     let tail = format!("E0 {PLANE_CACHE} 0. L0 L0 L0 L0 L0 L0 F");
     let line = format!("intcurve F {{ exact_int_cur {LINE_CACHE} 0. }}");
