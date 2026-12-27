@@ -782,21 +782,28 @@ fn projection_differential_propagates_work_exhausted_refusal() {
 
 #[test]
 fn unsettled_affine_projection_returns_no_value() {
-    use crate::geometry::analytic::SphereSurface;
+    use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use crate::geometry::SolvedSurfaceGeometry;
     use crate::transform::Transform;
 
-    let sphere = SphereSurface::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
+    // Quadratic-in-u surface S(u, v) = (u^2, u^2 v, u^2): at u = 0 both first
+    // partials (du and dv) are identically zero, so `foot::surface_foot` cannot
+    // compute a step from the clamped seed at u = 0 (`settled == false`) and
+    // projection must return `NoValue` rather than the unsettled seed point.
+    let nurbs = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+        NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+        NurbsSurfaceLanes::new(
+            vec![
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)],
+                vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 0.0, 0.0)],
+                vec![Point3::new(1.0, 0.0, 1.0), Point3::new(1.0, 1.0, 1.0)],
+            ],
+            None,
+        ),
+        false,
     )
     .unwrap();
-    // Non-uniformly scaled sphere at the north pole (0, 0, 5): the inverse-mapped
-    // seed lands on the pole where `du` vanishes, so `foot::surface_foot` cannot
-    // take a step (`settled == false`) and projection must refuse with `NoValue`
-    // rather than returning the unsettled seed point.
     let scaled = Transform::affine([
         [2.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],
@@ -804,13 +811,13 @@ fn unsettled_affine_projection_returns_no_value() {
     ])
     .unwrap();
     let placed = crate::geometry::PlacedSurface::try_new(
-        Box::new(SolvedSurfaceGeometry::Sphere(sphere)),
+        Box::new(SolvedSurfaceGeometry::Nurbs(nurbs)),
         scaled,
     )
     .unwrap();
     let line = SolvedCurveGeometry::Line(
         crate::geometry::analytic::LineCurve::try_new(
-            Point3::new(0.0, 0.0, 5.0),
+            Point3::new(0.0, 0.0, -2.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
