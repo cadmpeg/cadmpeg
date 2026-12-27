@@ -560,40 +560,12 @@ pub(crate) mod extended_geometry_104_indexed_arc {
     pub(crate) const TRAILER_IDENTITIES: usize = 96;
 }
 
-/// Byte offsets for the `extended_geometry_104_indexed_circle` record.
-///
-/// Spec §2. Record length 104 B.
-///
-/// ```text
-/// Equal radial indices use the explicit center index in the complete coordinate-bearing geometry roster.
-/// ```
-pub(crate) mod extended_geometry_104_indexed_circle {
-    /// Record length in bytes. Spec §2.
-    pub(crate) const LEN: usize = 104;
-    /// Offset of `radial_index` (`u16`, little-endian). Spec §2.
-    pub(crate) const RADIAL_INDEX: usize = 56;
-    /// Offset of `radial_index_repeat` (`u16`, little-endian). Spec §2.
-    pub(crate) const RADIAL_INDEX_REPEAT: usize = 58;
-    /// Offset of `endpoint_selector` (`u32`, little-endian). Spec §2.
-    pub(crate) const ENDPOINT_SELECTOR: usize = 60;
-    /// Offset of `signed_radius_selector` (`f64`, little-endian). Spec §2.
-    pub(crate) const SIGNED_RADIUS_SELECTOR: usize = 64;
-    /// Offset of `arc_selector` (`i32`, little-endian). Spec §2.
-    pub(crate) const ARC_SELECTOR: usize = 72;
-    /// Offset of `center_index` (`u16`, little-endian). Spec §2.
-    pub(crate) const CENTER_INDEX: usize = 76;
-    /// Offset of `reference_sentinels` (`bytes[16]`). Spec §2.
-    pub(crate) const REFERENCE_SENTINELS: usize = 78;
-    /// Offset of `terminator` (`u16`, little-endian). Spec §2.
-    pub(crate) const TERMINATOR: usize = 94;
-}
-
 /// Byte offsets for the `current_profile_104_indexed_circle` record.
 ///
 /// Spec §2. Record length 104 B.
 ///
 /// ```text
-/// The repeated radial index uses the unique direct-object or one-based point-roster resolution rule.
+/// The repeated radial index and the center index at +76 are zero-based positions in the points of the feature.
 /// ```
 pub(crate) mod current_profile_104_indexed_circle {
     /// Offset of `profile_locus` (`bytes[4]`). Spec §2.
@@ -637,79 +609,6 @@ pub(crate) mod current_profile_104_indexed_circle {
     pub(crate) const TERMINATOR: usize = 94;
     /// Stated value of `terminator` (`u16`). Spec §2.
     pub(crate) const TERMINATOR_VALUE: u16 = 0x0000;
-}
-
-/// Byte offsets for the `current_profile_circle_dimension` record.
-///
-/// Spec §2. Record length 145 B.
-///
-/// ```text
-/// The repeated one-based point-roster index selects the radial point; the first point is the center.
-/// ```
-pub(crate) mod current_profile_circle_dimension {
-    /// Stated value of `native_kind` (`u32`). Spec §2.
-    pub(crate) const NATIVE_KIND_VALUE: u32 = 0x0000_0001;
-    /// Offset of `profile_locus` (`bytes[4]`). Spec §2.
-    pub(crate) const PROFILE_LOCUS: usize = 23;
-    /// Stated value of `profile_locus` (`bytes[4]`). Spec §2.
-    pub(crate) const PROFILE_LOCUS_VALUE: [u8; 4] = [0x04, 0x00, 0x02, 0x00];
-    /// Stated value of `role` (`u16`). Spec §2.
-    pub(crate) const ROLE_VALUE: u16 = 0x0001;
-    /// Offset of `state` (`u16`, little-endian). Spec §2.
-    pub(crate) const STATE: usize = 29;
-    /// Stated value of `state` (`u16`). Spec §2.
-    pub(crate) const STATE_VALUE: u16 = 0x0001;
-    /// Offset of `selector` (`bytes[8]`). Spec §2.
-    pub(crate) const SELECTOR: usize = 31;
-    /// Stated value of `selector` (`bytes[8]`). Spec §2.
-    pub(crate) const SELECTOR_VALUE: [u8; 8] = [0x00, 0x00, 0x80, 0xbf, 0x00, 0x00, 0x04, 0x00];
-    /// Offset of `state_scalar` (`f64`, little-endian). Spec §2.
-    pub(crate) const STATE_SCALAR: usize = 48;
-    /// Stated value of `state_scalar` (`f64`). Spec §2.
-    pub(crate) const STATE_SCALAR_VALUE: f64 = 1.0;
-    /// Offset of `radial_index` (`u16`, little-endian). Spec §2.
-    pub(crate) const RADIAL_INDEX: usize = 56;
-    /// Offset of `radial_index_repeat` (`u16`, little-endian). Spec §2.
-    pub(crate) const RADIAL_INDEX_REPEAT: usize = 58;
-    /// Offset of `endpoint_selector` (`u32`, little-endian). Spec §2.
-    pub(crate) const ENDPOINT_SELECTOR: usize = 60;
-    /// Stated value of `endpoint_selector` (`u32`). Spec §2.
-    pub(crate) const ENDPOINT_SELECTOR_VALUE: u32 = 0x0000_0001;
-    /// Offset of `signed_radius_selector` (`f64`, little-endian). Spec §2.
-    pub(crate) const SIGNED_RADIUS_SELECTOR: usize = 64;
-    /// Stated value of `signed_radius_selector` (`f64`). Spec §2.
-    pub(crate) const SIGNED_RADIUS_SELECTOR_VALUE: f64 = -1.0;
-    /// Offset of `arc_selector` (`i32`, little-endian). Spec §2.
-    pub(crate) const ARC_SELECTOR: usize = 72;
-    /// Offset of `reference_sentinels` (`bytes[16]`). Spec §2.
-    pub(crate) const REFERENCE_SENTINELS: usize = 78;
-    /// Stated value of `reference_sentinels` (`bytes[16]`). Spec §2.
-    pub(crate) const REFERENCE_SENTINELS_VALUE: [u8; 16] = [
-        0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff,
-        0xff,
-    ];
-    /// Offset of `zero_trailer` (`bytes[32]`). Spec §2.
-    pub(crate) const ZERO_TRAILER: usize = 94;
-    /// Stated value of `zero_trailer` (`bytes[32]`). Spec §2.
-    pub(crate) const ZERO_TRAILER_VALUE: [u8; 32] = [
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00,
-    ];
-    /// Offset of `dimension_kind` (`u16`, little-endian). Spec §2.
-    pub(crate) const DIMENSION_KIND: usize = 126;
-    /// Offset of `class_marker` (`bytes[4]`). Spec §2.
-    pub(crate) const CLASS_MARKER: usize = 128;
-    /// Stated value of `class_marker` (`bytes[4]`). Spec §2.
-    pub(crate) const CLASS_MARKER_VALUE: [u8; 4] = [0xff, 0xff, 0x01, 0x00];
-    /// Offset of `class_length` (`u16`, little-endian). Spec §2.
-    pub(crate) const CLASS_LENGTH: usize = 132;
-    /// Stated value of `class_length` (`u16`). Spec §2.
-    pub(crate) const CLASS_LENGTH_VALUE: u16 = 0x000b;
-    /// Offset of `class_name` (`bytes[11]`). Spec §2.
-    pub(crate) const CLASS_NAME: usize = 134;
-    /// Stated value of `class_name` (`bytes[11]`). Spec §2.
-    pub(crate) const CLASS_NAME_VALUE: [u8; 11] = *b"sgCircleDim";
 }
 
 /// Byte offsets for the `extended_profile_104_indexed_arc` record.
@@ -2888,30 +2787,30 @@ pub(crate) mod draft_plane_reference_prefix {
     pub(crate) const CELL_COUNT: usize = 82;
     /// Offset of `path_kind` (`bytes[4]`). Spec §2.
     pub(crate) const PATH_KIND: usize = 86;
-    /// Offset of `selector` (`u32`, little-endian). Spec §2.
-    pub(crate) const SELECTOR: usize = 90;
     /// Offset of `component_marker` (`bytes[16]`). Spec §2.
     pub(crate) const COMPONENT_MARKER: usize = 94;
 }
 
-/// Byte offsets for the `draft_compact_selection_prefix` record.
+/// Byte offsets for the `component_vector_header` record.
 ///
 /// Spec §2. Record length 30 B.
 ///
 /// ```text
-/// Variable mixed component paths follow this prefix. Offsets begin at the bounded cell field.
+/// The cells of the component paths follow this header, which every component vector has.
 /// ```
-pub(crate) mod draft_compact_selection_prefix {
+pub(crate) mod component_vector_header {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 30;
-    /// Offset of `cell_field` (`u32`, little-endian). Spec §2.
-    pub(crate) const CELL_FIELD: usize = 0;
+    /// Offset of `cell_count` (`u32`, little-endian). Spec §2.
+    pub(crate) const CELL_COUNT: usize = 0;
     /// Offset of `selection_role` (`bytes[4]`). Spec §2.
     pub(crate) const SELECTION_ROLE: usize = 4;
     /// Offset of `selector` (`u32`, little-endian). Spec §2.
     pub(crate) const SELECTOR: usize = 8;
     /// Offset of `component_marker` (`bytes[16]`). Spec §2.
     pub(crate) const COMPONENT_MARKER: usize = 12;
+    /// Offset of `marker_tail` (`u16`, little-endian). Spec §2.
+    pub(crate) const MARKER_TAIL: usize = 28;
 }
 
 /// Byte offsets for the `draft_aligned_direction_frame` record.
@@ -4580,12 +4479,6 @@ pub(crate) mod sweep_component_profile_extended_prefix {
 pub(crate) mod sweep_section_source_prefix {
     /// Record length in bytes. Spec §2.
     pub(crate) const LEN: usize = 45;
-    /// Offset of `class_token` (`u16`, little-endian). Spec §2.
-    pub(crate) const CLASS_TOKEN: usize = 0;
-    /// Offset of `child_kind` (`bytes[8]`). Spec §2.
-    pub(crate) const CHILD_KIND: usize = 2;
-    /// Stated value of `child_kind` (`bytes[8]`). Spec §2.
-    pub(crate) const CHILD_KIND_VALUE: [u8; 8] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
     /// Offset of `zero_block` (`bytes[7]`). Spec §2.
     pub(crate) const ZERO_BLOCK: usize = 10;
     /// Stated value of `zero_block` (`bytes[7]`). Spec §2.
@@ -5125,6 +5018,102 @@ pub(crate) mod corner_relief_tail {
     pub(crate) const OBJECT_ONE_VALUE: u32 = 0x0000_0001;
     /// Offset of `zeros_end` (`bytes[50]`). Spec §Extrusion feature objects.
     pub(crate) const ZEROS_END: usize = 76;
+}
+
+/// Byte offsets for the `corner_relief_round_parameters` record.
+///
+/// Spec §Extrusion feature objects. Record length 62 B.
+pub(crate) mod corner_relief_round_parameters {
+    /// Offset of `shape_code` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SHAPE_CODE: usize = 0;
+    /// Stated value of `shape_code` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const SHAPE_CODE_VALUE: u32 = 0x0000_0000;
+    /// Offset of `words` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const WORDS: usize = 30;
+    /// Stated value of `words` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const WORDS_VALUE: u32 = 0x0000_0008;
+    /// Stated value of `one_first` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const ONE_FIRST_VALUE: u32 = 0x0000_0001;
+    /// Stated value of `one_second` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const ONE_SECOND_VALUE: u32 = 0x0000_0001;
+    /// Stated value of `count` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const COUNT_VALUE: u32 = 0x0000_0002;
+    /// Offset of `radius` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const RADIUS: usize = 54;
+}
+
+/// Byte offsets for the `corner_relief_round_parameters_long` record.
+///
+/// Spec §Extrusion feature objects. Record length 64 B.
+pub(crate) mod corner_relief_round_parameters_long {
+    /// Offset of `words` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const WORDS: usize = 32;
+    /// Offset of `radius` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const RADIUS: usize = 56;
+}
+
+/// Byte offsets for the `corner_relief_square_parameters` record.
+///
+/// Spec §Extrusion feature objects. Record length 78 B.
+pub(crate) mod corner_relief_square_parameters {
+    /// Offset of `shape_code` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SHAPE_CODE: usize = 0;
+    /// Stated value of `shape_code` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const SHAPE_CODE_VALUE: u32 = 0x0000_0001;
+    /// Offset of `words` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const WORDS: usize = 38;
+    /// Stated value of `words` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const WORDS_VALUE: u32 = 0x0000_0008;
+    /// Stated value of `one_first` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const ONE_FIRST_VALUE: u32 = 0x0000_0001;
+    /// Stated value of `one_second` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const ONE_SECOND_VALUE: u32 = 0x0000_0001;
+    /// Stated value of `count` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const COUNT_VALUE: u32 = 0x0000_0003;
+    /// Offset of `width` (`f64`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const WIDTH: usize = 62;
+}
+
+/// Byte offsets for the `corner_relief_tear_parameters` record.
+///
+/// Spec §Extrusion feature objects. Record length 46 B.
+pub(crate) mod corner_relief_tear_parameters {
+    /// Offset of `shape_code` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const SHAPE_CODE: usize = 0;
+    /// Stated value of `shape_code` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const SHAPE_CODE_VALUE: u32 = 0x0000_0003;
+    /// Offset of `words` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const WORDS: usize = 22;
+    /// Stated value of `words` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const WORDS_VALUE: u32 = 0x0000_0008;
+    /// Stated value of `one_first` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const ONE_FIRST_VALUE: u32 = 0x0000_0001;
+    /// Stated value of `one_second` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const ONE_SECOND_VALUE: u32 = 0x0000_0001;
+    /// Stated value of `count` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const COUNT_VALUE: u32 = 0x0000_0001;
+}
+
+/// Byte offsets for the `corner_relief_bend_component` record.
+///
+/// Spec §Extrusion feature objects. Record length 93 B.
+pub(crate) mod corner_relief_bend_component {
+    /// Offset of `component_tag` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const COMPONENT_TAG: usize = 0;
+    /// Offset of `form` (`u16`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FORM: usize = 2;
+    /// Stated value of `form` (`u16`). Spec §Extrusion feature objects.
+    pub(crate) const FORM_VALUE: u16 = 0x0002;
+    /// Offset of `zeros_first` (`bytes[39]`). Spec §Extrusion feature objects.
+    pub(crate) const ZEROS_FIRST: usize = 6;
+    /// Offset of `ff_run` (`bytes[16]`). Spec §Extrusion feature objects.
+    pub(crate) const FF_RUN: usize = 45;
+    /// Offset of `zeros_second` (`bytes[20]`). Spec §Extrusion feature objects.
+    pub(crate) const ZEROS_SECOND: usize = 61;
+    /// Offset of `version` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const VERSION: usize = 81;
+    /// Offset of `feature` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FEATURE: usize = 85;
 }
 
 /// Byte offsets for the `block_definition_identity` record.
@@ -6083,12 +6072,8 @@ pub(crate) mod sketch_pattern_reference_tail {
     pub(crate) const KIND: usize = 12;
     /// Offset of `separator` (`u16`, little-endian). Spec §Extrusion feature objects.
     pub(crate) const SEPARATOR: usize = 16;
-    /// Offset of `x` (`f64`, little-endian). Spec §Extrusion feature objects.
-    pub(crate) const X: usize = 18;
-    /// Offset of `y` (`f64`, little-endian). Spec §Extrusion feature objects.
-    pub(crate) const Y: usize = 26;
-    /// Offset of `z` (`f64`, little-endian). Spec §Extrusion feature objects.
-    pub(crate) const Z: usize = 34;
+    /// Offset of `point` (`f64[3]`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const POINT: usize = 18;
     /// Offset of `zero_tail` (`bytes[12]`). Spec §Extrusion feature objects.
     pub(crate) const ZERO_TAIL: usize = 42;
 }

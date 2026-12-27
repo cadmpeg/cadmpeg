@@ -2,7 +2,6 @@
 //! Component placements that an assembly solves for its flexible instances,
 //! read from the display data (`docs/formats/sldprt.md` §11.6).
 
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
@@ -10,8 +9,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
 use crate::framed_string::{string_at, MARKER as STRING_MARKER};
+use crate::stored::NATIVE_TO_IR;
 
-use super::{instance_name, placement, Model, Walk, METRES_TO_MILLIMETRES};
+use super::{instance_name, placement, Model, Walk};
 
 pub(super) const DISPLAY_SECTION: &str = "Contents/DisplayLists";
 const INSTANCE_CLASSES: [&[u8]; 2] = [b"uoTempSubAssemblySHDData_c", b"uoTempAssemblySHDData_c"];
@@ -41,14 +41,7 @@ impl DisplayPlacements {
                 continue;
             };
             ctx.charge_entities(1, "read SolidWorks display instance placement")?;
-            match records.entry(path) {
-                Entry::Vacant(entry) => {
-                    entry.insert(Some(pose));
-                }
-                Entry::Occupied(mut entry) => {
-                    entry.insert(None);
-                }
-            }
+            cadmpeg_core::decode::insert_unique(&mut records, path, pose);
         }
         Ok(Self { records })
     }
@@ -119,7 +112,7 @@ fn record_placement(view: &mut View<'_>) -> Option<Transform> {
         _ => return None,
     }
     for row in &mut rows {
-        *row.get_mut(3)? = view.f64_le()? * METRES_TO_MILLIMETRES;
+        *row.get_mut(3)? = view.f64_le()? * NATIVE_TO_IR;
     }
     let scale = view.f64_le()?;
     if scale.to_bits() != 1.0_f64.to_bits() {

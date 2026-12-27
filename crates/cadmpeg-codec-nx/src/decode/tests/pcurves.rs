@@ -45,9 +45,9 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
         let sphere = mint::<SurfaceId>("test:model:entity#nx:test:sphere");
         let torus = mint::<SurfaceId>("test:model:entity#nx:test:torus");
         ir.geometry.surfaces.extend([
-            Surface {
-                id: cone.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+            Surface::new(
+                cone.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
                     cadmpeg_ir::geometry::analytic::ConeSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -58,11 +58,10 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
-            Surface {
-                id: sphere.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
+            ),
+            Surface::new(
+                sphere.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
                     cadmpeg_ir::geometry::analytic::SphereSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -71,11 +70,10 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
-            Surface {
-                id: torus.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+            ),
+            Surface::new(
+                torus.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
                     cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -85,13 +83,12 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
+            ),
         ]);
         let plane = mint::<SurfaceId>("test:model:entity#nx:test:plane");
-        ir.geometry.surfaces.push(Surface {
-            id: plane.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            plane.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 1.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -99,16 +96,14 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let cone_ellipse = mint::<CurveId>("test:model:entity#nx:test:cone-ellipse");
         let sphere_circle = mint::<CurveId>("test:model:entity#nx:test:sphere-circle");
         let torus_circle = mint::<CurveId>("test:model:entity#nx:test:torus-circle");
         ir.geometry.curves.extend([
-            Curve {
-                parameter_range: None,
-                id: cone_ellipse.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
+            Curve::new(
+                cone_ellipse.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
                     cadmpeg_ir::geometry::analytic::EllipseCurve::try_new(
                         Point3::new(0.0, 0.0, 1.0),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -118,12 +113,10 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
-            Curve {
-                parameter_range: None,
-                id: sphere_circle.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            ),
+            Curve::new(
+                sphere_circle.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                     cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                         Point3::new(0.0, 0.0, 1.0),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -132,12 +125,10 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
-            Curve {
-                parameter_range: None,
-                id: torus_circle.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            ),
+            Curve::new(
+                torus_circle.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                     cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                         Point3::new(3.0, 0.0, 0.0),
                         Vector3::new(0.0, -1.0, 0.0),
@@ -146,8 +137,7 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
+            ),
         ]);
 
         let range = [0.0, std::f64::consts::TAU];
@@ -247,21 +237,22 @@ fn analytic_closed_isocurves_retain_the_native_full_turn() {
             None,
         ));
         ir.geometry.vertices.push(Vertex {
-            id: vertex.clone(),
-            point,
             tolerance: Some(
                 cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                     .expect("positive finite tolerance"),
             ),
+            ..Vertex::new(vertex.clone(), point)
         });
         ir.geometry.edges.push(Edge {
-            id: mint::<EdgeId>("test:model:entity#nx:test:closed-edge"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(sphere_circle)),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
             tolerance: Some(
                 cadmpeg_ir::scalar::PositiveLength::new(EPS_TOPOLOGY_TOLERANCE)
                     .expect("positive finite tolerance"),
             ),
+            ..Edge::new(
+                mint::<EdgeId>("test:model:entity#nx:test:closed-edge"),
+                cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(sphere_circle)),
+            )
         });
 
         let procedural_start = ir.geometry.procedural_curves.len();
@@ -370,10 +361,9 @@ fn boundary_pcurve_requires_an_affine_carrier_witness() {
         let mut ir = CadIr::empty();
         let curve = mint::<CurveId>("test:model:entity#nx:test:bowed-boundary-curve");
         let surface = mint::<SurfaceId>("test:model:entity#nx:test:boundary-plane");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 NurbsCurve::from_lanes(
                     2,
                     vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
@@ -387,11 +377,10 @@ fn boundary_pcurve_requires_an_affine_carrier_witness() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ));
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -399,8 +388,7 @@ fn boundary_pcurve_requires_an_affine_carrier_witness() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
 
         assert!(exact_boundary_pcurve(
             geometry_ctx,
@@ -454,10 +442,9 @@ fn assert_wide_boundary_pcurve(
             .expect("identity grammar");
         let surface = SurfaceId::mint(format!("test:model:entity#nx:test:wide-{surface_name}"))
             .expect("identity grammar");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 NurbsCurve::from_lanes(
                     1,
                     vec![-f64::MAX, -f64::MAX, f64::MAX, f64::MAX],
@@ -467,13 +454,10 @@ fn assert_wide_boundary_pcurve(
                 )
                 .expect("finite wide boundary curve"),
             )),
-            source_object: None,
-        });
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry,
-            source_object: None,
-        });
+        ));
+        ir.geometry
+            .surfaces
+            .push(Surface::new(surface.clone(), geometry));
 
         let Some(PcurveGeometry::Nurbs { nurbs }) = exact_boundary_pcurve(
             geometry_ctx,
@@ -519,9 +503,9 @@ fn rational_generator_does_not_get_an_affine_boundary_certificate() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = CadIr::empty();
         let surface = mint::<SurfaceId>("test:model:entity#nx:test:rational-generator-cylinder");
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -530,8 +514,7 @@ fn rational_generator_does_not_get_an_affine_boundary_certificate() {
                 )
                 .expect("finite cylinder"),
             )),
-            source_object: None,
-        });
+        ));
         let rational = PcurveGeometry::Nurbs {
             nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
                 1,
@@ -567,10 +550,9 @@ fn boundary_pcurve_accepts_a_certified_affine_nurbs_boundary() {
         let mut ir = CadIr::empty();
         let curve = mint::<CurveId>("test:model:entity#nx:test:affine-nurbs-boundary-curve");
         let surface = mint::<SurfaceId>("test:model:entity#nx:test:affine-nurbs-boundary-surface");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -580,13 +562,10 @@ fn boundary_pcurve_accepts_a_certified_affine_nurbs_boundary() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: affine_nurbs_surface(0.0),
-            source_object: None,
-        });
+        ));
+        ir.geometry
+            .surfaces
+            .push(Surface::new(surface.clone(), affine_nurbs_surface(0.0)));
 
         assert!(matches!(exact_boundary_pcurve(geometry_ctx,
                 &ir,
@@ -789,9 +768,9 @@ fn pcurve_edge_admission_fails_closed_when_the_geometry_slice_is_empty() {
         let end_vertex = mint::<VertexId>("test:model:entity#nx:test:budget-end-vertex");
         let edge = mint::<EdgeId>("test:model:entity#nx:test:budget-edge");
         let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -799,8 +778,7 @@ fn pcurve_edge_admission_fails_closed_when_the_geometry_slice_is_empty() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         ir.geometry.points.extend([
             Point::new(
                 start_point.clone(),
@@ -816,25 +794,18 @@ fn pcurve_edge_admission_fails_closed_when_the_geometry_slice_is_empty() {
             ),
         ]);
         ir.geometry.vertices.extend([
-            Vertex {
-                id: start_vertex.clone(),
-                point: start_point,
-                tolerance: None,
-            },
-            Vertex {
-                id: end_vertex.clone(),
-                point: end_point,
-                tolerance: None,
-            },
+            Vertex::new(start_vertex.clone(), start_point),
+            Vertex::new(end_vertex.clone(), end_point),
         ]);
         ir.geometry.edges.push(Edge {
-            id: edge.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 start_vertex,
                 end_vertex,
             )),
-            tolerance: None,
+            ..Edge::new(
+                edge.clone(),
+                cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
+            )
         });
         let index = cadmpeg_ir::index::ModelIndex::build(&ir);
         let budget =
@@ -1260,11 +1231,9 @@ fn nurbs_blend_contact_requires_the_declared_radius_shell() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = CadIr::empty();
         let surface = mint::<SurfaceId>("test:model:entity#nx:test:contact-support");
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: affine_nurbs_surface(0.0),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(Surface::new(surface.clone(), affine_nurbs_surface(0.0)));
         let center = Point3::new(1.2, 0.7, 2.0);
 
         let direction = surface_contact_direction(geometry_ctx, &ir, &surface, center, 2.0, 0)
@@ -1284,10 +1253,9 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = CadIr::empty();
         let curve_id = mint::<CurveId>("nx:test:curve#0");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -1297,22 +1265,12 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let procedural = ProceduralCurve::new(
             mint::<ProceduralCurveId>("nx:test:intersection#0"),
             ProceduralCurveDefinition::Intersection {
                 context: IntcurveSupportContext::try_new(
-                    [
-                        IntcurveSupportSide {
-                            surface: None,
-                            pcurve: None,
-                        },
-                        IntcurveSupportSide {
-                            surface: None,
-                            pcurve: None,
-                        },
-                    ],
+                    [IntcurveSupportSide::new(), IntcurveSupportSide::new()],
                     [0.0, 1.0],
                     [Vec::new(), Vec::new(), Vec::new()],
                 )
@@ -1347,34 +1305,27 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
         let start = mint::<VertexId>("nx:test:vertex#0");
         let end = mint::<VertexId>("nx:test:vertex#1");
         ir.geometry.vertices.extend([
-            Vertex {
-                id: start.clone(),
-                point: start_point,
-                tolerance: None,
-            },
-            Vertex {
-                id: end.clone(),
-                point: end_point,
-                tolerance: None,
-            },
+            Vertex::new(start.clone(), start_point),
+            Vertex::new(end.clone(), end_point),
         ]);
         let edge = mint::<EdgeId>("nx:test:edge#0");
         ir.geometry.edges.push(Edge {
-            id: edge.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id.clone())),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 start.clone(),
                 end.clone(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                edge.clone(),
+                cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(curve_id.clone())),
+            )
         });
         let support = mint::<SurfaceId>("nx:test:surface-support#0");
         let surface = mint::<SurfaceId>("nx:test:surface#0");
         let construction = mint::<ProceduralSurfaceId>("nx:test:surface-offset#0");
         ir.geometry.surfaces.extend([
-            Surface {
-                id: support.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            Surface::new(
+                support.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.0),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -1382,16 +1333,14 @@ fn edge_incidence_uses_only_declared_tolerances_at_large_scale() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
-            Surface {
-                id: surface.clone(),
-                geometry: SurfaceGeometry::Procedural {
+            ),
+            Surface::new(
+                surface.clone(),
+                SurfaceGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
                 },
-                source_object: None,
-            },
+            ),
         ]);
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             construction,
@@ -1448,10 +1397,9 @@ fn an_edge_endpoint_within_the_document_tolerance_keeps_its_curve_range() {
     crate::test_support::with_decode_context(|geometry_ctx| {
         let mut ir = CadIr::empty();
         let curve_id = mint::<CurveId>("nx:test:curve#0");
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
                 NurbsCurve::from_lanes(
                     1,
                     vec![0.0, 0.0, 1.0, 1.0],
@@ -1461,8 +1409,7 @@ fn an_edge_endpoint_within_the_document_tolerance_keeps_its_curve_range() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let start_point = mint::<PointId>("nx:test:point#0");
         let end_point = mint::<PointId>("nx:test:point#1");
         ir.geometry.points.extend([
@@ -1482,16 +1429,8 @@ fn an_edge_endpoint_within_the_document_tolerance_keeps_its_curve_range() {
         let start = mint::<VertexId>("nx:test:vertex#0");
         let end = mint::<VertexId>("nx:test:vertex#1");
         ir.geometry.vertices.extend([
-            Vertex {
-                id: start.clone(),
-                point: start_point,
-                tolerance: None,
-            },
-            Vertex {
-                id: end.clone(),
-                point: end_point,
-                tolerance: None,
-            },
+            Vertex::new(start.clone(), start_point),
+            Vertex::new(end.clone(), end_point),
         ]);
         assert_eq!(
             orient_edge_range(geometry_ctx, &ir, &curve_id, [0.0, 1.0], &start, &end, None)
@@ -1532,16 +1471,14 @@ fn boundary_coincidence_is_certified_between_uniform_samples() {
             .unwrap()
         };
         ir.geometry.surfaces.extend([
-            Surface {
-                id: surfaces[0].clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface())),
-                source_object: None,
-            },
-            Surface {
-                id: surfaces[1].clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface())),
-                source_object: None,
-            },
+            Surface::new(
+                surfaces[0].clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface())),
+            ),
+            Surface::new(
+                surfaces[1].clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface())),
+            ),
         ]);
         let pcurve = PcurveGeometry::Line(
             cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(

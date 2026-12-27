@@ -30,7 +30,7 @@ use crate::scalar::Fraction;
 use crate::transform::Transform;
 
 /// A configuration of a scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -95,6 +95,8 @@ pub struct DesignConfiguration {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(DesignConfiguration, DesignConfiguration, id);
+
 impl DesignConfiguration {
     pub(crate) fn states_nothing(&self) -> bool {
         self.overrides == Overrides::default()
@@ -130,7 +132,7 @@ impl DesignConfiguration {
 }
 
 /// A configuration and those it inherits from (§5.11, Resolution).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, cadmpeg_derive::New)]
 pub struct ConfigurationChain<'a> {
     /// The configuration, then its parent, and so on.
     pub levels: Vec<&'a DesignConfiguration>,
@@ -339,7 +341,7 @@ impl<'a, 'f> ParameterCaches<'a, 'f> {
 }
 
 /// A configuration's or an arrangement's own values.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -363,7 +365,7 @@ pub struct Overrides {
 /// A configuration's own values of a definition's identity fields. A `None`
 /// field leaves the resolved value, and an absent `bom_properties` key leaves
 /// that property's resolved value.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -437,7 +439,7 @@ pub enum PartNumber {
 
 /// A configuration's value of one parameter. It states at least one of
 /// `expression` and `value`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -461,7 +463,7 @@ pub struct ParameterOverride {
 
 /// A configuration's state of one feature. It states at least one of its
 /// fields.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -484,7 +486,7 @@ pub struct FeatureStateOverride {
 }
 
 /// A configuration's state of one occurrence.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -552,7 +554,7 @@ pub struct OccurrenceOverride {
 }
 
 /// A material that overrides the base material in a configuration.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -587,7 +589,7 @@ pub enum MaterialRef {
 }
 
 /// A named entry point into a scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -608,9 +610,11 @@ pub struct Publication {
     pub target: Option<Picked>,
 }
 
+arena_record!(Publication, DesignPublication, id);
+
 /// A named set of overrides of a scope's occurrences, constraint values, and
 /// display that the user activates independently of a configuration.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -668,6 +672,8 @@ pub struct Arrangement {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(Arrangement, DesignArrangement, id);
+
 impl Arrangement {
     pub(crate) fn replaces(&self, other: &Self) -> bool {
         self.kind.is_some() && self.kind == other.kind
@@ -701,7 +707,7 @@ pub enum ArrangementKind {
 }
 
 /// An instance's appearance and transparency in an arrangement.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -739,7 +745,7 @@ pub struct InstanceAppearance {
 
 /// A move of the instances it lists in an arrangement: a `Translate` or
 /// `Rotate` step (§6.5).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

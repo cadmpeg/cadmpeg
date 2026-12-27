@@ -3,8 +3,8 @@
 //! and transforms.
 
 use crate::ids::{brep_id, IdFormat};
-use crate::nurbs::reader::LEN_TO_MM;
 use crate::sab::{Record, Token};
+use crate::units::LEN_TO_MM;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::ids::{AttributeId, IdentityComponent, UnknownId};
 use cadmpeg_ir::topology::Color;
@@ -35,7 +35,7 @@ pub(crate) fn attribute_chain<'r>(
     let mut next = Some(first);
     let mut inline = [0_i64; INLINE];
     let mut given = 0_usize;
-    let mut overflow = super::FastSet::<i64>::default();
+    let mut overflow = crate::fast_hash::FastSet::<i64>::default();
     std::iter::from_fn(move || {
         let current = next.take()?;
         if inline[..given.min(INLINE)].contains(&current)
@@ -149,13 +149,18 @@ pub fn attribute_owner(record: &Record) -> Option<i64> {
 /// The numeric record-index key of an attribute id
 /// (`<format>:brep:attribute#<index>`), used to key records derived from that
 /// attribute.
+#[inline]
 pub fn attribute_key(attribute: &SourceAttribute) -> &str {
-    attribute
-        .id
-        .as_str()
-        .rsplit('#')
-        .next()
-        .unwrap_or(attribute.id.as_str())
+    let s = attribute.id.as_str();
+    let bytes = s.as_bytes();
+    let mut i = bytes.len();
+    while i > 0 {
+        i -= 1;
+        if bytes[i] == b'#' {
+            return &s[i + 1..];
+        }
+    }
+    s
 }
 
 pub(super) fn source_attribute(
@@ -175,10 +180,12 @@ pub(super) fn source_attribute(
         values.push(Some(value));
     }
     Ok(SourceAttribute {
-        id: brep_id!(format, AttributeId, "attribute", record.index),
-        target: target.into(),
-        name: record.name.clone(),
         values,
+        ..SourceAttribute::new(
+            brep_id!(format, AttributeId, "attribute", record.index),
+            target.into(),
+            record.name.clone(),
+        )
     })
 }
 

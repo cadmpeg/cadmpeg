@@ -2,7 +2,7 @@
 //! Counted fixed-width lists and the IGES 5.3 §2.2.3 defaulted final item.
 
 use super::tests::integer_parameter_record;
-use super::{DefaultTailCount, ParameterRecord};
+use super::{CountedList, DefaultTailCount, ParameterRecord};
 
 fn counted_record_with_suffix(
     declared: usize,
@@ -29,11 +29,7 @@ fn a_complete_item_before_a_partial_item_admits_both() {
     });
 
     assert_eq!(
-        record.items_before_default_tail_at(2, stride, record.parameter_end()),
-        Some(2)
-    );
-    assert_eq!(
-        record.count_with_stride_before_default_tail(1, stride, record.parameter_end()),
+        record.counted(CountedList::after(1, stride), record.parameter_end()),
         DefaultTailCount::Held(2)
     );
 }
@@ -46,11 +42,7 @@ fn a_list_that_a_suffix_follows_holds_only_its_complete_items() {
     let complete = (stride + 9) / stride;
 
     assert_eq!(
-        record.items_before_default_tail_at(2, stride, list_end),
-        Some(complete)
-    );
-    assert_eq!(
-        record.count_with_stride_before_default_tail(1, stride, list_end),
+        record.counted(CountedList::after(1, stride), list_end),
         DefaultTailCount::Overdeclared(super::OverdeclaredCount {
             declared,
             present: complete
@@ -59,11 +51,7 @@ fn a_list_that_a_suffix_follows_holds_only_its_complete_items() {
 
     let (exact, exact_end) = counted_record_with_suffix(1, stride, 2);
     assert_eq!(
-        exact.items_before_default_tail_at(2, stride, exact_end),
-        Some(1)
-    );
-    assert_eq!(
-        exact.count_with_stride_before_default_tail(1, stride, exact_end),
+        exact.counted(CountedList::after(1, stride), exact_end),
         DefaultTailCount::Held(1)
     );
 }
@@ -74,4 +62,22 @@ fn a_bounded_count_rejects_a_product_that_overflows_without_panicking() {
 
     assert_eq!(record.count_with_stride_before(1, 7, 4), None);
     assert_eq!(record.count_with_stride_before(1, 1, 4), None);
+}
+
+#[test]
+fn a_list_that_starts_past_the_end_of_its_record_holds_no_item() {
+    let declared = |count| integer_parameter_record(1, &[0, count, 0]);
+    let list = CountedList::after(1, 1).at(6);
+
+    for list in [list, list.whole()] {
+        assert_eq!(
+            declared(2).counted(list, 3),
+            DefaultTailCount::Overdeclared(super::OverdeclaredCount {
+                declared: 2,
+                present: 0
+            })
+        );
+        assert_eq!(declared(0).counted(list, 3), DefaultTailCount::Held(0));
+        assert_eq!(declared(2).counted(list, 1), DefaultTailCount::Unreadable);
+    }
 }

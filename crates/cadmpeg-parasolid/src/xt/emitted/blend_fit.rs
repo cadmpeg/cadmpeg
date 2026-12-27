@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::nurbs::{bezier::value, NurbsSurface};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::minimum::{self, Minimum};
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::Point3;
@@ -1347,6 +1347,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                 seed,
                 &mut span_hint,
                 true,
+                super::evaluate::CollapsedNormal::Shared,
             ))?;
         let mut seeds = self.nurbs_seeds.borrow_mut();
         if let Some((_, slot, hint_slot)) =

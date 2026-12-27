@@ -31,7 +31,7 @@ use cadmpeg_ir::design::evaluation::{
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
-use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NameEntry, NativeName, NativeNameValue, TopoName};
 use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchEntity};
 use cadmpeg_ir::design::parameter::DesignParameter;
@@ -47,8 +47,9 @@ use cadmpeg_parasolid::records::PrimaryRecords;
 use cadmpeg_parasolid::xt::emitted::replay_solves::{ReplaySolves, StateBaseline};
 
 use super::{resolved_stateless, state_records, take_state, topology_ids, topology_len, Scope};
+use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::brep::attrib::NativeIdentity;
-use crate::container::{contains_ascii_case_insensitive, ContainerScan, Section};
+use crate::container::{ContainerScan, Section};
 use crate::design_v11::break_corner::{carriers, prove, Carrier, JoinedCorners};
 use crate::design_v11::edge_flange::length_of;
 use crate::design_v11::names::{Names, Persistent};
@@ -56,6 +57,7 @@ use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::resolved_features::hops::face_list_prefix;
 use crate::rollback::{StoredMarks, StoredSite};
+use crate::sole::sole;
 
 use self::hole_start::CurrentFaces;
 use self::join::{FeatureIndex, Joined, Prefix};
@@ -88,6 +90,9 @@ pub(in crate::design_v11) struct Between {
     pub(in crate::design_v11) corners_unproven: BTreeMap<FeatureId, &'static str>,
     pub(in crate::design_v11) regions: Vec<Regions>,
     pub(in crate::design_v11) hole_start_carriers: Vec<HoleStartCarriers>,
+    /// The features whose input state another configuration stores too. None of them takes an
+    /// entity of the active state.
+    pub(in crate::design_v11) stored_elsewhere: HashSet<FeatureId>,
 }
 
 struct CornerSolid {
@@ -178,7 +183,15 @@ impl Between {
         self.corner_solids.clear();
     }
 
-    fn settle(&mut self, active: Option<&ConfigurationId>, others: &[Evaluation]) {
+    /// Drops what the pass resolved in a state that another configuration stores too. `inputs` holds
+    /// the features whose input state another configuration stores, which can stand after another
+    /// feature there.
+    fn settle(
+        &mut self,
+        active: Option<&ConfigurationId>,
+        others: &[Evaluation],
+        inputs: &HashSet<FeatureId>,
+    ) {
         let elsewhere = others
             .iter()
             .chain(&self.evaluations)
@@ -187,7 +200,7 @@ impl Between {
             .map(|evaluation| &evaluation.of)
             .collect::<HashSet<_>>();
         self.resolved.retain_mut(|resolved| {
-            if !elsewhere.contains(&resolved.at) {
+            if !elsewhere.contains(&resolved.at) && !inputs.contains(&resolved.feature) {
                 return true;
             }
             let Some((operation, derived)) = resolved.geometry_only.take() else {
@@ -205,9 +218,16 @@ impl Between {
             .collect::<HashSet<_>>();
         self.blend_unavailable
             .retain(|entry| entry.from_active || !active_failures.contains(&entry.feature));
+        // The regions come from the state after the feature.
         self.regions.retain(|entry| !elsewhere.contains(&entry.at));
+        self.stored_elsewhere.clone_from(inputs);
+        let starts = self.hole_start_carriers.iter();
+        let starts = starts.filter(|entry| elsewhere.contains(&entry.at));
+        self.stored_elsewhere
+            .extend(starts.map(|entry| entry.feature.clone()));
+        let stored = &self.stored_elsewhere;
         self.hole_start_carriers
-            .retain(|entry| !elsewhere.contains(&entry.at));
+            .retain(|entry| !stored.contains(&entry.feature));
         let mut annotations = AnnotationBuilder::resume(std::mem::take(&mut self.annotations));
         for resolved in &self.resolved {
             for field in &resolved.derived {
@@ -222,6 +242,26 @@ impl Between {
         }
         self.annotations = annotations.build();
     }
+}
+
+/// Those of `features`, each with whether it is stateless, whose input state is in `states`. The
+/// state before a feature stands after the last feature before it that is not stateless.
+fn stored_inputs<'a>(
+    timeline: &ContainerId,
+    features: &[(&'a FeatureId, bool)],
+    states: &HashSet<&Evaluated>,
+) -> impl Iterator<Item = &'a FeatureId> {
+    let mut input = Evaluated::State(Position::Start(timeline.clone()));
+    let mut stored = Vec::new();
+    for &(feature, stateless) in features {
+        if states.contains(&input) {
+            stored.push(feature);
+        }
+        if !stateless {
+            input = Evaluated::State(Position::After(Member::Feature(feature.clone())));
+        }
+    }
+    stored.into_iter()
 }
 
 pub(in crate::design_v11) fn current_faces<'a>(
@@ -242,6 +282,7 @@ pub(in crate::design_v11) fn current_faces<'a>(
 pub(in crate::design_v11) fn apply_plane_starts(
     features: &mut [Feature],
     starts: &[HoleStartCarriers],
+    elsewhere: &HashSet<FeatureId>,
     current: &CurrentFaces<'_>,
     sketches: &[Sketch],
     entities: &[SketchEntity<Planar>],
@@ -253,7 +294,7 @@ pub(in crate::design_v11) fn apply_plane_starts(
             faces: &start.faces,
         })
         .collect::<Vec<_>>();
-    hole_start::apply_plane_starts(features, &carriers, current, sketches, entities)
+    hole_start::apply_plane_starts(features, &carriers, elsewhere, current, sketches, entities)
 }
 
 pub(in crate::design_v11) fn apply_radius_laws(
@@ -509,7 +550,7 @@ pub(in crate::design_v11) fn states(
         }
         if let Some(feature) = joined.tip.take() {
             evaluation.of = Evaluated::State(Position::After(Member::Feature(feature)));
-        } else if let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of {
+        } else if let Some(feature) = evaluation.of.state().and_then(Position::feature) {
             joined.states.retain(|_, earlier| {
                 if earlier == feature {
                     joined.unread.feature(
@@ -543,7 +584,25 @@ pub(in crate::design_v11) fn states(
         current_carriers.as_deref(),
         &scope.resolver.design.parameters,
     );
-    between.settle(scope.active, latest.evaluations);
+    let mut stored = BTreeMap::<_, HashSet<_>>::new();
+    for evaluation in latest.evaluations.iter().chain(&between.evaluations) {
+        let configuration = evaluation.configuration.as_ref();
+        if configuration != scope.active && evaluation.content.is_some() {
+            let states = stored.entry(configuration).or_default();
+            states.insert(&evaluation.of);
+        }
+    }
+    let mut inputs = HashSet::new();
+    for (configuration, states) in stored {
+        let features = scope.features.iter();
+        let features = features.map(|feature| {
+            let stateless = resolved_stateless(scope.resolver, feature, configuration)?;
+            Ok((&feature.id, stateless))
+        });
+        let features = features.collect::<Result<Vec<_>, CodecError>>()?;
+        inputs.extend(stored_inputs(scope.timeline, &features, &states).cloned());
+    }
+    between.settle(scope.active, latest.evaluations, &inputs);
     between.records += between
         .evaluations
         .iter()
@@ -578,7 +637,7 @@ fn configuration_site<'a>(
             ))
         })
     };
-    let mut matches = partitions().filter(|(section, indexed)| {
+    let matches = partitions().filter(|(section, indexed)| {
         if records.bodies.is_empty() {
             *indexed
         } else {
@@ -589,10 +648,7 @@ fn configuration_site<'a>(
                 .all(|body| body.id.as_str().ends_with(&tail))
         }
     });
-    let site = matches
-        .next()
-        .filter(|_| matches.next().is_none())
-        .map(|(section, _)| section);
+    let site = sole(matches).map(|(section, _)| section);
     let has_unjoined_history = site.is_none()
         && partitions().any(|(section, indexed)| {
             let key = section.site_key();
@@ -931,14 +987,9 @@ impl Reader<'_, '_> {
                 output,
             )
         };
-        if available > 0 {
-            let pool_workers = requested.min(available);
-            return cadmpeg_core::parallelism::join_pool(pool_workers, &worker_task, || {
-                run_driver(scout)
-            });
-        }
+        // Tests that run side by side share the pool, so it can be empty.
         #[cfg(test)]
-        if cadmpeg_core::parallelism() == 1 {
+        if available < requested {
             return std::thread::scope(|scope| {
                 for _ in 0..requested {
                     if std::thread::Builder::new()
@@ -949,6 +1000,12 @@ impl Reader<'_, '_> {
                         break;
                     }
                 }
+                run_driver(scout)
+            });
+        }
+        if available > 0 {
+            let pool_workers = requested.min(available);
+            return cadmpeg_core::parallelism::join_pool(pool_workers, &worker_task, || {
                 run_driver(scout)
             });
         }
@@ -1124,7 +1181,8 @@ impl Reader<'_, '_> {
                     .extend(found.hole_start_carriers);
                 output.between.corner_solids.extend(found.corner_solids);
             }
-            let mut held = HashSet::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
+            let mut held =
+                HashSet::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default());
             topology_ids(&content.delta.records, |record| {
                 held.insert(record.as_str());
             });
@@ -1138,13 +1196,14 @@ impl Reader<'_, '_> {
                 "admit SLDPRT stored state records",
             )?;
             output.between.evaluations.push(Evaluation {
-                id,
-                scope: self.definition.clone(),
                 configuration: end.configuration.cloned(),
-                of: Evaluated::State(Position::After(Member::Feature(feature))),
-                status: end.status,
                 content: Some(content),
-                native_ref: None,
+                ..Evaluation::new(
+                    id,
+                    self.definition.clone(),
+                    Evaluated::State(Position::After(Member::Feature(feature))),
+                    end.status,
+                )
             });
         }
         joined.refuse("the replay does not reach their mark");
@@ -1369,18 +1428,18 @@ fn read_state_written(
     mark: u32,
     prefix: &Prefix,
 ) -> Result<ReadResult, TransmitError> {
-    let decoded = match crate::decode::replayed_states::decode_written_state(
+    let decoded = match crate::design_v11::replayed_states::decode_written_state(
         ctx,
         site.section,
         site.qualifier.as_deref(),
         written,
         solves,
     ) {
-        Ok(crate::decode::replayed_states::WrittenState::State(Ok(decoded))) => *decoded,
-        Ok(crate::decode::replayed_states::WrittenState::State(Err(reason))) => {
+        Ok(crate::design_v11::replayed_states::WrittenState::State(Ok(decoded))) => *decoded,
+        Ok(crate::design_v11::replayed_states::WrittenState::State(Err(reason))) => {
             return Ok(Ok(Err(reason)))
         }
-        Ok(crate::decode::replayed_states::WrittenState::Reframe) => {
+        Ok(crate::design_v11::replayed_states::WrittenState::Reframe) => {
             return Err(TransmitError::Reframe)
         }
         Err(error) => return Ok(Err(error)),
@@ -1400,7 +1459,10 @@ fn read_state_written(
         |id| prefix.includes(mark, id),
     );
     Ok(Ok(Ok(Read {
-        held: HeldState { records, names },
+        held: HeldState {
+            names,
+            ..HeldState::new(records)
+        },
         faces: decoded.faces,
         annotations: decoded.annotations,
         losses: decoded.losses,

@@ -81,12 +81,10 @@ fn a_retained_reversed_edge_writes_its_curve_reversed() {
         let mut source_less = into_source_less(decode_full_smbh(&synthetic_geometry_smbh()));
         let curve = CurveId::mint(format!("generated:test:{name}#0")).unwrap();
         let expected = CurveGeometry::Solved(geometry);
-        source_less.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: expected.clone(),
-            source_object: None,
-        });
+        source_less
+            .geometry
+            .curves
+            .push(Curve::new(curve.clone(), expected.clone()));
         source_less.geometry.edges[0].carrier = EdgeCarrier::new(Some(curve), Some(range)).unwrap();
         let edge = source_less.geometry.edges[0].id.clone();
         {

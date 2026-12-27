@@ -37,11 +37,10 @@ fn saved_spline_definition() -> crate::feature::definitions::FeatureDefinition {
 }
 
 fn saved_spline_curve() -> Curve {
-    Curve {
-        parameter_range: None,
-        id: CurveId::mint("creo:featdefs:saved_spline_curve#40:1".to_string())
+    Curve::new(
+        CurveId::mint("creo:featdefs:saved_spline_curve#40:1".to_string())
             .expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
@@ -51,8 +50,7 @@ fn saved_spline_curve() -> Curve {
             )
             .expect("valid saved-spline curve"),
         )),
-        source_object: None,
-    }
+    )
 }
 
 fn transfer_with_curve_count_and_scale(

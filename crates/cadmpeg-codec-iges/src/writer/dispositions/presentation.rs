@@ -68,15 +68,14 @@ pub(in crate::writer) fn losses(
         }
     }
     for binding in &ir.model.appearance_bindings {
-        let AppearanceTarget::Body(body) = &binding.target.entity else {
+        let Some(AppearanceTarget::Body(body)) = binding.target.current() else {
             continue;
         };
-        let names_body_color = binding.target.path.is_none()
-            && appearances
-                .bindings
-                .get(binding.id.as_str())
-                .map(String::as_str)
-                == Some(BINDING_COLOR)
+        let names_body_color = appearances
+            .bindings
+            .get(binding.id.as_str())
+            .map(String::as_str)
+            == Some(BINDING_COLOR)
             && bodies.get(body.as_str()).is_some_and(|body| {
                 body.color.is_some()
                     && ir

@@ -528,6 +528,19 @@ fn unbound_histories_loss(streams: &NamedRecords) -> Option<LossNote> {
 }
 
 const HEAVY_HISTORY_BYTES: u64 = 8 << 20;
+const HEAVY_OPEN_WS_BUDGET: u64 = 768 << 20;
+
+fn open_heavy_concurrency_cap(workers: usize, max_heavy_len: u64) -> usize {
+    if workers <= 1 {
+        return 1;
+    }
+    let ws_cap = max_heavy_len
+        .checked_mul(6)
+        .map(|ws| ws.max(64 << 20))
+        .and_then(|est_ws| usize::try_from(HEAVY_OPEN_WS_BUDGET / est_ws).ok())
+        .map_or(1, |n| n.clamp(2, 4));
+    (workers / 2).clamp(2, 4).min(workers).min(ws_cap)
+}
 
 fn decode_histories(
     ctx: &DecodeContext<'_>,
@@ -558,17 +571,27 @@ fn decode_histories(
         .map_or(0, |last| last + 1);
     let mut committed = 0;
     while committed < end {
-        let wave_end = if breps[committed].uncompressed_len >= HEAVY_HISTORY_BYTES {
-            committed + 1
-        } else {
-            let mut end_idx = committed + 1;
-            let max_end = (committed + WAVE_LIMIT).min(end);
-            while end_idx < max_end && breps[end_idx].uncompressed_len < HEAVY_HISTORY_BYTES {
-                end_idx += 1;
+        let max_end = (committed + WAVE_LIMIT).min(end);
+        let mut wave_end = committed;
+        let mut heavy_in_wave = 0_usize;
+        let mut max_heavy_len = 0_u64;
+        while wave_end < max_end {
+            let len = breps[wave_end].uncompressed_len;
+            if len >= HEAVY_HISTORY_BYTES {
+                let next_max = max_heavy_len.max(len);
+                let cap = open_heavy_concurrency_cap(workers, next_max);
+                if heavy_in_wave >= cap && wave_end > committed {
+                    break;
+                }
+                max_heavy_len = next_max;
+                heavy_in_wave += 1;
             }
-            end_idx
-        };
+            wave_end += 1;
+        }
         let wave = &breps[committed..wave_end];
+        let heavy_concurrent = open_heavy_concurrency_cap(workers, max_heavy_len);
+        let active_heavy = heavy_concurrent.min(heavy_in_wave).max(1);
+        let heavy_inner_workers = (workers / active_heavy).clamp(1, 8);
         let work_pool = Arc::new(AtomicWorkPool::new(budget.work, workers.min(wave.len())));
         let retained_pool = AtomicU64::new(budget.retained);
         let active_outer = AtomicUsize::new(0);
@@ -578,7 +601,7 @@ fn decode_histories(
             max_inflight_weight: Some(NORMAL_INFLIGHT),
         }
         .with_heavy_weight(HEAVY_HISTORY_BYTES);
-        schedule.max_heavy_concurrent = 1;
+        schedule.max_heavy_concurrent = heavy_concurrent;
         let runs = ctx.fork_each_with(
             schedule,
             wave,
@@ -592,7 +615,7 @@ fn decode_histories(
                 let mut retained = budget.retained;
                 let mut run = Histories::default();
                 let item_workers = if brep.uncompressed_len >= HEAVY_HISTORY_BYTES {
-                    workers
+                    heavy_inner_workers
                 } else if active < workers && remaining < workers {
                     (workers / active).clamp(1, 4)
                 } else {
@@ -1001,6 +1024,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         mut own_names,
         given_up: related_given_up,
         mut scope_histories,
+        mut inferred_histories,
         scope_history_losses,
         shell_wall_selections,
     } = extend_related_design_records(
@@ -1520,6 +1544,12 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 &scope_histories,
             );
             pre_group_losses.extend(fillet_bindings.notes);
+            inferred_histories.extend(
+                fillet_bindings
+                    .inferred_scope_histories
+                    .iter()
+                    .map(|(scope, _)| scope.clone()),
+            );
             scope_histories.extend(fillet_bindings.inferred_scope_histories);
             crate::history::fragment_fallback::apply(
                 &mut edge_groups.treatments,
@@ -1548,6 +1578,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
                 &ordinals,
                 &cadmpeg_f3d_native::records::bodies::by_entity::BodyRows::new(body_bindings_ref),
             );
+            // A derived base group is one feature.
+            for producer in &producers {
+                let mut group = producer.group.iter().flatten();
+                if group.any(|scope| inferred_histories.contains(&scope.id)) {
+                    inferred_histories.insert(producer.scope.id.clone());
+                }
+            }
             let bound_outputs = crate::history::feature_outputs::bind_source_outputs(
                 &producers,
                 asm_histories_mut,
@@ -1715,6 +1752,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
         sketch_entities: &sketches.entities,
         spatial_sketches: &sketches.spatial,
         spatial_sketch_entities: &sketches.spatial_entities,
+        histories: &design.asm_histories,
+        scope_histories: &scope_histories,
         linear_tolerance: geometry.tolerances.linear.get(),
         angular_tolerance: geometry.tolerances.angular.get(),
     };
@@ -2016,6 +2055,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     )?;
     let trimmed =
         crate::design::trimmed_regions::TrimmedRegions::within(geometry.tolerances.linear.get());
+    let selection_work = crate::design::geometry::ProfileGeometryWork::new();
     let mut selected = crate::history::swept_selections::read(
         (&extrusions, &targets),
         &revolutions,
@@ -2029,6 +2069,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             entities: &sketches.entities,
             trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
+            work: &selection_work,
         },
     );
     selected.drop_faces(|group| {
@@ -2074,6 +2115,8 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     );
     for scope in &mut design.design_parameter_scopes {
         scope.output_bodies = bound_outputs.bodies.remove(&scope.id).unwrap_or_default();
+        scope.unbound_outputs = bound_outputs.unbound.remove(&scope.id).unwrap_or_default();
+        scope.history_inferred = inferred_histories.contains(&scope.id);
         if timeline_scopes.contains(&scope.id) {
             continue;
         }
@@ -2135,8 +2178,10 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             entities: &sketches.entities,
             trimmed: &trimmed,
             linear_tolerance: geometry.tolerances.linear.get(),
+            work: &selection_work,
         },
     );
+    losses.extend(selection_work.losses());
     crate::history::binding_histories::bind_tail_history_sweep(
         ctx,
         crate::history::binding_histories::TailHistoryInputs {
@@ -2286,6 +2331,8 @@ struct RelatedDesignOutcome {
     own_names: Vec<crate::history::face_operand_history::OwnNameFace>,
     given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
     scope_histories: HashMap<String, String>,
+    /// The scopes whose history in `scope_histories` is an inference.
+    inferred_histories: std::collections::HashSet<String>,
     scope_history_losses: Vec<LossNote>,
     shell_wall_selections: Vec<crate::history::shell_walls::ShellWallSelection>,
 }
@@ -3111,7 +3158,10 @@ fn extend_related_design_records(
     profile_losses.extend(body_recipe_res?.into_iter().map(|(_, loss)| loss));
     design.design_edge_operands = edge_res?;
     let mut scope_history_losses = Vec::new();
-    let mut scope_histories = crate::history::scope_histories::bind_scope_histories(
+    let crate::history::scope_histories::ScopeHistories {
+        bound: mut scope_histories,
+        inferred: mut inferred_histories,
+    } = crate::history::scope_histories::read_scope_histories(
         &design.design_parameter_scopes,
         &prereqs.design_body_bindings,
         &design.design_body_recipe_operands,
@@ -3137,6 +3187,7 @@ fn extend_related_design_records(
         },
         &mut scope_histories,
     );
+    inferred_histories.extend(lineage_scopes.iter().cloned());
     crate::history::selection::bind_circular_pattern_axes(
         &mut design.design_parameter_scopes,
         &design.asm_histories,
@@ -3289,6 +3340,7 @@ fn extend_related_design_records(
         &design.design_parameter_scopes,
         crate::design::decode::operands::datum_inputs::DatumInputRecords {
             headers: &design.design_record_headers,
+            groups: &design.design_construction_operand_groups,
             recipes: &prereqs.construction_recipes,
             sketch_points,
             types: &prereqs.design_types,
@@ -3384,6 +3436,7 @@ fn extend_related_design_records(
         own_names: face_history_losses.own_names,
         given_up,
         scope_histories,
+        inferred_histories,
         scope_history_losses,
         shell_wall_selections,
     })

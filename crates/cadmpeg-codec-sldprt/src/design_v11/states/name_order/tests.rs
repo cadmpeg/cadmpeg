@@ -43,6 +43,7 @@ fn entry(name: Option<TopoName>) -> NameEntry {
             codec: cadmpeg_ir::codec_id!("sldprt"),
             value: NativeNameValue::Integers(vec![1, 2, 3]),
         }),
+        ..NameEntry::new()
     }
 }
 
@@ -138,11 +139,6 @@ fn state_after(
     names: BTreeMap<EntityRef, Option<NameEntry>>,
 ) -> Evaluation {
     Evaluation {
-        id: mint::<EvaluationId>(&format!("sldprt:model:evaluation#{key}")),
-        scope: ir.design.scopes[0].definition.clone(),
-        configuration: None,
-        of: Evaluated::State(Position::After(Member::Feature(after.clone()))),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base,
             delta: StateDelta {
@@ -150,7 +146,12 @@ fn state_after(
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            mint::<EvaluationId>(&format!("sldprt:model:evaluation#{key}")),
+            ir.design.scopes[0].definition.clone(),
+            Evaluated::State(Position::After(Member::Feature(after.clone()))),
+            EvaluationStatus::Current,
+        )
     }
 }
 

@@ -21,14 +21,18 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
-use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::feature::{
+    Feature, FeatureDefinition, FeatureOperation, OperationFamily, StoredOrigin,
+};
 use cadmpeg_ir::design::ids::{ContainerId, EvaluationId, FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, Planar, PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
 };
-use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin, Revolve};
+use cadmpeg_ir::design::ops::swept::{
+    DraftNeutral, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, Revolve,
+};
 use cadmpeg_ir::design::options::{
     BodyForm, Boolean, BooleanOp, LoopNesting, NativeOption, NativeOptions, ProfileRef, SolidOutput,
 };
@@ -48,7 +52,7 @@ use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 use crate::container::BREP_DATA;
 use crate::feature_objects::{FeatureObject, RecordKey, Shape};
 use crate::loss::IronCadLossCode;
-use crate::sweep::{BodyFaces, Boundary, Curve, Extent, Segment, Swept};
+use crate::sweep::{BodyFaces, Boundary, Curve, End, Extent, Segment, Swept};
 use crate::{acis, kernel, parasolid};
 
 const FILLET: i32 = 3;
@@ -79,10 +83,15 @@ pub(crate) struct PartShapes {
     pub(crate) shapes: Vec<FeatureObject>,
 }
 
-/// A sweep that its kernel record and the part result confirm.
+/// A shape that its kernel record and the part result confirm.
 struct Verified {
     record: usize,
+    /// The shape of the part that defines the solid: this one, or the one that
+    /// it repeats.
+    source: usize,
     placement: Transform,
+    /// The faces of the solid in the part frame.
+    boundary: Boundary,
     tool: Tool,
 }
 
@@ -107,7 +116,7 @@ pub(crate) enum Held {
 struct PartHistory<'a> {
     part: &'a PartShapes,
     bodies: Vec<BodyId>,
-    /// The confirmed sweep of each shape.
+    /// The confirmed solid of each shape.
     verified: Vec<Option<Verified>>,
 }
 
@@ -126,10 +135,7 @@ pub(crate) fn project(
     let mut by_key: HashMap<RecordKey, Option<usize>> = HashMap::new();
     for (at, record) in records.iter().enumerate() {
         if let Some(key) = record.key {
-            by_key
-                .entry(key)
-                .and_modify(|only| *only = None)
-                .or_insert(Some(at));
+            cadmpeg_core::decode::insert_unique(&mut by_key, key, at);
         }
     }
     let settled = project_layer(ctx, &codec_id!("ironcad"), ir, losses, |ir, losses| {
@@ -146,18 +152,38 @@ pub(crate) fn project(
                 continue;
             };
             let bodies = definition.bodies.clone();
-            let mut verified = Vec::with_capacity(part.shapes.len());
-            for shape in &part.shapes {
+            let result = PartResult {
+                faces: &faces,
+                bodies: &bodies,
+            };
+            let mut verified: Vec<Option<Verified>> = Vec::with_capacity(part.shapes.len());
+            for (at, shape) in part.shapes.iter().enumerate() {
                 let record = shape
                     .record
                     .and_then(|key| by_key.get_mut(&key))
                     .and_then(Option::take);
                 verified.push(match record {
-                    Some(at) => verify(ctx, shape, at, &records[at], &faces, &bodies)?,
+                    Some(record) => verify(ctx, part, [at, at], (record, records), &result)?,
                     None => None,
                 });
             }
-            confirm_whole_part(part, &mut verified, &faces, &bodies);
+            let swept: HashMap<u32, (usize, usize)> = part
+                .shapes
+                .iter()
+                .zip(&verified)
+                .enumerate()
+                .filter(|(_, (shape, _))| self::swept(shape).is_some())
+                .filter_map(|(at, (shape, verified))| {
+                    Some((shape.id, (at, verified.as_ref()?.record)))
+                })
+                .collect();
+            for (at, shape) in part.shapes.iter().enumerate() {
+                let source = shape.source.and_then(|source| swept.get(&source));
+                if let Some(&(source, record)) = source {
+                    verified[at] = verify(ctx, part, [at, source], (record, records), &result)?;
+                }
+            }
+            confirm_whole_part(part, &mut verified, &result);
             histories.push(PartHistory {
                 part,
                 bodies,
@@ -173,26 +199,38 @@ pub(crate) fn project(
     Ok(settled.unwrap_or_default())
 }
 
+/// The solid of a part.
+struct PartResult<'a> {
+    faces: &'a BodyFaces<'a>,
+    bodies: &'a [BodyId],
+}
+
 /// Drops a first shape that removes material, since there is none, and the
 /// one shape of a part where it is not the complete part result.
 fn confirm_whole_part(
     part: &PartShapes,
     verified: &mut [Option<Verified>],
-    faces: &BodyFaces<'_>,
-    bodies: &[BodyId],
+    result: &PartResult<'_>,
 ) {
     let Some(first) = verified.first_mut() else {
         return;
     };
-    let swept = part.shapes.first().and_then(swept);
-    let complete = || {
-        let placed = swept
-            .and_then(Swept::boundary)
-            .zip(first.as_ref())
-            .and_then(|(boundary, first)| boundary.placed(first.placement));
-        placed.is_some_and(|boundary| boundary.covers(faces, bodies))
-    };
-    if swept.is_some_and(|swept| swept.removes) || (part.shapes.len() == 1 && !complete()) {
+    let removes = first
+        .as_ref()
+        .is_some_and(|first| match &part.shapes[first.source].shape {
+            Shape::Sweep {
+                swept: Some(swept), ..
+            } => swept.removes,
+            Shape::Loft {
+                removes: Some(removes),
+            } => *removes,
+            Shape::Shell { .. } => true,
+            _ => false,
+        });
+    let complete = first
+        .as_ref()
+        .is_some_and(|first| first.boundary.covers(result.faces, result.bodies));
+    if removes || (part.shapes.len() == 1 && !complete) {
         *first = None;
     }
 }
@@ -200,36 +238,74 @@ fn confirm_whole_part(
 fn swept(shape: &FeatureObject) -> Option<&Swept> {
     match &shape.shape {
         Shape::Sweep { swept, .. } => swept.as_ref(),
-        Shape::EdgeTreatment { .. } | Shape::Other => None,
+        Shape::EdgeTreatment { .. }
+        | Shape::Loft { .. }
+        | Shape::Shell { .. }
+        | Shape::Part
+        | Shape::Other => None,
     }
 }
 
+/// Compares the shape `at`, which the shape `source` and `record` define, with
+/// the part result.
 fn verify(
     ctx: &DecodeContext<'_>,
-    shape: &FeatureObject,
-    at: usize,
-    record: &FeatureRecord<'_>,
-    faces: &BodyFaces<'_>,
-    bodies: &[BodyId],
+    part: &PartShapes,
+    [at, source]: [usize; 2],
+    (record_at, records): (usize, &[FeatureRecord<'_>]),
+    result: &PartResult<'_>,
 ) -> Result<Option<Verified>, CodecError> {
-    let Some((swept, placement)) = swept(shape).zip(shape.placement) else {
+    let record = &records[record_at];
+    let (shape, definition) = (&part.shapes[at], &part.shapes[source]);
+    let swept = swept(definition);
+    let known_solid = match &definition.shape {
+        Shape::Part => Some(None),
+        Shape::Loft {
+            removes: Some(removes),
+        } => Some(Some(*removes)),
+        Shape::Shell { thickness: Some(_) } if at != 0 => Some(Some(true)),
+        _ => None,
+    };
+    let Some(placement) = shape
+        .placement
+        .filter(|_| swept.is_some() || known_solid.is_some())
+    else {
         return Ok(None);
     };
-    let Some(boundary) = swept.boundary() else {
+    let namespace = if at == source {
+        format!("record-{}", record.ordinal)
+    } else {
+        format!("record-{}-shape-{}", record.ordinal, shape.id)
+    };
+    let Some(mut tool) = ctx
+        .run_part(|| tool(ctx, record, &namespace))?
+        .ok()
+        .flatten()
+    else {
         return Ok(None);
     };
-    let on_part = |boundary: &Boundary| {
-        boundary
-            .placed(placement)
-            .is_some_and(|placed| placed.meets(faces, bodies, swept.removes))
+    let boundary = match swept {
+        Some(swept) => match swept.boundary(&tool.geometry) {
+            Some(boundary) if boundary.bounds(ctx, &tool.geometry)? => Some(boundary),
+            _ => None,
+        },
+        None => Boundary::of_solid(ctx, &tool.geometry)?,
     };
-    if !on_part(&boundary) {
-        return Ok(None);
-    }
-    let Some(mut tool) = ctx.run_part(|| tool(ctx, record))?.ok().flatten() else {
+    let Some(boundary) = boundary.and_then(|boundary| boundary.placed(placement)) else {
         return Ok(None);
     };
-    if !boundary.bounds(ctx, &tool.geometry)? {
+    let PartResult { faces, bodies } = *result;
+    let on_part = match swept {
+        Some(swept) => boundary.meets(faces, bodies, swept.removes),
+        None => match known_solid.flatten() {
+            Some(removes) => boundary.meets(faces, bodies, removes),
+            None => {
+                boundary.meets(faces, bodies, false)
+                    || (at != 0 && boundary.meets(faces, bodies, true))
+            }
+        },
+    };
+    if !on_part || !boundary.goes_through(faces, bodies) {
         return Ok(None);
     }
     for body in &mut tool.geometry.bodies {
@@ -237,24 +313,28 @@ fn verify(
         body.transform = Some(placement.compose(own).map_err(CodecError::malformed)?);
     }
     Ok(Some(Verified {
-        record: at,
+        record: record_at,
+        source,
         placement,
+        boundary,
         tool,
     }))
 }
 
 /// The content of a feature record, where its decode states no loss.
-fn tool(ctx: &DecodeContext<'_>, record: &FeatureRecord<'_>) -> Result<Option<Tool>, CodecError> {
-    let ordinal = record.ordinal;
-    let stream = format!("{BREP_DATA}/record-{ordinal}");
-    let namespace = format!("record-{ordinal}");
+fn tool(
+    ctx: &DecodeContext<'_>,
+    record: &FeatureRecord<'_>,
+    namespace: &str,
+) -> Result<Option<Tool>, CodecError> {
+    let stream = format!("{BREP_DATA}/record-{}", record.ordinal);
     let brep = match record.kernel {
         FeatureKernel::Parasolid => {
             let decoded = parasolid::decode(ctx, record.bytes, &stream)?;
             if !(decoded.losses.is_empty() && decoded.given_up.is_empty()) {
                 return Ok(None);
             }
-            let decoded = parasolid::qualify(ctx, decoded, Some(&namespace))?;
+            let decoded = parasolid::qualify(ctx, decoded, Some(namespace))?;
             return Ok(Some(Tool {
                 geometry: decoded.geometry,
                 attributes: decoded.attributes,
@@ -276,7 +356,7 @@ fn tool(ctx: &DecodeContext<'_>, record: &FeatureRecord<'_>) -> Result<Option<To
     let Some(brep) = brep.filter(|brep| brep.withheld.is_empty()) else {
         return Ok(None);
     };
-    let brep = Qualifier::new(acis::ID_FORMAT, &namespace).qualify(ctx, brep)?;
+    let brep = Qualifier::new(acis::ID_FORMAT, namespace).qualify(ctx, brep)?;
     let mut scratch = CadIr::empty();
     let (_, remainder) = transfer_typed(ctx, &mut scratch, brep)?;
     Ok(remainder.losses().is_empty().then_some(Tool {
@@ -329,22 +409,41 @@ fn state(
     let mut members = Vec::new();
     for (at, (shape, verified)) in part.shapes.iter().zip(verified).enumerate() {
         let id = feature_id(key(part, shape));
-        let operation = match swept(shape).zip(verified) {
-            Some((swept, verified)) => {
-                let sketch = sketch(ctx, ir, part, shape, swept, verified.placement)?;
-                members.push(Member::Feature(sketch_owner(part, shape)));
-                let boolean = match (swept.removes, at) {
-                    (true, _) => Boolean::Apply {
-                        op: BooleanOp::Cut,
-                        targets: None,
+        let operation = match verified {
+            Some(verified) => {
+                let operation = match swept(&part.shapes[verified.source]) {
+                    Some(swept) => {
+                        let sketch = sketch(ctx, ir, part, shape, swept, verified.placement)?;
+                        members.push(Member::Feature(sketch_owner(part, shape)));
+                        let boolean = match (swept.removes, at) {
+                            (true, _) => Boolean::Apply {
+                                op: BooleanOp::Cut,
+                                targets: None,
+                            },
+                            (false, 0) => Boolean::NewBody,
+                            (false, _) => Boolean::Apply {
+                                op: BooleanOp::Join,
+                                targets: None,
+                            },
+                        };
+                        operation(swept, verified.placement, sketch, boolean)?
+                    }
+                    None if at == 0 => FeatureOperation::Stored {
+                        bodies: Some(if whole {
+                            bodies.clone()
+                        } else {
+                            let solid = verified.tool.geometry.bodies.iter();
+                            solid.map(|body| body.id.clone()).collect()
+                        }),
+                        tessellations: Vec::new(),
+                        origin: StoredOrigin::Base {},
+                        native_options: NativeOptions::new(),
+                        source_settings: NativeOptions::new(),
                     },
-                    (false, 0) => Boolean::NewBody,
-                    (false, _) => Boolean::Apply {
-                        op: BooleanOp::Join,
-                        targets: None,
-                    },
+                    None => native_operation(&shape.shape)?,
                 };
                 let record = &records[verified.record];
+                let repeats = verified.source != at;
                 let mut held = if whole || verified.tool.leaves_native {
                     Held::Solid
                 } else {
@@ -362,7 +461,7 @@ fn state(
                         .attributes
                         .into_iter()
                         .partition(|attribute| in_a_state(&attribute.target.entity));
-                    if !unstated.is_empty() {
+                    if !(unstated.is_empty() || repeats) {
                         held = Held::Solid;
                         losses.push(IronCadLossCode::ParasolidAttributeUnresolved.note(format!(
                             "{}: {} attributes of the feature solid have an owner that a stored \
@@ -372,22 +471,10 @@ fn state(
                         )));
                     }
                     for mut attribute in stated {
-                        attribute.target.state = Some(StateRef {
-                            configuration: None,
-                            of: of.clone(),
-                        });
+                        attribute.target.state = Some(StateRef::new(of.clone()));
                         ir.model.attributes.push(attribute);
                     }
                     ir.design.evaluations.push(Evaluation {
-                        id: EvaluationId::mint(format!(
-                            "ironcad:design:evaluation#{}",
-                            key(part, shape).as_str()
-                        ))
-                        .map_err(CodecError::malformed)?,
-                        scope: part.definition.clone(),
-                        configuration: None,
-                        of,
-                        status: EvaluationStatus::Current,
                         content: Some(StateContent {
                             base: StateBase::Empty,
                             delta: StateDelta {
@@ -395,11 +482,22 @@ fn state(
                                 ..StateDelta::default()
                             },
                         }),
-                        native_ref: None,
+                        ..Evaluation::new(
+                            EvaluationId::mint(format!(
+                                "ironcad:design:evaluation#{}",
+                                key(part, shape).as_str()
+                            ))
+                            .map_err(CodecError::malformed)?,
+                            part.definition.clone(),
+                            of,
+                            EvaluationStatus::Current,
+                        )
                     });
                 }
-                settled.insert(record.ordinal, held);
-                operation(swept, verified.placement, sketch, boolean)?
+                if !repeats {
+                    settled.insert(record.ordinal, held);
+                }
+                operation
             }
             None => native_operation(&shape.shape)?,
         };
@@ -413,11 +511,11 @@ fn state(
     let mut scope = DesignScope {
         roots: vec![container.clone()],
         current: vec![CurrentState {
-            at: Position::After(Member::Container(container.clone())),
             bodies,
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(
+                Position::After(Member::Container(container.clone())),
+                EvaluationStatus::Current,
+            )
         }],
         ..DesignScope::new(part.definition.clone())
     };
@@ -449,20 +547,8 @@ const fn in_a_state(entity: &AttributeTarget) -> bool {
 
 fn feature(id: FeatureId, name: Option<&str>, operation: FeatureOperation) -> Feature {
     Feature {
-        id,
         name: name.filter(|name| !name.is_empty()).map(str::to_owned),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
+        ..Feature::new(id, FeatureDefinition::new(operation))
     }
 }
 
@@ -503,6 +589,35 @@ fn native_operation(shape: &Shape) -> Result<FeatureOperation, CodecError> {
                 },
             }
         }
+        Shape::Loft { removes } => {
+            let mut native_options = NativeOptions::new();
+            if let Some(removes) = *removes {
+                native_options.insert(
+                    name("removes")?,
+                    NativeOption::Bool(Dimension::Literal(removes)),
+                );
+            }
+            FeatureOperation::Unresolved {
+                family: OperationFamily::Loft,
+                native_options,
+                source_settings: NativeOptions::new(),
+            }
+        }
+        Shape::Shell { thickness } => {
+            let mut native_options = NativeOptions::new();
+            if let Some(thickness) = thickness.and_then(Length::new) {
+                native_options.insert(
+                    name("thickness")?,
+                    NativeOption::Length(Dimension::Literal(thickness)),
+                );
+            }
+            FeatureOperation::Unresolved {
+                family: OperationFamily::Shell,
+                native_options,
+                source_settings: NativeOptions::new(),
+            }
+        }
+        Shape::Part => FeatureOperation::native(name("part")?),
         Shape::Other => FeatureOperation::native(name("shape")?),
     })
 }
@@ -521,54 +636,60 @@ fn sketch(
         &cadmpeg_ir::identity_namespace!("ironcad", "design", "sketch"),
         key(part, shape),
     );
-    let frame = placement
+    let mut frame = placement
         .compose(swept.profile.frame)
         .map_err(CodecError::malformed)?;
+    let mirrored = !frame.is_proper_rigid();
+    if mirrored {
+        let mut rows = frame.affine_rows();
+        for row in &mut rows {
+            row[0] = -row[0];
+        }
+        frame = Transform::affine(rows).ok_or_else(|| unstated("profile frame"))?;
+    }
     let frame = FrameValue::from_transform(&frame).ok_or_else(|| unstated("profile frame"))?;
-    ir.design.sketches.push(Sketch {
-        loops: Vec::new(),
-        id: id.clone(),
-        owner: owner.clone(),
-        name: None,
-        plane: SketchPlane::Placed(Box::new(Construction {
+    ir.design.sketches.push(Sketch::new(
+        id.clone(),
+        owner.clone(),
+        SketchPlane::Placed(Box::new(Construction {
             resolved: Some(frame),
             ..Construction::default()
         })),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    });
+        SketchSolve::new(EvaluationStatus::Current),
+    ));
     ir.design
         .features
         .push(feature(owner, None, FeatureOperation::Sketch(id.clone())));
     let mut entities = Vec::new();
     for curve in &swept.profile.curves {
         match curve {
-            Curve::Circle { center, radius } => entities.push((
+            Curve::Circle {
+                center,
+                radius,
+                construction,
+            } => entities.push((
                 PlanarCurve::Circle {
-                    center: point(*center)?,
+                    center: point(maybe_mirror(*center, mirrored))?,
                     radius: positive(*radius)?,
                 },
-                false,
+                *construction,
             )),
             Curve::Construction {
                 points: [through, to],
             } => entities.push((
                 PlanarCurve::InfiniteLine {
-                    through: point(*through)?,
-                    direction: direction(*through, *to)
-                        .ok_or_else(|| unstated("construction line direction"))?,
+                    through: point(maybe_mirror(*through, mirrored))?,
+                    direction: direction(
+                        maybe_mirror(*through, mirrored),
+                        maybe_mirror(*to, mirrored),
+                    )
+                    .ok_or_else(|| unstated("construction line direction"))?,
                 },
                 true,
             )),
             Curve::Chain(chain) => {
                 for segment in &chain.segments {
-                    entities.push((segment_curve(segment)?, !chain.is_closed()));
+                    entities.push((segment_curve(segment, mirrored)?, !chain.is_closed()));
                 }
             }
         }
@@ -576,19 +697,15 @@ fn sketch(
     ctx.charge_entities(u64_from_index(entities.len()), "IronCAD profile curves")?;
     for (at, (curve, construction)) in entities.into_iter().enumerate() {
         ir.design.sketch_entities.push(SketchEntity::<Planar> {
-            id: SketchEntityId::compose(
-                &cadmpeg_ir::identity_namespace!("ironcad", "design", "sketch-entity"),
-                key(part, shape).dash(u64_from_index(at)),
-            ),
-            sketch: id.clone(),
-            definition: EntityDefinition::Free(curve),
-            roles: Vec::new(),
             construction: Some(construction),
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
+            ..SketchEntity::<Planar>::new(
+                SketchEntityId::compose(
+                    &cadmpeg_ir::identity_namespace!("ironcad", "design", "sketch-entity"),
+                    key(part, shape).dash(u64_from_index(at)),
+                ),
+                id.clone(),
+                EntityDefinition::Free(curve),
+            )
         });
     }
     Ok(id)
@@ -608,17 +725,31 @@ fn positive(value: f64) -> Result<PositiveLength, CodecError> {
     PositiveLength::new(value).ok_or_else(|| unstated("positive radius"))
 }
 
-fn segment_curve(segment: &Segment) -> Result<PlanarCurve, CodecError> {
+fn maybe_mirror([u, v]: [f64; 2], mirrored: bool) -> [f64; 2] {
+    if mirrored {
+        [-u, v]
+    } else {
+        [u, v]
+    }
+}
+
+fn segment_curve(segment: &Segment, mirrored: bool) -> Result<PlanarCurve, CodecError> {
     let Some(arc) = segment.arc() else {
         return Ok(PlanarCurve::Line {
-            start: point(segment.start)?,
-            end: point(segment.end)?,
+            start: point(maybe_mirror(segment.start, mirrored))?,
+            end: point(maybe_mirror(segment.end, mirrored))?,
         });
     };
-    let [start, end] = arc.counterclockwise().map(Angle::new);
+    let [start, end] = arc.counterclockwise();
+    let [start, end] = if mirrored {
+        [std::f64::consts::PI - end, std::f64::consts::PI - start]
+    } else {
+        [start, end]
+    };
+    let [start, end] = [start, end].map(Angle::new);
     let angle = |angle: Option<Angle>| angle.ok_or_else(|| unstated("finite arc angle"));
     Ok(PlanarCurve::Arc {
-        center: point(arc.center)?,
+        center: point(maybe_mirror(arc.center, mirrored))?,
         radius: positive(arc.radius)?,
         start: angle(start)?,
         end: angle(end)?,
@@ -638,34 +769,41 @@ fn operation(
     let output = SolidOutput {
         body: Some(BodyForm::Solid),
         boolean: Some(boolean),
+        ..SolidOutput::new()
     };
     Ok(match swept.extent {
         Extent::Length { behind, ahead } => {
-            let limit = |amount: f64| {
-                if amount == 0.0 {
-                    return Ok(Limit::AtOrigin);
-                }
+            let limit = |end: End| {
+                let amount = match end {
+                    End::ThroughAll => return Ok(Limit::ThroughAll),
+                    End::At(0.0) => return Ok(Limit::AtOrigin),
+                    End::At(amount) => amount,
+                };
                 let amount = Length::new(amount).ok_or_else(|| unstated("finite length"))?;
                 Ok::<_, CodecError>(Limit::Amount(Dimension::Literal(amount)))
             };
+            let span = Span::between(limit(behind)?, limit(ahead)?);
+            let angle = Angle::new(swept.draft).ok_or_else(|| unstated("finite draft angle"))?;
+            let draft = ExtrudeDraft::for_span(
+                Some(&span),
+                Some(Dimension::Literal(angle)),
+                None,
+                false,
+                Some(DraftNeutral::Origin),
+                None,
+            );
             FeatureOperation::Extrude(Box::new(Extrude {
-                profile,
                 loops,
                 direction: Some(ExtrudeDirection::ProfileNormal {
                     reversed: Some(Dimension::Literal(false)),
                 }),
                 origin: Some(ExtrudeOrigin::ProfilePlane),
-                span: Some(Span::between(limit(behind)?, limit(ahead)?)),
-                draft: None,
-                fit: None,
-                outside: None,
-                sheet_cut: None,
-                output,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                span: Some(span),
+                draft,
+                ..Extrude::new(profile, output)
             }))
         }
-        Extent::FullTurn => {
+        Extent::Turn(turn) => {
             let frame = placement
                 .compose(swept.profile.frame)
                 .map_err(CodecError::malformed)?;
@@ -676,19 +814,21 @@ fn operation(
             let (origin, direction): (FinitePoint3, UnitVector3) = origin
                 .zip(direction)
                 .ok_or_else(|| unstated("axis of revolution"))?;
-            let turn = Angle::new(std::f64::consts::TAU).ok_or_else(|| unstated("finite angle"))?;
+            let mirrored = !frame.is_proper_rigid();
+            let direction = if mirrored {
+                direction.negated()
+            } else {
+                direction
+            };
+            let turn = Angle::new(turn).ok_or_else(|| unstated("finite angle"))?;
             FeatureOperation::Revolve(Box::new(Revolve {
-                profile,
                 loops,
                 axis: Some(Construction::<kinds::Axis> {
                     resolved: Some(AxisValue { origin, direction }),
                     ..Construction::default()
                 }),
                 span: Some(Span::one_side(Limit::Amount(Dimension::Literal(turn)))),
-                fit: None,
-                output,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..Revolve::new(profile, output)
             }))
         }
     })

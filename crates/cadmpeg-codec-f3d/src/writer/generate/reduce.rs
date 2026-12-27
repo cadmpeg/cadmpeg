@@ -24,9 +24,6 @@ use std::rc::Rc;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edge_ranges::{unstated_edge_ranges, vertex_positions};
-use cadmpeg_ir::codec::write::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
-use cadmpeg_ir::codec::write::subset_lowering::{lower_subset_curves, SubsetLowering};
 use cadmpeg_ir::codec::write::{
     leave_out, output_empty, partial_topology_omitted, record_invalid, MissingStateForm,
     NativeDisposition, NativeDispositions,
@@ -37,15 +34,16 @@ use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::closure;
-use cadmpeg_ir::geometry::carrier_use::reach_named_carriers;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, EdgeId, Identity, IdentityKeyTail, PointId, ShellId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::carrier_use::reach_named_carriers;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_ir::string_values::{string_values, strings_in};
 use cadmpeg_ir::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
 use cadmpeg_ir::topology::{
@@ -53,6 +51,9 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::units::binding_allowance;
 use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_lower::edge_ranges::{unstated_edge_ranges, vertex_positions};
+use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
+use cadmpeg_lower::subset_lowering::{lower_subset_curves, SubsetLowering};
 use serde_json::Value;
 
 use crate::design_v11::configurations::rebase::rebased_features;
@@ -103,6 +104,7 @@ const DESIGN_ARENAS_WITHOUT_FORM: &[&str] = &[
     "design_construction_operand_groups",
     "design_construction_operand_identities",
     "design_decal_images",
+    "design_derived_contexts",
     "design_edge_identity_operands",
     "design_edge_operands",
     "design_edge_treatment_vertex_operands",
@@ -935,22 +937,12 @@ impl<'a> Reduction<'a> {
     }
 
     fn named_edge_uses(&self) -> std::collections::HashSet<String> {
-        fn collect(value: &Value, names: &mut std::collections::HashSet<String>) {
-            match value {
-                Value::String(text) => {
-                    names.insert(text.clone());
-                }
-                Value::Array(items) => items.iter().for_each(|item| collect(item, names)),
-                Value::Object(fields) => fields.values().for_each(|item| collect(item, names)),
-                _ => {}
-            }
-        }
         let mut names = std::collections::HashSet::new();
         if let Some(namespace) = self.ir.native.own(self.token) {
             for record in namespace.arenas().values().flatten() {
                 if let Ok(fields) = record.fields() {
                     for value in fields.values() {
-                        collect(value, &mut names);
+                        names.extend(strings_in(value));
                     }
                 }
             }
@@ -1178,9 +1170,8 @@ impl<'a> Reduction<'a> {
                 .push(Point::new(point.clone(), position, None));
             let edge = &mut geometry.edges[index];
             geometry.vertices.push(Vertex {
-                id: vertex.clone(),
-                point,
                 tolerance: edge.tolerance,
+                ..Vertex::new(vertex.clone(), point)
             });
             edge.ends = Some(EdgeEnds::new(vertex.clone(), vertex));
         }
@@ -2334,12 +2325,9 @@ fn allocated_guid(id: &str) -> String {
 }
 
 fn mentions(value: &Value, removed: &BTreeSet<String>) -> bool {
-    match value {
-        Value::String(text) => removed.contains(text),
-        Value::Array(items) => items.iter().any(|item| mentions(item, removed)),
-        Value::Object(fields) => fields.values().any(|item| mentions(item, removed)),
-        Value::Null | Value::Bool(_) | Value::Number(_) => false,
-    }
+    let mut found = false;
+    let read = string_values(value, &mut |text| found |= removed.contains(text));
+    found || read.is_err()
 }
 
 pub(super) fn named_loss<I: IntoIterator<Item = String>>(

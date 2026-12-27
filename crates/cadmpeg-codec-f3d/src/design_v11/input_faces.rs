@@ -3,7 +3,6 @@
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimits};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::edit::state_view::StateChains;
 use cadmpeg_ir::design::evaluation::CurrentState;
 use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -12,6 +11,7 @@ use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{parallel, InlineSurface, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::queries::state_view::StateChains;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Body, Face, Region, Shell};
 use cadmpeg_ir::units::Tolerances;
@@ -19,7 +19,7 @@ use cadmpeg_ir::CadIr;
 
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 
 pub(super) fn resolve(
     ctx: &DecodeContext<'_>,
@@ -160,8 +160,7 @@ pub(super) fn resolve(
 
 struct FaceState<'a> {
     bodies: FastMap<&'a str, &'a Body>,
-    regions: FastMap<&'a str, &'a Region>,
-    shells: FastMap<&'a str, &'a Shell>,
+    owners: cadmpeg_ir::topology::owners::BodyOwners<'a>,
     faces: Vec<&'a Face>,
     face_unique: FastMap<&'a str, Option<&'a Face>>,
     surfaces: FastMap<&'a str, Option<&'a Surface>>,
@@ -175,38 +174,21 @@ impl<'a> FaceState<'a> {
         for body in &topology.bodies {
             bodies.insert(body.id.as_str(), body);
         }
-        let mut regions =
-            FastMap::with_capacity_and_hasher(topology.regions.len(), FastBuildHasher::default());
-        for region in &topology.regions {
-            regions.insert(region.id.as_str(), region);
-        }
-        let mut shells =
-            FastMap::with_capacity_and_hasher(topology.shells.len(), FastBuildHasher::default());
-        for shell in &topology.shells {
-            shells.insert(shell.id.as_str(), shell);
-        }
         let mut faces = Vec::with_capacity(topology.faces.len());
         let mut face_unique =
             FastMap::with_capacity_and_hasher(topology.faces.len(), FastBuildHasher::default());
         for face in &topology.faces {
             faces.push(face);
-            face_unique
-                .entry(face.id.as_str())
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(face));
+            cadmpeg_core::decode::insert_unique(&mut face_unique, face.id.as_str(), face);
         }
         let mut surfaces =
             FastMap::with_capacity_and_hasher(topology.surfaces.len(), FastBuildHasher::default());
         for surface in &topology.surfaces {
-            surfaces
-                .entry(surface.id.as_str())
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(surface));
+            cadmpeg_core::decode::insert_unique(&mut surfaces, surface.id.as_str(), surface);
         }
         Self {
             bodies,
-            regions,
-            shells,
+            owners: topology.body_owners(),
             faces,
             face_unique,
             surfaces,
@@ -214,9 +196,8 @@ impl<'a> FaceState<'a> {
     }
 
     fn owner_body(&self, face: &Face) -> Option<&'a Body> {
-        let shell = self.shells.get(face.shell.as_str())?;
-        let region = self.regions.get(shell.region.as_str())?;
-        self.bodies.get(region.body.as_str()).copied()
+        let body_id = self.owners.of_face(face)?;
+        self.bodies.get(body_id.as_str()).copied()
     }
 }
 
@@ -370,10 +351,13 @@ impl<'a> FaceStates<'a> {
             surface_unique.insert(id, val);
         }
 
+        let owners = cadmpeg_ir::topology::owners::BodyOwners::from_refs(
+            regions.values().copied(),
+            shells.values().copied(),
+        );
         Some(FaceState {
             bodies,
-            regions,
-            shells,
+            owners,
             faces: ordered_faces,
             face_unique,
             surfaces: surface_unique,

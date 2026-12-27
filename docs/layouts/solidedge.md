@@ -1074,7 +1074,7 @@ Unstated regions:
 Spec §9.1 · layout: byte offsets · size: 20 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/assembly/collection.rs`
+- `crates/cadmpeg-codec-solidedge/src/collection.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -1193,33 +1193,6 @@ Parsed by:
 Unstated regions:
 
 - `36..48` (12 B): Trailing header bytes before the first site record.
-
-## `constraint_entry`
-
-Spec §9.5 · layout: byte offsets · size: 5 B
-
-Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `object` | `u32` | little | spec | bytes. An entry is a `u32` relation identifier and one zero byte. |
-| 4 | 1 | `mark` | `u8` | little | spec | bytes. An entry is a `u32` relation identifier and one zero byte. · value `0` |
-
-## `constraints_collection`
-
-Spec §9.5 · layout: byte offsets · size: 20 B
-
-Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/assembly/relations.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 16 | 4 | `count` | `u32` | little | spec | relations of an assembly document. The `u32` at object offset 16 is the |
-
-Unstated regions:
-
-- `0..16` (16 B): §9.5 states no field before the relation count.
 
 ## `assembly_ground`
 
@@ -3827,7 +3800,7 @@ Parsed by:
 
 ## `part_owner_bodies`
 
-Spec §12.3 · layout: byte offsets · size: 60 B
+Spec §12.3 · layout: byte offsets · size: 59 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/body_records.rs`
@@ -3839,7 +3812,7 @@ Parsed by:
 Unstated regions:
 
 - `0..33` (33 B): §12.3 states no field before the entry count.
-- `37..60` (23 B): §12.3 states no field between the entry count and the first entry.
+- `37..59` (22 B): §12.3 states no field between the entry count and the first entry.
 
 ## `part_owner_body_entry`
 
@@ -3901,7 +3874,7 @@ Parsed by:
 Spec §4.2 · layout: byte offsets · size: 48 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/features/part_groups.rs`
+- `crates/cadmpeg-codec-solidedge/src/part_groups.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -3919,7 +3892,7 @@ Unstated regions:
 Spec §4.2 · layout: byte offsets · size: 104 B
 
 Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/features/part_groups.rs`
+- `crates/cadmpeg-codec-solidedge/src/part_groups.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |

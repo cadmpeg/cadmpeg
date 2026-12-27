@@ -573,64 +573,55 @@ fn selection_containing_points_three_points_all_lines_covered_rule() {
 
 #[test]
 fn multi_face_loops_preempt_single_face_loops() {
-    crate::test_support::with_decode_context(|decode_ctx| {
-        let sk_id = SketchId::mint("f3d:model:sketch#preempt").unwrap();
-        let mut all_entities = Vec::new();
-        let mut loop_entity_ids = Vec::new();
-        for (i, x_offset) in [0.0, 10.0, 1.0].into_iter().enumerate() {
-            let l1 = line_entity(
-                &sk_id,
-                &format!("l_{i}_1"),
-                Point2::new(x_offset, 0.0),
-                Point2::new(x_offset + 2.0, 0.0),
-            );
-            let l2 = line_entity(
-                &sk_id,
-                &format!("l_{i}_2"),
-                Point2::new(x_offset + 2.0, 0.0),
-                Point2::new(x_offset + 2.0, 2.0),
-            );
-            let l3 = line_entity(
-                &sk_id,
-                &format!("l_{i}_3"),
-                Point2::new(x_offset + 2.0, 2.0),
-                Point2::new(x_offset, 2.0),
-            );
-            let l4 = line_entity(
-                &sk_id,
-                &format!("l_{i}_4"),
-                Point2::new(x_offset, 2.0),
-                Point2::new(x_offset, 0.0),
-            );
-            loop_entity_ids.push(vec![
-                l1.id().clone(),
-                l2.id().clone(),
-                l3.id().clone(),
-                l4.id().clone(),
-            ]);
-            all_entities.extend([l1, l2, l3, l4]);
-        }
-        let sketch = make_sketch("f3d:model:sketch#preempt", loop_entity_ids);
-        let work = ProfileGeometryWork::new();
+    let sk_id = SketchId::mint("f3d:model:sketch#preempt").unwrap();
+    let mut all_entities = Vec::new();
+    let mut loop_entity_ids = Vec::new();
+    for (i, x_offset) in [0.0, 10.0, 1.0].into_iter().enumerate() {
+        let l1 = line_entity(
+            &sk_id,
+            &format!("l_{i}_1"),
+            Point2::new(x_offset, 0.0),
+            Point2::new(x_offset + 2.0, 0.0),
+        );
+        let l2 = line_entity(
+            &sk_id,
+            &format!("l_{i}_2"),
+            Point2::new(x_offset + 2.0, 0.0),
+            Point2::new(x_offset + 2.0, 2.0),
+        );
+        let l3 = line_entity(
+            &sk_id,
+            &format!("l_{i}_3"),
+            Point2::new(x_offset + 2.0, 2.0),
+            Point2::new(x_offset, 2.0),
+        );
+        let l4 = line_entity(
+            &sk_id,
+            &format!("l_{i}_4"),
+            Point2::new(x_offset, 2.0),
+            Point2::new(x_offset, 0.0),
+        );
+        loop_entity_ids.push(vec![
+            l1.id().clone(),
+            l2.id().clone(),
+            l3.id().clone(),
+            l4.id().clone(),
+        ]);
+        all_entities.extend([l1, l2, l3, l4]);
+    }
+    let sketch = make_sketch("f3d:model:sketch#preempt", loop_entity_ids);
+    let work = ProfileGeometryWork::new();
 
-        let selections = vec![
-            Some(ResolvedProfileSelection::Loops(vec![0, 1])),
-            Some(ResolvedProfileSelection::Loops(vec![0, 1])),
-            Some(ResolvedProfileSelection::Loops(vec![2])),
-        ];
+    let selections = vec![
+        Some(ResolvedProfileSelection::Loops(vec![0, 1])),
+        Some(ResolvedProfileSelection::Loops(vec![0, 1])),
+        Some(ResolvedProfileSelection::Loops(vec![2])),
+    ];
 
-        let result = transition_inserted_profile_selection(
-            &sketch,
-            &all_entities,
-            EPS,
-            selections,
-            &work,
-            decode_ctx,
-        )
-        .unwrap();
+    let result =
+        transition_inserted_profile_selection(&sketch, &all_entities, EPS, selections, &work);
 
-        assert_eq!(result, Some(ResolvedProfileSelection::Loops(vec![0, 1])));
-    });
+    assert_eq!(result, Some(ResolvedProfileSelection::Loops(vec![0, 1])));
 }
 
 fn unresolved_explicit_region_fixture(

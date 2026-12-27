@@ -510,7 +510,7 @@ Unstated regions:
 
 Spec §2 · layout: byte offsets · size: 104 B
 
-Equal radial indices use the explicit center index in the complete coordinate-bearing geometry roster.
+The equal radial indices and the center index are zero-based positions in the points of the feature.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/endpoints.rs`
@@ -544,7 +544,7 @@ Unstated regions:
 
 Spec §2 · layout: byte offsets · size: 104 B
 
-The repeated radial index uses the unique direct-object or one-based point-roster resolution rule.
+The repeated radial index and the center index at +76 are zero-based positions in the points of the feature.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/endpoints.rs`
@@ -563,7 +563,7 @@ Parsed by:
 | 60 | 4 | `endpoint_selector` | `u32` | little | spec | u32 `1` at marker +60 · value `1` |
 | 64 | 8 | `signed_radius_selector` | `f64` | little | spec | f64 `-1` at marker +64 · value `-1.0` |
 | 72 | 4 | `arc_selector` | `i32` | little | spec | signed selector `1` or `-1` |
-| 76 | 2 | `auxiliary_index` | `u16` | little | spec | four `fe ff ff ff` sentinels |
+| 76 | 2 | `center_index` | `u16` | little | spec | Marker +76 stores the index of the center |
 | 78 | 16 | `reference_sentinels` | `bytes[16]` | little | spec | four `fe ff ff ff` sentinels · value `[254, 255, 255, 255, 254, 255, 255, 255, 254, 255, 255, 255, 254, 255, 255, 255]` |
 | 94 | 2 | `terminator` | `u16` | little | spec | zero u16 at marker +94 · value `0` |
 | 96 | 8 | `trailer_identities` | `u32[2]` | little | spec | trailer identities |
@@ -578,7 +578,7 @@ Unstated regions:
 
 Spec §2 · layout: byte offsets · size: 145 B
 
-The repeated one-based point-roster index selects the radial point; the first point is the center.
+The repeated radial index and the center index at +76 are zero-based positions in the points of the feature.
 
 Parsed by:
 - `crates/cadmpeg-codec-sldprt/src/resolved_features/endpoints.rs`
@@ -597,7 +597,7 @@ Parsed by:
 | 60 | 4 | `endpoint_selector` | `u32` | little | spec | u32 `1` at marker +60 · value `1` |
 | 64 | 8 | `signed_radius_selector` | `f64` | little | spec | f64 `-1` at marker +64 · value `-1.0` |
 | 72 | 4 | `arc_selector` | `i32` | little | spec | signed selector `1` or `-1` at marker +72 |
-| 76 | 2 | `auxiliary_index` | `u16` | little | spec | marker +78 through marker +93 store four `fe ff ff ff` sentinels |
+| 76 | 2 | `center_index` | `u16` | little | spec | the center index at marker +76 |
 | 78 | 16 | `reference_sentinels` | `bytes[16]` | little | spec | four `fe ff ff ff` sentinels · value `[254, 255, 255, 255, 254, 255, 255, 255, 254, 255, 255, 255, 254, 255, 255, 255]` |
 | 94 | 32 | `zero_trailer` | `bytes[32]` | little | spec | Marker +94 through marker +125 are zero · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 126 | 2 | `dimension_kind` | `u16` | little | spec | Marker +126 stores u16 `2` or `4` |
@@ -816,7 +816,7 @@ Unstated regions:
 
 Spec §2 · layout: byte offsets · size: 160 B
 
-The equal-index circle uses the preceding entry in the complete coordinate-bearing geometry roster as its center.
+The repeated radial index and the center index at +76 are zero-based positions in the points of the feature.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -827,12 +827,12 @@ The equal-index circle uses the preceding entry in the complete coordinate-beari
 | 29 | 2 | `state` | `u16` | little | spec | role and state u16 values are `1` |
 | 31 | 8 | `selector` | `bytes[8]` | little | spec | selector bytes at marker +31 are `00 00 80 bf 00 00 04 00` |
 | 48 | 8 | `state_value` | `f64` | little | spec | f64 `1` at marker +48 |
-| 56 | 2 | `endpoint_first` | `u16` | little | spec | Marker +56 and marker +58 contain the same nonzero one-based index in the complete coordinate-bearing geometry roster |
-| 58 | 2 | `endpoint_second` | `u16` | little | spec | Marker +56 and marker +58 contain the same nonzero one-based index in the complete coordinate-bearing geometry roster |
+| 56 | 2 | `endpoint_first` | `u16` | little | spec | Marker +56 and marker +58 contain the same nonzero index of the radial point |
+| 58 | 2 | `endpoint_second` | `u16` | little | spec | Marker +56 and marker +58 contain the same nonzero index of the radial point |
 | 60 | 4 | `endpoint_selector` | `u32` | little | spec | marker +60 stores u32 `1` |
 | 64 | 8 | `signed_radius_selector` | `f64` | little | spec | marker +64 stores f64 `-1` |
 | 72 | 4 | `arc_selector` | `i32` | little | spec | marker +72 stores signed selector `1` or `-1` |
-| 76 | 2 | `auxiliary_index` | `u16` | little | spec | Marker +76 stores u16 auxiliary index |
+| 76 | 2 | `center_index` | `u16` | little | spec | Marker +76 stores the u16 index of the center |
 | 78 | 16 | `reference_sentinels` | `bytes[16]` | little | spec | marker +78 contains four i32 `-2` cells |
 | 94 | 34 | `terminal_padding` | `bytes[34]` | little | spec | marker +94 through +127 are zero |
 | 128 | 2 | `dimension_kind` | `u16` | little | spec | marker +128 stores u16 `4` |
@@ -3026,7 +3026,7 @@ The variable component-path entries follow this prefix. Offsets begin at the lan
 | 72 | 2 | `instance_token` | `u16` | little | spec | +72 \| u16 LE \| tagged instance token |
 | 74 | 4 | `role` | `u32` | little | spec | +74 \| u32 LE \| role word |
 | 78 | 4 | `zero_at_78` | `u32` | little | spec | +78 \| u32 LE \| zero |
-| 82 | 4 | `cell_count` | `u32` | little | spec | +82 \| u32 LE \| component-vector cell count in `2..65` |
+| 82 | 4 | `cell_count` | `u32` | little | spec | +82 \| u32 LE \| component-vector cell count, two or more |
 | 86 | 4 | `path_kind` | `bytes[4]` | little | spec | +86 \| bytes[4] \| component-vector selector: byte 1 is `02` or `03`, byte 0 is a lane-specific subtype, and bytes 2–3 are zero |
 | 90 | 4 | `selector` | `u32` | little | spec | +90 \| u32 LE \| component selector |
 | 94 | 16 | `component_marker` | `bytes[16]` | little | spec | +94 \| bytes[16] \| duplicated component-vector marker |
@@ -3037,18 +3037,18 @@ Unstated regions:
 - `19..47` (28 B): Zero bytes.
 - `63..72` (9 B): Zero bytes.
 
-## `draft_compact_selection_prefix`
+## `component_vector_header`
 
 Spec §2 · layout: byte offsets · size: 30 B
 
-Variable mixed component paths follow this prefix. Offsets begin at the bounded cell field.
+The cells of the component paths follow this header, which every component vector has.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/drafts.rs`
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/selections.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 4 | `cell_field` | `u32` | little | spec | a bounded u32 LE cell field in `1..65` |
+| 0 | 4 | `cell_count` | `u32` | little | spec | a nonzero u32 LE cell count |
 | 4 | 4 | `selection_role` | `bytes[4]` | little | spec | a component-vector selector whose byte 1 is `02` for the parting-tool selection or `03` for a drafted-face selection, whose byte 0 is a lane-specific subtype, and whose final two bytes are zero |
 | 8 | 4 | `selector` | `u32` | little | spec | a u32 LE selector |
 | 12 | 16 | `component_marker` | `bytes[16]` | little | spec | the 16-byte duplicated component marker |
@@ -4154,7 +4154,7 @@ Native ZIP EOCD header, including substituted signature. Its count and both dire
 Spec §8 · layout: byte offsets · size: 6 B
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/carchive/declaration.rs`
+- `crates/cadmpeg-codec-sldprt/src/declaration.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -5536,6 +5536,120 @@ Unstated regions:
 - `60..68` (8 B): The first two identifiers of the object the class tag opens (DR-1179).
 - `72..76` (4 B): The third identifier of the object the class tag opens (DR-1179).
 
+## `corner_relief_round_parameters`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 62 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `shape_code` | `u32` | little | spec | u32 shape code `0` · value `0` |
+| 30 | 4 | `words` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `8` |
+| 34 | 4 | `one_first` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 38 | 4 | `one_second` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 42 | 4 | `count` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `2` |
+| 54 | 8 | `radius` | `f64` | little | spec | the radius in metres |
+
+Unstated regions:
+
+- `4..8` (4 B): No reader checks these bytes (EV-247).
+- `8..16` (8 B): The meaning of the f64 is open (EV-247).
+- `16..30` (14 B): No reader checks these bytes (EV-247).
+- `46..54` (8 B): The meaning of the f64 is open (EV-247).
+
+## `corner_relief_round_parameters_long`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 64 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `shape_code` | `u32` | little | spec | u32 shape code `0` · value `0` |
+| 32 | 4 | `words` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `8` |
+| 36 | 4 | `one_first` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 40 | 4 | `one_second` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 44 | 4 | `count` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `2` |
+| 56 | 8 | `radius` | `f64` | little | spec | the radius in metres |
+
+Unstated regions:
+
+- `4..8` (4 B): No reader checks these bytes (EV-247).
+- `8..16` (8 B): The meaning of the f64 is open (EV-247).
+- `16..32` (16 B): No reader checks these bytes (EV-247).
+- `48..56` (8 B): The meaning of the f64 is open (EV-247).
+
+## `corner_relief_square_parameters`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 78 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `shape_code` | `u32` | little | spec | u32 shape code `1` · value `1` |
+| 38 | 4 | `words` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `8` |
+| 42 | 4 | `one_first` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 46 | 4 | `one_second` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 50 | 4 | `count` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `3` |
+| 62 | 8 | `width` | `f64` | little | spec | the width in metres |
+
+Unstated regions:
+
+- `4..8` (4 B): No reader checks these bytes (EV-247).
+- `8..16` (8 B): The meaning of the f64 is open (EV-247).
+- `16..38` (22 B): No reader checks these bytes (EV-247).
+- `54..62` (8 B): The meaning of the f64 is open (EV-247).
+- `70..78` (8 B): The meaning of the f64 is open (EV-247).
+
+## `corner_relief_tear_parameters`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 46 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `shape_code` | `u32` | little | spec | u32 shape code `3` · value `3` |
+| 22 | 4 | `words` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `8` |
+| 26 | 4 | `one_first` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 30 | 4 | `one_second` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+| 34 | 4 | `count` | `u32` | little | spec | four u32 `8`, `1`, `1` and a count · value `1` |
+
+Unstated regions:
+
+- `4..8` (4 B): No reader checks these bytes (EV-247).
+- `8..16` (8 B): The meaning of the f64 is open (EV-247).
+- `16..22` (6 B): No reader checks these bytes (EV-247).
+- `38..46` (8 B): The meaning of the f64 is open (EV-247).
+
+## `corner_relief_bend_component`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 93 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/corner_reliefs.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `component_tag` | `u16` | little | spec | the class tag of the unit component |
+| 2 | 2 | `form` | `u16` | little | spec | u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes · value `2` |
+| 6 | 39 | `zeros_first` | `bytes[39]` | n/a | spec | u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes |
+| 45 | 16 | `ff_run` | `bytes[16]` | n/a | spec | u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes |
+| 61 | 20 | `zeros_second` | `bytes[20]` | n/a | spec | u16 `2`, a u16 flag word, 39 zero bytes, sixteen `ff` bytes and 20 zero bytes |
+| 81 | 4 | `version` | `u32` | little | spec | the u32 version number |
+| 85 | 4 | `feature` | `u32` | little | spec | the u32 object identifier of the bend |
+
+Unstated regions:
+
+- `4..6` (2 B): The flag word of the unit component; the reader does not check it.
+- `89..93` (4 B): The time stamp of the bend; the reader does not check it.
+
 ## `block_definition_identity`
 
 Spec §Extrusion feature objects · layout: byte offsets · size: 20 B
@@ -6185,8 +6299,8 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 8 | `angle` | `f64` | little | spec | Radians. |
 | 8 | 8 | `constant` | `f64` | little | spec | The f64 0.5. |
-| 16 | 8 | `length` | `f64` | little | spec | an f64 length in metres that equals the child's `D8` and `D9` |
-| 24 | 8 | `length_repeat` | `f64` | little | spec | the same f64 again |
+| 16 | 8 | `first_length` | `f64` | little | spec | Metres. Equal to the second length where the first flag is 1. |
+| 24 | 8 | `radius` | `f64` | little | spec | Metres. |
 | 32 | 4 | `first_flag` | `u32` | little | spec | The word at +32 is `0` or `1` |
 | 36 | 4 | `zero_word` | `u32` | little | spec | the word at +36 is `0` · value `0` |
 | 40 | 4 | `bend_position` | `u32` | little | spec | 1 is material inside the plane of the edge, 2 is material outside it. |
@@ -6785,9 +6899,7 @@ Parsed by:
 | 0 | 12 | `zero_prefix` | `bytes[12]` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
 | 12 | 4 | `kind` | `u32` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
 | 16 | 2 | `separator` | `u16` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
-| 18 | 8 | `x` | `f64` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
-| 26 | 8 | `y` | `f64` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
-| 34 | 8 | `z` | `f64` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
+| 18 | 24 | `point` | `f64[3]` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
 | 42 | 12 | `zero_tail` | `bytes[12]` | little | spec | A sketch-pattern reference tail stores twelve zero bytes, a u32 kind, a zero u16, three f64 coordinates in metres and twelve zero bytes. |
 
 ## `three_sentinel_box_block`

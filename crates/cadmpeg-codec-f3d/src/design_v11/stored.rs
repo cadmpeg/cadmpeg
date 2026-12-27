@@ -133,7 +133,7 @@ fn moved(
         .iter()
         .all(|body| map(body) == map(first))
         .then(|| match map(first) {
-            Some(transform) => crate::design::components::neutral_affine(transform),
+            Some(transform) => crate::design::components::neutral_motion(transform),
             None => Some(Transform::identity()),
         })
         .flatten();
@@ -147,12 +147,8 @@ fn moved(
         .collect();
     *origin = StoredOrigin::Linked(Box::new(Link {
         source: Some(source.selection(picks, "the moved bodies")),
-        document: None,
         transform,
-        scale: None,
-        associative: None,
-        state: None,
-        native_ref: None,
+        ..Link::new()
     }));
     native_options.insert(
         cadmpeg_ir::codec_name!("f3d:source_removed"),
@@ -221,18 +217,48 @@ pub(super) fn derived_base(source: &mut Source<'_>) -> Option<FeatureOperation> 
             .map(|scope| Some(u64::from(scope.derived_base_owner?.result_body?.value)))
             .collect::<Option<Vec<_>>>()
     });
-    let operation = results
+    let mut operation = results
         .and_then(|results| source.read.bound_bodies(source.scope, results))
         .map(bodies)
         .or_else(|| outputs(source))?;
-    let stored = source.scope.derived_base_source.as_ref();
-    source
-        .unread
-        .push(if stored.is_some_and(|stored| stored.snapshot.is_some()) {
-            "the source of the derived bodies"
-        } else {
-            "the source and the frame of the derived bodies"
+    let snapshot = source
+        .scope
+        .derived_base_source
+        .as_ref()
+        .is_some_and(|stored| stored.snapshot.is_some());
+    let link = source
+        .read
+        .derived_context(source.scope)
+        .map(|(context, led)| {
+            let part = led.len() < context.scopes.len();
+            (super::derived_context::linked(context, &led), part)
         });
+    match (&mut operation, link) {
+        (FeatureOperation::Stored { origin: base, .. }, Some((link, part))) => {
+            *base = link.origin;
+            source.assume(F3dLossCode::FeatureDerivedSourceAssumed, link.assumed);
+            source.mark(link.field, cadmpeg_ir::Exactness::Inferred);
+            source.unread.extend(link.unread);
+            for element in link.unstated {
+                source.unstated(element);
+            }
+            if part {
+                source
+                    .unread
+                    .push("the sources of the other scopes of the derive record");
+            }
+            if !snapshot {
+                source.unread.push(super::derived_context::UNREAD_FRAME);
+            }
+            source
+                .unread
+                .push(super::derived_context::UNREAD_ASSOCIATIVITY);
+        }
+        _ if snapshot => source.unread.push("the source of the derived bodies"),
+        _ => source
+            .unread
+            .push("the source and the frame of the derived bodies"),
+    }
     if source.read.partly_captured(source.scope) {
         source.unread.push("the bodies of the other components");
     }
@@ -295,14 +321,10 @@ pub(super) fn inline_mesh(source: &mut Source<'_>) -> Option<FeatureOperation> {
 pub(super) fn form(source: &Source<'_>) -> Option<FeatureOperation> {
     let subds = source.read.cages(&source.scope.form_cages)?;
     (!subds.is_empty()).then(|| {
-        FeatureOperation::Form(Box::new(Form {
-            cage: Topology {
-                subds,
-                ..Topology::default()
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        }))
+        FeatureOperation::Form(Box::new(Form::new(Topology {
+            subds,
+            ..Topology::default()
+        })))
     })
 }
 

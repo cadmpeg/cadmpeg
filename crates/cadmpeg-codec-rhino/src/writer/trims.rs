@@ -7,7 +7,6 @@ use std::cell::OnceCell;
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::point_uses::{departure_from_point, span_samples, Departure};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{nurbs_surface_point, pcurve_uv};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
@@ -16,16 +15,24 @@ use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 use cadmpeg_ir::math::{parameter_in_domain, Point2, Point3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_lower::point_uses::{departure_from_point, span_samples, Departure};
 
 use super::model::{WritableEdge, WritableEdgeCurve, WritableFaceSurface, WritablePcurve};
 use super::EPS_WRITE_DEGENERATE;
 
 const CLOSEST_POINT_STEPS: u32 = 48;
 
+/// A vertex of a trim and how far from it the trim may end.
+#[derive(Clone, Copy)]
+pub(super) struct TrimEnd {
+    pub(super) point: Point3,
+    pub(super) reach: f64,
+}
+
 struct Trim<'a> {
     pcurve: &'a PcurveGeometry,
     interval: [f64; 2],
-    ends: [Point3; 2],
+    ends: [TrimEnd; 2],
     tolerance: f64,
 }
 
@@ -113,6 +120,10 @@ fn trim_fault(
     image: impl Fn(Point2) -> Result<Result<Point3, TrimFault>, CodecError>,
 ) -> Result<Option<TrimFault>, CodecError> {
     let within = |distance: f64| distance.is_finite() && distance <= trim.tolerance;
+    let off_end = |point: Point3, end: TrimEnd| {
+        let distance = point.distance(end.point);
+        (!distance.is_finite() || distance > trim.tolerance.max(end.reach)).then_some(distance)
+    };
     let samples = span_samples(trim.interval, pcurve_knots(trim.pcurve));
     let last = samples.len() - 1;
     let mut closest_sample = 0;
@@ -137,14 +148,12 @@ fn trim_fault(
             return Ok(Some(TrimFault::OffEdge(distance)));
         }
         if index == 0 {
-            let distance = point.distance(trim.ends[0]);
-            if !within(distance) {
+            if let Some(distance) = off_end(point, trim.ends[0]) {
                 return Ok(Some(TrimFault::OffStart(distance)));
             }
         }
         if index == last {
-            let distance = point.distance(trim.ends[1]);
-            if !within(distance) {
+            if let Some(distance) = off_end(point, trim.ends[1]) {
                 return Ok(Some(TrimFault::OffEnd(distance)));
             }
         }
@@ -158,7 +167,7 @@ pub(super) fn validate_trim(
     face_tolerance: f64,
     edge: &WritableEdge<'_>,
     edge_samples: &OnceCell<Option<EdgeSamples>>,
-    ends: [Point3; 2],
+    ends: [TrimEnd; 2],
     explicit: &WritablePcurve<'_>,
 ) -> Result<Option<String>, CodecError> {
     let domain = match surface {
@@ -173,9 +182,6 @@ pub(super) fn validate_trim(
     };
     let pcurve = explicit.source;
     let finding = |fault: TrimFault| fault.finding(pcurve.id.as_str(), edge.curve_id);
-    if !explicit.domain_extent_points.iter().all(|uv| inside(*uv)) {
-        return Ok(Some(finding(TrimFault::OutsideDomain)));
-    }
     let along = |parameter: f64| edge_curve_point(ctx, edge, parameter);
     let samples = match edge_samples.get() {
         Some(samples) => samples,
@@ -217,8 +223,7 @@ pub(super) fn validate_trim(
 pub(super) fn validate_singular_trim(
     ctx: &DecodeContext<'_>,
     surface: WritableFaceSurface<'_>,
-    tolerance: f64,
-    vertex: Point3,
+    vertex: TrimEnd,
     explicit: &WritablePcurve<'_>,
 ) -> Result<Option<String>, CodecError> {
     let pcurve = explicit.source;
@@ -226,8 +231,8 @@ pub(super) fn validate_singular_trim(
         EvaluationAdmission::Write(ctx),
         &pcurve.geometry,
         Some(explicit.domain),
-        vertex,
-        trim_tolerance(tolerance, None, pcurve.fit_tolerance()),
+        vertex.point,
+        trim_tolerance(vertex.reach, None, pcurve.fit_tolerance()),
         |uv| surface_image(ctx, surface, uv),
     )?;
     let id = pcurve.id.as_str();

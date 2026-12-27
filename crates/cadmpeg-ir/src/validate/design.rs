@@ -39,9 +39,8 @@ mod parameter_tests;
 mod parameters;
 mod picked;
 mod programs;
-pub(super) mod records;
 mod references;
-pub(crate) mod resolved;
+pub(super) mod resolved;
 pub(super) mod selections;
 mod sheet_metal;
 mod sheets;
@@ -66,6 +65,7 @@ use crate::design::refs::Position;
 use crate::document::CadIr;
 use crate::ids::ProductDefinitionId;
 use crate::index::ModelIndex;
+use crate::queries::design::{DesignRecords, MemberKey};
 use crate::report::{
     check::{Check, Finding},
     Severity,
@@ -74,7 +74,6 @@ use crate::report::{
 use super::record_finding;
 use index::DesignIndex;
 use matching::Matchers;
-use records::MemberKey;
 use walk::{BoundDimension, Collect, SelectionView};
 
 use crate::design::construction::ConstructionView;
@@ -122,7 +121,7 @@ struct Held<'a> {
 
 pub(super) fn check_design<'a>(
     ctx: &DecodeContext<'_>,
-    records: std::sync::Arc<records::DesignRecords<'a>>,
+    records: std::sync::Arc<DesignRecords<'a>>,
     ids: &ModelIndex<'_>,
     matchers: &Matchers<'a>,
     findings: &mut Vec<Finding>,
@@ -192,8 +191,7 @@ impl<'a> StateDependencies<'a> {
     /// Returns the refusal of the session where the walk of the design passes
     /// one of its limits.
     pub fn new(ctx: &DecodeContext<'_>, ir: &'a CadIr) -> Result<Self, CodecError> {
-        let mut index =
-            DesignIndex::with_records(std::sync::Arc::new(records::DesignRecords::new(ir)));
+        let mut index = DesignIndex::with_records(std::sync::Arc::new(DesignRecords::new(ir)));
         let _depth = ctx.enter_nested("IR design dependency order")?;
         let (held, _) = collect(ctx, ir, &index)?;
         index.add_dependencies(&held);

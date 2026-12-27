@@ -19,13 +19,12 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::design::DesignInventory;
+use crate::assembly::AssemblyDesignRecords;
 use crate::feature::history::WorkGeometryHolder;
 use crate::feature::node::{Node, NodeKind};
-use crate::feature::{
-    history_feature_id, PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind,
-    PmDcWorkPlane,
-};
+use crate::feature::{PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcWorkPlane};
+use crate::label::PmDcFeatureLabel;
+use crate::record_identity::history_feature_id;
 use crate::record_identity::RecordIdentity;
 
 const ORIGIN_EPSILON: f64 = 1e-9;
@@ -53,23 +52,13 @@ impl<'a> Listed<'a> {
 
 pub(crate) fn nodes(
     ctx: &DecodeContext<'_>,
-    design: &DesignInventory,
+    records: &AssemblyDesignRecords,
 ) -> Result<Vec<Node>, CodecError> {
-    let records = &design.assembly;
-    let mut labels: HashMap<(&str, u32), &PmDcFeatureLabel> = HashMap::new();
-    let mut duplicate_owners: HashSet<(&str, u32)> = HashSet::new();
-    for label in &records.labels {
-        let Some(owner) = label.header.owner.record_ordinal() else {
-            continue;
-        };
-        let key = (label.identity.segment_token.as_str(), owner);
-        if labels.insert(key, label).is_some() {
-            duplicate_owners.insert(key);
-        }
-    }
-    for key in duplicate_owners {
-        labels.remove(&key);
-    }
+    let labels: HashMap<(&str, u32), &PmDcFeatureLabel> =
+        cadmpeg_core::decode::unique_entries(records.labels.iter().filter_map(|label| {
+            let owner = label.header.owner.record_ordinal()?;
+            Some(((label.identity.segment_token.as_str(), owner), label))
+        }));
     let mut planes: HashMap<(&str, u32), &PmDcWorkPlane> = HashMap::new();
     for plane in &records.work_planes {
         planes.insert(
@@ -256,9 +245,10 @@ mod tests {
 
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 
-    use crate::design::{AssemblyDesignRecords, ASSEMBLY_END_MARKER_TYPE, ASSEMBLY_ROOT_TYPE};
+    use crate::design::{ASSEMBLY_END_MARKER_TYPE, ASSEMBLY_ROOT_TYPE};
     use crate::feature::tests::{reference_list, test_header, test_label, test_property};
-    use crate::feature::{ClassId, PmDcWorkPlanePayload, WORK_PLANE_TYPE};
+    use crate::feature::{PmDcWorkPlanePayload, WORK_PLANE_TYPE};
+    use crate::label::ClassId;
     use crate::record_identity::{Located, RecordTypeId};
 
     fn finite(value: f64) -> FiniteReal {
@@ -326,7 +316,7 @@ mod tests {
         )
     }
 
-    fn inventory() -> DesignInventory {
+    fn inventory() -> AssemblyDesignRecords {
         let mut assembly = AssemblyDesignRecords::default();
         assembly.roots.push(identity(0, ASSEMBLY_ROOT_TYPE));
         assembly
@@ -372,18 +362,7 @@ mod tests {
         assembly
             .work_planes
             .push(plane(11, [7.0, 8.0, 9.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]));
-        DesignInventory {
-            parameters: Vec::new(),
-            expressions: Vec::new(),
-            units: Vec::new(),
-            parameter_tables: Vec::new(),
-            model_roots: Vec::new(),
-            brep_segments: Vec::new(),
-            issues: Vec::new(),
-            opaque_base_units: HashMap::new(),
-            assembly,
-            display_units: crate::design::DocumentDisplayUnits::default(),
-        }
+        assembly
     }
 
     #[test]

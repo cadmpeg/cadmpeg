@@ -8,14 +8,7 @@ use cadmpeg_ir::scalar::{Angle, PositiveReal};
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::FinitePoint2;
 
-use crate::classification::{classify, FeatureClass};
 use crate::design_read::sketches::Sketch;
-use crate::history::literals::parse_point3_mm;
-use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
-use crate::resolved_features::reference_geometry::sketch_block_identity_normalization_origin;
-use crate::resolved_features::scalars::feature_object_name;
-
-const EPS_BLOCK_ORIGIN_AGREEMENT: f64 = 1.0e-8;
 
 const EPS_BLOCK_IN_PLANE: f64 = 1.0e-8;
 
@@ -122,90 +115,10 @@ impl BlockPlane {
     }
 }
 
-pub(crate) fn sketch_block_placement(
-    feature: &Feature,
-    history: &FeatureHistory,
-    lanes: &[FeatureInputLane],
-) -> Option<Transform> {
-    let origin = parse_point3_mm(feature.properties.get("BlockOrigin")?)?.get();
-    if !feature.properties.contains_key("BlockAxes") {
-        let source = feature.source_value()?;
-        let mut proven = false;
-        for lane in lanes {
-            let Some(name) = feature_object_name(feature, lane) else {
-                if lane
-                    .names
-                    .iter()
-                    .any(|name| name.object_id.and_then(ObjectId::value) == Some(source))
-                {
-                    return None;
-                }
-                continue;
-            };
-            let start = usize::try_from(name.offset).ok()?;
-            let end = lane
-                .names
-                .iter()
-                .filter(|other| {
-                    other.offset > name.offset
-                        && other.object_id.and_then(ObjectId::value).is_some_and(|id| {
-                            history.features.iter().any(|candidate| {
-                                candidate.source_value() == Some(id)
-                                    && classify(candidate)
-                                        == Some(FeatureClass::SketchBlockInstance)
-                            })
-                        })
-                })
-                .filter_map(|other| usize::try_from(other.offset).ok())
-                .min()
-                .unwrap_or(lane.native_payload.len());
-            let stored = sketch_block_identity_normalization_origin(
-                &lane.native_payload,
-                start,
-                end,
-                source,
-            )?;
-            if (stored.x - origin.x).abs() > EPS_BLOCK_ORIGIN_AGREEMENT
-                || (stored.y - origin.y).abs() > EPS_BLOCK_ORIGIN_AGREEMENT
-                || (stored.z - origin.z).abs() > EPS_BLOCK_ORIGIN_AGREEMENT
-            {
-                return None;
-            }
-            proven = true;
-        }
-        if !proven {
-            return None;
-        }
-        return Transform::affine([
-            [1.0, 0.0, 0.0, origin.x],
-            [0.0, 1.0, 0.0, origin.y],
-            [0.0, 0.0, 1.0, origin.z],
-        ]);
-    }
-    let axes = feature
-        .properties
-        .get("BlockAxes")?
-        .split(',')
-        .map(str::parse::<f64>)
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
-    let [ux, uy, uz, vx, vy, vz, nx, ny, nz] = axes.as_slice() else {
-        return None;
-    };
-    let scale = feature.properties.get("BlockScale")?.parse::<f64>().ok()?;
-    if !scale.is_finite() || scale <= 0.0 {
-        return None;
-    }
-    Transform::affine([
-        [ux * scale, vx * scale, nx * scale, origin.x],
-        [uy * scale, vy * scale, ny * scale, origin.y],
-        [uz * scale, vz * scale, nz * scale, origin.z],
-    ])
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{sketch_block_placement, BlockPlane};
+    use super::BlockPlane;
+    use crate::resolved_features::reference_geometry::sketch_block_placement;
     use cadmpeg_ir::math::{Point2, Point3};
     use cadmpeg_ir::transform::Transform;
 

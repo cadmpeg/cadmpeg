@@ -4,17 +4,17 @@ use super::is_class_token;
 use super::operations::repeated_class_token;
 use super::profiles::ExactProfiles;
 use super::scalars::FeatureObjectNames;
+use crate::classification::FeatureInputClassRole;
 use crate::classification::{native_object_class, NativeClassKind};
-use crate::records::{
-    FeatureInputClass, FeatureInputClassRole, FeatureInputLane, FeatureInputName,
-};
+use crate::history::WalkedClasses;
+use crate::records::{FeatureInputClass, FeatureInputLane, FeatureInputName};
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::u64_from_index;
 use std::borrow::Borrow;
 use std::collections::{HashMap, HashSet};
 
 use crate::records::{Feature, FeatureHistory, ObjectId};
-use crate::sole::unanimous;
+use crate::sole::{sole, unanimous};
 
 fn idless_legacy_startup_shape(records: &[Feature], classes: &[Option<&str>]) -> bool {
     let [front, top, right, origin, sketch, extrusion] = records else {
@@ -121,30 +121,17 @@ pub(super) fn declared_objects<'a>(
         .collect()
 }
 
-/// The classes that the walk gives to the objects with a number.
-#[derive(Debug, Clone, Default)]
-pub(crate) struct WalkedClasses {
-    pub(crate) by_object: HashMap<u32, String>,
-    /// The classes of the objects that share their number with one of another class, by the number
-    /// and the name.
-    pub(crate) shared: HashMap<(u32, String), String>,
-}
-
-impl WalkedClasses {
-    pub(crate) fn of(&self, feature: &Feature) -> Option<&String> {
-        let object = feature.source_value()?;
-        let shared = || self.shared.get(&(object, feature.name.clone()));
-        self.by_object.get(&object).or_else(shared)
-    }
-}
-
-pub(crate) fn walked_object_classes(
-    lanes: &[FeatureInputLane],
+pub(crate) fn walked_object_classes<'a>(
+    lanes: impl IntoIterator<Item = &'a FeatureInputLane>,
     exact: &ExactProfiles,
 ) -> WalkedClasses {
     let mut classes = HashMap::<u32, Option<&str>>::new();
     let mut named = HashMap::<(u32, &str), Option<&str>>::new();
     for lane in lanes {
+        for (object, class, name) in declared_objects(&lane.classes, &lane.names) {
+            insert_consistent(&mut classes, object, class);
+            insert_consistent(&mut named, (object, name), class);
+        }
         let stop = exact.walk_stop(&lane.id).map(|stop| stop.at);
         for name in &lane.names {
             let class = usize::try_from(name.offset)
@@ -342,18 +329,17 @@ pub(crate) fn history_classes<'a, L: Borrow<FeatureInputLane>>(
         for history in histories {
             let history_bound = &mut bound[history_start..history_start + history.features.len()];
             history_start += history.features.len();
-            let (first, second) = {
-                let mut candidates = history
+            let index = sole(
+                history
                     .features
                     .windows(6)
                     .enumerate()
                     .filter(|(index, records)| {
                         idless_legacy_startup_shape(records, &history_bound[*index..*index + 6])
                     })
-                    .map(|(index, _)| index);
-                (candidates.next(), candidates.next())
-            };
-            if let (Some(index), None) = (first, second) {
+                    .map(|(index, _)| index),
+            );
+            if let Some(index) = index {
                 for (bound, class) in history_bound[index..index + 6].iter_mut().zip(classes) {
                     *bound = Some(*class);
                 }
@@ -523,10 +509,7 @@ fn legacy_repeated_hole_wizard_classes<'h, 'a>(
         history_start += history.features.len();
         for feature in &history.features {
             if !feature.name.is_empty() {
-                by_name
-                    .entry(&feature.name)
-                    .and_modify(|candidate| *candidate = None)
-                    .or_insert(Some(feature));
+                cadmpeg_core::decode::insert_unique(&mut by_name, &feature.name, feature);
             }
         }
         for (records, classes) in history.features.windows(3).zip(history_classes.windows(3)) {
@@ -874,5 +857,25 @@ mod idless_history_binding_tests {
         let histories = [history(records.to_vec())];
         let classes = super::history_classes(&histories, &lanes);
         assert_eq!(classes, [Some(class), None, Some(class)]);
+    }
+
+    /// The lane of the configuration objects can declare the class of an object that the lanes of
+    /// the resolved features do not hold.
+    #[test]
+    fn a_declared_class_of_a_configuration_object_is_a_walked_one() {
+        use crate::test_support::records::{input_class, input_name};
+
+        let mut lane = bare_lane("lane");
+        let class = "moRevolution_c";
+        let name = 6 + u64_from_index(class.len());
+        lane.classes = vec![input_class("class", "lane", 0, class)];
+        lane.names = vec![FeatureInputName {
+            object_id: ObjectId::from_value(33),
+            ..input_name("name", "lane", name, "Base")
+        }];
+        let exact = super::ExactProfiles::default();
+        let classes = super::walked_object_classes([&lane], &exact);
+        assert_eq!(classes.by_object, HashMap::from([(33, class.to_owned())]));
+        assert_eq!(classes.shared, HashMap::new());
     }
 }

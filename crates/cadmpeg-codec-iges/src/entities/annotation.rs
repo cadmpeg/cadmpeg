@@ -9,7 +9,7 @@ use super::presentation::{
 use super::{existing_pointer, mirror_flag_valid, vertical_text_flag_valid};
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
-use crate::parameter::{DefaultTailCount, ParameterRecord};
+use crate::parameter::{CountedList, DefaultTailCount, ParameterRecord};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::index::ModelIndex;
@@ -188,7 +188,7 @@ fn general_note_valid_for_global_table(
     if !general_note_suffix_structurally_valid(record, parameter_end) {
         return false;
     }
-    let count = match record.count_with_stride_before_default_tail(1, 12, parameter_end) {
+    let count = match record.counted(CountedList::after(1, 12), parameter_end) {
         DefaultTailCount::Held(count)
             if crate::profile::general_note_form_admitted(form)
                 && general_note_string_count_valid(form, count) =>
@@ -304,7 +304,7 @@ fn new_general_note_valid(
     entries: &BTreeMap<u32, &DirectoryEntry>,
 ) -> bool {
     let parameter_end = record.parameter_end();
-    let count = match record.count_with_stride_before_default_tail(12, 20, parameter_end) {
+    let count = match record.counted(CountedList::after(12, 20), parameter_end) {
         DefaultTailCount::Held(count) if count > 0 => count,
         _ => return false,
     };

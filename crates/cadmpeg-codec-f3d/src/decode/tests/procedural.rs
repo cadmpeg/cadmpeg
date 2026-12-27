@@ -302,10 +302,9 @@ fn generated_compound_loft_writes_every_tail_shape_source_less() {
         source_less
             .geometry
             .curves
-            .push(cadmpeg_ir::geometry::Curve {
-                parameter_range: None,
-                id: line_curve.clone(),
-                geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            .push(cadmpeg_ir::geometry::Curve::new(
+                line_curve.clone(),
+                cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Line(
                     cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                         cadmpeg_ir::math::Point3::new(-1.0, 2.0, 3.0),
                         cadmpeg_ir::math::Vector3::new(4.0, -2.0, 1.0)
@@ -314,8 +313,7 @@ fn generated_compound_loft_writes_every_tail_shape_source_less() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            });
+            ));
         source_less.geometry.procedural_surfaces[0].edit_definition(|definition| {
             let ProceduralSurfaceDefinition::CompoundLoft(definition_payload) = definition else {
                 panic!("unexpected branch")

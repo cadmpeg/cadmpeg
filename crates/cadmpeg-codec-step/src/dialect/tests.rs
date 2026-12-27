@@ -8,8 +8,8 @@ use super::{
     DECLARED_FILE_SCHEMA_IDENTIFIER, DECLARED_FILE_SCHEMA_IDENTIFIERS,
     DECLARED_IMPLEMENTATION_LEVEL, DECLARED_LONG_FORM_ARCS, NEAREST_STRATEGY,
 };
+use crate::dialect::StepSchema;
 use crate::loss::StepLossCode;
-use crate::options::StepSchema;
 use cadmpeg_core::dialect::Admission;
 
 #[test]

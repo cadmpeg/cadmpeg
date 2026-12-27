@@ -20,7 +20,7 @@ use cadmpeg_ir::eval::normal_pair::NormalPair;
 use cadmpeg_ir::geometry::nurbs::bezier::cubic_through;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::blend_patches::{build_surface, spline_closes, BlendPatch, SectionPoles, SpineExtent};
@@ -312,6 +312,7 @@ fn point_miss_hinted(
                 uv_seed,
                 &mut span_hint,
                 false,
+                evaluate::CollapsedNormal::Shared,
             )? {
                 Some((found, _, _)) => Some(found),
                 None => evaluate::nurbs_surface_parameter_and_point_near_point(
@@ -826,9 +827,15 @@ fn foot(
         }
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
             if let Some(uv_seed) = seed {
-                if let Some((contact, _, uv)) =
-                    evaluate::local_nurbs_surface_foot(ctx, nurbs, point, uv_seed, span_hint, true)?
-                {
+                if let Some((contact, _, uv)) = evaluate::local_nurbs_surface_foot(
+                    ctx,
+                    nurbs,
+                    point,
+                    uv_seed,
+                    span_hint,
+                    true,
+                    evaluate::CollapsedNormal::Shared,
+                )? {
                     return Ok(Some((to3(contact), Some(uv))));
                 }
             }

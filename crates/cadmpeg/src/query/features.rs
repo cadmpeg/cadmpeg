@@ -16,7 +16,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
-use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
+use cadmpeg_ir::design::refs::Evaluated;
 use cadmpeg_ir::CadIr;
 use cadmpeg_registry::InputCatalog;
 use clap::Args;
@@ -80,13 +80,15 @@ fn table(ir: &CadIr, choices: &[ScopeChoice]) -> Result<Table> {
             continue;
         }
         let slot = match &evaluation.of {
-            Evaluated::State(Position::After(Member::Feature(id))) => {
+            Evaluated::State(at) => {
+                let Some(id) = at.feature() else {
+                    continue;
+                };
                 &mut statuses.entry((&evaluation.scope, id)).or_default().state
             }
             Evaluated::Tool(id) => &mut statuses.entry((&evaluation.scope, id)).or_default().tool,
-            Evaluated::State(_) => continue,
         };
-        *slot = Some(worse(*slot, evaluation.status));
+        *slot = (*slot).max(Some(evaluation.status));
     }
     for scope in &ir.design.scopes {
         if selected
@@ -96,9 +98,9 @@ fn table(ir: &CadIr, choices: &[ScopeChoice]) -> Result<Table> {
             continue;
         }
         for current in &scope.current {
-            if let Position::After(Member::Feature(id)) = &current.at {
+            if let Some(id) = current.at.feature() {
                 let slot = &mut statuses.entry((&scope.definition, id)).or_default().state;
-                *slot = Some(worse(*slot, current.status));
+                *slot = (*slot).max(Some(current.status));
             }
         }
     }
@@ -139,7 +141,7 @@ fn row(
     let status = if feature.suppressed == Some(true) || operation.cannot_change_state() {
         Some("stateless")
     } else {
-        evaluation.map(status_text)
+        evaluation.map(EvaluationStatus::as_str)
     };
     vec![
         Cell::text(choice.definition.as_str()),
@@ -158,24 +160,4 @@ fn row(
 struct FeatureStatus {
     state: Option<EvaluationStatus>,
     tool: Option<EvaluationStatus>,
-}
-
-fn worse(held: Option<EvaluationStatus>, next: EvaluationStatus) -> EvaluationStatus {
-    match (held, next) {
-        (Some(EvaluationStatus::Failed), _) | (_, EvaluationStatus::Failed) => {
-            EvaluationStatus::Failed
-        }
-        (Some(EvaluationStatus::Stale), _) | (_, EvaluationStatus::Stale) => {
-            EvaluationStatus::Stale
-        }
-        (Some(EvaluationStatus::Current) | None, _) => EvaluationStatus::Current,
-    }
-}
-
-pub(super) const fn status_text(status: EvaluationStatus) -> &'static str {
-    match status {
-        EvaluationStatus::Current => "current",
-        EvaluationStatus::Stale => "stale",
-        EvaluationStatus::Failed => "failed",
-    }
 }

@@ -3,7 +3,7 @@
 
 use super::super::geometry::resolve_transform;
 use super::super::properties::{attached_property, property_value, PropertyRead, PropertyValue};
-use crate::directory::DirectoryEntry;
+use crate::directory::{negated_sequence, DirectoryEntry};
 use crate::global::ProjectedGlobal;
 use crate::ids::Stem;
 use crate::loss::IgesLossCode;
@@ -85,11 +85,7 @@ fn note_owners(
         let Some(record) = records.get(&entry.sequence) else {
             continue;
         };
-        let pointer = |index: usize| {
-            record
-                .integer(index)
-                .and_then(|value| u32::try_from(value).ok())
-        };
+        let pointer = |index: usize| super::super::pointer(record, index);
         let annotation = super::classify(entry.entity_type, entry.form).is_some();
         let named: Vec<u32> = match entry.entity_type {
             202 | 204 | 206 | 210 | 216 | 218 | 220 | 222 | 228 if annotation => {
@@ -397,10 +393,8 @@ impl Note<'_> {
                 characters: code,
             };
         }
-        let Some(sequence) = code
-            .checked_neg()
-            .and_then(|sequence| u32::try_from(sequence).ok())
-            .filter(|sequence| self.fonts.contains(sequence))
+        let Some(sequence) =
+            negated_sequence(code).filter(|sequence| self.fonts.contains(sequence))
         else {
             self.loss(
                 losses,
@@ -432,10 +426,7 @@ impl Note<'_> {
                     break;
                 }
                 Some(pointer) if pointer < 0 => {
-                    let Some(next) = pointer
-                        .checked_neg()
-                        .and_then(|sequence| u32::try_from(sequence).ok())
-                    else {
+                    let Some(next) = negated_sequence(pointer) else {
                         break;
                     };
                     first_hop.get_or_insert(next);
@@ -640,6 +631,7 @@ impl Note<'_> {
                 (height.is_some() || font.family.is_some()).then_some(TextStyle {
                     height,
                     font_family: font.family,
+                    ..TextStyle::new()
                 });
             let mut annotation = PmiAnnotation::new(
                 crate::ids::pmi(&Stem::directory(entry.sequence).slot(string)),

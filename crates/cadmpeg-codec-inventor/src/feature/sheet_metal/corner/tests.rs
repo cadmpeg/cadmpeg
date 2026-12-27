@@ -282,7 +282,7 @@ fn project_corners(
         let (plate, bend) = (&inventory.features[0], &inventory.features[1]);
         items.push(item(plate, 1, true));
         items.push(item(bend, 2, true));
-        let plate = crate::feature::history_feature_id(&plate.identity).expect("plate id");
+        let plate = crate::record_identity::history_feature_id(&plate.identity).expect("plate id");
         operations.insert(bend.id(), attached_bend(plate, edges));
     }
     let mut options = BTreeMap::new();
@@ -534,7 +534,7 @@ impl Seam {
             edge_names: [31, 32, 33]
                 .map(|selector: u32| {
                     let edge = GeneratedEdge {
-                        feature: crate::feature::history_feature_id(&producer.identity)
+                        feature: crate::record_identity::history_feature_id(&producer.identity)
                             .expect("id"),
                         local_id: cadmpeg_core::text::NonBlankString::new(format!(
                             "edge-{selector}"

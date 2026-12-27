@@ -63,6 +63,8 @@ pub struct DesignScope {
     pub unstated: Option<crate::topology::Unstated>,
 }
 
+arena_record!(DesignScope, DesignScope, definition);
+
 impl DesignScope {
     /// The scope of `definition` with no design.
     #[must_use]
@@ -129,7 +131,7 @@ impl CadIr {
 }
 
 /// The base design state of one occurrence.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

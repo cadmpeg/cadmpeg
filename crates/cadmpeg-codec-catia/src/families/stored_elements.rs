@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
@@ -239,10 +239,7 @@ impl<'s> Store<'s> {
         let mut positions = HashMap::default();
         for (position, record) in records.iter().enumerate() {
             if let Some(name) = record.name {
-                positions
-                    .entry(name)
-                    .and_modify(|stored| *stored = None)
-                    .or_insert(Some(position));
+                cadmpeg_core::decode::insert_unique(&mut positions, name, position);
             }
         }
         Self {

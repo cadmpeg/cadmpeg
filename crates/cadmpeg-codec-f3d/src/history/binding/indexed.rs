@@ -7,9 +7,9 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCone, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
     AsmHistoricalEdgeSample, AsmHistoricalEnvelope, AsmHistoricalFaceSample,
     AsmHistoricalFaceSense, AsmHistoricalOptionalCarrierBinding,
-    AsmHistoricalPersistentSubentityTag, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalRelation, AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius,
-    AsmHistoricalTopology,
+    AsmHistoricalPersistentSubentityTag, AsmHistoricalPickTags, AsmHistoricalPlane,
+    AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalSurfaceAxis,
+    AsmHistoricalSurfaceRadius, AsmHistoricalTopology,
 };
 
 type Families = u64;
@@ -166,6 +166,45 @@ impl<T: Clone> FamilyMap<T> {
             self.set_slice(idx, rows);
         }
     }
+
+    #[inline]
+    fn set_shared_range(
+        &mut self,
+        idx: usize,
+        rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
+        start: usize,
+        end: usize,
+    ) {
+        if start == end {
+            self.set_slice(idx, &[]);
+            return;
+        }
+        let pages = rows.pages();
+        if let [flat] = pages {
+            self.set_slice(idx, &flat[start..end]);
+            return;
+        }
+        let prefix = rows.page_prefix();
+        let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
+            self.set_slice(idx, &[]);
+            return;
+        };
+        let mut offset = start - prefix[page_idx];
+        let mut remaining = end - start;
+        let first_page = &pages[page_idx];
+        let first_take = (first_page.len() - offset).min(remaining);
+        self.set_slice(idx, &first_page[offset..offset + first_take]);
+        remaining -= first_take;
+        page_idx += 1;
+        offset = 0;
+        while remaining > 0 {
+            let page = &pages[page_idx];
+            let take = (page.len() - offset).min(remaining);
+            self.extend_slice(idx, &page[offset..offset + take]);
+            remaining -= take;
+            page_idx += 1;
+        }
+    }
 }
 
 fn group<T>(
@@ -233,6 +272,7 @@ fn write_family<T: Clone>(
 }
 
 /// Compare `existing` against `rows[start..end]` without cloning or allocating.
+#[inline]
 fn eq_shared_range<T: PartialEq>(
     existing: &[T],
     rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
@@ -247,6 +287,9 @@ fn eq_shared_range<T: PartialEq>(
         return true;
     }
     let pages = rows.pages();
+    if let [flat] = pages {
+        return existing == &flat[start..end];
+    }
     let prefix = rows.page_prefix();
     let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
         return false;
@@ -267,6 +310,7 @@ fn eq_shared_range<T: PartialEq>(
 }
 
 /// Extend `dst` with clones of `rows[start..end]` without an intermediate `Vec`.
+#[inline]
 fn extend_shared_range<T: Clone>(
     dst: &mut cadmpeg_f3d_native::history_records::SharedVec<T>,
     rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
@@ -277,6 +321,10 @@ fn extend_shared_range<T: Clone>(
         return;
     }
     let pages = rows.pages();
+    if let [flat] = pages {
+        dst.extend_from_slice(&flat[start..end]);
+        return;
+    }
     let prefix = rows.page_prefix();
     let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
         return;
@@ -291,31 +339,6 @@ fn extend_shared_range<T: Clone>(
         page_idx += 1;
         offset = 0;
     }
-}
-
-/// Collect clones of `rows[start..end]` into a `Vec` only when mutating a slot.
-fn collect_shared_range<T: Clone>(
-    rows: &cadmpeg_f3d_native::history_records::SharedVec<T>,
-    start: usize,
-    end: usize,
-) -> Vec<T> {
-    let mut out = Vec::with_capacity(end - start);
-    let pages = rows.pages();
-    let prefix = rows.page_prefix();
-    let Some(mut page_idx) = prefix.partition_point(|&p| p <= start).checked_sub(1) else {
-        return Vec::new();
-    };
-    let mut offset = start - prefix[page_idx];
-    let mut remaining = end - start;
-    while remaining > 0 {
-        let page = &pages[page_idx];
-        let take = (page.len() - offset).min(remaining);
-        out.extend_from_slice(&page[offset..offset + take]);
-        remaining -= take;
-        page_idx += 1;
-        offset = 0;
-    }
-    out
 }
 
 macro_rules! indexed_topology {
@@ -601,6 +624,10 @@ macro_rules! indexed_topology {
                 let mut ki = 0_usize;
                 let mut ri = 0_usize;
                 if containers {
+                    let mut part_mask: Families = 0;
+                    $(if !part.$container.is_empty() {
+                        part_mask |= 1 << $cbit;
+                    })*
                     $(let mut $container = 0_usize;)*
                     while ki < keys.len() || ri < restamped.len() {
                         let (key, in_keys, in_restamped) = match (keys.get(ki), restamped.get(ri)) {
@@ -651,38 +678,42 @@ macro_rules! indexed_topology {
                             continue;
                         };
                         let present = self.slots.families[idx] & Self::CONTAINERS;
+                        if (part_mask | present) == 0 {
+                            continue;
+                        }
                         let mut written: Families = 0;
                         let mut diff_mask: Families = 0;
                         $(
-                            while $container < part.$container.len()
-                                && $ckey(&part.$container[$container]) < key
-                            {
-                                $container += 1;
-                            }
-                            let c_start = $container;
-                            while $container < part.$container.len()
-                                && $ckey(&part.$container[$container]) == key
-                            {
-                                $container += 1;
-                            }
-                            let c_end = $container;
-                            let $container = (c_start, c_end);
-                            if $container.0 != $container.1 {
-                                let bit = 1 << $cbit;
-                                written |= bit;
-                                if present & bit == 0
-                                    || self.$container.get(idx).is_none_or(|existing| {
-                                        !eq_shared_range(
-                                            existing,
-                                            &part.$container,
-                                            $container.0,
-                                            $container.1,
-                                        )
-                                    })
-                                {
-                                    diff_mask |= bit;
+                            let $container = if part_mask & (1 << $cbit) != 0 {
+                                let len = part.$container.len();
+                                while $container < len && $ckey(&part.$container[$container]) < key {
+                                    $container += 1;
                                 }
-                            }
+                                let c_start = $container;
+                                while $container < len && $ckey(&part.$container[$container]) == key {
+                                    $container += 1;
+                                }
+                                let c_end = $container;
+                                if c_start != c_end {
+                                    let bit = 1 << $cbit;
+                                    written |= bit;
+                                    if present & bit == 0
+                                        || self.$container.get(idx).is_none_or(|existing| {
+                                            !eq_shared_range(
+                                                existing,
+                                                &part.$container,
+                                                c_start,
+                                                c_end,
+                                            )
+                                        })
+                                    {
+                                        diff_mask |= bit;
+                                    }
+                                }
+                                (c_start, c_end)
+                            } else {
+                                (0, 0)
+                            };
                         )*
                         let stale = present & !written;
                         diff_mask |= stale;
@@ -710,12 +741,12 @@ macro_rules! indexed_topology {
                                     $container.1,
                                 );
                                 if diff_mask & (1 << $cbit) != 0 {
-                                    let buf = collect_shared_range(
+                                    self.$container.set_shared_range(
+                                        idx,
                                         &part.$container,
                                         $container.0,
                                         $container.1,
                                     );
-                                    self.$container.set_slice(idx, &buf);
                                 }
                             })*
                         }
@@ -725,6 +756,10 @@ macro_rules! indexed_topology {
                         }
                     }
                 } else {
+                    let mut part_mask: Families = 0;
+                    $(if !part.$entity.is_empty() {
+                        part_mask |= 1 << $ebit;
+                    })*
                     $(let mut $entity = 0_usize;)*
                     while ki < keys.len() || ri < restamped.len() {
                         let (key, in_keys, in_restamped) = match (keys.get(ki), restamped.get(ri)) {
@@ -775,38 +810,42 @@ macro_rules! indexed_topology {
                             continue;
                         };
                         let present = self.slots.families[idx] & Self::ENTITIES;
+                        if (part_mask | present) == 0 {
+                            continue;
+                        }
                         let mut written: Families = 0;
                         let mut diff_mask: Families = 0;
                         $(
-                            while $entity < part.$entity.len()
-                                && $ekey(&part.$entity[$entity]) < key
-                            {
-                                $entity += 1;
-                            }
-                            let e_start = $entity;
-                            while $entity < part.$entity.len()
-                                && $ekey(&part.$entity[$entity]) == key
-                            {
-                                $entity += 1;
-                            }
-                            let e_end = $entity;
-                            let $entity = (e_start, e_end);
-                            if $entity.0 != $entity.1 {
-                                let bit = 1 << $ebit;
-                                written |= bit;
-                                if present & bit == 0
-                                    || self.$entity.get(idx).is_none_or(|existing| {
-                                        !eq_shared_range(
-                                            existing,
-                                            &part.$entity,
-                                            $entity.0,
-                                            $entity.1,
-                                        )
-                                    })
-                                {
-                                    diff_mask |= bit;
+                            let $entity = if part_mask & (1 << $ebit) != 0 {
+                                let len = part.$entity.len();
+                                while $entity < len && $ekey(&part.$entity[$entity]) < key {
+                                    $entity += 1;
                                 }
-                            }
+                                let e_start = $entity;
+                                while $entity < len && $ekey(&part.$entity[$entity]) == key {
+                                    $entity += 1;
+                                }
+                                let e_end = $entity;
+                                if e_start != e_end {
+                                    let bit = 1 << $ebit;
+                                    written |= bit;
+                                    if present & bit == 0
+                                        || self.$entity.get(idx).is_none_or(|existing| {
+                                            !eq_shared_range(
+                                                existing,
+                                                &part.$entity,
+                                                e_start,
+                                                e_end,
+                                            )
+                                        })
+                                    {
+                                        diff_mask |= bit;
+                                    }
+                                }
+                                (e_start, e_end)
+                            } else {
+                                (0, 0)
+                            };
                         )*
                         let stale = present & !written;
                         diff_mask |= stale;
@@ -834,12 +873,12 @@ macro_rules! indexed_topology {
                                     $entity.1,
                                 );
                                 if diff_mask & (1 << $ebit) != 0 {
-                                    let buf = collect_shared_range(
+                                    self.$entity.set_shared_range(
+                                        idx,
                                         &part.$entity,
                                         $entity.0,
                                         $entity.1,
                                     );
-                                    self.$entity.set_slice(idx, &buf);
                                 }
                             })*
                         }
@@ -871,6 +910,7 @@ indexed_topology! {
         curve_axes = 12: AsmHistoricalCurveAxis => |row: &AsmHistoricalCurveAxis| row.curve,
         pcurves = 13: i64 => |row: &i64| *row,
         persistent_subentity_tags = 14: AsmHistoricalPersistentSubentityTag => |row: &AsmHistoricalPersistentSubentityTag| row.entity_ref,
+        pick_tags = 39: AsmHistoricalPickTags => |row: &AsmHistoricalPickTags| row.entity_ref,
         face_loops = 15: AsmHistoricalRelation => |row: &AsmHistoricalRelation| row.owner_ref,
         loop_coedges = 16: AsmHistoricalRelation => |row: &AsmHistoricalRelation| row.owner_ref,
         coedge_topology = 17: AsmHistoricalCoedge => |row: &AsmHistoricalCoedge| row.coedge,
@@ -920,6 +960,11 @@ mod tests {
             design_references: vec![8].into(),
             ordinal,
         };
+        let picks = |record| AsmHistoricalPickTags {
+            entity_ref: 1,
+            entity_kind: AsmHistoricalEntityKind::Face,
+            picks: vec![record],
+        };
         let mut newer = AsmHistoricalTopology {
             faces: vec![1].into(),
             surfaces: vec![10, 10, 20].into(),
@@ -937,6 +982,7 @@ mod tests {
             older.surfaces.insert(0, 10);
             older.curves.clear();
             older.persistent_subentity_tags = vec![tag(2)].into();
+            older.pick_tags = vec![picks(if state_id == 2 { 5 } else { 6 })].into();
             let mut older_versions = newer_versions.clone();
             for slot in &keys {
                 older_versions.insert(*slot, *slot + state_id * 100);
@@ -1256,20 +1302,198 @@ mod tests {
         .unwrap();
         assert_eq!(diff_transition, ref_transition);
 
-        // Verify helpers directly across SharedVec page boundaries.
-        let sv: cadmpeg_f3d_native::history_records::SharedVec<i64> =
-            (0..500_i64).collect::<Vec<_>>().into();
-        let flat = sv.iter().copied().collect::<Vec<_>>();
-        for (start, end) in [(0, 0), (0, 63), (0, 65), (63, 66), (120, 260), (499, 500)] {
-            assert!(super::eq_shared_range(&flat[start..end], &sv, start, end));
+        // Verify helpers directly across both single-page and multi-page SharedVecs.
+        let single: cadmpeg_f3d_native::history_records::SharedVec<i64> =
+            (0..32_i64).collect::<Vec<_>>().into();
+        assert_eq!(single.pages().len(), 1);
+        let single_flat = single.iter().copied().collect::<Vec<_>>();
+        let mut fmap = super::FamilyMap::<i64>::default();
+        for (start, end) in [(0, 0), (0, 1), (3, 15), (0, 32)] {
+            assert!(super::eq_shared_range(
+                &single_flat[start..end],
+                &single,
+                start,
+                end
+            ));
+            fmap.set_shared_range(0, &single, start, end);
+            assert_eq!(fmap.get(0).unwrap_or_default(), &single_flat[start..end]);
+            let mut dst = cadmpeg_f3d_native::history_records::SharedVec::default();
+            super::extend_shared_range(&mut dst, &single, start, end);
             assert_eq!(
-                super::collect_shared_range(&sv, start, end),
-                flat[start..end].to_vec()
+                dst.iter().copied().collect::<Vec<_>>(),
+                single_flat[start..end]
             );
+        }
+        assert!(!super::eq_shared_range(&single_flat[2..6], &single, 3, 7));
+
+        let sv: cadmpeg_f3d_native::history_records::SharedVec<i64> =
+            (0..1000_i64).collect::<Vec<_>>().into();
+        assert!(sv.pages().len() > 1);
+        let flat = sv.iter().copied().collect::<Vec<_>>();
+        for (start, end) in [
+            (0, 0),
+            (0, 63),
+            (0, 260),
+            (240, 270),
+            (200, 760),
+            (999, 1000),
+        ] {
+            assert!(super::eq_shared_range(&flat[start..end], &sv, start, end));
+            fmap.set_shared_range(1, &sv, start, end);
+            assert_eq!(fmap.get(1).unwrap_or_default(), &flat[start..end]);
             let mut dst = cadmpeg_f3d_native::history_records::SharedVec::default();
             super::extend_shared_range(&mut dst, &sv, start, end);
             assert_eq!(dst.iter().copied().collect::<Vec<_>>(), flat[start..end]);
         }
         assert!(!super::eq_shared_range(&flat[10..20], &sv, 11, 21));
+    }
+
+    #[test]
+    fn replace_diff_single_and_multi_page_matches_project_replace() {
+        use cadmpeg_f3d_native::history_records::{
+            AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology, SharedVec,
+        };
+
+        for (count, label) in [(24_i64, "single-page"), (1100_i64, "multi-page")] {
+            let mut base = AsmHistoricalTopology::default();
+            let mut part = AsmHistoricalTopology::default();
+            let mut keys = Vec::new();
+            let mut restamped = Vec::new();
+            let mut changed = super::Slots::default();
+
+            for i in 0..count {
+                let slot = i * 2;
+                base.edges.push(slot);
+                base.edge_vertices.push(AsmHistoricalEdge {
+                    edge: slot,
+                    start_vertex: slot + 1000,
+                    end_vertex: slot + 2000,
+                });
+                base.body_regions.push(AsmHistoricalRelation {
+                    owner_ref: slot,
+                    member_refs: vec![slot + 1],
+                });
+                base.bodies.push(slot);
+
+                if i % 5 == 0 {
+                    // Restamped only (not in keys).
+                    restamped.push(slot);
+                } else {
+                    keys.push(slot);
+                    if i % 4 == 1 {
+                        // Deleted in part (stale family removal).
+                        continue;
+                    }
+                    part.edges.push(slot);
+                    part.bodies.push(slot);
+                    if i % 3 == 0 {
+                        // Mutated edge_vertices & body_regions.
+                        part.edge_vertices.push(AsmHistoricalEdge {
+                            edge: slot,
+                            start_vertex: slot + 5000,
+                            end_vertex: slot + 6000,
+                        });
+                        part.body_regions.push(AsmHistoricalRelation {
+                            owner_ref: slot,
+                            member_refs: vec![slot + 1, slot + 2],
+                        });
+                        changed.insert(slot);
+                    } else {
+                        // Unchanged rows (tests eq_shared_range + skip).
+                        part.edge_vertices.push(AsmHistoricalEdge {
+                            edge: slot,
+                            start_vertex: slot + 1000,
+                            end_vertex: slot + 2000,
+                        });
+                        part.body_regions.push(AsmHistoricalRelation {
+                            owner_ref: slot,
+                            member_refs: vec![slot + 1],
+                        });
+                    }
+                }
+            }
+            // Add a brand-new key absent from base.
+            let fresh = count * 2 + 10;
+            keys.push(fresh);
+            part.edges.push(fresh);
+            part.edge_vertices.push(AsmHistoricalEdge {
+                edge: fresh,
+                start_vertex: 77,
+                end_vertex: 88,
+            });
+            part.bodies.push(fresh);
+            part.body_regions.push(AsmHistoricalRelation {
+                owner_ref: fresh,
+                member_refs: vec![99],
+            });
+            // Ensure multi-page case genuinely spans >1 page in SharedVec.
+            let pages_edges = part.edges.pages().len();
+            if count > 100 {
+                assert!(
+                    pages_edges > 1,
+                    "{label}: expected multi-page SharedVec, got {pages_edges}"
+                );
+            } else {
+                assert_eq!(pages_edges, 1, "{label}: expected single-page SharedVec");
+            }
+
+            // Exercise both entities (containers = false) and containers (containers = true).
+            for containers in [false, true] {
+                let mut ref_idx = super::IndexedTopology::from(base.clone());
+                let mut diff_idx = super::IndexedTopology::from(base.clone());
+
+                let mut merged = keys.clone();
+                merged.extend_from_slice(&restamped);
+                merged.sort_unstable();
+                merged.dedup();
+                let ref_prior = ref_idx.project(&merged, containers);
+                ref_idx.replace(part.clone(), &keys, containers);
+                let ref_older = ref_idx.project(&merged, containers);
+
+                let mut diff_prior = AsmHistoricalTopology::default();
+                let mut diff_older = AsmHistoricalTopology::default();
+                diff_idx.replace_diff(
+                    part.clone(),
+                    &keys,
+                    &restamped,
+                    &changed,
+                    containers,
+                    (&mut diff_prior, &mut diff_older),
+                );
+
+                assert_eq!(
+                    diff_idx.materialize(),
+                    ref_idx.materialize(),
+                    "{label} containers={containers}"
+                );
+                // Every mutated/restamped key emitted in diff_prior/diff_older must agree
+                // with ref_prior/ref_older on materialized transitions.
+                let mut diff_state = super::IndexedTopology::from(base.clone());
+                let mut all_emitted: Vec<i64> = if containers {
+                    diff_prior
+                        .bodies
+                        .iter()
+                        .chain(diff_older.bodies.iter())
+                        .copied()
+                        .collect()
+                } else {
+                    diff_prior
+                        .edges
+                        .iter()
+                        .chain(diff_older.edges.iter())
+                        .copied()
+                        .collect()
+                };
+                all_emitted.sort_unstable();
+                all_emitted.dedup();
+                diff_state.replace(diff_older.clone(), &all_emitted, containers);
+                assert_eq!(
+                    diff_state.materialize(),
+                    ref_idx.materialize(),
+                    "{label} containers={containers} diff_older replay"
+                );
+                let _ = (ref_prior, ref_older, SharedVec::<i64>::default());
+            }
+        }
     }
 }

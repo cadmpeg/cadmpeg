@@ -78,6 +78,38 @@ impl Diagnostics {
     }
 }
 
+/// An error of a part that the rest of the record does not need.
+pub(crate) trait PartError: std::fmt::Display {
+    /// Whether a decode limit refused the part. No later part is read then.
+    fn is_limit(&self) -> bool;
+}
+
+impl PartError for cadmpeg_core::CodecError {
+    fn is_limit(&self) -> bool {
+        matches!(self, Self::ResourceLimit(_))
+    }
+}
+
+impl Diagnostics {
+    /// The part that `parsed` holds, or nothing and the warning
+    /// `label: error`. A decode limit ends the read.
+    pub(crate) fn optional<T, E: PartError>(
+        &mut self,
+        parsed: Result<T, E>,
+        code: impl Into<Option<RhinoLossCode>>,
+        label: impl std::fmt::Display,
+    ) -> Result<Option<T>, E> {
+        match parsed {
+            Ok(value) => Ok(Some(value)),
+            Err(error) if error.is_limit() => Err(error),
+            Err(error) => {
+                self.push_coded(code, format_args!("{label}: {error}"));
+                Ok(None)
+            }
+        }
+    }
+}
+
 impl std::ops::Deref for Diagnostics {
     type Target = [RhinoDiagnostic];
 
@@ -414,7 +446,47 @@ impl RhinoLossCode {
 
 #[cfg(test)]
 mod tests {
-    use super::RhinoLossCode;
+    use super::{Diagnostics, RhinoLossCode};
+    use crate::geometry_error::GeometryError;
+    use cadmpeg_core::decode::{ResourceDimension, ResourceFailure, ResourceLimit};
+    use cadmpeg_core::CodecError;
+
+    #[test]
+    fn only_a_limit_in_an_optional_part_ends_the_record() {
+        let limit = ResourceLimit::new(
+            ResourceDimension::Entities,
+            ResourceFailure::BudgetExceeded,
+            1,
+            1,
+            1,
+            "test",
+        );
+        for (error, ends) in [
+            (CodecError::ResourceLimit(limit), true),
+            (CodecError::NotImplemented("form".into()), false),
+            (CodecError::Malformed("form".into()), false),
+        ] {
+            let case = error.to_string();
+            let mut warnings = Diagnostics::new();
+            let part = warnings.optional(
+                Err::<(), _>(GeometryError::Codec(error)),
+                RhinoLossCode::TrimPcurveDropped,
+                "part",
+            );
+            assert_eq!(
+                matches!(
+                    part,
+                    Err(GeometryError::Codec(CodecError::ResourceLimit(_)))
+                ),
+                ends,
+                "{case}"
+            );
+            assert_eq!(matches!(part, Ok(None)), !ends, "{case}");
+            let codes = warnings.iter().map(|warning| warning.code);
+            let expected = (!ends).then_some(Some(RhinoLossCode::TrimPcurveDropped));
+            assert!(codes.eq(expected), "{case}");
+        }
+    }
 
     #[test]
     fn code_strings_are_pinned() {

@@ -50,8 +50,8 @@ use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::assemble::{
-    annotate, give_up_faces, insert_unresolved_carrier_loss, link_payload_carriers, ordered_range,
-    preserve_raw_payload, quintic_jet_pcurve, try_topology,
+    annotate, give_up_faces, link_payload_carriers, ordered_range, preserve_raw_payload,
+    quintic_jet_pcurve, try_topology,
 };
 use crate::container::ContainerScan;
 use crate::face_groups::face_groups;
@@ -248,11 +248,7 @@ pub(in crate::families) fn try_decode_e5(
             if tolerance.is_some() {
                 admitted!(annotations.derived(&vertex_id, "tolerance").map(|_| ()).map_err(cadmpeg_core::CodecError::from));
             }
-            ir.geometry.vertices.push(Vertex {
-                id: vertex_id,
-                point: point_id,
-                tolerance,
-            });
+            ir.geometry.vertices.push(Vertex { tolerance, ..Vertex::new(vertex_id, point_id) });
         }
         for (index, circle) in circles.iter().enumerate() {
             let id = admitted!(crate::resource::compose_index_id(&cadmpeg_ir::identity_namespace!("catia", "e5", "curve"), index, CurveId::mint));
@@ -260,12 +256,7 @@ pub(in crate::families) fn try_decode_e5(
             if let Err(error) = admission.charge() {
                 return Some(Err(error));
             }
-            ir.geometry.curves.push(Curve {
-parameter_range: None,
-                id,
-                geometry: circle.geometry.clone(),
-                source_object: None,
-            });
+            ir.geometry.curves.push(Curve::new(id, circle.geometry.clone()));
         }
         for (index, surface) in surfaces.iter().enumerate() {
             let id = admitted!(crate::resource::compose_index_id(&cadmpeg_ir::identity_namespace!("catia", "e5", "surf"), index, SurfaceId::mint));
@@ -293,12 +284,7 @@ parameter_range: None,
                             if let Err(error) = admission.charge() {
                                 return Some(Err(error));
                             }
-                            ir.geometry.curves.push(Curve {
-                                parameter_range: None,
-                                id: directrix.clone(),
-                                geometry: geometry.clone(),
-                                source_object: None,
-                            });
+                            ir.geometry.curves.push(Curve::new(directrix.clone(), geometry.clone()));
                         }
                         if let Err(error) = admission.charge() {
                             return Some(Err(error));
@@ -311,11 +297,7 @@ parameter_range: None,
                         if let Err(error) = admission.charge() {
                             return Some(Err(error));
                         }
-                        ir.geometry.surfaces.push(Surface {
-                            id: base_id.clone(),
-                            geometry: base_surface.geometry.clone(),
-                            source_object: None,
-                        });
+                        ir.geometry.surfaces.push(Surface::new(base_id.clone(), base_surface.geometry.clone()));
                     }
                 }
                 let (carrier, definition) = match procedure.definition {
@@ -334,12 +316,7 @@ parameter_range: None,
                     if let Err(error) = admission.charge() {
                         return Some(Err(error));
                     }
-                    ir.geometry.curves.push(Curve {
-                        parameter_range: None,
-                        id: directrix.clone(),
-                        geometry: geometry.clone(),
-                        source_object: None,
-                    });
+                    ir.geometry.curves.push(Curve::new(directrix.clone(), geometry.clone()));
                 }
                 if let Err(error) = admission.charge() {
                     return Some(Err(error));
@@ -355,11 +332,7 @@ parameter_range: None,
             if let Err(error) = admission.charge() {
                 return Some(Err(error));
             }
-            ir.geometry.surfaces.push(Surface {
-                id,
-                geometry: surface.geometry.clone(),
-                source_object: None,
-            });
+            ir.geometry.surfaces.push(Surface::new(id, surface.geometry.clone()));
         }
         let cofacet_curves = boundary.as_ref().map_or(0, |plan| plan.cofacet_curves);
         let widened_vertices = boundary.as_ref().map_or(0, |plan| plan.vertex_tolerances.len());
@@ -613,7 +586,6 @@ parameter_range: None,
                 cause,
             ));
         }
-        insert_unresolved_carrier_loss(&ir, &mut losses);
         if let Err(error) = link_payload_carriers(&ir, &mut unknowns[payload_index], &mut annotations) {
             return Some(Err(error));
         }
@@ -2247,6 +2219,7 @@ fn plan_e5_boundary<'a>(
                 side.pcurve.clone(),
                 DirectedParameterRange::new(side.pcurve_range).ok(),
             )),
+            ..IntcurveSupportSide::new()
         });
         let Some(context) =
             IntcurveSupportContext::without_discontinuities(sides, left.curve_range).ok()
@@ -2593,12 +2566,7 @@ fn emit_e5_curves_and_edges(
         )?;
         annotations.derived(&id, "geometry")?;
         admission.charge()?;
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id,
-            geometry: (geometry).clone(),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(id, (geometry).clone()));
     }
     for (&record_id, context) in intersections {
         let curve = edge_curve_ids[&record_id].clone();
@@ -2660,11 +2628,9 @@ fn emit_e5_curves_and_edges(
                                 IntcurveSupportSide {
                                     surface: Some(surface.clone()),
                                     pcurve: Some(SupportPcurve::new(pcurve.clone(), None)),
+                                    ..IntcurveSupportSide::new()
                                 },
-                                IntcurveSupportSide {
-                                    surface: None,
-                                    pcurve: None,
-                                },
+                                IntcurveSupportSide::new(),
                             ],
                             *range,
                         )
@@ -2696,17 +2662,18 @@ fn emit_e5_curves_and_edges(
         }
         admission.charge()?;
         ir.geometry.edges.push(Edge {
-            id,
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                edge_curve_ids.get(&record_id).cloned(),
-                edge_curves.get(&record_id).map(|(_, range)| *range),
-            )
-            .map_err(cadmpeg_core::CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertex_for_ref[&edge.start_vertex].clone(),
                 vertex_for_ref[&edge.end_vertex].clone(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                id,
+                cadmpeg_ir::topology::EdgeCarrier::new(
+                    edge_curve_ids.get(&record_id).cloned(),
+                    edge_curves.get(&record_id).map(|(_, range)| *range),
+                )
+                .map_err(cadmpeg_core::CodecError::malformed)?,
+            )
         });
     }
     Ok(())
@@ -2806,15 +2773,9 @@ fn emit_e5_bodies(
         )?;
         annotations.derived(&body_id, "kind")?;
         admission.charge()?;
-        ir.geometry.bodies.push(Body {
-            id: body_id.clone(),
-            kind: plan.kind,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        ir.geometry
+            .bodies
+            .push(Body::new(body_id.clone(), plan.kind));
         for (component, component_faces) in plan.components.iter().enumerate() {
             let region_id = region_ids[component].clone();
             let shell_id = ShellId::mint(format!("catia:e5:shell#{body_index}-{component}"))
@@ -2912,16 +2873,13 @@ fn emit_e5_faces_loops_coedges(
                 Vec::new(),
             ),
         };
-        ir.geometry.faces.push(Face {
-            id: face_id.clone(),
-            shell: face_shell[&face.record_id].clone(),
-            surface: surface_for_ref[&face.surface].0.clone(),
-            sense: face_plan.sense,
+        ir.geometry.faces.push(Face::new(
+            face_id.clone(),
+            face_shell[&face.record_id].clone(),
+            surface_for_ref[&face.surface].0.clone(),
+            face_plan.sense,
             loops,
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ));
 
         for loop_plan in &face_plan.loops {
             let loop_ = loop_plan.source;
@@ -2978,17 +2936,18 @@ fn emit_e5_faces_loops_coedges(
                 }
                 admission.charge()?;
                 ir.geometry.coedges.push(Coedge {
-                    id: id.clone(),
-                    owner_loop: loop_id.clone(),
-                    edge: edge_ids[&edge_ref].clone(),
-                    radial_next: id,
-                    sense: if member.orientation.reversed {
-                        Sense::Reversed
-                    } else {
-                        Sense::Forward
-                    },
                     pcurves,
-                    use_curve: None,
+                    ..Coedge::new(
+                        id.clone(),
+                        loop_id.clone(),
+                        edge_ids[&edge_ref].clone(),
+                        id,
+                        if member.orientation.reversed {
+                            Sense::Reversed
+                        } else {
+                            Sense::Forward
+                        },
+                    )
                 });
             }
         }
@@ -3312,8 +3271,8 @@ fn e5_sampled_parameter_of_point(
             _ => None,
         };
         Ok::<_, cadmpeg_core::CodecError>(Some(FootJet {
-            point: lifted,
             partials: tangent.map(|tangent| [tangent]),
+            ..FootJet::new(lifted)
         }))
     })?;
     Ok(foot
@@ -4905,33 +4864,26 @@ mod route_tests {
             ),
         ]);
         ir.geometry.vertices.extend([
-            Vertex {
-                id: VertexId::mint("catia:test:vertex#vertex-10".to_string())
+            Vertex::new(
+                VertexId::mint("catia:test:vertex#vertex-10".to_string())
                     .expect("identity grammar"),
-                point: PointId::mint("catia:test:point#point-10".to_string())
+                PointId::mint("catia:test:point#point-10".to_string()).expect("identity grammar"),
+            ),
+            Vertex::new(
+                VertexId::mint("catia:test:vertex#vertex-11".to_string())
                     .expect("identity grammar"),
-                tolerance: None,
-            },
-            Vertex {
-                id: VertexId::mint("catia:test:vertex#vertex-11".to_string())
-                    .expect("identity grammar"),
-                point: PointId::mint("catia:test:point#point-11".to_string())
-                    .expect("identity grammar"),
-                tolerance: None,
-            },
+                PointId::mint("catia:test:point#point-11".to_string()).expect("identity grammar"),
+            ),
         ]);
         ir.geometry.points.push(Point::new(
             PointId::mint("catia:test:point#point-12".to_string()).expect("identity grammar"),
             point([0.0, 1.0, 0.0]),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: VertexId::mint("catia:test:vertex#vertex-12".to_string())
-                .expect("identity grammar"),
-            point: PointId::mint("catia:test:point#point-12".to_string())
-                .expect("identity grammar"),
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(
+            VertexId::mint("catia:test:vertex#vertex-12".to_string()).expect("identity grammar"),
+            PointId::mint("catia:test:point#point-12".to_string()).expect("identity grammar"),
+        ));
         let surface = crate::families::e5::records::E5Surface {
             pos: 0,
             record_id: 100,

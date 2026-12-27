@@ -29,10 +29,12 @@ mod dimension_check;
 mod equation;
 mod expand;
 mod faces;
+mod frame;
 #[doc(hidden)]
 pub mod fuzz;
 mod history;
 mod hole_stream;
+mod ids;
 mod light_config;
 mod loft_shape;
 mod loss;
@@ -47,6 +49,7 @@ mod properties;
 mod radius_law;
 mod references;
 mod selections;
+mod sketch;
 mod stored_body;
 mod sweep_shape;
 mod units;
@@ -106,7 +109,18 @@ impl CodecBackend for AlibreCodec {
         token: NativeToken,
         root: View<'_>,
     ) -> Result<Decoded, CodecError> {
-        decode::decode(ctx, token, root)
+        let container = container::AlibreContainer::open(ctx, root)?;
+        match container.kind() {
+            container::DocumentKind::Part => decode::decode_part(ctx, token, root, &container),
+            container::DocumentKind::Assembly => expand::decode_assembly(
+                ctx,
+                token,
+                root,
+                &container,
+                None,
+                &mut expand::Expansion::default(),
+            ),
+        }
     }
 }
 

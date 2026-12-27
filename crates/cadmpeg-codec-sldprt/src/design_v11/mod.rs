@@ -19,9 +19,11 @@ mod base_flange;
 mod break_corner;
 mod configurations;
 mod convert;
+mod corner_relief;
 mod driven;
 mod edge_flange;
 mod equations;
+mod hem;
 mod imported;
 mod mirrored;
 mod names;
@@ -32,6 +34,7 @@ mod order;
 pub(crate) mod parameters;
 pub(crate) mod profile_check;
 mod read;
+mod replayed_states;
 mod sheet_metal;
 mod sheet_native;
 mod sketch;
@@ -69,11 +72,12 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use crate::container::ContainerScan;
 use crate::design_read::configurations::{of_record, Configuration};
 use crate::design_read::DesignRead;
-use crate::history::configuration::configuration_lane_assignments;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
+use crate::resolved_features::assembly::configuration_lane_assignments;
 use crate::resolved_features::assembly::ConfigurationMaps;
 use crate::resolved_features::datums::Datums;
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
 use crate::rollback::{Reading, StoredMarks, Unread};
 use crate::sole::sole;
@@ -95,7 +99,7 @@ pub(crate) struct Part<'a> {
     pub(crate) read: &'a DesignRead,
     pub(crate) histories: &'a [FeatureHistory],
     pub(crate) parameter_histories: &'a [FeatureHistory],
-    pub(crate) configuration_samples: &'a crate::history::configuration::ConfigurationSamples,
+    pub(crate) configuration_samples: &'a crate::design_read::configurations::ConfigurationSamples,
     pub(crate) lanes: &'a [FeatureInputLane],
     pub(crate) form_padding: Option<usize>,
     pub(crate) witnessed: Witnessed<'a>,
@@ -376,7 +380,9 @@ pub(crate) fn project(
         .map(|sources| states::between::joins(sources, &timeline.features));
     let base_flanges = crate::resolved_features::base_flanges::read(histories, lanes);
     let edge_flanges = crate::resolved_features::edge_flanges::read(histories, lanes);
-    let conversions = crate::resolved_features::conversions::read(ctx, histories, lanes)?;
+    let hems = crate::resolved_features::hems::read(histories, lanes);
+    let corner_reliefs = crate::resolved_features::corner_reliefs::read(histories, lanes);
+    let conversions = crate::resolved_features::conversions::read(histories, lanes);
     if !listed
         && !global_parameters
         && read.sketches.is_empty()
@@ -393,7 +399,16 @@ pub(crate) fn project(
     losses.extend(entries.outside(&read.parameters));
     let mut decoded = parameters::Decoded::new(&read.parameters, lanes, configuration_maps);
     decoded.hold_companion_dimensions(histories, lanes);
+    decoded.hold_dimensions_after_nested(histories, lanes, witnessed.exact_profiles);
+    entries.own = decoded.own_dimensions(histories, length, length_places);
     decoded.repeat_dimensions(histories);
+    entries.shown = parameters::repeats::shown_records(
+        histories,
+        &edge_flanges,
+        lanes,
+        witnessed.exact_profiles,
+    );
+    decoded.hold_dimensions_by_name(histories, lanes, &entries.shown);
     decoded.hold_displayed_dimensions(histories, lanes, witnessed.exact_profiles);
     decoded.hold_loose_parameters(histories, witnessed.exact_profiles);
     let mut readings = parameters::Readings::new(
@@ -404,8 +419,8 @@ pub(crate) fn project(
             entries.owned(feature, name).cloned()
         }),
     );
-    entries.shown = parameters::repeats::shown_records(histories, &edge_flanges);
-    let templates = crate::resolved_features::template_dimensions::read(histories, lanes);
+    let votes = StreamVotes::new(active);
+    let templates = crate::resolved_features::template_dimensions::read(histories, lanes, &votes);
     readings.exact = sheet_metal::exact_lengths(histories, &templates, &timeline, &entries);
     entries.mark_configuration_only(
         configurations.active.as_ref(),
@@ -422,9 +437,9 @@ pub(crate) fn project(
         sheet_allowances,
         losses,
     );
-    let part_version = scan.and_then(crate::container::part_version);
+    let part_version = scan.and_then(crate::dialect::part_version);
     let body_thicknesses =
-        crate::resolved_features::template_dimensions::body_thicknesses(histories, lanes);
+        crate::resolved_features::template_dimensions::body_thicknesses(histories, lanes, &votes);
     let overridden = sheet_metal::overridden_templates(histories, &templates, &body_thicknesses);
     let restated = sheet_metal::restatements(histories, |record| {
         let Some(owner) = timeline.features_by_record.get(record) else {
@@ -478,9 +493,9 @@ pub(crate) fn project(
                         .map_or(&read.nodes[..], Vec::as_slice),
                     histories,
                     lane,
-                    form_padding,
+                    (form_padding, part_version),
                     witnessed,
-                    part_version,
+                    &votes,
                 )?,
                 ir.tolerances,
             ),
@@ -491,9 +506,9 @@ pub(crate) fn project(
         &read.nodes,
         histories,
         lanes,
-        form_padding,
+        (form_padding, part_version),
         witnessed,
-        part_version,
+        &votes,
     )?;
     let current = configurations.active.as_ref();
     if let Some((_, read)) = configured.iter_mut().find(|(id, _)| current == Some(id)) {
@@ -637,7 +652,10 @@ pub(crate) fn project(
     readings.bound = typed.bound;
     readings.conic_ratio = typed.conic_ratio;
     readings.turns = typed.turns;
-    for length in edge_flange::bend_lengths(&edge_flanges, &timeline, &entries) {
+    for length in edge_flange::bend_lengths(&edge_flanges, &timeline, &entries)
+        .into_iter()
+        .chain(hem::lengths(&hems, &timeline, &entries))
+    {
         readings
             .bound
             .entry(length)
@@ -671,9 +689,10 @@ pub(crate) fn project(
         &ir.tolerances,
     ));
     losses.extend(equations::link(&mut parameters, &linking));
+    let brep = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
     let flanges = edge_flange::project(
         &mut timeline.features,
-        &cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry),
+        &brep,
         &edge_flange::Inputs {
             edge_flanges: &edge_flanges,
             rules: &sheet_metal_rules,
@@ -691,6 +710,21 @@ pub(crate) fn project(
         &timeline.features,
     ));
     losses.extend(flanges.notes);
+    losses.extend(hem::project(
+        &mut timeline.features,
+        &brep,
+        &hem::Inputs {
+            hems: &hems,
+            histories,
+            parameters: &parameters,
+            entries: &entries,
+            identities: persistent.faces,
+        },
+    ));
+    losses.extend(corner_relief::project(
+        &mut timeline.features,
+        &corner_reliefs,
+    ));
 
     let design_features = timeline
         .features
@@ -742,7 +776,7 @@ pub(crate) fn project(
             }
         };
         let (mut rollback, mut at) = Rollback::built_through(&id, &members, built);
-        if let Position::After(Member::Feature(feature)) = &at {
+        if let Some(feature) = at.feature() {
             if joins.as_ref().is_some_and(|joined| joined.earlier(feature)) {
                 (rollback, at) = Rollback::built_through(&id, &members, None);
             }
@@ -859,6 +893,7 @@ pub(crate) fn project(
             losses.extend(states::between::apply_plane_starts(
                 &mut timeline.features,
                 &between.hole_start_carriers,
+                &between.stored_elsewhere,
                 &states::between::current_faces(names.identities(), &makers, &ir.geometry),
                 &sketches.records,
                 &sketches.entities,
@@ -1043,7 +1078,7 @@ pub(crate) fn project(
             .unwrap_or("the states of its active configuration are not read");
         corners_unproven.insert(feature, reason);
     }
-    sheet_native::project(&mut features, histories, &corners_unproven, losses);
+    sheet_native::project(&mut features, histories, &corners_unproven, &hems, losses);
     native_values::project(
         &mut features,
         &parameters,
@@ -1373,12 +1408,7 @@ fn root(
 ) -> ProductDefinition {
     let mut root = ProductDefinition::root(definition, ExternalDocument::default());
     root.kind = Some(ProductDefinitionKind::Part);
-    root.units = length.map(|length| UnitSystem {
-        length,
-        angle: None,
-        mass: None,
-        time: None,
-    });
+    root.units = length.map(UnitSystem::new);
     root.bodies = bodies;
     root
 }
@@ -1395,14 +1425,13 @@ fn stated(features: &[Feature], reading: Reading) -> Result<(usize, Option<Unrea
     };
     let index = |name: String| {
         let found = {
-            let mut named = features
-                .iter()
-                .enumerate()
-                .filter(|(_, feature)| feature.name.as_deref() == Some(name.as_str()));
-            match (named.next(), named.next()) {
-                (Some((index, _)), None) => Some(index),
-                _ => None,
-            }
+            sole(
+                features
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, feature)| feature.name.as_deref() == Some(name.as_str())),
+            )
+            .map(|(index, _)| index)
         };
         found.ok_or(Unread::FeatureUnresolved { name })
     };
@@ -1458,15 +1487,15 @@ fn container_id(key: impl Into<cadmpeg_ir::ids::IdentityKey>) -> ContainerId {
 
 fn current_state(at: Position, bodies: Vec<BodyId>, stale: bool) -> CurrentState {
     CurrentState {
-        at,
         bodies,
-        poses: BTreeMap::new(),
-        status: if stale {
-            EvaluationStatus::Stale
-        } else {
-            EvaluationStatus::Current
-        },
-        native_ref: None,
+        ..CurrentState::new(
+            at,
+            if stale {
+                EvaluationStatus::Stale
+            } else {
+                EvaluationStatus::Current
+            },
+        )
     }
 }
 

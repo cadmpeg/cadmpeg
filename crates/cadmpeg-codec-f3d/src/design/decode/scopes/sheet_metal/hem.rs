@@ -12,6 +12,7 @@ use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
 };
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::feature::sheet_metal::{
     DesignHemForm, DesignHemFrame, DesignHemOperation, DesignHemParameterOwners,
     SheetMetalHemBendPosition,
@@ -105,18 +106,31 @@ fn exact_hem_operation(
     references: &[u32],
     has_kind: &impl Fn(u32, &str) -> bool,
 ) -> Option<DesignHemOperation> {
-    let mut resolved = SHEET_METAL_HEADER_SHIFTS.into_iter().filter_map(|shift| {
-        let mut view = frame;
-        view.skip(OPERATION.checked_add(shift)?)?;
-        operation(
-            view,
-            version == Some(CONTROL_WORD_VERSION),
-            references.to_vec(),
-        )
-        .filter(|operation| parameter_kinds_match(&operation.parameter_owners, has_kind))
-    });
-    let operation = resolved.next()?;
-    resolved.next().is_none().then_some(operation)
+    let control_word = version == Some(CONTROL_WORD_VERSION);
+    resolve_shifted_hem(frame, has_kind, |_, view| {
+        std::iter::once(operation(view, control_word, references.to_vec()))
+    })
+}
+
+/// The one operation that a header shift gives and whose parameters have the
+/// kinds of their slots. `read` gets the shift and the view at the operation.
+fn resolve_shifted_hem<'a, I: IntoIterator<Item = Option<DesignHemOperation>>>(
+    frame: View<'a>,
+    has_kind: &impl Fn(u32, &str) -> bool,
+    read: impl Fn(usize, View<'a>) -> I,
+) -> Option<DesignHemOperation> {
+    sole(
+        SHEET_METAL_HEADER_SHIFTS
+            .into_iter()
+            .filter_map(|shift| {
+                let mut view = frame;
+                view.skip(OPERATION.checked_add(shift)?)?;
+                Some(read(shift, view))
+            })
+            .flatten()
+            .flatten()
+            .filter(|operation| parameter_kinds_match(&operation.parameter_owners, has_kind)),
+    )
 }
 
 fn parameter_kinds_match(
@@ -284,19 +298,13 @@ fn fixed_hem_operation(
     references: &[u32],
     has_kind: &impl Fn(u32, &str) -> bool,
 ) -> Option<DesignHemOperation> {
-    let mut resolved = SHEET_METAL_HEADER_SHIFTS.into_iter().flat_map(|shift| {
-        FIXED_FRAMES.into_iter().filter_map(move |(present, len)| {
-            if frame.remaining() != len.checked_add(shift)? {
-                return None;
-            }
-            let mut view = frame;
-            view.skip(OPERATION.checked_add(shift)?)?;
-            fixed_operation(view, present, references.to_vec())
-                .filter(|operation| parameter_kinds_match(&operation.parameter_owners, has_kind))
-        })
-    });
-    let operation = resolved.next()?;
-    resolved.next().is_none().then_some(operation)
+    let length = frame.remaining();
+    resolve_shifted_hem(frame, has_kind, |shift, view| {
+        FIXED_FRAMES
+            .into_iter()
+            .filter(move |(_, len)| len.checked_add(shift) == Some(length))
+            .map(move |(present, _)| fixed_operation(view, present, references.to_vec()))
+    })
 }
 
 fn fixed_operation(

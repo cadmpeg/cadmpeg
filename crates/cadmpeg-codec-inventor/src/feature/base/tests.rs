@@ -209,7 +209,8 @@ fn project_records_without_final_body(
     let document =
         RseInventory::build(&ctx, &snapshot, &mut StreamLedger::default()).expect("RSe inventory");
     let features = crate::test_support::features(&ctx, &document).expect("feature inventory");
-    let design = crate::design::inventory(&ctx, &document).expect("design inventory");
+    let (design, _) =
+        crate::decode::design_records::inventory(&ctx, &document).expect("design inventory");
     let sketches = crate::sketch::inventory(&ctx, &document).expect("sketch inventory");
     let ir = decode(&design_recs, &base_recs);
     let nodes = features

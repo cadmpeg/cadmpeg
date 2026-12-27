@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+use cadmpeg_container::compression::inflate_exact_into;
+use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::serde_erase::json;
-use std::io::Read;
 
 use base64::Engine;
 use serde_json::{Map, Value};
@@ -116,7 +117,7 @@ pub(super) fn resolved_leaves(source: &Value) -> Reading<Vec<Value>> {
             .len()
             .checked_add(leaves.len())
             .ok_or("the query union exceeds the row limit")?
-            > super::ROWS
+            > crate::archive::ROWS
         {
             return Err("the query union exceeds the row limit".into());
         }
@@ -155,15 +156,15 @@ pub(crate) fn resolved(query: &Value) -> Reading<Value> {
         let bytes = base64::engine::general_purpose::STANDARD
             .decode(data)
             .map_err(|_| refused())?;
-        let mut expanded = String::new();
-        flate2::read::ZlibDecoder::new(bytes.as_slice())
-            .take(cadmpeg_core::decode::u64_from_index(BYTES + 1))
-            .read_to_string(&mut expanded)
-            .map_err(|_| refused())?;
+        let mut expanded = Vec::new();
+        inflate_exact_into(&bytes, true, u64_from_index(BYTES), |chunk| {
+            expanded.extend_from_slice(chunk);
+        })
+        .map_err(|_| refused())?;
         if expanded.len() != size {
             return Err("the compressed query length does not match its data".into());
         }
-        expanded
+        String::from_utf8(expanded).map_err(|_| refused())?
     } else {
         literal
     };
@@ -220,14 +221,14 @@ impl Reader<'_> {
 
     fn count(&mut self) -> Reading<usize> {
         let count = usize::try_from(self.integer()?).map_err(|_| refused())?;
-        if count > super::ROWS {
+        if count > crate::archive::ROWS {
             return Err("the compressed query exceeds the row limit".into());
         }
         Ok(count)
     }
 
     fn intern(&mut self, string: String) -> Reading<String> {
-        if self.strings.len() >= super::ROWS {
+        if self.strings.len() >= crate::archive::ROWS {
             return Err("the compressed query exceeds the reference limit".into());
         }
         self.charge(string.len())?;
@@ -277,7 +278,7 @@ impl Reader<'_> {
 
     fn value(&mut self, depth: usize) -> Reading<Expanded> {
         self.nodes += 1;
-        if depth > 64 || self.nodes > super::ROWS {
+        if depth > 64 || self.nodes > crate::archive::ROWS {
             return Err("the compressed query exceeds the nesting or row limit".into());
         }
         let tag = self.rest.chars().next().ok_or_else(refused)?;

@@ -18,7 +18,7 @@ use crate::design::ids::FeatureId;
 use crate::ids::ProductDefinitionId;
 
 /// An ordered list of statements that sets parameters.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -53,6 +53,8 @@ pub struct ParameterProgram {
     /// The program's statements.
     pub body: ProgramBody,
 }
+
+arena_record!(ParameterProgram, DesignProgram, id);
 
 /// When a program with no owner runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]

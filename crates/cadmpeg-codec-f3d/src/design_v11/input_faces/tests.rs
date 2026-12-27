@@ -22,15 +22,7 @@ fn state(count: usize) -> (Topology, BodyId) {
     let shell = ShellId::mint("f3d:test:shell#1").unwrap();
     let surface = SurfaceId::mint("f3d:test:surface#1").unwrap();
     let mut state = Topology::default();
-    state.bodies.push(Body {
-        id: body.clone(),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    state.bodies.push(Body::new(body.clone(), BodyKind::Solid));
     state.regions.push(Region::new(
         region.clone(),
         body.clone(),
@@ -39,22 +31,18 @@ fn state(count: usize) -> (Topology, BodyId) {
     state
         .shells
         .push(Shell::with_members(shell.clone(), region, vec![], vec![]));
-    state.surfaces.push(Surface {
-        id: surface.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder(4.0))),
-    });
+    state.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder(4.0))),
+    ));
     for i in 0..count {
-        state.faces.push(Face {
-            id: FaceId::mint(format!("f3d:test:face#{i}")).unwrap(),
-            shell: shell.clone(),
-            surface: surface.clone(),
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(vec![]),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        state.faces.push(Face::new(
+            FaceId::mint(format!("f3d:test:face#{i}")).unwrap(),
+            shell.clone(),
+            surface.clone(),
+            Sense::Forward,
+            FaceLoops::unspecified(vec![]),
+        ));
     }
     (state, body)
 }
@@ -305,21 +293,13 @@ mod validated {
         ));
         ir.design.features.push(feature(
             thread.as_str(),
-            FeatureOperation::Thread(Box::new(Thread {
-                face: super::super::super::selections::selection(vec![pick()]).unwrap(),
-                start: None,
-                spec: json::from_value::<ThreadSpec>(cadmpeg_core::json!({})).unwrap(),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-            })),
+            FeatureOperation::Thread(Box::new(Thread::new(
+                super::super::super::selections::selection(vec![pick()]).unwrap(),
+                json::from_value::<ThreadSpec>(cadmpeg_core::json!({})).unwrap(),
+            ))),
         ));
         if let Some(stored) = stored {
             ir.design.evaluations.push(Evaluation {
-                id: EvaluationId::mint("f3d:eval:evaluation#after-base").unwrap(),
-                scope: definition.clone(),
-                of: Evaluated::State(Position::After(Member::Feature(base))),
-                configuration: None,
-                status: EvaluationStatus::Current,
                 content: stored.then(|| StateContent {
                     base: StateBase::Empty,
                     delta: StateDelta {
@@ -327,7 +307,12 @@ mod validated {
                         ..StateDelta::default()
                     },
                 }),
-                native_ref: None,
+                ..Evaluation::new(
+                    EvaluationId::mint("f3d:eval:evaluation#after-base").unwrap(),
+                    definition.clone(),
+                    Evaluated::State(Position::After(Member::Feature(base))),
+                    EvaluationStatus::Current,
+                )
             });
         }
         let scope = Scope {
@@ -399,6 +384,23 @@ mod validated {
         assert!(losses.is_empty());
         let face = FaceId::mint("f3d:test:face#0").unwrap();
         assert_eq!(picks(&ir)[0].resolved, Some(vec![EntityRef::Face(face)]));
+    }
+
+    #[test]
+    fn a_pick_of_a_linked_base_resolves_as_one_of_a_base_without_a_link() {
+        use crate::design_v11::derived_context::{derived_origin, LinkSource};
+        let (mut ir, scope) = document(Some(true));
+        let FeatureOperation::Stored { origin, .. } =
+            &mut ir.design.features[0].definition.operation
+        else {
+            panic!("a stored base");
+        };
+        *origin = derived_origin(LinkSource::Document(scope.definition.clone()), None, None);
+        crate::test_support::with_decode_context(|ctx| {
+            resolve(ctx, &mut ir, &scope, &mut Vec::new(), &mut Vec::new()).unwrap();
+        });
+        assert_eq!(picks(&ir), picks(&resolve_and_validate(Some(true)).0));
+        assert!(picks(&ir)[0].resolved.is_some());
     }
 
     #[test]

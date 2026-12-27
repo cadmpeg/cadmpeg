@@ -32,7 +32,8 @@ with this CLSID and these streams is an IronCAD scene. Legacy scenes without
 | `Document Data` | raw | Scene path and unit names (§4). |
 | `Preview` | raw | Windows bitmap file, starting with `BM`. |
 | `HSF` | raw | HOOPS Stream File. |
-| `View`, `Animation`, `MetaInfo` | raw | |
+| `View`, `MetaInfo` | raw | |
+| `Animation` | raw | Empty default animation container (§1.9). |
 | `PMIDraftDb` | raw | PMI draft database header and records (§1.5). |
 | `HSF_LIB`, `Public Access Cache` | raw | Empty. |
 | `Vba`, `apc/The VBA Project/...` | raw | VBA project (§1.8). |
@@ -189,7 +190,8 @@ tagged with class GUID `{3DE2D03F-922D-11CF-AC2E-00A024581E5C}`:
 The decoder projects each layer as a neutral presentation layer with its name,
 optional non-empty description, and visibility flag under the remaining optional
 budget. Because other drafting styles in `Shared Objects` are not decoded, the
-stream remains charged with `ironcad/scene.decode-pending`.
+stream remains charged with `ironcad/scene.decode-pending` (as decoded in part
+when layers were admitted).
 
 ### 1.8 VBA project (`Vba`, `apc`)
 
@@ -268,9 +270,54 @@ in each record, and the decoder admits only these values:
 | `0x01C2` | UTF-16LE | Path of the scene file when the project was saved. |
 | `0x01CC` | `u32` | Unknown (DR-4065C). |
 
-The decoder charges `ironcad/property.unread` for the value of `0x01CC`. The
-stream `Host Project Items` holds values without a known meaning (DR-4065C) and
-stays undecoded with `ironcad/scene.decode-pending`.
+The decoder charges `ironcad/property.unread` for the value of `0x01CC`.
+
+`Host Project Items` holds record `0x01F4` = `1` followed by seven records,
+each preceded by a 10-byte prefix `(u16 tag, u32 1, u32 cookie)` where
+`cookie` is a multiple of `16`:
+
+| Prefix tag | Record | Type | Value |
+|---|---|---|---|
+| `0x7B16` | `0x0208` | UTF-16LE | `ThisDocument` |
+| `0x7B2A` | `0x021C` | `u32` | `1` |
+| `0x7B35` | `0x021E` | UTF-16LE | `{3DE05005-922D-11CF-AC2E-00A024581E5C}` |
+| `0x7B37` | `0x0220` | UTF-16LE | `{3DE03008-922D-11CF-AC2E-00A024581E5C}` |
+| `0x7B39` | `0x0222` | `u16` | `3` |
+| `0x7B3B` | `0x0224` | `u16` | `0` |
+| `0x7B3D` | `0x0226` | `u32` | `0` |
+
+When every prefix and record matches this single-document-module layout with
+no trailing bytes, the decoder admits `Host Project Items` without loss; the
+16-byte-aligned prefix cookies are ignored as opaque serialization words
+(DR-4065C). Any other layout stays undecoded with
+`ironcad/scene.decode-pending`.
+
+### 1.9 Empty animation container (`Animation`)
+
+The `Animation` stream starts with a little-endian `u32` `version`. A default
+container holds no animation tracks or keyframes and stores class identifier
+`{0002C51D-0000-0000-C000-000000000046}`:
+
+- **Legacy form (`142` bytes, `version` `3` or `4`):** `f64 duration` at `4`,
+  8 padding bytes at `12`, `f64 fps` at `20`, `f64 frame_step` at `28`
+  (`fps × frame_step` within `1e-12` of `1`), zero bytes at `36..52`, `u32 2` at `52`, zero bytes
+  at `56..72`, `f64 1.0` at `72`, `f64 duration` at `80`, zero bytes at
+  `88..100`, an opaque `u32` word at `100`, the CLSID at `104`, zero bytes at
+  `120..132`, and `<u8 9>"Animation"` at `132`.
+- **Modern form (`214` bytes, `version` `7`):** `f64 duration` at `4`, 8
+  padding bytes at `12`, `f64 fps` at `20`, `f64 frame_step` at `28`
+  (`fps × frame_step` within `1e-12` of `1`), zero bytes at `36..60`, `u32 1` at `60`, fixed
+  identifier `{96D978F8-5C08-4DDB-8FB8-514164571DCE}` at `64`, zero bytes at
+  `80..88`, `u32 4096` at `88`, `u32 0` at `92`, `u32 2` at `96`, zero bytes at
+  `100..116`, `f64 1.0` at `116`, `f64 duration` at `124`, zero bytes at
+  `132..144`, `u32 1` at `144`, the CLSID at `148`, zero bytes at `164..176`,
+  the UTF-16LE record name `"Animation"` (§5) at `176`, and zero bytes at
+  `198..214`.
+
+The decoder admits an `Animation` stream of either exact form without loss.
+Any shorter stream, unknown version, unexpected length, inconsistent timing,
+nonzero reserved region, or differing identifier/name stays undecoded with
+`ironcad/scene.decode-pending`.
 
 ## 2. Compressed stream frame
 
@@ -403,7 +450,8 @@ matches the decoded part results, the decoder projects deduplicated
 each part's decoded bodies to its appearance under the remaining optional
 budget. Display facet caches stored ahead of each SmartPaint record remain
 undecoded, so `Public Access Data` remains charged with
-`ironcad/scene.decode-pending`.
+`ironcad/scene.decode-pending` (as decoded in part when SmartPaint bindings
+were admitted).
 
 ## 4. Units
 
@@ -639,13 +687,22 @@ terminating item is the end of the last item.
 The placement parameter block is a placement table (§6.2). Its lengths are
 metres in version `0x14` and centimetres in version `0x11`.
 
-A part object holds an item of kind `12`. Its shapes are the objects that come
-before it, after the preceding part, assembly, light, or camera. A light holds
-an item of kind `8`, a camera an item of kind `49`. The profile of a sweep comes
-before the sweep; it has an empty name and the identifier `0`. Zero bytes can
-stand between the last shape and the part. A shape whose first list is absent
-starts with its identifier directly after the second list of the object before
-it. It links the shape of another object and has no kernel record.
+A part object holds an item of kind `12`. Its shapes are the children of its
+node in the `Public Access` tree, in the order of the children. The objects of
+`Shape Contents` have the same order, and each part comes after its shapes. The
+profile of a sweep comes before the sweep; it has an empty name and the
+identifier `0`. Zero bytes can stand between the last shape and the part.
+
+A child of a part can be a part. This **nested part** comes directly after its
+own shapes. It holds an item of kind `12` that locates its own part result, and
+it has one placement, from the frame of that result to the frame of the outer
+part. The solid of a nested part is a shape of the outer part.
+
+A shape whose first list is absent starts with its identifier directly after the
+second list of the object before it. This **linked shape** repeats another shape
+at its own placement and has no kernel record. The copy path of its node holds
+the identifier of a part and then the identifier of the shape that it repeats.
+The linked shape can come before that shape.
 
 ### 6.2 Shapes of a part
 
@@ -657,9 +714,9 @@ The item kinds of a shape, a profile, and a part are:
 | 3 | Profile | Two `u32` words, then a profile curve. The second word is the ordinal of the curve. One item for each curve. |
 | 4 | All | A `u32`, then table 6: placement. |
 | 5 | All | A `u32`, then table 5: anchor. |
-| 12 | Part | Kernel record reference. |
+| 12 | Part | In a legacy scene, the `u32` words `1` and `1` and the `u32` offset of the part result in `Brep Data`. |
 | 13 | Edge treatment | Table 17: edge treatment. |
-| 14 | Sweep | A topology block, then table 13: sweep definition. |
+| 14 | Sweep | A topology block, table 13: sweep definition, and the sweep ends. |
 | 20 | Shape, part | Table 19, then the placement matrix in a modern scene. |
 
 A **parameter table** holds the parameters of an item. All words are
@@ -696,9 +753,12 @@ without a value is `0`.
 
 **Anchor and placement.** In tables 5 and 6, slots `1` to `3` hold a
 translation, slots `4` to `6` an axis, and slot `7` a right-handed angle about
-that axis. A table is the map that turns by the angle about the axis through the
-origin and then moves by the translation. With `A` the anchor of a shape and `P`
-its placement, `P · A⁻¹` maps the frame of the shape to the frame of its part.
+that axis. In table 6, slot `9`, when set to `1`, reflects the local `x` axis
+before the rotation and translation; a value of `0` or an unset slot leaves it
+unchanged. A table is the map that applies that optional reflection, turns by
+the angle about the axis through the origin, and then moves by the translation. With `A`
+the anchor of a shape and `P` its placement, `P · A⁻¹` maps the frame of the
+shape to the frame of its part.
 Item 20 of a modern shape holds the same map: table 19 without a slot, four
 `u32` words, and sixteen f64 values in the form of the record matrix of §5. The
 placement of a profile maps the profile plane, `z = 0`, to the frame of its
@@ -712,13 +772,17 @@ sweep.
 | 3 | Radius of a rounded corner. For a circle, `x` of a vector from the centre to a point of the circle. |
 | 4 | Not `0` for an arc. For a circle, `y` of that vector. |
 | 9 | Bulge of the edge that ends at the point: the height of the arc over the length of its chord. It is positive where the arc lies to the left of the chord, so the arc turns clockwise. |
-| 10 | Code of the point. The first point of a construction line has `4` in a modern and `2` in a legacy scene. |
+| 10 | Code of the point. The first point of a construction line has `4` in a modern and `2` in a legacy scene. In a legacy scene, the first point of a construction circle has `1` and of a profile circle `0`. In a modern scene, the first point of a profile circle has `1`. |
 
 After the table come a `u32` edge count `n` and the edges. The curve has the
 points `0` to `n`; the arrays can hold more elements, which have no meaning. The
 second `u32` after the table is the kind of the first edge: `0` a line, `1` an
 arc, `3` a circle, `7` a rounded corner. In a legacy scene, each edge is the
 `u32` kind and a `u32` identifier.
+
+Where the first edge of a closed chain is a rounded corner, it rounds the corner
+between the last edge and the second edge. Two arcs of one circle that together
+make a full turn are that circle.
 
 A circle has one edge. Its first point is the centre, and its radius is the
 length of the vector in slots `3` and `4`. The second point is the centre or the
@@ -733,13 +797,33 @@ does not close is a reference line and bounds no region.
 | Slot | Meaning |
 |---|---|
 | 1 | `1` where the shape removes material. No value where it adds material. |
-| 37 | Angle of a revolved shape. The axis is the `y` axis of the profile plane. |
+| 37 | Angle of a revolved shape. The axis is the `y` axis of the profile plane. The turn starts at the profile plane and is right-handed about that axis. |
+| 47 | Draft angle of an extrusion. No value where the side faces are parallel to the normal of the profile plane. |
 | 55 | Length ahead of the profile plane, along its normal. |
 | 56 | Length behind the profile plane. |
 
 A shape with a value in slot `55` and none in slot `37` is an extrusion. A shape
 with a value in slot `37` and none in slot `55` is a revolution. Modern tables
 also hold `3` in slot `62`, `1` in slot `75`, and `2` in slot `78`.
+
+An extrusion with a draft has the section of the profile in the profile plane.
+Each side face leans by the draft angle from the normal of that plane. A negative
+angle makes the section smaller with the distance from the plane.
+
+**Sweep ends.** After table 13 of an extrusion come the kinds of its two ends:
+
+| Offset | Size | Field | Meaning |
+|---|---|---|---|
+| 0 | 4 | `revolved` | `0` for an extrusion, `1` for a revolution. |
+| 4 | 4 | `constant` | `1`. |
+| 8 | 8 | `varying` | Two words without a known meaning. |
+| 16 | 4 | `ahead` | Kind of the end ahead of the profile plane. |
+| 20 | 4 | `behind` | Kind of the end behind the profile plane. |
+
+The kind `0` is an end at the length in slot `55` or `56`. The kind `1` is an end
+through all of the part: the slot holds a length that has no effect, and the
+kernel record ends at or past the material of the part. The kind `2` is an end at
+a face of the part.
 
 In a legacy scene, the topology block of item 14 starts with the `u32` words `1`
 and `1` and the `u32` offset of the kernel record of the shape in `Brep Data`.
@@ -752,31 +836,59 @@ the end of an empty node.
 **Edge treatment.** Table 17 holds `3` for a blend and `4` for a chamfer in slot
 `1`, and two sizes in slots `3` and `4`. The slot `1` can have no value.
 
+**Loft and shell.** In a legacy scene, item `30` of a loft starts with the
+`u32` words `1`, `1`, and the `u32` offset of its kernel record in `Brep Data`,
+followed by section data and parameter table `14` (marker `-3`), where slot
+`1` holds `1` if the loft removes material and has no value if it adds
+material. Item `32` of a shell starts with `1`, `1`, and the `u32` offset of
+its kernel record in `Brep Data`, followed by face data and parameter table
+`50` (marker `-3`), where slot `1` holds `1` and slot `57` holds the wall
+thickness in metres.
+
 ### 6.3 Feature history
 
 The decoder states an ordered body container for each part whose shapes read and
-have different identifiers, with one feature for each shape in stored order. It types a shape as an extruded
-or revolved profile only where all of these conditions hold:
+have different identifiers, with one feature for each shape in stored order. It
+types a shape as an extruded or revolved profile only where all of these
+conditions hold:
 
 - Each slot of table 13 that has a value is in the table of §6.2 or is one of
   the three constant slots with its constant.
 - The profile has at most 4096 edges.
-- A revolution is a full turn, its profile lies on one side of the axis, and no
-  arc of it is a half circle or more.
+- The profile of a revolution lies on one side of the axis, and no arc of it is
+  a half circle or more.
+- The profile of an extrusion with a draft is one closed curve whose edges are
+  tangent where they meet, and no material lies behind the profile plane.
 - The kernel record holds one solid body. Each face of the body lies on a face
   of the sweep with the same outward normal, and each face of the sweep holds a
   face of the body. The vertices and the arcs of the two are the same.
 - The placement of the shape puts faces of the sweep on faces of the part
   result, with opposite normals where the shape removes material. The planes
   must have two directions, or one face must be curved.
+- An end through all of the part has no vertex of the part result past it.
 - The first shape of a part adds material. The one shape of a part has all of
   the faces of the part result and no others.
+
+A nested part is a shape of its outer part where the faces of its own part result
+lie on faces of the outer part result in the same way. As the first shape it is
+a stored body. As a later shape it is a native operation with that solid as its
+tool body, because no field states whether it adds or removes material. A loft
+with a recognized boolean sense in table `14` slot `1` is verified in the same
+way using that sense, and emitted as an unresolved loft with option
+`ironcad:removes` and its verified solid as its tool body. A shell after the
+first shape with `slot 1 = 1` and a positive wall thickness in table `50` slot
+`57` is verified against the outer part result with reversed normals, and
+emitted as an unresolved shell with option `ironcad:thickness` and its verified
+solid as its tool body. A linked
+shape has the profile, the sweep definition, and the kernel record of the shape
+that it repeats, and is typed under the same conditions where that shape is
+typed.
 
 A closed curve inside an odd number of other closed curves bounds a hole. The
 first typed shape makes a new body. Each later typed shape joins its solid to
 the body or cuts it from the body. The decoder states the profile as a sketch
-that a sketch feature holds. A construction line and an open chain are
-construction curves of the sketch.
+that a sketch feature holds. A construction line, a construction
+circle, and an open chain are construction curves of the sketch.
 
 The solid of a typed shape is a stored state of the design: the state after the
 first shape, or the tool body of a later shape. The current model is the state of
@@ -788,8 +900,8 @@ example a loop or a surface, and charges
 
 Every other sweep is an extrusion or a revolution without operands. An edge
 treatment is a fillet or a chamfer without operands, or a native operation where
-slot `1` has no value, and states its sizes. A linked shape is a native
-operation. A kernel record without a typed shape is retained with
+slot `1` has no value, and states its sizes. A nested part that is not a shape of
+its outer part is a native operation. A kernel record without a typed shape is retained with
 `ironcad/body.feature-shape-retained`. The decoder does not read the shapes of a
 version `0x11` scene. A decode at geometry depth reads no shapes and does not
 charge the retained kernel records.

@@ -5,9 +5,9 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 
-use crate::decode::ModelingGraphScope;
 use crate::formula::{transfer_parameters, FormulaTransfer};
 use crate::native::CatiaNative;
+use crate::object_graph::ModelingGraphScope;
 use crate::test_support::test_product::{
     definition, entity, length, linked_identity, plain, stream, tag, with_list, with_text,
     ProductRecord, DOCUMENT,
@@ -78,10 +78,7 @@ fn a_formula_of_the_product_graph_transfers() {
     let [output, input] = transfer.parameters.as_slice() else {
         panic!("two parameters");
     };
-    let reference = ParameterRef {
-        target: RefTarget::Parameter(input.id.clone()),
-        through: None,
-    };
+    let reference = ParameterRef::new(RefTarget::Parameter(input.id.clone()));
     assert_eq!(
         output.definition,
         ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Reference(reference))))
