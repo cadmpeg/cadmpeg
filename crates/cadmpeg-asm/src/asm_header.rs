@@ -22,7 +22,7 @@
 //! `resnor`) follow the strings, then the SAB record stream.
 
 use crate::kernel_header::{
-    read_string_region, BinaryHeader, HeaderRegion, KernelFamily, KernelHeader, RefWidth,
+    read_string_region, BinaryHeader, KernelFamily, KernelHeader, RefWidth,
 };
 use crate::layout::asmheader_binaryfile4 as bf4;
 use crate::layout::asmheader_binaryfile8 as bf8;
@@ -93,10 +93,9 @@ pub fn parse(bytes: &[u8]) -> Option<BinaryHeader> {
         RefWidth::Four => bf4::LEN,
         RefWidth::Eight => bf8::LEN,
     };
-    let HeaderRegion {
-        strings: [family, version, date],
-        doubles: [scale, linear, angular],
-    } = read_string_region(bytes, start);
+    let region = read_string_region(bytes, start);
+    let [family, version, date] = region.text();
+    let [scale, linear, angular] = region.doubles;
     header.product_family = family;
     header.product_version = version;
     header.save_date = date;
