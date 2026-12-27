@@ -610,7 +610,7 @@ fn a_cylinder_face_with_a_slanted_parameter_curve_keeps_its_model_space_boundary
     );
     let omitted = charged_kind(&losses, &IgesLossCode::WriterPcurveOmitted.kind());
     assert_eq!(omitted.len(), 4, "{losses:#?}");
-    let read = decoded_with(&bytes, &["iges/topology.boundary-winding-unresolved"]);
+    let read = decoded_with(&bytes, &[]);
     assert_eq!(read.geometry.faces.len(), 2);
     let side = read
         .geometry

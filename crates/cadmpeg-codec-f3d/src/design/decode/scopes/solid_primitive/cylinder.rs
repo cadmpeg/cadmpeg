@@ -1,3 +1,4 @@
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::transform::Transform;
 
@@ -143,11 +144,7 @@ fn cylinder_run(members: &[u32], prefix_references: [u32; 4]) -> Option<usize> {
 pub(super) fn read_bodies(bytes: &[u8]) -> Option<DesignCylinderBodies> {
     [0, LEADING_WORD_LEN]
         .into_iter()
-        .filter(|lead| {
-            bytes
-                .get(..*lead)
-                .is_some_and(|word| word.iter().all(|byte| *byte == 0))
-        })
+        .filter(|lead| zeros_in(bytes, 0..*lead))
         .find_map(|lead| {
             let mut at = lead;
             let created = counted_references(bytes, &mut at)?;
