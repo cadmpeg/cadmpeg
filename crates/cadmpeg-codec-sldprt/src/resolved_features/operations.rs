@@ -1,6 +1,7 @@
 //! Boolean operation codes for extrusion, revolution and sweep.
 
 use super::is_class_token;
+use super::names::name_end;
 use super::scalars::{FeatureObjectNames, FeatureObjects};
 use crate::classification::FeatureClass;
 use crate::framed_string::MARKER as STRING_MARKER;
@@ -239,12 +240,6 @@ fn boundary_operation_trailer(payload: &[u8], name_offset: usize, trailer: usize
             .is_some_and(|frame| narrow(frame) && next_object_at(trailer + narrow_boundary_tr::LEN))
 }
 
-fn operation_trailer_start(name: &FeatureInputName) -> Option<usize> {
-    let name_offset = usize::try_from(name.offset).ok()?;
-    let name_bytes = name.value.encode_utf16().count().checked_mul(2)?;
-    name_offset.checked_add(6)?.checked_add(name_bytes)
-}
-
 pub(super) fn feature_inline_operation_fields(
     lane: &FeatureInputLane,
     name: &FeatureInputName,
@@ -258,7 +253,7 @@ fn inline_operation_fields(
     include_compact: bool,
 ) -> Option<(u16, u8)> {
     let name_offset = usize::try_from(name.offset).ok()?;
-    let trailer = operation_trailer_start(name)?;
+    let trailer = name_end(&lane.native_payload, name_offset)?;
     let bytes = lane.native_payload.get(trailer..trailer + 19)?;
     let terminated = bytes[sparse_tr::SPARSE_ZERO_PREFIX..19] == STRING_MARKER
         || lane
@@ -347,7 +342,10 @@ fn inline_join_has_class_scope(
     }) {
         return true;
     }
-    let Some(trailer) = operation_trailer_start(name) else {
+    let Some(trailer) = usize::try_from(name.offset)
+        .ok()
+        .and_then(|offset| name_end(&lane.native_payload, offset))
+    else {
         return false;
     };
     !complete_compact_operation_trailer(&lane.native_payload, trailer)

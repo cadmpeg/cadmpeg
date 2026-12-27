@@ -217,9 +217,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
     r.ptr(Some(PMARK))?;
     let mut strings = Vec::new();
     for _ in 0..MACRO_STRINGS {
-        while r.zeros(r.p, 1) && !r.eq(r.p, &STRING_MARKER) {
-            r.skip(1);
-        }
+        r.skip(r.zero_run(r.p, r.len()));
         strings.push(V::Str(r.cstring()?));
     }
     let word = r.u32()?;
@@ -314,9 +312,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
             ("values", V::List(strings)),
         ]));
     }
-    while r.zeros(r.p, 1) {
-        r.skip(1);
-    }
+    r.skip(r.zero_run(r.p, r.len()));
     if !r.eq(r.p, &STRING_MARKER) {
         r.expect_bytes(&[1, 0, 0, 0], "macro feature icons u32 1")?;
     }

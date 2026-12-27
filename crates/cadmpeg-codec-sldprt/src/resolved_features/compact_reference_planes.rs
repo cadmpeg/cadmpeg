@@ -12,6 +12,7 @@ use crate::layout::compact_offset_front_plane_component as offset_front;
 use crate::layout::compact_principal_plane_component as principal_component;
 use crate::sole::{sole, unanimous};
 use crate::stored::NATIVE_TO_IR;
+use crate::word::CLASS_TAG_BIT;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::{write_separated, NamedCount};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -691,10 +692,9 @@ fn component_frame_record(payload: &[u8], start: usize) -> Option<ComponentFrame
 /// or the handle of an object that the stream wrote before: the plane that the
 /// feature number names. A handle has bit 15 clear.
 fn plane_handle(bytes: &[u8]) -> bool {
-    const TAG: u16 = 0x8000;
     let word = View::u16_le_at(bytes, component_frame::RESERVED);
     let source = View::u32_le_at(bytes, component_frame::SOURCE);
-    word.is_some_and(|word| word == 0 || (word & TAG == 0 && source != Some(0)))
+    word.is_some_and(|word| word == 0 || (word & CLASS_TAG_BIT == 0 && source != Some(0)))
 }
 
 /// The first frame of a component frame record, and where it ends.

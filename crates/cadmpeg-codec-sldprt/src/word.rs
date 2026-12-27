@@ -27,8 +27,7 @@ pub(crate) fn class_tag_at(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
         return (long & LONG_CLASS_TAG_BIT != 0)
             .then_some((long & !LONG_CLASS_TAG_BIT, at + LONG_TAG_LEN));
     }
-    (word & CLASS_TAG_BIT != 0 && word != u16::MAX)
-        .then_some((u32::from(word & !CLASS_TAG_BIT), at + TAG_LEN))
+    is_class_token(word).then_some((u32::from(word & !CLASS_TAG_BIT), at + TAG_LEN))
 }
 
 /// The map index that the back-reference at `at` names, and where the reference ends: a non-zero u16 with bit 15
@@ -72,6 +71,11 @@ fn tag_bytes(index: u32, short_bit: u16, long_bit: u32) -> Vec<u8> {
             bytes
         }
     }
+}
+
+/// Whether `word` is a class tag in its short form: bit 15 set, and not the word that opens a declaration.
+pub(crate) fn is_class_token(word: u16) -> bool {
+    word & CLASS_TAG_BIT != 0 && word != u16::MAX
 }
 
 /// Whether `w` can open an object: the first word of a declaration, of a class tag or of its long form.

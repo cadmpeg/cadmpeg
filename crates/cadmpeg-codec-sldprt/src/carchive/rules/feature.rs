@@ -7017,7 +7017,7 @@ fn framed_members(
             }
             return Err(bad(format!("framed block: no next object at +{}", r.p)));
         };
-        if let Some(at) = (r.p..frame).find(|&q| frame_member(r, q, members)) {
+        if let Some(at) = (r.p..frame).find(|&q| isclass(r, q, members).unwrap_or(false)) {
             r.jump(at)?;
             let part = r.ptr(None)?;
             let last = closes && part.obj_class() == members.last().copied();
@@ -7812,7 +7812,7 @@ pub(crate) fn framed_tail_from(
         if objects || !before_frame.is_empty() {
             if let Some(next) = next_object_within(reader, reader.p, reach)?
                 .filter(|&next| frame.is_none_or(|frame| next < frame))
-                .filter(|&next| objects || frame_member(reader, next, before_frame))
+                .filter(|&next| objects || isclass(reader, next, before_frame).unwrap_or(false))
                 .filter(|&next| !(objects && false_mark_at(reader, next)))
             {
                 reader.jump(next)?;
@@ -8086,25 +8086,6 @@ fn blob_around_next(r: &Reader<'_>, reach: usize) -> Res<Option<usize>> {
     }))
 }
 
-fn frame_member(r: &Reader<'_>, at: usize, classes: &[&str]) -> bool {
-    if isclass(r, at, classes).unwrap_or(false) {
-        return true;
-    }
-    let Ok(len) = r.pu16(at + 4) else {
-        return false;
-    };
-    r.eq(at, &[0xff, 0xff, 1, 0])
-        && classes
-            .iter()
-            .any(|c| c.len() == usize::from(len) && r.eq(at + 6, c.as_bytes()))
-}
-
-const BEND_VIEW_REACH: usize = 600;
-
-pub(crate) fn next_object_tag(r: &Reader<'_>, from: usize) -> Res<Option<usize>> {
-    next_object_within(r, from, BEND_VIEW_REACH)
-}
-
 const MARKED_REFERENCES: &[&str] = &[
     "moFaceRef_c",
     "moEdgeRef_c",
@@ -8234,13 +8215,7 @@ fn handle_body_at(r: &Reader<'_>, at: usize) -> bool {
 const HANDLE_INDEX_LIMIT: u32 = 4096;
 
 fn declared_rule(r: &Reader<'_>, at: usize) -> Res<bool> {
-    let n = usize::from(r.pu16(at + 4)?);
-    let start = at + 6;
-    let Some(name) = r.b.get(start..start + n) else {
-        return Ok(false);
-    };
-    let name: String = name.iter().map(|&byte| char::from(byte)).collect();
-    Ok(super::rule(&name).is_some())
+    Ok(class_name_at(r, at)?.is_some_and(|name| super::rule(&name).is_some()))
 }
 
 /// The most zero bytes before a compressed body that opens a framed block.
@@ -8991,9 +8966,7 @@ pub(crate) fn posgroupfolder(r: &mut Reader<'_>) -> Res<V> {
     block(r, "moPosGroupFolder_c", false)?;
     let configuration = r.cstring()?;
     r.u32()?;
-    while r.p + 1 < r.len() && r.zeros(r.p, 1) {
-        r.skip(1);
-    }
+    r.skip(r.zero_run(r.p, r.len()));
     let count = r.u16()?;
     let mut items = Vec::new();
     let outer = std::mem::replace(&mut r.st.reference.mate_reference, true);

@@ -26,6 +26,7 @@ use crate::layout::mate_operand_head as operand_head;
 use crate::layout::mate_parameter_value as parameter_value;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
+use crate::word::{is_class_token, CLASS_TAG_BIT};
 
 pub(super) mod sides;
 
@@ -33,7 +34,6 @@ pub(super) const ARENA: &str = "assembly_mates";
 
 const CLASS_PREFIX: &str = "moMate";
 const NEW_CLASS: [u8; 2] = [0xff, 0xff];
-const CLASS_REFERENCE: u16 = 0x8000;
 const DISTANCE_CLASS: &str = "moMateDistanceDim_c";
 const ANGLE_CLASS: &str = "moMatePlanarAngleDim_c";
 const CONCENTRIC_CLASS: &str = "moMateConcentric";
@@ -172,8 +172,8 @@ pub(super) fn read_list(
         .and_then(|head| match &head.class {
             ClassTag::Declared(name) => base
                 .and_then(|base| u16::try_from(base).ok())
-                .filter(|base| *base < CLASS_REFERENCE - 1)
-                .map(|base| (base | CLASS_REFERENCE, name.clone())),
+                .filter(|base| *base < CLASS_TAG_BIT - 1)
+                .map(|base| (base | CLASS_TAG_BIT, name.clone())),
             ClassTag::Reference(_) => None,
         });
     let mut sides = heads
@@ -355,7 +355,7 @@ fn heads(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<Head>, CodecError>
         let Some(tag_end) = offset.checked_sub(2) else {
             continue;
         };
-        if !View::u16_le_at(bytes, tag_end).is_some_and(is_class_reference) {
+        if !View::u16_le_at(bytes, tag_end).is_some_and(is_class_token) {
             continue;
         }
         let Some(text) = text_range(bytes, offset).filter(|text| !text.is_empty()) else {
@@ -380,8 +380,7 @@ fn heads(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<Head>, CodecError>
             let Some(start) = tag_end.checked_sub(2) else {
                 continue;
             };
-            let Some(tag) = View::u16_le_at(bytes, start).filter(|tag| is_class_reference(*tag))
-            else {
+            let Some(tag) = View::u16_le_at(bytes, start).filter(|tag| is_class_token(*tag)) else {
                 continue;
             };
             if operands(bytes, name_end, bytes.len()).is_none() {
@@ -401,10 +400,6 @@ fn heads(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<Head>, CodecError>
         });
     }
     Ok(heads)
-}
-
-fn is_class_reference(tag: u16) -> bool {
-    tag & CLASS_REFERENCE != 0 && tag != u16::MAX
 }
 
 fn has_name_tail(bytes: &[u8], name_end: usize) -> bool {

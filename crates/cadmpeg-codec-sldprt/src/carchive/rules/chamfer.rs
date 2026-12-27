@@ -43,9 +43,7 @@ fn chamfer_edge_lead(r: &Reader<'_>) -> Res<Option<usize>> {
 }
 
 fn zero_run_to_edge(r: &Reader<'_>) -> Res<Option<usize>> {
-    let mut zeros = 0;
-    while zeros < CHAMFER_EDGE_ZEROS_MAX && r.zeros(r.p + zeros, 1) {
-        zeros += 1;
+    for zeros in 1..=r.zero_run(r.p, CHAMFER_EDGE_ZEROS_MAX) {
         if isclass(r, r.p + zeros, EF)? {
             return Ok(Some(zeros));
         }

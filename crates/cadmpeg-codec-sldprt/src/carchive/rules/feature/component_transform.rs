@@ -18,10 +18,7 @@ pub(crate) fn component_transforms_at(r: &Reader<'_>, at: usize) -> bool {
 /// count of u32 (none, two or three) between it and the first transform, and the end of the second
 /// transform.
 fn component_transforms_words(r: &Reader<'_>, at: usize) -> Option<(usize, usize, usize)> {
-    let mut q = at;
-    while q < at + PLANE_GEOM_LEAD && r.zeros(q, 1) {
-        q += 1;
-    }
+    let q = at + r.zero_run(at, PLANE_GEOM_LEAD);
     let counted = r
         .eq(q, &[1, 0, 0, 0])
         .then(|| [2, 3].into_iter())

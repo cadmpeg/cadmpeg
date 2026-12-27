@@ -6157,9 +6157,8 @@ pub(crate) fn comprefplane(r: &mut Reader<'_>) -> Res<V> {
         let t = t?;
         if box_plane_at(r, r.p)? {
             let plane = box_plane(r)?;
-            while r.p < r.len() && r.zeros(r.p, 1) && !objat(r, r.p) {
-                r.skip(1);
-            }
+            let run = r.zero_run(r.p, r.len());
+            r.p = object_after_zeros(r, r.p, run).unwrap_or(r.p + run);
             return Ok(V::map([
                 ("fid", V::from(fid)),
                 ("ts", V::from(ts)),

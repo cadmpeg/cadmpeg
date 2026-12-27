@@ -553,10 +553,7 @@ fn contextcomp_body(r: &mut Reader<'_>) -> Res<V> {
         && r.zeros(r.p + 4, 8)
         && r.pu32(r.p + 12)? == 1
     {
-        let mut z = 16;
-        while z < CONTEXT_SHORT_REACH && r.zeros(r.p + z, 1) {
-            z += 1;
-        }
+        let z = 16 + r.zero_run(r.p + 16, CONTEXT_SHORT_REACH - 16);
         if super::feature::objat(r, r.p + z) {
             r.skip(z - 1);
             return Ok(V::map([
