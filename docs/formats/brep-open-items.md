@@ -2,7 +2,7 @@
 
 # Open CASCADE BRep open items
 
-### BR-01. Standalone corpus fixtures and evaluation records
+### BR-5429. Standalone corpus fixtures and evaluation records
 
 **Question.** Which minimal text V1–V3 and binary V1–V4 `.brep` and `.brp` fixtures should be committed or evaluated to promote dialect rows above `detected`?
 
@@ -10,7 +10,7 @@
 
 **Need.** Record an evaluation of real standalone `.brep` and `.brp` files across text V1–V3 and binary V1–V4 or commit minimal fixtures under `corpus/` and update `crates/cadmpeg-registry/docs/dialect-support.toml`.
 
-### BR-02. Binary V4 triangulation and edge representation verification
+### BR-5429A. Binary V4 triangulation and edge representation verification
 
 **Question.** Which exact binary V4 (`Open CASCADE Topology V4`) triangulation and edge flag encodings differ from binary V3 in real-world standalone exports?
 
@@ -18,7 +18,7 @@
 
 **Need.** Compare a minimal triangulated face exported as binary V3 and binary V4 and verify node, UV, normal, deflection, and flag decoding byte for byte.
 
-### BR-03. Native BRep writer
+### BR-5429B. Native BRep writer
 
 **Question.** Should cadmpeg expose a read-only BRep codec permanently or emit OCCT text/binary `.brep` streams from neutral `CadIr`?
 
