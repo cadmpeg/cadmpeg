@@ -186,6 +186,7 @@ pub(crate) enum CreoLossCode {
     InlineFrameReadingsCapped,
     SectionSignBranchesCapped,
     CurveExpressionTextCapped,
+    CurveExpressionTextNotUtf8,
     TocScanCapped,
     AssemblyComponentsExternal,
     AssemblyConfigurationNameAssumed,
@@ -382,6 +383,7 @@ impl CreoLossCode {
             Self::InlineFrameReadingsCapped => "geometry.inline-frame-readings-capped",
             Self::SectionSignBranchesCapped => "section.sign-branches-capped",
             Self::CurveExpressionTextCapped => "curve-expression.text-capped",
+            Self::CurveExpressionTextNotUtf8 => "curve-expression.text-not-utf8",
             Self::TocScanCapped => "container.toc-scan-capped",
             Self::AssemblyComponentsExternal => "assembly.components-external",
             Self::AssemblyConfigurationNameAssumed => "assembly.configuration-name-assumed",
@@ -554,6 +556,7 @@ impl CreoLossCode {
             | Self::InlineFrameReadingsCapped
             | Self::SectionSignBranchesCapped
             | Self::CurveExpressionTextCapped
+            | Self::CurveExpressionTextNotUtf8
             | Self::TocScanCapped
             | Self::AssemblyMemberTableIncomplete
             | Self::AssemblyMemberTableUnread
@@ -727,7 +730,8 @@ impl CreoLossCode {
             | Self::CurveExpressionSolveControlUnresolved
             | Self::CurveExpressionKindProhibited
             | Self::SectionSignBranchesCapped
-            | Self::CurveExpressionTextCapped => LossTaxonomy::FeatureHistoryRetained,
+            | Self::CurveExpressionTextCapped
+            | Self::CurveExpressionTextNotUtf8 => LossTaxonomy::FeatureHistoryRetained,
             Self::AssemblyComponentsExternal | Self::AssemblyMemberReferenceUnresolved => {
                 LossTaxonomy::AssemblyComponentsExternal
             }

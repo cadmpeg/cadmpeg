@@ -725,24 +725,8 @@ pub(crate) fn prototype_topology_rows(
     positional_rows: &[CurveTopologyRow],
     face_ids: &BTreeSet<u32>,
 ) -> Vec<CurveTopologyRow> {
-    let mut prototype_counts = BTreeMap::<u32, usize>::new();
-    for prototype in prototypes {
-        match prototype_counts.entry(prototype.id) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(1);
-            }
-        }
-    }
-    let mut topology_counts = BTreeMap::<u32, usize>::new();
-    for topology in prototype_topology {
-        match topology_counts.entry(topology.curve_id) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(1);
-            }
-        }
-    }
+    let prototypes = UniqueById::new(prototypes, |prototype| prototype.id);
+    let unique_topology = UniqueById::new(prototype_topology, |topology| topology.curve_id);
     let mut positional_ids = BTreeSet::new();
     for row in positional_rows {
         positional_ids.insert(row.id);
@@ -759,8 +743,7 @@ pub(crate) fn prototype_topology_rows(
     let mut rows = Vec::new();
     for topology in prototype_topology {
         if positional_ids.contains(&topology.curve_id)
-            || prototype_counts.get(&topology.curve_id) != Some(&1)
-            || topology_counts.get(&topology.curve_id) != Some(&1)
+            || unique_topology.get(topology.curve_id).is_none()
             || !referenced_ids.contains(&topology.curve_id)
             || !topology
                 .faces
@@ -769,10 +752,7 @@ pub(crate) fn prototype_topology_rows(
         {
             continue;
         }
-        let Some(prototype) = prototypes
-            .iter()
-            .find(|prototype| prototype.id == topology.curve_id)
-        else {
+        let Some(prototype) = prototypes.get(topology.curve_id) else {
             continue;
         };
         let Some(directions) = prototype.directions else {
@@ -885,12 +865,8 @@ pub(crate) fn expression_records_with_model_name(
                 break;
             };
             let line_end = cursor + relative_end;
-            let Ok(text) = std::str::from_utf8(&payload[cursor..line_end]) else {
-                lines.clear();
-                break;
-            };
             lines.push(CurveExpressionLine {
-                text: text.to_owned(),
+                text: String::from_utf8_lossy(&payload[cursor..line_end]).into_owned(),
                 offset: cursor,
             });
             cursor = line_end + 1;
@@ -973,10 +949,10 @@ fn synchronize_solve_blocks(
 ) {
     for block in blocks {
         for assignment in &mut block.assignments {
-            if let Some(evaluated) = assignments
-                .iter()
-                .find(|evaluated| evaluated.offset == assignment.offset)
+            if let Ok(index) =
+                assignments.binary_search_by_key(&assignment.offset, |evaluated| evaluated.offset)
             {
+                let evaluated = &assignments[index];
                 assignment.value = evaluated.value.as_ref().map(copy_expression_value);
                 assignment.activation = evaluated.activation;
             }

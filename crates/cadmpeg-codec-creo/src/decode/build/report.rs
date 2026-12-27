@@ -213,6 +213,22 @@ pub(in super::super) fn build_report(
             ),
         );
     }
+    let replaced = scan
+        .curves
+        .expressions
+        .iter()
+        .filter(|record| {
+            record
+                .lines
+                .iter()
+                .any(|line| line.text.contains(char::REPLACEMENT_CHARACTER))
+        })
+        .map(|record| record.entity_id.to_string())
+        .collect::<Vec<_>>();
+    losses.extend(CreoLossCode::CurveExpressionTextNotUtf8.notes_naming(
+        "U+FFFD replaces the bytes that are not UTF-8 in the lines of these curve equations",
+        &replaced,
+    ));
 
     Ok({
         let mut body = DecodeBody::new(if container_only {
