@@ -31,7 +31,6 @@ enum Count {
     CompositeTolerances,
     Datums,
     DatumTargets,
-    Semantic,
 }
 
 impl Count {
@@ -45,7 +44,6 @@ impl Count {
             "number of composite tolerances" => Self::CompositeTolerances,
             "number of datums" | "number of datum features" => Self::Datums,
             "number of datum targets" => Self::DatumTargets,
-            "number of semantic pmi elements" => Self::Semantic,
             _ => return None,
         })
     }
@@ -54,7 +52,6 @@ impl Count {
 #[derive(Default)]
 struct Counts {
     annotations: usize,
-    semantic: usize,
     locations: usize,
     sizes: usize,
     tolerances: usize,
@@ -74,7 +71,6 @@ impl Counts {
             Count::CompositeTolerances => self.composites.len(),
             Count::Datums => self.datums,
             Count::DatumTargets => self.targets,
-            Count::Semantic => self.semantic,
         }
     }
 }
@@ -446,14 +442,6 @@ fn decoded_counts(
         };
         for owner in owners.get(&source).into_iter().flatten() {
             let count = counts.entry(owner.clone()).or_default();
-            let semantic = match annotation.definition {
-                PmiDefinition::Presentation(_) | PmiDefinition::DatumSystem { .. } => false,
-                PmiDefinition::Datum { .. } => feature_datums.contains(&source),
-                _ => true,
-            };
-            if semantic {
-                count.semantic += 1;
-            }
             match &annotation.definition {
                 PmiDefinition::Presentation(_) => count.annotations += 1,
                 PmiDefinition::Datum { .. } if feature_datums.contains(&source) => {

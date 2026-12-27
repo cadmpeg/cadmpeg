@@ -3714,11 +3714,11 @@ product definition or its `PRODUCT_DEFINITION_SHAPE`.
 | `pmi validation property` | `number of composite tolerances` | Distinct upper segments with decoded lower segments |
 | `pmi validation property` | `number of datums` or `number of datum features` | Distinct datums established by datum features |
 | `pmi validation property` | `number of datum targets` | Semantic datum targets of the part |
-| `pmi validation property` | `number of semantic pmi elements` | Semantic annotations, including notes and datum targets, excluding datum systems and datums established only by targets |
 
-A datum established only by datum targets is in no total; its targets are in
-the datum-target and semantic totals. The datum count includes only datums
-established by datum features. Representation membership, annotation planes, representation maps,
+A datum established only by datum targets is not in the datum count; its
+targets are in the datum-target count. `number of semantic pmi elements` has
+no single scope: exporters differ in whether they include notes and in how they
+count a composite tolerance. It stays opaque and is not compared. Representation membership, annotation planes, representation maps,
 and the mechanical-design and draughting relationship associate presentation
 annotations with the part. A repeated reference to one item is one set member.
 Each stated count is a separate assertion, including contradictory assertions.
