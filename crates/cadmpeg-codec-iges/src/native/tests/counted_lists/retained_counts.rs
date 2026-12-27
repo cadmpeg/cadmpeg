@@ -713,3 +713,20 @@ fn decode_refuses_an_attribute_table_whose_record_does_not_hold_its_declared_row
         "{refusals:#?}"
     );
 }
+
+#[test]
+fn an_attribute_table_that_overruns_its_record_is_reported_once() {
+    let bytes = attribute_table("322,4HMETA,1,2,10,1,1,11,3,1;", "422,3,8,4HIRON,9,5HBRASS;");
+    let result = decode(bytes);
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.message.contains("D3"))
+        .collect();
+    assert_eq!(losses.len(), 1, "{losses:#?}");
+    assert_eq!(
+        losses[0].code,
+        IgesLossCode::AttributeTableCountUnstatable.kind()
+    );
+}

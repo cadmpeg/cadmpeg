@@ -4,7 +4,7 @@
 use super::curve_conversion::TURN_ARCS;
 use super::curve_uses::agreed_range;
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::{entry_transform, WireProjectionOutcome};
+use super::geometry::{entry_transform, points_coincide, WireProjectionOutcome};
 use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS};
 use crate::directory::{DirectoryEntry, Hierarchy, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
@@ -424,7 +424,8 @@ impl<T> ConcatenatedSegments<T> {
     }
 }
 
-fn reverse_nurbs(
+/// The curve run backwards over its active domain, and the image of `interval`.
+pub(super) fn reverse_nurbs(
     mut curve: NurbsCurve,
     interval: [f64; 2],
 ) -> Result<(NurbsCurve, [f64; 2]), CompositeCurveError> {
@@ -975,13 +976,7 @@ fn close(left: Point3, right: Point3) -> bool {
 pub(super) fn close_with_tolerance(left: Point3, right: Point3, tolerance: Option<f64>) -> bool {
     match tolerance {
         Some(tolerance) if tolerance.is_finite() && tolerance >= 0.0 => {
-            let distance = left.distance(right);
-            // GE-05: IGES MUR coincidence is strictly less than the declared value.
-            if tolerance == 0.0 {
-                distance == 0.0
-            } else {
-                distance < tolerance
-            }
+            points_coincide(left, right, tolerance)
         }
         _ => close(left, right),
     }

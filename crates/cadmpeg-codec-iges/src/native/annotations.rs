@@ -508,7 +508,6 @@ fn general_symbol(
     global_table: GlobalTable,
 ) -> NativeAnnotation {
     let record = subject.record;
-    let end = subject.primary_end;
     let declared_geometry_count = record.and_then(|record| record.integer(2));
     let declared_leader_count_index = declared_geometry_count
         .and_then(|count| usize::try_from(count).ok())

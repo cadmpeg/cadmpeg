@@ -17,6 +17,7 @@ use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, TokenValue};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -225,59 +226,23 @@ fn point_order(left: Point3, right: Point3) -> Ordering {
         .then_with(|| left.z.total_cmp(&right.z))
 }
 
-fn find_cluster_root(parents: &mut [usize], index: usize) -> Result<usize, CodecError> {
-    let mut root = index;
-    loop {
-        let parent = *parents
-            .get(root)
-            .ok_or_else(|| CodecError::malformed("boundary cluster parent is out of range"))?;
-        if parent == root {
-            break;
-        }
-        root = parent;
-    }
-    let mut current = index;
-    while current != root {
-        let parent = parents
-            .get_mut(current)
-            .ok_or_else(|| CodecError::malformed("boundary cluster parent is out of range"))?;
-        let next = *parent;
-        *parent = root;
-        current = next;
-    }
-    Ok(root)
-}
-
 fn cluster_boundary_positions(
     positions: &[FinitePoint3],
     tolerance: cadmpeg_ir::scalar::PositiveReal,
 ) -> Result<Vec<BoundaryVertexCluster>, BoundaryVertexCreationError> {
     let tolerance = tolerance.get();
     let mut parents: Vec<usize> = (0..positions.len()).collect();
-    let mut sizes = vec![1_usize; positions.len()];
     for (left_index, left) in positions.iter().enumerate() {
         for (right_index, right) in positions.iter().enumerate().skip(left_index + 1) {
-            if !close(left.get(), right.get(), tolerance) {
-                continue;
-            }
-            let mut left_root = find_cluster_root(&mut parents, left_index)?;
-            let mut right_root = find_cluster_root(&mut parents, right_index)?;
-            if left_root != right_root {
-                if sizes[left_root] < sizes[right_root] {
-                    std::mem::swap(&mut left_root, &mut right_root);
-                }
-                sizes[left_root] += sizes[right_root];
-                parents[right_root] = left_root;
+            if close(left.get(), right.get(), tolerance) {
+                disjoint_set::union_to_least(&mut parents, left_index, right_index);
             }
         }
     }
     let mut members_by_root = BTreeMap::<usize, Vec<usize>>::new();
     for index in 0..positions.len() {
-        let root = find_cluster_root(&mut parents, index)?;
-
-        let members = members_by_root.entry(root).or_default();
-
-        members.push(index);
+        let root = disjoint_set::root(&mut parents, index);
+        members_by_root.entry(root).or_default().push(index);
     }
     let mut clusters = Vec::new();
 
@@ -304,7 +269,6 @@ fn cluster_boundary_positions(
             members,
         });
     }
-    clusters.sort_by(|left, right| left.members[0].cmp(&right.members[0]));
     Ok(clusters)
 }
 
@@ -525,19 +489,6 @@ fn source_parameter_map_to_neutral(
         .then_some(map)
 }
 
-fn source_parameter_point_to_neutral(
-    point: Point2,
-    (u_factor, u_offset, v_factor, v_offset): (f64, f64, f64, f64),
-    length_factor_mm: f64,
-) -> Point2 {
-    let source_u = point.u / length_factor_mm;
-    let source_v = point.v / length_factor_mm;
-    Point2::new(
-        source_u.mul_add(u_factor, u_offset),
-        source_v.mul_add(v_factor, v_offset),
-    )
-}
-
 pub(super) fn pcurve_geometry(
     index: &ModelIndex<'_>,
     sequence: u32,
@@ -570,32 +521,15 @@ fn pcurve_geometry_for_curve_id(
     };
     let support = &parameter_support(index, support);
     let source_map = procedural_source_parameter_map(index, support);
-    let source_parameter_map = match source_map {
-        ProceduralSourceParameterMap::Mapped(parameter_map) => Some(parameter_map),
-        ProceduralSourceParameterMap::NotApplicable | ProceduralSourceParameterMap::Unavailable => {
-            None
-        }
-    };
     let Some((u_factor, u_offset, v_factor, v_offset)) = pcurve_parameter_map(source_map, support)
     else {
         return Ok(None);
     };
     let map_point = |point: FinitePoint3| -> Result<FinitePoint2, NurbsError> {
         let point = point.get();
-        let mapped = source_parameter_map.map_or_else(
-            || {
-                Point2::new(
-                    point.x.mul_add(u_factor, u_offset),
-                    point.y.mul_add(v_factor, v_offset),
-                )
-            },
-            |(u_factor, u_offset, v_factor, v_offset)| {
-                source_parameter_point_to_neutral(
-                    Point2::new(point.x, point.y),
-                    (u_factor, u_offset, v_factor, v_offset),
-                    support.factor,
-                )
-            },
+        let mapped = Point2::new(
+            point.x.mul_add(u_factor, u_offset),
+            point.y.mul_add(v_factor, v_offset),
         );
         FinitePoint2::new(mapped).ok_or_else(|| {
             NurbsError::Structure("control_points contains a non-finite point".into())
@@ -1151,33 +1085,22 @@ fn linear_pcurve_points(
     Ok(Some(points))
 }
 
-fn append_path<T: Copy + PartialEq>(target: &mut Vec<T>, path: Vec<T>) -> bool {
+/// Continues `target` with `path`, which starts where `target` ends.
+fn append_path<T: Copy>(target: &mut Vec<T>, path: Vec<T>, joins: impl Fn(T, T) -> bool) -> bool {
     let Some(first) = path.first().copied() else {
         return false;
     };
-    if target.last().is_some_and(|last| *last != first) {
-        return false;
-    }
-    if target.is_empty() {
-        target.extend(path);
-    } else {
-        target.extend(path.into_iter().skip(1));
+    match target.last() {
+        None => target.extend(path),
+        Some(last) if joins(*last, first) => target.extend(path.into_iter().skip(1)),
+        Some(_) => return false,
     }
     true
 }
 
-fn normalize_model_ring_endpoints(points: &mut [Point3], tolerance: f64) {
+fn close_ring<T: Copy>(points: &mut [T], joins: impl Fn(T, T) -> bool) {
     if let (Some(first), Some(last)) = (points.first().copied(), points.last_mut()) {
-        if close(first, *last, tolerance) {
-            *last = first;
-        }
-    }
-}
-
-fn normalize_parameter_ring_endpoints(points: &mut [[f64; 2]], tolerance: f64) {
-    if let (Some(first), Some(last)) = (points.first().copied(), points.last_mut()) {
-        let distance = (first[0] - last[0]).hypot(first[1] - last[1]);
-        if distance.is_finite() && distance <= tolerance {
+        if joins(first, *last) {
             *last = first;
         }
     }
@@ -1189,6 +1112,7 @@ fn linear_boundary_model_points(
     closure_tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<Vec<Point3>>, CodecError> {
+    let joins = |left, right| close(left, right, closure_tolerance);
     let mut points = Vec::new();
     for item in items {
         let Some(model_curve) = item.model_curve.as_ref() else {
@@ -1224,11 +1148,11 @@ fn linear_boundary_model_points(
         if item.sense == Sense::Reversed {
             curve_points.reverse();
         }
-        if !append_path(&mut points, curve_points) {
+        if !append_path(&mut points, curve_points, joins) {
             return Ok(None);
         }
     }
-    normalize_model_ring_endpoints(&mut points, closure_tolerance);
+    close_ring(&mut points, joins);
     Ok(Some(points))
 }
 
@@ -1301,6 +1225,9 @@ fn linear_boundary_geometry(
         if !items.iter().all(|item| item.parameter_curves_authoritative) {
             return Ok(None);
         }
+        let joins = |left: [f64; 2], right: [f64; 2]| {
+            (left[0] - right[0]).hypot(left[1] - right[1]) <= closure_tolerance
+        };
         let mut parameter_points = Vec::new();
         for item in items {
             if item.pcurves.is_empty() {
@@ -1311,18 +1238,18 @@ fn linear_boundary_geometry(
                 let Some(points) = linear_pcurve_points(geometry, *range, ctx)? else {
                     return Ok(None);
                 };
-                if !append_path(&mut item_points, points) {
+                if !append_path(&mut item_points, points, joins) {
                     return Ok(None);
                 }
             }
             if item.pcurves_run_backward() {
                 item_points.reverse();
             }
-            if !append_path(&mut parameter_points, item_points) {
+            if !append_path(&mut parameter_points, item_points, joins) {
                 return Ok(None);
             }
         }
-        normalize_parameter_ring_endpoints(&mut parameter_points, closure_tolerance);
+        close_ring(&mut parameter_points, joins);
         Ok(Some(LinearBoundaryGeometry::Parameter(parameter_points)))
     } else {
         Ok(Some(LinearBoundaryGeometry::Model(model_coordinates)))
@@ -2491,6 +2418,31 @@ fn type102_child_curve_ids(
     Some(children)
 }
 
+/// Adds one segment for each child of a boundary segment, in the order in which
+/// the segment runs through them. A child is its sense, its model curve and its
+/// parameter curve.
+fn push_child_segments(
+    expanded: &mut Vec<ResolvedBoundarySegment>,
+    segment: &BoundarySegment,
+    children: impl Iterator<Item = (Sense, CurveId, Option<CurveId>)>,
+    preference: Preference,
+    reversal: PairedSegmentReversal,
+) {
+    let start = expanded.len();
+    expanded.extend(
+        children.map(|(sense, model_curve, pcurve)| ResolvedBoundarySegment {
+            model_curve: Some(model_curve),
+            pcurves: pcurve.into_iter().collect(),
+            sense,
+            preference,
+            reversal,
+        }),
+    );
+    if segment.sense == Sense::Reversed {
+        expanded[start..].reverse();
+    }
+}
+
 fn expand_degraded_boundary_segments(
     segments: &[BoundarySegment],
     agreement: BoundaryAgreement,
@@ -2545,26 +2497,15 @@ fn expand_degraded_boundary_segments(
                         if let Some(pc_segs) = degraded_pcurve_children
                             .filter(|pc_segs| pc_segs.len() == mc_children.len())
                         {
-                            let pairs: Vec<_> = mc_children
-                                .iter()
-                                .zip(pc_segs.iter())
-                                .map(|(mc, pc)| (sense_of(mc), mc.curve.clone(), pc.curve.clone()))
-                                .collect();
-                            let iter: Box<dyn Iterator<Item = &(Sense, CurveId, CurveId)>> =
-                                if segment.sense == Sense::Reversed {
-                                    Box::new(pairs.iter().rev())
-                                } else {
-                                    Box::new(pairs.iter())
-                                };
-                            for (sense, mc, pc) in iter {
-                                expanded.push(ResolvedBoundarySegment {
-                                    model_curve: Some(mc.clone()),
-                                    pcurves: vec![pc.clone()],
-                                    sense: *sense,
-                                    preference: segment.preference,
-                                    reversal: PairedSegmentReversal::ReversePcurve,
-                                });
-                            }
+                            push_child_segments(
+                                &mut expanded,
+                                segment,
+                                mc_children.iter().zip(pc_segs).map(|(mc, pc)| {
+                                    (sense_of(mc), mc.curve.clone(), Some(pc.curve.clone()))
+                                }),
+                                segment.preference,
+                                PairedSegmentReversal::ReversePcurve,
+                            );
                             continue;
                         }
                         let paired = match agreement {
@@ -2589,46 +2530,29 @@ fn expand_degraded_boundary_segments(
                             )
                             .filter(|pc_children| pc_children.len() == mc_children.len())
                             {
-                                let pairs: Vec<_> = mc_children
-                                    .iter()
-                                    .zip(pc_children)
-                                    .map(|(mc, pc)| (sense_of(mc), mc.curve.clone(), pc))
-                                    .collect();
-                                let iter: Box<dyn Iterator<Item = &(Sense, CurveId, CurveId)>> =
-                                    if segment.sense == Sense::Reversed {
-                                        Box::new(pairs.iter().rev())
-                                    } else {
-                                        Box::new(pairs.iter())
-                                    };
-                                for (sense, mc, pc) in iter {
-                                    expanded.push(ResolvedBoundarySegment {
-                                        model_curve: Some(mc.clone()),
-                                        pcurves: vec![pc.clone()],
-                                        sense: *sense,
-                                        preference: segment.preference,
-                                        reversal: PairedSegmentReversal::ReverseModelCurve,
-                                    });
-                                }
+                                push_child_segments(
+                                    &mut expanded,
+                                    segment,
+                                    mc_children
+                                        .iter()
+                                        .zip(pc_children)
+                                        .map(|(mc, pc)| (sense_of(mc), mc.curve.clone(), Some(pc))),
+                                    segment.preference,
+                                    PairedSegmentReversal::ReverseModelCurve,
+                                );
                                 continue;
                             }
                         }
                         if pcurve_ids.is_empty() || !segment.preference.needs_parameter_curves() {
-                            let iter: Box<
-                                dyn Iterator<Item = &cadmpeg_ir::geometry::CompositeCurveSegment>,
-                            > = if segment.sense == Sense::Reversed {
-                                Box::new(mc_children.iter().rev())
-                            } else {
-                                Box::new(mc_children.iter())
-                            };
-                            for mc in iter {
-                                expanded.push(ResolvedBoundarySegment {
-                                    model_curve: Some(mc.curve.clone()),
-                                    pcurves: Vec::new(),
-                                    sense: sense_of(mc),
-                                    preference: Preference::ModelCurve,
-                                    reversal: PairedSegmentReversal::None,
-                                });
-                            }
+                            push_child_segments(
+                                &mut expanded,
+                                segment,
+                                mc_children
+                                    .iter()
+                                    .map(|mc| (sense_of(mc), mc.curve.clone(), None)),
+                                Preference::ModelCurve,
+                                PairedSegmentReversal::None,
+                            );
                             continue;
                         }
                     }
@@ -2640,26 +2564,16 @@ fn expand_degraded_boundary_segments(
                     type102_child_curve_ids(mc_sequence, entries, records, carrier_index)
                         .filter(|mc_children| mc_children.len() == pc_segs.len())
                 {
-                    let pairs: Vec<_> = mc_children
-                        .into_iter()
-                        .zip(pc_segs.iter())
-                        .map(|(mc, pc)| (mc, pc.curve.clone()))
-                        .collect();
-                    let iter: Box<dyn Iterator<Item = &(CurveId, CurveId)>> =
-                        if segment.sense == Sense::Reversed {
-                            Box::new(pairs.iter().rev())
-                        } else {
-                            Box::new(pairs.iter())
-                        };
-                    for (mc, pc) in iter {
-                        expanded.push(ResolvedBoundarySegment {
-                            model_curve: Some(mc.clone()),
-                            pcurves: vec![pc.clone()],
-                            sense: segment.sense,
-                            preference: segment.preference,
-                            reversal: PairedSegmentReversal::ReversePcurve,
-                        });
-                    }
+                    push_child_segments(
+                        &mut expanded,
+                        segment,
+                        mc_children
+                            .into_iter()
+                            .zip(pc_segs)
+                            .map(|(mc, pc)| (segment.sense, mc, Some(pc.curve.clone()))),
+                        segment.preference,
+                        PairedSegmentReversal::ReversePcurve,
+                    );
                     continue;
                 }
             }
@@ -4307,10 +4221,15 @@ pub(super) fn project(
                 continue;
             };
             if !parameter_curve_use_flag_valid(pcurve_entry, global.global_table()) {
-                losses.push(IgesLossCode::DirectoryMetadataNoncanonical.note(format!(
-                    "Directory D{} Type 142 parameter curve D{} does not have entity-use flag 05; retained",
-                    entry.sequence, pcurve_sequence,
-                )));
+                super::push_attributed_loss(
+                    &mut losses,
+                    entry,
+                    IgesLossCode::DirectoryMetadataNoncanonical,
+                    format_args!(
+                        "Directory D{} Type 142 parameter curve D{} does not have entity-use flag 05; retained",
+                        entry.sequence, pcurve_sequence,
+                    ),
+                );
             }
         }
         let mut pcurves = Vec::new();
@@ -4443,10 +4362,15 @@ pub(super) fn project(
                 };
                 if pcurve_entry.status.use_flag(global.global_table()) != Some(UseFlag::Parametric)
                 {
-                    losses.push(IgesLossCode::DirectoryMetadataNoncanonical.note(format!(
-                        "Directory D{} Type 141 boundary pcurve D{} does not have entity-use flag 05; retained",
-                        entry.sequence, pcurve,
-                    )));
+                    super::push_attributed_loss(
+                        &mut losses,
+                        entry,
+                        IgesLossCode::DirectoryMetadataNoncanonical,
+                        format_args!(
+                            "Directory D{} Type 141 boundary pcurve D{} does not have entity-use flag 05; retained",
+                            entry.sequence, pcurve,
+                        ),
+                    );
                 }
                 pcurves.push(pcurve);
             }

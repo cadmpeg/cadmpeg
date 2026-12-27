@@ -9,7 +9,7 @@ use crate::card::{CardScan, ScannedLine, Section};
 use crate::depth::delivers_native_arenas;
 use crate::parameter::attribute_table::{self, UnstatableAttributeTable};
 
-use crate::directory::{DirectoryEntry, SourceStatus, UseFlag};
+use crate::directory::{DirectoryEntry, SourceStatus};
 use crate::entities::geometry::{entry_transform, BoundaryEndpoint, BoundaryVertexDerivation};
 use crate::entities::properties::{attached_properties, attached_property, PropertyRead};
 use crate::entities::structure::{
@@ -1154,6 +1154,7 @@ struct NativeUnitsData {
 }
 
 mod occurrence {
+    use super::directory_entity;
     use cadmpeg_core::text::write_separated;
     use serde::{Serialize, Serializer};
 
@@ -1227,10 +1228,10 @@ mod occurrence {
             Self {
                 id,
                 role,
-                source_instance: format!("iges:entity:directory#{instance_sequence}"),
-                definition: format!("iges:entity:directory#{definition_sequence}"),
+                source_instance: directory_entity(instance_sequence),
+                definition: directory_entity(definition_sequence),
                 neutral_links,
-                instance_path: path.iter().map(directory_entity).collect(),
+                instance_path: path.iter().copied().map(directory_entity).collect(),
                 local_transform,
                 world_transform,
             }

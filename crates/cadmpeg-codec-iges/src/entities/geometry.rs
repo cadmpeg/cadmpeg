@@ -7,7 +7,7 @@ use super::spline_extension::extended_curve;
 use crate::directory::{DirectoryEntry, Subordinate, UseFlag};
 use crate::global::{GlobalTable, MatrixContext, ProjectedGlobal, RealPrecision};
 use crate::loss::IgesLossCode;
-use crate::parameter::{ParameterRecord, TrailingPointers};
+use crate::parameter::{ParameterRecord, SplineLayout, TrailingPointers};
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
@@ -32,6 +32,7 @@ use cadmpeg_ir::{CadIr, SourceObjectAssociation};
 use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt;
+use std::ops::Range;
 
 // resource-cap: MAX_TRANSFORM_DEPTH = 4
 const MAX_TRANSFORM_DEPTH: usize = 64;
@@ -784,25 +785,13 @@ pub(super) fn type126_declared_control_points(
     record: &ParameterRecord,
     precision: RealPrecision,
 ) -> Option<Vec<[DeclaredInterval; 3]>> {
-    let (control_count, pole_start) = (|| {
-        let control_count = record.count(1)?.checked_add(1)?;
-        let degree = usize::try_from(record.integer(2)?).ok()?;
-        let knot_count = control_count.checked_add(degree)?.checked_add(1)?;
-        let weight_start = 7usize.checked_add(knot_count)?;
-        let pole_start = weight_start.checked_add(control_count)?;
-        let pole_value_count = control_count.checked_mul(3)?;
-        let range_start = pole_start.checked_add(pole_value_count)?;
-        (record.parameter_end() >= range_start.checked_add(2)?)
-            .then_some((control_count, pole_start))
-    })()?;
+    let layout = SplineLayout::<1>::declared(record)
+        .filter(|layout| record.parameter_end() >= layout.range_start + 2)?;
     let mut controls = Vec::new();
-    for point in 0..control_count {
+    for start in layout.poles.step_by(3) {
         let mut coordinates = [DeclaredInterval::around(0.0, 0.0); 3];
         for (coordinate, value) in coordinates.iter_mut().enumerate() {
-            let index = point
-                .checked_mul(3)
-                .and_then(|offset| pole_start.checked_add(offset))
-                .and_then(|offset| offset.checked_add(coordinate))?;
+            let index = start + coordinate;
             let number = record.number(index)?;
             *value = DeclaredInterval::around(
                 number,
@@ -1943,71 +1932,30 @@ fn stage_type126_entry(
             format_args!("one or more spline flags are not 0 or 1"),
         );
     }
-    let Some(control_count) = k.checked_add(1) else {
+    let Some(layout) = SplineLayout::<1>::declared(record) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
             Cause::Unreadable,
-            format_args!("control-point count overflows"),
+            format_args!("spline field positions overflow"),
         );
         return Ok((losses, None));
     };
-    let Some(knot_count) = control_count
-        .checked_add(degree_usize)
-        .and_then(|value| value.checked_add(1))
-    else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("knot count overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let knot_start = 7_usize;
-    let Some(weight_start) = knot_start.checked_add(knot_count) else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("weight offset overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let Some(pole_start) = weight_start.checked_add(control_count) else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("control-point offset overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let Some(pole_value_count) = control_count.checked_mul(3) else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("control-point value count overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let Some(range_start) = pole_start.checked_add(pole_value_count) else {
-        super::push_geometry_loss(
-            &mut losses,
-            entry,
-            Cause::Unreadable,
-            format_args!("parameter-range offset overflows"),
-        );
-        return Ok((losses, None));
-    };
-    let collect_numbers = |start: usize, count: usize| -> Option<Vec<FiniteReal>> {
-        let end = start.checked_add(count)?;
-        (start..end)
+    let SplineLayout {
+        pole_counts: [control_count],
+        knots: [knots],
+        weights,
+        poles,
+        range_start,
+        ..
+    } = layout;
+    let (knot_start, weight_start, pole_start) = (knots.start, weights.start, poles.start);
+    let collect_numbers = |fields: Range<usize>| -> Option<Vec<FiniteReal>> {
+        fields
             .map(|index| record.number(index).and_then(FiniteReal::new))
             .collect()
     };
-    let Some(finite_knots) = collect_numbers(knot_start, knot_count) else {
+    let Some(finite_knots) = collect_numbers(knots) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -2028,7 +1976,7 @@ fn stage_type126_entry(
         );
         return Ok((losses, None));
     };
-    let Some(native_weights) = collect_numbers(weight_start, control_count) else {
+    let Some(native_weights) = collect_numbers(weights) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -2088,7 +2036,7 @@ fn stage_type126_entry(
             .iter()
             .all(|weight| weight.get() == first.get())
     });
-    let Some(native_poles) = collect_numbers(pole_start, pole_value_count) else {
+    let Some(native_poles) = collect_numbers(poles) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -2097,7 +2045,7 @@ fn stage_type126_entry(
         );
         return Ok((losses, None));
     };
-    let Some(mut parameter_range) = collect_numbers(range_start, 2) else {
+    let Some(mut parameter_range) = collect_numbers(range_start..range_start + 2) else {
         super::push_geometry_loss(
             &mut losses,
             entry,
@@ -2685,7 +2633,7 @@ pub(crate) fn project_geometry(
             .atan2(ref_raw.dot(end_raw))
             .rem_euclid(std::f64::consts::TAU);
         if angularly_equal(angle, 0.0)
-            || (points_coincide(start, end.get(), global.minimum_resolution_mm())
+            || (points_coincide(start.get(), end.get(), global.minimum_resolution_mm())
                 && owners.closes(entry.sequence, angle))
         {
             angle = std::f64::consts::TAU;

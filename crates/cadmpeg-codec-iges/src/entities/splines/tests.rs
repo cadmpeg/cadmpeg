@@ -401,3 +401,48 @@ fn coefficient_surface_requires_actual_patches_at_their_declared_grid_positions(
         }
     }
 }
+
+#[test]
+fn spline_surface_patches_meet_within_the_global_resolution() {
+    for (resolution, start, second, decoded) in [
+        ("0.001", 0.0, 1.000_5, true),
+        ("0.001", 0.0, 1.001_5, false),
+        ("0", 1000.0, 1001.0, true),
+        ("0", 1000.0, 1001.000_000_01, false),
+    ] {
+        let patch = |x: f64| {
+            let mut coefficients = [0.0; 48];
+            coefficients[0] = x;
+            coefficients[1] = 1.0;
+            coefficients[20] = 1.0;
+            coefficients
+        };
+        let fields: Vec<String> = [114.0, 3.0, 1.0, 2.0, 1.0, 0.0, 1.0, 2.0, 0.0, 1.0]
+            .into_iter()
+            .chain(patch(start))
+            .chain([0.0; 48])
+            .chain(patch(second))
+            .map(|value| value.to_string())
+            .collect();
+        let global = format!(
+            "1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,{resolution},10000.0,6Hauthor,3Horg,11,0,0H,0H;"
+        );
+        let result = decode(
+            crate::test_support::test_owned::owned_test_file_with_global(
+                &[crate::test_support::test_owned::OwnedTestEntity::new(
+                    114,
+                    0,
+                    "GRID",
+                    "00000000",
+                    format!("{};", fields.join(",")),
+                )],
+                global.as_bytes(),
+            ),
+        );
+        assert_eq!(
+            result.ir().geometry.surfaces.len(),
+            usize::from(decoded),
+            "{resolution} {second}"
+        );
+    }
+}

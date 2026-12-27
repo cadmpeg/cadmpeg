@@ -133,7 +133,7 @@ fn push_occurrence_loss(
     }
 }
 
-fn attributed_sequences(losses: &[LossNote]) -> BTreeSet<u32> {
+fn attributed_sequences<'a>(losses: impl IntoIterator<Item = &'a LossNote>) -> BTreeSet<u32> {
     fn rendered_sequence(rendered: &str) -> Option<u32> {
         if rendered.len() > 1 && rendered.starts_with('0')
             || !rendered.bytes().all(|byte| byte.is_ascii_digit())
@@ -144,7 +144,7 @@ fn attributed_sequences(losses: &[LossNote]) -> BTreeSet<u32> {
     }
 
     let sequences = losses
-        .iter()
+        .into_iter()
         .filter_map(|loss| loss.provenance.as_ref()?.tag.as_deref())
         .filter_map(|tag| {
             tag.strip_prefix("directory_entry:D")
@@ -866,14 +866,15 @@ fn decode_with_limits(
             &directory,
         );
     }
-    let attributed = attributed_sequences(&losses);
+    let count_code = IgesLossCode::AttributeTableCountUnstatable;
+    let charged = attributed_sequences(losses.iter().filter(|loss| loss.code == count_code.kind()));
     for (source_sequence, refusal) in unstatable_attribute_tables
         .into_iter()
-        .filter(|(sequence, _)| !attributed.contains(sequence))
+        .filter(|(sequence, _)| !charged.contains(sequence))
     {
         push_occurrence_loss(
             &mut losses,
-            IgesLossCode::AttributeTableCountUnstatable,
+            count_code,
             format_args!("{}", refusal.message(source_sequence)),
             source_sequence,
             &directory,

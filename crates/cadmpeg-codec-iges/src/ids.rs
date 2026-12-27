@@ -88,6 +88,7 @@ pub(crate) enum Word {
     PlacedDirectrix,
     PlacedGeneratrix,
     PlacedSource,
+    ReversedRail,
     Start,
 }
 
@@ -104,6 +105,7 @@ impl Word {
             Self::PlacedDirectrix => "placed-directrix",
             Self::PlacedGeneratrix => "placed-generatrix",
             Self::PlacedSource => "placed-source",
+            Self::ReversedRail => "reversed-rail",
             Self::Start => "start",
         }
     }

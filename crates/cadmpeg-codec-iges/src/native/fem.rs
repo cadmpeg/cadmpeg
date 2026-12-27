@@ -170,7 +170,7 @@ fn entity_id(kind: &str, sequence: u32) -> String {
 }
 
 fn resolved_id(resolved: Option<u32>) -> Option<String> {
-    resolved.map(source_entity)
+    resolved.map(directory_entity)
 }
 
 fn resolve_type(

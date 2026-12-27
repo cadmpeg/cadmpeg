@@ -1420,8 +1420,8 @@ fn entity_primary_end_for_global_table_in(
         (114, 0) => Some(parametric_spline_surface_primary_end(record)),
         (116, 0) => Some(5),
         (123, 0) => Some(4),
-        (126, 0..=5) => Some(rational_bspline_curve_primary_end(record)),
-        (128, 0..=9) => Some(rational_bspline_surface_primary_end(record)),
+        (126, 0..=5) => Some(SplineLayout::<1>::end(record, 3)),
+        (128, 0..=9) => Some(SplineLayout::<2>::end(record, 0)),
         (130, 0) => Some(fixed_primary_end(record, 15)),
         (190, 0) => Some(fixed_primary_end(record, 3)),
         (190, 1) => Some(fixed_primary_end(record, 4)),
@@ -1838,17 +1838,65 @@ fn loop_primary_end(record: &ParameterRecord) -> usize {
     })
 }
 
-fn rational_bspline_curve_primary_end(record: &ParameterRecord) -> usize {
-    let (Some(k), Some(degree)) = (declared_count(record, 1), declared_count(record, 2)) else {
-        return record.tokens.len();
-    };
-    if k < degree {
-        return record.tokens.len();
+/// Where the fields of a rational B-spline record stand. A Type 126 curve has
+/// one direction and a Type 128 surface has two.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SplineLayout<const DIRECTIONS: usize> {
+    pub(crate) degrees: [usize; DIRECTIONS],
+    pub(crate) pole_counts: [usize; DIRECTIONS],
+    pub(crate) knots: [Range<usize>; DIRECTIONS],
+    pub(crate) weights: Range<usize>,
+    pub(crate) poles: Range<usize>,
+    pub(crate) range_start: usize,
+}
+
+impl<const DIRECTIONS: usize> SplineLayout<DIRECTIONS> {
+    /// The layout that the upper indices and degrees of `record` declare. A
+    /// record that declares fewer poles than one span needs has none.
+    pub(crate) fn declared(record: &ParameterRecord) -> Option<Self> {
+        let mut degrees = [0; DIRECTIONS];
+        let mut pole_counts = [0; DIRECTIONS];
+        let mut knots = std::array::from_fn(|_| 0..0);
+        // The knots follow the upper indices, the degrees and the 4 flags of a
+        // curve or the 5 flags of a surface.
+        let mut next = 4 + 3 * DIRECTIONS;
+        for direction in 0..DIRECTIONS {
+            let last = declared_count(record, 1 + direction)?;
+            let degree = declared_count(record, 1 + DIRECTIONS + direction)?;
+            if last < degree {
+                return None;
+            }
+            let start = next;
+            next = start
+                .checked_add(last)?
+                .checked_add(degree)?
+                .checked_add(2)?;
+            degrees[direction] = degree;
+            pole_counts[direction] = last.checked_add(1)?;
+            knots[direction] = start..next;
+        }
+        let pole_count = pole_counts
+            .iter()
+            .try_fold(1_usize, |total, count| total.checked_mul(*count))?;
+        let poles_start = next.checked_add(pole_count)?;
+        let range_start = poles_start.checked_add(pole_count.checked_mul(3)?)?;
+        Some(Self {
+            degrees,
+            pole_counts,
+            knots,
+            weights: next..poles_start,
+            poles: poles_start..range_start,
+            range_start,
+        })
     }
-    k.checked_mul(5)
-        .and_then(|span| span.checked_add(degree))
-        .and_then(|span| span.checked_add(18))
-        .unwrap_or(record.tokens.len())
+
+    /// The end of the fields that follow the poles, which are a parameter range
+    /// for each direction and `rest` more.
+    fn end(record: &ParameterRecord, rest: usize) -> usize {
+        Self::declared(record)
+            .and_then(|layout| layout.range_start.checked_add(2 * DIRECTIONS + rest))
+            .unwrap_or(record.tokens.len())
+    }
 }
 
 fn parametric_spline_curve_primary_end(record: &ParameterRecord) -> usize {
@@ -1875,37 +1923,6 @@ fn parametric_spline_surface_primary_end(record: &ParameterRecord) -> usize {
         .and_then(|block_span| block_span.checked_add(7))
         .and_then(|start| start.checked_add(u_segments))
         .and_then(|start| start.checked_add(v_segments))
-        .unwrap_or(record.tokens.len())
-}
-
-fn rational_bspline_surface_primary_end(record: &ParameterRecord) -> usize {
-    let (Some(k1), Some(k2), Some(m1), Some(m2)) = (
-        declared_count(record, 1),
-        declared_count(record, 2),
-        declared_count(record, 3),
-        declared_count(record, 4),
-    ) else {
-        return record.tokens.len();
-    };
-    if k1 < m1 || k2 < m2 {
-        return record.tokens.len();
-    }
-    let Some(a) = k1.checked_add(m1).and_then(|value| value.checked_add(1)) else {
-        return record.tokens.len();
-    };
-    let Some(b) = k2.checked_add(m2).and_then(|value| value.checked_add(1)) else {
-        return record.tokens.len();
-    };
-    let Some(c) = k1.checked_add(1).and_then(|u_count| {
-        k2.checked_add(1)
-            .and_then(|v_count| u_count.checked_mul(v_count))
-    }) else {
-        return record.tokens.len();
-    };
-    c.checked_mul(4)
-        .and_then(|span| span.checked_add(16))
-        .and_then(|span| span.checked_add(a))
-        .and_then(|span| span.checked_add(b))
         .unwrap_or(record.tokens.len())
 }
 
