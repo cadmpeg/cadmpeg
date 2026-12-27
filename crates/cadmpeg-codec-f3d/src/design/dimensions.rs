@@ -6131,6 +6131,106 @@ fn grouped_offset_pairs<'a>(
     })
 }
 
+pub(super) fn exact_carrier_symmetry(
+    entities: &[&crate::design::sketches::SketchEntity],
+) -> Option<SketchConstraintDefinition> {
+    let [first, second, third] = entities else {
+        return None;
+    };
+    if !dimension_entity_ids_distinct(entities) {
+        return None;
+    }
+    let mut candidate = None;
+    for (axis, [first_member, second_member]) in [
+        (*first, [*second, *third]),
+        (*second, [*first, *third]),
+        (*third, [*first, *second]),
+    ] {
+        if reflected_carriers_match(
+            &first_member.geometry,
+            &second_member.geometry,
+            &axis.geometry,
+        ) && candidate.replace(axis).is_some()
+        {
+            return None;
+        }
+    }
+    (candidate?.id() == third.id()).then(|| SketchConstraintDefinition::Symmetric {
+        first: SketchLocus::Entity(first.id().clone()),
+        second: SketchLocus::Entity(second.id().clone()),
+        axis: third.id().clone(),
+    })
+}
+
+fn reflected_carriers_match(
+    first: &SketchGeometry,
+    second: &SketchGeometry,
+    axis: &SketchGeometry,
+) -> bool {
+    let SketchGeometry::Curve(PlanarCurve::Line {
+        start: axis_start,
+        end: axis_end,
+    }) = axis
+    else {
+        return false;
+    };
+    match (first, second) {
+        (
+            SketchGeometry::Curve(PlanarCurve::Line { start, end }),
+            SketchGeometry::Curve(PlanarCurve::Line { .. }),
+        ) => {
+            let (Some(start), Some(end), Some(target)) = (
+                reflect_point(start.get(), axis_start.get(), axis_end.get()),
+                reflect_point(end.get(), axis_start.get(), axis_end.get()),
+                second.straight(),
+            ) else {
+                return false;
+            };
+            let reflected_ends = [start, end].map(|point| Vector3::new(point.u, point.v, 0.0));
+            let [start, end] = reflected_ends;
+            let Some(reflected) = Straight::segment(start, end) else {
+                return false;
+            };
+            angle_matches(reflected, target, 0.0, 0.0)
+                && reflected_ends.into_iter().all(|point| {
+                    let projected = target.through + target.direction.scale(target.along(point));
+                    let projected = Point2::new(projected.x, projected.y);
+                    projected.is_finite()
+                        && points_close(Point2::new(point.x, point.y), projected, 0.0)
+                })
+        }
+        (
+            SketchGeometry::Curve(
+                PlanarCurve::Circle {
+                    center: first_center,
+                    radius: first_radius,
+                }
+                | PlanarCurve::Arc {
+                    center: first_center,
+                    radius: first_radius,
+                    ..
+                },
+            ),
+            SketchGeometry::Curve(
+                PlanarCurve::Circle {
+                    center: second_center,
+                    radius: second_radius,
+                }
+                | PlanarCurve::Arc {
+                    center: second_center,
+                    radius: second_radius,
+                    ..
+                },
+            ),
+        ) => {
+            linear_measurement_matches(first_radius.get(), second_radius.get(), 0.0)
+                && reflect_point(first_center.get(), axis_start.get(), axis_end.get())
+                    .is_some_and(|reflected| points_close(reflected, second_center.get(), 0.0))
+        }
+        _ => false,
+    }
+}
+
 fn reflected_symmetry<'a>(
     entities: &[&'a crate::design::sketches::SketchEntity],
 ) -> Option<(
