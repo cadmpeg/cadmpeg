@@ -1416,7 +1416,7 @@ anchor = "a zero-mask at payload `+25`"
 
 [[record.code]]
 path = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
-contains = "const E5_PLANE_PREFIX: u8 = 0x80"
+contains = "const E5_CHART_LEAD: u8 = 0x80"
 note = "The plane payload opens with the zero-reference prefix."
 
 [[record.code]]
@@ -1449,7 +1449,7 @@ anchor = "and four natural UV bounds"
 
 [[record.code]]
 path = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
-contains = "payload.len() - 48"
+contains = "view.remaining() != E5_PLANE_BOUNDS_LEN"
 note = "The marker pair starts 48 bytes before the payload end."
 
 [[record]]
@@ -1499,7 +1499,7 @@ anchor = "six axis components, two markers, and four bounds"
 
 [[record.code]]
 path = "crates/cadmpeg-codec-catia/src/families/e5/records.rs"
-contains = "payload.len() == 121"
+contains = "const E5_FULL_PLANE_LEN: usize = 121"
 note = "The unmasked plane payload is exactly 121 bytes."
 
 # --- §7 Outer schema records -------------------------------------------------
