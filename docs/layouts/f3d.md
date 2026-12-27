@@ -5509,7 +5509,8 @@ Parsed by:
 | 21 | 4 | `operation` | `u32` | little | spec | Offsets 11 through 20 are zero. Offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 |
 | 25 | 4 | `extent_kind` | `u32` | little | spec | Offsets 11 through 20 are zero. Offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 |
 | 29 | 1 | `direction_kind` | `u8` | little | spec | Offsets 11 through 20 are zero. Offset 21 stores the result operation, offset 25 stores extent kind `2`, and offset 29 |
-| 30 | 4 | `u32_one` | `u32` | little | spec | Offset 30 stores u32 one |
+| 30 | 1 | `solid` | `u8` | little | spec | Offset 30 stores the solid flag, and offsets 31 through 33 are zero |
+| 31 | 3 | `zero_flags` | `bytes[3]` | little | spec | Offset 30 stores the solid flag, and offsets 31 through 33 are zero |
 | 34 | 1 | `angle_reference_marker` | `u8` | little | spec | The marked u64 reference at offset 34 has a two-byte zero trailing field |
 | 35 | 8 | `angle_record_index` | `u64` | little | spec | The marked u64 reference at offset 34 has a two-byte zero trailing field |
 | 43 | 2 | `trailing_zero` | `bytes[2]` | little | spec | The marked u64 reference at offset 34 has a two-byte zero trailing field |
@@ -5529,11 +5530,12 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
-| 21 | 4 | `operation` | `u32` | little | spec | Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
-| 25 | 4 | `extent_kind` | `u32` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
-| 29 | 1 | `direction_kind` | `u8` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
-| 30 | 4 | `u32_one` | `u32` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag |
+| 21 | 4 | `operation` | `u32` | little | spec | Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag |
+| 25 | 4 | `extent_kind` | `u32` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag |
+| 29 | 1 | `direction_kind` | `u8` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag |
+| 30 | 1 | `solid` | `u8` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores the solid flag |
+| 31 | 3 | `zero_flags` | `bytes[3]` | little | spec | Offsets 31 through 33 are zero, as in the plain unmarked form |
 | 34 | 51 | `angle_reference` | `bytes[51]` | little | spec | A typed angle-owner reference at offset 34 |
 | 85 | 51 | `axis_group_reference` | `bytes[51]` | little | spec | A typed axis-group reference follows at offset 85 |
 | 136 | 1 | `start_null_slot` | `u8` | little | spec | a null slot at offset 136 |
@@ -5568,8 +5570,8 @@ Parsed by:
 | 21 | 4 | `operation` | `u32` | little | spec | Offset 21 stores the result operation |
 | 25 | 4 | `extent_kind` | `u32` | little | spec | offset 25 stores extent kind `2` |
 | 29 | 1 | `direction_kind` | `u8` | little | spec | offset 29 stores direction kind `0` |
-| 30 | 1 | `envelope_marker` | `u8` | little | spec | offset 30 stores marker `1` |
-| 31 | 3 | `zero_run_3` | `bytes[3]` | little | spec | Offsets 31 through 33 are zero |
+| 30 | 1 | `solid` | `u8` | little | spec | offset 30 stores the solid flag |
+| 31 | 3 | `zero_flags` | `bytes[3]` | little | spec | Offsets 31 through 33 are zero |
 | 34 | 1 | `angle_reference_marker` | `u8` | little | spec | A marked angle-owner reference starts at offset 34 |
 | 35 | 4 | `angle_record_index` | `u32` | little | spec | A marked angle-owner reference starts at offset 34 |
 | 107 | 4 | `guid_code_unit_count` | `u32` | little | spec | A 36-code-unit null GUID starts at offset 107 |
@@ -5603,7 +5605,8 @@ Offsets are relative to the Revolve primary indexed header. Every marker-one fra
 | 25 | 4 | `operation` | `u32` | little | spec | offset 25 stores the result operation |
 | 29 | 4 | `extent_kind` | `u32` | little | spec | offset 29 stores extent kind `2` |
 | 33 | 1 | `direction_kind` | `u8` | little | spec | offset 33 stores direction kind `0` |
-| 34 | 4 | `structural_constant` | `u32` | little | spec | offset 34 stores u32 one |
+| 34 | 1 | `solid` | `u8` | little | spec | offset 34 stores the solid flag, and offsets 35 through 37 are zero |
+| 35 | 3 | `zero_flags` | `bytes[3]` | little | spec | offset 34 stores the solid flag, and offsets 35 through 37 are zero |
 
 Unstated regions:
 

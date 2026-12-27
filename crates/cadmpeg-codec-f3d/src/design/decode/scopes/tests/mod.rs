@@ -22,6 +22,7 @@ mod joint_origin_frames;
 mod labeled_tail;
 mod marked_symmetric_revolve;
 mod move_scope_matrix;
+mod one_sided_solid_flag;
 mod path_pattern_settings;
 mod surfaces;
 mod typed_boolean_revolve;
