@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::CodecError;
 
 use super::parameters;
-use super::records::{DesignRecords, MemberKey, OfKey, PositionKey};
 use super::selections::check_path;
 use crate::design::container::Container;
 use crate::design::dimension::Dimension;
@@ -17,6 +16,7 @@ use crate::design::refs::Position;
 use crate::design::selection::OccurrencePath;
 use crate::design::state_chain::ArenaChains;
 use crate::products::{ProductDefinition, Storage};
+use crate::queries::design::{DesignRecords, MemberKey, OfKey, PositionKey};
 use crate::report::check::Finding;
 use crate::tessellation::Meshed;
 

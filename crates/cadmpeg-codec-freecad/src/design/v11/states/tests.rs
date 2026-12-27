@@ -670,7 +670,7 @@ fn a_member_snapshot_keeps_carriers_outside_the_current_extent() {
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
     let base = super::Base::current(
         &ctx,
-        &cadmpeg_ir::design::edit::ExtentIndex::new(&ir.geometry).unwrap(),
+        &cadmpeg_ir::queries::ExtentIndex::new(&ir.geometry).unwrap(),
         at,
         &ir.geometry
             .bodies

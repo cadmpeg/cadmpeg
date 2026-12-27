@@ -377,12 +377,19 @@ fn per_object_mesh_userdata_transfers_nested_parameters_to_object_attributes() {
         ("50", ArchiveVersion::V5, 50),
         ("60", ArchiveVersion::V6, 60),
     ] {
-        let inner = crc_chunk(archive, 0x4000_8000, &mesh_parameters(archive));
+        let inner = crate::test_support::test_dump::mesh_parameters_crc_chunk(archive);
         let mut outer_body = 1_i32.to_le_bytes().to_vec();
         outer_body.extend(0_i32.to_le_bytes());
-        outer_body.extend(inner);
+        let inner_start = outer_body.len();
+        outer_body.extend(&inner);
+        let inner_end = outer_body.len();
         outer_body.extend([0xde, 0xad]);
-        let userdata_body = crc_chunk(archive, 0x4000_8000, &outer_body);
+        let userdata_body = crate::test_support::test_dump::crc_chunk_excluding(
+            archive,
+            0x4000_8000,
+            &outer_body,
+            std::slice::from_ref(&(inner_start..inner_end)),
+        );
         let userdata = class_userdata_v2_with_direct_payload(
             archive,
             crate::objects::PER_OBJECT_MESH_PARAMETERS_USERDATA.to_wire(),
@@ -400,9 +407,21 @@ fn per_object_mesh_userdata_transfers_nested_parameters_to_object_attributes() {
             "nested custom mesh settings",
         );
         assert_eq!(mesh.custom_settings_enabled, Some(false));
-        assert!(object.checksum_warnings.iter().all(|warning| {
-            !warning.contains("per-object mesh userdata") || !warning.contains("dropped")
-        }));
+        assert!(
+            object.checksum_warnings.iter().all(|warning| {
+                !warning.contains("per-object mesh userdata")
+                    && !warning.contains("SubD display parameters")
+            }),
+            "{:?}",
+            object.checksum_warnings
+        );
+        if archive != ArchiveVersion::V4 {
+            assert!(
+                object.checksum_warnings.is_empty(),
+                "{:?}",
+                object.checksum_warnings
+            );
+        }
     }
 }
 
@@ -438,11 +457,13 @@ fn user_string_list_reads_ordered_entries_and_bounded_suffixes() {
     let mut payload = anonymous_chunk(archive, 3, &list_body);
     payload.extend([0xde, 0xad]);
 
+    let mut warnings = crate::loss::Diagnostics::new();
     let values = crate::objects::parse_user_string_list(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &payload,
         0..payload.len(),
         archive,
+        &mut warnings,
     )
     .expect("user-string list");
     assert_eq!(
@@ -451,6 +472,96 @@ fn user_string_list_reads_ordered_entries_and_bounded_suffixes() {
             ("CaseKey".to_string(), "first".to_string()),
             ("casekey".to_string(), "second".to_string())
         ]
+    );
+    assert!(warnings
+        .iter()
+        .any(|warning| { warning.code == Some(crate::loss::RhinoLossCode::IntegrityFailure) }));
+}
+
+#[test]
+fn user_string_list_checks_entry_and_outer_anonymous_checksums() {
+    let archive = ArchiveVersion::V5;
+    let mut entry_body = utf16_bytes("k");
+    entry_body.extend(utf16_bytes("v"));
+    let mut entry = anonymous_chunk(archive, 0, &entry_body);
+    let mut list_body = 1_i32.to_le_bytes().to_vec();
+    let entry_start = list_body.len() + 8;
+    list_body.extend(&entry);
+    let entry_end = list_body.len() + 8;
+    let valid_payload = crate::test_support::test_dump::crc_chunk_excluding(
+        archive,
+        0x4000_8000,
+        &[
+            1_i32.to_le_bytes().as_slice(),
+            0_i32.to_le_bytes().as_slice(),
+            &list_body,
+        ]
+        .concat(),
+        std::slice::from_ref(&(entry_start..entry_end)),
+    );
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut warnings = crate::loss::Diagnostics::new();
+    let values = crate::objects::parse_user_string_list(
+        &ctx,
+        &valid_payload,
+        0..valid_payload.len(),
+        archive,
+        &mut warnings,
+    )
+    .expect("valid user-string list");
+    assert_eq!(values, [("k".to_string(), "v".to_string())]);
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let entry_crc = entry.len() - 1;
+    entry[entry_crc] ^= 1;
+    let mut bad_entry_list = 1_i32.to_le_bytes().to_vec();
+    bad_entry_list.extend(&entry);
+    let bad_entry_payload = crate::test_support::test_dump::crc_chunk_excluding(
+        archive,
+        0x4000_8000,
+        &[
+            1_i32.to_le_bytes().as_slice(),
+            0_i32.to_le_bytes().as_slice(),
+            &bad_entry_list,
+        ]
+        .concat(),
+        std::slice::from_ref(&(entry_start..entry_end)),
+    );
+    let mut warnings = crate::loss::Diagnostics::new();
+    crate::objects::parse_user_string_list(
+        &ctx,
+        &bad_entry_payload,
+        0..bad_entry_payload.len(),
+        archive,
+        &mut warnings,
+    )
+    .expect("bad entry CRC still parses");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+            .count(),
+        1
+    );
+
+    let mut bad_outer_payload = valid_payload;
+    let last = bad_outer_payload.len() - 1;
+    bad_outer_payload[last] ^= 1;
+    let mut warnings = crate::loss::Diagnostics::new();
+    crate::objects::parse_user_string_list(
+        &ctx,
+        &bad_outer_payload,
+        0..bad_outer_payload.len(),
+        archive,
+        &mut warnings,
+    )
+    .expect("bad outer CRC still parses");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+            .count(),
+        1
     );
 }
 

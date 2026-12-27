@@ -4,8 +4,7 @@ use std::fmt::Write;
 
 use super::{compose, resolve_relative, Resolved, Stage};
 use crate::layers::Layers;
-use crate::test_support::with_context;
-use crate::text::grammar::parse_layer;
+use crate::test_support::{parse_layer, with_context};
 use crate::text::syntax::{Layer, Value};
 
 fn layer(text: &str) -> Layer {

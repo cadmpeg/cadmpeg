@@ -167,11 +167,14 @@ match after adjacent datum-power reduction; distinct elementary datums do not ma
 matrices are equal. The edge placement and representation location compose before comparison with
 the placed face support.
 
-If no native chain matches but a candidate has an equal matrix, the affected coedge retains its
-edge incidence and omits its neutral pcurve with blocking `pcurve.location-ambiguous`. Native records
-remain retained. The native record model does not distinguish an empty compound location from an
-elementary location with no factors. Projection conservatively treats each such table row as a
-distinct datum; it does not infer an empty chain from an identity matrix.
+If no native chain matches but exactly one candidate has an equal matrix and its reduced chain
+matches the placed face support after removing exact-identity elementary datums, that candidate
+supplies the pcurve references and range. Otherwise, if any candidate has an equal matrix, the
+affected coedge retains its edge incidence and omits its neutral pcurve with blocking
+`pcurve.location-ambiguous`. Native records remain retained. The native record model does not
+distinguish an empty compound location from an elementary location with no factors. Projection
+conservatively treats each such table row as a distinct datum outside that single-candidate
+identity-free match.
 
 ## Product metadata projection
 

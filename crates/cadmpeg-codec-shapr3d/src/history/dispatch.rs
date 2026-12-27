@@ -286,20 +286,9 @@ pub(crate) fn decode_step(ctx: &mut HistoryContext<'_>, step: &StepNode) -> Feat
         .unwrap_or_else(|| step_feature_id(step.id));
     let name = (!step.step_name.trim().is_empty()).then(|| step.step_name.clone());
     Feature {
-        id,
         name,
         suppressed: step.suppressed.then_some(Dimension::Literal(true)),
-        definition: FeatureDefinition {
-            operation: outcome.operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
+        ..Feature::new(id, FeatureDefinition::new(outcome.operation))
     }
 }
 

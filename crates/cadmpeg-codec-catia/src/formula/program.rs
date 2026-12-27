@@ -4,8 +4,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::design::dimension::ParameterRef;
-use cadmpeg_ir::design::edit::{evaluate, Value};
 use cadmpeg_ir::design::expr::{Neutral, Node};
+use cadmpeg_ir::design::expr_eval::{evaluate, Value};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::program::Statement;
 use cadmpeg_ir::design::units::ValueKind;

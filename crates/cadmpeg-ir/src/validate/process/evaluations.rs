@@ -5,10 +5,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use super::records::ProcessRecords;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::{EvaluationStatus, StateBase};
 use crate::design::feature::{FeatureOperation, OperationFamily};
@@ -18,10 +17,10 @@ use crate::design::state_chain::ArenaChains;
 use crate::document::CadIr;
 use crate::index::ModelIndex;
 use crate::process::state::{ProcessBase, ProcessState, ProcessStateOf};
+use crate::queries::design::{MemberKey, PositionKey};
+use crate::queries::process::{setup_of_state, ProcessRecords};
 use crate::report::check::Finding;
 use crate::validate::design::evaluations::{check_position, check_resulting_position};
-use crate::validate::design::records::{DesignRecords, MemberKey, PositionKey};
-use crate::validate::design::resolved::visit::{visit_states, StateView};
 
 pub(super) fn check_evaluations(
     records: &ProcessRecords<'_>,
@@ -137,18 +136,6 @@ fn check_toolpaths(records: &ProcessRecords<'_>, findings: &mut Vec<Finding>) {
                     "operation has toolpaths keyed by no configuration and toolpaths keyed by one"
                 ),
             );
-        }
-    }
-}
-
-fn setup_of_state<'a>(records: &ProcessRecords<'a>, state: &ProcessState) -> Option<&'a str> {
-    match &state.of {
-        ProcessStateOf::Stock(setup) => records
-            .setups
-            .get_key_value(setup.as_str())
-            .map(|(id, _)| *id),
-        ProcessStateOf::After(operation) | ProcessStateOf::Removal(operation) => {
-            records.setup_of(operation.as_str())
         }
     }
 }
@@ -507,21 +494,6 @@ pub(super) fn check_resolved_states(
         |state| setup_of_state(records, state).and_then(|setup| records.scope_of_setup(setup)),
         cadmpeg_core::parallelism(),
         findings,
-    )
-}
-
-pub(crate) fn visit_resolved_states(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    visit: &mut dyn FnMut(StateView<'_, '_>) -> Result<(), ResourceLimit>,
-) -> Result<(), ResourceLimit> {
-    let design = std::sync::Arc::new(DesignRecords::new(ir));
-    let records = ProcessRecords::new(design.clone());
-    visit_states(
-        ctx,
-        &design,
-        |state| setup_of_state(&records, state).and_then(|setup| records.scope_of_setup(setup)),
-        visit,
     )
 }
 

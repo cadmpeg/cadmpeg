@@ -702,8 +702,8 @@ fn a_hole_axis_is_a_coincidence_and_no_direction() {
 
 #[test]
 fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
-    use cadmpeg_ir::design::edit::{evaluate, Value};
     use cadmpeg_ir::design::expr::{Expression, Neutral};
+    use cadmpeg_ir::design::expr_eval::{evaluate, Value};
     use cadmpeg_ir::design::parameter::ParameterDefinition;
 
     use cadmpeg_test_support::EditableDecodeResult;

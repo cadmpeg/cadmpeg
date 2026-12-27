@@ -7,7 +7,6 @@ use cadmpeg_core::matching;
 use std::collections::BTreeSet;
 
 use super::super::frames;
-use super::super::records::DesignRecords;
 use crate::design::construction::{kinds, Construction, InputReference, Relation};
 use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
@@ -27,6 +26,7 @@ use crate::design::selection::{
 };
 use crate::math::point_grid::PointGrid;
 use crate::math::Point3;
+use crate::queries::design::DesignRecords;
 use crate::report::check::Finding;
 use crate::scalar::PositiveLength;
 
