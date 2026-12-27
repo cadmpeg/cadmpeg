@@ -6366,7 +6366,10 @@ minor radius; its center fixes the constant-`u` radial direction. The signed
 phase from that radial direction toward the surface axis fixes the pcurve `v`
 origin, and circle-frame handedness fixes a `v` direction of `+1` or `-1`.
 This affine pcurve retains the circle's native angle parameter and the edge
-parameter interval, including a full sphere meridian through both poles. A
+parameter interval, including a full sphere meridian through both poles. An
+edge interval that passes a sphere pole gives one pcurve for each part between
+the poles, in coedge order. Beyond a pole, the constant `u` changes by pi and
+the `v` direction reverses, so that `v` stays from `-pi/2` to `pi/2`. A
 displaced center, unequal radius, or misaligned meridian plane does not define
 this pcurve.
 
