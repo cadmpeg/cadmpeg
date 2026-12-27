@@ -378,10 +378,8 @@ mod recovery;
 
 mod principal_units;
 
-fn unresolved_rotation_losses(result: &cadmpeg_ir::codec::DecodeResult, id: u32) -> usize {
-    result
-        .report()
-        .losses
+fn unresolved_rotation_losses(losses: &[cadmpeg_ir::report::loss::LossNote], id: u32) -> usize {
+    losses
         .iter()
         .filter(|loss| {
             [
@@ -480,7 +478,7 @@ fn compact_rotation_cylinder_decode_and_validation_share_admission() {
                 }
             } else {
                 for id in [9, 11] {
-                    assert_eq!(unresolved_rotation_losses(&result, id), 1);
+                    assert_eq!(unresolved_rotation_losses(&result.report().losses, id), 1);
                 }
                 for id in [9, 11] {
                     assert!(!result.ir().geometry.surfaces.iter().any(|surface| {
@@ -686,7 +684,7 @@ fn floating_cylinder_instances_share_bounded_frame_admission() {
             }
             if refusal != 0 {
                 for id in [9, 11] {
-                    assert_eq!(unresolved_rotation_losses(&result, id), 1);
+                    assert_eq!(unresolved_rotation_losses(&result.report().losses, id), 1);
                 }
             }
         }

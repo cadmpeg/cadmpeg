@@ -981,15 +981,13 @@ pub(in crate::decode) fn transfer_envelope_replay_surfaces(
             continue;
         }
         let mut candidates = Vec::new();
-        for (prototype, first, section, (start, end)) in &associations {
+        for (prototype, first, section, frame) in &associations {
             if first.feature_id != row.feature_id
                 || first.kind != row.kind
                 || first.offset >= row.offset
                 || prototype.record().offset >= row.offset
+                || !frame.contains(&row.offset)
             {
-                continue;
-            }
-            if !(*start..*end).contains(&row.offset) {
                 continue;
             }
             candidates.push((first, section));
