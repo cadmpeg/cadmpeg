@@ -945,7 +945,6 @@ fn object_identity_warning_names_stored_record_id() {
         warnings
             .messages()
             .any(|msg| msg.contains("rhino:object:record#000000")),
-        "{:?}",
-        warnings
+        "{warnings:?}"
     );
 }

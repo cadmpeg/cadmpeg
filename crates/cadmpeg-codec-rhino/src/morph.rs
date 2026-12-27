@@ -122,13 +122,12 @@ fn versioned_list<T>(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
-    label: &str,
-    version_label: &str,
+    labels: (&str, &str),
     element_size: usize,
     cap: usize,
     mut read_item: impl FnMut(&mut BoundedReader<'_>) -> Result<T, GeometryError>,
 ) -> Result<Vec<T>, GeometryError> {
-    versioned_child(data, reader, archive, label, version_label, |list| {
+    versioned_child(data, reader, archive, labels.0, labels.1, |list| {
         let item_count = count(list, element_size, cap)?;
         let mut values = Vec::new();
         for _ in 0..item_count {
@@ -147,8 +146,7 @@ fn captive_ids(
         data,
         reader,
         archive,
-        "captive UUID list",
-        "captive UUID-list",
+        ("captive UUID list", "captive UUID-list"),
         16,
         MAX_CAPTIVES,
         |ids| Ok(uuid(ids)?),
@@ -403,8 +401,7 @@ fn localizers(
         data,
         outer,
         archive,
-        "morph localizers",
-        "morph-localizer-list",
+        ("morph localizers", "morph-localizer-list"),
         12,
         MAX_LOCALIZERS,
         |list| localizer(data, list, scale, archive),

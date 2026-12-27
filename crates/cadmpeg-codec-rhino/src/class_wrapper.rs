@@ -187,6 +187,7 @@ pub(crate) struct ClassDescriptor {
     pub(crate) class_data_range: Range<usize>,
 }
 
+#[derive(Clone, Copy)]
 enum ChunkForm {
     Long,
     ShortZero,

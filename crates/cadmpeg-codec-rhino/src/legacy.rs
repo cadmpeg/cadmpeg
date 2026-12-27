@@ -2603,13 +2603,20 @@ pub(crate) fn decode_v1(
         } else if chunk.typecode == TCODE_LEGACY_CRV && !chunk.short() {
             let wire = legacy_curve_segments(data, chunk.body().clone(), scale).and_then(
                 |mut segments| {
-                    let (curve, warnings) = if segments.len() == 1 {
-                        (segments.pop().expect("len checked"), Diagnostics::new())
-                    } else {
-                        let joined =
-                            crate::nurbs_join::join_nurbs_segments(&segments, chunk.header_start)
-                                .map_err(geometry_error)?;
-                        (joined.curve, joined.warnings)
+                    let (curve, warnings) = match (segments.pop(), segments.is_empty()) {
+                        (Some(curve), true) => (curve, Diagnostics::new()),
+                        (Some(last), false) => {
+                            segments.push(last);
+                            let joined = crate::nurbs_join::join_nurbs_segments(
+                                &segments,
+                                chunk.header_start,
+                            )
+                            .map_err(geometry_error)?;
+                            (joined.curve, joined.warnings)
+                        }
+                        (None, _) => {
+                            return Err(CodecError::Malformed("empty V1 curve".to_string()));
+                        }
                     };
                     curve_ends(ctx, &curve).map(|ends| (curve, ends, warnings))
                 },
