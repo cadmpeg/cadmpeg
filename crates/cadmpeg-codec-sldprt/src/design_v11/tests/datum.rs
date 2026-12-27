@@ -28,7 +28,7 @@ use super::{assert_no_design_findings, no_ids, part_with_history, timeline_featu
 use crate::loss::SldprtLossCode;
 use crate::native::SldprtNative;
 use crate::resolved_features::curves::node_plane_frames;
-use crate::resolved_features::datums::{Axis, Datums, Plane, PlaneFace, PlaneFaceIdentity};
+use crate::resolved_features::datums::{Axis, Datums, Plane, PlaneFace};
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::test_support::datums::frame;
 
@@ -978,19 +978,15 @@ fn a_plane_or_frame_off_square_beyond_the_angular_tolerance_states_no_value() {
     }
 }
 
-fn face_offset(identity: PlaneFaceIdentity) -> Plane {
+fn face_offset(face: PlaneFace) -> Plane {
     Plane {
         d1: Length::new(7.0),
-        face: Some(PlaneFace {
-            lane: "7".into(),
-            at: 120,
-            identity,
-        }),
+        face: Some(face),
         ..plane_at(5.0)
     }
 }
 
-const ALIAS: PlaneFaceIdentity = PlaneFaceIdentity::Alias {
+const ALIAS: PlaneFace = PlaneFace::Alias {
     identity: 0x4c41_ac95,
     owner: 31,
 };
@@ -1076,10 +1072,7 @@ fn an_offset_plane_picks_the_alias_its_record_stores_whatever_frame_lies_beside_
 #[test]
 fn an_offset_plane_from_a_surface_component_face_is_offset_from_an_unread_pick() {
     let mut part = part();
-    part.store(
-        "Plane2",
-        face_offset(PlaneFaceIdentity::Components(vec![5])),
-    );
+    part.store("Plane2", face_offset(PlaneFace::Components(vec![5])));
     let (timeline, _, typed) = part.typed();
     let input = input(&timeline, "Plane2");
     assert_eq!(input.role.as_ref().unwrap().relation, Relation::Offset);
@@ -1114,10 +1107,7 @@ fn an_offset_plane_from_a_face_of_another_document_picks_it_in_context() {
     };
 
     let mut part = part();
-    part.store(
-        "Plane2",
-        face_offset(PlaneFaceIdentity::Components(vec![5])),
-    );
+    part.store("Plane2", face_offset(PlaneFace::Components(vec![5])));
     let lane = &part.native.feature_input_lanes[0];
     let name = lane.names.iter().find(|name| name.value == "Plane2");
     let start = usize::try_from(name.unwrap().offset).unwrap() + 1;

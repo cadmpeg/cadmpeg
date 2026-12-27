@@ -314,9 +314,8 @@ fn project_hole<'a>(
         &[],
         histories,
         &lanes,
-        None,
+        (None, None),
         witnessed,
-        None,
         &StreamVotes::default(),
     )
     .unwrap();

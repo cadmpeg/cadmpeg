@@ -121,9 +121,8 @@ fn objects<'a>(
         &[],
         histories,
         lanes,
-        None,
+        (None, None),
         witnessed(),
-        None,
         &crate::resolved_features::stream_votes::StreamVotes::default(),
     )
     .unwrap()

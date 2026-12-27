@@ -66,22 +66,8 @@ pub(crate) enum PlaneDataForm {
     MatrixAssumed,
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct PlaneFace {
-    pub(crate) lane: String,
-    pub(crate) at: usize,
-    pub(crate) identity: PlaneFaceIdentity,
-}
-
-/// Each stream names the face at a place of its own.
-impl PartialEq for PlaneFace {
-    fn eq(&self, other: &Self) -> bool {
-        self.identity == other.identity
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum PlaneFaceIdentity {
+pub(crate) enum PlaneFace {
     Alias { identity: u32, owner: u32 },
     Components(Vec<u32>),
 }

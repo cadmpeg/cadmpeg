@@ -492,9 +492,8 @@ pub(crate) fn project(
                         .map_or(&read.nodes[..], Vec::as_slice),
                     histories,
                     lane,
-                    form_padding,
+                    (form_padding, part_version),
                     witnessed,
-                    part_version,
                     &votes,
                 )?,
                 ir.tolerances,
@@ -506,9 +505,8 @@ pub(crate) fn project(
         &read.nodes,
         histories,
         lanes,
-        form_padding,
+        (form_padding, part_version),
         witnessed,
-        part_version,
         &votes,
     )?;
     let current = configurations.active.as_ref();

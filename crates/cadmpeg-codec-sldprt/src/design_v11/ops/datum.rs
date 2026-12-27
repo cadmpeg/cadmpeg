@@ -36,7 +36,7 @@ use crate::loss::SldprtLossCode;
 use crate::records;
 use crate::resolved_features::datums::{
     offset_frame, same_plane, AxesFrame, Axis, Offset, OffsetReference, Plane, PlaneFace,
-    PlaneFaceIdentity, PlaneFrame,
+    PlaneFrame,
 };
 use crate::resolved_features::terminations::WalkedFace;
 use crate::stored::NATIVE_TO_IR;
@@ -638,15 +638,15 @@ fn datum_pick(record: &str) -> Option<InputReference> {
 /// The `Native` pick of a legacy face alias, named by its type identity and
 /// its owner identifier (`sldprt.md` §2); any other face is unread.
 fn face_pick(face: Option<&PlaneFace>) -> InputReference {
-    match face.map(|face| &face.identity) {
-        Some(&PlaneFaceIdentity::Alias { identity, owner }) => pick(
+    match face {
+        Some(&PlaneFace::Alias { identity, owner }) => pick(
             PickTarget::Native { within: None },
             Some(NativeName {
                 codec: cadmpeg_ir::codec_id!("sldprt"),
                 value: NativeNameValue::Integers(vec![i64::from(identity), i64::from(owner)]),
             }),
         ),
-        Some(PlaneFaceIdentity::Components(_)) | None => None,
+        Some(PlaneFace::Components(_)) | None => None,
     }
     .unwrap_or_else(unread)
 }

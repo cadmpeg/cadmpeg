@@ -73,9 +73,8 @@ impl<'a> Objects<'a> {
         nodes: &[Node],
         histories: &'a [FeatureHistory],
         lanes: &'a [FeatureInputLane],
-        form_padding: Option<usize>,
+        (form_padding, part_version): (Option<usize>, Option<u32>),
         witnessed: Witnessed<'a>,
-        part_version: Option<u32>,
         votes: &StreamVotes,
     ) -> Result<Self, CodecError> {
         let lane_names = named_lanes(lanes);

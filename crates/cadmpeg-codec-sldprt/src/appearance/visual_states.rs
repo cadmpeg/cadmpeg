@@ -325,7 +325,7 @@ fn appearance_face(
             })
             .unwrap_or_default(),
     };
-    let Some(face) = sole(named.into_iter()) else {
+    let Some(face) = sole(named) else {
         return FaceScope::Unresolved(identity, "the identity object names no single current face");
     };
     match inputs

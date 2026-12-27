@@ -2,8 +2,7 @@
 
 use super::curves::SketchPlaneUAxisSource;
 use super::datums::{
-    parallel_plane_offset, AxesFrame, Axis, Plane, PlaneDataForm, PlaneFace, PlaneFaceIdentity,
-    PlaneFrame,
+    parallel_plane_offset, AxesFrame, Axis, Plane, PlaneDataForm, PlaneFace, PlaneFrame,
 };
 use super::scalars::FeatureObjects;
 use super::selections::{
@@ -210,16 +209,9 @@ pub(super) fn reference_planes(
                     .or_default()
                     .push((lane, Some(source.to_string())));
             }
-            if let Some((relative_offset, identity, owner)) = legacy_offset_plane_face_alias(bytes)
-            {
-                faces.entry(key).or_default().push((
-                    lane,
-                    Some(PlaneFace {
-                        lane: lane.id.clone(),
-                        at: start + relative_offset,
-                        identity: PlaneFaceIdentity::Alias { identity, owner },
-                    }),
-                ));
+            if let Some((_, identity, owner)) = legacy_offset_plane_face_alias(bytes) {
+                let face = PlaneFace::Alias { identity, owner };
+                faces.entry(key).or_default().push((lane, Some(face)));
                 if let Some(owner) = features_by_source[history_index]
                     .get(&owner)
                     .copied()
@@ -231,17 +223,10 @@ pub(super) fn reference_planes(
                         .push((lane, Some(owner.id.clone())));
                 }
             }
-            if let Some((relative_offset, components)) = component_face_reference_in_record(bytes) {
+            if let Some((_, components)) = component_face_reference_in_record(bytes) {
                 let components = components.iter();
-                let face = PlaneFace {
-                    lane: lane.id.clone(),
-                    at: start + relative_offset,
-                    identity: PlaneFaceIdentity::Components(
-                        components
-                            .filter_map(|component| component.local_id)
-                            .collect(),
-                    ),
-                };
+                let components = components.filter_map(|component| component.local_id);
+                let face = PlaneFace::Components(components.collect());
                 faces.entry(key).or_default().push((lane, Some(face)));
             }
             let offset_frames = match stored.or(displayed) {

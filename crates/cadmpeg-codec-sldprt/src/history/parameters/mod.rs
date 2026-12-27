@@ -301,7 +301,7 @@ pub(crate) fn sheet_thickness_name(feature: &Feature) -> Option<&str> {
             .keys()
             .filter(|name| !numbered_dimension(name.as_str())),
     )
-    .map(|name| name.as_str())
+    .map(cadmpeg_core::text::NonBlankString::as_str)
 }
 
 pub(crate) fn numbered_dimension(name: &str) -> bool {
