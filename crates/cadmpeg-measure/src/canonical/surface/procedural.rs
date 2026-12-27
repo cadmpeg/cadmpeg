@@ -50,7 +50,7 @@ pub(super) fn skipped(failure: &MeasureFailure) -> bool {
 impl ProceduralChart<'_> {
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
         eval.charge(1)?;
-        let local = eval.work.evaluate(eval.ctx, |admission| {
+        super::eval_placed_partials(eval, &self.placement, |admission| {
             cadmpeg_ir::eval::model_surface_partials_by_id(
                 admission,
                 eval.index,
@@ -58,8 +58,7 @@ impl ProceduralChart<'_> {
                 u,
                 v,
             )
-        })?;
-        Ok(self.placement.partials(local.point, local.du, local.dv))
+        })
     }
 
     fn axes(&self) -> [FootAxis; 2] {

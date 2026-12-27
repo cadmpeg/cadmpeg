@@ -104,3 +104,21 @@ fn placement_record_serde_routes_reject_unchecked_matrices() {
         );
     }
 }
+
+#[test]
+fn a_native_placement_is_affine_and_invertible() {
+    use crate::records::identity::DesignAffineTransform;
+    use crate::records::sketch_relations::SketchGlyphTransform;
+
+    let identity = SketchPlacementMatrix::IDENTITY.rows();
+    let mut projective = identity;
+    projective[3][3] = 2.0;
+    let mut singular = identity;
+    singular[2][2] = 0.0;
+    assert!(DesignAffineTransform::try_from(identity).is_ok());
+    assert!(SketchGlyphTransform::try_from(identity).is_ok());
+    for rows in [projective, singular] {
+        assert!(DesignAffineTransform::try_from(rows).is_err(), "{rows:?}");
+        assert!(SketchGlyphTransform::try_from(rows).is_err(), "{rows:?}");
+    }
+}

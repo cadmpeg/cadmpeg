@@ -75,3 +75,38 @@ fn numbered_inch_size_retains_decimal_and_number() {
         assert!(DesignThreadNominalSize::try_from(text.to_owned()).is_err());
     }
 }
+
+#[test]
+fn an_extended_thread_names_no_face_group_without_its_two_owners() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    use crate::records::feature::thread::DesignThreadForm;
+    use crate::records::identity::{Located, ReferenceRun};
+
+    let mut scope = DesignParameterScope::try_empty(
+        "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
+        DesignFeatureKind::Thread,
+        40,
+    )
+    .unwrap();
+    scope
+        .try_edit(|draft| {
+            draft.reference_count_offset += 200;
+            draft.reference_members = ReferenceRun::located(
+                (0..4)
+                    .map(|ordinal| Located {
+                        value: 11 + ordinal,
+                        offset: 214 + 11 * u64::from(ordinal),
+                    })
+                    .collect(),
+            );
+            draft.kind_offset += 233;
+            draft.feature_ordinal_offset += 233;
+            draft.frame_length += 233;
+            draft.paired_byte_offset += 233;
+        })
+        .unwrap();
+    assert_eq!(
+        DesignThreadForm::StandardExtended.scoped_face_groups(&scope, &[]),
+        Vec::<u32>::new()
+    );
+}
