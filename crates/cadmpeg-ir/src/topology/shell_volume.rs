@@ -3,6 +3,7 @@
 
 use cadmpeg_core::convert::f64_from_index;
 
+use crate::math::portable::Portable;
 use crate::math::{Point2, Point3};
 
 /// A volume of at most this part of the largest volumes that its triangles can
@@ -70,6 +71,20 @@ impl ShellVolume {
     }
 }
 
+/// The part of a full turn that `triangle` takes of the view from `point`:
+/// positive where the triangle runs counterclockwise seen from the far side.
+/// The parts of a closed shell add up to one full turn at a point inside it,
+/// and to none at a point outside.
+#[must_use]
+pub fn turn_about(triangle: [Point3; 3], point: Point3) -> f64 {
+    let [a, b, c] = triangle.map(|corner| corner.vector_from(point));
+    let [la, lb, lc] = [a.norm(), b.norm(), c.norm()];
+    let half = a
+        .dot(b.cross(c))
+        .portable_atan2(la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb);
+    half / (2.0 * std::f64::consts::PI)
+}
+
 /// The mean of chart points on the sides of a face. The surface point there
 /// is an inside point of the face for [`ShellVolume::add_face`].
 #[must_use]
@@ -94,7 +109,7 @@ fn mean_point(points: &[Point3]) -> Option<Point3> {
 
 #[cfg(test)]
 mod tests {
-    use super::{mean_chart_point, ShellVolume};
+    use super::{mean_chart_point, turn_about, ShellVolume};
     use crate::math::{Point2, Point3};
 
     fn square() -> Vec<Point3> {
@@ -168,6 +183,28 @@ mod tests {
         let ring = square().into_iter().take(2).collect::<Vec<_>>();
         assert_eq!(volume.add_face(&[square(), ring], None), None);
         assert_eq!(volume.add_face::<Vec<Point3>>(&[], None), None);
+    }
+
+    #[test]
+    fn the_triangles_of_a_closed_shell_make_one_turn_about_a_point_inside() {
+        let corners = [
+            [1.0, 1.0, 1.0],
+            [1.0, -1.0, -1.0],
+            [-1.0, 1.0, -1.0],
+            [-1.0, -1.0, 1.0],
+        ]
+        .map(Point3::from);
+        let sides = [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]];
+        let turns = |point: [f64; 3]| {
+            sides
+                .iter()
+                .map(|side| turn_about(side.map(|corner| corners[corner]), point.into()))
+                .sum::<f64>()
+        };
+        for inside in [[0.0; 3], [0.5, 0.4, 0.4]] {
+            assert!((turns(inside) - 1.0).abs() < 1.0e-12, "{inside:?}");
+        }
+        assert!(turns([2.0, 0.0, 0.0]).abs() < 1.0e-12);
     }
 
     #[test]

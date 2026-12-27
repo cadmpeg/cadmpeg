@@ -2280,8 +2280,8 @@ fn find_color(
             Some(ColorResolution::Candidate(candidate)) => {
                 candidate.color = candidate
                     .color
-                    .with_alpha(1.0 - transparency.get())
-                    .unwrap_or(candidate.color);
+                    .with_alpha(transparency.get())
+                    .map_or(candidate.color, Color::invert_alpha);
             }
             Some(ColorResolution::Ambiguous { .. }) => {}
             None => {}

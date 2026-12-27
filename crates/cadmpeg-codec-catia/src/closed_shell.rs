@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::topology::shell_volume::ShellVolume;
+use cadmpeg_ir::topology::shell_volume::{turn_about, ShellVolume};
 
 pub(crate) type Triangle = [[f64; 3]; 3];
 
@@ -24,7 +24,7 @@ impl<'a> ClosedShell<'a> {
         let mut volume = ShellVolume::default();
         let mut bounds = [[f64::INFINITY; 3], [f64::NEG_INFINITY; 3]];
         for triangle in faces.iter().flat_map(|face| face.iter()) {
-            volume.add_face(&[corners(triangle)], None)?;
+            volume.add_face(&[triangle.map(Point3::from)], None)?;
             for corner in triangle {
                 for axis in 0..3 {
                     bounds[0][axis] = bounds[0][axis].min(corner[axis]);
@@ -44,27 +44,35 @@ impl<'a> ClosedShell<'a> {
         self.volume
     }
 
-    /// Whether `inner` lies inside this shell, whichever way the two face.
-    pub(crate) fn encloses(&self, inner: &ClosedShell<'_>) -> bool {
+    /// Whether `inner` lies inside this shell, whichever way the two face. Of two
+    /// shells on the same surface, neither lies inside the other.
+    fn encloses(&self, inner: &ClosedShell<'_>) -> bool {
         let boxed = (0..3).all(|axis| {
             self.bounds[0][axis] <= inner.bounds[0][axis]
                 && self.bounds[1][axis] >= inner.bounds[1][axis]
         });
-        boxed
+        let turns = |point| {
+            self.triangles()
+                .map(|triangle| turn_about(triangle.map(Point3::from), point))
+                .sum::<f64>()
+        };
+        self.volume.abs() > inner.volume.abs()
+            && boxed
             && inner
                 .point()
-                .is_some_and(|point| self.turn_about(point).abs() > INSIDE_TURN)
+                .is_some_and(|point| turns(point).abs() > INSIDE_TURN)
     }
 
-    /// The smallest of `shells` that encloses this one.
-    pub(crate) fn innermost_around<'s, T>(
+    /// Those of `shells` that enclose this one, the smallest first.
+    pub(crate) fn shells_around<'s, T>(
         &self,
         shells: impl Iterator<Item = (&'s ClosedShell<'s>, T)>,
-    ) -> Option<T> {
-        shells
+    ) -> Vec<T> {
+        let mut around = shells
             .filter(|(shell, _)| shell.encloses(self))
-            .min_by(|(left, _), (right, _)| left.volume.abs().total_cmp(&right.volume.abs()))
-            .map(|(_, place)| place)
+            .collect::<Vec<_>>();
+        around.sort_by(|(left, _), (right, _)| left.volume.abs().total_cmp(&right.volume.abs()));
+        around.into_iter().map(|(_, place)| place).collect()
     }
 
     fn triangles(&self) -> impl Iterator<Item = &Triangle> {
@@ -75,7 +83,7 @@ impl<'a> ClosedShell<'a> {
     fn point(&self) -> Option<Point3> {
         self.triangles()
             .map(|triangle| {
-                let [a, b, c] = corners(triangle);
+                let [a, b, c] = triangle.map(Point3::from);
                 let area = b.vector_from(a).cross(c.vector_from(a)).norm();
                 (area, triangle)
             })
@@ -85,22 +93,4 @@ impl<'a> ClosedShell<'a> {
                 Point3::new(x, y, z)
             })
     }
-
-    /// The solid angle of the shell at `point`, in full turns.
-    fn turn_about(&self, point: Point3) -> f64 {
-        let half = self
-            .triangles()
-            .map(|triangle| {
-                let [a, b, c] = corners(triangle).map(|corner| corner.vector_from(point));
-                let [la, lb, lc] = [a.norm(), b.norm(), c.norm()];
-                a.dot(b.cross(c))
-                    .atan2(la * lb * lc + a.dot(b) * lc + b.dot(c) * la + c.dot(a) * lb)
-            })
-            .sum::<f64>();
-        half / (2.0 * std::f64::consts::PI)
-    }
-}
-
-fn corners(triangle: &Triangle) -> [Point3; 3] {
-    triangle.map(|[x, y, z]| Point3::new(x, y, z))
 }

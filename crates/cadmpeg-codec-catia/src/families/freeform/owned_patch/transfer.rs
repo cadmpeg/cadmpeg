@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Transfer bounded patches as sheet components with shared native edges.
 
+mod component;
 mod shell_nesting;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -30,7 +31,7 @@ use crate::assemble::{annotate, cgm_source};
 use crate::loss::CatiaLossCode;
 use crate::nurbs::LaneRefusals;
 
-use self::shell_nesting::{closed_shell_volume, ContainerShells};
+use self::component::Component;
 use super::curve_gauge::CurveGauge;
 use super::{
     curve_point, edge_alignment, interval_parameter, midpoint_of_ends, trimmed_face, Patch,
@@ -42,15 +43,7 @@ const EDGE_SAMPLES: u32 = 40;
 const MAX_SHARED_EDGE_SEED_GAP_MM: f64 = 0.005;
 // resource-cap: MAX_CORROBORATED_VERTEX_GAP_MM = N
 pub(super) const MAX_CORROBORATED_VERTEX_GAP_MM: f64 = 0.005;
-/// The closed shells by source, body root and container.
-type ShellsByContainer<'p> = BTreeMap<(usize, usize, usize), ContainerShells<'p>>;
 type AdmittedEdges = BTreeMap<usize, (usize, usize, usize)>;
-
-#[derive(Clone, Copy)]
-struct ComponentOutcome {
-    appended: bool,
-    closed_solid: bool,
-}
 
 #[derive(Clone, Copy, Default)]
 struct Reconciliation {
@@ -99,6 +92,22 @@ fn matches_edge_within(a: &Use, b: &Use, tolerance: f64) -> Option<bool> {
             first.meets(at(a, f), &second, at(b, g), tolerance)
         })
         .then_some(same)
+}
+
+/// A component that is ready for its transfer.
+struct ReadComponent<'p> {
+    source: usize,
+    body: usize,
+    roots: BTreeSet<usize>,
+    container: Option<usize>,
+    component: Component<'p>,
+    reconciliations: Vec<Reconciliation>,
+}
+
+/// The region that took a component, for the shells inside it.
+struct PlacedShell {
+    region: RegionId,
+    cavity: bool,
 }
 
 pub(super) struct TransferOutcome {
@@ -179,7 +188,7 @@ pub(super) fn append_with_wires(
                 (*source, container, order, *body)
             })
     });
-    let mut container_shells = ShellsByContainer::new();
+    let mut components = Vec::new();
     let mut count = 0;
     let mut closed_solids = 0;
     let mut inferred_senses = 0;
@@ -242,90 +251,114 @@ pub(super) fn append_with_wires(
                 }
             }
             component.sort_unstable();
-            let patches = component.iter().map(|&i| &patches[i]).collect::<Vec<_>>();
-            for &root in &roots {
-                let outcome = append_component(
-                    ir,
-                    annotations,
-                    ComponentPlacement {
-                        source,
-                        root,
-                        body,
-                        container: containers.get(&(source, body)).map(|&(c, _)| c),
-                        hidden: hidden_source == Some(source),
-                    },
-                    &patches,
-                    tags,
-                    &mut container_shells,
-                    admission,
-                )?;
-                if outcome.appended {
-                    count += patches.len();
-                    if outcome.closed_solid {
-                        closed_solids += 1;
+            let members = component.iter().map(|&i| &patches[i]).collect();
+            let Some(read) = Component::read(members)? else {
+                continue;
+            };
+            components.push(ReadComponent {
+                source,
+                body,
+                roots: roots.clone(),
+                container: containers.get(&(source, body)).map(|&(c, _)| c),
+                component: read,
+                reconciliations: component
+                    .iter()
+                    .filter_map(|index| reconciliations.remove(index))
+                    .collect(),
+            });
+        }
+    }
+    let around = shells_around_components(&components)?;
+    let mut placed = BTreeMap::<(usize, usize), PlacedShell>::new();
+    for index in outer_first(&around) {
+        let read = &components[index];
+        let patches = &read.component.patches;
+        let closed_solid = read.component.volume.is_some();
+        for &root in &read.roots {
+            let cavity_of = around[index]
+                .iter()
+                .find_map(|&outer| placed.get(&(outer, root)))
+                .filter(|outer| !outer.cavity)
+                .map(|outer| outer.region.clone());
+            let cavity = cavity_of.is_some();
+            let region = append_component(
+                ir,
+                annotations,
+                ComponentPlacement {
+                    source: read.source,
+                    root,
+                    body: read.body,
+                    container: read.container,
+                    cavity_of,
+                    hidden: hidden_source == Some(read.source),
+                },
+                &read.component,
+                tags,
+                admission,
+            )?;
+            placed.insert((index, root), PlacedShell { region, cavity });
+            count += patches.len();
+            if closed_solid {
+                closed_solids += 1;
+            }
+            for record in &read.reconciliations {
+                for (count, gap) in reconciled.iter_mut().zip([
+                    record.vertex_repair,
+                    record.seed_alignment,
+                    record.retry,
+                    record.replaced_edge,
+                ]) {
+                    if let Some(gap) = gap {
+                        *count += 1;
+                        max_discrepancy_mm = max_discrepancy_mm.max(gap);
                     }
-                    for index in &component {
-                        if let Some(record) = reconciliations.get(index) {
-                            for (count, gap) in reconciled.iter_mut().zip([
-                                record.vertex_repair,
-                                record.seed_alignment,
-                                record.retry,
-                                record.replaced_edge,
-                            ]) {
-                                if let Some(gap) = gap {
-                                    *count += 1;
-                                    max_discrepancy_mm = max_discrepancy_mm.max(gap);
-                                }
-                            }
-                        }
+                }
+            }
+            for patch in patches {
+                if let Some(extension) = patch.recovery.ruled_extension {
+                    refusal.push_ruled_sheet_extension(
+                        patch.face,
+                        extension.original_v,
+                        extension.recovered_v,
+                        extension.max_extension_mm,
+                        extension.from_face_bounds,
+                    );
+                }
+                if !closed_solid {
+                    if let Some(bounds) = patch.recovery.untransferred_plane_bounds {
+                        refusal.push_plane_bounds_not_transferred(patch.face, bounds);
                     }
-                    for patch in &patches {
-                        if let Some(extension) = patch.recovery.ruled_extension {
-                            refusal.push_ruled_sheet_extension(
-                                patch.face,
-                                extension.original_v,
-                                extension.recovered_v,
-                                extension.max_extension_mm,
-                                extension.from_face_bounds,
-                            );
-                        }
-                        if !outcome.closed_solid {
-                            if let Some(bounds) = patch.recovery.untransferred_plane_bounds {
-                                refusal.push_plane_bounds_not_transferred(patch.face, bounds);
-                            }
-                        }
-                        let accuracy_gap = patch
-                            .sides
-                            .iter()
-                            .map(|side| side.lift_error_mm)
-                            .filter(|&gap| gap > GAP_MM)
-                            .fold(0.0_f64, f64::max);
-                        for ((faces, largest), gap) in boundary_recovery.iter_mut().zip([
-                            patch.recovery.rolling_extension_mm,
-                            patch.recovery.affine_vertex_shift_mm,
-                            accuracy_gap,
-                            patch.recovery.spherical_station_shift_mm,
-                            patch.recovery.spline_endpoint_shift_mm,
-                        ]) {
-                            if gap > 0.0 {
-                                *faces += 1;
-                                *largest = largest.max(gap);
-                            }
-                        }
+                }
+                let accuracy_gap = patch
+                    .sides
+                    .iter()
+                    .map(|side| side.lift_error_mm)
+                    .filter(|&gap| gap > GAP_MM)
+                    .fold(0.0_f64, f64::max);
+                for ((faces, largest), gap) in boundary_recovery.iter_mut().zip([
+                    patch.recovery.rolling_extension_mm,
+                    patch.recovery.affine_vertex_shift_mm,
+                    accuracy_gap,
+                    patch.recovery.spherical_station_shift_mm,
+                    patch.recovery.spline_endpoint_shift_mm,
+                ]) {
+                    if gap > 0.0 {
+                        *faces += 1;
+                        *largest = largest.max(gap);
                     }
-                    inferred_senses += patches.iter().filter(|patch| patch.sense_inferred).count();
-                    for fit in patches.iter().filter_map(|patch| patch.surface_fit) {
-                        match fit {
-                            SheetSurfaceFit::RollingBall { max_rail_shift_mm } => {
-                                rolling_ball += 1;
-                                adjusted += usize::from(max_rail_shift_mm > 0.0);
-                                max_shift_mm = max_shift_mm.max(max_rail_shift_mm);
-                            }
-                            SheetSurfaceFit::Offset => offset += 1,
-                            SheetSurfaceFit::Ruled => ruled += 1,
-                            SheetSurfaceFit::Extrusion => extrusion += 1,
-                        }
+                }
+            }
+            inferred_senses += patches.iter().filter(|patch| patch.sense_inferred).count();
+            for fit in patches.iter().filter_map(|patch| patch.surface_fit) {
+                match fit {
+                    SheetSurfaceFit::RollingBall { max_rail_shift_mm } => {
+                        rolling_ball += 1;
+                        adjusted += usize::from(max_rail_shift_mm > 0.0);
+                        max_shift_mm = max_shift_mm.max(max_rail_shift_mm);
                     }
+                    SheetSurfaceFit::Offset => offset += 1,
+                    SheetSurfaceFit::Ruled => ruled += 1,
+                    SheetSurfaceFit::Extrusion => extrusion += 1,
                 }
             }
         }
@@ -389,6 +422,45 @@ pub(super) fn append_with_wires(
         loss,
         complete_exact,
     })
+}
+
+/// For each component, the closed shells of its container around it, the
+/// smallest first.
+fn shells_around_components(
+    components: &[ReadComponent<'_>],
+) -> Result<Vec<Vec<usize>>, CodecError> {
+    let mut closed = BTreeMap::<_, Vec<usize>>::new();
+    for (index, read) in components.iter().enumerate() {
+        if let (Some(container), Some(_)) = (read.container, read.component.volume) {
+            let shells = closed.entry((read.source, container)).or_default();
+            shells.push(index);
+        }
+    }
+    let mut around = vec![Vec::new(); components.len()];
+    for shells in closed.values().filter(|shells| shells.len() > 1) {
+        let patches = shells
+            .iter()
+            .map(|&index| components[index].component.patches.as_slice())
+            .collect::<Vec<_>>();
+        for (&index, outer) in shells.iter().zip(shell_nesting::shells_around(&patches)?) {
+            around[index] = outer.into_iter().map(|place| shells[place]).collect();
+        }
+    }
+    Ok(around)
+}
+
+/// The stored order, with the shells around a shell moved before it.
+fn outer_first(around: &[Vec<usize>]) -> Vec<usize> {
+    let mut order = Vec::new();
+    let mut listed = vec![false; around.len()];
+    for (index, outer) in around.iter().enumerate() {
+        for &next in outer.iter().rev().chain([&index]) {
+            if !std::mem::replace(&mut listed[next], true) {
+                order.push(next);
+            }
+        }
+    }
+    order
 }
 
 fn repair_corroborated_vertices(
@@ -841,85 +913,41 @@ fn retry_shared_boundary(
     trimmed_face::holes_are_contained(&retry).then_some((retry, record))
 }
 
-#[derive(Clone, Copy)]
 struct ComponentPlacement {
     source: usize,
     root: usize,
     body: usize,
     container: Option<usize>,
+    /// The region of the shell in which this closed shell is a cavity.
+    cavity_of: Option<RegionId>,
     hidden: bool,
 }
 
-fn append_component<'p>(
+/// Returns the region that holds the shell of the component.
+fn append_component(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     placement: ComponentPlacement,
-    patches: &[&'p Patch],
+    component: &Component<'_>,
     tags: &BTreeMap<(usize, usize), u32>,
-    container_shells: &mut ShellsByContainer<'p>,
     admission: &mut FamilyEntityAdmission<'_, '_>,
-) -> Result<ComponentOutcome, CodecError> {
+) -> Result<RegionId, CodecError> {
     let ComponentPlacement {
         source,
         root,
         body,
         container,
+        cavity_of,
         hidden,
     } = placement;
-    let rejected = ComponentOutcome {
-        appended: false,
-        closed_solid: false,
-    };
-    let mut vertices = BTreeMap::new();
-    let mut vertex_gaps = BTreeMap::<usize, f64>::new();
-    let mut edges = BTreeMap::<usize, Vec<(usize, &Use)>>::new();
-    let mut orders = BTreeMap::new();
-    for patch in patches {
-        for side in &patch.sides {
-            let parameters = side.curve.full_knot_endpoints().endpoints();
-            for (&(vertex, point), parameter) in side.vertices.iter().zip(parameters) {
-                let representative = vertices.entry(vertex).or_insert(point);
-                if point.distance(*representative) > GAP_MM {
-                    return Ok(rejected);
-                }
-                let Some(on_curve) = curve_point(&side.curve, parameter) else {
-                    return Ok(rejected);
-                };
-                let gap = representative.distance(on_curve);
-                vertex_gaps
-                    .entry(vertex)
-                    .and_modify(|old| *old = old.max(gap))
-                    .or_insert(gap);
-            }
-            let uses = edges.entry(side.edge).or_default();
-            let same = match uses.as_slice() {
-                [] => true,
-                [(_, first)] => {
-                    let Some(same) = matches_edge(first, side) else {
-                        return Ok(rejected);
-                    };
-                    same
-                }
-                _ => return Ok(rejected),
-            };
-            orders.insert((patch.face, side.edge), same);
-            uses.push((patch.face, side));
-        }
-    }
-    let manifold_closed = !edges.is_empty()
-        && edges.values().all(|uses| {
-            if let [(face_a, side_a), (face_b, side_b)] = uses.as_slice() {
-                (side_a.forward == orders[&(*face_a, side_a.edge)])
-                    != (side_b.forward == orders[&(*face_b, side_b.edge)])
-            } else {
-                false
-            }
-        });
-    let volume = if manifold_closed {
-        closed_shell_volume(patches)?
-    } else {
-        None
-    };
+    let Component {
+        patches,
+        vertices,
+        vertex_gaps,
+        edges,
+        orders,
+        volume,
+    } = component;
     let closed_solid = volume.is_some();
     let affine_vertices = patches
         .iter()
@@ -971,25 +999,11 @@ fn append_component<'p>(
         None => format!("catia:owned-patch:region#{source}:{root}"),
     })
     .map_err(CodecError::malformed)?;
-    let mut cavity = false;
-    if closed_solid {
-        let mut siblings = container.map(|container| {
-            let shells = container_shells.entry((source, root, container));
-            shells.or_default()
-        });
-        let around = match &mut siblings {
-            Some(shells) => shells.region_around(patches)?,
-            None => None,
-        };
-        if let Some(around) = around {
-            region = around;
-            cavity = true;
-        } else if region_exists(&region) {
-            region = id!(RegionId, "region", body);
-        }
-        if let Some(shells) = siblings {
-            shells.push(patches, region.clone(), cavity);
-        }
+    let cavity = cavity_of.is_some();
+    if let Some(around) = cavity_of {
+        region = around;
+    } else if closed_solid && region_exists(&region) {
+        region = id!(RegionId, "region", body);
     }
     let new_region = !region_exists(&region);
     let flip_shell = volume.is_some_and(|volume| (volume > 0.0) == cavity);
@@ -1013,7 +1027,7 @@ fn append_component<'p>(
         "bounded_face_subset",
     )?;
     let tolerance = cadmpeg_ir::scalar::PositiveLength::new(GAP_MM);
-    for (vertex, point) in vertices {
+    for (&vertex, &point) in vertices {
         let point_id = id!(PointId, "point", vertex);
         let vertex_id = id!(VertexId, "vertex", vertex);
         let point = FinitePoint3::new(point)
@@ -1043,7 +1057,7 @@ fn append_component<'p>(
             tolerance: cadmpeg_ir::scalar::PositiveLength::new(vertex_gaps[&vertex].max(GAP_MM)),
         });
     }
-    for (&edge, uses) in &edges {
+    for (&edge, uses) in edges {
         let side = uses[0].1;
         let curve = id!(CurveId, "curve", edge);
         let edge_id = id!(EdgeId, "edge", edge);
@@ -1236,7 +1250,7 @@ fn append_component<'p>(
     } else {
         ir.geometry
             .regions
-            .push(Region::new(region, body_id.clone(), vec![shell]));
+            .push(Region::new(region.clone(), body_id.clone(), vec![shell]));
     }
     if new_body {
         if hidden {
@@ -1259,10 +1273,7 @@ fn append_component<'p>(
     {
         existing.kind = BodyKind::General;
     }
-    Ok(ComponentOutcome {
-        appended: true,
-        closed_solid,
-    })
+    Ok(region)
 }
 
 fn append_wire_body(

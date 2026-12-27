@@ -669,6 +669,15 @@ fn shells_of_one_container<const N: usize>(shells: &[Vec<Patch>; N]) -> [(usize,
         assert!(senses.all(|other| other == sense));
         (region.expect("the region of the shell"), sense)
     });
+    for region in &ir.geometry.regions {
+        let first = region
+            .stated_shells()
+            .next()
+            .expect("a shell of the region");
+        let mut faces = ir.geometry.faces.iter();
+        let outward = faces.all(|face| face.shell != *first || face.sense == Sense::Forward);
+        assert!(outward, "the outer shell comes first");
+    }
     ir.finalize();
     assert_valid_with_root(&mut ir);
     found
@@ -730,6 +739,38 @@ fn a_closed_shell_in_a_cavity_is_a_solid_of_its_own() {
         shells_of_one_container(&shells),
         [outer, cavity, (1, Sense::Forward)]
     );
+}
+
+#[test]
+fn a_cavity_is_found_in_whichever_order_the_shells_are_stored() {
+    let shells = || {
+        [
+            (cube(0.0, 10.0, 100, 20), (0, Sense::Forward)),
+            (cube(1.0, 9.0, 200, 10), (0, Sense::Reversed)),
+            (cube(4.0, 6.0, 300, 30), (1, Sense::Forward)),
+        ]
+    };
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let stored = order.map(|place| shells()[place].0.clone());
+        let expected = order.map(|place| shells()[place].1);
+        assert_eq!(shells_of_one_container(&stored), expected, "{order:?}");
+    }
+    let [outer, cavity] = NESTED;
+    let stored = [cube(1.0, 3.0, 200, 10), cube(0.0, 4.0, 100, 20)];
+    assert_eq!(shells_of_one_container(&stored), [cavity, outer]);
+}
+
+#[test]
+fn two_closed_shells_on_the_same_surface_are_solids_of_their_own() {
+    let stored = [cube(0.0, 4.0, 100, 20), cube(0.0, 4.0, 200, 10)];
+    assert_eq!(shells_of_one_container(&stored), APART);
 }
 
 #[test]

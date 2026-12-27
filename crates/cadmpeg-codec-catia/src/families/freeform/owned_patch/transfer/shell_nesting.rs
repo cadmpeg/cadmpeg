@@ -9,7 +9,6 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point_solved};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::ids::RegionId;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::shell_volume::{mean_chart_point, ShellVolume};
 use cadmpeg_ir::units::FinitePoint3;
@@ -21,54 +20,24 @@ const VOLUME_EDGE_STEPS: u32 = 4;
 const MESH_EDGE_STEPS: u32 = 16;
 const MESH_DEPTH_STEPS: u32 = 8;
 
-/// A closed shell of one container, with its region.
-pub(super) struct ContainedShell<'p> {
-    patches: Vec<&'p Patch>,
-    mesh: Option<ClosedShell<'static>>,
-    region: RegionId,
-    cavity: bool,
-}
-
-/// The closed shells of one container in the order of their transfer.
-#[derive(Default)]
-pub(super) struct ContainerShells<'p>(Vec<ContainedShell<'p>>);
-
-impl<'p> ContainerShells<'p> {
-    /// The region in which the shell of `patches` is a cavity: that of the
-    /// smallest earlier shell around it, unless that shell is a cavity too.
-    pub(super) fn region_around(
-        &mut self,
-        patches: &[&'p Patch],
-    ) -> Result<Option<RegionId>, CodecError> {
-        if self.0.is_empty() {
-            return Ok(None);
-        }
-        let Some(inner) = shell_mesh(patches)? else {
-            return Ok(None);
-        };
-        for shell in &mut self.0 {
-            if shell.mesh.is_none() {
-                shell.mesh = shell_mesh(&shell.patches)?;
-            }
-        }
-        let shells = self
-            .0
-            .iter()
-            .filter_map(|shell| Some((shell.mesh.as_ref()?, shell)));
-        Ok(inner
-            .innermost_around(shells)
-            .filter(|around| !around.cavity)
-            .map(|around| around.region.clone()))
-    }
-
-    pub(super) fn push(&mut self, patches: &[&'p Patch], region: RegionId, cavity: bool) {
-        self.0.push(ContainedShell {
-            patches: patches.to_vec(),
-            mesh: None,
-            region,
-            cavity,
-        });
-    }
+/// For each closed shell of one container, the others around it, the smallest
+/// first.
+pub(super) fn shells_around(shells: &[&[&Patch]]) -> Result<Vec<Vec<usize>>, CodecError> {
+    let meshes = shells
+        .iter()
+        .map(|patches| shell_mesh(patches))
+        .collect::<Result<Vec<_>, _>>()?;
+    let known = || {
+        let meshes = meshes.iter().enumerate();
+        meshes.filter_map(|(index, mesh)| Some((mesh.as_ref()?, index)))
+    };
+    Ok(meshes
+        .iter()
+        .map(|mesh| {
+            mesh.as_ref()
+                .map_or_else(Vec::new, |mesh| mesh.shells_around(known()))
+        })
+        .collect())
 }
 
 /// The signed volume of a closed shell that encloses space.

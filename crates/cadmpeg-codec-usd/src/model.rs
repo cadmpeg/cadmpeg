@@ -1373,8 +1373,6 @@ impl Builder<'_, '_, '_, '_> {
                 paths: vec![texture.file.clone()],
                 urn: None,
                 mapping: TextureMap2d {
-                    map_channel: None,
-                    uvw_source: None,
                     u_offset: Some(real(texture.transform.translation[0])),
                     v_offset: Some(real(texture.transform.translation[1])),
                     u_scale: Some(real(texture.transform.scale[0])),
@@ -1384,11 +1382,8 @@ impl Builder<'_, '_, '_, '_> {
                     ),
                     repeat_u: Some(texture.repeat[0]),
                     repeat_v: Some(texture.repeat[1]),
-                    real_world_offset_x: None,
-                    real_world_offset_y: None,
-                    real_world_scale_x: None,
-                    real_world_scale_y: None,
                     coordinates: texture.coordinates.clone().and_then(NonBlankString::new),
+                    ..TextureMap2d::new()
                 },
                 bump: (slot.kind == SlotKind::Normal).then_some(BumpMap {
                     normal_map: Some(true),
