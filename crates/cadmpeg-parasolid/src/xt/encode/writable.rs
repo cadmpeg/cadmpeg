@@ -23,7 +23,8 @@
 //! are all on coedges whose edge states a 3D curve becomes a fitted B-curve on
 //! the same parameter, and the result names its uses. Any other polar use on
 //! a coedge whose edge states a 3D curve is omitted, and the result names it. An edge on a degenerate curve states no curve, because XT has no
-//! point-curve record, and the result names it. A constant-radius blend whose
+//! point-curve record, and the result names it. An edge on such a curve that
+//! starts and ends at one vertex becomes that vertex. A constant-radius blend whose
 //! radius sign disagrees with its first support's offset side is named,
 //! because a `BLEND_SURF` states the radius sign by that side. A POLYLINE
 //! states the parameter `base_parm + i` at position `i`, so a polyline curve
@@ -85,10 +86,13 @@ use crate::xt::carrier::pcurves::{
 use crate::xt::project::{
     canonical_trim_range, edge_range_allowance, orient_range_by_ends, polyline_vertex_range,
 };
+pub use edge_forms::exact_edge_pcurve_uses;
+use edge_forms::without_point_edges;
 use opaque::{curve_supports, without_opaque_carriers};
 pub use opaque::{OmittedFace, OpaqueOmission};
 
 mod ball_supports;
+mod edge_forms;
 mod polar_fit;
 
 /// The family of one reduced or omitted carrier.
@@ -135,7 +139,8 @@ pub struct OmittedCarrier {
 /// omit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PcurveUseRecord {
-    pub(crate) coedge: String,
+    /// The coedge that states the use.
+    pub coedge: String,
     pub(crate) pcurve: String,
     /// The parameter-space curve kind.
     pub kind: String,
@@ -164,6 +169,8 @@ pub struct WritableModel<'a> {
     /// The edges whose carrier is a degenerate curve. XT has no point-curve
     /// record, so each such edge states no curve; its vertices state the point.
     pub degenerate_edge_curves: Vec<String>,
+    /// Edges that are one point: the loop states their vertex alone.
+    pub point_edges: Vec<String>,
     /// The edges whose interval the solved cache of their reduced procedural
     /// carrier drops: the interval leaves the cache knot domain, or its ends
     /// miss the edge vertices beyond the edge and vertex tolerances.
@@ -228,6 +235,7 @@ impl WritableModel<'_> {
 pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, ResourceLimit> {
     let source = ir;
     let (ir, undrawn) = with_redrawn_pcurves(EvaluationAdmission::Standard, Cow::Borrowed(source))?;
+    let (ir, point_edges) = without_point_edges(ir);
     let (ir, degenerate_edge_curves) = without_degenerate_edge_curves(ir);
     let found = FoundSteps::default();
     let ir = ball_supports::with_ball_supports(ir, &found)?;
@@ -258,6 +266,7 @@ pub fn writable_model(ir: &CadIr) -> Result<WritableModel<'_>, ResourceLimit> {
         fitted_pcurves,
         restated_blend_radii,
         degenerate_edge_curves,
+        point_edges,
         dropped_edge_intervals,
         indexed_polylines,
         unreached_pcurves,

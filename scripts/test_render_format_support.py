@@ -93,15 +93,18 @@ class HeadlineCase(unittest.TestCase):
 
 
 class ReadmeTableCase(unittest.TestCase):
-    """The root README summary renders a level-sorted table with stage and write status."""
+    """The root README splits on inapplicable design levels and renders an L0 summary line."""
 
-    def test_readme_table_sorts_by_level_desc_then_name_and_maps_stage_and_write(self):
+    def test_readme_tables_group_sort_and_render_domain_glyphs(self):
         formats = {
             "beta": renderer.Format(
                 "beta", 3, (renderer.Row("beta:one", "detected", "none"),)
             ),
             "alpha": renderer.Format(
-                "alpha", 3, (renderer.Row("alpha:one", "L3", "preserved"),)
+                "alpha",
+                3,
+                (renderer.Row("alpha:one", "L3", "emitted"),),
+                extras=(("read_design", "partial"),),
             ),
             "top": renderer.Format(
                 "top",
@@ -110,33 +113,64 @@ class ReadmeTableCase(unittest.TestCase):
                     renderer.Row("top:old", "detected", "preserved"),
                     renderer.Row("top:cur", "L9", "verified"),
                 ),
+                inapplicable=(4, 6),
             ),
             "mid": renderer.Format(
-                "mid", 5, (renderer.Row("mid:one", "L5", "emitted"),)
+                "mid",
+                5,
+                (renderer.Row("mid:one", "L5", "emitted"),),
+                extras=(("write_design", "partial"), ("write_geometry", "full")),
+            ),
+            "early": renderer.Format(
+                "early", 0, (renderer.Row("early:one", "detected", "none"),)
             ),
         }
         profiles = {
             "beta": renderer.Profile("Beta", "beta"),
-            "alpha": renderer.Profile("alpha", "alpha"),
+            "alpha": renderer.Profile("Alpha", "alpha"),
             "top": renderer.Profile("Top", "top"),
             "mid": renderer.Profile("Mid", "mid"),
+            "early": renderer.Profile("Early", "early"),
         }
-        table = renderer.readme_lines(formats, profiles)
-        lines = [line for line in table.strip().splitlines()]
-        headers = [cell.strip() for cell in lines[0].strip("|").split("|")]
-        self.assertEqual(headers, ["Format", "Level", "Stage", "Write"])
-        rows = [
+        rendered = renderer.readme_lines(formats, profiles)
+        blocks = [block.splitlines() for block in rendered.strip().split("\n\n")]
+        self.assertEqual(len(blocks), 3)
+
+        cad_headers = [cell.strip() for cell in blocks[0][0].strip("|").split("|")]
+        self.assertEqual(
+            cad_headers,
+            ["Design formats", "Level", "Read geometry", "Read design", "Write geometry", "Write design"],
+        )
+        cad_rows = [
             [cell.strip() for cell in line.strip("|").split("|")]
-            for line in lines[2:]
+            for line in blocks[0][2:]
         ]
         self.assertEqual(
-            rows,
+            cad_rows,
             [
-                ["[Top](docs/format-support.md#top)", "L9", "Writes back", "Yes"],
-                ["[Mid](docs/format-support.md#mid)", "L5", "Shape complete", "Yes"],
-                ["[alpha](docs/format-support.md#alpha)", "L3", "Model", "Preserved"],
-                ["[Beta](docs/format-support.md#beta)", "L3", "Model", "No"],
+                ["[Mid](docs/format-support.md#mid)", "L5", "●", "●", "●", "◐"],
+                ["[Alpha](docs/format-support.md#alpha)", "L3", "●", "◐", "◐", ""],
+                ["[Beta](docs/format-support.md#beta)", "L3", "●", "", "", ""],
             ],
+        )
+
+        geom_headers = [cell.strip() for cell in blocks[1][0].strip("|").split("|")]
+        self.assertEqual(
+            geom_headers,
+            ["Geometry formats", "Level", "Read geometry", "Write geometry"],
+        )
+        geom_rows = [
+            [cell.strip() for cell in line.strip("|").split("|")]
+            for line in blocks[1][2:]
+        ]
+        self.assertEqual(
+            geom_rows,
+            [["[Top](docs/format-support.md#top)", "L9", "●", "●"]],
+        )
+
+        self.assertEqual(
+            blocks[2],
+            ["Container parsed (L0): [Early](docs/format-support.md#early)."],
         )
 
 
@@ -323,7 +357,7 @@ class CommittedCase(unittest.TestCase):
                     headlines.append(line.split("Support: ", 1)[1].split(" (", 1)[0])
                 elif rel == renderer.README_REL and line.startswith("| "):
                     cells = [cell.strip() for cell in line.strip("|").split("|")]
-                    if len(cells) == 4 and cells[1] != "Level" and cells[1].startswith("L"):
+                    if len(cells) in (4, 6) and cells[1] != "Level" and cells[1].startswith("L"):
                         headlines.append(cells[1])
                 elif line.startswith("**Ladder: "):
                     headlines.append(line.removeprefix("**Ladder: ").removesuffix(".**"))

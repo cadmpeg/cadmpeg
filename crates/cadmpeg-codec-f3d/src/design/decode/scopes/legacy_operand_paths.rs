@@ -2,6 +2,7 @@
 //! Exact legacy class 383, 388 and 412 assembly operand paths.
 
 use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_f3d_native::records::identity::located_references_at;
 
 use super::assembly_operand_paths::{
     envelope_search_start, path_locator_body, separate_envelopes, unique_envelope,
@@ -564,19 +565,15 @@ fn exact_legacy_class_388_operand_path_envelope(
     {
         return None;
     }
-    let path_count = View::u32_le_at(
+    let (path_references, _) = located_references_at(
         bytes,
         wrapper_at.checked_add(class_369_wrapper_one::PATH_COUNT)?,
+        false,
     )?;
-    let (wrapper_length, path_reference_offset) = match path_count {
-        value if value == class_369_wrapper_one::PATH_COUNT_VALUE => (
-            class_369_wrapper_one::LEN,
-            class_369_wrapper_one::PATH_REFERENCE,
-        ),
-        value if value == class_369_wrapper_two::PATH_COUNT_VALUE => (
-            class_369_wrapper_two::LEN,
-            class_369_wrapper_two::PATH_REFERENCES,
-        ),
+    let path_count = u32::try_from(path_references.len()).ok()?;
+    let wrapper_length = match path_count {
+        class_369_wrapper_one::PATH_COUNT_VALUE => class_369_wrapper_one::LEN,
+        class_369_wrapper_two::PATH_COUNT_VALUE => class_369_wrapper_two::LEN,
         _ => return None,
     };
     let wrapper_end = wrapper_at.checked_add(wrapper_length)?;
@@ -591,7 +588,7 @@ fn exact_legacy_class_388_operand_path_envelope(
     let mut path_at = next_indexed_record_offset(bytes, locator_end)?;
     let mut path_records = [None, None];
     let mut final_path_reference_offset = None;
-    for ordinal in 0..path_count {
+    for (ordinal, reference) in (0..path_count).zip(&path_references) {
         let path_record_index = locator_record_index.checked_add(ordinal)?.checked_add(1)?;
         if exact_indexed_header_at(bytes, path_at, path_record_index).as_deref() != Some("412") {
             return None;
@@ -599,20 +596,14 @@ fn exact_legacy_class_388_operand_path_envelope(
         let path_end = next_indexed_record_offset(bytes, path_at.checked_add(1)?)?;
         let path = exact_legacy_class_412_path(bytes, path_at, path_record_index, path_end)?;
         path_records[usize::try_from(ordinal).ok()?] = Some(path);
-        let (referenced_path_record_index, reference_offset) = exact_same_segment_record_reference(
-            bytes,
-            wrapper_at
-                .checked_add(path_reference_offset)?
-                .checked_add(usize::try_from(ordinal).ok()?.checked_mul(11)?)?,
-        )?;
-        if referenced_path_record_index != path_record_index {
+        if reference.value != path_record_index {
             return None;
         }
         if ordinal + 1 == path_count {
             if path_end != wrapper_at {
                 return None;
             }
-            final_path_reference_offset = Some(reference_offset);
+            final_path_reference_offset = Some(reference.offset);
         } else {
             path_at = path_end;
         }

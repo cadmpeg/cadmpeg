@@ -6,7 +6,8 @@ use crate::design::decode::operands::tracked_curves::TrackedCurve;
 use crate::design::extrusions::AbsentProfileCurves;
 use crate::design::profile_select::tests::after_state_picks::rectangle_cap;
 use crate::design::profile_select::{
-    bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
+    bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeBindInputs,
+    SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::loss::F3dLossCode;
@@ -426,18 +427,20 @@ fn bind_with_work(work: &ProfileGeometryWork, case: Case<'_>) -> Bound {
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &groups,
-                    operands: &[],
-                    profile_curves: if case.form == Form::Nested {
-                        &[]
-                    } else {
-                        &selections
+                    paths: EntitySelectionPathResolution {
+                        operands: &[],
+                        profile_curves: if case.form == Form::Nested {
+                            &[]
+                        } else {
+                            &selections
+                        },
+                        placements: &placements,
+                        curve_identities: &curves,
+                        sketches: &sketches,
+                        sketch_entities: &entities,
+                        spatial_sketches: &[],
+                        spatial_sketch_entities: &[],
                     },
-                    placements: &placements,
-                    curve_identities: &curves,
-                    sketches: &sketches,
-                    sketch_entities: &entities,
-                    spatial_sketches: &[],
-                    spatial_sketch_entities: &[],
                 },
                 resolution: ExtrudeProfileResolution {
                     entities: &entities,
@@ -796,6 +799,33 @@ fn a_lost_curve_that_two_parts_do_not_share_keeps_the_native_profile() {
     }
 }
 
+/// The outline of two picked parts closes without `SECOND`, which the Sketch
+/// lost with `DIVIDER`.
+#[test]
+fn an_outline_beside_a_lost_curve_needs_the_parts_to_share_their_other_lost_curve() {
+    let lost: Stored = (SECOND, false, [1, 1]);
+    let outline = [&OUTLINE[..], &[lost]].concat();
+    for (against, shared) in [(true, true), (false, false)] {
+        let right = [&right_part((DIVIDER, against, [1, 1]))[..], &[lost]].concat();
+        for form in [Form::Nested, Form::CurveSelection] {
+            let bound = bind(Case {
+                form,
+                loops: &[(true, &outline)],
+                parts: &[&LEFT_PART, &right],
+                tracked: Vec::new(),
+                profile: &[],
+                ..Case::default()
+            });
+            if shared {
+                assert_eq!(bound.outline(), bound.curves(&WHOLE));
+                bound.assert_assumed("without the curves", "{118}");
+            } else {
+                bound.assert_native();
+            }
+        }
+    }
+}
+
 /// Two lines that cross, `P` and `Q`, and a side that closes each of the two
 /// wedges between them. The Sketch lost the side `Y` of the left wedge and
 /// holds `Y2` in its place.
@@ -853,4 +883,54 @@ fn a_tracked_curve_that_another_stored_ring_names_does_not_replace_a_lost_curve(
         ..Case::default()
     });
     bound.assert_native();
+}
+
+#[test]
+fn a_part_of_a_lost_curve_has_one_exterior_loop() {
+    let hole: [Stored; 4] = [401, 402, 403, 404].map(|id| (id, false, [1, 1]));
+    let mut segments = RECTANGLE.to_vec();
+    let corners = [(2.0, 2.0), (2.0, 4.0), (4.0, 4.0), (4.0, 2.0)];
+    segments.extend((0..4).map(|k| (hole[k].0, corners[k], corners[(k + 1) % 4])));
+    let bind_hole = |outer| {
+        bind(Case {
+            segments: &segments,
+            loops: &[(true, &LEFT_PART), (outer, &hole)],
+            ..Case::default()
+        })
+    };
+    let with_hole = bind_hole(false);
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = &with_hole.profile
+    else {
+        panic!("no regions: {:?}", with_hole.losses);
+    };
+    assert!(matches!(
+        regions.as_slice(),
+        [SketchProfileRegion::Trimmed { hole_boundaries, .. }] if hole_boundaries.len() == 1
+    ));
+    bind_hole(true).assert_native();
+}
+
+#[test]
+fn parts_that_leave_out_a_curve_of_their_region_keep_the_native_profile() {
+    let mut segments = RECTANGLE.to_vec();
+    segments.push((SECOND, (30.0, 0.0), (30.0, 10.0)));
+    let first = |last: u64| {
+        [
+            LEFT_PART[0],
+            LEFT_PART[1],
+            LEFT_PART[2],
+            (last, false, [1, 1]),
+        ]
+    };
+    let of_first = |first: &[Stored]| {
+        bind(Case {
+            segments: &segments,
+            loops: &[(true, first)],
+            parts: &[&LEFT_PART],
+            ..Case::default()
+        })
+    };
+    let bound = of_first(&first(LEFT));
+    assert_eq!(bound.outline(), bound.curves(&WHOLE));
+    of_first(&first(SECOND)).assert_native();
 }

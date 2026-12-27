@@ -11,8 +11,8 @@ use cadmpeg_f3d_native::records::topology::entity_selection::{
 use cadmpeg_f3d_native::records::topology::sketch_profile::DesignSketchProfileOperand;
 
 use super::super::{
-    bind_extrude_profile_selections, ExtrudeBindInputs, ExtrudeProfileResolution,
-    SketchCurveSelectionResolution,
+    bind_extrude_profile_selections, EntitySelectionPathResolution, ExtrudeBindInputs,
+    ExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 
 pub(super) fn circle_region_scope(
@@ -91,14 +91,16 @@ pub(super) fn bind_sketch_profiles(
             sketches,
             curve_resolution: &SketchCurveSelectionResolution {
                 groups: &[],
-                operands: &[],
-                profile_curves: &[],
-                placements: &[],
-                curve_identities: curves,
-                sketches,
-                sketch_entities: entities,
-                spatial_sketches: &[],
-                spatial_sketch_entities: &[],
+                paths: EntitySelectionPathResolution {
+                    operands: &[],
+                    profile_curves: &[],
+                    placements: &[],
+                    curve_identities: curves,
+                    sketches,
+                    sketch_entities: entities,
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
             },
             resolution: ExtrudeProfileResolution {
                 entities,

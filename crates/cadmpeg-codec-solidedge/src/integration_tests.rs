@@ -2,6 +2,7 @@
 
 mod construction_curves;
 mod construction_offsets;
+mod open_protrusions;
 mod part_copies;
 mod reference_planes;
 mod standalone_profiles;
@@ -669,7 +670,7 @@ fn face_with_no_loop_on_a_plane_is_stated_partial() {
 fn assert_geometry_valid(ir: &cadmpeg_ir::CadIr) {
     let mut geometry = ir.clone();
     geometry.source = None;
-    assert!(cadmpeg_ir::validate::validate_neutral(&geometry)
+    assert!(cadmpeg_check::validate::validate_neutral(&geometry)
         .unwrap()
         .is_ok());
 }

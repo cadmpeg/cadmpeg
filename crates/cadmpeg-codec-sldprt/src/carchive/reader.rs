@@ -16,13 +16,15 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use cadmpeg_container::compression::inflate_zlib_exact_owned;
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
+use cadmpeg_core::decode::{
+    u64_from_index, utf16le_lossy, DecodeContext, ExpandSpec, ResourceLimit, View,
+};
 
 use super::layered_map::LayeredMap;
 use crate::archive::clipped;
 use crate::axis_tail::AxisTail;
 use crate::declaration::declaration_at;
-use crate::framed_string::{text_range, utf16_units, MARKER};
+use crate::framed_string::{text_range, MARKER};
 use crate::layout::stream_end_trailer;
 use crate::sole::sole;
 
@@ -689,6 +691,8 @@ pub(crate) struct WalkedDraft {
     pub(crate) direction: Option<WalkedEntity>,
     /// The drafted faces, or the parting edges.
     pub(crate) members: Vec<Option<WalkedEntity>>,
+    /// The words before the parting edges, one for each edge.
+    pub(crate) sides: Vec<u16>,
 }
 
 /// What a component of a reference names in this part (`sldprt.md` §2.3), each face by its
@@ -700,6 +704,13 @@ pub(crate) enum WalkedEntity {
     Edge(Vec<Vec<u32>>),
     Identity(Box<WalkedFaceHop>),
     Beside(Vec<WalkedFaceHop>),
+    /// A curve of the sketch whose feature has the number `sketch`: the class of its handle, and
+    /// its position in the list of the sketch's records of that class.
+    SketchCurve {
+        sketch: u32,
+        handle: String,
+        slot: u16,
+    },
     Vertex(Vec<Vec<u32>>),
     /// A vertex, by the identities of the edges and the faces that meet there, where one of them
     /// has no list.
@@ -720,6 +731,16 @@ pub(crate) enum WalkedEntity {
         held: Option<[f64; 3]>,
     },
     Sketch(u32),
+}
+
+/// What a sketch record projected from outside its sketch names.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedProjection {
+    /// Where the object pointer of the record stands.
+    pub(crate) at: usize,
+    /// Whether the record names the temporary axis of the entity.
+    pub(crate) axis: bool,
+    pub(crate) entity: Option<WalkedEntity>,
 }
 
 impl WalkedEntity {
@@ -794,6 +815,22 @@ pub(crate) struct BodyMotion {
     pub(crate) copies: Option<u32>,
     /// The point or the line that the feature turns about, where it names one.
     pub(crate) reference: Option<TurnReference>,
+    /// The number of bodies that the feature selects.
+    pub(crate) bodies: u16,
+    /// The mates that place the bodies, in their order.
+    pub(crate) mates: Vec<WalkedMate>,
+}
+
+/// A mate in the object of a move or copy of bodies.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedMate {
+    pub(crate) class: String,
+    /// The number of the mate in the feature tree.
+    pub(crate) number: Option<u32>,
+    /// `1` for aligned, `2` for opposed and `0` for no sense.
+    pub(crate) alignment: Option<u16>,
+    /// The class of each reference and what it names.
+    pub(crate) entities: Vec<(String, Option<WalkedEntity>)>,
 }
 
 /// The point or the line that a move or copy of bodies turns about.
@@ -881,6 +918,8 @@ pub(crate) struct WalkedPlaneReference {
 pub(crate) struct WalkedPlane {
     /// The name of the plane.
     pub(crate) name: String,
+    /// The object number of the plane, where its object holds one.
+    pub(crate) number: Option<u32>,
     pub(crate) references: Vec<WalkedPlaneReference>,
 }
 
@@ -969,6 +1008,8 @@ pub(crate) struct WalkedRadius {
     pub(crate) edge: Option<WalkedEntity>,
 }
 
+/// The size of a variable fillet on one of its edges.
+const EDGE_DIMENSION: &str = "moEdgeDim_c";
 const LIST_OWNERS: &[&str] = &["Chamfer_c", "Fillet_c", "VarFillet_c", "moShell_c"];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1109,6 +1150,9 @@ pub(crate) struct Reader<'b> {
     pub(super) entities: LayeredMap<usize, Option<WalkedEntity>>,
     references: LayeredMap<usize, usize>,
     pub(crate) entity_reads: Vec<(usize, Option<WalkedEntity>)>,
+    pub(crate) projections: Vec<WalkedProjection>,
+    /// The curves of sketches that components name, by where each component starts.
+    sketch_curves: HashMap<usize, WalkedEntity>,
     pub(crate) fillet_lists: Vec<WalkedList>,
     pub(crate) edge_radii: Vec<WalkedRadius>,
     pub(crate) starts: Vec<WalkedStart>,
@@ -1173,6 +1217,8 @@ pub(crate) struct PatternSeedList {
     pub(crate) axis: Option<([f64; 7], u8)>,
     pub(crate) axis_line: bool,
     pub(crate) other_sources: bool,
+    /// The u16 after the seed lists of a sketch-driven pattern.
+    pub(crate) copy_word: Option<u16>,
     pub(crate) mirror_plane: Option<PlaneObject>,
     pub(crate) body_sources: Option<(usize, usize)>,
     pub(crate) axis_reference: Option<usize>,
@@ -1305,6 +1351,7 @@ pub(crate) struct Snapshot {
     entities: LayeredMap<usize, Option<WalkedEntity>>,
     references: LayeredMap<usize, usize>,
     entity_reads: usize,
+    projections: usize,
     fillet_lists: usize,
     edge_radii: usize,
     starts: usize,
@@ -1413,6 +1460,8 @@ impl<'b> Reader<'b> {
             entities: LayeredMap::default(),
             references: LayeredMap::default(),
             entity_reads: Vec::new(),
+            projections: Vec::new(),
+            sketch_curves: HashMap::new(),
             fillet_lists: Vec::new(),
             edge_radii: Vec::new(),
             starts: Vec::new(),
@@ -1562,6 +1611,7 @@ impl<'b> Reader<'b> {
             entities: self.entities.clone(),
             references: self.references.clone(),
             entity_reads: self.entity_reads.len(),
+            projections: self.projections.len(),
             fillet_lists: self.fillet_lists.len(),
             edge_radii: self.edge_radii.len(),
             starts: self.starts.len(),
@@ -1659,6 +1709,7 @@ impl<'b> Reader<'b> {
         self.entities = snapshot.entities;
         self.references = snapshot.references;
         self.entity_reads.truncate(snapshot.entity_reads);
+        self.projections.truncate(snapshot.projections);
         self.fillet_lists.truncate(snapshot.fillet_lists);
         self.edge_radii.truncate(snapshot.edge_radii);
         self.starts.truncate(snapshot.starts);
@@ -1840,6 +1891,7 @@ impl<'b> Reader<'b> {
             directions: [None, None],
             body_carrier: None,
             other_sources: false,
+            copy_word: None,
             mirror_plane: None,
             reverse: None,
             table_pattern: None,
@@ -1851,6 +1903,12 @@ impl<'b> Reader<'b> {
         self.pattern_seeds
             .last_mut()
             .filter(|list| list.at == owner)
+    }
+
+    pub(crate) fn note_pattern_copy_word(&mut self, word: Option<u16>) {
+        if let Some(list) = self.open_pattern_list() {
+            list.copy_word = word;
+        }
     }
 
     pub(crate) fn note_pattern_body_helper(&mut self, helper_byte: u8) {
@@ -2304,10 +2362,7 @@ impl<'b> Reader<'b> {
     pub(crate) fn cstring(&mut self) -> Res<String> {
         let text = self.cstring_text()?;
         let end = text.end;
-        let units = utf16_units(self.b.get(text).ok_or(Stop::End(end))?);
-        let value = char::decode_utf16(units)
-            .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
-            .collect::<String>();
+        let value = utf16le_lossy(self.b.get(text).ok_or(Stop::End(end))?);
         self.p = end;
         self.ctx
             .retain_bytes(u64_from_index(value.len()), "retain SLDPRT archive CString")
@@ -2461,10 +2516,12 @@ impl<'b> Reader<'b> {
         }
     }
 
-    /// The place in `nested_features` of the datum in place whose object ends here.
-    pub(crate) fn closed_datum(&self) -> Option<usize> {
-        let last = self.nested_features.last()?;
-        (last.headed && last.end == self.p).then(|| self.nested_features.len() - 1)
+    /// The place in `nested_features` of the datum in place whose object ends at `at`. The objects
+    /// of the features that hold it can end there too.
+    pub(crate) fn closed_datum(&self, at: usize) -> Option<usize> {
+        let nested = self.nested_features.iter().enumerate().rev();
+        let mut ended = nested.take_while(|(_, own)| own.end == at);
+        ended.find(|(_, own)| own.headed).map(|(place, _)| place)
     }
 
     /// Let the datum `datum` hold what the walk read after its object: its data and the features
@@ -2474,10 +2531,11 @@ impl<'b> Reader<'b> {
         let Some([datum, after @ ..]) = held else {
             return;
         };
-        datum.end = self.p;
+        let from = std::mem::replace(&mut datum.end, self.p);
         if let Some(number) = self.feature_numbers.get(&datum.at) {
             let holder = datum.parent;
-            for inner in after.iter_mut().filter(|inner| inner.parent == holder) {
+            let held = |inner: &&mut NestedFeature| inner.parent == holder && inner.at >= from;
+            for inner in after.iter_mut().filter(held) {
                 inner.parent = *number;
             }
         }
@@ -2510,6 +2568,8 @@ impl<'b> Reader<'b> {
             .checked_add(1)
             .ok_or_else(|| bad("archive object depth overflows"))?;
         self.open.push((class.clone(), at));
+        let data = super::rules::feature::ref_plane::is_plane_data(&class);
+        let datum = data.then(|| self.closed_datum(at)).flatten();
         let value = rule(self);
         self.open.pop();
         drop(guard);
@@ -2520,6 +2580,7 @@ impl<'b> Reader<'b> {
             self.ends.insert(at, self.p);
         }
         self.note_nested(&class, at);
+        self.extend_datum(datum);
         if &*class == PLANE_CLASS {
             let feature = value
                 .get("fid")
@@ -2534,6 +2595,9 @@ impl<'b> Reader<'b> {
                     feature,
                 },
             );
+        }
+        if BODY_CLASSES.contains(&&*class) {
+            self.ends.insert(at, self.p);
         }
         if ENTITY_CLASSES.contains(&&*class) {
             let entity = self.entity(&class, at, &value).or_else(|| {
@@ -2721,9 +2785,13 @@ impl<'b> Reader<'b> {
     }
 
     pub(crate) fn note_fillet_member(&mut self, at: usize, member: &Ptr) {
-        let named = self
-            .pointed_at(at, member)
-            .and_then(|at| self.entities.get(&at).cloned().flatten());
+        let named = if member.obj_class() == Some(EDGE_DIMENSION) {
+            // The object of a size on an edge holds the edge.
+            self.entity_in(at..self.p).filter(WalkedEntity::is_edge)
+        } else {
+            self.pointed_at(at, member)
+                .and_then(|at| self.entities.get(&at).cloned().flatten())
+        };
         if let Some(list) = self.fillet_lists.last_mut() {
             list.members.push(named);
         }
@@ -2740,6 +2808,36 @@ impl<'b> Reader<'b> {
             };
             self.entities.insert(at, Some(point));
         }
+    }
+
+    /// Keep that the sketch entity component being read names the curve at `slot` of the records
+    /// of class `handle` of the sketch `sketch`.
+    pub(crate) fn note_sketch_curve(&mut self, sketch: u32, handle: &str, slot: u16) {
+        if let Some(&(_, at)) = self.open.last() {
+            let curve = WalkedEntity::SketchCurve {
+                sketch,
+                handle: handle.to_owned(),
+                slot,
+            };
+            self.sketch_curves.insert(at, curve);
+        }
+    }
+
+    /// Keep what the reference `pointer` at `reference_at` names, for the sketch record whose
+    /// `sgExtEnt_c` is being read.
+    pub(crate) fn note_projection(&mut self, reference_at: usize, pointer: &Ptr) {
+        let Some(&(_, at)) = self.open.last() else {
+            return;
+        };
+        let reference = self
+            .pointed_at(reference_at, pointer)
+            .and_then(|at| self.trace.iter().rev().find(|object| object.at == at));
+        let axis = reference.is_some_and(|object| &*object.class == "moTempAxisRef_w");
+        let entity = reference.map(|object| object.body).and_then(|at| {
+            let curve = || self.sketch_curves.get(&at).cloned();
+            self.component(at).or_else(curve)
+        });
+        self.projections.push(WalkedProjection { at, axis, entity });
     }
 
     /// Keep the line `slot` of the sketch `sketch` that the component being read names, where its

@@ -21,7 +21,7 @@ fn decode(bytes: &[u8], demand: DecodeDemand) -> DecodeResult {
             },
         )
         .unwrap();
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     result
 }

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
 
-use crate::bytes::local_reference_target;
+use crate::bytes::{local_reference_target, marked_references};
 use crate::layout::{
     coordinate_system_direct_carrier_v16 as coordinate_system,
     joint_origin_direct_carrier_369 as short, joint_origin_direct_carrier_391 as long,
@@ -215,17 +215,16 @@ impl DirectJointOriginCarrier {
             .filter(|inputs| self.scope_type == COORDINATE_SYSTEM_TYPE && *inputs > 2)
     }
 
+    fn stored_inputs(&self, frame: &[u8]) -> Option<Vec<u32>> {
+        let mut view = View::over_retained(frame);
+        view.seek(self.input_count)?;
+        marked_references(&mut view).filter(|inputs| !inputs.contains(&0))
+    }
+
     pub fn admits_inputs(&self, frame: &[u8]) -> bool {
         self.inputs.is_none_or(|inputs| {
-            cadmpeg_core::decode::View::u32_le_at(frame, self.input_count) == Some(inputs)
-                && (0..inputs).all(|input| {
-                    usize::try_from(input)
-                        .ok()
-                        .and_then(|input| input.checked_mul(INPUT_REFERENCE_LEN))
-                        .and_then(|delta| (self.input_count + size_of::<u32>()).checked_add(delta))
-                        .and_then(|at| local_reference_target(frame, at, false))
-                        .is_some_and(|index| index != 0)
-                })
+            self.stored_inputs(frame)
+                .is_some_and(|stored| u32::try_from(stored.len()) == Ok(inputs))
         })
     }
 
@@ -236,15 +235,11 @@ impl DirectJointOriginCarrier {
             carrier.version == 16 && carrier.is_identity == evidence.stores_identity_marker()
         })?;
         let start = usize::try_from(carrier.start).ok()?;
-        let frame = bytes.get(start..start.checked_add(length)?)?;
-        let count = cadmpeg_core::decode::View::u32_le_at(frame, carrier.input_count)
-            .filter(|count| INPUT_COUNTS.contains(count))?;
-        (0..usize::try_from(count).ok()?)
-            .map(|input| {
-                let at = carrier.input_count + size_of::<u32>() + input * INPUT_REFERENCE_LEN;
-                local_reference_target(frame, at, false).filter(|index| *index != 0)
+        carrier
+            .stored_inputs(bytes.get(start..start.checked_add(length)?)?)
+            .filter(|inputs| {
+                u32::try_from(inputs.len()).is_ok_and(|count| INPUT_COUNTS.contains(&count))
             })
-            .collect()
     }
 
     pub fn has_registered_types<'a>(

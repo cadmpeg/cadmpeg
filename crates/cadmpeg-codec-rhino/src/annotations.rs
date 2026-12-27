@@ -13,8 +13,8 @@ use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use serde::Serialize;
 
-use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
-use crate::class_wrapper::{userdata_records, ClassUserdata, UserdataSource};
+use crate::chunks::{chunk_at, kept, ArchiveVersion, BoundedReader, FramingError};
+use crate::class_wrapper::{repeated_userdata, userdata_records, ClassUserdata, UserdataSource};
 use crate::container::Scan;
 use crate::loss::RhinoLossCode;
 use crate::objects::ObjectDescriptor;
@@ -74,6 +74,10 @@ impl AnnotationClass {
             _ => None,
         }
     }
+}
+
+pub(crate) fn supported_class(class: Uuid) -> bool {
+    AnnotationClass::from_uuid(class).is_some()
 }
 
 #[derive(Debug, Clone, Copy, Serialize)]
@@ -326,11 +330,13 @@ fn decode_annotation(
     data: &[u8],
     range: std::ops::Range<usize>,
     archive: ArchiveVersion,
+    writer_version: Option<i64>,
     scale: MillimeterScale,
     leader: bool,
 ) -> Result<(crate::dimensions::Annotation, Vec<[FiniteReal; 2]>), FramingError> {
     let mut outer = anonymous(data, range.clone(), archive, i32::from(leader))?;
-    let mut annotation = crate::dimensions::annotation(ctx, data, &mut outer, archive)?;
+    let mut annotation =
+        crate::dimensions::annotation(ctx, data, &mut outer, archive, writer_version, scale)?;
     annotation.plane = annotation.plane.scaled(
         scale,
         range.start,
@@ -387,6 +393,10 @@ fn decode_legacy_annotation(
     archive: ArchiveVersion,
     scale: MillimeterScale,
 ) -> Result<crate::dimensions::LegacyAnnotation, FramingError> {
+    // The openNURBS archive-50 framing gate (`opennurbs_internal_V2_annotation.cpp:1062`:
+    // `Archive3dmVersion() >= 5 && ArchiveOpenNURBSVersion() >= 200710180`) does not
+    // apply here because `container.rs` refuses raw archive 5 and direct packed legacy
+    // reading runs only for `ArchiveVersion::V2..=V4`.
     if matches!(
         archive,
         ArchiveVersion::V2 | ArchiveVersion::V3 | ArchiveVersion::V4
@@ -749,11 +759,28 @@ pub(crate) fn install(
             )?);
             continue;
         };
+        let give_up = |error: FramingError| {
+            given_up.push(annotation_record_dropped(
+                ctx,
+                scan.data,
+                source_order,
+                object,
+                error.cause(),
+                error,
+            )?);
+            Ok(())
+        };
         let mut v5_text_extra = None;
         if matches!(
             class,
             AnnotationClass::Modern { leader: false } | AnnotationClass::Legacy { leader: false }
         ) {
+            losses.extend(repeated_userdata(
+                &object.userdata,
+                V5_TEXT_EXTRA,
+                format_args!("text object at offset {}", object.range.start),
+                "first serialized record wins",
+            ));
             if let Some(extra) = userdata_records(
                 &object.userdata,
                 V5_TEXT_EXTRA,
@@ -762,45 +789,32 @@ pub(crate) fn install(
             )
             .next()
             {
-                match parse_v5_text_extra(scan.data, extra, scan.archive) {
-                    Ok(value) => v5_text_extra = Some(value),
-                    Err(FramingError::Resource(limit)) => {
-                        return Err(CodecError::ResourceLimit(limit))
-                    }
-                    Err(error) => {
-                        losses.push(RhinoLossCode::AnnotationUserdataDropped.note(format_args!(
-                            "V5 text-extra userdata at offset {} could not be transferred: {error}",
-                            extra.range.start
-                        )));
-                    }
-                }
+                let parsed = parse_v5_text_extra(scan.data, extra, scan.archive);
+                v5_text_extra = kept(parsed, |error| {
+                    losses.push(RhinoLossCode::AnnotationUserdataDropped.note(format_args!(
+                        "V5 text-extra userdata at offset {} could not be transferred: {error}",
+                        extra.range.start
+                    )));
+                    Ok(())
+                })?;
             }
         }
         match class {
             AnnotationClass::Modern { leader } => {
-                let (value, points) = match decode_annotation(
-                    ctx,
-                    scan.data,
-                    object.class_data_range.clone(),
-                    scan.archive,
-                    scale,
-                    leader,
-                ) {
-                    Ok(value) => value,
-                    Err(FramingError::Resource(limit)) => {
-                        return Err(CodecError::ResourceLimit(limit));
-                    }
-                    Err(error) => {
-                        given_up.push(annotation_record_dropped(
-                            ctx,
-                            scan.data,
-                            source_order,
-                            object,
-                            error.cause(),
-                            error,
-                        )?);
-                        continue;
-                    }
+                let Some((value, points)) = kept(
+                    decode_annotation(
+                        ctx,
+                        scan.data,
+                        object.class_data_range.clone(),
+                        scan.archive,
+                        scan.metadata.properties.writer_version,
+                        scale,
+                        leader,
+                    ),
+                    give_up,
+                )?
+                else {
+                    continue;
                 };
 
                 let (links, key, source_uuid) = record_identity(identity);
@@ -845,28 +859,18 @@ pub(crate) fn install(
                 annotations.push(record);
             }
             AnnotationClass::Legacy { leader } => {
-                let value = match decode_legacy_annotation(
-                    ctx,
-                    scan.data,
-                    object.class_data_range.clone(),
-                    scan.archive,
-                    scale,
-                ) {
-                    Ok(value) => value,
-                    Err(FramingError::Resource(limit)) => {
-                        return Err(CodecError::ResourceLimit(limit));
-                    }
-                    Err(error) => {
-                        given_up.push(annotation_record_dropped(
-                            ctx,
-                            scan.data,
-                            source_order,
-                            object,
-                            error.cause(),
-                            error,
-                        )?);
-                        continue;
-                    }
+                let Some(value) = kept(
+                    decode_legacy_annotation(
+                        ctx,
+                        scan.data,
+                        object.class_data_range.clone(),
+                        scan.archive,
+                        scale,
+                    ),
+                    give_up,
+                )?
+                else {
+                    continue;
                 };
                 let mut leader_points = Vec::new();
                 leader_points.extend(
@@ -917,28 +921,18 @@ pub(crate) fn install(
                 annotations.push(record);
             }
             AnnotationClass::V2 => {
-                let value = match decode_v2_annotation(
-                    ctx,
-                    scan.data,
-                    object.class_data_range.clone(),
-                    scale,
-                    object.class_uuid,
-                ) {
-                    Ok(value) => value,
-                    Err(FramingError::Resource(limit)) => {
-                        return Err(CodecError::ResourceLimit(limit));
-                    }
-                    Err(error) => {
-                        given_up.push(annotation_record_dropped(
-                            ctx,
-                            scan.data,
-                            source_order,
-                            object,
-                            error.cause(),
-                            error,
-                        )?);
-                        continue;
-                    }
+                let Some(value) = kept(
+                    decode_v2_annotation(
+                        ctx,
+                        scan.data,
+                        object.class_data_range.clone(),
+                        scale,
+                        object.class_uuid,
+                    ),
+                    give_up,
+                )?
+                else {
+                    continue;
                 };
                 let (links, key, source_uuid) = record_identity(identity);
                 let mut record = v2_record(
@@ -958,22 +952,8 @@ pub(crate) fn install(
                 } else {
                     decode_dot(ctx, scan.data, object.class_data_range.clone(), scale)
                 };
-                let data = match decoded {
-                    Ok(value) => value,
-                    Err(FramingError::Resource(limit)) => {
-                        return Err(CodecError::ResourceLimit(limit))
-                    }
-                    Err(error) => {
-                        given_up.push(annotation_record_dropped(
-                            ctx,
-                            scan.data,
-                            source_order,
-                            object,
-                            error.cause(),
-                            error,
-                        )?);
-                        continue;
-                    }
+                let Some(data) = kept(decoded, give_up)? else {
+                    continue;
                 };
 
                 let (links, key, source_uuid) = record_identity(identity);
@@ -988,23 +968,12 @@ pub(crate) fn install(
                 dots.push(record);
             }
             AnnotationClass::V2Arrow => {
-                let (tail, head) = match decode_v2_annotation_arrow(
-                    scan.data,
-                    object.class_data_range.clone(),
-                    scale,
-                ) {
-                    Ok(value) => value,
-                    Err(error) => {
-                        given_up.push(annotation_record_dropped(
-                            ctx,
-                            scan.data,
-                            source_order,
-                            object,
-                            error.cause(),
-                            error,
-                        )?);
-                        continue;
-                    }
+                let Some((tail, head)) = kept(
+                    decode_v2_annotation_arrow(scan.data, object.class_data_range.clone(), scale),
+                    give_up,
+                )?
+                else {
+                    continue;
                 };
 
                 let (links, key, source_uuid) = record_identity(identity);
@@ -1171,20 +1140,15 @@ mod tests {
     }
 
     fn justified_legacy_text(value: &str, formula: &str, justification: i32) -> Vec<u8> {
-        let mut fields = 7_i32.to_le_bytes().to_vec();
-        fields.extend(0_i32.to_le_bytes());
-        fields.extend(plane());
-        fields.extend(0_i32.to_le_bytes());
-        fields.extend(utf16_bytes(value));
-        fields.extend(0_i32.to_le_bytes());
-        fields.extend(0_i32.to_le_bytes());
-        fields.extend(1.5_f64.to_le_bytes());
-        fields.extend(justification.to_le_bytes());
-        fields.push(0);
-        fields.extend(utf16_bytes(formula));
-        fields.extend((-1_i32).to_le_bytes());
-        fields.extend(12_i32.to_le_bytes());
-        let base = anonymous_chunk(ArchiveVersion::V5, 3, &fields);
+        let annotation = crate::test_support::test_dump::LegacyAnnotation {
+            kind: 7,
+            plane: plane(),
+            points: &[],
+            text: value,
+            user_positioned: 0,
+            style_index: 0,
+        };
+        let base = annotation.chunk(ArchiveVersion::V5, justification, false, formula, [-1, 12]);
         anonymous_chunk(ArchiveVersion::V5, 0, &base)
     }
 

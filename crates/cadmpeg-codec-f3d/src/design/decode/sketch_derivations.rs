@@ -10,6 +10,7 @@ use cadmpeg_ir::report::loss::LossNote;
 
 use crate::container::ContainerScan;
 use crate::layout::sketch_derivation_prefix as prefix_v1;
+use crate::layout::sketch_derivation_prefix_v3 as prefix_v3;
 use crate::layout::sketch_derivation_prefix_v4 as prefix_v4;
 use crate::layout::sketch_derivation_result_map_prefix as result_map;
 use crate::loss::F3dLossCode;
@@ -90,6 +91,11 @@ fn parse_derivation(payload: &[u8], version: u32) -> Option<Parsed> {
     let zero_run = |at: usize| payload.get(at..at + 10) == Some(&[0; 10][..]);
     let (flag_at, mut cursor) = match version {
         1 if zero_run(prefix_v1::ZERO_RUN) => (prefix_v1::PROJECTION_FLAG, prefix_v1::LEN),
+        3 if zero_run(prefix_v3::ZERO_RUN)
+            && payload.get(prefix_v3::ZERO_PAIR..prefix_v3::PROJECTION_FLAG) == Some(&[0; 2]) =>
+        {
+            (prefix_v3::PROJECTION_FLAG, prefix_v3::LEN)
+        }
         4 if zero_run(prefix_v4::ZERO_RUN)
             && payload
                 .get(prefix_v4::LEADING_FLAG)
@@ -106,7 +112,7 @@ fn parse_derivation(payload: &[u8], version: u32) -> Option<Parsed> {
         _ => return None,
     };
     let result_map = reference(payload, &mut cursor, RESULT_MAP_TYPE)?;
-    if version == 4 {
+    if matches!(version, 3 | 4) {
         if u8_at(payload, &mut cursor)? > 1 {
             return None;
         }
@@ -228,3 +234,6 @@ pub(crate) fn decode_sketch_derivations(
         Ok(decode_stream(bytes, stream, frames, losses))
     })
 }
+
+#[cfg(test)]
+mod tests;

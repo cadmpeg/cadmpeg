@@ -65,6 +65,11 @@ impl<Id> BodyCounter<Id> {
         Some(names)
     }
 
+    #[must_use]
+    pub(crate) fn has_made(&self, name: &str) -> bool {
+        self.makers.contains_key(name)
+    }
+
     pub(crate) fn step_untracked(&mut self, allocates: bool) {
         self.uncounted |= allocates;
     }
