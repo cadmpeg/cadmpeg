@@ -2,8 +2,8 @@
 
 use super::precedes_closing_table;
 use crate::design::decode::body::decode_stream;
-use crate::test_support::lp_ascii;
 use crate::test_support::recipe_prefix::{recipe_prefix, Name};
+use crate::test_support::{lp_ascii, push_marked_reference};
 
 const FAMILIES: [&str; 5] = [
     "body_recipe_data",
@@ -70,6 +70,27 @@ fn each_recipe_of_a_stream_reads_its_own_references() {
         own_references("edge_recipe_data", &prefixes),
         [501, 502, -503]
     );
+}
+
+#[test]
+fn the_references_to_the_recipes_of_adjacent_faces_precede_the_operands() {
+    let operands: &[&[Name<'_>]] = &[&[("4", &[501])], &[("5", &[502])]];
+    let table: &[&[Name<'_>]] = &[&[("", &[601, 602])]];
+    for repeated in [0, 2] {
+        let mut runs = Vec::new();
+        for count in [repeated, 2u32] {
+            runs.extend_from_slice(&count.to_le_bytes());
+            for record in 0..count {
+                push_marked_reference(&mut runs, 31 + record);
+            }
+        }
+        for family in ["face_recipe_data", "bounded_face_recipe_data"] {
+            let mut prefix = recipe_prefix(operands, table);
+            prefix.splice(10..10, runs.iter().copied());
+            assert!(precedes_closing_table(&prefix), "{repeated}");
+            assert_eq!(own_references(family, &[prefix]), [502], "{repeated}");
+        }
+    }
 }
 
 /// A name without a reference and the count and the length after it have the

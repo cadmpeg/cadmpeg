@@ -7,8 +7,10 @@ use cadmpeg_core::decode::View;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::records::recipes::ConstructionRecipe;
 
-/// Ten zero bytes and the u32 values `1` and `3` before the operand count.
-const PROLOGUE: [u8; 18] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0];
+/// Six zero bytes and the u32 values `1` and `3` before the operand count. The
+/// zero bytes end the ten that open a prefix, or the last reference to the
+/// recipe of an adjacent face.
+const PROLOGUE: [u8; 14] = [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0];
 /// An operand with one name of one digit and no reference.
 const MINIMUM_OPERAND_SIZE: usize = 21;
 const TOKEN_LENGTHS: RangeInclusive<usize> = 1..=2000;
