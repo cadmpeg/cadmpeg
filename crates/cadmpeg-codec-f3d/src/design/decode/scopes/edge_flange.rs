@@ -28,10 +28,7 @@ const EDGE_WRAPPER_GUID: &str = "4A557CE2-375C-4F69-AA76-2403109F1491";
 const EXTENSION_LEN: usize = 4;
 
 fn word(view: &mut View<'_>) -> Option<Located<u32>> {
-    Some(Located {
-        offset: u64_from_index(view.position()),
-        value: view.u32_le()?,
-    })
+    Located::read(view, View::u32_le)
 }
 
 enum LocalReference {
@@ -135,22 +132,18 @@ fn candidate<'a>(
         return None;
     }
     let flipped = if version_seven {
-        let offset = u64_from_index(view.position());
-        let value = match view.u8()? {
-            0 => false,
-            1 => true,
-            _ => return None,
-        };
+        let flipped = Located::read(&mut view, |view| match view.u8()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        })?;
         zeros(&mut view, v7_side::RADIUS_CONTROL - v7_side::SIDE_ZERO)?;
-        Some(Located { value, offset })
+        Some(flipped)
     } else {
         zeros(&mut view, side_padding)?;
         None
     };
-    let radius_control = Located {
-        offset: u64_from_index(view.position()),
-        value: PositiveReal::new(view.f64_le()?)?,
-    };
+    let radius_control = Located::read(&mut view, |view| PositiveReal::new(view.f64_le()?))?;
     let (height_offset_owner, height_target_group) = if version_seven {
         if view.u32_le()? != v7_side::RADIUS_CONTROL_CODE_VALUE {
             return None;

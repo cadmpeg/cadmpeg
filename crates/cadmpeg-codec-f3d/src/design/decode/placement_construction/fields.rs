@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read bounded versioned placement members before their base level.
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::{take_matrix_rows, take_reference};
 use cadmpeg_f3d_native::records::identity::Located;
@@ -19,31 +19,20 @@ pub(super) struct ReferenceListSpan<'a> {
 
 type BorrowedFields<'a> = PlacementFields<Located<&'a [u8]>, ReferenceListSpan<'a>>;
 
-/// Read one member with `read`, and keep its offset.
-fn located<'a, T>(
-    view: &mut View<'a>,
-    read: impl FnOnce(&mut View<'a>) -> Option<T>,
-) -> Option<Located<T>> {
-    let offset = u64_from_index(view.position());
-    Some(Located {
-        offset,
-        value: read(view)?,
-    })
-}
 fn byte(view: &mut View<'_>) -> Option<Located<u8>> {
-    located(view, View::u8)
+    Located::read(view, View::u8)
 }
 fn word(view: &mut View<'_>) -> Option<Located<u32>> {
-    located(view, View::u32_le)
+    Located::read(view, View::u32_le)
 }
 fn finite(view: &mut View<'_>) -> Option<FiniteReal> {
     FiniteReal::new(view.f64_le()?)
 }
 fn real(view: &mut View<'_>) -> Option<Located<FiniteReal>> {
-    located(view, finite)
+    Located::read(view, finite)
 }
 fn reals<const N: usize>(view: &mut View<'_>) -> Option<Located<[FiniteReal; N]>> {
-    located(view, |view| {
+    Located::read(view, |view| {
         let mut values = [FiniteReal::ZERO; N];
         for value in &mut values {
             *value = finite(view)?;
@@ -52,7 +41,7 @@ fn reals<const N: usize>(view: &mut View<'_>) -> Option<Located<[FiniteReal; N]>
     })
 }
 fn reference<'a>(view: &mut View<'a>) -> Option<Located<&'a [u8]>> {
-    located(view, |view| {
+    Located::read(view, |view| {
         let mut cursor = 0;
         take_reference(view.unread(), &mut cursor)?;
         view.take(cursor)
@@ -71,7 +60,7 @@ fn references<'a>(view: &mut View<'a>) -> Option<ReferenceListSpan<'a>> {
     })
 }
 fn matrix(view: &mut View<'_>) -> Option<Located<SketchPlacementMatrix>> {
-    located(view, |view| take_matrix_rows(view)?.try_into().ok())
+    Located::read(view, |view| take_matrix_rows(view)?.try_into().ok())
 }
 
 pub(super) fn scan(
