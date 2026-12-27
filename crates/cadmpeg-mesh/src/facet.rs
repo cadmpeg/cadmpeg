@@ -12,6 +12,7 @@ use crate::collect::collect;
 const OPTIONS: MeshBrepOptions = MeshBrepOptions {
     weld_tolerance_mm: 0.001,
     separate_bodies: true,
+    recognize_curved: true,
 };
 
 /// States the meshes of `ir` as boundary representation: one plane face for

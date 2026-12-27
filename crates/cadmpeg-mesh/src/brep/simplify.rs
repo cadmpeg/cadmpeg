@@ -6,6 +6,7 @@ use cadmpeg_ir::math::array::segment_distance;
 use super::geom::{to_usize, Slot, NONE};
 use super::loops::Loops;
 use super::mesh::Mesh;
+use super::regions::Regions;
 use super::{MeshBrepError, COLLINEAR_TOLERANCE_MM};
 
 pub(super) fn boundary_vertices(mesh: &Mesh, loops: &Loops) -> Result<Vec<bool>, MeshBrepError> {
@@ -23,6 +24,8 @@ pub(super) fn select_kept(
     twin: &[u32],
     loops: &Loops,
     on_boundary: &[bool],
+    regions: &Regions,
+    pinned: &[u32],
 ) -> Result<Vec<bool>, MeshBrepError> {
     let vertex_count = mesh.pos.len();
     let mut degree: Vec<u32> = (0..vertex_count).map(|_| 0).collect();
@@ -46,12 +49,24 @@ pub(super) fn select_kept(
         keep.push(on && deg != 2);
     }
     drop(degree);
+    for &vertex in pinned {
+        let vertex = to_usize(vertex)?;
+        if *on_boundary.slot(vertex)? {
+            *keep.slot_mut(vertex)? = true;
+        }
+    }
+    pin_curved_rings(mesh, twin, loops, regions, &mut keep)?;
     let mut decided: Vec<bool> = (0..vertex_count).map(|_| false).collect();
     let mut verts: Vec<u32> = Vec::new();
+    let mut curved: Vec<bool> = Vec::new();
     let mut chain: Vec<u32> = Vec::new();
     let mut stack: Vec<(usize, usize)> = Vec::new();
     for region in &loops.regions {
         for ring in &region.loops {
+            curved.clear();
+            for &he in ring {
+                curved.push(regions.beside_curved(to_usize(he)?, twin)?);
+            }
             verts.clear();
             verts.reserve(ring.len());
             for &he in ring {
@@ -60,6 +75,7 @@ pub(super) fn select_kept(
             simplify_ring(
                 mesh,
                 &verts,
+                &curved,
                 &mut keep,
                 &mut decided,
                 &mut chain,
@@ -70,9 +86,41 @@ pub(super) fn select_kept(
     Ok(keep)
 }
 
+/// Gives each closed boundary of a curved face two vertices, because an edge
+/// has two different ends.
+fn pin_curved_rings(
+    mesh: &Mesh,
+    twin: &[u32],
+    loops: &Loops,
+    regions: &Regions,
+    keep: &mut [bool],
+) -> Result<(), MeshBrepError> {
+    for ring in loops.regions.iter().flat_map(|region| &region.loops) {
+        let mut kept = Vec::new();
+        let mut curved = true;
+        for (position, &he) in ring.iter().enumerate() {
+            let he = to_usize(he)?;
+            curved &= regions.beside_curved(he, twin)?;
+            if *keep.slot(to_usize(mesh.from(he)?)?)? {
+                kept.push(position);
+            }
+        }
+        if !curved || kept.len() > 1 {
+            continue;
+        }
+        let first = kept.first().copied().unwrap_or(0);
+        for position in [first, (first + ring.len() / 2) % ring.len()] {
+            let he = to_usize(*ring.slot(position)?)?;
+            *keep.slot_mut(to_usize(mesh.from(he)?)?)? = true;
+        }
+    }
+    Ok(())
+}
+
 fn simplify_ring(
     mesh: &Mesh,
     verts: &[u32],
+    curved: &[bool],
     keep: &mut [bool],
     decided: &mut [bool],
     chain: &mut Vec<u32>,
@@ -109,6 +157,7 @@ fn simplify_ring(
             next = (next + 1) % len;
         }
         walked += chain.len() - 1;
+        let follows_curve = *curved.slot(at)?;
         at = next;
         let interior = chain
             .get(1..chain.len() - 1)
@@ -122,7 +171,9 @@ fn simplify_ring(
         for &vertex in interior {
             *decided.slot_mut(to_usize(vertex)?)? = true;
         }
-        douglas_peucker(mesh, chain, keep, stack)?;
+        if !follows_curve {
+            douglas_peucker(mesh, chain, keep, stack)?;
+        }
     }
     Ok(())
 }

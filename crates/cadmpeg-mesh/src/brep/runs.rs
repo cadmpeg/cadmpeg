@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coedge runs: maximal boundary half-edge sequences between kept vertices.
 
+use super::edges::{fit, EdgeCurve};
 use super::geom::{to_u32, to_usize, Slot, NONE};
 use super::loops::Loops;
 use super::mesh::Mesh;
+use super::regions::Regions;
 use super::MeshBrepError;
 
 pub(super) struct Run {
@@ -11,6 +13,9 @@ pub(super) struct Run {
     pub(super) end: u32,
     pub(super) partner: u32,
     pub(super) live: bool,
+    /// The half-edges, where a curved face is on a side.
+    pub(super) along_curved: Vec<u32>,
+    pub(super) curve: EdgeCurve,
 }
 
 pub(super) struct RunSet {
@@ -23,6 +28,7 @@ pub(super) fn build(
     twin: &[u32],
     loops: &Loops,
     keep: &[bool],
+    regions: &Regions,
 ) -> Result<Option<RunSet>, MeshBrepError> {
     let half_edges = mesh.tris.len() * 3;
     let mut run_of: Vec<u32> = (0..half_edges).map(|_| NONE).collect();
@@ -85,6 +91,12 @@ pub(super) fn build(
             end,
             partner,
             live: true,
+            along_curved: if regions.beside_curved(first, twin)? {
+                hes.to_vec()
+            } else {
+                Vec::new()
+            },
+            curve: EdgeCurve::Line,
         });
     }
     for (index, run) in runs.iter().enumerate() {
@@ -137,6 +149,57 @@ pub(super) fn build(
 }
 
 impl RunSet {
+    /// Gives each edge of a curved face its curve. Returns the curved regions
+    /// that have an edge without one.
+    pub(super) fn fit_curves(
+        &mut self,
+        mesh: &Mesh,
+        twin: &[u32],
+        regions: &Regions,
+    ) -> Result<Vec<u32>, MeshBrepError> {
+        let mut refused = Vec::new();
+        let mut size = vec![0_usize; regions.list.len()];
+        for &region in &regions.region_of {
+            *size.slot_mut(to_usize(region)?)? += 1;
+        }
+        for (index, run) in self.runs.iter_mut().enumerate() {
+            let Some(&first) = run.along_curved.first() else {
+                continue;
+            };
+            if to_usize(run.partner)? < index {
+                continue;
+            }
+            let first = to_usize(first)?;
+            let mut chain = vec![*mesh.pos.slot(to_usize(run.start)?)?];
+            for &he in &run.along_curved {
+                chain.push(*mesh.pos.slot(to_usize(mesh.to(to_usize(he)?)?)?)?);
+            }
+            let here = *regions.region_of.slot(first / 3)?;
+            let there = match *twin.slot(first)? {
+                NONE => here,
+                other => *regions.region_of.slot(to_usize(other)? / 3)?,
+            };
+            let shapes = [
+                regions.list.slot(to_usize(here)?)?.carrier(),
+                regions.list.slot(to_usize(there)?)?.carrier(),
+            ];
+            if let Some(curve) = fit(&chain, [&shapes[0], &shapes[1]]) {
+                run.curve = curve;
+                continue;
+            }
+            let mut sides = [here, there];
+            sides.sort_by_key(|&side| {
+                usize::try_from(side)
+                    .ok()
+                    .and_then(|side| size.get(side).copied())
+            });
+            refused.extend(sides.into_iter().find(|&side| regions.curved(side)));
+        }
+        refused.sort_unstable();
+        refused.dedup();
+        Ok(refused)
+    }
+
     pub(super) fn collapse_digons(&mut self) -> Result<usize, MeshBrepError> {
         let mut collapsed = 0;
         for region in 0..self.rings.len() {
@@ -148,6 +211,11 @@ impl RunSet {
             };
             let first_u = to_usize(first)?;
             let second_u = to_usize(second)?;
+            if !self.runs.slot(first_u)?.along_curved.is_empty()
+                || !self.runs.slot(second_u)?.along_curved.is_empty()
+            {
+                continue;
+            }
             let across_first = self.runs.slot(first_u)?.partner;
             let across_second = self.runs.slot(second_u)?.partner;
             self.runs.slot_mut(first_u)?.live = false;

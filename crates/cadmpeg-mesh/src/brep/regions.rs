@@ -8,11 +8,28 @@ use cadmpeg_ir::math::array::{dot, sub};
 
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;
+use super::shape::Shape;
 use super::{MeshBrepError, PLANE_DISTANCE_TOLERANCE_MM};
 
 pub(super) struct Region {
     pub(super) origin: V3,
     pub(super) normal: V3,
+    /// The curved surface, and 1 where the face looks along its natural normal
+    /// or -1 where it looks against it. `None` is a plane.
+    pub(super) shape: Option<(Shape, f64)>,
+}
+
+impl Region {
+    /// The carrier of the face.
+    pub(super) fn carrier(&self) -> Shape {
+        self.shape.map_or(
+            Shape::Plane {
+                origin: self.origin,
+                normal: self.normal,
+            },
+            |(shape, _)| shape,
+        )
+    }
 }
 
 pub(super) struct Regions {
@@ -89,6 +106,21 @@ impl Grower<'_> {
 }
 
 impl Regions {
+    /// Whether region `index` is a curved face.
+    pub(super) fn curved(&self, index: u32) -> bool {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| self.list.get(index))
+            .is_some_and(|region| region.shape.is_some())
+    }
+
+    /// Whether a curved face is on a side of the half-edge `he`.
+    pub(super) fn beside_curved(&self, he: usize, twin: &[u32]) -> Result<bool, MeshBrepError> {
+        let other = *twin.slot(he)?;
+        Ok(self.curved(*self.region_of.slot(he / 3)?)
+            || (other != NONE && self.curved(*self.region_of.slot(to_usize(other)? / 3)?)))
+    }
+
     pub(super) fn split_into_triangles(
         &mut self,
         mesh: &Mesh,
@@ -116,6 +148,7 @@ impl Regions {
                 let plane = Region {
                     origin: centroid(mesh, t)?,
                     normal: *mesh.normal.slot(t)?,
+                    shape: None,
                 };
                 if position == 0 {
                     *self.list.slot_mut(region)? = plane;
@@ -162,6 +195,7 @@ pub(super) fn build(mesh: &Mesh, twin: &[u32]) -> Result<Regions, MeshBrepError>
                 regions.list.push(Region {
                     origin: centroid(mesh, seed)?,
                     normal: *mesh.normal.slot(seed)?,
+                    shape: None,
                 });
                 break;
             }
@@ -208,6 +242,7 @@ fn grow_region(
     regions.list.push(Region {
         origin: centroid(mesh, reference)?,
         normal: *mesh.normal.slot(reference)?,
+        shape: None,
     });
     Ok(())
 }

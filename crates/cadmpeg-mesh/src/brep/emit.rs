@@ -2,7 +2,10 @@
 //! CADIR entity construction.
 
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{
+    CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface, SphereSurface, TorusSurface,
+};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::{
     derive_reference_direction, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
     Surface, SurfaceGeometry,
@@ -13,17 +16,21 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::array::{norm, sub};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 
+use super::curved::FIT_TOLERANCE_MM;
+use super::edges::EdgeCurve;
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::loops::Loops;
 use super::mesh::Mesh;
 use super::regions::Regions;
 use super::runs::RunSet;
+use super::shape::{perpendicular, Shape};
 use super::MeshBrepError;
 
 /// The identity namespaces of the entities of one mesh.
@@ -144,6 +151,70 @@ fn point(v: V3) -> Point3 {
     Point3::new(v[0], v[1], v[2])
 }
 
+fn surface(shape: &Shape) -> Result<SolvedSurfaceGeometry, MeshBrepError> {
+    Ok(match *shape {
+        Shape::Plane { origin, normal } => {
+            let normal = vector(normal);
+            SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(point(origin), normal, derive_reference_direction(normal))
+                    .map_err(model_error)?,
+            )
+        }
+        Shape::Cylinder {
+            origin,
+            axis,
+            radius,
+        } => SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(
+                point(origin),
+                vector(axis),
+                vector(perpendicular(axis)),
+                radius,
+            )
+            .map_err(model_error)?,
+        ),
+        Shape::Cone {
+            apex,
+            axis,
+            half_angle,
+        } => SolvedSurfaceGeometry::Cone(
+            ConeSurface::try_new(
+                point(apex),
+                vector(axis),
+                vector(perpendicular(axis)),
+                0.0,
+                1.0,
+                half_angle,
+            )
+            .map_err(model_error)?,
+        ),
+        Shape::Sphere { center, radius } => SolvedSurfaceGeometry::Sphere(
+            SphereSurface::try_new(
+                point(center),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                radius,
+            )
+            .map_err(model_error)?,
+        ),
+        Shape::Torus {
+            center,
+            axis,
+            major,
+            minor,
+        } => SolvedSurfaceGeometry::Torus(
+            TorusSurface::try_new(
+                point(center),
+                vector(axis),
+                vector(perpendicular(axis)),
+                major,
+                minor,
+            )
+            .map_err(model_error)?,
+        ),
+    })
+}
+
 pub(super) fn emit_into(
     geometry: &mut Topology,
     mesh: &Mesh,
@@ -226,7 +297,41 @@ fn emit_inner(
         let delta = sub(to, from);
         let length = norm(delta);
         let unit = [delta[0] / length, delta[1] / length, delta[2] / length];
-        let line = LineCurve::try_new(point(from), vector(unit)).map_err(model_error)?;
+        let (curve, range) = match &run.curve {
+            EdgeCurve::Line => (
+                SolvedCurveGeometry::Line(
+                    LineCurve::try_new(point(from), vector(unit)).map_err(model_error)?,
+                ),
+                [0.0, length],
+            ),
+            EdgeCurve::Arc {
+                center,
+                axis,
+                start,
+                radius,
+                sweep,
+            } => (
+                SolvedCurveGeometry::Circle(
+                    CircleCurve::try_new(point(*center), vector(*axis), vector(*start), *radius)
+                        .map_err(model_error)?,
+                ),
+                [0.0, *sweep],
+            ),
+            EdgeCurve::Spline { knots, poles } => (
+                SolvedCurveGeometry::Nurbs(
+                    NurbsCurve::new(
+                        3,
+                        knots.clone(),
+                        NurbsPoles3::Polynomial {
+                            points: poles.iter().copied().map(point).collect(),
+                        },
+                        false,
+                    )
+                    .map_err(model_error)?,
+                ),
+                [0.0, knots.last().copied().unwrap_or(0.0)],
+            ),
+        };
         let edge_index = edge_ids.len();
         let edge_key = key(edge_index);
         let curve_id = CurveId::compose(&names.curve, edge_key.clone());
@@ -241,15 +346,18 @@ fn emit_inner(
             .as_ref()
             .ok_or(MeshBrepError::Internal("missing end vertex"))?
             .clone();
-        geometry.curves.push(Curve::new(
-            curve_id.clone(),
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
-        ));
+        geometry
+            .curves
+            .push(Curve::new(curve_id.clone(), CurveGeometry::Solved(curve)));
         geometry.edges.push(Edge {
             ends: Some(EdgeEnds::new(start_id, end_id)),
+            tolerance: match run.curve {
+                EdgeCurve::Line => None,
+                _ => PositiveLength::new(FIT_TOLERANCE_MM),
+            },
             ..Edge::new(
                 edge_id.clone(),
-                EdgeCarrier::new(Some(curve_id), Some([0.0, length])).map_err(model_error)?,
+                EdgeCarrier::new(Some(curve_id), Some(range)).map_err(model_error)?,
             )
         });
         let edge_u32 = to_u32(edge_index)?;
@@ -318,16 +426,9 @@ fn emit_inner(
         let region_rings = run_set.rings.slot(region_index)?;
         let region_loops = loops.regions.slot(region_index)?;
         let surface_id = SurfaceId::compose(&names.surface, key(face_index));
-        let frame_normal = vector(region.normal);
-        let plane = PlaneSurface::try_new(
-            point(region.origin),
-            frame_normal,
-            derive_reference_direction(frame_normal),
-        )
-        .map_err(model_error)?;
         geometry.surfaces.push(Surface::new(
             surface_id.clone(),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+            SurfaceGeometry::Solved(surface(&region.carrier())?),
         ));
         let face_id = FaceId::compose(&names.face, key(face_index));
         let mut loop_ids = Vec::with_capacity(region_rings.len());
@@ -375,7 +476,7 @@ fn emit_inner(
             });
             loop_ids.push(loop_id);
         }
-        let loops_of_face = match region_loops.outer {
+        let loops_of_face = match region_loops.outer.filter(|_| region.shape.is_none()) {
             Some(outer) => {
                 let outer_id = loop_ids.slot(outer)?.clone();
                 let inner = loop_ids
@@ -392,7 +493,16 @@ fn emit_inner(
         let shell_id = shell_ids.slot(shell_index)?.clone();
         geometry.faces.push(Face {
             color: naming.color,
-            ..Face::new(face_id, shell_id, surface_id, Sense::Forward, loops_of_face)
+            ..Face::new(
+                face_id,
+                shell_id,
+                surface_id,
+                match region.shape {
+                    Some((_, side)) if side < 0.0 => Sense::Reversed,
+                    _ => Sense::Forward,
+                },
+                loops_of_face,
+            )
         });
     }
     drop(coedge_ids);
