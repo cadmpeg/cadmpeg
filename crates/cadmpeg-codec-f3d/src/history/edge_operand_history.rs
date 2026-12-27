@@ -395,6 +395,7 @@ impl EdgeOperandPlan<'_> {
                 EdgeReading::OneSideZeroBased => one_side_zero_based_note(&operand, state, edge),
                 EdgeReading::DifferingNames => differing_names_note(&operand, state, edge),
                 EdgeReading::WireReference => crate::loss::F3dLossCode::HistoricalSweepWireReferenceAssumed.note(format!("edge operand {operand} reads wire edge slot {edge} of history state {state} as the sweep path because its persistent references name only that wire edge; the remaining recipe program is not interpreted")),
+                EdgeReading::OneEnd => one_end_note(&operand, state, edge),
                 EdgeReading::FirstNamed => first_named_edge_note(&operand, state, edge),
                 EdgeReading::TwoClauseTail => two_clause_tail_note(&operand, state, edge, false),
                 EdgeReading::TwoClauseTailOfOneHistory => {
@@ -992,11 +993,11 @@ fn bind_edge_operand_transition<'a>(
                 .map(|context| face_slots(&context.preceding_faces))
                 .collect::<Vec<_>>()
         });
-        let mut readings = [common, union, any_name].into_iter().enumerate();
-        let bound = readings.find_map(|(reading, lanes)| {
+        let readings = [common, union, any_name];
+        let bound = readings.iter().enumerate().find_map(|(reading, lanes)| {
             let edges = clause_edge_slots(
                 operand,
-                &lanes,
+                lanes,
                 &clause_candidates,
                 topology,
                 topology_queries,
@@ -1027,6 +1028,20 @@ fn bind_edge_operand_transition<'a>(
             } else {
                 EdgeReading::Plain
             });
+        }
+        if is_treatment {
+            let edge = readings.iter().find_map(|lanes| {
+                let node = clause_node(operand, lanes)?;
+                let recipes = topology_queries
+                    .face_recipes
+                    .get(topology, super::face_recipe::FaceRecipeIndex::new);
+                let edges = recipes.node_open_edges(&node, lanes, &clause_candidates);
+                (!edges.is_empty()).then(|| recipes.edge_by_one_end(&node, lanes, &edges))
+            });
+            if let Some(edge) = edge.flatten() {
+                operand.resolved_edge_slot = Some(edge);
+                return Ok(EdgeReading::OneEnd);
+            }
         }
     }
     operand.resolved_edge_slot = is_treatment
@@ -1183,31 +1198,39 @@ fn clause_edge_slots<'a>(
     topology: &'a AsmHistoricalTopology,
     topology_queries: &mut TopologyQueryCache<'a>,
 ) -> Vec<i64> {
+    let Some(node) = clause_node(operand, lanes) else {
+        return Vec::new();
+    };
+    topology_queries
+        .face_recipes
+        .get(topology, super::face_recipe::FaceRecipeIndex::new)
+        .node_edges(&node, lanes, candidates)
+}
+
+/// The two named faces and the endpoint clauses of an edge recipe, when `lanes`
+/// hold a face for each of the two names.
+fn clause_node(
+    operand: &cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand,
+    lanes: &[FastSet<i64>],
+) -> Option<cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeStructure> {
     let [_, _, 2, root, _, other, _, ..] = *operand.recipe_program.as_slice() else {
-        return Vec::new();
+        return None;
     };
-    let Some((clause_count, clauses)) = endpoint_clauses(operand) else {
-        return Vec::new();
-    };
+    let (clause_count, clauses) = endpoint_clauses(operand)?;
     let names_faces = |ordinal: i32| {
         usize::try_from(ordinal)
             .ok()
             .and_then(|ordinal| lanes.get(ordinal))
             .is_some_and(|faces| !faces.is_empty())
     };
-    if !names_faces(root) || !names_faces(other) {
-        return Vec::new();
-    }
-    let node = cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeStructure {
-        root,
-        prelude: [other, clause_count],
-        sides: clauses.to_vec(),
-        postlude_value: None,
-    };
-    topology_queries
-        .face_recipes
-        .get(topology, super::face_recipe::FaceRecipeIndex::new)
-        .node_edges(&node, lanes, candidates)
+    (names_faces(root) && names_faces(other)).then(|| {
+        cadmpeg_f3d_native::records::topology::face::DesignFaceRecipeStructure {
+            root,
+            prelude: [other, clause_count],
+            sides: clauses.to_vec(),
+            postlude_value: None,
+        }
+    })
 }
 
 fn endpoint_clauses(
@@ -1269,6 +1292,12 @@ pub(crate) fn one_side_zero_based_note(
     ))
 }
 
+fn one_end_note(operand: &str, state: i64, edge: i64) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::HistoricalEdgeSelectionInferred.note(format!(
+        "edge operand {operand} reads edge slot {edge} of history state {state} from one endpoint clause of its recipe. The deleted edges between the two faces that the recipe names are mirror images at that end, and the clause runs against the face loops at this edge alone. No edge matches both clauses, so the reading assumes that the faces around the other end changed after the pick."
+    ))
+}
+
 fn first_named_edge_note(
     operand: &str,
     state: i64,
@@ -1303,6 +1332,7 @@ pub(super) enum EdgeReading {
     FirstNamed,
     OneSideZeroBased,
     DifferingNames,
+    OneEnd,
     TwoClauseTail,
     TwoClauseTailOfOneHistory,
 }

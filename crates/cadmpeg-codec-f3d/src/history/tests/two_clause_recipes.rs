@@ -217,6 +217,35 @@ fn a_clause_runs_against_the_loops_of_its_faces() {
 }
 
 #[test]
+fn one_clause_that_fits_an_end_tells_mirrored_edges_apart() {
+    let read_ends = |clauses: [&[i32]; 2], names: &[(i64, &str, &[i64])]| {
+        read(
+            &program(&PLAIN, clauses),
+            &REFERENCES,
+            names,
+            &[LEFT, RIGHT],
+        )
+    };
+    // The faces around the other end of the edge changed after the pick.
+    let changed = &[0, 3, 0, 1][..];
+    for (clause, edge) in [([0, 2, 1], LEFT), ([1, 2, 0], RIGHT)] {
+        for clauses in [[&clause[..], changed], [changed, &clause[..]]] {
+            let (clause_edges, selected, notes) = read_ends(clauses, &NAMES);
+            assert_eq!((clause_edges, selected), (vec![], Some(edge)));
+            assert_eq!(notes.len(), 1, "{notes:?}");
+        }
+    }
+    // The clauses fit the ends of different edges, or no end.
+    for clauses in [[&[0, 2, 1][..], &[0, 3, 1]], [changed, changed]] {
+        assert_eq!(read_ends(clauses, &NAMES).1, None, "{clauses:?}");
+    }
+    // The right edge has no end like the one of the clause.
+    let mut other_end = NAMES;
+    other_end[3].1 = "other";
+    assert_eq!(read_ends([&[0, 2, 1], changed], &other_end).1, None);
+}
+
+#[test]
 fn clauses_that_two_edges_match_leave_the_operand_unresolved() {
     let side = |(face, token, references): (i64, &'static str, &'static [i64])| match token {
         "end" | "wall" => (face, "side", references),
