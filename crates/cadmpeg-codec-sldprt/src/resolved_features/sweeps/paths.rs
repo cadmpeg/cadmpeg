@@ -8,6 +8,7 @@ use crate::records::FeatureInputLane;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::regions::chains::{bounds_area, path};
 use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
+use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::Sense;
@@ -87,9 +88,11 @@ pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool 
                 let turn = (left - right).rem_euclid(std::f64::consts::TAU);
                 turn.min(std::f64::consts::TAU - turn) * radius.get()
             };
-            near(center.get(), other_center.get())
-                && (radius.get() - other_radius.get()).abs() <= SAME_CURVE_TOLERANCE_MM
-                && apart(start_angle.get(), other_start.get()) <= SAME_CURVE_TOLERANCE_MM
+            same_circle(
+                (center.get(), radius.get()),
+                (other_center.get(), other_radius.get()),
+                SAME_CURVE_TOLERANCE_MM,
+            ) && apart(start_angle.get(), other_start.get()) <= SAME_CURVE_TOLERANCE_MM
                 && apart(end_angle.get(), other_end.get()) <= SAME_CURVE_TOLERANCE_MM
         }
         (
@@ -98,10 +101,11 @@ pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool 
                 center: other_center,
                 radius: other_radius,
             },
-        ) => {
-            near(center.get(), other_center.get())
-                && (radius.get() - other_radius.get()).abs() <= SAME_CURVE_TOLERANCE_MM
-        }
+        ) => same_circle(
+            (center.get(), radius.get()),
+            (other_center.get(), other_radius.get()),
+            SAME_CURVE_TOLERANCE_MM,
+        ),
         (
             SketchGeometryDefinition::Nurbs { curve },
             SketchGeometryDefinition::Nurbs { curve: other },
