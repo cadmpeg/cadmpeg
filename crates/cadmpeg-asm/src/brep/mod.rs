@@ -1037,7 +1037,10 @@ fn decode_graph_with_workers(
         &mut carriers,
         &mut reach_bits,
         &mut id_cache,
-        format,
+        emit::SurfaceEmitContext {
+            format,
+            token_table,
+        },
     )?;
     emit_pcurves_dense(
         &mut out,
@@ -1075,6 +1078,7 @@ fn decode_graph_with_workers(
             &mut out,
             records,
             CoedgeDecodeInputs {
+                ctx,
                 token_table,
                 save_format_major,
             },

@@ -38,6 +38,7 @@ use super::StageOutcome;
 
 mod annotations;
 mod aspects;
+pub(super) mod counts;
 mod datum_references;
 mod datum_targets;
 pub(crate) mod dimensions;
@@ -1622,7 +1623,7 @@ fn introduced<'a>(
     }
 }
 
-fn pmi_id(id: u64) -> PmiId {
+pub(super) fn pmi_id(id: u64) -> PmiId {
     PmiId::from(ids::presentation(kind!("pmi"), id))
 }
 

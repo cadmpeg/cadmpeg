@@ -726,17 +726,6 @@ impl DesignDimensionAnnotationFrame {
                     || (!draft.metadata_absent && length >= u64_from_index(MIN_PROPERTY_LEN))
             })
             .ok_or("annotation_byte_offset disagrees with frame layout")?;
-        if draft.entity_genesis.is_none()
-            && !draft.metadata_absent
-            && other_properties_length == 0
-            && !(draft.operands.len() == 3
-                && draft.operands[0].geometry_record_index.is_none()
-                && draft.operands[1..]
-                    .iter()
-                    .all(|operand| operand.geometry_record_index.is_some()))
-        {
-            return Err("empty metadata requires one null and two non-null operands".into());
-        }
         let governing_owner_reference_offset = u64::try_from(draft.annotation_bytes.len())
             .ok()
             .and_then(|len| draft.annotation_byte_offset.checked_add(len))

@@ -107,9 +107,8 @@ fn term<O: MemberOrder>(
     propagation: Option<Propagation>,
 ) -> RuleTerm<O> {
     RuleTerm {
-        rule,
-        seeds: Members::new(seeds).unwrap(),
         propagation,
+        ..RuleTerm::new(rule, Members::new(seeds).unwrap())
     }
 }
 
@@ -130,11 +129,7 @@ fn named<O: MemberOrder>(picks: Vec<Picked>) -> Picks<O> {
 }
 
 fn selection(picks: Picks<Ordered>) -> InputReference {
-    InputReference::Picks(Selection {
-        at: Anchor::Input,
-        picks,
-        native: None,
-    })
+    InputReference::Picks(Selection::new(Anchor::Input, picks))
 }
 
 fn input(
@@ -149,7 +144,7 @@ fn input(
         }),
         reference: Some(reference),
         value,
-        reversed: None,
+        ..ConstructionInput::new()
     }
 }
 
@@ -223,27 +218,10 @@ fn points() -> Vec<Construction<kinds::Point>> {
 }
 
 fn datum(key: &str, element: DatumElement) -> Feature {
-    Feature {
-        unstated: None,
-        id: feature(key),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Datum(Box::new(Datum {
-                element,
-                link: None,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            })),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    }
+    Feature::new(
+        feature(key),
+        FeatureDefinition::new(FeatureOperation::Datum(Box::new(Datum::new(element)))),
+    )
 }
 
 fn target(state: Option<StateRef>) -> InstanceTarget<PmiTarget> {
@@ -258,7 +236,7 @@ fn target(state: Option<StateRef>) -> InstanceTarget<PmiTarget> {
 fn state(configuration: Option<&str>, at: Position) -> StateRef {
     StateRef {
         configuration: configuration.map(|key| id("configuration", key)),
-        of: Evaluated::State(at),
+        ..StateRef::new(Evaluated::State(at))
     }
 }
 
@@ -272,13 +250,7 @@ fn document() -> CadIr {
         active_configuration: Some(id("configuration", "base")),
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
-        current: vec![CurrentState {
-            at: after_body(),
-            bodies: Vec::new(),
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
-        }],
+        current: vec![CurrentState::new(after_body(), EvaluationStatus::Current)],
         unproduced: BTreeSet::new(),
         unstated: None,
     });
@@ -313,16 +285,17 @@ fn document() -> CadIr {
         .features
         .push(datum("points", DatumElement::Points(points())));
     design.evaluations.push(Evaluation {
-        id: id("evaluation", "large"),
-        scope: id("definition", "part"),
         configuration: Some(id("configuration", "large")),
-        of: Evaluated::State(after_body()),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Current(after_body()),
             delta: StateDelta::default(),
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            id("evaluation", "large"),
+            id("definition", "part"),
+            Evaluated::State(after_body()),
+            EvaluationStatus::Current,
+        )
     });
     ir.model.pmi.push(PmiAnnotation::new(
         id("pmi", "size"),
@@ -441,7 +414,10 @@ fn a_placed_record_gives_its_state_and_its_id_there_to_what_targets_it() {
             "test:normalize:face#cube" => Some("test:normalize:face#kept"),
             _ => return None,
         };
-        Some(InState { state: &large, id })
+        Some(InState {
+            id,
+            ..InState::new(&large)
+        })
     })
     .unwrap();
 
@@ -540,11 +516,10 @@ fn a_selection_in_a_stored_features_options_is_normalized() {
     let spelled = |picks| {
         BTreeMap::from([(
             crate::codec_name!("fcstd:Context"),
-            NativeOption::List(vec![NativeOption::OrderedSelection(Selection {
-                at: Anchor::Input,
+            NativeOption::List(vec![NativeOption::OrderedSelection(Selection::new(
+                Anchor::Input,
                 picks,
-                native: None,
-            })]),
+            ))]),
         )])
     };
     let one_term = || spelled(rule(vec![explicit(vec![xy_plane()])]));
@@ -573,22 +548,13 @@ fn a_selection_in_a_stored_features_options_is_normalized() {
 fn a_corner_seams_corner_selections_are_normalized_in_pair_order() {
     use crate::design::ops::sheet_metal::{CornerSeamForm, SheetMetal, SheetMetalKind};
     let corner_seam = |first, second| {
-        let side = |picks| Selection::<Unordered> {
-            at: Anchor::Input,
-            picks,
-            native: None,
-        };
-        FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::CornerSeam {
-                corners: vec![[side(first), side(second)]],
-                seam: CornerSeamForm::Butt { gap: None },
-                relief: None,
-                rule: None,
-            },
-            allowance: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+        let side = |picks| Selection::<Unordered>::new(Anchor::Input, picks);
+        FeatureOperation::SheetMetal(Box::new(SheetMetal::new(SheetMetalKind::CornerSeam {
+            corners: vec![[side(first), side(second)]],
+            seam: CornerSeamForm::Butt { gap: None },
+            relief: None,
+            rule: None,
+        })))
     };
     let mut ir = document();
     ir.design.features[1].definition.operation = corner_seam(
@@ -737,8 +703,8 @@ fn an_explicit_rule_with_propagation_or_exclusions_stays_a_rule() {
 
 fn path(configuration: Option<&str>) -> OccurrencePath {
     OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(id("occurrence", "cube")),
         configuration: configuration.map(|key| ConfigurationRef::Local(id("configuration", key))),
+        ..PathStep::new(StepRef::Occurrence(id("occurrence", "cube")))
     }])
 }
 
@@ -804,13 +770,8 @@ fn a_parameter_ratio_on_a_line_edge_is_a_ratio() {
     };
     let witnessed = Picked {
         witness: Some(Witness {
-            point: None,
-            direction: None,
-            endpoints: None,
-            frame: None,
             curves: vec![line],
-            surface: None,
-            body: None,
+            ..Witness::new()
         }),
         ..unnamed()
     };
@@ -866,12 +827,10 @@ fn a_parameter_ratio_on_an_edge_that_a_stored_state_holds_as_a_spline_stays() {
         .delta
         .records
         .curves
-        .push(Curve {
-            id: carrier,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)),
-            parameter_range: None,
-            source_object: None,
-        });
+        .push(Curve::new(
+            carrier,
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)),
+        ));
     let resolved = Picked {
         resolved: Some(vec![EntityRef::Edge(edge)]),
         ..Picked::new(PickTarget::Native { within: None })
@@ -934,17 +893,12 @@ fn placed() -> CadIr {
     }
     for key in ["base", "large"] {
         ir.design.configurations.push(DesignConfiguration {
-            id: id("configuration", key),
-            scope: id("definition", "part"),
             name: NonBlankString::new(key.to_owned()),
-            position: None,
-            parent: None,
-            comment: None,
-            overrides: Overrides::default(),
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            native_ref: None,
-            unstated: None,
+            ..DesignConfiguration::new(
+                id("configuration", key),
+                id("definition", "part"),
+                Overrides::default(),
+            )
         });
     }
     ir
@@ -954,10 +908,10 @@ fn steps(keys: &[(&str, Option<&str>)]) -> OccurrencePath {
     OccurrencePath(
         keys.iter()
             .map(|(key, configuration)| PathStep {
-                occurrence: StepRef::Occurrence(id("occurrence", key)),
                 configuration: configuration.map(|configuration| {
                     ConfigurationRef::Local(id("configuration", configuration))
                 }),
+                ..PathStep::new(StepRef::Occurrence(id("occurrence", key)))
             })
             .collect(),
     )
@@ -981,10 +935,7 @@ fn entry(ir: &mut CadIr, definition: &str, occurrence: &str, configuration: Conf
         id("occurrence", occurrence),
         OccurrenceDesign {
             configuration: Some(configuration),
-            arrangements: Vec::new(),
-            grounded: None,
-            flexible: None,
-            parameters: BTreeMap::new(),
+            ..OccurrenceDesign::new()
         },
     );
 }
@@ -999,8 +950,8 @@ fn by_name(name: &str) -> ConfigurationRef {
 
 fn step(key: &str, configuration: Option<ConfigurationRef>) -> PathStep {
     PathStep {
-        occurrence: StepRef::Occurrence(id("occurrence", key)),
         configuration,
+        ..PathStep::new(StepRef::Occurrence(id("occurrence", key)))
     }
 }
 
@@ -1016,17 +967,13 @@ fn root_configured(
         .occurrences
         .insert(id("occurrence", occurrence), entry);
     ir.design.configurations.push(DesignConfiguration {
-        id: id("configuration", key),
-        scope: id("definition", "root"),
         name: NonBlankString::new(key.to_owned()),
-        position: None,
         parent: parent.map(|parent| id("configuration", parent)),
-        comment: None,
-        overrides,
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(
+            id("configuration", key),
+            id("definition", "root"),
+            overrides,
+        )
     });
     scope_of(ir, "root").active_configuration = Some(id("configuration", key));
 }
@@ -1169,17 +1116,12 @@ fn a_path_into_the_prototype_a_configuration_replaced_keeps_the_state() {
 fn a_base_selection_of_the_replaced_prototype_keeps_the_state() {
     let mut ir = other_replaced_by("part");
     ir.design.configurations.push(DesignConfiguration {
-        id: id("configuration", "alt"),
-        scope: id("definition", "other"),
         name: NonBlankString::new("alt".to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(
+            id("configuration", "alt"),
+            id("definition", "other"),
+            Overrides::default(),
+        )
     });
     entry(&mut ir, "root", "other", local("alt"));
     ir.model.pmi[0].targets = vec![in_base(steps(&[("other", None)]))];
@@ -1255,13 +1197,10 @@ fn a_path_whose_instance_the_resolver_cannot_establish_keeps_the_state() {
     };
     let cube = || steps(&[("cube", None)]);
     let mut native = cube();
-    native.0.push(PathStep {
-        occurrence: StepRef::Native(NativeName {
-            codec: crate::codec_id!("test"),
-            value: NativeNameValue::Text(NonBlankString::new("n").unwrap()),
-        }),
-        configuration: None,
-    });
+    native.0.push(PathStep::new(StepRef::Native(NativeName {
+        codec: crate::codec_id!("test"),
+        value: NativeNameValue::Text(NonBlankString::new("n").unwrap()),
+    })));
     let mut replaced = placed();
     root_configured(
         &mut replaced,
@@ -1435,17 +1374,9 @@ fn nested() -> CadIr {
 
 fn arrangement(key: &str, scope: &str, overrides: Overrides) -> Arrangement {
     Arrangement {
-        id: id("arrangement", key),
-        scope: id("definition", scope),
         name: NonBlankString::new(key.to_owned()),
         kind: Some(ArrangementKind::Positional),
-        configuration: None,
-        overrides,
-        appearances: Vec::new(),
-        moves: Vec::new(),
-        nested: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..Arrangement::new(id("arrangement", key), id("definition", scope), overrides)
     }
 }
 
@@ -1484,11 +1415,8 @@ fn an_arrangement_an_ancestor_uses_keeps_the_state_below_it() {
         scope_of(&mut ir, "outer").occurrences.insert(
             id("occurrence", "sub"),
             OccurrenceDesign {
-                configuration: None,
                 arrangements: vec![reference],
-                grounded: None,
-                flexible: None,
-                parameters: BTreeMap::new(),
+                ..OccurrenceDesign::new()
             },
         );
         ir.model.pmi[0].targets = vec![
@@ -1573,11 +1501,10 @@ fn nested_point(depth: usize) -> Construction<kinds::Point> {
                 subject: Subject::Whole,
                 relation: Relation::AtParameter,
             }),
-            reference: None,
             value: Some(ScalarDimension::ParameterRatio(Dimension::Literal(real(
                 1.0,
             )))),
-            reversed: None,
+            ..ConstructionInput::new()
         }],
         after: Vec::new(),
         solution: None,
@@ -1721,7 +1648,7 @@ fn normalizing_preserves_block_instance_placements_and_references() {
         BlockInstance, DefiningRole, EntityDefinition, EntityForm, EntityRole, PlanarCurve, Sketch,
         SketchEntity, SketchPlane, SketchSolve,
     };
-    use crate::design::options::NativeOptions;
+
     use crate::math::Point2;
     use crate::one_zero::OneZero;
     use crate::transform::Transform2;
@@ -1735,95 +1662,57 @@ fn normalizing_preserves_block_instance_placements_and_references() {
     let def_line_id: SketchEntityId = id("sketch-entity", "def-line");
     let inst_line_id: SketchEntityId = id("sketch-entity", "inst-line");
 
-    ir.design.sketches.push(Sketch {
-        id: host.clone(),
-        owner: feature("host"),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        loops: Vec::new(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    });
-    ir.design.sketches.push(Sketch {
-        id: block.clone(),
-        owner: feature("block"),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        loops: Vec::new(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    });
+    ir.design.sketches.push(Sketch::new(
+        host.clone(),
+        feature("host"),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    ));
+    ir.design.sketches.push(Sketch::new(
+        block.clone(),
+        feature("block"),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    ));
     let placement =
         Transform2::affine([[2.0, -0.0, 4.0], [-0.0, -3.0, -0.0]]).expect("finite placement");
     ir.design.sketch_entities.extend([
-        SketchEntity {
-            id: def_line_id.clone(),
-            sketch: block.clone(),
-            definition: EntityDefinition::Free(PlanarCurve::Line {
+        SketchEntity::new(
+            def_line_id.clone(),
+            block.clone(),
+            EntityDefinition::Free(PlanarCurve::Line {
                 start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
                 end: FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
             }),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        },
-        SketchEntity {
-            id: inst_id.clone(),
-            sketch: host.clone(),
-            definition: EntityDefinition::Defined {
+        ),
+        SketchEntity::new(
+            inst_id.clone(),
+            host.clone(),
+            EntityDefinition::Defined {
                 form: Box::new(EntityForm::BlockInstance(BlockInstance {
-                    block: block.clone(),
-                    angle: None,
-                    scale: None,
                     placement: Some(placement),
+                    ..BlockInstance::new(block.clone())
                 })),
                 solved: None,
             },
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        },
+        ),
         SketchEntity {
-            id: pt_id,
-            sketch: host.clone(),
-            definition: EntityDefinition::Free(PlanarCurve::Point(
-                FinitePoint2::new(Point2::new(4.0, -0.0)).unwrap(),
-            )),
             roles: vec![EntityRole {
                 of: inst_id.clone(),
                 role: DefiningRole::Insertion,
             }],
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
+            ..SketchEntity::new(
+                pt_id,
+                host.clone(),
+                EntityDefinition::Free(PlanarCurve::Point(
+                    FinitePoint2::new(Point2::new(4.0, -0.0)).unwrap(),
+                )),
+            )
         },
-        SketchEntity {
-            id: inst_line_id,
-            sketch: host,
-            definition: EntityDefinition::Defined {
+        SketchEntity::new(
+            inst_line_id,
+            host,
+            EntityDefinition::Defined {
                 form: Box::new(EntityForm::Instanced {
                     instance: inst_id.clone(),
                     of: def_line_id.clone(),
@@ -1833,14 +1722,7 @@ fn normalizing_preserves_block_instance_placements_and_references() {
                     end: FinitePoint2::new(Point2::new(6.0, 0.0)).unwrap(),
                 }),
             },
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        },
+        ),
     ]);
 
     ir.one_zero();

@@ -1091,9 +1091,11 @@ fn demand_keeps_fixture_models_and_resolves_native_references() {
                 assert_eq!(ir.design, full.ir().design, "{name}");
                 assert_eq!(result.report().losses, full.report().losses, "{name}");
             }
-            let validation =
-                cadmpeg_ir::validate_neutral_with_source_fidelity(ir, result.source_fidelity())
-                    .unwrap();
+            let validation = cadmpeg_check::validate::validate_neutral_with_source_fidelity(
+                ir,
+                result.source_fidelity(),
+            )
+            .unwrap();
             assert!(
                 validation.is_ok(),
                 "{name} {demand:?} {:#?}",

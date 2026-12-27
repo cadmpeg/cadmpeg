@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scope history binding through the scope that continues from a state.
 
-use crate::history::scope_histories::bind_scope_histories;
+use crate::history::scope_histories::{bind_scope_histories, named_by_stored_data};
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology, AsmHistory};
+use cadmpeg_f3d_native::records::bodies::{DesignBodyBinding, DesignBodyBindingWire};
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
@@ -102,4 +103,80 @@ fn the_timeline_not_the_record_order_says_which_scope_left_the_state() {
     assert_eq!(bound[&scopes[1].id], histories[0].id);
     assert_eq!(bound[&scopes[2].id], histories[0].id);
     assert_eq!(bound[&scopes[0].id], histories[1].id);
+}
+
+/// The scopes at the records 10 and 30 take their histories from the bindings
+/// of other scopes. Only history a stores the state after the scope at 20.
+#[test]
+fn stored_data_names_no_history_that_only_another_scope_gives() {
+    let histories = [history("a", &[2, 3, 5, 7]), history("b", &[2, 3, 5, 6])];
+    let scopes = [scope(10, 3, 5), scope(20, 5, 7), scope(30, 3, 5)];
+    assert_eq!(
+        bind(&scopes, &histories, &[timeline(&[10, 20, 30])]).len(),
+        3
+    );
+    let named = named_by_stored_data(&scopes, &[], &histories);
+    assert_eq!(
+        named.into_iter().collect::<Vec<_>>(),
+        [(scopes[1].id.clone(), histories[0].id.clone())]
+    );
+}
+
+/// The scope takes the one history that links its two states. Another history
+/// that stores the state after the scope can also hold the scope, unless a body
+/// of the scope names the blob of the history.
+#[test]
+fn a_state_that_another_history_also_stores_names_no_history() {
+    let scopes = [scope(20, 5, 7), scope(30, 1, 2)];
+    let body = |suffix, source: &str| {
+        DesignBodyBinding::try_from(DesignBodyBindingWire {
+            component_owner: None,
+            component_owner_unresolved: false,
+            history_only: false,
+            selector_ordinal: false,
+            consumers: Vec::new(),
+            id: format!("{STREAM}:design-body-binding#0"),
+            stream: "Design/BulkStream.dat".into(),
+            pair_count: 1,
+            pair_ordinal: 0,
+            asm_body_key: 1,
+            asm_body_key_offset: 0,
+            entity_suffix: suffix,
+            entity_suffix_offset: 8,
+            blob_name: format!("BREP.{source}.smbh"),
+            blob_name_offset: 16,
+            body: None,
+        })
+        .unwrap()
+    };
+    for (other, bodies, named) in [
+        (&[2, 3, 5, 6][..], None, true),
+        (&[2, 3, 5, 6, 7], None, false),
+        (&[2, 3, 7], None, false),
+        (&[2, 7, 7], None, false),
+        (&[2, 3, 5, 6, 7], Some(body(25, "a")), true),
+        (&[2, 3, 5, 6, 7], Some(body(35, "a")), false),
+    ] {
+        let histories = [history("a", &[2, 3, 5, 7]), history("b", other)];
+        let bodies = bodies.as_slice();
+        let found = named_by_stored_data(&scopes, bodies, &histories);
+        assert_eq!(
+            found.get(&scopes[0].id),
+            named.then_some(&histories[0].id),
+            "{other:?}"
+        );
+    }
+}
+
+/// Two histories store both states of the scope, and the persistent identities
+/// of the scope select one.
+#[test]
+fn the_persistent_identities_of_a_scope_name_its_history() {
+    let histories = [history("a", &[2, 3, 5]), history("b", &[2, 3, 5])];
+    let mut selected = scope(10, 3, 5);
+    for (identities, named) in [(None, None), (Some("b.smbh"), Some(&histories[1].id))] {
+        selected.identity_history = identities.map(str::to_owned);
+        let found = named_by_stored_data(std::slice::from_ref(&selected), &[], &histories);
+        assert_eq!(found.get(&selected.id), named, "{identities:?}");
+    }
 }

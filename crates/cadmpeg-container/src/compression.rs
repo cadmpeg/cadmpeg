@@ -325,7 +325,7 @@ pub fn inflate_zlib_exact<'a>(
     source: View<'_>,
     spec: ExpandSpec,
 ) -> Result<View<'a>, ExactZlibError> {
-    Ok(filling_zlib_writer(ctx, source, spec)?.finalize()?)
+    Ok(whole_writer(ctx, source, spec, true)?.finalize()?)
 }
 
 /// [`inflate_zlib_exact`] into an owned buffer.
@@ -334,15 +334,22 @@ pub fn inflate_zlib_exact_owned(
     source: View<'_>,
     spec: ExpandSpec,
 ) -> Result<Vec<u8>, ExactZlibError> {
-    Ok(filling_zlib_writer(ctx, source, spec)?.finalize_owned()?)
+    Ok(whole_writer(ctx, source, spec, true)?.finalize_owned()?)
 }
 
-fn filling_zlib_writer<'ctx, 'a>(
+fn whole_writer<'ctx, 'a>(
     ctx: &'ctx DecodeContext<'a>,
     source: View<'_>,
     spec: ExpandSpec,
+    zlib: bool,
 ) -> Result<ExpandWriter<'ctx, 'a>, ExactZlibError> {
-    let (writer, consumed) = inflate_zlib_writer(ctx, source, spec)?;
+    let (writer, consumed) = if zlib {
+        inflate_zlib_writer(ctx, source, spec)?
+    } else {
+        deflate_writer(ctx, source, spec, |error| {
+            CodecError::malformed(format_args!("invalid raw-DEFLATE member: {error}"))
+        })?
+    };
     member_fills(source.window(), consumed)?;
     Ok(writer)
 }
@@ -432,7 +439,7 @@ pub fn inflate_deflate<'a>(
     source: View<'_>,
     spec: ExpandSpec,
 ) -> Result<View<'a>, CodecError> {
-    whole_deflate_writer(ctx, source, spec)?.finalize()
+    whole_writer(ctx, source, spec, false)?.finalize()
 }
 
 /// Inflates a raw-DEFLATE member into an owned buffer without copying arena output.
@@ -441,38 +448,23 @@ pub fn inflate_deflate_owned(
     source: View<'_>,
     spec: ExpandSpec,
 ) -> Result<Vec<u8>, CodecError> {
-    whole_deflate_writer(ctx, source, spec)?.finalize_owned()
+    whole_writer(ctx, source, spec, false)?.finalize_owned()
 }
 
-fn whole_deflate_writer<'ctx, 'a>(
-    ctx: &'ctx DecodeContext<'a>,
-    source: View<'_>,
-    spec: ExpandSpec,
-) -> Result<ExpandWriter<'ctx, 'a>, CodecError> {
-    let (writer, exhausted) = deflate_writer(ctx, source, spec, |error| {
-        CodecError::malformed(format_args!("invalid raw-DEFLATE member: {error}"))
-    })?;
-    if !exhausted {
-        return Err(CodecError::Malformed(
-            "raw-DEFLATE member does not exhaust its declared input".into(),
-        ));
-    }
-    Ok(writer)
-}
-
-/// The expansion of the raw-DEFLATE member that starts at `source`, and
-/// whether it ends at the end of `source`. `invalid` states a stream error.
+/// The expansion of the raw-DEFLATE member that starts at `source`, and the
+/// compressed byte count consumed. `invalid` states a stream error.
 pub(crate) fn deflate_writer<'ctx, 'a>(
     ctx: &'ctx DecodeContext<'a>,
     source: View<'_>,
     spec: ExpandSpec,
     invalid: impl Fn(std::io::Error) -> CodecError,
-) -> Result<(ExpandWriter<'ctx, 'a>, bool), CodecError> {
+) -> Result<(ExpandWriter<'ctx, 'a>, usize), CodecError> {
     let mut decoder = DeflateDecoder::new(source.window());
     let mut writer = ctx.begin_expand(spec)?;
     write_chunks(&mut writer, |chunk| decoder.read(chunk).map_err(&invalid))?;
-    let whole = u64_from_index(source.window().len());
-    Ok((writer, decoder.total_in() == whole))
+    let consumed = usize::try_from(decoder.total_in())
+        .map_err(|_| CodecError::Malformed("raw-DEFLATE input overflow".into()))?;
+    Ok((writer, consumed))
 }
 
 /// Whether `source` starts with the GZIP signature
@@ -783,7 +775,7 @@ mod tests {
             assert!(matches!(
                 inflate_deflate(ctx, root, ExpandSpec::Exact(10)),
                 Err(CodecError::Malformed(message))
-                    if message == "raw-DEFLATE member does not exhaust its declared input"
+                    if message == "compressed member does not exhaust its declared input"
             ));
         });
     }

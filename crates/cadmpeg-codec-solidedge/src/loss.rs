@@ -59,6 +59,7 @@ pub(crate) enum SolidEdgeLossCode {
     ParameterValueUnread,
     ParameterExpressionUnread,
     ParameterLinkMismatch,
+    ParameterDiameterAssumed,
     FeatureStorageUnread,
     FeatureChainAssumed,
     FeatureLegacyOperandsAssumed,
@@ -108,6 +109,9 @@ pub(crate) enum SolidEdgeLossCode {
     FeatureProfileSideAssumed,
     FeatureOpenProfileSideUnread,
     FeatureOpenProfileSideAssumed,
+    FeatureBodyBoxAssumed,
+    FeatureOpenProfileClosureAssumed,
+    FeatureOpenProfileClosureUnread,
     FeatureKeyPointPickAssumed,
     FeatureKeyPointSidesAssumed,
     FeatureLimitPlanesAssumed,
@@ -175,6 +179,7 @@ pub(crate) enum SolidEdgeLossCode {
     SheetMetalContourThicknessAssumed,
     SheetMetalBendOperandUnread,
     SheetMetalCornerFieldUnread,
+    SheetMetalCornerUnstated,
     AssemblyRelationUnread,
     AssemblyOldRelationPrefixAssumed,
     AssemblyOldListAssumed,
@@ -418,6 +423,10 @@ impl SolidEdgeLossCode {
             Self::ParameterLinkMismatch => {
                 ("parameters.link-mismatch", LossTaxonomy::DecodeDiagnostic)
             }
+            Self::ParameterDiameterAssumed => (
+                "parameters.diameter-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::AssemblyCopyHeaderUnread => (
                 "assembly.copy-header-unread",
                 LossTaxonomy::MetadataNotTransferred,
@@ -512,6 +521,17 @@ impl SolidEdgeLossCode {
                 "feature.open-profile-side-assumed",
                 LossTaxonomy::DecodeDiagnostic,
             ),
+            Self::FeatureOpenProfileClosureAssumed => (
+                "feature.open-profile-closure-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::FeatureOpenProfileClosureUnread => (
+                "feature.open-profile-closure-unread",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::FeatureBodyBoxAssumed => {
+                ("feature.body-box-assumed", LossTaxonomy::DecodeDiagnostic)
+            }
             Self::FeatureProfileSideAssumed => (
                 "feature.profile-side-assumed",
                 LossTaxonomy::CarrierAxisInferred,
@@ -783,6 +803,10 @@ impl SolidEdgeLossCode {
             Self::SheetMetalCornerFieldUnread => (
                 "sheet-metal.corner-field-unread",
                 LossTaxonomy::RecordNotTyped,
+            ),
+            Self::SheetMetalCornerUnstated => (
+                "sheet-metal.corner-unstated",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::SheetMetalBendOperandUnread => (
                 "sheet-metal.bend-operand-unread",
@@ -1108,6 +1132,7 @@ mod tests {
             SolidEdgeLossCode::ParameterValueUnread,
             SolidEdgeLossCode::ParameterExpressionUnread,
             SolidEdgeLossCode::ParameterLinkMismatch,
+            SolidEdgeLossCode::ParameterDiameterAssumed,
             SolidEdgeLossCode::SketchRelationDisagrees,
             SolidEdgeLossCode::FeatureLoftCutoutAssumed,
             SolidEdgeLossCode::FeatureLoftProxySectionAssumed,

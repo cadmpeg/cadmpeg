@@ -310,7 +310,7 @@ fn cam_process_uses_setup_order_tool_references_and_canonical_rates() {
         technology["spindle"]["value"]["value"]["value"],
         speed["id"]
     );
-    let report = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(
         report
             .findings
@@ -545,7 +545,9 @@ fn cam_member_documents_keep_occurrence_identities() {
         assert_eq!(record.stream, path);
         assert_eq!(record.bytes.as_slice(), b"<tool-table/>");
     }
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().is_ok());
+    assert!(cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .unwrap()
+        .is_ok());
 }
 
 #[test]

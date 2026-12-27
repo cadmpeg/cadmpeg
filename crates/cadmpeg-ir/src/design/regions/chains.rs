@@ -108,7 +108,10 @@ pub fn path<K: Ord, O: Ord>(ends: &[[K; 2]], key: impl Fn(usize) -> O) -> Option
             links.rotate_right(1);
         }
     }
-    Some(Path { links, closed })
+    Some(Path {
+        links,
+        ..Path::new(closed)
+    })
 }
 
 /// The same chain run the other way, from its last curve to its first.

@@ -265,7 +265,7 @@ pub(super) fn read_thickness(
         return Ok(None);
     }
     let mode = match property(properties, "Mode") {
-        Some(_) => Some(required!(offset_mode(ctx, kind, properties)?)),
+        Some(_) => Some(required!(offset_mode(kind, properties))),
         None => None,
     };
     Ok(Some(ReadThickness {
@@ -279,41 +279,29 @@ pub(super) fn read_thickness(
         faces: ReadFaces::unresolved(links.selection(selection)),
         value,
         mode,
-        join: required!(offset_join(ctx, kind, properties)?),
+        join: required!(offset_join(kind, properties)),
         intersection: bool_property(ctx, properties, "Intersection")?,
         self_intersection: bool_property(ctx, properties, "SelfIntersection")?,
     }))
 }
 
-pub(super) fn offset_mode(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-) -> Result<Option<ReadOffsetMode>, CodecError> {
-    Ok(
-        match required!(enumeration_selector(ctx, properties, "Mode", 0)?) {
-            0 => Some(ReadOffsetMode::Skin),
-            1 => Some(ReadOffsetMode::Pipe),
-            2 if kind != "Part::Offset2D" => Some(ReadOffsetMode::RectoVerso),
-            _ => None,
-        },
-    )
+pub(super) fn offset_mode(kind: &str, properties: &[&PropertyRecord]) -> Option<ReadOffsetMode> {
+    match enumeration_selector(properties, "Mode", 0)? {
+        0 => Some(ReadOffsetMode::Skin),
+        1 => Some(ReadOffsetMode::Pipe),
+        2 if kind != "Part::Offset2D" => Some(ReadOffsetMode::RectoVerso),
+        _ => None,
+    }
 }
 
-pub(super) fn offset_join(
-    ctx: &DecodeContext<'_>,
-    kind: &str,
-    properties: &[&PropertyRecord],
-) -> Result<Option<ReadOffsetJoin>, CodecError> {
-    Ok(
-        match required!(enumeration_selector(ctx, properties, "Join", 0)?) {
-            0 => Some(ReadOffsetJoin::Arc),
-            1 if kind == "PartDesign::Thickness" => Some(ReadOffsetJoin::Intersection),
-            1 => Some(ReadOffsetJoin::Tangent),
-            2 => Some(ReadOffsetJoin::Intersection),
-            _ => None,
-        },
-    )
+pub(super) fn offset_join(kind: &str, properties: &[&PropertyRecord]) -> Option<ReadOffsetJoin> {
+    match enumeration_selector(properties, "Join", 0)? {
+        0 => Some(ReadOffsetJoin::Arc),
+        1 if kind == "PartDesign::Thickness" => Some(ReadOffsetJoin::Intersection),
+        1 => Some(ReadOffsetJoin::Tangent),
+        2 => Some(ReadOffsetJoin::Intersection),
+        _ => None,
+    }
 }
 
 pub(super) fn read_draft(

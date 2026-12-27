@@ -13,7 +13,7 @@ use cadmpeg_ir::math::planar::encloses;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
 
-use crate::design::geometry::{AtomicSketchRegion, ProfileGeometryWork};
+use crate::design::geometry::{signed_polygon_area, AtomicSketchRegion, ProfileGeometryWork};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
     AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalEdgeSample,
@@ -22,9 +22,8 @@ use cadmpeg_f3d_native::history_records::{
 };
 
 use super::{
-    changed_planes, face_outlines_cover_caps, oriented_loops, outlines_agree, polygon_area,
-    sample_regions, trimmed_selection, Agreement, Cap, HistoricalTopologyIndex, PlaneFrame,
-    Sampled,
+    changed_planes, face_outlines_cover_caps, oriented_loops, sample_regions, trimmed_selection,
+    Agreement, Cap, HistoricalTopologyIndex, NetOutline, PlaneFrame, RemovedScope, Sampled,
 };
 use crate::design::profile_select::ResolvedProfileSelection;
 use crate::design::profiles::SketchProfileRegion;
@@ -167,7 +166,7 @@ fn a_loop_whose_first_edge_is_stored_backwards_keeps_every_corner() {
             cap.loops[0]
         );
     }
-    assert!((polygon_area(&cap.loops[0]).abs() - 1.0).abs() < 1e-12);
+    assert!((signed_polygon_area(&cap.loops[0]).abs() - 1.0).abs() < 1e-12);
 }
 
 #[test]
@@ -256,7 +255,7 @@ fn an_edge_without_a_proven_carrier_is_read_from_its_samples() {
             1
         );
         assert!(matches!(cap.pieces[2], super::PlanarSegment::Line { .. }));
-        assert!((polygon_area(&cap.loops[0]).abs() - 1.0).abs() < 1e-12);
+        assert!((signed_polygon_area(&cap.loops[0]).abs() - 1.0).abs() < 1e-12);
     }
 
     let cap = face_cap_reading(
@@ -330,7 +329,7 @@ fn a_cap_edge_is_straight_when_its_ends_lie_at_its_stored_line() {
     ] {
         let cap = read(origin, rise).unwrap();
         assert!(matches!(cap.pieces[2], super::PlanarSegment::Line { .. }));
-        assert!((polygon_area(&cap.loops[0]).abs() - 1.0).abs() < 1e-12);
+        assert!((signed_polygon_area(&cap.loops[0]).abs() - 1.0).abs() < 1e-12);
     }
     for (origin, rise) in [
         ((1.0, 1.0), 2e-6),
@@ -394,7 +393,7 @@ fn a_closed_edge_is_a_circle_only_on_a_cylinder_about_the_cap_normal() {
     )
     .unwrap();
     let circle = std::f64::consts::PI * 4.0;
-    assert!((polygon_area(&cap.loops[0]).abs() - circle).abs() < 1e-2 * circle);
+    assert!((signed_polygon_area(&cap.loops[0]).abs() - circle).abs() < 1e-2 * circle);
     let [super::PlanarSegment::Arc {
         center,
         radius,
@@ -461,7 +460,7 @@ fn region(entities: &[SketchEntity], ranges: &[[f64; 2]]) -> AtomicSketchRegion 
             .map(|(entity, range)| boundary_use(entity, *range))
             .collect(),
         polyline: Vec::new(),
-        encloses_island: false,
+        holes: Some(Vec::new()),
         island_absence_assumed: false,
     }
 }
@@ -469,9 +468,32 @@ fn region(entities: &[SketchEntity], ranges: &[[f64; 2]]) -> AtomicSketchRegion 
 fn sampled(region: &AtomicSketchRegion, point: (f64, f64)) -> Vec<Sampled<'_>> {
     vec![Sampled {
         region,
-        point: Point2::new(point.0, point.1),
+        point: Some(Point2::new(point.0, point.1)),
         nested: Vec::new(),
     }]
+}
+
+/// The agreement of a cap with the outline that the `chosen` samples leave.
+fn agreement_of(
+    cap: &Cap,
+    samples: &[Sampled<'_>],
+    chosen: &[usize],
+    entities: &[SketchEntity],
+) -> Agreement {
+    let work = ProfileGeometryWork::new();
+    let net = NetOutline::of(samples, chosen, entities, &work, TOLERANCE);
+    super::outlines_agree(cap, &net, entities, &work, TOLERANCE, &ctx()).unwrap()
+}
+
+fn sampled_agrees(
+    cap: &Cap,
+    samples: &[Sampled<'_>],
+    chosen: &[usize],
+    entities: &[SketchEntity],
+) -> bool {
+    let work = ProfileGeometryWork::new();
+    let net = NetOutline::of(samples, chosen, entities, &work, TOLERANCE);
+    super::sampled_cap_outline_agrees(cap, &net, entities, &work, TOLERANCE, &ctx()).unwrap()
 }
 
 fn polygon(name: &str, corners: &[(f64, f64)]) -> Vec<SketchEntity> {
@@ -496,15 +518,7 @@ fn regions_and_cap_must_cover_each_others_outline() {
     let same = polygon("same", &unit_square_corners());
     let same_region = region(&same, &whole_lines);
     assert_eq!(
-        outlines_agree(
-            &cap,
-            &sampled(&same_region, (0.5, 0.5)),
-            &[0],
-            &same,
-            TOLERANCE,
-            &ctx()
-        )
-        .unwrap(),
+        agreement_of(&cap, &sampled(&same_region, (0.5, 0.5)), &[0], &same),
         Agreement::Exact
     );
 
@@ -515,15 +529,7 @@ fn regions_and_cap_must_cover_each_others_outline() {
     let shifted = polygon("shifted", &shifted_corners);
     let shifted_region = region(&shifted, &whole_lines);
     assert_eq!(
-        outlines_agree(
-            &cap,
-            &sampled(&shifted_region, (0.5, 0.5)),
-            &[0],
-            &shifted,
-            TOLERANCE,
-            &ctx()
-        )
-        .unwrap(),
+        agreement_of(&cap, &sampled(&shifted_region, (0.5, 0.5)), &[0], &shifted),
         Agreement::No
     );
 }
@@ -544,15 +550,7 @@ fn a_polygon_inscribed_in_a_small_circular_cap_does_not_match_it() {
     );
     let square_region = region(&square, &[[0.0, 1.0]; 4]);
     assert_eq!(
-        outlines_agree(
-            &cap,
-            &sampled(&square_region, (0.0, 0.0)),
-            &[0],
-            &square,
-            TOLERANCE,
-            &ctx()
-        )
-        .unwrap(),
+        agreement_of(&cap, &sampled(&square_region, (0.0, 0.0)), &[0], &square),
         Agreement::No
     );
 
@@ -560,15 +558,7 @@ fn a_polygon_inscribed_in_a_small_circular_cap_does_not_match_it() {
     for start in [0.0, 1.0] {
         let disc_region = region(&disc, &[[start, start + TAU]]);
         assert_eq!(
-            outlines_agree(
-                &cap,
-                &sampled(&disc_region, (0.0, 0.0)),
-                &[0],
-                &disc,
-                TOLERANCE,
-                &ctx()
-            )
-            .unwrap(),
+            agreement_of(&cap, &sampled(&disc_region, (0.0, 0.0)), &[0], &disc),
             Agreement::Exact
         );
     }
@@ -701,11 +691,12 @@ fn cut_selection(
         profile_work: work,
         ctx: &ctx,
     };
-    super::removed_profile_selection(
+    super::removed_regions(
         &window.sketch,
         resolution,
         (2, 1),
         Some(&super::ResolvedProfileSelection::Loops(vec![0])),
+        RemovedScope::StoredProfile,
     )
     .unwrap()
 }
@@ -822,15 +813,7 @@ fn a_curve_that_is_not_a_line_or_arc_agrees_with_its_cap_at_samples() {
     let agreement = |apex: f64| {
         let entities = [arch("half", apex), line("chord", (-2.0, 0.0), (2.0, 0.0))];
         let half = region(&entities, &[[0.0, 1.0], [0.0, 1.0]]);
-        outlines_agree(
-            &cap,
-            &sampled(&half, (0.0, 0.5)),
-            &[0],
-            &entities,
-            TOLERANCE,
-            &ctx(),
-        )
-        .unwrap()
+        agreement_of(&cap, &sampled(&half, (0.0, 0.5)), &[0], &entities)
     };
     assert_eq!(agreement(1.0), Agreement::Sampled);
     assert_eq!(agreement(1.5), Agreement::No);
@@ -897,30 +880,46 @@ fn a_cut_whose_regions_use_curves_outside_the_stored_profile_takes_the_proven_re
         ctx: &ctx,
     };
     let current = super::ResolvedProfileSelection::Loops(vec![0]);
-    assert!(
-        super::removed_regions_beyond_profile(&window.sketch, resolution, (2, 1), None)
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        super::removed_profile_selection(&window.sketch, resolution, (2, 1), Some(&current),)
-            .unwrap()
-            .is_none()
-    );
-    let Some(super::ResolvedProfileSelection::Regions(regions)) =
-        super::removed_regions_beyond_profile(&window.sketch, resolution, (2, 1), Some(&current))
-            .unwrap()
-    else {
+    assert!(super::removed_regions(
+        &window.sketch,
+        resolution,
+        (2, 1),
+        None,
+        RemovedScope::BeyondProfile
+    )
+    .unwrap()
+    .is_none());
+    assert!(super::removed_regions(
+        &window.sketch,
+        resolution,
+        (2, 1),
+        Some(&current),
+        RemovedScope::StoredProfile
+    )
+    .unwrap()
+    .is_none());
+    let Some(super::ResolvedProfileSelection::Regions(regions)) = super::removed_regions(
+        &window.sketch,
+        resolution,
+        (2, 1),
+        Some(&current),
+        RemovedScope::BeyondProfile,
+    )
+    .unwrap() else {
         panic!("the removed opening");
     };
     assert_eq!(regions.len(), 1);
     let as_region = super::ResolvedProfileSelection::Regions(vec![
         crate::design::profiles::SketchProfileRegion::loops(0, Vec::new()).unwrap(),
     ]);
-    let Some(super::ResolvedProfileSelection::Regions(from_region)) =
-        super::removed_regions_beyond_profile(&window.sketch, resolution, (2, 1), Some(&as_region))
-            .unwrap()
-    else {
+    let Some(super::ResolvedProfileSelection::Regions(from_region)) = super::removed_regions(
+        &window.sketch,
+        resolution,
+        (2, 1),
+        Some(&as_region),
+        RemovedScope::BeyondProfile,
+    )
+    .unwrap() else {
         panic!("the removed opening from a whole-loop region reading");
     };
     assert_eq!(from_region, regions);
@@ -1157,18 +1156,17 @@ fn region_sampler_finds_a_band_between_grid_points() {
     let ring = |polyline| AtomicSketchRegion {
         boundary: Vec::new(),
         polyline,
-        encloses_island: false,
+        holes: Some(Vec::new()),
         island_absence_assumed: false,
     };
     let regions = [ring(square(0.0, 100.0)), ring(square(1.0, 99.0))];
-    let sampled = sample_regions(&regions, TOLERANCE, &ProfileGeometryWork::new())
-        .expect("each region has a point");
+    let sampled = sample_regions(&regions, TOLERANCE, &ProfileGeometryWork::new());
     assert_eq!(sampled[0].nested, vec![1]);
-    let point = sampled[0].point;
+    let point = sampled[0].point.expect("a clear interior point");
     let in_frame = |p: f64| (0.0..1.0).contains(&p) || (99.0..100.0).contains(&p);
     assert!((0.0..=100.0).contains(&point.u) && (0.0..=100.0).contains(&point.v));
     assert!(in_frame(point.u) || in_frame(point.v));
-    let inner = sampled[1].point;
+    let inner = sampled[1].point.expect("a clear interior point");
     assert!((1.0..=99.0).contains(&inner.u) && (1.0..=99.0).contains(&inner.v));
 }
 
@@ -1180,18 +1178,14 @@ fn a_narrow_region_with_a_clear_interior_point_keeps_its_certified_outline() {
     let mut atomic = region(&entities, &[[0.0, 1.0]; 4]);
     atomic.polyline = corners.iter().map(|&(u, v)| Point2::new(u, v)).collect();
     let regions = [atomic];
-    let samples = sample_regions(&regions, TOLERANCE, &ProfileGeometryWork::new())
-        .expect("an interior point clear of the boundary");
-    let point = samples[0].point;
+    let samples = sample_regions(&regions, TOLERANCE, &ProfileGeometryWork::new());
+    let point = samples[0].point.expect("a clear interior point");
     assert!(point.u > TOLERANCE && point.u < 1.0 - TOLERANCE);
     assert!(point.v > TOLERANCE && point.v < width - TOLERANCE);
     let mut topology = loop_topology(&corners, &[(0, 1), (1, 2), (2, 3), (3, 0)]);
     straight_carriers(&mut topology);
     let cap = face_cap(&xy_frame(), &topology, CAP, TOLERANCE).unwrap();
-    let agreement = crate::test_support::with_decode_context(|ctx| {
-        outlines_agree(&cap, &samples, &[0], &entities, TOLERANCE, ctx)
-    })
-    .unwrap();
+    let agreement = agreement_of(&cap, &samples, &[0], &entities);
     assert!(matches!(agreement, Agreement::Exact));
 }
 
@@ -1209,7 +1203,7 @@ fn selected_nested_interiors_without_a_hole_stay_native() {
         .map(|(u, v)| Point2::new(*u, *v))
         .collect();
     let regions = [outer, inner];
-    let mut sampled = sample_regions(&regions, TOLERANCE, &ProfileGeometryWork::new()).unwrap();
+    let mut sampled = sample_regions(&regions, TOLERANCE, &ProfileGeometryWork::new());
     let Some(ResolvedProfileSelection::Regions(selected)) =
         trimmed_selection(&sampled, &[0, 1], TOLERANCE)
     else {
@@ -1262,3 +1256,129 @@ fn scan_bands_include_the_seam_and_the_edge_between_groups() {
 }
 
 mod arrangement;
+
+/// The halves of the unit square on both sides of a line at u = 0.5, which the
+/// second half traces over `range`, against it when `opposite`.
+fn halves_agree_with_the_square(range: [f64; 2], opposite: bool) -> bool {
+    let entities = [
+        line("bottom", (0.0, 0.0), (1.0, 0.0)),
+        line("right", (1.0, 0.0), (1.0, 1.0)),
+        line("top", (1.0, 1.0), (0.0, 1.0)),
+        line("left", (0.0, 1.0), (0.0, 0.0)),
+        line("middle", (0.5, 0.0), (0.5, 1.0)),
+    ];
+    let use_ = |index: usize, range, reversed| SketchProfileBoundaryUse {
+        reversed,
+        ..boundary_use(&entities[index], range)
+    };
+    let half = |boundary| AtomicSketchRegion {
+        boundary,
+        ..region(&[], &[])
+    };
+    let regions = [
+        half(vec![
+            use_(0, [0.0, 0.5], false),
+            use_(4, [0.0, 1.0], false),
+            use_(2, [0.5, 1.0], false),
+            use_(3, [0.0, 1.0], false),
+        ]),
+        half(vec![
+            use_(0, [0.5, 1.0], false),
+            use_(1, [0.0, 1.0], false),
+            use_(2, [0.0, 0.5], false),
+            use_(4, range, opposite),
+        ]),
+    ];
+    let cap = face_cap_reading(
+        &xy_frame(),
+        &square_with_unproven_edge(None),
+        CAP,
+        TOLERANCE,
+    )
+    .unwrap();
+    let mut halves = sampled(&regions[0], (0.25, 0.5));
+    halves.extend(sampled(&regions[1], (0.75, 0.5)));
+    sampled_agrees(&cap, &halves, &[0, 1], &entities)
+}
+
+#[test]
+fn a_shared_edge_cancels_at_a_signed_zero_and_within_the_tolerance() {
+    for range in [[0.0, 1.0], [-0.0, 1.0], [1.0e-15, 1.0]] {
+        assert!(halves_agree_with_the_square(range, true), "{range:?}");
+    }
+    assert!(halves_agree_with_the_square([1.0, -0.0], false));
+}
+
+#[test]
+fn two_uses_of_an_edge_in_one_direction_stay_on_the_outline() {
+    assert!(!halves_agree_with_the_square([0.0, 1.0], false));
+    assert!(!halves_agree_with_the_square([1.0, 0.0], true));
+}
+
+#[test]
+fn a_region_without_an_interior_point_leaves_the_other_regions_sampled() {
+    let ring = |corners: &[(f64, f64)]| AtomicSketchRegion {
+        polyline: corners.iter().map(|&(u, v)| Point2::new(u, v)).collect(),
+        ..region(&[], &[])
+    };
+    let regions = [
+        ring(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]),
+        ring(&[(20.0, 0.0), (30.0, 0.0), (30.0, 0.5 * TOLERANCE)]),
+    ];
+    let sampled = sample_regions(&regions, TOLERANCE, &ProfileGeometryWork::new());
+    assert_eq!(
+        sampled
+            .iter()
+            .map(|entry| entry.point.is_some())
+            .collect::<Vec<_>>(),
+        [true, false]
+    );
+}
+
+#[test]
+fn a_region_borders_another_whichever_way_their_shared_edge_is_stored() {
+    let entities = [
+        line("shared", (0.0, 0.0), (1.0, 0.0)),
+        line("other", (0.0, 0.0), (0.0, 1.0)),
+    ];
+    let regions = [
+        region(&entities[..1], &[[0.0, 1.0]]),
+        region(&entities[..1], &[[1.0, -0.0]]),
+        region(&entities[..1], &[[1.0, 2.0]]),
+        region(&entities[1..], &[[0.0, 1.0]]),
+    ];
+    let mut samples: Vec<_> = regions
+        .iter()
+        .flat_map(|region| sampled(region, (0.5, 0.5)))
+        .collect();
+    let shares = |samples: &[Sampled<'_>], other| super::share_a_piece(samples, &[0], &[other]);
+    assert!(shares(&samples, 1));
+    assert!(!shares(&samples, 2) && !shares(&samples, 3));
+    samples[0].nested = vec![3];
+    assert!(shares(&samples, 3));
+}
+
+#[test]
+fn an_overlap_between_two_heights_of_many_is_found() {
+    let levels = 0..=600;
+    let point = |u, level: i32| Point2::new(u, f64::from(level));
+    let mut left = vec![point(-1.0, 600), point(-1.0, 0)];
+    left.extend(levels.clone().map(|level| point(0.0, level)));
+    let right = |bump: Option<i32>| {
+        let mut ring = vec![point(1.0, 0), point(1.0, 600)];
+        for level in levels.clone().rev() {
+            if bump == Some(level) {
+                ring.extend([point(-0.5, level + 1), point(-0.5, level)]);
+            }
+            ring.push(point(0.0, level));
+        }
+        ring
+    };
+    let disjoint = |right: &[Point2]| {
+        super::overlap::interiors_are_disjoint(&[vec![&left], vec![right]], &[], TOLERANCE)
+    };
+    assert!(disjoint(&right(None)));
+    for bump in [300, 301] {
+        assert!(!disjoint(&right(Some(bump))), "{bump}");
+    }
+}

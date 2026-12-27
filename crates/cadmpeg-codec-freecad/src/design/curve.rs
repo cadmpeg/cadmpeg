@@ -161,17 +161,13 @@ pub(super) fn read_helix(
             Some(degrees) => Some(required!(Angle::new(degrees.get().to_radians()))),
             None => None,
         };
-        let left_handed = match required!(super::enumeration_selector(
-            ctx,
-            properties,
-            "LocalCoord",
-            0
-        )?) {
+        let left_handed = match required!(super::enumeration_selector(properties, "LocalCoord", 0))
+        {
             0 => false,
             1 => true,
             _ => return Ok(None),
         };
-        let corrected = match required!(super::enumeration_selector(ctx, properties, "Style", 0)?) {
+        let corrected = match required!(super::enumeration_selector(properties, "Style", 0)) {
             _ if crate::native::property(properties, "Style").is_none() => None,
             0 => Some(false),
             1 => Some(true),
@@ -253,7 +249,7 @@ pub(super) fn read_projection(
     if support.links().len() != 1 {
         return Ok(None);
     }
-    let mode = match required!(super::enumeration_selector(ctx, properties, "Mode", 0)?) {
+    let mode = match required!(super::enumeration_selector(properties, "Mode", 0)) {
         _ if crate::native::property(properties, "Mode").is_none() => None,
         0 => Some(ReadProjectionMode::All),
         1 => Some(ReadProjectionMode::Faces),
