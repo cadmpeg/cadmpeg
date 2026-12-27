@@ -763,19 +763,39 @@ fn a_part_without_work_for_the_step_stays_in_the_picked_region() {
 }
 
 #[test]
-fn a_part_without_a_read_face_on_both_sides_refuses_its_region() {
-    assert_eq!(cut_part(&[]), None);
+fn one_side_shows_a_part_without_work_for_the_step() {
+    assert_eq!(cut_part(&[]), Some(middle_cell()));
     for face in open_strip() {
-        assert_eq!(cut_part(&[face]), None);
+        assert_eq!(cut_part(&[face]), Some(middle_cell()));
     }
-    for face in [14_000, 14_001] {
+    for (faces, expected) in [
+        (14_000..=14_000, Some(middle_cell())),
+        (14_001..=14_001, Some(middle_cell())),
+        (14_000..=14_001, None),
+    ] {
         let [full, open] =
-            part_of_the_middle(2.0, &solid_strip()).map(|body| without_senses(body, face..=face));
+            part_of_the_middle(2.0, &solid_strip()).map(|body| without_senses(body, faces.clone()));
         assert_eq!(
             picked_from([open, full], DesignExtrudeOperation::Join),
-            None
+            expected,
+            "{faces:?}"
         );
     }
+}
+
+/// Beyond the last face is air, which a Join would fill.
+#[test]
+fn a_part_without_a_face_under_it_refuses_the_region_of_a_join() {
+    let [full, open] = part_of_the_middle(2.0, &[block(15, [1.8, 2.0], 12.0, 14.0)])
+        .map(|body| without_senses(body, 15_000..=15_000));
+    assert_eq!(
+        picked_from([open, full], DesignExtrudeOperation::Join),
+        None
+    );
+}
+
+#[test]
+fn sides_that_disagree_refuse_a_part_without_work_for_the_step() {
     for face in [14_001, 15_000] {
         let states = part_of_the_middle(5.0, &open_strip()).map(|body| turned(body, face));
         assert_eq!(picked_from(states, DesignExtrudeOperation::Cut), None);
@@ -789,7 +809,7 @@ fn a_part_without_a_read_face_on_both_sides_refuses_its_region() {
 /// The nearest read faces of both strips are at -2 and 12, and the step reaches
 /// from 0 to 5.
 #[test]
-fn an_unread_face_between_the_read_faces_refuses_its_region() {
+fn an_unread_face_in_the_reach_refuses_its_region() {
     let shown = |hidden| {
         let cut = part_of_the_middle_under(hidden, 5.0, &open_strip());
         let [full, open] = part_of_the_middle_under(hidden, 2.0, &solid_strip());
@@ -802,10 +822,8 @@ fn an_unread_face_between_the_read_faces_refuses_its_region() {
     for hidden in [
         [2.4, 2.6],
         [2.5, 2.5],
-        [-1.5, -1.0],
-        [7.0, 8.0],
-        [-3.0, -1.0],
-        [11.0, 13.0],
+        [-1.0, 1.0],
+        [4.0, 8.0],
         [-9.0, 19.0],
     ] {
         assert_eq!(shown(hidden), [None, None], "{hidden:?}");
@@ -815,8 +833,12 @@ fn an_unread_face_between_the_read_faces_refuses_its_region() {
         [13.0, 14.0],
         [-3.0, -2.0],
         [12.0, 13.0],
-        [-3.0, -2.0 + within],
-        [12.0 - within, 13.0],
+        [-3.0, -1.0],
+        [11.0, 13.0],
+        [-1.5, -1.0],
+        [7.0, 8.0],
+        [-1.0, within],
+        [5.0 - within, 7.0],
     ] {
         assert_eq!(
             shown(hidden),
@@ -824,6 +846,40 @@ fn an_unread_face_between_the_read_faces_refuses_its_region() {
             "{hidden:?}"
         );
     }
+}
+
+/// The ends of the strip next to the reach, at -1 and 7, are not read.
+#[test]
+fn unread_faces_on_both_sides_of_the_reach_refuse_its_region() {
+    let states = |outer, rest: &[Block], hidden: [i64; 2]| {
+        part_of_the_middle(outer, rest).map(|mut topology| {
+            topology
+                .surface_planes
+                .retain(|plane| !hidden.contains(&(plane.surface - 300)));
+            for (entity, height) in hidden.into_iter().zip([-1.0, 7.0]) {
+                topology.face_envelopes.push(AsmHistoricalEnvelope {
+                    entity,
+                    boundary: Vec::new(),
+                    low: Point3::new(1.8, 0.0, height),
+                    high: Point3::new(2.0, 1.0, height),
+                });
+            }
+            topology
+        })
+    };
+    let mut solid = open_strip();
+    solid.push(block(16, [1.8, 2.0], -1.0, 7.0));
+    let cut = states(5.0, &solid, [16_000, 16_001]);
+    assert_eq!(picked_from(cut, DesignExtrudeOperation::Cut), None);
+    let open = [
+        block(14, [1.8, 2.0], -2.0, -1.0),
+        block(15, [1.8, 2.0], 7.0, 12.0),
+    ];
+    let [full, open] = states(2.0, &open, [14_001, 15_000]);
+    assert_eq!(
+        picked_from([open, full], DesignExtrudeOperation::Join),
+        None
+    );
 }
 
 const LOOSE_EDGE: i64 = 16_504;
@@ -888,29 +944,31 @@ fn the_box_of_an_edge_read_from_samples_bounds_where_its_plane_can_lie() {
     }
 }
 
-/// The face under or above the reach has a short edge across the strip that is
+/// A face under or above the reach has a short edge across the strip that is
 /// read from samples and has no box, so the face can end before the point.
 #[test]
-fn a_nearest_face_with_a_loose_edge_refuses_a_part_without_work_for_the_step() {
+fn nearest_faces_with_loose_edges_refuse_a_part_without_work_for_the_step() {
     let near = |v, height| Point3::new(1.9, v, height);
-    for (edge, interior) in [
-        (14_504, near(0.01, -2.0)),
-        (14_506, near(0.99, -2.0)),
-        (15_501, near(0.99, 12.0)),
-        (15_503, near(0.01, 12.0)),
-    ] {
+    let under = [(14_504, near(0.01, -2.0)), (14_506, near(0.99, -2.0))];
+    let above = [(15_501, near(0.99, 12.0)), (15_503, near(0.01, 12.0))];
+    let shown = |edges: &[(i64, Point3)]| {
         let states = part_of_the_middle(5.0, &open_strip()).map(|mut topology| {
-            topology.curve_axes.retain(|axis| axis.curve != edge + 100);
-            topology
-                .edge_samples
-                .push(edge_sample(edge, interior, None));
+            for (edge, interior) in edges {
+                topology.curve_axes.retain(|axis| axis.curve != edge + 100);
+                topology
+                    .edge_samples
+                    .push(edge_sample(*edge, *interior, None));
+            }
             topology
         });
-        assert_eq!(
-            picked_from(states, DesignExtrudeOperation::Cut),
-            None,
-            "edge {edge}"
-        );
+        picked_from(states, DesignExtrudeOperation::Cut)
+    };
+    for low in under {
+        assert_eq!(shown(&[low]), Some(middle_cell()), "{low:?}");
+        for high in above {
+            assert_eq!(shown(&[high]), Some(middle_cell()), "{high:?}");
+            assert_eq!(shown(&[low, high]), None, "{low:?} {high:?}");
+        }
     }
 }
 
