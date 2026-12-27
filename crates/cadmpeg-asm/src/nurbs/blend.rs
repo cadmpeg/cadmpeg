@@ -32,6 +32,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveI64;
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FiniteVector3;
 
 const UNSET_VARIABLE_BLEND_TANGENT: f64 = 1.0e37;
@@ -76,6 +77,7 @@ pub(super) fn cyl_spl_sur(
             }
             _ => return None,
         };
+        let interval = IncreasingParameterInterval::new(interval)?.endpoints();
         let direction = cur.take_vector3()?;
         let native_position = cur.take_position()?;
         let RevisionSurfaceTail {
@@ -154,7 +156,7 @@ struct CompactExtrusion {
 
 fn compact_extrusion(cur: &mut Cur<'_>) -> Option<CompactExtrusion> {
     Some(CompactExtrusion {
-        interval: [cur.take_f64()?, cur.take_f64()?],
+        interval: IncreasingParameterInterval::new([cur.take_f64()?, cur.take_f64()?])?.endpoints(),
         direction: cur.take_vector3()?,
         native_position: cur.take_position()?,
     })

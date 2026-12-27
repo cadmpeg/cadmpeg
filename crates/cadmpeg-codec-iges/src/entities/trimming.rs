@@ -722,7 +722,7 @@ fn procedural_pcurve_parameter_map(
         ProceduralSurfaceDefinition::Extrusion(definition_payload) => {
             let stated = definition_payload
                 .parameter_interval()
-                .map(cadmpeg_ir::units::FiniteVector::get);
+                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
             if let Some(interval) = directrix_file_interval(directrix_is_line, stated) {
                 u_map = affine_parameter_map(interval, carrier_interval)?;
             }

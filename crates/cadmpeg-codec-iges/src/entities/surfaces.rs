@@ -46,7 +46,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -2323,13 +2323,14 @@ pub(super) fn project(
                 },
                 source_object: Some(source_object(entry)?),
             });
-            let parameter_interval = FiniteVector::new(source_interval).ok_or_else(|| {
-                CodecError::malformed(
-                    cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
-                        "Extrusion.parameter_interval is not finite",
-                    ),
-                )
-            })?;
+            let parameter_interval =
+                IncreasingParameterInterval::new(source_interval).ok_or_else(|| {
+                    CodecError::malformed(
+                        cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
+                            "Extrusion.parameter_interval must be finite and strictly increasing",
+                        ),
+                    )
+                })?;
             let bounds = RecordBounds::try_new([
                 Some(carrier_interval[0]),
                 Some(carrier_interval[1]),
@@ -2484,13 +2485,14 @@ pub(super) fn project(
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
             source_object: Some(source_object(entry)?),
         });
-        let parameter_interval = FiniteVector::new(source_interval).ok_or_else(|| {
-            CodecError::malformed(
-                cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
-                    "Extrusion.parameter_interval is not finite",
-                ),
-            )
-        })?;
+        let parameter_interval =
+            IncreasingParameterInterval::new(source_interval).ok_or_else(|| {
+                CodecError::malformed(
+                    cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
+                        "Extrusion.parameter_interval must be finite and strictly increasing",
+                    ),
+                )
+            })?;
         let directrix_bounds = if entry.transform == 0 {
             carrier_interval
         } else {
