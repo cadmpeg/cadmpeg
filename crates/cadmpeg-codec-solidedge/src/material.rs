@@ -6,6 +6,10 @@
 //! §15.1 stores the density. A mass and a volume that `PartsLiteData` stores
 //! are the check of that density.
 
+use std::collections::BTreeMap;
+
+use cadmpeg_container::property_set::frame::{PropertySetStream, Section};
+use cadmpeg_container::property_set::value::{Value, ValueHeader, CODE_PAGE_UTF16, VT_LPWSTR};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::AppearanceTarget;
@@ -20,10 +24,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
 
 use crate::container::DocStreams;
-use crate::layout::{
-    material_property_entry as entry, material_section_header as section,
-    material_set_header as header,
-};
+use crate::layout::material_set_header as header;
 use crate::loss::SolidEdgeLossCode;
 use crate::sheet_metal;
 
@@ -47,8 +48,7 @@ const PROPERTIES: [(u32, &str); 11] = [
     (31, "Elongation"),
 ];
 /// The property type of an IEEE 754 binary64 value.
-const TYPE_REAL: u32 = 5;
-const TYPE_TEXT: u32 = 31;
+const TYPE_REAL: u16 = 5;
 
 const UNIT_MASS: u32 = 3;
 const UNIT_VOLUME: u32 = 56;
@@ -134,70 +134,81 @@ fn variable(bytes: &[u8], name: &str, unit: u32) -> Option<f64> {
     values.next().is_none().then_some(value)
 }
 
-fn property_set(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Stored, String> {
-    let truncated = || "the property set is truncated".to_owned();
-    if View::u16_le_at(bytes, header::BYTE_ORDER) != Some(header::BYTE_ORDER_VALUE) {
-        return Err("the stream has no property-set byte-order mark".into());
+fn property_set(
+    ctx: &DecodeContext<'_>,
+    stream: View<'_>,
+) -> Result<Result<Stored, String>, CodecError> {
+    let parsed = match PropertySetStream::read(stream) {
+        Ok(parsed) => parsed,
+        Err(fault) => return Ok(Err(fault.reason().to_owned())),
+    };
+    let Some(first) = parsed.sections().next() else {
+        return Ok(Err("the property set has no sections".into()));
+    };
+    if first.fmtid != header::FORMAT_IDENTIFIER_VALUE {
+        return Ok(Err("the first section is not the material section".into()));
     }
-    let format = bytes
-        .get(header::FORMAT_IDENTIFIER..header::SECTION_OFFSET)
-        .ok_or_else(truncated)?;
-    if format != header::FORMAT_IDENTIFIER_VALUE {
-        return Err("the first section is not the material section".into());
-    }
-    let start = View::u32_le_at(bytes, header::SECTION_OFFSET)
-        .and_then(|offset| usize::try_from(offset).ok())
-        .ok_or_else(truncated)?;
-    let stored = bytes.get(start..).ok_or_else(truncated)?;
-    let count = View::u32_le_at(stored, section::COUNT)
-        .and_then(|count| usize::try_from(count).ok())
-        .ok_or_else(truncated)?;
-    let entries = stored.get(section::LEN..).ok_or_else(truncated)?;
-    if count > entries.len() / entry::LEN {
-        return Err(truncated());
-    }
-    let mut found = Stored::default();
-    let mut named = false;
-    for record in entries.chunks_exact(entry::LEN).take(count) {
-        let id = View::u32_le_at(record, entry::ID).ok_or_else(truncated)?;
-        let at = View::u32_le_at(record, entry::VALUE_OFFSET)
-            .and_then(|offset| usize::try_from(offset).ok())
-            .ok_or_else(truncated)?;
-        if id == NAME {
-            let Some(AttributeValue::String(name)) = value(ctx, stored, at) else {
-                return Err("the material name does not read".into());
-            };
-            found.name = name;
-            named = true;
-        } else if let Some((_, name)) = PROPERTIES.iter().find(|(known, _)| *known == id) {
-            match value(ctx, stored, at) {
-                Some(value) => found.properties.push((id, *name, value)),
-                None => found.unread.push(*name),
+    let section = match Section::read(stream, first.offset) {
+        Ok(section) => section,
+        Err(fault) => return Ok(Err(fault.reason().to_owned())),
+    };
+    let slots = match section.slots(ctx) {
+        Ok(slots) => slots,
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(error) => return Ok(Err(error.to_string())),
+    };
+    let mut name: Option<String> = None;
+    let mut name_count = 0_usize;
+    let mut entries: BTreeMap<u32, (&'static str, Option<AttributeValue>)> = BTreeMap::new();
+    for slot in slots.iter() {
+        if slot.id == NAME {
+            name_count += 1;
+            if name_count > 1 {
+                return Ok(Err(
+                    "the property set lists the material name more than once".into(),
+                ));
             }
+            let Some(AttributeValue::String(text)) = value(slot.view) else {
+                return Ok(Err("the material name does not read".into()));
+            };
+            name = Some(text);
+        } else if let Some((_, prop_name)) = PROPERTIES.iter().find(|(known, _)| *known == slot.id)
+        {
+            let decoded = value(slot.view);
+            entries
+                .entry(slot.id)
+                .and_modify(|(_, existing)| *existing = None)
+                .or_insert((*prop_name, decoded));
         }
     }
-    if named {
-        Ok(found)
-    } else {
-        Err("the property set stores no material name".into())
+    let Some(name) = name else {
+        return Ok(Err("the property set stores no material name".into()));
+    };
+    let mut found = Stored {
+        name,
+        properties: Vec::new(),
+        unread: Vec::new(),
+    };
+    for (id, (prop_name, decoded)) in entries {
+        match decoded {
+            Some(value) => found.properties.push((id, prop_name, value)),
+            None => found.unread.push(prop_name),
+        }
     }
+    Ok(Ok(found))
 }
 
-fn value(ctx: &DecodeContext<'_>, section: &[u8], at: usize) -> Option<AttributeValue> {
-    let content = section.get(at.checked_add(4)?..)?;
-    match View::u32_le_at(section, at)? {
-        TYPE_REAL => View::f64_le_at(content, 0).and_then(AttributeValue::float),
-        TYPE_TEXT => {
-            let units = usize::try_from(View::u32_le_at(content, 0)?).ok()?;
-            ctx.utf16le_text(
-                content.get(4..)?,
-                units,
-                true,
-                "Solid Edge material property",
-            )
-            .ok()
-            .map(AttributeValue::String)
-        }
+fn value(mut slot: View<'_>) -> Option<AttributeValue> {
+    let header = ValueHeader::read_padded(&mut slot).ok()?;
+    match header.type_code {
+        TYPE_REAL => match Value::read(&mut slot, header.type_code, CODE_PAGE_UTF16).ok()? {
+            Value::Float(real) => AttributeValue::float(real),
+            _ => None,
+        },
+        VT_LPWSTR => match Value::read(&mut slot, header.type_code, CODE_PAGE_UTF16).ok()? {
+            Value::Text(text) => text.decode().ok().map(AttributeValue::String),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -237,7 +248,7 @@ pub(crate) fn project<'a>(
         return Ok(Untyped::default());
     };
     let stored = match member.open(ctx, stream) {
-        Ok(stream) => property_set(ctx, stream.window()),
+        Ok(stream) => property_set(ctx, stream)?,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(error) => Err(error.to_string()),
     }

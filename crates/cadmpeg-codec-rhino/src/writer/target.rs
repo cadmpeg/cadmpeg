@@ -63,7 +63,7 @@ pub(crate) fn plan(
     };
     let ir = complete.as_ref().unwrap_or(source);
     let mut bytes = Vec::new();
-    let recovered = cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(ir, ctx)?;
+    let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(ir, ctx)?;
     let written = super::write(&recovered.document, version, &unjoined, ctx, &mut bytes)?;
     let withheld_meshes = super::withheld_display_meshes(ir);
     let written_meshes = || {

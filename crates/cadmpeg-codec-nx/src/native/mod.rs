@@ -9,7 +9,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::AnnotationBuilder;
 
-use crate::decode::Scan;
+use crate::scan::Scan;
 
 mod assembly_children;
 pub(crate) use attach::expressions::expression_parameter_id;

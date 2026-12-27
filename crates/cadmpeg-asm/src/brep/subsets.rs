@@ -8,7 +8,7 @@
 //! subset runs on its local parameter, which is 0 at its first trim and runs in
 //! its sense.
 
-use super::FastMap;
+use crate::fast_hash::FastMap;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};

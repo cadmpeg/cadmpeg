@@ -31,12 +31,14 @@ use super::operands::is_stateless;
 use super::operations::{self, Stated};
 use super::selections::{self, Home, Homes, Place, Reach};
 use super::tree::{BooleanTools, Evidence, Item, Set, SetKind, Tree};
-use super::{classes, is_inactive_bypass, sketches, Records, StaleRecords};
+use super::{is_inactive_bypass, sketches, Records, StaleRecords};
+use crate::classes;
 use crate::ids::neutral_history_id;
 use crate::loss::CatiaLossCode;
+use crate::native::member_feature_id;
 use crate::native::named_records::NamedRecords;
 use crate::operation::{Operation, Pick, Record as OperationRecord, ToolBody};
-use crate::sketch::record::{ConstraintRecord, SketchRecord};
+use crate::sketch_record::{ConstraintRecord, SketchRecord};
 
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
@@ -977,15 +979,4 @@ fn feature(
 fn design_container_id(native_id: &str) -> Result<ContainerId, CodecError> {
     neutral_history_id(native_id, &cadmpeg_ir::identity_component!("container"))
         .map(ContainerId::from)
-}
-
-pub(crate) fn member_feature_id(
-    graph_offset: u64,
-    entity_id: u32,
-) -> Result<FeatureId, CodecError> {
-    neutral_history_id(
-        &crate::native::design_object_id(graph_offset, entity_id),
-        &cadmpeg_ir::identity_component!("feature"),
-    )
-    .map(FeatureId::from)
 }

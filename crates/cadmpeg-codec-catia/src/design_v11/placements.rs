@@ -13,13 +13,14 @@ use cadmpeg_ir::design::construction::{AxisValue, CurveValue, FrameValue, PlaneV
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use super::classes;
 use super::dimensions::scalar_kind;
+use crate::classes;
 use crate::container::scene_tree::Symbol;
 use crate::families::stored_elements::StoredElement;
 use crate::native::named_records::{NamedRecord, NamedRecords};
 use crate::operation::{Curve, Operation, PrincipalPlane, ScalarKind};
-use crate::sketch::record::SketchFrame;
+use crate::operation::{FrameAt, LineAt, Placed, PlaneAt};
+use crate::sketch_record::SketchFrame;
 
 // resource-cap: MAX_DEFINITION_DEPTH = 2
 const MAX_DEFINITION_DEPTH: usize = 64;
@@ -27,34 +28,6 @@ const INTERSECTION: &str = "GSMIntersect";
 const MODEL_RESOLUTION_MM: f64 = 1e-3;
 /// The fraction that is the same from each end.
 const HALF_WAY: f64 = 0.5;
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Placed {
-    Point(Vector3),
-    Plane(PlaneAt),
-    Frame(FrameAt),
-    Line(LineAt),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct PlaneAt {
-    pub(crate) origin: Vector3,
-    pub(crate) normal: UnitVector3,
-    pub(crate) x_axis: UnitVector3,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct FrameAt {
-    pub(crate) origin: Vector3,
-    pub(crate) axes: [UnitVector3; 3],
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct LineAt {
-    pub(crate) origin: Vector3,
-    pub(crate) direction: UnitVector3,
-    pub(crate) ends: Option<[Vector3; 2]>,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Position {

@@ -15,32 +15,22 @@ use super::knit::{
 };
 use super::selections::{feature_face_selection, generated_entity_refs};
 use crate::container::ContainerScan;
-use crate::decode::analytic::equations::PlaneEquation;
+use crate::decode::analytic::pcurves::NamedSurfaces;
 use crate::decode::operation::{Faces, ThickenSide};
 use crate::decode::source_carriers::SourceUnitCarriers;
-use crate::decode::uniqueness::exactly_one;
+use crate::plane::PlaneEquation;
+use crate::uniqueness::exactly_one;
 
 const EPS_SHELL_DIMENSION_AGREEMENT: f64 = 1.0e-9;
 
 fn oriented_plane(ir: &CadIr, carriers: &SourceUnitCarriers, id: u32) -> Option<PlaneEquation> {
-    let surface = exactly_one(ir.geometry.surfaces.iter().filter(|surface| {
-        crate::identity::matches_numbered_identity(
-            surface.id.as_str(),
-            "creo:visibgeom:surface#",
-            id,
-        )
-    }))?;
-    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) =
-        carriers.surface_geometry(surface)
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)) = carriers
+        .visible_surface(ir, id)
+        .and_then(NamedSurfaces::unique)?
     else {
         return None;
     };
-    let origin = plane.origin().get();
-    let normal = plane.frame().axis().as_raw();
-    Some(PlaneEquation {
-        origin: [origin.x, origin.y, origin.z],
-        normal: [normal.x, normal.y, normal.z],
-    })
+    Some(PlaneEquation::of(plane))
 }
 
 pub(super) fn removed_faces(

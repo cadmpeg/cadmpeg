@@ -463,7 +463,7 @@ pub(super) fn bind_face_selection(
             _ => return,
         };
         if termination {
-            let referenced: HashSet<_> = operand
+            let referenced: FastSet<_> = operand
                 .recipe_references
                 .iter()
                 .flat_map(|reference| {
@@ -561,7 +561,7 @@ impl HistoricalIdentityIndex {
 
     fn query(
         histories: &[&AsmHistory],
-        record_refs: &HashSet<i64>,
+        record_refs: &FastSet<i64>,
     ) -> Vec<cadmpeg_f3d_native::history_records::chain::AsmIdentityMemberships> {
         if record_refs.is_empty() {
             return Vec::new();
@@ -591,7 +591,7 @@ impl HistoricalIdentityIndex {
 
     fn from_queries(
         histories: &[&AsmHistory],
-        record_refs: &HashSet<i64>,
+        record_refs: &FastSet<i64>,
         memberships: &[cadmpeg_f3d_native::history_records::chain::AsmIdentityMemberships],
     ) -> Self {
         if record_refs.is_empty()
@@ -601,13 +601,18 @@ impl HistoricalIdentityIndex {
         {
             return Self::default();
         }
-        let ambiguous_states = ambiguous_history_state_ids(histories);
+        let unique_states = cadmpeg_core::decode::unique_keys(
+            histories
+                .iter()
+                .flat_map(|history| history.states())
+                .map(|state| state.state_id),
+        );
         let mut identities = FastMap::<i64, HistoricalIdentityMembership>::default();
         let mut revisions = FastMap::<i64, HistoricalRevisionMembership>::default();
         for (history, query) in histories.iter().zip(memberships) {
             for (index, version) in &query.revisions {
                 let state = &history.states()[*index];
-                if ambiguous_states.contains(&state.state_id) {
+                if !unique_states.contains(&state.state_id) {
                     continue;
                 }
                 let membership = revisions.entry(version.record_ref).or_default();
@@ -657,8 +662,7 @@ impl HistoricalIdentityIndex {
         for (history, query) in histories.iter().zip(memberships) {
             for &(index, entity_ref, kind) in &query.entities {
                 let state = &history.states()[index];
-                if ambiguous_states.contains(&state.state_id) || !entity_refs.contains(&entity_ref)
-                {
+                if !unique_states.contains(&state.state_id) || !entity_refs.contains(&entity_ref) {
                     continue;
                 }
                 let membership = identities.entry(entity_ref).or_default();
@@ -684,7 +688,7 @@ impl HistoricalIdentityIndex {
         let mut state_positions = FastMap::default();
         if let [history] = histories {
             for (index, state) in history.states().iter().enumerate() {
-                if !ambiguous_states.contains(&state.state_id) {
+                if unique_states.contains(&state.state_id) {
                     state_positions.insert(state.state_id, index);
                 }
             }
@@ -752,17 +756,6 @@ pub(super) fn historical_selection_identity_kind(
     HistoricalIdentityIndex::build(histories, [local_id]).selection_identity_kind(local_id)
 }
 
-fn ambiguous_history_state_ids(histories: &[&AsmHistory]) -> HashSet<i64> {
-    let mut unique = HashSet::new();
-    let mut ambiguous = HashSet::new();
-    for state in histories.iter().flat_map(|history| history.states()) {
-        if !unique.insert(state.state_id) {
-            ambiguous.insert(state.state_id);
-        }
-    }
-    ambiguous
-}
-
 fn component_histories<'a>(
     context_id: &str,
     naming_spaces: &[DesignComponentNamingSpace],
@@ -792,7 +785,7 @@ fn component_histories<'a>(
         })
         .map(|candidate| candidate.component_record_index)
         .min();
-    let mut blobs = HashSet::new();
+    let mut blobs = FastSet::default();
     for blob in body_bindings
         .iter()
         .filter(|binding| {
@@ -836,8 +829,8 @@ pub(crate) fn extrude_selection_identity_kinds(
         }
         return resolved;
     }
-    let mut by_context: HashMap<String, Vec<usize>> = HashMap::new();
-    let mut grouped_members: HashMap<Vec<usize>, Vec<usize>> = HashMap::new();
+    let mut by_context: FastMap<String, Vec<usize>> = FastMap::default();
+    let mut grouped_members: FastMap<Vec<usize>, Vec<usize>> = FastMap::default();
     for (ordinal, member) in members.iter().enumerate() {
         let context_key = member.context_id.as_str().to_ascii_lowercase();
         let selected_indices = by_context.entry(context_key).or_insert_with(|| {
@@ -980,10 +973,11 @@ pub(crate) fn bind_selection_history(
     let mut states = FastMap::default();
     for (history_index, history) in histories.iter().enumerate() {
         for (state_index, state) in history.states().iter().enumerate() {
-            states
-                .entry(state.state_id)
-                .and_modify(|value| *value = None)
-                .or_insert(Some((history_index, state_index)));
+            cadmpeg_core::decode::insert_unique(
+                &mut states,
+                state.state_id,
+                (history_index, state_index),
+            );
         }
     }
     let operand_targets = operands
@@ -1364,7 +1358,7 @@ fn mirror_face_operand_slots(
         .collect()
 }
 
-fn coincident_mirror_plane_in_topology(
+pub(super) fn coincident_mirror_plane_in_topology(
     slots: &[i64],
     topology: &AsmHistoricalTopology,
 ) -> Option<HistoricalMirrorPlane> {
@@ -2115,7 +2109,7 @@ pub(super) fn historical_mirror_coedge_plane(
     coedge_ref: i64,
     topology: &AsmHistoricalTopology,
 ) -> Option<HistoricalMirrorPlane> {
-    let mut coedges = HashMap::new();
+    let mut coedges = FastMap::default();
     for coedge in &topology.coedge_topology {
         if coedges.insert(coedge.coedge, coedge).is_some() {
             return None;
@@ -2123,7 +2117,7 @@ pub(super) fn historical_mirror_coedge_plane(
     }
     let selected = coedges.get(&coedge_ref)?;
     let edge = selected.edge;
-    let mut same_edge = HashSet::new();
+    let mut same_edge = FastSet::default();
     for coedge in coedges.values().filter(|coedge| coedge.edge == edge) {
         same_edge.insert(coedge.coedge);
     }
@@ -2144,7 +2138,7 @@ pub(super) fn historical_mirror_coedge_plane(
         radial_cycle.push(current);
         current = coedge.radial_next;
     }
-    let mut radial_refs = HashSet::new();
+    let mut radial_refs = FastSet::default();
     for coedge in &radial_cycle {
         radial_refs.insert(*coedge);
     }
@@ -2553,10 +2547,7 @@ pub(super) fn prepare_edge_identity_history<'a>(
     let multi_history = histories.len() > 1;
     let mut history_indices = FastMap::default();
     for (index, history) in histories.iter().enumerate() {
-        history_indices
-            .entry(history.id.as_str())
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(index));
+        cadmpeg_core::decode::insert_unique(&mut history_indices, history.id.as_str(), index);
     }
     let mut pre_entries = Vec::with_capacity(operands.len());
     let mut distinct_histories = FastSet::default();
@@ -2980,7 +2971,7 @@ pub(crate) fn bind_edge_identity_bounded_face_rules(
     use cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind;
 
     let mut losses = Vec::new();
-    let mut bounded = std::collections::HashMap::new();
+    let mut bounded = FastMap::default();
     for face in face_operands
         .iter()
         .filter(|face| face.recipe_kind == ConstructionRecipeKind::BoundedFace)
@@ -2994,10 +2985,7 @@ pub(crate) fn bind_edge_identity_bounded_face_rules(
             face.class_tag.as_str(),
             u64::from(face.recipe_record_index()),
         );
-        bounded
-            .entry(key)
-            .and_modify(|value| *value = None)
-            .or_insert(Some(face));
+        cadmpeg_core::decode::insert_unique(&mut bounded, key, face);
     }
     for operand in operands {
         operand.resolved_edge_slots.clear();
@@ -3016,7 +3004,7 @@ pub(crate) fn bind_edge_identity_bounded_face_rules(
         let Some(&Some(face)) = bounded.get(&key) else {
             continue;
         };
-        let mut transition = HashSet::new();
+        let mut transition = FastSet::default();
         for edge in &operand.transition_edge_candidates {
             transition.insert(*edge);
         }
@@ -3041,7 +3029,7 @@ pub(crate) fn bind_edge_identity_bounded_face_rules(
                     boundaries
                 }
             };
-        let mut seen = HashSet::new();
+        let mut seen = FastSet::default();
         let mut resolved = Vec::new();
         for edge in boundaries
             .iter()
@@ -3157,7 +3145,7 @@ fn support_face_boundaries(
     let [support] = contexts else {
         return None;
     };
-    let mut unique_faces = HashSet::new();
+    let mut unique_faces = FastSet::default();
     for face in &support.preceding_face_slots {
         unique_faces.insert(*face);
     }
@@ -3218,7 +3206,7 @@ fn historical_identity_edges(
             }
         }
         AsmHistoricalEntityKind::Pcurve => {
-            let mut coedges = HashSet::new();
+            let mut coedges = FastSet::default();
             for coedge in topology
                 .coedge_pcurves
                 .iter()
@@ -3247,7 +3235,7 @@ fn historical_identity_edges(
             }
         }
         AsmHistoricalEntityKind::Vertex | AsmHistoricalEntityKind::Point => {
-            let mut vertices = HashSet::new();
+            let mut vertices = FastSet::default();
             if kind == AsmHistoricalEntityKind::Vertex {
                 vertices.insert(entity_ref);
             } else {

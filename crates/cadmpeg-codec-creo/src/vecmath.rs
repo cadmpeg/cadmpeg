@@ -2,6 +2,7 @@
 //! `[f64; 3]` storage facade over [`cadmpeg_ir::math::Vector3`].
 
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::UnitVector3;
 
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
@@ -9,6 +10,14 @@ const EPS_NEAR_ZERO: f64 = 1.0e-12;
 pub(crate) fn local_system_lanes(slots: [f64; 12]) -> [[f64; 3]; 4] {
     let [ax, ay, az, bx, by, bz, cx, cy, cz, ox, oy, oz] = slots;
     [[ax, ay, az], [bx, by, bz], [cx, cy, cz], [ox, oy, oz]]
+}
+
+/// The map of a `local_sys` whose slots hold a row-major matrix and then the
+/// origin.
+pub(crate) fn local_system_transform(slots: [f64; 12]) -> Option<Transform> {
+    let [x, y, z, [ox, oy, oz]] = local_system_lanes(slots);
+    let row = |[a, b, c]: [f64; 3], origin| [a, b, c, origin];
+    Transform::affine([row(x, ox), row(y, oy), row(z, oz)])
 }
 
 pub(crate) fn points_agree_within<const N: usize>(

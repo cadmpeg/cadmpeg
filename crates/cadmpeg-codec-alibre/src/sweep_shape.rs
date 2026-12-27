@@ -18,7 +18,9 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::units::UnitVector3;
 
-use crate::history::{Curve, Frame, History, Operation, Sketch, SpatialCurve, Vec2};
+use crate::frame::{Frame, Vec2};
+use crate::history::{History, Operation, SpatialCurve};
+use crate::sketch::{Curve, Sketch};
 use crate::stored_body::{height, placed, StoredFace, Unproven};
 
 const CURVE_PARTS: u32 = 8;

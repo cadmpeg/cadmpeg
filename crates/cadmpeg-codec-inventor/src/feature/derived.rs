@@ -18,8 +18,8 @@ use crate::pmdc::{state_content_header, PmDcReference};
 use crate::reader::Cursor;
 use crate::sketch::PmDcTransform;
 
-pub(crate) const CLASS_ID: super::ClassId =
-    super::ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
+pub(crate) const CLASS_ID: crate::label::ClassId =
+    crate::label::ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
         0xee, 0xcb, 0x29, 0x8e, 0x2c, 0x45, 0x65, 0x08, 0x20, 0x10, 0x4e, 0xb5, 0x5d, 0x06, 0x2c,
         0x80,
     ]));
@@ -340,7 +340,7 @@ fn same_leaf(candidate: &str, leaf: &str) -> bool {
 }
 
 pub(crate) fn native_source_loss(
-    labels: &[super::PmDcFeatureLabel],
+    labels: &[crate::label::PmDcFeatureLabel],
     resolved: usize,
 ) -> Result<Option<cadmpeg_ir::report::loss::LossNote>, CodecError> {
     let count = labels

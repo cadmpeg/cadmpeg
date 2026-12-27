@@ -617,7 +617,7 @@ impl<'a> ItemTypes<'a> {
         let Some(entry) = stream
             .strip_prefix("f3d:")
             .and_then(|local| local.strip_prefix(prefix))
-            .and_then(cadmpeg_f3d_native::ids::decode_identity_key_component)
+            .and_then(cadmpeg_core::text::percent_decoded)
         else {
             return Self(HashMap::new());
         };
@@ -628,11 +628,8 @@ impl<'a> ItemTypes<'a> {
                     && scope
                         .strip_prefix("f3d:")
                         .and_then(|local| local.strip_prefix(prefix))
-                        .is_some_and(|local| {
-                            crate::design::decode::meta::meta_scope_matches_bulk(
-                                &format!("f3d:{local}"),
-                                &entry,
-                            )
+                        .is_some_and(|encoded| {
+                            crate::design::decode::meta::encoded_meta_matches_bulk(encoded, &entry)
                         })
             })
         }) {

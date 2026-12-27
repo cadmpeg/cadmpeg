@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resolved reference planes.
 
-use crate::extents::{
-    double_object, has_slot_header, is, scalar_object, typed_one_slot, vec3_at, MM_PER_M,
-    SIDE_AGAINST, SIDE_ALONG,
-};
-use crate::features::{feature_id, feature_indices, Kind, Listed, ListedIndex};
+use crate::feature_list::{feature_id, feature_indices, Kind, Listed, ListedIndex};
 use crate::layout::{
     reference_plane, reference_plane_construction, reference_plane_construction_current,
     reference_plane_display,
@@ -13,6 +9,11 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::TypeTable;
 use crate::psm::{Cluster, Object};
+use crate::slots::{
+    double_object, has_slot_header, is, scalar_object, typed_one_slot, vec3_at, SIDE_AGAINST,
+    SIDE_ALONG,
+};
+use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{
@@ -207,10 +208,7 @@ pub(crate) fn plane_pick_target(
     owner_id: u32,
     rp_id: u32,
 ) -> Option<(PickTarget, PlaneValue, bool)> {
-    let obj = cluster.object(rp_id)?;
-    if types.class_name(obj.form, obj.flags) != Some(REF_PLANE_CLASS) {
-        return None;
-    }
+    let obj = cluster.object_of_class(types, rp_id, REF_PLANE_CLASS)?;
     let resolved = plane(&obj).ok()?.resolved?;
     if listed_index.contains(rp_id) {
         let is_ref_plane = matches!(
@@ -670,9 +668,8 @@ mod tests {
     use super::*;
 
     fn write_slot(bytes: &mut [u8], header_at: usize, target: u32) {
-        bytes[header_at..header_at + 4].copy_from_slice(&crate::extents::TAG_ONE.to_le_bytes());
-        bytes[header_at + 4..header_at + 8]
-            .copy_from_slice(&crate::extents::MARK_REF.to_le_bytes());
+        bytes[header_at..header_at + 4].copy_from_slice(&crate::slots::TAG_ONE.to_le_bytes());
+        bytes[header_at + 4..header_at + 8].copy_from_slice(&crate::slots::MARK_REF.to_le_bytes());
         bytes[header_at + 8..header_at + 12].copy_from_slice(&target.to_le_bytes());
     }
 

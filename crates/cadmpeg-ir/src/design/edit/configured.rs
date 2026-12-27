@@ -35,7 +35,7 @@ use crate::CadIr;
 mod tests;
 
 /// A parameter's expression and cache in a configuration.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, cadmpeg_derive::New)]
 pub struct ConfiguredParameter {
     /// The nearest expression an override states, else the parameter's own
     /// expression. `None` where the parameter is driven, assigned, or unset.
@@ -49,7 +49,7 @@ pub struct ConfiguredParameter {
 }
 
 /// A feature's state in a configuration.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, cadmpeg_derive::New)]
 pub struct ConfiguredFeature {
     /// Whether the feature is suppressed. `None` where no level and not the
     /// feature states it, and where the parameter it is bound to has no
@@ -61,7 +61,7 @@ pub struct ConfiguredFeature {
 }
 
 /// An occurrence's state in a configuration.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, cadmpeg_derive::New)]
 pub struct ConfiguredOccurrence {
     /// Whether the occurrence is suppressed. `None` where no level states it.
     pub suppressed: Option<bool>,

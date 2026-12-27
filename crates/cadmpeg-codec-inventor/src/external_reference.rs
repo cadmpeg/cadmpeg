@@ -6,9 +6,9 @@ use cadmpeg_container::compound::{CompoundSnapshot, CompoundStreamId};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use crate::container::streams::stream_part;
 use crate::reader::Cursor;
 use crate::rse::DocumentKind;
+use crate::streams::stream_part;
 
 #[derive(Debug)]
 pub(crate) enum UfrxState<'a> {

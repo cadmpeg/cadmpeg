@@ -75,7 +75,7 @@ impl Inputs<'_> {
                     .json(&format!("{}/bodydetails/{ordinal}.json", self.prefix))
                     .map_err(|e| e.to_string())
                     .and_then(|response| {
-                        crate::reader::microversion(response, "microversionId", self.mid)?;
+                        crate::archive::microversion(response, "microversionId", self.mid)?;
                         records(
                             response,
                             scope,

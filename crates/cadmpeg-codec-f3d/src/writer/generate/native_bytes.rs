@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Low-level native record byte writers for source-less generation.
 
-use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
+use cadmpeg_asm::units::LEN_TO_MM;
 use cadmpeg_core::decode::u64_from_index;
 
 use cadmpeg_core::CodecError;

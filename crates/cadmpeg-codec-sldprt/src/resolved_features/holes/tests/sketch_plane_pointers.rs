@@ -128,3 +128,47 @@ fn plane_pointer_decides_over_an_own_component_frame() {
         ))
     );
 }
+
+#[test]
+fn the_plane_pointer_names_the_support_of_a_profile_without_plane_records() {
+    use crate::resolved_features::sketch_supports::{named_plane, NamedPlane};
+    let (payload, [front, datum, (start, end)]) = lane();
+    let index = CompactReferencePlaneIndex::new(&payload);
+    let named = |pointers: &[SketchPlanePointer]| {
+        named_plane(&index, &frames(), pointers, [datum.0, start, end])
+    };
+    assert_eq!(named(&[]), Some(NamedPlane::Object(DATUM)));
+    assert_eq!(
+        named(&[pointer(start + 8, Some(front))]),
+        Some(NamedPlane::Object(2))
+    );
+}
+
+/// The class of a feature makes it a sketch, also where its element has
+/// another name.
+#[test]
+fn a_sketch_of_another_element_name_takes_its_support_frame() {
+    use crate::records::{FeatureInputName, FeatureSource, ObjectId};
+    use crate::resolved_features::holes::sketch_feature_frames_with_cache;
+    use crate::resolved_features::lane_cache::CachedLaneContext;
+    use crate::test_support::records::{feature_lane, history_feature, input_name};
+
+    let mut lane = feature_lane("lane", super::profile_reference_plane_payload(true));
+    lane.names = vec![FeatureInputName {
+        object_id: ObjectId::from_value(1),
+        ..input_name("name", "lane", 0, "Sketch1")
+    }];
+    let framed = |element: &str| {
+        let mut feature = history_feature("sketch", "Sketch1", "", Some("moProfileFeature_c"));
+        feature.xml_tag = element.into();
+        feature.source_id = FeatureSource::from_value(1);
+        let histories = [super::history(vec![feature])];
+        let lanes = std::slice::from_ref(&lane);
+        sketch_feature_frames_with_cache(CachedLaneContext::default(), &[], &histories, lanes)
+            .all
+            .remove("sketch")
+            .map(|support| support.frame)
+    };
+    assert!(framed("Sketch").is_some());
+    assert_eq!(framed("Feature"), framed("Sketch"));
+}

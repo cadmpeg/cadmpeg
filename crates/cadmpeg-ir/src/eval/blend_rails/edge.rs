@@ -160,16 +160,12 @@ struct Turn {
 
 impl Section {
     pub(super) fn straight(origin: Point3, along: Vector3, length: f64) -> Option<Self> {
-        let aside = if along.x.abs() < along.y.abs() {
-            Vector3::new(1.0, 0.0, 0.0)
-        } else {
-            Vector3::new(0.0, 1.0, 0.0)
-        };
-        let first = along.cross(aside).unit()?;
+        let unit_along = crate::units::UnitVector3::normalized(along)?;
+        let [first, second] = unit_along.derived_basis().map(Vector3::from);
         Some(Self {
             origin,
-            along,
-            axes: [first, along.cross(first)],
+            along: Vector3::from(unit_along),
+            axes: [first, second],
             length,
             turn: None,
         })

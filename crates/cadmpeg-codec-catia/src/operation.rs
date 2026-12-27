@@ -19,12 +19,12 @@ use cadmpeg_ir::design::ops::sheet_metal::{SheetMetalKind, SheetMetalRule};
 use cadmpeg_ir::design::options::{NativeOptions, Thickness};
 use cadmpeg_ir::design::parameter::Tolerance;
 use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length, SlopeAngle};
 use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use self::shape::{Heading, OptionValue, ShapeOperands};
-use crate::design_v11::placements::Placed;
-use crate::sketch::record::SketchRecord;
+use crate::sketch_record::SketchRecord;
 
 pub(crate) mod shape;
 
@@ -610,4 +610,32 @@ impl Operation {
                 | Self::Stored
         )
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Placed {
+    Point(Vector3),
+    Plane(PlaneAt),
+    Frame(FrameAt),
+    Line(LineAt),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PlaneAt {
+    pub(crate) origin: Vector3,
+    pub(crate) normal: UnitVector3,
+    pub(crate) x_axis: UnitVector3,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct FrameAt {
+    pub(crate) origin: Vector3,
+    pub(crate) axes: [UnitVector3; 3],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct LineAt {
+    pub(crate) origin: Vector3,
+    pub(crate) direction: UnitVector3,
+    pub(crate) ends: Option<[Vector3; 2]>,
 }
