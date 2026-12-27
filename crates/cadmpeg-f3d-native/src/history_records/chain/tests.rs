@@ -1773,3 +1773,38 @@ fn a_first_state_is_bodiless_only_where_its_bodies_are_read() {
     oldest(&mut history, |state| state.transition = None);
     assert_eq!(history.bodiless_start(), None);
 }
+
+#[test]
+fn memberships_and_paged_slots_share_error_precedence() {
+    let mut seed = empty_transition();
+    seed.topology.bodies.inserted = vec![2, 4];
+    let mut membership = super::membership::Memberships::default();
+    membership.apply(&seed).unwrap();
+    let mut family = vec![2, 4];
+
+    // Deleting absent 1 precedes inserting present 4 with live key 2 in between.
+    let mut bad = empty_transition();
+    bad.topology.bodies.deleted = vec![1];
+    bad.topology.bodies.inserted = vec![4];
+    assert_eq!(
+        apply_membership(&bad.topology.bodies, &mut family, &[]),
+        Err(AsmTransitionError::DeletedAbsent)
+    );
+    assert_eq!(
+        membership.apply(&bad),
+        Err(AsmTransitionError::DeletedAbsent)
+    );
+
+    // Deleting absent 5 follows inserting present 4.
+    let mut bad = empty_transition();
+    bad.topology.bodies.deleted = vec![5];
+    bad.topology.bodies.inserted = vec![4];
+    assert_eq!(
+        apply_membership(&bad.topology.bodies, &mut family, &[]),
+        Err(AsmTransitionError::InsertedPresent)
+    );
+    assert_eq!(
+        membership.apply(&bad),
+        Err(AsmTransitionError::InsertedPresent)
+    );
+}

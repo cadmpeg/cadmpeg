@@ -42,6 +42,13 @@ impl PredecessorRule {
             Self::HeaderOnly => header,
         }
     }
+
+    fn previous(self, history: &AsmHistory, state: &AsmDeltaState) -> Option<i64> {
+        match self {
+            Self::TransitionOrHeader => transition_or_header_previous_state_id(history, state),
+            Self::HeaderOnly => header_previous_state_id(history, state),
+        }
+    }
 }
 
 impl HistoryLinks {
@@ -511,18 +518,17 @@ pub fn unique_state_pair_by(
     previous_state_id: i64,
     rule: PredecessorRule,
 ) -> Option<(&AsmHistory, &AsmDeltaState, &AsmDeltaState)> {
-    let links = histories
+    let mut direct = histories
         .iter()
-        .map(|history| HistoryLinks::new_with(history, rule))
-        .collect::<Vec<_>>();
-    let holders = pair_holders(links.iter().enumerate(), state_id, previous_state_id);
-    let &[index] = holders.as_slice() else {
-        return None;
-    };
-    let (state, previous) = links[index].pair(state_id, previous_state_id)?;
-    let history = &histories[index];
-    let states = history.states();
-    Some((history, &states[state], &states[previous]))
+        .filter_map(|history| state_pair_by(history, state_id, previous_state_id, true, rule));
+    if let Some(pair) = direct.next() {
+        return direct.next().is_none().then_some(pair);
+    }
+    let mut matches = histories
+        .iter()
+        .filter_map(|history| state_pair_by(history, state_id, previous_state_id, false, rule));
+    let pair = matches.next()?;
+    matches.next().is_none().then_some(pair)
 }
 
 pub fn history_state_pair(
@@ -547,13 +553,18 @@ pub fn state_pair_by(
     require_direct: bool,
     rule: PredecessorRule,
 ) -> Option<(&AsmHistory, &AsmDeltaState, &AsmDeltaState)> {
-    let links = HistoryLinks::new_with(history, rule);
-    if require_direct && !links.follows(state_id, previous_state_id) {
+    let states = history.states();
+    let state = &states[crate::sole_position(states, |state| state.state_id == state_id)?];
+    let is_direct = rule.previous(history, state) == Some(previous_state_id);
+    if require_direct && !is_direct {
         return None;
     }
-    let (state, previous) = links.pair(state_id, previous_state_id)?;
-    let states = history.states();
-    Some((history, &states[state], &states[previous]))
+    let previous =
+        &states[crate::sole_position(states, |state| state.state_id == previous_state_id)?];
+    if !require_direct && !is_direct && !state_reaches_by(history, state, previous_state_id, rule) {
+        return None;
+    }
+    Some((history, state, previous))
 }
 
 pub fn insert_scope_history_binding<S: ::std::hash::BuildHasher>(
@@ -588,15 +599,13 @@ pub fn state_reaches_by(
     if state.state_id == previous_state_id {
         return true;
     }
-    let next = match rule {
-        PredecessorRule::TransitionOrHeader => {
-            transition_or_header_previous_state_id(history, state)
-        }
-        PredecessorRule::HeaderOnly => header_previous_state_id(history, state),
-    };
-    let Some(next) = next else {
+    let Some(next) = rule.previous(history, state) else {
         return false;
     };
+    if next == previous_state_id {
+        return crate::sole_position(history.states(), |s| s.state_id == previous_state_id)
+            .is_some();
+    }
     HistoryLinks::new_with(history, rule)
         .pair(next, previous_state_id)
         .is_some()

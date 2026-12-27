@@ -517,17 +517,15 @@ fn pair(entity: u32, blob: &str, slot: i64, current: bool) -> DesignBodyBinding 
         entity_suffix_offset: u64::from(entity) + 8,
         blob_name: format!("BREP.{blob}.smbh"),
         blob_name_offset: u64::from(entity) + 30,
-        state: cadmpeg_f3d_native::records::bodies::DesignBodyBindingState {
-            body: current.then(|| {
-                cadmpeg_ir::ids::BodyId::mint(format!("f3d:brep/{blob}.smbh/brep:entity#{slot}"))
-                    .unwrap()
-            }),
-            component_owner: None,
-            component_owner_unresolved: false,
-            history_only: !current,
-            selector_ordinal: false,
-            consumers: Vec::new(),
-        },
+        body: current.then(|| {
+            cadmpeg_ir::ids::BodyId::mint(format!("f3d:brep/{blob}.smbh/brep:entity#{slot}"))
+                .unwrap()
+        }),
+        component_owner: None,
+        component_owner_unresolved: false,
+        history_only: !current,
+        selector_ordinal: false,
+        consumers: Vec::new(),
     })
     .unwrap()
 }

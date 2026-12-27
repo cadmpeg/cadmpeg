@@ -725,6 +725,11 @@ mod tail_bodies {
 
     pub(super) fn pair_wire(ordinal: u64, suffix: u64) -> DesignBodyBindingWire {
         DesignBodyBindingWire {
+            component_owner: None,
+            component_owner_unresolved: false,
+            history_only: false,
+            selector_ordinal: false,
+            consumers: Vec::new(),
             id: format!("{STREAM}:design-body-binding#{}", 20 + ordinal * 100),
             stream: "Design/BulkStream.dat".into(),
             pair_count: 4,
@@ -735,7 +740,7 @@ mod tail_bodies {
             entity_suffix_offset: 28 + ordinal * 100,
             blob_name: "BREP.a.smbh".into(),
             blob_name_offset: 40 + ordinal * 100,
-            state: cadmpeg_f3d_native::records::bodies::DesignBodyBindingState::default(),
+            body: None,
         }
     }
 
@@ -746,11 +751,8 @@ mod tail_bodies {
         history_only: bool,
     ) -> DesignBodyBinding {
         DesignBodyBinding::try_from(DesignBodyBindingWire {
-            state: cadmpeg_f3d_native::records::bodies::DesignBodyBindingState {
-                history_only,
-                body: body.map(|body| BodyId::mint(body).unwrap()),
-                ..Default::default()
-            },
+            history_only,
+            body: body.map(|body| BodyId::mint(body).unwrap()),
             ..pair_wire(ordinal, suffix)
         })
         .unwrap()

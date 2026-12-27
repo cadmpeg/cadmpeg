@@ -828,6 +828,21 @@ fn table_mut(payload: &mut Map<String, Value>, position: usize) -> Option<&mut M
 }
 
 fn rename_asset(asset: &mut Value, attribute: &str, definition: &str, id: (&str, &str)) -> bool {
+    if asset
+        .get("components")
+        .and_then(Value::as_array)
+        .is_some_and(|components| {
+            components
+                .iter()
+                .filter(|component| {
+                    component.get("name").and_then(Value::as_str) == Some(definition)
+                })
+                .count()
+                > 1
+        })
+    {
+        return false;
+    }
     let Some(stated) = asset
         .get_mut("attributes")
         .and_then(|attributes| attributes.get_mut(attribute))

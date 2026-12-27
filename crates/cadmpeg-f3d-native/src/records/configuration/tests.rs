@@ -93,6 +93,27 @@ fn configuration_table_mutators_reject_duplicate_component_names() {
     .unwrap();
     assert!(!changed);
     assert_eq!(payload, before);
+
+    let row_def = json!({
+        "name": "rowDefinition",
+        "type": "autodesk.configuration:components.rowDefinition-1.0.0",
+        "properties": {"id": {"typeName": "String", "value": "r"}}
+    });
+    payload["tables"][0]["rows"][0]["asset"]["components"]
+        .as_array_mut()
+        .unwrap()
+        .extend([row_def.clone(), row_def]);
+    let before = payload.clone();
+    assert!(!super::table::rename_ids(
+        &mut payload,
+        0,
+        ("1", "2"),
+        ("r", "s")
+    ));
+    assert_eq!(
+        payload["tables"][0]["rows"][0]["asset"]["attributes"]["pim:configuration:rowId"],
+        before["tables"][0]["rows"][0]["asset"]["attributes"]["pim:configuration:rowId"]
+    );
 }
 
 #[test]

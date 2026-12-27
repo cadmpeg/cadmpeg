@@ -6,6 +6,11 @@ const BULK: &str = "f3d:Design/BulkStream.dat";
 
 fn binding(at: u64, blob: &str, suffix: u64, consumers: &[u64]) -> DesignBodyBinding {
     DesignBodyBinding::try_from(DesignBodyBindingWire {
+        component_owner: None,
+        component_owner_unresolved: false,
+        history_only: !consumers.is_empty(),
+        selector_ordinal: false,
+        consumers: consumers.to_vec(),
         id: format!("{BULK}:design-body-binding#{at}"),
         stream: "Design/BulkStream.dat".to_owned(),
         pair_count: 1,
@@ -16,14 +21,7 @@ fn binding(at: u64, blob: &str, suffix: u64, consumers: &[u64]) -> DesignBodyBin
         entity_suffix_offset: at + 8,
         blob_name: blob.to_owned(),
         blob_name_offset: at + 20,
-        state: cadmpeg_f3d_native::records::bodies::DesignBodyBindingState {
-            component_owner: None,
-            component_owner_unresolved: false,
-            history_only: !consumers.is_empty(),
-            selector_ordinal: false,
-            consumers: consumers.to_vec(),
-            body: None,
-        },
+        body: None,
     })
     .expect("a body-map pair")
 }

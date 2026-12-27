@@ -282,6 +282,11 @@ pub(crate) fn resolved_body_binding(
 ) -> cadmpeg_f3d_native::records::bodies::DesignBodyBinding {
     cadmpeg_f3d_native::records::bodies::DesignBodyBinding::try_from(
         cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
+            component_owner: None,
+            component_owner_unresolved: false,
+            history_only: false,
+            selector_ordinal: false,
+            consumers: Vec::new(),
             id: cadmpeg_f3d_native::ids::native_design_body_binding_id(stream, asm_key_offset),
             stream: stream.into(),
             pair_count: 1,
@@ -292,14 +297,7 @@ pub(crate) fn resolved_body_binding(
             entity_suffix_offset: asm_key_offset + 8,
             blob_name: blob_name.into(),
             blob_name_offset: asm_key_offset + 32,
-            state: cadmpeg_f3d_native::records::bodies::DesignBodyBindingState {
-                component_owner: None,
-                component_owner_unresolved: false,
-                history_only: false,
-                selector_ordinal: false,
-                consumers: Vec::new(),
-                body: Some(cadmpeg_ir::ids::BodyId::mint(body).expect("identity grammar")),
-            },
+            body: Some(cadmpeg_ir::ids::BodyId::mint(body).expect("identity grammar")),
         },
     )
     .unwrap()

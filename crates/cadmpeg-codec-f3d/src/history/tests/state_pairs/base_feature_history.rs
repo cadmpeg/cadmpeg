@@ -82,6 +82,11 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
     );
     let binding = |entity_suffix, source: &str| {
         DesignBodyBinding::try_from(cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
+            component_owner: None,
+            component_owner_unresolved: false,
+            history_only: true,
+            selector_ordinal: false,
+            consumers: Vec::new(),
             id: format!("{stream}:design-body-binding#0"),
             stream: "Design/BulkStream.dat".into(),
             pair_count: 1,
@@ -92,14 +97,7 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
             entity_suffix_offset: 8,
             blob_name: format!("BREP.{source}.smbh"),
             blob_name_offset: 16,
-            state: cadmpeg_f3d_native::records::bodies::DesignBodyBindingState {
-                component_owner: None,
-                component_owner_unresolved: false,
-                history_only: true,
-                selector_ordinal: false,
-                consumers: Vec::new(),
-                body: None,
-            },
+            body: None,
         })
         .unwrap()
     };
@@ -250,6 +248,11 @@ fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
     };
     let binding = |entity_suffix, source: &str| {
         DesignBodyBinding::try_from(cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
+            component_owner: None,
+            component_owner_unresolved: false,
+            history_only: true,
+            selector_ordinal: false,
+            consumers: Vec::new(),
             id: format!("{stream}:design-body-binding#0"),
             stream: "Design/BulkStream.dat".into(),
             pair_count: 1,
@@ -260,14 +263,7 @@ fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
             entity_suffix_offset: 8,
             blob_name: format!("BREP.{source}.smbh"),
             blob_name_offset: 16,
-            state: cadmpeg_f3d_native::records::bodies::DesignBodyBindingState {
-                component_owner: None,
-                component_owner_unresolved: false,
-                history_only: true,
-                selector_ordinal: false,
-                consumers: Vec::new(),
-                body: None,
-            },
+            body: None,
         })
         .unwrap()
     };
@@ -399,6 +395,11 @@ fn ambiguous_combine_histories_use_the_blob_of_its_body_nodes() {
     });
     let binding = |entity_suffix, source: &str| {
         DesignBodyBinding::try_from(cadmpeg_f3d_native::records::bodies::DesignBodyBindingWire {
+            component_owner: None,
+            component_owner_unresolved: false,
+            history_only: true,
+            selector_ordinal: false,
+            consumers: Vec::new(),
             id: format!("{stream}:design-body-binding#0"),
             stream: "Design/BulkStream.dat".into(),
             pair_count: 1,
@@ -409,14 +410,7 @@ fn ambiguous_combine_histories_use_the_blob_of_its_body_nodes() {
             entity_suffix_offset: 8,
             blob_name: format!("BREP.{source}.smbh"),
             blob_name_offset: 16,
-            state: cadmpeg_f3d_native::records::bodies::DesignBodyBindingState {
-                component_owner: None,
-                component_owner_unresolved: false,
-                history_only: true,
-                selector_ordinal: false,
-                consumers: Vec::new(),
-                body: None,
-            },
+            body: None,
         })
         .unwrap()
     };

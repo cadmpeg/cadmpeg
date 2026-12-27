@@ -34,14 +34,20 @@ impl TailRecord {
     }
 }
 
+enum TailProbe {
+    HasNan,
+    Ordered,
+    Hash(u64),
+}
+
+type TailMeta = (usize, bool, Option<[i64; 5]>, TailProbe);
+
 trait TailBackend: Sync {
     type Slot: Copy + Eq + Ord + Send + Sync;
     type Key: Copy + Send + Sync;
 
     fn collect_rows(&self) -> Vec<(Self::Slot, i64, Self::Key)>;
-    fn record_meta(&self, key: Self::Key) -> Option<(usize, bool, Option<[i64; 5]>)>;
-    fn has_nan(&self, key: Self::Key) -> bool;
-    fn content_hash(&self, key: Self::Key) -> Option<u64>;
+    fn inspect(&self, key: Self::Key, hash: bool) -> Option<TailMeta>;
     fn same_content(&self, left: Self::Key, right: Self::Key) -> bool;
 }
 
@@ -58,18 +64,21 @@ impl TailBackend for HistoricalRecordArchive {
         rows
     }
 
-    fn record_meta(&self, revision: i64) -> Option<(usize, bool, Option<[i64; 5]>)> {
+    fn inspect(&self, revision: i64, hash: bool) -> Option<TailMeta> {
         let record = self.get(revision)?;
-        Some((record.tokens.len(), record.is_attribute(), shape(record)))
-    }
-
-    fn has_nan(&self, revision: i64) -> bool {
-        self.get(revision)
-            .is_none_or(|record| tail_has_nan(tail_fields(record)))
-    }
-
-    fn content_hash(&self, revision: i64) -> Option<u64> {
-        tail_content_hash(self.get(revision)?)
+        let probe = if hash {
+            tail_content_hash(record).map_or(TailProbe::HasNan, TailProbe::Hash)
+        } else if tail_has_nan(tail_fields(record)) {
+            TailProbe::HasNan
+        } else {
+            TailProbe::Ordered
+        };
+        Some((
+            record.tokens.len(),
+            record.is_attribute(),
+            shape(record),
+            probe,
+        ))
     }
 
     fn same_content(&self, left: i64, right: i64) -> bool {
@@ -98,31 +107,23 @@ impl TailBackend for ArchiveLease<'_> {
         rows
     }
 
-    fn record_meta(&self, key: ArchiveRecordKey) -> Option<(usize, bool, Option<[i64; 5]>)> {
+    fn inspect(&self, key: ArchiveRecordKey, hash: bool) -> Option<TailMeta> {
         let archive = self.archive();
         let meta = archive.meta(key)?;
         let name = archive.kind_name(meta.kind());
+        let probe = if hash {
+            stream_tail_content_hash(self, key, name).map_or(TailProbe::HasNan, TailProbe::Hash)
+        } else if stream_tail_cursor(self, key, name).is_none_or(stream_tail_has_nan) {
+            TailProbe::HasNan
+        } else {
+            TailProbe::Ordered
+        };
         Some((
             cadmpeg_core::decode::index_from_u32(meta.token_count()),
             meta.has(RevisionMeta::IS_ATTRIBUTE),
             stream_shape(self, key, meta, name),
+            probe,
         ))
-    }
-
-    fn has_nan(&self, key: ArchiveRecordKey) -> bool {
-        let archive = self.archive();
-        let Some(meta) = archive.meta(key) else {
-            return true;
-        };
-        let name = archive.kind_name(meta.kind());
-        stream_tail_cursor(self, key, name).is_none_or(stream_tail_has_nan)
-    }
-
-    fn content_hash(&self, key: ArchiveRecordKey) -> Option<u64> {
-        let archive = self.archive();
-        let meta = archive.meta(key)?;
-        let name = archive.kind_name(meta.kind());
-        stream_tail_content_hash(self, key, name)
     }
 
     fn same_content(&self, left: ArchiveRecordKey, right: ArchiveRecordKey) -> bool {
@@ -138,13 +139,12 @@ fn compact_with<B: TailBackend>(backend: &B) -> FastMap<i64, TailRecord> {
         for group in slice.chunk_by(|a, b| a.0 == b.0) {
             if group.len() == 1 {
                 let (_, revision, key) = group[0];
-                let Some((tokens, attribute, shape)) = backend.record_meta(key) else {
+                let Some((tokens, attribute, shape, probe)) = backend.inspect(key, false) else {
                     continue;
                 };
-                let content = if backend.has_nan(key) {
-                    Content::Unordered
-                } else {
-                    Content::Class(revision)
+                let content = match probe {
+                    TailProbe::HasNan => Content::Unordered,
+                    TailProbe::Ordered | TailProbe::Hash(_) => Content::Class(revision),
                 };
                 local.push((
                     revision,
@@ -159,12 +159,12 @@ fn compact_with<B: TailBackend>(backend: &B) -> FastMap<i64, TailRecord> {
             }
             buckets.clear();
             for &(_, revision, key) in group {
-                let Some((tokens, attribute, shape)) = backend.record_meta(key) else {
+                let Some((tokens, attribute, shape, probe)) = backend.inspect(key, true) else {
                     continue;
                 };
-                let content = match backend.content_hash(key) {
-                    None => Content::Unordered,
-                    Some(hash) => {
+                let content = match probe {
+                    TailProbe::HasNan | TailProbe::Ordered => Content::Unordered,
+                    TailProbe::Hash(hash) => {
                         let bucket = buckets.entry(hash).or_default();
                         let equal = bucket
                             .iter()

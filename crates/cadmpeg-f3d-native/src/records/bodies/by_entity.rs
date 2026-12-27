@@ -53,6 +53,11 @@ mod tests {
             cadmpeg_ir::native::bytes::NativeBytes::new(bytes)
         };
         let mut binding = DesignBodyBinding::try_from(DesignBodyBindingWire {
+            component_owner: None,
+            component_owner_unresolved: false,
+            history_only: false,
+            selector_ordinal: false,
+            consumers: Vec::new(),
             id: "f3d:Design/BulkStream.dat:design-body-binding#10".to_owned(),
             stream: "Design/BulkStream.dat".to_owned(),
             pair_count: 1,
@@ -63,14 +68,7 @@ mod tests {
             entity_suffix_offset: 18,
             blob_name: "BREP.body".to_owned(),
             blob_name_offset: 30,
-            state: crate::records::bodies::DesignBodyBindingState {
-                component_owner: None,
-                component_owner_unresolved: false,
-                history_only: false,
-                selector_ordinal: false,
-                consumers: Vec::new(),
-                body: Some(cadmpeg_ir::ids::BodyId::try_from(body).unwrap()),
-            },
+            body: Some(cadmpeg_ir::ids::BodyId::try_from(body).unwrap()),
         })
         .unwrap();
         binding.component_owner = Some(BodyOwnership {

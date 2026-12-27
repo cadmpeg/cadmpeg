@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validate transition membership without materializing geometry rows.
 use super::{
-    any_retained_row_nonempty, check_delta_order, check_persistent_tags_order,
-    check_row_delta_order, intersects,
+    any_retained_row_nonempty, check_delta_order, check_entity_membership,
+    check_persistent_tags_order, check_row_delta_order, EntityMembership,
 };
 use crate::history_records::fast_map::FastSet;
 use crate::history_records::{
@@ -56,6 +56,28 @@ pub(super) struct Memberships {
     face_samples: FastSet<i64>,
 }
 
+impl EntityMembership for FastSet<i64> {
+    fn updates_match(&self, delta: &AsmHistoricalEntityDelta, updated: &[i64]) -> bool {
+        updated
+            .iter()
+            .copied()
+            .filter(|slot| self.contains(slot) && delta.deleted.binary_search(slot).is_err())
+            .eq(delta.updated.iter().copied())
+    }
+
+    fn first_present(&self, keys: &[i64]) -> Option<i64> {
+        keys.iter().copied().find(|slot| self.contains(slot))
+    }
+
+    fn first_absent(&self, keys: &[i64]) -> Option<i64> {
+        keys.iter().copied().find(|slot| !self.contains(slot))
+    }
+
+    fn has_between(&self, low: i64, high: i64) -> bool {
+        self.iter().any(|&slot| slot > low && slot < high)
+    }
+}
+
 fn apply_entities(
     current: &mut FastSet<i64>,
     delta: &AsmHistoricalEntityDelta,
@@ -65,22 +87,9 @@ fn apply_entities(
         return Ok(());
     }
     check_delta_order(delta)?;
-    let expected = updated
-        .iter()
-        .copied()
-        .filter(|slot| current.contains(slot) && delta.deleted.binary_search(slot).is_err());
-    if !expected.eq(delta.updated.iter().copied()) {
-        return Err(AsmTransitionError::InvalidUpdate);
-    }
-    if intersects(&delta.inserted, &delta.deleted)
-        || delta.inserted.iter().any(|slot| current.contains(slot))
-    {
-        return Err(AsmTransitionError::InsertedPresent);
-    }
+    check_entity_membership(delta, current, updated)?;
     for slot in &delta.deleted {
-        if !current.remove(slot) {
-            return Err(AsmTransitionError::DeletedAbsent);
-        }
+        current.remove(slot);
     }
     current.extend(&delta.inserted);
     Ok(())

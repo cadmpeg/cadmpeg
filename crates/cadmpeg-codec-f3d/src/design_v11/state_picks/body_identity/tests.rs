@@ -10,6 +10,11 @@ fn pair(stream: &str, ordinal: u32, suffix: u64, body: &str) -> DesignBodyBindin
     DesignBodyBinding::try_from(DesignBodyBindingWire {
         id: format!("{stream}:design-body-binding#{offset}"),
         stream: stream.rsplit([':', '@']).next().unwrap().into(),
+        component_owner: None,
+        component_owner_unresolved: false,
+        history_only: false,
+        selector_ordinal: false,
+        consumers: Vec::new(),
         pair_count: 4,
         pair_ordinal: ordinal,
         asm_body_key: u64::from(ordinal) + 1,
@@ -18,14 +23,7 @@ fn pair(stream: &str, ordinal: u32, suffix: u64, body: &str) -> DesignBodyBindin
         entity_suffix_offset: offset + 8,
         blob_name: "BREP.a.smbh".into(),
         blob_name_offset: offset + 20,
-        state: cadmpeg_f3d_native::records::bodies::DesignBodyBindingState {
-            component_owner: None,
-            component_owner_unresolved: false,
-            history_only: false,
-            selector_ordinal: false,
-            consumers: Vec::new(),
-            body: Some(BodyId::mint(body).unwrap()),
-        },
+        body: Some(BodyId::mint(body).unwrap()),
     })
     .unwrap()
 }

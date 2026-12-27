@@ -394,9 +394,12 @@ fn replay_slice(
     validity: Option<&[bool]>,
     topology: &mut AsmHistoricalTopology,
     include_envelopes: bool,
+    reserve: bool,
     mut on_step: impl FnMut(usize, usize, &mut AsmHistoricalTopology),
 ) -> Option<()> {
-    reserve_topology_prefix(states, slice, topology);
+    if reserve {
+        reserve_topology_prefix(states, slice, topology);
+    }
     for (offset, &ordinal) in slice.iter().enumerate().rev() {
         if let Some(validity) = validity {
             if !validity.get(ordinal).copied().unwrap_or(false) {
@@ -474,6 +477,7 @@ impl<'h> SlidingTopologies<'h> {
                 Some(&self.validity),
                 &mut topo,
                 false,
+                true,
                 |_, _, _| {},
             )?;
             let mut next = topo.clone();
@@ -1917,48 +1921,74 @@ fn check_delta_order(delta: &AsmHistoricalEntityDelta) -> Result<(), AsmTransiti
     Ok(())
 }
 
-fn check_membership_change(
+pub(super) trait EntityMembership {
+    fn updates_match(&self, delta: &AsmHistoricalEntityDelta, updated: &[i64]) -> bool;
+    fn first_present(&self, keys: &[i64]) -> Option<i64>;
+    fn first_absent(&self, keys: &[i64]) -> Option<i64>;
+    fn has_between(&self, low: i64, high: i64) -> bool;
+}
+
+impl EntityMembership for crate::history_records::PagedSlots {
+    fn updates_match(&self, delta: &AsmHistoricalEntityDelta, updated_records: &[i64]) -> bool {
+        if updated_records.is_empty() {
+            delta.updated.is_empty()
+        } else if updated_records.len() < self.len() / 4
+            && strictly_sorted(updated_records.iter().copied())
+        {
+            let mut deleted = delta.deleted.iter().peekable();
+            let mut cursor = PagedSlotCursor::new(self);
+            let expected_updates = updated_records.iter().copied().filter(|slot| {
+                while deleted.peek().is_some_and(|&&key| key < *slot) {
+                    deleted.next();
+                }
+                if deleted.peek().is_some_and(|&&key| key == *slot) {
+                    return false;
+                }
+                cursor.contains_from(*slot)
+            });
+            expected_updates.eq(delta.updated.iter().copied())
+        } else {
+            let mut revisions = updated_records.iter().peekable();
+            let mut deleted = delta.deleted.iter().peekable();
+            let mut previous = None;
+            let expected_updates = self.iter().copied().filter(|&slot| {
+                if previous.replace(slot) == Some(slot) {
+                    return false;
+                }
+                while revisions.peek().is_some_and(|&&key| key < slot) {
+                    revisions.next();
+                }
+                while deleted.peek().is_some_and(|&&key| key < slot) {
+                    deleted.next();
+                }
+                revisions.peek().is_some_and(|&&key| key == slot)
+                    && deleted.peek().is_none_or(|&&key| key != slot)
+            });
+            expected_updates.eq(delta.updated.iter().copied())
+        }
+    }
+
+    fn first_present(&self, keys: &[i64]) -> Option<i64> {
+        let mut held = PagedSlotCursor::new(self);
+        keys.iter().copied().find(|&slot| held.contains_from(slot))
+    }
+
+    fn first_absent(&self, keys: &[i64]) -> Option<i64> {
+        let mut held = PagedSlotCursor::new(self);
+        keys.iter().copied().find(|&slot| !held.contains_from(slot))
+    }
+
+    fn has_between(&self, low: i64, high: i64) -> bool {
+        paged_follows(self, low, high)
+    }
+}
+
+pub(super) fn check_entity_membership<M: EntityMembership>(
     delta: &AsmHistoricalEntityDelta,
-    family: &crate::history_records::PagedSlots,
+    family: &M,
     updated_records: &[i64],
 ) -> Result<(), AsmTransitionError> {
-    let updates_match = if updated_records.is_empty() {
-        delta.updated.is_empty()
-    } else if updated_records.len() < family.len() / 4
-        && strictly_sorted(updated_records.iter().copied())
-    {
-        let mut deleted = delta.deleted.iter().peekable();
-        let mut cursor = PagedSlotCursor::new(family);
-        let expected_updates = updated_records.iter().copied().filter(|slot| {
-            while deleted.peek().is_some_and(|&&key| key < *slot) {
-                deleted.next();
-            }
-            if deleted.peek().is_some_and(|&&key| key == *slot) {
-                return false;
-            }
-            cursor.contains_from(*slot)
-        });
-        expected_updates.eq(delta.updated.iter().copied())
-    } else {
-        let mut revisions = updated_records.iter().peekable();
-        let mut deleted = delta.deleted.iter().peekable();
-        let mut previous = None;
-        let expected_updates = family.iter().copied().filter(|&slot| {
-            if previous.replace(slot) == Some(slot) {
-                return false;
-            }
-            while revisions.peek().is_some_and(|&&key| key < slot) {
-                revisions.next();
-            }
-            while deleted.peek().is_some_and(|&&key| key < slot) {
-                deleted.next();
-            }
-            revisions.peek().is_some_and(|&&key| key == slot)
-                && deleted.peek().is_none_or(|&&key| key != slot)
-        });
-        expected_updates.eq(delta.updated.iter().copied())
-    };
-    if !updates_match {
+    if !family.updates_match(delta, updated_records) {
         return Err(AsmTransitionError::InvalidUpdate);
     }
     if delta.inserted.is_empty() && delta.deleted.is_empty() {
@@ -1967,12 +1997,8 @@ fn check_membership_change(
     if intersects(&delta.inserted, &delta.deleted) {
         return Err(AsmTransitionError::InsertedPresent);
     }
-    let mut held = PagedSlotCursor::new(family);
-    let mut inserted = delta.inserted.iter().copied();
-    let inserted_present = inserted.find(|&slot| held.contains_from(slot));
-    let mut held = PagedSlotCursor::new(family);
-    let mut deleted = delta.deleted.iter().copied();
-    let deleted_absent = deleted.find(|&slot| !held.contains_from(slot));
+    let inserted_present = family.first_present(&delta.inserted);
+    let deleted_absent = family.first_absent(&delta.deleted);
     let follows = |keys: &[i64], low: i64, high: i64| {
         keys.get(keys.partition_point(|&key| key <= low))
             .is_some_and(|&key| key < high)
@@ -1980,7 +2006,7 @@ fn check_membership_change(
     match (inserted_present, deleted_absent) {
         (Some(inserted), Some(absent))
             if absent < inserted
-                && (paged_follows(family, absent, inserted)
+                && (family.has_between(absent, inserted)
                     || follows(&delta.inserted, absent, inserted)) =>
         {
             Err(AsmTransitionError::DeletedAbsent)
@@ -1989,6 +2015,14 @@ fn check_membership_change(
         (None, Some(_)) => Err(AsmTransitionError::DeletedAbsent),
         (None, None) => Ok(()),
     }
+}
+
+fn check_membership_change(
+    delta: &AsmHistoricalEntityDelta,
+    family: &crate::history_records::PagedSlots,
+    updated_records: &[i64],
+) -> Result<(), AsmTransitionError> {
+    check_entity_membership(delta, family, updated_records)
 }
 
 #[cfg(test)]
@@ -2634,6 +2668,7 @@ impl AsmHistory {
             None,
             &mut materialized,
             false,
+            true,
             |_, _, _| {},
         );
         match advanced {
@@ -2719,6 +2754,7 @@ impl AsmHistory {
                 None,
                 &mut materialized,
                 false,
+                true,
                 |offset, ordinal, materialized| {
                     let at = position + offset;
                     if offset != 0 && checkpointed(at) {
@@ -2865,6 +2901,7 @@ impl AsmHistory {
                 Some(validity),
                 &mut materialized,
                 false,
+                true,
                 |offset, ordinal, materialized| {
                     let pos = target_pos + offset;
                     let rank = order.len() - 1 - pos;
@@ -3109,6 +3146,7 @@ impl AsmHistory {
                 None,
                 &mut materialized,
                 false,
+                false,
                 |_, _, _| {},
             );
             if replayed.is_none() {
@@ -3145,6 +3183,7 @@ impl AsmHistory {
                     slice,
                     Some(validity),
                     &mut materialized,
+                    true,
                     true,
                     |_, ordinal, topology| {
                         if pending.remove(&ordinal) {

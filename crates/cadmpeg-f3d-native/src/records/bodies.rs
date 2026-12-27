@@ -328,35 +328,21 @@ impl From<DesignBodyBounds> for DesignBodyBoundsWire {
 
 /// Shared ownership, body-binding, and history-consumption fields of a
 /// [`DesignBodyBinding`].
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize, Clone)]
+#[derive(Debug, Default, PartialEq, Clone)]
 pub struct DesignBodyBindingState {
     /// Solved body in the BREP blob named by this pair.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_body"
-    )]
     pub body: Option<BodyId>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_component_owner"
-    )]
     pub component_owner: Option<super::body_ownership::BodyOwnership>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub component_owner_unresolved: bool,
     /// The pair's body is outside the current model: complete Body-container
     /// memberships omit its entity and its browser node stores the hidden flag.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub history_only: bool,
     /// The selectors of the pair's blob's body maps are read as zero-based
     /// body ordinals (DR-1282).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub selector_ordinal: bool,
     /// The record indices of the `Combine`, Remove, and join `Extrude` scopes
     /// that consume the pair's history-only body, and of the timeline items
     /// that own such a Remove scope, ascending.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub consumers: Vec<u64>,
 }
 
@@ -411,8 +397,18 @@ struct DesignBodyBindingWireRef<'a> {
     entity_suffix_offset: u64,
     blob_name: &'a str,
     blob_name_offset: u64,
-    #[serde(flatten)]
-    state: &'a DesignBodyBindingState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    body: Option<&'a BodyId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    component_owner: Option<&'a super::body_ownership::BodyOwnership>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    component_owner_unresolved: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    history_only: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    selector_ordinal: bool,
+    #[serde(skip_serializing_if = "<[u64]>::is_empty")]
+    consumers: &'a [u64],
 }
 
 impl Serialize for DesignBodyBinding {
@@ -428,7 +424,12 @@ impl Serialize for DesignBodyBinding {
             entity_suffix_offset: self.entity_suffix_offset(),
             blob_name: &self.blob_name,
             blob_name_offset: self.blob_name_offset,
-            state: &self.state,
+            body: self.state.body.as_ref(),
+            component_owner: self.state.component_owner.as_ref(),
+            component_owner_unresolved: self.state.component_owner_unresolved,
+            history_only: self.state.history_only,
+            selector_ordinal: self.state.selector_ordinal,
+            consumers: &self.state.consumers,
         }
         .serialize(serializer)
     }
@@ -457,9 +458,31 @@ pub struct DesignBodyBindingWire {
     pub blob_name: String,
     /// Byte offset of the UTF-16LE `blob_name` code units within `stream`.
     pub blob_name_offset: u64,
-    /// Solved body, component ownership, and history-consumption state.
-    #[serde(flatten)]
-    pub state: DesignBodyBindingState,
+    /// Solved body in the BREP blob named by this pair.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_body"
+    )]
+    pub body: Option<BodyId>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_component_owner"
+    )]
+    pub component_owner: Option<super::body_ownership::BodyOwnership>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub component_owner_unresolved: bool,
+    /// The pair's body is outside the current model.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub history_only: bool,
+    /// The selectors of the pair's blob's body maps are read as ordinals.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub selector_ordinal: bool,
+    /// The record indices of the scopes that consume the history-only body,
+    /// and of the timeline items that own them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub consumers: Vec<u64>,
 }
 
 impl TryFrom<DesignBodyBindingWire> for DesignBodyBinding {
@@ -485,22 +508,17 @@ impl TryFrom<DesignBodyBindingWire> for DesignBodyBinding {
         if wire.blob_name_offset <= entity_suffix_offset {
             return Err("blob_name_offset must follow entity_suffix_offset".into());
         }
-        if wire.state.history_only
-            && (wire.state.body.is_some()
-                || wire.state.component_owner.is_some()
-                || wire.state.component_owner_unresolved)
+        if wire.history_only
+            && (wire.body.is_some()
+                || wire.component_owner.is_some()
+                || wire.component_owner_unresolved)
         {
             return Err("a history-only pair must name no solved body and no owner".into());
         }
-        if !wire.state.consumers.is_empty() && !wire.state.history_only {
+        if !wire.consumers.is_empty() && !wire.history_only {
             return Err("a pair with consumers must be history-only".into());
         }
-        if wire
-            .state
-            .consumers
-            .windows(2)
-            .any(|pair| pair[0] >= pair[1])
-        {
+        if wire.consumers.windows(2).any(|pair| pair[0] >= pair[1]) {
             return Err("consumers must ascend".into());
         }
         let id =
@@ -519,7 +537,14 @@ impl TryFrom<DesignBodyBindingWire> for DesignBodyBinding {
             entity_suffix: wire.entity_suffix,
             blob_name: wire.blob_name,
             blob_name_offset: wire.blob_name_offset,
-            state: wire.state,
+            state: DesignBodyBindingState {
+                body: wire.body,
+                component_owner: wire.component_owner,
+                component_owner_unresolved: wire.component_owner_unresolved,
+                history_only: wire.history_only,
+                selector_ordinal: wire.selector_ordinal,
+                consumers: wire.consumers,
+            },
         })
     }
 }
@@ -572,7 +597,12 @@ impl From<DesignBodyBinding> for DesignBodyBindingWire {
             entity_suffix: value.entity_suffix,
             blob_name: value.blob_name,
             blob_name_offset: value.blob_name_offset,
-            state: value.state,
+            body: value.state.body,
+            component_owner: value.state.component_owner,
+            component_owner_unresolved: value.state.component_owner_unresolved,
+            history_only: value.state.history_only,
+            selector_ordinal: value.state.selector_ordinal,
+            consumers: value.state.consumers,
         }
     }
 }
