@@ -117,10 +117,7 @@ fn decode_retains_repeated_sketch_snapshots_with_offset_identities() {
         loss.code == CreoLossCode::SectionSegmentGeometryUnresolved.kind()
             && loss.code.category() == cadmpeg_ir::report::loss::LossCategory::Geometry
             && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains(
-                "4 decoded section segment(s) retain source-native geometry because their exact \
-                 neutral construction remains unresolved",
-            )
+            && loss.message.ends_with(" (4)")
     }));
     let validation =
         cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
@@ -227,9 +224,6 @@ fn decode_reports_missing_declared_solver_variable_rows() {
         loss.code == CreoLossCode::SectionSolverVariableMissing.kind()
             && loss.code.category() == cadmpeg_ir::report::loss::LossCategory::DesignIntent
             && loss.severity == cadmpeg_ir::report::Severity::Warning
-            && loss.message.contains(
-                "1 declared section solver variable row(s) did not decode; stored and \
-                 equation-derived coordinates are withheld",
-            )
+            && loss.message.ends_with(" (1 of 2)")
     }));
 }

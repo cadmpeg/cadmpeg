@@ -14,7 +14,7 @@ use crate::loss::CreoLossCode;
 
 use super::super::section::{Section, SectionGeometry};
 use super::super::surfaces::brep::BrepTransferDiagnostics;
-use super::report_coverage::push_coverage_drop_losses;
+use super::report_coverage::{push_configuration_driver_loss, push_undecoded_row_losses};
 use super::report_losses::{
     push_brep_transfer_note, push_carrier_transfer_notes, push_legacy_value_losses,
     push_report_loss, push_structural_layer_notes, push_unevaluated_expression_losses,
@@ -182,7 +182,8 @@ pub(in super::super) fn build_report(
 
     push_carrier_transfer_notes(&mut losses, scan, &coverage, container_only);
     push_structural_layer_notes(&mut losses, scan);
-    push_coverage_drop_losses(&mut losses, &coverage)?;
+    push_undecoded_row_losses(&mut losses, scan)?;
+    push_configuration_driver_loss(&mut losses, &coverage)?;
     if !container_only {
         push_unevaluated_expression_losses(&mut losses, scan);
     }
