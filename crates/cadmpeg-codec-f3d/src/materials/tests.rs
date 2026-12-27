@@ -502,7 +502,7 @@ fn connected_color(texture: &str) -> Vec<u8> {
     }
     values.extend_from_slice(&[1, 1]);
     values.extend_from_slice(&1_u32.to_le_bytes());
-    super::push_lp(&mut values, texture).unwrap();
+    super::push_lp_text(&mut values, texture).unwrap();
     values
 }
 
@@ -561,7 +561,7 @@ fn a_missing_and_a_contested_texture_are_charged() {
     let bitmap = |path: &str| {
         let mut values = vec![0];
         values.extend_from_slice(&1_u32.to_le_bytes());
-        super::push_lp(&mut values, path).unwrap();
+        super::push_lp_text(&mut values, path).unwrap();
         values
     };
     let protein = textured_protein(
