@@ -4070,6 +4070,75 @@ pub(super) fn data_block_references(
     Ok(output)
 }
 
+fn push_color_table(
+    tables: &mut Vec<PartColorTable>,
+    definitions: &mut Vec<PartColorDefinition>,
+    section_ordinal: usize,
+    entry: &crate::container::entry_ref::EntryRef<'_>,
+    class: &crate::om::TypeDefinition<'_>,
+    storage_offset: usize,
+    table: &crate::om::ColorTable<'_>,
+) -> Result<(), CodecError> {
+    let entry_index = entry.index();
+    let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
+    let source_base = entry_offset
+        .checked_add(cadmpeg_core::decode::u64_from_index(storage_offset))
+        .ok_or_else(|| CodecError::malformed("NX part color source base overflows"))?;
+    let table_id = format!("nx:part-color-tables:table#{section_ordinal}");
+    let mut parsed_definitions = Vec::new();
+    let mut definition_ids = Vec::new();
+    for color_index in PaletteIndex::all() {
+        let definition = &table.definitions[usize::from(color_index.value()) - 1];
+        let id = format!(
+            "nx:part-color-definitions-{section_ordinal}:color#{}",
+            color_index.value()
+        );
+        definition_ids.push(id.clone());
+        let [a, b, c] = definition.components.map(|(component, offset)| {
+            source_base
+                .checked_add(cadmpeg_core::decode::u64_from_index(offset))
+                .map(|offset| (component, offset))
+                .ok_or_else(|| CodecError::malformed("NX part color component offset overflows"))
+        });
+        let components = [a?, b?, c?];
+        let source_offset = source_base
+            .checked_add(cadmpeg_core::decode::u64_from_index(definition.offset))
+            .ok_or_else(|| CodecError::malformed("NX part color definition offset overflows"))?;
+        parsed_definitions.push(PartColorDefinition {
+            id,
+            color_table: table_id.clone(),
+            color_index,
+            name: definition.name.to_owned(),
+            components,
+            source_offset,
+        });
+    }
+    let definition_ids: [String; PALETTE_SIZE] = definition_ids.try_into().map_err(|_| {
+        CodecError::malformed("NX part color table definition count differs from the palette size")
+    })?;
+    let [a, b, c] = table.background.map(|(component, offset)| {
+        source_base
+            .checked_add(cadmpeg_core::decode::u64_from_index(offset))
+            .map(|offset| (component, offset))
+            .ok_or_else(|| CodecError::malformed("NX part color background offset overflows"))
+    });
+    let background = [a?, b?, c?];
+    let source_offset = source_base
+        .checked_add(cadmpeg_core::decode::u64_from_index(table.offset))
+        .ok_or_else(|| CodecError::malformed("NX part color table offset overflows"))?;
+
+    definitions.append(&mut parsed_definitions);
+    tables.push(PartColorTable {
+        id: table_id,
+        class_definition: format!("nx:om-entry-{entry_index}:class#{}", class.offset),
+        background,
+        definitions: definition_ids,
+        source_entry: entry.name.clone(),
+        source_offset,
+    });
+    Ok(())
+}
+
 pub(super) fn part_color_tables(
     container: &Container,
 ) -> Result<(Vec<PartColorTable>, Vec<PartColorDefinition>), CodecError> {
@@ -4093,73 +4162,60 @@ pub(super) fn part_color_tables(
         else {
             continue;
         };
-        let parsed_tables = crate::om::color_tables(storage);
+        let parsed_tables = crate::om::color::color_tables(storage);
         let [table] = parsed_tables.as_slice() else {
             continue;
         };
-        let entry_index = entry.index();
-        let entry_offset = entry.file_span().map_or(0, |(offset, _)| offset);
-        let source_base = entry_offset
-            .checked_add(cadmpeg_core::decode::u64_from_index(storage_offset))
-            .ok_or_else(|| CodecError::malformed("NX part color source base overflows"))?;
-        let table_id = format!("nx:part-color-tables:table#{section_ordinal}");
-        let mut parsed_definitions = Vec::new();
-        let mut definition_ids = Vec::new();
-        for color_index in PaletteIndex::all() {
-            let definition = &table.definitions[usize::from(color_index.value()) - 1];
-            let id = format!(
-                "nx:part-color-definitions-{section_ordinal}:color#{}",
-                color_index.value()
-            );
-            definition_ids.push(id.clone());
-            let [a, b, c] = definition.components.map(|(component, offset)| {
-                source_base
-                    .checked_add(cadmpeg_core::decode::u64_from_index(offset))
-                    .map(|offset| (component, offset))
-                    .ok_or_else(|| {
-                        CodecError::malformed("NX part color component offset overflows")
-                    })
-            });
-            let components = [a?, b?, c?];
-            let source_offset = source_base
-                .checked_add(cadmpeg_core::decode::u64_from_index(definition.offset))
-                .ok_or_else(|| {
-                    CodecError::malformed("NX part color definition offset overflows")
-                })?;
-            parsed_definitions.push(PartColorDefinition {
-                id,
-                color_table: table_id.clone(),
-                color_index,
-                name: definition.name.to_owned(),
-                components,
-                source_offset,
-            });
-        }
-        let definition_ids: [String; PALETTE_SIZE] = definition_ids.try_into().map_err(|_| {
-            CodecError::malformed(
-                "NX part color table definition count differs from the palette size",
-            )
-        })?;
-        let [a, b, c] = table.background.map(|(component, offset)| {
-            source_base
-                .checked_add(cadmpeg_core::decode::u64_from_index(offset))
-                .map(|offset| (component, offset))
-                .ok_or_else(|| CodecError::malformed("NX part color background offset overflows"))
-        });
-        let background = [a?, b?, c?];
-        let source_offset = source_base
-            .checked_add(cadmpeg_core::decode::u64_from_index(table.offset))
-            .ok_or_else(|| CodecError::malformed("NX part color table offset overflows"))?;
+        push_color_table(
+            &mut tables,
+            &mut definitions,
+            section_ordinal,
+            &entry,
+            class,
+            storage_offset,
+            table,
+        )?;
+    }
 
-        definitions.append(&mut parsed_definitions);
-        tables.push(PartColorTable {
-            id: table_id,
-            class_definition: format!("nx:om-entry-{entry_index}:class#{}", class.offset),
-            background,
-            definitions: definition_ids,
-            source_entry: entry.name.clone(),
-            source_offset,
-        });
+    if tables.is_empty() {
+        if let Some((part_start, part_len)) = container
+            .part_entry()
+            .and_then(crate::container::DirEntry::file_span)
+        {
+            if let Some((model_offset, model_bytes)) = container
+                .bounded_entry_tail(part_start)
+                .and_then(crate::om::color::model_section_bytes)
+            {
+                let parsed_tables = crate::om::color::color_tables(model_bytes);
+                if let [table] = parsed_tables.as_slice() {
+                    let mut matches = container.om_sections()?.into_iter().enumerate().filter_map(
+                        |(ordinal, (entry, section))| {
+                            if entry.file_span() != Some((part_start, part_len)) {
+                                return None;
+                            }
+                            let class = section
+                                .types
+                                .iter()
+                                .find(|definition| definition.name == CLASS_NAME)?;
+                            Some((ordinal, entry, class.clone()))
+                        },
+                    );
+                    if let (Some((section_ordinal, entry, class)), None) =
+                        (matches.next(), matches.next())
+                    {
+                        push_color_table(
+                            &mut tables,
+                            &mut definitions,
+                            section_ordinal,
+                            &entry,
+                            &class,
+                            model_offset,
+                            table,
+                        )?;
+                    }
+                }
+            }
+        }
     }
 
     Ok((tables, definitions))
