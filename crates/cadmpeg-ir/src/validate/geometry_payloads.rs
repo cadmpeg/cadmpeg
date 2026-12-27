@@ -3,8 +3,9 @@
 
 use std::collections::HashMap;
 
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, FaceId};
-use crate::index::{FastBuildHasher, ModelIndex};
+use crate::index::ModelIndex;
 use crate::report::{
     check::{Check, Finding},
     Severity,

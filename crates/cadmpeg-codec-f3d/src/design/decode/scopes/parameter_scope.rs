@@ -9,6 +9,7 @@ pub(crate) fn scan_kind(
     family::from_type_guid(guid)
 }
 
+use super::shared_frames::zeros_in;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -48,9 +49,7 @@ use super::extrude::side_controls::exact_extrude_side_controls;
 use super::extrude::walls::{
     exact_extrude_walls, flagged_wall_block_loss, stores_wall_block, withhold_absent_walls,
 };
-use super::extrude::{
-    exact_extrude_prologue_with_canonical_length, exact_typed_extrude_prologue, ExtrudeScopeSpan,
-};
+use super::extrude::{exact_extrude_prologue_with_canonical_length, exact_typed_extrude_prologue};
 use super::fillet_set::fillet_set_list;
 use super::fixed_parameters::exact_fixed_chamfer_parameters;
 use super::fixed_parameters::exact_fixed_extrude_parameters;
@@ -58,8 +57,8 @@ use super::fixed_parameters::exact_fixed_fillet_parameters;
 use super::full_round::full_round_list;
 use super::hole::exact_hole_construction;
 use super::path_feature::{
-    exact_path_feature_construction, loft_end_condition_loss, loft_lists_loss,
-    loft_merge_flag_loss, marker_one_revolve_assumed_length, referenced_revolve_reference_loss,
+    exact_path_feature_construction, loft_lists_loss, loft_version_losses,
+    marker_one_revolve_assumed_length, referenced_revolve_reference_loss,
     three_flag_loft_settings_loss,
 };
 use super::pattern::exact_circular_pattern_construction_with_owners;
@@ -117,7 +116,8 @@ use cadmpeg_f3d_native::records::feature::scope_layout::{
 use cadmpeg_f3d_native::records::feature::{
     assembly, coil, direct_face, scope, scope::DesignParameterScope,
 };
-use std::collections::{HashMap, HashSet};
+use cadmpeg_ir::report::loss::LossNote;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum PrereqMode {
@@ -509,15 +509,11 @@ fn read_streams(
         );
         bind_reciprocal_hole_thread_suppression(bytes, &mut out[stream_scope_start..], &mut losses);
         if mode == PrereqMode::FullDesign {
-            losses.extend(super::position::records_without_scope(
-                headers
-                    .iter()
-                    .filter(|header| {
-                        class_types
-                            .get(&header.class_tag.code())
-                            .is_some_and(|row| row.is_type(super::position::TYPE_GUID))
-                    })
-                    .map(|header| header.record_index),
+            losses.extend(records_without_scope(
+                bytes,
+                &records,
+                &headers,
+                &stream_types,
                 &out[stream_scope_start..],
                 &entry.name,
             ));
@@ -529,6 +525,59 @@ fn read_streams(
         losses,
         work_plane_inferred_axes,
     })
+}
+
+/// One loss for each feature type with records that have no admitted scope. The
+/// type table of the stream gives the type, because tables inside other records
+/// store class tags in the form of a record header. A rigid-group frame that is
+/// kept as undecoded is reported there.
+fn records_without_scope(
+    bytes: &[u8],
+    records: &IndexedRecordOffsets,
+    headers: &[RecordFrame],
+    types: &crate::design::decode::meta::StreamTypes<'_>,
+    scopes: &[DesignParameterScope],
+    stream: &str,
+) -> Vec<LossNote> {
+    let admitted = scopes
+        .iter()
+        .map(|scope| scope.record_index)
+        .collect::<HashSet<_>>();
+    let mut unread = BTreeMap::<_, BTreeSet<u32>>::new();
+    for header in headers {
+        let Some((guid, _)) = types.get(u64::from(header.record_index)) else {
+            continue;
+        };
+        let family = match family::from_type_guid(guid) {
+            Some(kind) => kind.to_string(),
+            None if guid.eq_ignore_ascii_case(family::PASTE_TYPE) => "paste".to_owned(),
+            None => continue,
+        };
+        if !admitted.contains(&header.record_index)
+            && unparsed_rigid_group_frame(bytes, records, header.record_index, header.byte_offset)
+                .is_none()
+        {
+            unread
+                .entry(family)
+                .or_default()
+                .insert(header.record_index);
+        }
+    }
+    unread
+        .into_iter()
+        .filter_map(|(family, unread)| {
+            let code = if family == "Position" {
+                crate::loss::F3dLossCode::PositionEnvelopeUnparsed
+            } else {
+                crate::loss::F3dLossCode::FeatureScopeEnvelopeUnparsed
+            };
+            Some(code.note(format!(
+                "{} {family} record(s) of {stream}, the first of them record {}, have no admitted scope frame; their features are not read.",
+                unread.len(),
+                unread.first()?
+            )))
+        })
+        .collect()
 }
 
 fn decode_header_chunk(
@@ -579,7 +628,10 @@ fn decode_header_chunk(
                 }
             }
         }
-        let Some(mut scope) = parse_registered_parameter_scope(
+        let Some(ParsedScope {
+            mut scope,
+            extrude_loss,
+        }) = parse_registered_parameter_scope(
             bytes,
             records,
             header.record_index,
@@ -664,20 +716,8 @@ fn decode_header_chunk(
                     bytes, start, &scope.id, prologue,
                 ));
                 losses.extend(flagged_wall_block_loss(bytes, &scope));
-            } else {
-                let count_at = usize::try_from(scope.reference_count_offset())
-                    .map_err(|_| CodecError::malformed("F3D Extrude reference-count offset"))?;
-                losses.push(super::extrude::extrude_prologue_loss(
-                    bytes,
-                    start,
-                    count_at,
-                    &scope
-                        .reference_members()
-                        .values()
-                        .copied()
-                        .collect::<Vec<_>>(),
-                ));
             }
+            losses.extend(extrude_loss);
         }
         if scope.companion_suppressed.is_some() {
             losses.extend(reciprocal_hole_suppression_loss(bytes, &scope));
@@ -697,7 +737,7 @@ fn decode_header_chunk(
                 *slot = operation;
             }
         }
-        if let scope::DesignScopePayload::SurfaceRuled(operation) = scope.payload() {
+        if let Some(operation) = scope.ruled_surface_operation() {
             let direction = super::surface_ruled::direction(
                 ctx,
                 bytes,
@@ -1148,8 +1188,6 @@ fn decode_header_chunk(
             }
         }
         {
-            let construction =
-                exact_fixed_chamfer_parameters(bytes, records, &scope, parameter_owners);
             let versions = stream_ctx.chamfer_versions.of_scope(&scope, class_types);
             let sets = chamfer_set_list(bytes, records, &scope, versions, losses);
             let specification = if sets.is_none() {
@@ -1157,6 +1195,12 @@ fn decode_header_chunk(
             } else {
                 None
             };
+            let specs = sets
+                .iter()
+                .flat_map(|list| list.sets.iter().map(|set| set.spec))
+                .chain(specification.iter().map(|stated| stated.spec));
+            let construction =
+                exact_fixed_chamfer_parameters(bytes, records, &scope, parameter_owners, specs);
             if let scope::DesignScopePayloadMut::Chamfer(slot) = scope.payload_mut() {
                 *slot = cadmpeg_f3d_native::records::feature::chamfer_set::DesignChamferScope {
                     fixed: construction,
@@ -1177,8 +1221,7 @@ fn decode_header_chunk(
                 let type_version = class_types
                     .get(&scope.class_tag.code())
                     .map(|row| row.version);
-                losses.extend(loft_merge_flag_loss(&scope, value, type_version));
-                losses.extend(loft_end_condition_loss(&scope, value, type_version));
+                losses.extend(loft_version_losses(&scope, value, type_version));
             }
             if let cadmpeg_f3d_native::records::feature::path_features::DesignPathFeatureConstruction::Revolve(
                 value,
@@ -2042,6 +2085,29 @@ fn compare_scope_variant_payloads(
     })
 }
 
+/// Whether a field of a decoded record states where or in which frame a value
+/// is stored, not the value. A record states a position as an unsigned integer
+/// and a stored distance as a real number, alone or in a carrier, so the value
+/// of an `offset` field says which of the two it is.
+fn states_place(key: &str, value: &serde_json::Value) -> bool {
+    fn is_position(value: &serde_json::Value) -> bool {
+        value.is_null()
+            || value.is_u64()
+            || value
+                .as_array()
+                .is_some_and(|positions| positions.iter().all(is_position))
+    }
+    let named = |names: &[&str]| {
+        names.iter().any(|name| {
+            key.strip_suffix(name)
+                .is_some_and(|head| head.is_empty() || head.ends_with('_'))
+        })
+    };
+    matches!(key, "prefix_end" | "start_frame_end")
+        || named(&["class_tag", "frame_length", "tail_length"])
+        || (named(&["offset", "offsets"]) && is_position(value))
+}
+
 fn strip_scope_variant_provenance(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     value: &mut serde_json::Value,
@@ -2055,29 +2121,12 @@ fn strip_scope_variant_provenance(
             }
         }
         serde_json::Value::Object(fields) => {
-            let located = fields.get("offset").is_some_and(serde_json::Value::is_u64);
-            fields.retain(|key, _| {
-                if key.ends_with("_offset")
-                    || key.ends_with("_offsets")
-                    || (located && key == "offset")
-                    || matches!(key.as_str(), "prefix_end" | "start_frame_end")
-                {
-                    return false;
-                }
-                if top_level
-                    && matches!(
-                        key.as_str(),
-                        "id" | "class_tag"
-                            | "source_kind"
-                            | "frame_length"
-                            | "history_state_id"
-                            | "previous_history_state_id"
-                            | "paired_class_tag"
-                    )
-                {
-                    return false;
-                }
-                true
+            fields.retain(|key, value| {
+                let version = matches!(
+                    key.as_str(),
+                    "id" | "source_kind" | "history_state_id" | "previous_history_state_id"
+                );
+                !(states_place(key, value) || (top_level && version))
             });
             for field in fields.values_mut() {
                 strip_scope_variant_provenance(ctx, field, false)?;
@@ -2213,9 +2262,8 @@ fn unparsed_rigid_group_frame(
                 kind_at.checked_sub(ordinary::KIND - ordinary::JOINT_REFERENCE - stride)?;
             let guid_end = crate::design::decode::text::fixed_guid_end(bytes, guid_at)?;
             let padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
-            (guid_end.checked_add(padding)? == table
-                && bytes.get(guid_end..table)?.iter().all(|byte| *byte == 0))
-            .then_some(tail_length)
+            (guid_end.checked_add(padding)? == table && zeros_in(bytes, guid_end..table))
+                .then_some(tail_length)
         });
     if let Some(tail_length) = known_tail {
         return Some((tail_length, paired));
@@ -2275,30 +2323,25 @@ fn unparsed_rigid_group_frame(
         start
             .checked_add(ordinary::PATHLESS_LOCATOR_REFERENCE)?
             .checked_add(prologue_shift)?,
-    ) || bytes
-        .get(
-            start
-                .checked_add(ordinary::ZERO_RUN_33)?
-                .checked_add(prologue_shift)?
-                ..start
-                    .checked_add(ordinary::LOCATOR_COUNT)?
-                    .checked_add(prologue_shift)?,
-        )?
-        .iter()
-        .any(|byte| *byte != 0)
-        || (0..members).any(|member| !target(first + member * stride))
+    ) || !zeros_in(
+        bytes,
+        start
+            .checked_add(ordinary::ZERO_RUN_33)?
+            .checked_add(prologue_shift)?
+            ..start
+                .checked_add(ordinary::LOCATOR_COUNT)?
+                .checked_add(prologue_shift)?,
+    ) || (0..members).any(|member| !target(first + member * stride))
         || !target(joint)
         || crate::design::decode::text::fixed_guid_end(bytes, joint.checked_add(stride)?)?
             .checked_add(ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150)?
             != table
-        || bytes
-            .get(
-                start
-                    .checked_add(ordinary::ZERO_RUN_150)?
-                    .checked_add(shift)?..table,
-            )?
-            .iter()
-            .any(|byte| *byte != 0)
+        || !zeros_in(
+            bytes,
+            start
+                .checked_add(ordinary::ZERO_RUN_150)?
+                .checked_add(shift)?..table,
+        )
         || View::u32_le_at(bytes, table)? != 0
     {
         return None;
@@ -2373,6 +2416,13 @@ pub(in crate::design::decode) fn item_tail_flags(
         kind_end.checked_add(at.state)?,
         kind_end.checked_add(at.flags)?,
     )
+}
+
+/// Whether an item tail of one of the known forms fills `kind_end..paired_at`.
+pub(super) fn is_item_tail(bytes: &[u8], kind_end: usize, paired_at: usize) -> bool {
+    [ItemForm::Unslotted, ItemForm::Slotted, ItemForm::Marked]
+        .into_iter()
+        .any(|form| item_tail_flags(bytes, kind_end, paired_at, form).is_some())
 }
 
 /// The timeline state offsets of the 76-byte tail, which is the plain 77-byte
@@ -2469,9 +2519,16 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         type_guid,
         None,
     )
+    .map(|parsed| parsed.map(|parsed| parsed.scope))
 }
 
-pub(super) fn parse_registered_parameter_scope(
+struct ParsedScope {
+    scope: DesignParameterScope,
+    /// Why no layout reads the prologue of an Extrude scope.
+    extrude_loss: Option<cadmpeg_ir::report::loss::LossNote>,
+}
+
+fn parse_registered_parameter_scope(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     record_index: u32,
@@ -2479,7 +2536,7 @@ pub(super) fn parse_registered_parameter_scope(
     byte_offset: u64,
     type_guid: Option<&str>,
     operation_base: Option<u32>,
-) -> Result<Option<DesignParameterScope>, CodecError> {
+) -> Result<Option<ParsedScope>, CodecError> {
     (|| {
         let start = usize::try_from(byte_offset).ok()?;
         let paired_at = records.first_at_or_after(start.checked_add(11)?, record_index)?;
@@ -2776,10 +2833,7 @@ pub(super) fn parse_registered_parameter_scope(
                 )?
                 .checked_add(guid_padding)?
                     != count_at
-                || bytes
-                    .get(count_at.checked_sub(guid_padding)?..count_at)?
-                    .iter()
-                    .any(|byte| *byte != 0)
+                || !zeros_in(bytes, count_at.checked_sub(guid_padding)?..count_at)
                 || count_at.checked_add(4)? != reference_table_end
                 || View::u32_le_at(bytes, count_at)? != 0
             {
@@ -2929,8 +2983,9 @@ pub(super) fn parse_registered_parameter_scope(
             None
         };
         let family = design_feature_family(&kind);
+        let mut extrude_loss = None;
         let extrude_prologue = if family == Some(DesignFeatureFamily::Extrude) {
-            if typed_references {
+            let read = if typed_references {
                 exact_typed_extrude_prologue(bytes, start, *reference_count_at, reference_members)
             } else {
                 let stored_name_bytes = kind_end.checked_sub(kind_at.checked_add(4)?)?;
@@ -2941,17 +2996,16 @@ pub(super) fn parse_registered_parameter_scope(
                     .checked_add(canonical_name_bytes)?;
                 exact_extrude_prologue_with_canonical_length(
                     bytes,
-                    ExtrudeScopeSpan {
-                        start,
-                        paired_at,
-                        canonical_frame_length,
-                    },
+                    start,
+                    canonical_frame_length,
                     class_tag.as_str(),
                     paired_class_tag,
                     *reference_count_at,
                     reference_members,
                 )
-            }
+            };
+            read.map_err(|refusal| extrude_loss = Some(refusal.loss()))
+                .ok()
         } else {
             None
         };
@@ -3083,10 +3137,10 @@ pub(super) fn parse_registered_parameter_scope(
             ),
             payload: match kind {
                 scope::DesignFeatureKind::SurfaceStitch => {
-                    scope::DesignScopePayload::SurfaceStitch(surface_stitch_operation?)
+                    scope::DesignScopePayload::SurfaceStitch(surface_stitch_operation)
                 }
                 scope::DesignFeatureKind::SurfaceRuled => {
-                    scope::DesignScopePayload::SurfaceRuled(ruled_surface_operation?)
+                    scope::DesignScopePayload::SurfaceRuled(ruled_surface_operation)
                 }
                 scope::DesignFeatureKind::Combine => scope::DesignScopePayload::Combine(
                     cadmpeg_f3d_native::records::feature::combine::DesignCombineScope {
@@ -3190,7 +3244,10 @@ pub(super) fn parse_registered_parameter_scope(
                 }
             }
         }
-        Some(Ok(scope))
+        Some(Ok(ParsedScope {
+            scope,
+            extrude_loss,
+        }))
     })()
     .transpose()
 }
@@ -3272,10 +3329,7 @@ fn reciprocal_hole_members(
         && duration >= 0.0
         && reference(second_at)? == first.checked_sub(1)?
         && flag(flag_at)
-        && tail
-            .get(flag_at + 1..third_at)?
-            .iter()
-            .all(|byte| *byte == 0)
+        && zeros_in(tail, flag_at + 1..third_at)
         && reference(third_at)? == first.checked_sub(2)?
         && reference(closing_at)? == hole
         && tail.get(closing_at + REFERENCE) == Some(&0)

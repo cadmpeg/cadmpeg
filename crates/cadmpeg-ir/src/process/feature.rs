@@ -36,6 +36,8 @@ pub struct MachiningFeature {
     pub geometry: Vec<ProcessGeometry>,
 }
 
+arena_record!(MachiningFeature, ProcessFeature, id);
+
 /// The class of a machining feature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]

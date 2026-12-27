@@ -20,6 +20,7 @@ use crate::units::FinitePoint3;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum DeclaredTarget {
     /// The bodies that a definition lists, in the definition's coordinates.
     /// A solid quantity covers its solid bodies and a sheet quantity its
@@ -46,6 +47,7 @@ pub enum DeclaredTarget {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum DeclaredQuantity {
     /// The enclosed volume of the solids, in cubic millimetres.
     Volume {
@@ -86,6 +88,7 @@ pub enum DeclaredQuantity {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum MeasureBasis {
     /// A value written with the bodies for a reader to check a transfer
     /// against.
@@ -99,6 +102,7 @@ pub enum MeasureBasis {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct DeclaredMeasure {
     /// Globally unique record identity.
     pub id: DeclaredMeasureId,
@@ -137,6 +141,8 @@ pub struct DeclaredMeasure {
     )]
     pub native_ref: Option<Identity>,
 }
+
+entity_schema!(DeclaredMeasure, DeclaredMeasure);
 
 impl DeclaredMeasure {
     /// A stated quantity for one or more bodies.
@@ -181,8 +187,6 @@ impl DeclaredMeasure {
         self
     }
 }
-
-mod identity_rewrite;
 
 cadmpeg_core::named_optional_field!(deserialize_basis, MeasureBasis, "basis");
 cadmpeg_core::named_optional_field!(deserialize_precision, NonNegativeReal, "precision");

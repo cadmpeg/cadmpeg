@@ -12,7 +12,7 @@ use super::state::{Applied, RefGraph, State};
 use super::walk::{Forest, Stored};
 use super::{delta_records, Resolver};
 use crate::document::{CadIr, Topology};
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 use crate::process::state::ProcessState;
 use crate::queries::design::DesignRecords;
 use crate::queries::process::{setup_of_state, ProcessRecords};
