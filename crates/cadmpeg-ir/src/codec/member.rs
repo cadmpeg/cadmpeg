@@ -180,7 +180,7 @@ impl Decoded {
                     rescoped_def(ctx, &entry, "NameEntry", identity)?,
                 ))
             })
-            .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?
+            .collect::<Result<std::collections::BTreeMap<_, _>, CodecError>>()?
             .into();
         ir.process.rescope_arenas(ctx, identity)?;
         for namespace in ir.native.0.values_mut() {

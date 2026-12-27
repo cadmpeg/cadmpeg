@@ -39,7 +39,7 @@ use crate::source_fidelity::SourceFidelity;
 use crate::topology::Coedge;
 use crate::unknown::part::GivenUpPart;
 
-mod restate;
+pub(crate) mod restate;
 pub(crate) mod stand_in;
 
 use restate::{names, Restate, Schema};
