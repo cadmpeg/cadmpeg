@@ -351,22 +351,22 @@ fn instance_admission_does_not_skip_unresolved_exactness_field_path_for_draft() 
         .unwrap()
         .assets
         .extend(asset_candidate(0).model.assets);
-    let mut builder = crate::AnnotationBuilder::new();
+    let mut builder = cadmpeg_ir::AnnotationBuilder::new();
     builder
         .field_exactness(
             "test:model:asset#00000000",
             "missing_field",
-            crate::Exactness::Derived,
+            cadmpeg_ir::Exactness::Derived,
         )
         .unwrap();
     let annotations = builder.build();
     assert!(session
-        .admit_appended(&annotations, crate::DRAFT_CORE)
+        .admit_appended(&annotations, crate::validate::admit::DRAFT_CORE)
         .unwrap()
         .unwrap()
         .is_ok());
     let report = session
-        .admit_appended(&annotations, crate::ANNOTATED_DRAFT)
+        .admit_appended(&annotations, crate::validate::admit::ANNOTATED_DRAFT)
         .unwrap()
         .unwrap();
     assert!(
