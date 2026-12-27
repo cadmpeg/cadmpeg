@@ -271,6 +271,25 @@ pub enum XtLoss {
         /// Edge count.
         count: usize,
     },
+    /// Edges of one stream without a vertex whose trimmed curve states two
+    /// points that are not the one point where the edge closes: they are two
+    /// points, or the curve starts elsewhere.
+    RingEdgeStartConflict {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// Edge count.
+        count: usize,
+        /// Largest distance between two of the points, in millimetres.
+        gap: f64,
+    },
+    /// FINs of one stream whose trimmed curve states an interval that their
+    /// pcurve does not cover, or one without a length.
+    PcurveIntervalDropped {
+        /// Ordinal of the stream in the caller's stream list.
+        stream: usize,
+        /// FIN count.
+        count: usize,
+    },
     /// Degree-1 pcurves of one stream whose trim intervals leave the knot
     /// domain extend linearly to cover those intervals.
     PcurveDomainExtended {
@@ -1003,6 +1022,8 @@ impl XtLoss {
             | Self::EdgeIntervalReanchored { stream, .. }
             | Self::EdgeIntervalOffChart { stream, .. }
             | Self::EdgeIntervalDropped { stream, .. }
+            | Self::RingEdgeStartConflict { stream, .. }
+            | Self::PcurveIntervalDropped { stream, .. }
             | Self::PcurveDomainExtended { stream, .. }
             | Self::ChartParametersAssumed { stream, .. }
             | Self::ChartTrimBounded { stream, .. }
@@ -1205,6 +1226,17 @@ impl std::fmt::Display for XtLoss {
                 f,
                 "{count} edge(s) state trim limits that bind to no range of their curve; each \
                  edge keeps its curve without a parameter range"
+            ),
+            Self::RingEdgeStartConflict { count, gap, .. } => write!(
+                f,
+                "{count} edge(s) without a vertex have a trimmed curve whose two points are not \
+                 the one point where the edge closes, by up to {gap:.6} mm; each edge starts \
+                 where its curve does"
+            ),
+            Self::PcurveIntervalDropped { count, .. } => write!(
+                f,
+                "{count} FIN(s) have a trimmed curve whose interval has no length or is not \
+                 covered by their pcurve; each coedge keeps the pcurve without that interval"
             ),
             Self::PcurveDomainExtended { count, .. } => write!(
                 f,

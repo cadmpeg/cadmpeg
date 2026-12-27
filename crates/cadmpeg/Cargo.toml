@@ -34,6 +34,7 @@ default = [
   "edrawings",
   "f3d",
   "fcstd",
+  "ifc",
   "iges",
   "inventor",
   "ironcad",
@@ -78,6 +79,7 @@ dxf = ["cadmpeg-registry/dxf"]
 edrawings = ["cadmpeg-registry/edrawings"]
 f3d = ["cadmpeg-registry/f3d", "dep:cadmpeg-codec-f3d"]
 fcstd = ["cadmpeg-registry/fcstd", "dep:cadmpeg-codec-freecad"]
+ifc = ["cadmpeg-registry/ifc"]
 iges = ["cadmpeg-registry/iges", "dep:cadmpeg-codec-iges"]
 inventor = ["cadmpeg-registry/inventor"]
 ironcad = ["cadmpeg-registry/ironcad"]

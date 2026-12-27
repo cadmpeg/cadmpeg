@@ -152,6 +152,64 @@ pub(in crate::xt) fn decoded_surface_point_inner_with_budget(
     })
 }
 
+/// The parameter in the domain of the spine that the blend `surface` has at `u`.
+/// It is `u` itself on another surface, or where the spine does not close.
+///
+/// A parameter-space curve on a blend can go on past the end of a closed spine
+/// that states no period.
+pub(in crate::xt) fn parameter_in_closed_spine(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    surface: &SurfaceId,
+    u: f64,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<f64, cadmpeg_core::decode::ResourceLimit> {
+    let Some(spine) = blend_surface_definition_with_index(index, surface)
+        .and_then(|blend| index.curves(blend.spine.as_str(), cadmpeg_ir::index::StandardIndex))
+        .and_then(|spine| spine.geometry.solved())
+    else {
+        return Ok(u);
+    };
+    let SolvedCurveGeometry::Nurbs(nurbs) = spine else {
+        return Ok(u);
+    };
+    if cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
+        .is_none_or(|domain| (domain.endpoints()[0]..=domain.endpoints()[1]).contains(&u))
+    {
+        return Ok(u);
+    }
+    let turn = cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(geometry_budget.ctx)
+        .within_work_slice(geometry_budget, |admission| {
+            spine_turn(admission, spine).map_err(EvaluationFailure::<Point3>::ResourceLimit)
+        });
+    match turn {
+        Ok(Some([first, last])) => Ok(first + (u - first).rem_euclid(last - first)),
+        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit),
+        _ => Ok(u),
+    }
+}
+
+/// The parameters of one turn of a blend `spine` that closes: its period, or
+/// the knot domain of a B-spline whose ends meet within the linear resolution.
+pub(in crate::xt) fn spine_turn<'ctx, 'arena: 'ctx>(
+    admission: impl Into<cadmpeg_ir::eval::admission::EvaluationAdmission<'ctx, 'arena>>,
+    spine: &SolvedCurveGeometry,
+) -> Result<Option<[f64; 2]>, cadmpeg_core::decode::ResourceLimit> {
+    let SolvedCurveGeometry::Nurbs(nurbs) = spine else {
+        return Ok(spine
+            .period()
+            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints));
+    };
+    let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
+        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+    else {
+        return Ok(None);
+    };
+    let gap = cadmpeg_ir::eval::edge_range::closure(admission, spine, domain)?;
+    Ok(gap
+        .is_some_and(|(_, gap)| gap <= crate::xt::emitted::carrier::LINEAR_RESOLUTION_MM)
+        .then_some(domain))
+}
+
 pub(super) fn direct_surface_point_or<E: From<cadmpeg_core::decode::ResourceLimit>>(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     surface: &SurfaceId,
