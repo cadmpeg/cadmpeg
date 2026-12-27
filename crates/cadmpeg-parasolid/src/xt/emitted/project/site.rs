@@ -4865,7 +4865,7 @@ mod tests {
 
         let chart_ctx = DecodeContext::new(&arena, &tight, DecodeDepth::Design);
         let chart_calls = Mutex::new(Vec::new());
-        let Err(chart_err) = super::ordered_on_workers(
+        let Err(chart_err) = super::super::ordered_on_workers(
             &chart_ctx,
             Some(&replay),
             MAX_FIT_WORKERS,
@@ -4911,7 +4911,7 @@ mod tests {
 
         let face_ctx = DecodeContext::new(&arena, &tight, DecodeDepth::Design);
         let face_calls = Mutex::new(Vec::new());
-        let Err(face_err) = super::ordered_on_workers(
+        let Err(face_err) = super::super::ordered_on_workers(
             &face_ctx,
             Some(&replay),
             MAX_FIT_WORKERS,

@@ -14,7 +14,7 @@ use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGe
 use cadmpeg_ir::math::{Point2, Point3};
 
 use crate::xt::emitted::carrier::Support;
-use crate::xt::emitted::evaluate::{self, finite};
+use crate::xt::emitted::evaluate::finite;
 
 pub(crate) fn support_point(
     ctx: &DecodeContext<'_>,

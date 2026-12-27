@@ -4294,16 +4294,21 @@ mod tests {
         let key = preseeded
             .spine_key(preseeded.candidates([0, 0]).unwrap())
             .unwrap();
-        let ((), trace) = ctx.record_trace(|| ());
         let sentinel = std::sync::Arc::new(super::SolvedSpine {
             spine: None,
-            trace,
             center_solves: 777,
             foot_miss: None,
             member_nurbs_seeds: [None; 2],
             side_blends: Vec::new(),
         });
-        sentinel_spines.insert(key, &sentinel);
+        let _ = sentinel_spines.budget.solve_guarded(
+            (&ctx, None),
+            (&[&sentinel_spines.memo], &sentinel_spines.memo),
+            Some(key),
+            |_, _| false,
+            || Ok::<_, ()>(sentinel),
+            |solved| solved.bytes(),
+        );
         preseeded.nurbs_seeds.borrow_mut().push((
             std::ptr::from_ref(nurbs_hit),
             other_uv,

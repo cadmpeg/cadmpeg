@@ -541,7 +541,7 @@ fn seed_on_supports(refiner: &Refiner<'_, '_>, point: Point3) -> bool {
 fn support_distance(
     refiner: &Refiner<'_, '_>,
     slot: usize,
-    support: Support<'_, '_>,
+    support: Support<'_, '_, '_>,
     point: Point3,
     use_track: bool,
 ) -> Option<f64> {

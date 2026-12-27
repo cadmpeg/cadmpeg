@@ -11,15 +11,11 @@ use cadmpeg_ir::eval::foot::{
     definitely_farther, surface_foot, FootAxis, FootJet, FootSearch, SecondOrderJet,
 };
 use cadmpeg_ir::eval::NurbsSurfaceSpanPatch;
-use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::units::FinitePoint3;
 
-pub(crate) fn finite<T, U>(
-    result: Result<T, cadmpeg_ir::eval::EvaluationFailure<U>>,
-) -> Result<Option<T>, CodecError>
-where
-    cadmpeg_core::decode::ResourceLimit: From<U>,
-{
+pub(crate) fn finite<T, R>(
+    result: Result<T, cadmpeg_ir::eval::EvaluationFailure<R>>,
+) -> Result<Option<T>, CodecError> {
     Ok(cadmpeg_ir::eval::finite_or_refusal(result)?)
 }
 
