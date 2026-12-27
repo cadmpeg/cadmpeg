@@ -123,7 +123,7 @@ fn settled(ir: &mut CadIr) -> Vec<cadmpeg_ir::report::loss::LossNote> {
 
 /// The findings of the rule on the features that a name mentions.
 fn names_out_of_order(ir: &CadIr) -> usize {
-    let report = cadmpeg_ir::validate_neutral(ir).unwrap();
+    let report = cadmpeg_check::validate_neutral(ir).unwrap();
     let rule = "design.name-mentions-feature-named-state-does";
     let findings = report.findings.iter();
     findings
