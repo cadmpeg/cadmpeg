@@ -247,3 +247,17 @@ fn a_typed_reading_needs_no_carrier_matrix_or_one_after_the_role() {
     assert!(!form.admits(&scope, &construction));
     assert!(paired_frame_rejected(scope, construction, relation_at));
 }
+
+#[test]
+fn a_carrier_matrix_one_unit_in_the_last_place_away_states_the_scope_placement() {
+    let mut nudged = TRANSFORM;
+    nudged[0][3] = f64::from_bits(nudged[0][3].to_bits() + 1);
+    let (untyped, untyped_scope, _) = fixture(&compact_carrier(2, nudged), 57, SHIFTED_MATRIX);
+    let (typed, typed_scope) = typed_fixture(true, true, Some(nudged), 30);
+    for (bytes, scope) in [(untyped, untyped_scope), (typed, typed_scope)] {
+        let (construction, _) = tail_form(&bytes, &scope).expect("tail form");
+        assert!(construction
+            .placement
+            .is_some_and(|matrix| matrix.carrier_offset.is_some()));
+    }
+}

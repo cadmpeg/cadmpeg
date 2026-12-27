@@ -4,7 +4,9 @@ use super::*;
 use crate::feature::maps::BodyForm;
 use crate::feature::operation::Operation;
 use crate::feature::tests::{reference, test_feature, test_projection_index, test_property};
+use crate::feature::PmDcFeatureEnumFamily;
 use crate::test_support::reference_list::packed_list;
+use cadmpeg_core::CodecError;
 
 fn properties(
     targets: &[u32],
@@ -96,7 +98,7 @@ fn combine_propagates_result_and_feature_entity_refusals() {
             DecodeContext::from_root_bytes(&[], &arena, &policy).expect("decode context");
         assert!(matches!(
             project(&ctx, &source, &index),
-            Some(Err(CodecError::ResourceLimit(limit)))
+            Ok(Err(CodecError::ResourceLimit(limit)))
                 if limit.dimension == ResourceDimension::Entities && limit.operation == operation
         ));
     }
