@@ -420,7 +420,11 @@ mod tests {
 
     fn utf16_counted(text: &str) -> Vec<u8> {
         let mut out = Vec::new();
-        out.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
+        out.extend(
+            u32::try_from(text.encode_utf16().count())
+                .unwrap()
+                .to_le_bytes(),
+        );
         for ch in text.encode_utf16() {
             out.extend(ch.to_le_bytes());
         }

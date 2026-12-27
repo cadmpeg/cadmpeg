@@ -83,31 +83,30 @@ pub(crate) fn project(
                             if !stated {
                                 unread.push(format!("the {what} selection is not read in full"));
                             }
-                            (faces.picks != Picks::Unread).then_some((proxy, faces))
+                            let faces = (faces.picks != Picks::Unread).then_some(faces);
+                            (Some(proxy), faces)
                         }
                         Err(reason) => {
                             unread.push(reason);
-                            None
+                            (None, None)
                         }
                     }
                 };
                 let (kind, native_options) = if function == UNFOLD_FUNCTION {
-                    let fixed = operand(unfold_slots::FIXED, "stationary face");
-                    let bends = operand(unfold_slots::BENDS, "bends");
+                    let (_, fixed) = operand(unfold_slots::FIXED, "stationary face");
+                    let (proxy, bends) = operand(unfold_slots::BENDS, "bends");
                     (
                         SheetMetalKind::Unfold {
-                            fixed: fixed.map(|(_, faces)| faces),
-                            bends: bends
-                                .as_ref()
-                                .map(|(_, faces)| BendSet::Selected(faces.clone())),
+                            fixed,
+                            bends: bends.map(BendSet::Selected),
                         },
-                        bends.map_or_else(NativeOptions::new, |(proxy, _)| bend_options(&proxy)),
+                        proxy.as_ref().map(bend_options).unwrap_or_default(),
                     )
                 } else {
-                    let bends = operand(refold_slots::BENDS, "bends");
+                    let (_, bends) = operand(refold_slots::BENDS, "bends");
                     (
                         SheetMetalKind::Refold {
-                            bends: bends.map(|(_, faces)| BendSet::Selected(faces)),
+                            bends: bends.map(BendSet::Selected),
                         },
                         NativeOptions::new(),
                     )

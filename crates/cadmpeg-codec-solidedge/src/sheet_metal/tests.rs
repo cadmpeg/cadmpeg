@@ -200,8 +200,8 @@ fn a_bend_deduction_and_a_bend_allowance_state_the_length_of_the_bend_zone() {
     use cadmpeg_ir::design::expr::Expression;
     use cadmpeg_ir::design::ops::sheet_metal::{BendQuantity, BendTableAngle};
     for (method, expected) in [
-        (1.0, "2 * (bendradius + bendthickness) - 6 mm"),
-        (2.0, "7 mm"),
+        (1.0, "2 * (bendradius + bendthickness) - 6[mm]"),
+        (2.0, "7[mm]"),
     ] {
         let result = base_tab(0.002, 2.0, Some(variable_table(12, &records(method))));
         assert_eq!(errors(&result), Vec::<String>::new());

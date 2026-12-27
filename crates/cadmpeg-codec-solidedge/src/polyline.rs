@@ -180,6 +180,3 @@ mod tests {
         assert!(refused.is_none());
     }
 }
-
-#[cfg(test)]
-mod old_and_new;

@@ -837,8 +837,12 @@ impl Seeds<'_, '_> {
 
     /// The seeds of the pattern `group` that the identifiers `stored` name.
     fn selection(&self, group: u32, stored: Vec<u32>) -> Result<PatternSeeds, String> {
+        let seeds = self.resolve(group, stored)?;
+        if seeds.is_empty() {
+            return Err("the seeds of the group name no feature".to_owned());
+        }
         let features = input_selection(
-            self.resolve(group, stored)?
+            seeds
                 .into_iter()
                 .map(|id| PickTarget::FeatureResult(feature_id(id))),
             "the seed selection is invalid",
