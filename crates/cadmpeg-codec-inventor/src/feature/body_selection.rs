@@ -490,35 +490,30 @@ pub(crate) fn name_bodies(
             .map(|property| (property.id(), property)),
     );
     let surface_body = crate::pmdc::type_id_string(super::SURFACE_BODY_TYPE);
-    let mut wrappers_of: HashMap<&BodyId, Vec<&super::PmDcFeatureProperty>> = HashMap::new();
+    let mut wrappers_of = HashMap::new();
     for (key, body) in bodies {
         if let Some(Some(property)) = properties.get(key.as_str()) {
             if property.identity.type_id.as_str() == surface_body {
-                wrappers_of.entry(body).or_default().push(property);
+                cadmpeg_core::decode::insert_unique(&mut wrappers_of, body, *property);
             }
         }
     }
-    let mut labels: HashMap<(&str, u32), Vec<&crate::label::PmDcFeatureLabel>> = HashMap::new();
-    for label in &inventory.labels {
-        if let Some(owner) = label.header.owner.record_ordinal() {
-            labels
-                .entry((label.identity.segment_token.as_str(), owner))
-                .or_default()
-                .push(label);
-        }
-    }
+    let labels = cadmpeg_core::decode::unique_index(inventory.labels.iter().filter_map(|label| {
+        let owner = label.header.owner.record_ordinal()?;
+        Some(((label.identity.segment_token.as_str(), owner), label))
+    }));
     for body in &mut geometry.bodies {
         if body.name.is_some() {
             continue;
         }
-        let Some([property]) = wrappers_of.get(&body.id).map(Vec::as_slice) else {
+        let Some(Some(property)) = wrappers_of.get(&body.id) else {
             continue;
         };
         let key = (
             property.identity.segment_token.as_str(),
             property.identity.record_ordinal,
         );
-        let Some([label]) = labels.get(&key).map(Vec::as_slice) else {
+        let Some(Some(label)) = labels.get(&key) else {
             continue;
         };
         if label.name_replaced() {

@@ -147,7 +147,7 @@ pub(super) fn cage_owners(ir: &CadIr) -> HashMap<&str, CageOwner<'_>> {
         .collect::<HashSet<_>>();
     let records = TopologyRecords::new(geometry);
     let mut owners = HashMap::new();
-    let mut cages_by_body = HashMap::<&str, usize>::new();
+    let mut cages_by_body = HashMap::<&str, Option<()>>::new();
     let mut mixed_bodies = HashSet::new();
     for region in &geometry.regions {
         let Some(body) = records.bodies(region.body.as_str()) else {
@@ -176,7 +176,7 @@ pub(super) fn cage_owners(ir: &CadIr) -> HashMap<&str, CageOwner<'_>> {
                 if owners.contains_key(cage) {
                     continue;
                 }
-                *cages_by_body.entry(body.id.as_str()).or_default() += 1;
+                cadmpeg_core::decode::insert_unique(&mut cages_by_body, body.id.as_str(), ());
                 owners.insert(
                     cage,
                     CageOwner {
@@ -191,7 +191,7 @@ pub(super) fn cage_owners(ir: &CadIr) -> HashMap<&str, CageOwner<'_>> {
     }
     for owner in owners.values_mut() {
         let body = owner.body.id.as_str();
-        owner.shared = cages_by_body.get(body) > Some(&1) || mixed_bodies.contains(body);
+        owner.shared = cages_by_body.get(body) == Some(&None) || mixed_bodies.contains(body);
     }
     owners
 }
@@ -373,8 +373,10 @@ pub(super) fn mesh_proxy(subd: &SubdPayload, mesh: &ControlMesh) -> Result<Vec<u
             .map_err(|_| CodecError::Malformed("the archive version exceeds i32".into()))?
             .to_le_bytes(),
     );
+    // SubD mesh proxies emit post-7.17 corner sector coefficients, so stamp
+    // the writer's encoded version rather than the legacy archive-50 date.
     header.extend(
-        u32::try_from(super::OPENNURBS_WRITER_VERSION)
+        u32::try_from(super::opennurbs_writer_version(RhinoArchiveVersion::V8))
             .map_err(|_| CodecError::Malformed("the writer version exceeds u32".into()))?
             .to_le_bytes(),
     );

@@ -124,3 +124,51 @@ fn nonempty_layer_per_viewport_settings_are_omitted_and_named() {
     );
     super::assert_record_omitted(&decoded, &omitted);
 }
+
+#[test]
+fn written_archives_declare_valid_opennurbs_writer_versions() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+
+    let ir = super::polygon_sheet(&[
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(0.0, 1.0, 0.0),
+    ]);
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+
+    for (dialect, expected_stamp, expected_major) in [
+        ("rhino:archive-50", 202_401_015_i64, None),
+        ("rhino:archive-60", 2_348_836_140_i64, Some(6)),
+        ("rhino:archive-70", 2_386_853_780_i64, Some(7)),
+        ("rhino:archive-80", 2_415_954_340_i64, Some(8)),
+    ] {
+        let mut bytes = Vec::new();
+        crate::RhinoCodec
+            .plan(EncodeInput::new(&ir, None).with_target(TargetRequest::Explicit(dialect)))
+            .and_then(|plan| plan.write_to(&mut bytes))
+            .unwrap_or_else(|error| panic!("encode {dialect}: {error}"));
+        let scan = crate::container::scan(&ctx, &bytes)
+            .unwrap_or_else(|error| panic!("scan {dialect}: {error}"));
+        let stamp = scan
+            .metadata
+            .properties
+            .writer_version
+            .expect("written archive declares writer version");
+        assert_ne!(
+            stamp, 0xa000_0026,
+            "{dialect} must not stamp TCODE_PROPERTIES_OPENNURBS_VERSION as the version"
+        );
+        assert_eq!(stamp, expected_stamp, "{dialect} writer version");
+        if let Some(expected_major) = expected_major {
+            assert_ne!(stamp & 0x8000_0000, 0, "{dialect} must set high bit");
+            let decoded_major = (stamp & 0x7fff_ffff) >> 25;
+            assert_eq!(decoded_major, expected_major, "{dialect} major version");
+            assert!(stamp >= 2_348_836_140, "{dialect} clears V6 layout gates");
+        } else {
+            assert!(
+                (201_708_240..210_000_000).contains(&stamp),
+                "V5 stamp must be modern YYYYMMDDn: {stamp}"
+            );
+        }
+    }
+}
