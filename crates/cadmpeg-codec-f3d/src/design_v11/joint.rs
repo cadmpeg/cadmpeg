@@ -276,7 +276,7 @@ impl<'a> Places<'a> {
         occurrence: &OccurrenceId,
         owner: &'a ProductDefinitionId,
     ) -> Option<Transform> {
-        if self.owners.get(occurrence) == Some(&owner) {
+        if self.owner(occurrence) == Some(owner) {
             return Some(Transform::identity());
         }
         self.reached(self.parents.get(occurrence)?, owner)?
