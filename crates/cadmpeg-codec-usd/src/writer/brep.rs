@@ -3,11 +3,12 @@
 
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::ids::{CurveId, FaceId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Body;
+use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use cadmpeg_tessellate::{FaceBatch, FaceMesh, Refusal};
 
@@ -21,7 +22,7 @@ const MESHES_PER_WORKER: usize = 8;
 
 fn grow_ring(
     center: Point3,
-    frame: &cadmpeg_ir::units::OrthonormalFrame3,
+    frame: &OrthonormalFrame3,
     major: f64,
     minor: f64,
     grow: &mut dyn FnMut(Point3),
@@ -45,7 +46,7 @@ fn grow_carrier(
     vertices: &[Point3],
     grow: &mut impl FnMut(Point3),
 ) {
-    let axial = |origin: Point3, frame: &cadmpeg_ir::units::OrthonormalFrame3| -> [f64; 2] {
+    let axial = |origin: Point3, frame: &OrthonormalFrame3| -> [f64; 2] {
         let axis = frame.axis().as_raw();
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         for vertex in vertices {
@@ -61,7 +62,7 @@ fn grow_carrier(
             [0.0, 0.0]
         }
     };
-    let shifted = |origin: Point3, frame: &cadmpeg_ir::units::OrthonormalFrame3, h: f64| {
+    let shifted = |origin: Point3, frame: &OrthonormalFrame3, h: f64| {
         let axis = frame.axis().as_raw();
         Point3::new(
             origin.x + h * axis.x,
@@ -159,6 +160,23 @@ fn grow_curve(geometry: &SolvedCurveGeometry, grow: &mut dyn FnMut(Point3)) {
     }
 }
 
+/// The lowest and the highest height of `points` over `origin` along `axis`.
+fn heights<'p>(
+    points: impl IntoIterator<Item = &'p Point3>,
+    origin: Point3,
+    axis: UnitVector3,
+) -> Option<[f64; 2]> {
+    points
+        .into_iter()
+        .fold(None, |range: Option<[f64; 2]>, point| {
+            let height = point.vector_from(origin).dot(*axis.as_raw());
+            let [low, high] = range.unwrap_or([height; 2]);
+            Some([low.min(height), high.max(height)])
+        })
+}
+
+/// Grows the bounds by a swept or revolved surface without a solved carrier:
+/// its directrix, moved as far as the vertices of the face reach.
 fn grow_procedural(
     index: &ModelIndex<'_>,
     surface_id: &str,
@@ -166,101 +184,61 @@ fn grow_procedural(
     grow: &mut impl FnMut(Point3),
 ) {
     let query = StandardIndex;
+    let profile = |directrix: &CurveId| {
+        let mut points = Vec::new();
+        if let Some(curve) = index.curves(directrix.as_str(), query) {
+            if let Some(solved) = curve.geometry.solved() {
+                grow_curve(solved, &mut |point| points.push(point));
+            }
+        }
+        points
+    };
     let Some(procedural) = index.procedural_surface_for_surface(surface_id, query) else {
         return;
     };
-    let (directrix, extrusion, revolution) = match procedural.definition() {
+    let (profile, direction) = match procedural.definition() {
         ProceduralSurfaceDefinition::LinearSweep(sweep) => {
-            (sweep.directrix(), Some(sweep.direction().get()), None)
+            (profile(sweep.directrix()), sweep.direction().get())
         }
-        ProceduralSurfaceDefinition::Extrusion(extrusion) => (
-            extrusion.directrix(),
-            Some(extrusion.direction().get()),
-            None,
-        ),
-        ProceduralSurfaceDefinition::AxisRevolution(revolution) => (
-            revolution.directrix(),
-            None,
-            Some((revolution.axis_origin().get(), revolution.axis_direction())),
-        ),
-        _ => return,
-    };
-    let Some(curve) = index
-        .curves(directrix.as_str(), query)
-        .and_then(|curve| curve.geometry.solved())
-    else {
-        return;
-    };
-    let mut profile = Vec::new();
-    grow_curve(curve, &mut |point| profile.push(point));
-    if let Some(direction) = extrusion {
-        let length =
-            (direction.x * direction.x + direction.y * direction.y + direction.z * direction.z)
-                .sqrt();
-        if length == 0.0 || !length.is_finite() {
-            return;
+        ProceduralSurfaceDefinition::Extrusion(extrusion) => {
+            (profile(extrusion.directrix()), extrusion.direction().get())
         }
-        let unit = Vector3::new(
-            direction.x / length,
-            direction.y / length,
-            direction.z / length,
-        );
-        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        for vertex in vertices {
-            let h = vertex.x * unit.x + vertex.y * unit.y + vertex.z * unit.z;
-            lo = lo.min(h);
-            hi = hi.max(h);
-        }
-        if lo <= hi && !profile.is_empty() {
-            let (mut plo, mut phi) = (f64::INFINITY, f64::NEG_INFINITY);
-            for point in &profile {
-                let h = point.x * unit.x + point.y * unit.y + point.z * unit.z;
-                plo = plo.min(h);
-                phi = phi.max(h);
-            }
-            for point in &profile {
-                for offset in [lo - plo, hi - phi] {
-                    grow(Point3::new(
-                        point.x + offset * unit.x,
-                        point.y + offset * unit.y,
-                        point.z + offset * unit.z,
-                    ));
-                }
-            }
-        } else {
-            for point in &profile {
-                grow(*point);
-            }
-        }
-    } else if let Some((origin, axis)) = revolution {
-        let w = *axis.as_raw();
-        let ref_dir = if w.x.abs() < 0.9 {
-            Vector3::new(1.0, 0.0, 0.0)
-        } else {
-            Vector3::new(0.0, 1.0, 0.0)
-        };
-        let [rx, ry, rz] =
-            cadmpeg_ir::math::array::cross([w.x, w.y, w.z], [ref_dir.x, ref_dir.y, ref_dir.z]);
-        let Some(frame) = cadmpeg_ir::units::OrthonormalFrame3::new(w, Vector3::new(rx, ry, rz))
-        else {
-            return;
-        };
-        let mut radius = 0.0_f64;
-        let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        for point in profile.iter().chain(vertices) {
-            let [dx, dy, dz] = [point.x - origin.x, point.y - origin.y, point.z - origin.z];
-            let h = dx * w.x + dy * w.y + dz * w.z;
-            let [px, py, pz] = [dx - h * w.x, dy - h * w.y, dz - h * w.z];
-            radius = radius.max((px * px + py * py + pz * pz).sqrt());
-            lo = lo.min(h);
-            hi = hi.max(h);
-        }
-        if lo <= hi && radius > 0.0 {
-            for h in [lo, hi] {
-                let center =
-                    Point3::new(origin.x + h * w.x, origin.y + h * w.y, origin.z + h * w.z);
+        ProceduralSurfaceDefinition::AxisRevolution(revolution) => {
+            let axis = revolution.axis_direction();
+            let origin = revolution.axis_origin().get();
+            let Some(frame) = OrthonormalFrame3::from_units(axis, axis.derived_reference()) else {
+                return;
+            };
+            let points = profile(revolution.directrix());
+            let radius = points
+                .iter()
+                .chain(vertices)
+                .fold(0.0_f64, |radius, point| {
+                    let across = axis.perpendicular_part(point.vector_from(origin));
+                    radius.max(across.norm())
+                });
+            for height in heights(points.iter().chain(vertices), origin, axis)
+                .into_iter()
+                .flatten()
+            {
+                let center = origin.translated(*axis.as_raw(), height);
                 grow_ring(center, &frame, radius, radius, grow);
             }
+            return;
+        }
+        _ => return,
+    };
+    let Some(axis) = UnitVector3::normalized(direction) else {
+        return;
+    };
+    let origin = Point3::new(0.0, 0.0, 0.0);
+    let Some([low, high]) = heights(&profile, origin, axis) else {
+        return;
+    };
+    let [bottom, top] = heights(vertices, origin, axis).unwrap_or([low, high]);
+    for point in &profile {
+        for offset in [bottom - low, top - high] {
+            grow(point.translated(*axis.as_raw(), offset));
         }
     }
 }

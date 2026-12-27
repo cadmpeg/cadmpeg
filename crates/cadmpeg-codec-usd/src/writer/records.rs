@@ -595,6 +595,21 @@ pub(super) struct Unwritten {
     pub(super) outer_loops: usize,
 }
 
+impl Unwritten {
+    /// The range of a use. `None`, for the whole pcurve, where none is stated
+    /// or the stated one lies outside the domain, which is counted.
+    fn range(&mut self, range: UseRange) -> Option<[f64; 2]> {
+        match range {
+            UseRange::Range(range) => Some(range),
+            UseRange::OutsideDomain => {
+                self.outside_pcurve_ranges += 1;
+                None
+            }
+            UseRange::Missing => None,
+        }
+    }
+}
+
 pub(super) struct Exported {
     pub(super) brep: Brep,
     pub(super) faces: Vec<FaceId>,
@@ -959,14 +974,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             self.placed_skipped = true;
             return None;
         }
-        let range = match use_range(use_, pcurve, Sense::Forward, None) {
-            UseRange::Range(range) => Some(range),
-            UseRange::OutsideDomain => {
-                self.unwritten.outside_pcurve_ranges += 1;
-                None
-            }
-            UseRange::Missing => None,
-        };
+        let range = self
+            .unwritten
+            .range(use_range(use_, pcurve, Sense::Forward, None));
         let curve = pcurve_nurbs(&pcurve.geometry, range)?.map(|point| chart.apply(point));
         let vertex = self.vertex(&pole.vertex)?;
         let position = *self.brep.vertices.get(vertex)?;
@@ -1006,14 +1016,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         };
         let pcurve = self.index.pcurves(use_.pcurve.as_str(), StandardIndex)?;
         let edge_range = self.edge_ranges.get(&coedge.edge).copied();
-        let range = match use_range(use_, pcurve, coedge.sense, edge_range) {
-            UseRange::Range(range) => Some(range),
-            UseRange::OutsideDomain => {
-                self.unwritten.outside_pcurve_ranges += 1;
-                None
-            }
-            UseRange::Missing => None,
-        };
+        let range = self
+            .unwritten
+            .range(use_range(use_, pcurve, coedge.sense, edge_range));
         if matches!(pcurve.geometry, PcurveGeometry::Transformed(_)) && (planar || !self.placed) {
             self.placed_skipped |= !planar;
             return None;
