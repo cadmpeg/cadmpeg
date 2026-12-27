@@ -8,7 +8,7 @@ use cadmpeg_ir::ids::VertexId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Edge, Face, Point, Vertex};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::NonzeroVector;
+use cadmpeg_ir::scalar::NonzeroVector;
 
 use cadmpeg_brep::TextCurve;
 

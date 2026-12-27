@@ -595,8 +595,8 @@ fn frame_bound_outline_supplies_the_plane_chart_origin() {
     let outline = OutlinePlane {
         surface_id: 52,
         origin: [0.0, -4.0, 0.0],
-        normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-        u_axis: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+        normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+        u_axis: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
         offset: 15,
     };
     let candidate = frame_bound_outline_plane_candidate(&frame, &outline).expect("composite chart");
@@ -605,7 +605,7 @@ fn frame_bound_outline_supplies_the_plane_chart_origin() {
     assert_eq!(candidate.chart.expect("chart").origin, [-9.0, -4.0, 0.0]);
 
     let mut conflicting = outline;
-    conflicting.u_axis = cadmpeg_ir::units::UnitVector3::X_AXIS;
+    conflicting.u_axis = cadmpeg_ir::scalar::UnitVector3::X_AXIS;
     assert!(frame_bound_outline_plane_candidate(&frame, &conflicting).is_none());
 }
 
@@ -715,15 +715,15 @@ fn fc05_cap_pair_tangency_selects_one_stored_plane_branch() {
         OutlinePlane {
             surface_id: 1,
             origin: [0.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 10,
         },
         OutlinePlane {
             surface_id: 2,
             origin: [0.0, 38.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 20,
         },
     ]);
@@ -804,15 +804,15 @@ fn fc05_cap_pair_frame_reconstructs_parameter_origin_from_cap_spans() {
         OutlinePlane {
             surface_id: 1,
             origin: [0.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 10,
         },
         OutlinePlane {
             surface_id: 2,
             origin: [0.0, 38.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 20,
         },
     ]);
@@ -891,15 +891,15 @@ fn fc05_strict_cap_pair_accepts_a_reference_frame_when_tangency_improves() {
         OutlinePlane {
             surface_id: 1,
             origin: [0.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 10,
         },
         OutlinePlane {
             surface_id: 2,
             origin: [0.0, 38.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 20,
         },
     ]);
@@ -908,7 +908,7 @@ fn fc05_strict_cap_pair_accepts_a_reference_frame_when_tangency_improves() {
             curve_id: 11,
             center_row_frame: [2.0, 3.0],
             radius_mm: 0.5,
-            sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length(
+            sample_direction_row_frame: cadmpeg_ir::scalar::HypotDirection2::normalized_with_length(
                 [1.0, 0.0],
             )
             .expect("unit sample direction")
@@ -926,7 +926,7 @@ fn fc05_strict_cap_pair_accepts_a_reference_frame_when_tangency_improves() {
             curve_id: 12,
             center_row_frame: [2.0, 3.0],
             radius_mm: 0.5,
-            sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length(
+            sample_direction_row_frame: cadmpeg_ir::scalar::HypotDirection2::normalized_with_length(
                 [1.0, 0.0],
             )
             .expect("unit sample direction")
@@ -997,15 +997,15 @@ fn fc05_strict_cap_pair_accepts_a_reference_frame_when_tangency_improves() {
         crate::reference::ReferenceCircle::try_new(
             11,
             crate::reference::ReferenceCircleCenter::Stored(
-                cadmpeg_ir::units::FinitePoint3::new([2.0, 0.0, -3.0].into())
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 0.0, -3.0].into())
                     .expect("finite center"),
             ),
             cadmpeg_ir::scalar::PositiveLength::new(0.5).expect("positive radius"),
-            cadmpeg_ir::units::UnitVector3::Y_AXIS,
+            cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
             [
-                cadmpeg_ir::units::FinitePoint3::new([2.5, 0.0, -3.0].into())
+                cadmpeg_ir::scalar::FinitePoint3::new([2.5, 0.0, -3.0].into())
                     .expect("finite start"),
-                cadmpeg_ir::units::FinitePoint3::new([2.0, 0.0, -2.5].into()).expect("finite end"),
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 0.0, -2.5].into()).expect("finite end"),
             ],
             50,
         )
@@ -1013,15 +1013,15 @@ fn fc05_strict_cap_pair_accepts_a_reference_frame_when_tangency_improves() {
         crate::reference::ReferenceCircle::try_new(
             12,
             crate::reference::ReferenceCircleCenter::Stored(
-                cadmpeg_ir::units::FinitePoint3::new([2.0, 38.0, -3.0].into())
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 38.0, -3.0].into())
                     .expect("finite center"),
             ),
             cadmpeg_ir::scalar::PositiveLength::new(0.5).expect("positive radius"),
-            cadmpeg_ir::units::UnitVector3::Y_AXIS,
+            cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
             [
-                cadmpeg_ir::units::FinitePoint3::new([2.5, 38.0, -3.0].into())
+                cadmpeg_ir::scalar::FinitePoint3::new([2.5, 38.0, -3.0].into())
                     .expect("finite start"),
-                cadmpeg_ir::units::FinitePoint3::new([2.0, 38.0, -2.5].into()).expect("finite end"),
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 38.0, -2.5].into()).expect("finite end"),
             ],
             51,
         )

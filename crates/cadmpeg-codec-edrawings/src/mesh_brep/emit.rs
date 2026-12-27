@@ -3,10 +3,8 @@
 
 use cadmpeg_ir::brep::Topology;
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
-use cadmpeg_ir::geometry::{
-    derive_reference_direction, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
-    Surface, SurfaceGeometry,
-};
+use cadmpeg_ir::scalar::reference::derive_reference_direction;
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, LoopId, PointId, RegionId, ShellId,
     SurfaceId, VertexId,
@@ -17,7 +15,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::loops::Loops;

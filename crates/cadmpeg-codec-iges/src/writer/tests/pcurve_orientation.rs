@@ -31,7 +31,7 @@ fn a_pcurve_end_whose_support_point_overflows_is_refused_as_non_finite() {
         ),
         metadata: PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new([-1.0, 1.0]).expect("finite range")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new([-1.0, 1.0]).expect("finite range")),
             None,
         ),
     });
@@ -68,7 +68,7 @@ fn line_pcurve_end_error(surface: &SurfaceGeometry, line: LinePcurve) -> String 
         geometry: PcurveGeometry::Line(line),
         metadata: PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new([-1.0, 1.0]).expect("finite range")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new([-1.0, 1.0]).expect("finite range")),
             None,
         ),
     });
@@ -191,7 +191,7 @@ fn a_pcurve_on_an_extrusion_whose_directrix_acceleration_overflows_maps_to_finit
         ),
         metadata: PcurveMetadata::general(
             None,
-            Some(cadmpeg_ir::units::FiniteVector::new([-1.0, 1.0]).expect("finite range")),
+            Some(cadmpeg_ir::scalar::FiniteVector::new([-1.0, 1.0]).expect("finite range")),
             None,
         ),
     });

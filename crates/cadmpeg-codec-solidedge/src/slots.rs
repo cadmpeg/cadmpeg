@@ -4,7 +4,7 @@
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::layout::double_value;
 use crate::psm::{Cluster, Object, TypeTable};

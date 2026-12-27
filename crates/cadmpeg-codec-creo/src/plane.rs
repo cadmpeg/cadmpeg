@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::section::plane_plane;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::vecmath::unit_direction;
 

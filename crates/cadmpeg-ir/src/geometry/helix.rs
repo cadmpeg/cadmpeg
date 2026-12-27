@@ -4,8 +4,8 @@
 use super::legacy_cache::LegacyCache;
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
-use crate::units::FiniteVector;
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::FiniteVector;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -80,7 +80,7 @@ impl HelixPathConstruction {
     /// Build a helix path from an already admitted unit axis.
     pub fn try_with_unit_axis(
         angle_range: [f64; 2],
-        frame: HelixFrame<crate::units::UnitVector3>,
+        frame: HelixFrame<crate::scalar::UnitVector3>,
         apex_factor: f64,
     ) -> Result<Self, &'static str> {
         Self::try_from_axis(angle_range, frame, apex_factor, |axis| Some(axis.into()))

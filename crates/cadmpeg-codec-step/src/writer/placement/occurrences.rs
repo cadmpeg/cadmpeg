@@ -33,7 +33,7 @@ use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
 use crate::dialect::StepSchema;

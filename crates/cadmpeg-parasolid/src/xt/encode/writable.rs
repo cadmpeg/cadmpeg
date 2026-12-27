@@ -336,11 +336,11 @@ fn vertex_intervals(ir: &CadIr) -> Result<Vec<String>, ResourceLimit> {
         );
         let domain = curve
             .parameter_range
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             .or_else(|| match curve.geometry.solved() {
                 Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                    cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                    cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
                 }
                 _ => None,
             });
@@ -352,7 +352,7 @@ fn vertex_intervals(ir: &CadIr) -> Result<Vec<String>, ResourceLimit> {
                     &curve.geometry,
                     parameter,
                 ))?
-                .map(cadmpeg_ir::units::FinitePoint3::get);
+                .map(cadmpeg_ir::scalar::FinitePoint3::get);
             }
             if let [Some(first), Some(second)] = ends {
                 if orient_range_by_ends(domain, [first, second], [start.0, end.0], allowance)
@@ -936,7 +936,7 @@ impl<'a> EdgeIntervals<'a> {
                 &geometry,
                 parameter,
             ))?
-            .map(cadmpeg_ir::units::FinitePoint3::get))
+            .map(cadmpeg_ir::scalar::FinitePoint3::get))
         };
         let mut dropped = Vec::new();
         for edge in edges {

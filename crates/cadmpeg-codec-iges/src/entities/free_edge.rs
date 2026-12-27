@@ -10,7 +10,7 @@ use cadmpeg_ir::geometry::{Curve, CurveGeometry};
 use cadmpeg_ir::ids::{EdgeId, VertexId};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 use cadmpeg_ir::CadIr;
 
 #[derive(Clone, Copy)]

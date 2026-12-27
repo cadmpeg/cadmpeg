@@ -17,7 +17,7 @@ use cadmpeg_ir::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, WeightedPole2,
 };
 use cadmpeg_ir::geometry::placement::{placed_curve, placed_pcurve, placed_plane, placed_surface};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
@@ -36,8 +36,8 @@ use cadmpeg_ir::topology::{
     Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::SourceProvenance;
@@ -3542,7 +3542,7 @@ fn stage_extrusion_body<'b>(
             .clone()
             .then(cadmpeg_ir::identity_key!(".lateral-"))
             .then(profile);
-        let profile_range = cadmpeg_ir::eval::nurbs_curve_parameter_domain(&boundary.start_nurbs)
+        let profile_range = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(&boundary.start_nurbs)
             .ok_or_else(|| staging(&"the profile has no domain"))?
             .endpoints();
         let mut vertices = Vec::new();
@@ -3718,7 +3718,7 @@ fn stage_extrusion_body<'b>(
         let outer = loops
             .next()
             .ok_or_else(|| staging(&"the extrusion has no profile"))?;
-        let frame = cadmpeg_ir::units::OrthonormalFrame3::from_units(
+        let frame = cadmpeg_ir::scalar::OrthonormalFrame3::from_units(
             extrusion.cap_normals[cap],
             extrusion.cap_u_axes[cap],
         )
@@ -3841,7 +3841,7 @@ fn push_extrusion_loop(
             geometry: use_.pcurve,
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 None,
-                cadmpeg_ir::units::FiniteVector::new(use_.range),
+                cadmpeg_ir::scalar::FiniteVector::new(use_.range),
                 None,
             ),
         });
@@ -4802,7 +4802,7 @@ fn scale_plane_pcurves(
         if let PcurveGeometry::Nurbs { nurbs } = &mut pcurve.geometry {
             if let Err(message) = nurbs.try_map_control_points(|_, pole| {
                 let pole = pole.get();
-                cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                     pole.u * scale.value(),
                     pole.v * scale.value(),
                 ))
@@ -5074,7 +5074,7 @@ fn decode_pcurves(
             geometry: PcurveGeometry::Nurbs { nurbs },
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 Some(trim.proxy_reversed),
-                cadmpeg_ir::units::FiniteVector::new(range),
+                cadmpeg_ir::scalar::FiniteVector::new(range),
                 trim_refs.parameter_tolerance.fit(),
             ),
         });
@@ -5281,7 +5281,7 @@ fn push_curve_tree(
         } => {
             crate::curves::fit_polycurve_pieces(&mut children, end_parameter, 0)?;
             let parameter_range = children.first().and_then(|(start, _)| {
-                cadmpeg_ir::topology::IncreasingParameterInterval::between(*start, end_parameter)
+                cadmpeg_ir::scalar::IncreasingParameterInterval::between(*start, end_parameter)
             });
             let transitions = crate::curves::polycurve_transitions(ctx, &children, scale)?;
             let mut segments = Vec::new();
@@ -5442,7 +5442,7 @@ fn restate_circle_ranges(
         if let Some(range) = edge.param_range() {
             let range = range.get().map(|angle| turn.parameter_from_even(angle));
             let range =
-                cadmpeg_ir::topology::ParameterInterval::new(range).map_err(ToString::to_string)?;
+                cadmpeg_ir::scalar::ParameterInterval::new(range).map_err(ToString::to_string)?;
             edge.set_param_range(Some(range));
         }
     }
@@ -5522,7 +5522,7 @@ fn place_procedural_surface(
             let moved = transform
                 .apply_point(Point3::new(base.x, base.y, base.z))?
                 .get();
-            sum.set_basepoint(cadmpeg_ir::units::FiniteVector3::new(
+            sum.set_basepoint(cadmpeg_ir::scalar::FiniteVector3::new(
                 cadmpeg_ir::math::Vector3::new(moved.x, moved.y, moved.z),
             )?);
         }

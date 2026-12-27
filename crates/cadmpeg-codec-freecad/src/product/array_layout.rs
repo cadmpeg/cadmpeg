@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::{Transform, Turn};
-use cadmpeg_ir::units::{FiniteVector3, UnitVector3};
+use cadmpeg_ir::scalar::{FiniteVector3, UnitVector3};
 
 use super::copies::{vector, Refusal};
 use super::single_value;

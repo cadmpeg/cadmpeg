@@ -136,7 +136,7 @@ fn cone_chordal_display_list_uses_analytic_normal_for_ownership() {
 fn conical_trim_uses_scaled_angular_coordinate() {
     let trim = ConicalTrim {
         origin: Point3::new(0.0, 0.0, 0.0),
-        frame: cadmpeg_ir::units::OrthonormalFrame3::new(
+        frame: cadmpeg_ir::scalar::OrthonormalFrame3::new(
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )

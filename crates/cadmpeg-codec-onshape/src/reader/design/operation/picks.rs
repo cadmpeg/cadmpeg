@@ -15,8 +15,8 @@ use cadmpeg_ir::design::selection::{
     Anchor, Continuity, MemberOrder, Members, NativeOwner, OrderedSelection, PickTarget, Picked,
     Picks, PrincipalEntity, Propagation, RuleTerm, Selection, SelectionRule, Witness,
 };
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::Context;
 use crate::reader::derived::BooleanBody;

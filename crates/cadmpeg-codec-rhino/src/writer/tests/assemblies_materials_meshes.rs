@@ -24,7 +24,7 @@ use cadmpeg_ir::tessellation::{
 };
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 
 use crate::{RhinoArchiveVersion, RhinoCodec};
 

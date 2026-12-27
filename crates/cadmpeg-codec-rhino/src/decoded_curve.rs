@@ -77,9 +77,9 @@ impl DecodedCurve {
             } => {
                 let map = |parameter: f64| {
                     let first = children.first()?.0.get();
-                    cadmpeg_ir::math::parameter_fraction(parameter, first, end_parameter.get())
+                    cadmpeg_ir::scalar::parameter_fraction(parameter, first, end_parameter.get())
                         .and_then(|fraction| {
-                            cadmpeg_ir::math::interpolate(target[0], target[1], fraction.get())
+                            cadmpeg_ir::scalar::interpolate(target[0], target[1], fraction.get())
                         })
                         .map(FiniteReal::get)
                 };

@@ -27,7 +27,7 @@ use cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance;
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
-use cadmpeg_ir::eval::nurbs_pcurve_parameter_domain;
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::eval::swept::SweptSurface;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::periods::{joint, unwrap_lane};
@@ -38,7 +38,7 @@ use cadmpeg_ir::ids::{
     PointId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::math::planar::polygon_area_twice;
+use cadmpeg_ir::numeric::planar::polygon_area_twice;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -47,7 +47,8 @@ use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, Loop, PcurveUse,
     Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3, COINCIDENCE_TOLERANCE};
+use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids;
@@ -2156,7 +2157,7 @@ fn stage_boundary_loop(
         let vertex_id = VertexId::from(ids::data(kind!("vertex"), vertex_key));
         parts.points.push(cadmpeg_ir::topology::Point::new(
             point_id.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(start)?,
+            cadmpeg_ir::scalar::FinitePoint3::new(start)?,
             None,
         ));
         parts
@@ -4135,7 +4136,7 @@ fn poly_segment_curve(
 ) -> Option<(cadmpeg_ir::geometry::Curve, f64)> {
     let length = end.vector_from(start).norm();
     let direction = UnitVector3::normalized(end.vector_from(start))?;
-    let origin = cadmpeg_ir::units::FinitePoint3::new(start)?;
+    let origin = cadmpeg_ir::scalar::FinitePoint3::new(start)?;
     Some((
         cadmpeg_ir::geometry::Curve::new(
             id,
@@ -4291,7 +4292,7 @@ fn implicit_face_plane(
     {
         return None;
     }
-    let origin = cadmpeg_ir::units::FinitePoint3::new(origin)?;
+    let origin = cadmpeg_ir::scalar::FinitePoint3::new(origin)?;
     let frame = OrthonormalFrame3::from_units(normal, normal.derived_reference())?;
     Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),
@@ -4994,7 +4995,7 @@ fn mapped_pcurve_closest(
 
 fn add_pcurve_break_fraction(parameter: f64, parameters: [f64; 2], fractions: &mut Vec<f64>) {
     if let Some(fraction) =
-        cadmpeg_ir::math::parameter_fraction(parameter, parameters[0], parameters[1])
+        cadmpeg_ir::scalar::parameter_fraction(parameter, parameters[0], parameters[1])
     {
         if fraction.get() > 0.0 && fraction.get() < 1.0 {
             fractions.push(fraction.get());
@@ -5094,14 +5095,14 @@ fn pcurve_selection_seeds(
     let mut seeds = vec![0.0];
     let domain = geometry
         .parameter_domain(ctx)?
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints);
     if let Some([start, end]) = domain {
         let at_fraction = |fraction: f64| {
             let ordinary = start + (end - start) * fraction;
             if ordinary.is_finite() {
                 Some(ordinary)
             } else {
-                cadmpeg_ir::math::interpolate(start, end, fraction)
+                cadmpeg_ir::scalar::interpolate(start, end, fraction)
                     .map(cadmpeg_ir::scalar::FiniteReal::get)
             }
         };
@@ -5202,7 +5203,7 @@ fn periodic_seed_coordinate([lower, upper]: [f64; 2], fraction: f64) -> Option<f
     if period.is_finite() {
         Some(period * fraction)
     } else {
-        cadmpeg_ir::math::interpolate(lower, upper, fraction)
+        cadmpeg_ir::scalar::interpolate(lower, upper, fraction)
             .map(cadmpeg_ir::scalar::FiniteReal::get)
     }
 }
@@ -5246,7 +5247,7 @@ fn surface_selection_parameter_domains(
         Some(ProceduralSurfaceDefinition::Subset(definition_payload)) => {
             let parameter_ranges = definition_payload
                 .parameter_ranges()
-                .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints);
+                .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints);
             [
                 subset_parameter_domain(parameter_ranges[0]),
                 subset_parameter_domain(parameter_ranges[1]),
@@ -5287,9 +5288,9 @@ fn surface_selection_parameter_domains_from_geometry(
             let (u_count, v_count) = (surface.u_count(), surface.v_count());
             [
                 nurbs_pcurve_parameter_domain(surface.u_degree(), surface.u_knots(), u_count)
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
                 nurbs_pcurve_parameter_domain(surface.v_degree(), surface.v_knots(), v_count)
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
             ]
         }
         SolvedSurfaceGeometry::Transformed(placed) => {
@@ -5329,7 +5330,7 @@ fn curve_selection_parameter_domain_from_geometry(
         | SolvedCurveGeometry::Ellipse(_)
         | SolvedCurveGeometry::Nurbs(_) => geometry
             .closed_traversal_range()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
         SolvedCurveGeometry::Polyline(polyline) => {
             let mut parameters = polyline.parameters()?;
             let lower = parameters.next()?.get();

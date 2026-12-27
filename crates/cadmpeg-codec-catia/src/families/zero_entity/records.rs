@@ -16,8 +16,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint3;
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -1922,9 +1922,9 @@ fn zero_entity_plane(payload: &[u8]) -> Option<SurfaceGeometry> {
     Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         cadmpeg_ir::geometry::analytic::PlaneSurface::new(
             origin,
-            cadmpeg_ir::units::OrthonormalFrame3::from_units(
-                cadmpeg_ir::units::UnitVector3::normalized(row0.cross(row1))?,
-                cadmpeg_ir::units::UnitVector3::normalized(row0)?,
+            cadmpeg_ir::scalar::OrthonormalFrame3::from_units(
+                cadmpeg_ir::scalar::UnitVector3::normalized(row0.cross(row1))?,
+                cadmpeg_ir::scalar::UnitVector3::normalized(row0)?,
             )?,
         ),
     )))
@@ -1986,7 +1986,7 @@ mod tests {
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use std::num::NonZeroUsize;
 
     fn zero_entity_model_curve(

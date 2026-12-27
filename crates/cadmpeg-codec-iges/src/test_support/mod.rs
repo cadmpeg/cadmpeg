@@ -198,7 +198,7 @@ pub(crate) fn nurbs_surface_at(
         u,
         v,
     )
-    .map(cadmpeg_ir::units::FinitePoint3::get)
+    .map(cadmpeg_ir::scalar::FinitePoint3::get)
 }
 
 pub(crate) fn nurbs_curve_at(
@@ -211,7 +211,7 @@ pub(crate) fn nurbs_curve_at(
         curve,
         parameter,
     )
-    .map(cadmpeg_ir::units::FinitePoint3::get)
+    .map(cadmpeg_ir::scalar::FinitePoint3::get)
 }
 
 #[track_caller]

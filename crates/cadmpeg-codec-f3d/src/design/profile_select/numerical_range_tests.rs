@@ -27,7 +27,7 @@ fn concentric_ring_regions_emit_disjoint_annuli_with_hole_boundaries() {
     use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
     use crate::design::sketches::SketchEntityUse;
     use cadmpeg_ir::design::ids::SketchEntityId;
-    use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+    use cadmpeg_ir::scalar::DirectedParameterRange;
     use cadmpeg_ir::math::Point2;
 
     let make_use = |name: &str| SketchEntityUse {

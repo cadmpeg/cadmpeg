@@ -36,8 +36,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveI64;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::FiniteVector3;
 
 mod cacheless_support;
 
@@ -520,7 +520,7 @@ fn radius_function_geometry(
     function
         .try_map_control_points(|_, point| {
             let point = point.get();
-            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+            cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                 point.u * LEN_TO_MM,
                 point.v,
             ))

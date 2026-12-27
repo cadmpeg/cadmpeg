@@ -7,8 +7,8 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::knot_lane::{HeaderWidth, SplineAxis};
 use crate::nurbs::{give_up_refused, note_refusal, LaneRefusals, SourceFrame};

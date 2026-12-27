@@ -14,8 +14,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, Length, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, SlopeAngle,
 };
-use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, NonzeroVector3};
+use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, NonzeroVector3};
 
 use super::maps::{BodyOperand, ProfileRead};
 

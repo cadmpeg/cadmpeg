@@ -332,7 +332,7 @@ fn generated_f3d_rewrites_edge_parameter_range() {
     assert_eq!(
         round_trip.ir().geometry.edges[0]
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([-2.5, 4.75])
     );
 }

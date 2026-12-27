@@ -1607,7 +1607,7 @@ fn coordinate_profile_line_endpoints<'a>(
 fn point_marker_at<'a>(
     markers: &[&'a SketchInputEntity],
     curve: &SketchInputEntity,
-    coordinates: cadmpeg_ir::units::FiniteVector<2>,
+    coordinates: cadmpeg_ir::scalar::FiniteVector<2>,
 ) -> Option<&'a SketchInputEntity> {
     sole_point_marker(markers, curve, |marker| {
         marker.coordinates_m.is_some_and(|point| {
@@ -1957,7 +1957,7 @@ fn coordinate_centered_line_endpoints<'a>(
 fn coordinate_centered_line_center(
     payload: &[u8],
     offset: usize,
-) -> Option<cadmpeg_ir::units::FiniteVector<2>> {
+) -> Option<cadmpeg_ir::scalar::FiniteVector<2>> {
     let CurveHead(2, locus, 1, 0, 0x04) = CurveHead::at(payload, offset)? else {
         return None;
     };

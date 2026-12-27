@@ -19,7 +19,7 @@ use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 const FOOT_STEPS: usize = 40;
 const FOOT_TRIALS: usize = 8;
@@ -278,7 +278,7 @@ impl<'index, 'ir> Support<'index, 'ir> {
                 }
             }
         };
-        Ok(finite_or_refusal(found)?.map(cadmpeg_ir::units::FinitePoint3::get))
+        Ok(finite_or_refusal(found)?.map(cadmpeg_ir::scalar::FinitePoint3::get))
     }
 
     pub(crate) fn foot(
@@ -291,13 +291,13 @@ impl<'index, 'ir> Support<'index, 'ir> {
         let start = match &self.carrier {
             Carrier::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)) if near.is_none() => {
                 cadmpeg_ir::eval::nurbs_surface_parameter_near_point(ctx, nurbs, point, None)?
-                    .map(cadmpeg_ir::units::FinitePoint2::get)
+                    .map(cadmpeg_ir::scalar::FinitePoint2::get)
             }
             Carrier::Solved(SolvedSurfaceGeometry::Nurbs(_)) | Carrier::Construction { .. } => near,
             Carrier::Solved(solved) => {
                 let nearest = solved
                     .nearest_point(point)
-                    .map_or(point, cadmpeg_ir::units::FinitePoint3::get);
+                    .map_or(point, cadmpeg_ir::scalar::FinitePoint3::get);
                 let uv = cadmpeg_ir::eval::analytic_surface_parameters_solved(solved, nearest);
                 return match uv {
                     Some(uv) => self.foot_at(ctx, uv.get()),
@@ -508,7 +508,7 @@ fn nurbs_domain(nurbs: &NurbsSurface) -> [Option<[f64; 2]>; 2] {
 fn still_intervals(nurbs: &NurbsSurface) -> [Vec<Still>; 2] {
     let (u_count, v_count) = (nurbs.u_count(), nurbs.v_count());
     let moves = |from: [usize; 2], to: [usize; 2]| {
-        let pole = |[u, v]: [usize; 2]| nurbs.pole(u, v).map(cadmpeg_ir::units::FinitePoint3::get);
+        let pole = |[u, v]: [usize; 2]| nurbs.pole(u, v).map(cadmpeg_ir::scalar::FinitePoint3::get);
         let weight = |[u, v]: [usize; 2]| {
             nurbs
                 .weight(u, v)
@@ -581,7 +581,7 @@ fn construction_partials(
     }
     let at = |u: f64, v: f64| -> Result<Option<Point3>, ResourceLimit> {
         Ok(finite_or_refusal(evaluator.point(ctx.into(), u, v))?
-            .map(cadmpeg_ir::units::FinitePoint3::get))
+            .map(cadmpeg_ir::scalar::FinitePoint3::get))
     };
     let Some([[u0, u1], [v0, v1]]) = difference_steps(bounds, uv) else {
         return Ok(None);
@@ -617,7 +617,7 @@ fn jet_partials(
         stations
             .iter()
             .map(|&v| {
-                Ok(finite_or_refusal(section.point(v))?.map(cadmpeg_ir::units::FinitePoint3::get))
+                Ok(finite_or_refusal(section.point(v))?.map(cadmpeg_ir::scalar::FinitePoint3::get))
             })
             .collect()
     };
@@ -674,8 +674,8 @@ fn with_middles(values: &[f64]) -> Vec<f64> {
 }
 
 fn knot_domain(degree: u32, knots: &[f64], poles: usize) -> Option<[f64; 2]> {
-    cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(degree, knots, poles)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+    cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(degree, knots, poles)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
 }
 
 fn curve_lane(curve: &SolvedCurveGeometry) -> Option<Lane> {
@@ -687,8 +687,8 @@ fn curve_lane(curve: &SolvedCurveGeometry) -> Option<Lane> {
 
 fn curve_domain(curve: &SolvedCurveGeometry) -> Option<[f64; 2]> {
     match curve {
-        SolvedCurveGeometry::Nurbs(nurbs) => cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+        SolvedCurveGeometry::Nurbs(nurbs) => cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
         SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => Some([0.0, TAU]),
         _ => None,
     }

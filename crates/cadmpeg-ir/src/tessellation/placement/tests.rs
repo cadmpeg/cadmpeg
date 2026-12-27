@@ -7,7 +7,7 @@ use crate::tessellation::{
 };
 use crate::topology::Color;
 use crate::transform::Transform;
-use crate::units::{FinitePoint2, FiniteVector3};
+use crate::scalar::{FinitePoint2, FiniteVector3};
 
 fn mirror() -> Transform {
     Transform::affine([

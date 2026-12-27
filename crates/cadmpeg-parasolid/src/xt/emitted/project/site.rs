@@ -690,7 +690,7 @@ fn departure_under_edges(
         .map(|edge| {
             let range = edge
                 .param_range()
-                .map_or(WHOLE, cadmpeg_ir::units::FiniteVector::get);
+                .map_or(WHOLE, cadmpeg_ir::scalar::FiniteVector::get);
             refined.departure_from_stored(range)
         })
         .fold(0.0, f64::max)
@@ -709,8 +709,8 @@ fn keeps_vertices(
         return Ok(true);
     };
     let (Some(stored_domain), Some(refined_domain)) = (
-        cadmpeg_ir::eval::nurbs_curve_parameter_domain(stored_nurbs),
-        cadmpeg_ir::eval::nurbs_curve_parameter_domain(refined),
+        cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(stored_nurbs),
+        cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(refined),
     ) else {
         return Ok(true);
     };
@@ -719,7 +719,7 @@ fn keeps_vertices(
     for edge in edges {
         let seeds = edge.param_range().map_or(
             stored_domain.endpoints(),
-            cadmpeg_ir::units::FiniteVector::get,
+            cadmpeg_ir::scalar::FiniteVector::get,
         );
         for (seed, vertex) in seeds.into_iter().zip([edge.start(), edge.end()]) {
             let Some(&position) = vertex.and_then(|vertex| vertices.get(vertex)) else {
@@ -836,12 +836,12 @@ pub(crate) fn restate_refined_chart_edges(
         let Some(SolvedCurveGeometry::Nurbs(nurbs)) = geometry.solved() else {
             continue;
         };
-        let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         else {
             continue;
         };
-        let stated_range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
+        let stated_range = edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get);
         let endpoint_positions = [edge.start(), edge.end()]
             .map(|vertex| vertex.and_then(|vertex| vertex_points.get(vertex).copied()));
         edge_tasks.push((
@@ -1087,8 +1087,8 @@ fn restate_refined_chart_pcurves(
         let Some(SolvedCurveGeometry::Nurbs(nurbs)) = geometry.solved() else {
             continue;
         };
-        let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         else {
             continue;
         };
@@ -1304,8 +1304,8 @@ pub(super) fn derive_refined_chart_pcurve(
     else {
         return Ok(None);
     };
-    let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve)
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+    let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(curve)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     else {
         return Ok(None);
     };
@@ -1362,18 +1362,18 @@ fn pcurve_use_parameter_range(
     pcurve
         .metadata
         .parameter_range()
-        .map(cadmpeg_ir::units::FiniteVector::get)
+        .map(cadmpeg_ir::scalar::FiniteVector::get)
         .and_then(crate::xt::carrier::pcurves::ordered_parameter_range)
         .or_else(|| crate::xt::carrier::pcurves::pcurve_parameter_range(&pcurve.geometry))
         .or_else(|| {
             pcurve_use
                 .parameter_range
-                .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints)
+                .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints)
                 .and_then(crate::xt::carrier::pcurves::ordered_parameter_range)
         })
         .or_else(|| {
             edge.param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get)
+                .map(cadmpeg_ir::scalar::FiniteVector::get)
                 .and_then(crate::xt::carrier::pcurves::ordered_parameter_range)
         })
 }
@@ -1577,7 +1577,7 @@ pub(super) fn refined_chart_pcurve(
     let mut poles = Vec::with_capacity(nodes.len());
     knots.push(low);
     for &(t, uv) in &nodes {
-        let Some(uv) = cadmpeg_ir::units::FinitePoint2::new(uv) else {
+        let Some(uv) = cadmpeg_ir::scalar::FinitePoint2::new(uv) else {
             return Ok(None);
         };
         knots.push(t);
@@ -1782,7 +1782,7 @@ fn surface_foot(
     target: cadmpeg_ir::math::Point3,
     seed: cadmpeg_ir::math::Point2,
 ) -> Result<Option<(cadmpeg_ir::math::Point2, f64)>, CodecError> {
-    let Some(seed) = cadmpeg_ir::units::FinitePoint2::new(seed) else {
+    let Some(seed) = cadmpeg_ir::scalar::FinitePoint2::new(seed) else {
         return Ok(None);
     };
     let search = FootSearch {
@@ -1812,7 +1812,7 @@ fn nearest_chart_parameter(
     point: cadmpeg_ir::math::Point3,
 ) -> Result<Option<(f64, f64)>, CodecError> {
     let (Some(domain), Some(seed)) = (
-        cadmpeg_ir::topology::IncreasingParameterInterval::new(domain),
+        cadmpeg_ir::scalar::IncreasingParameterInterval::new(domain),
         cadmpeg_ir::scalar::FiniteReal::new(seed),
     ) else {
         return Ok(None);
@@ -2559,7 +2559,7 @@ where
                                 .zip(edge.end().and_then(|vertex| vertex_points.get(vertex)))
                                 .map(|(start, end)| [*start, *end]);
                             let range =
-                                edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
+                                edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get);
                             super::super::blend_surface::sample_edge(
                                 ctx,
                                 curve,
@@ -3157,7 +3157,7 @@ fn coedge_pcurves_on_caches(
                         (Some(curve), Some(pcurve), Some(ends)) => {
                             let task_index = eval_tasks.len();
                             let interval = used.parameter_range.map_or_else(
-                                || edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+                                || edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get),
                                 |range| Some(range.endpoints()),
                             );
                             let span = (ends, interval);
@@ -3297,7 +3297,7 @@ fn pcurve_on_cache(
     };
     let knots = nurbs.knots().as_slice();
     let periods = cache.parameter_periods();
-    let mut poles: Vec<cadmpeg_ir::units::FinitePoint2> = Vec::with_capacity(points.len());
+    let mut poles: Vec<cadmpeg_ir::scalar::FinitePoint2> = Vec::with_capacity(points.len());
     let mut seed = None;
     for index in 0..points.len() {
         let Some(&parameter) = knots.get(index + 1) else {
@@ -3326,7 +3326,7 @@ fn pcurve_on_cache(
         seed = Some(uv.get());
         let lifted = if let Some(previous) = poles.last() {
             let point = lifted(uv.get(), previous.get(), periods);
-            let Some(lifted) = cadmpeg_ir::units::FinitePoint2::new(point) else {
+            let Some(lifted) = cadmpeg_ir::scalar::FinitePoint2::new(point) else {
                 return Ok(None);
             };
             lifted
@@ -4029,7 +4029,7 @@ impl<'a, 'ctx> RollingSides<'a, 'ctx> {
 
 fn conic_full_turn_nurbs(
     center: cadmpeg_ir::math::Point3,
-    frame: &cadmpeg_ir::units::OrthonormalFrame3,
+    frame: &cadmpeg_ir::scalar::OrthonormalFrame3,
     [major_radius, minor_radius]: [f64; 2],
 ) -> Option<cadmpeg_ir::geometry::nurbs::NurbsCurve> {
     use cadmpeg_ir::geometry::nurbs::{arc::RationalArc, NurbsCurve};
@@ -4051,7 +4051,7 @@ pub(crate) fn linear_sweep_patch(
 ) -> Option<cadmpeg_ir::geometry::SolvedSurfaceGeometry> {
     use cadmpeg_ir::geometry::nurbs::NurbsSurface;
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     let (unit, _) = UnitVector3::normalized_with_length(direction)?;
     let profile = match directrix {
         SolvedCurveGeometry::Nurbs(curve) => curve.clone(),
@@ -4243,7 +4243,7 @@ fn stage_derived_uses(
     let mut uses = Vec::with_capacity(derived.len());
     for (index, pcurve, range) in derived {
         let parameter_range = range.and_then(|range| {
-            cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range).ok()
+            cadmpeg_ir::scalar::DirectedParameterRange::new(range).ok()
         });
         uses.push(super::stage_derived_pcurve_arenas(
             pcurves,
@@ -4282,7 +4282,7 @@ fn stage_nurbs_derived(
             .map(|range| {
                 let [low, high] = range.get();
                 let range = if against { [high, low] } else { [low, high] };
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range)
+                cadmpeg_ir::scalar::DirectedParameterRange::new(range)
             })
             .transpose()
             .map_err(CodecError::malformed)?;
@@ -4684,7 +4684,7 @@ pub(super) fn align_periodic_loop_pcurves(
                 edges
                     .get(&coedge.edge)?
                     .param_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
             });
             let Some(range) = range else {
                 chain.push(None);
@@ -4693,7 +4693,7 @@ pub(super) fn align_periodic_loop_pcurves(
             let mut ends = [None, None];
             for (end, parameter) in range.into_iter().enumerate() {
                 ends[end] = super::super::evaluate::pcurve_uv(ctx, &pcurve.geometry, parameter)?
-                    .map(cadmpeg_ir::units::FinitePoint2::get);
+                    .map(cadmpeg_ir::scalar::FinitePoint2::get);
             }
             let [Some(mut start), Some(mut end)] = ends else {
                 chain.push(None);
@@ -4732,7 +4732,7 @@ pub(super) fn align_periodic_loop_pcurves(
                 let mut nurbs = nurbs.clone();
                 nurbs
                     .try_map_control_points_in_place(|point| {
-                        cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                        cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                             point.get().u + du,
                             point.get().v + dv,
                         ))
@@ -4742,7 +4742,7 @@ pub(super) fn align_periodic_loop_pcurves(
                     .map(|()| PcurveGeometry::Nurbs { nurbs })
             }
             PcurveGeometry::Line(line) => {
-                cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+                cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                     line.origin().get().u + du,
                     line.origin().get().v + dv,
                 ))
@@ -4843,7 +4843,7 @@ mod tests {
     #[test]
     fn the_interval_of_a_derived_use_runs_with_its_coedge() {
         use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveMetadata};
-        use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+        use cadmpeg_ir::scalar::DirectedParameterRange;
         use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, PcurveId};
         use cadmpeg_ir::math::Point2;
         use cadmpeg_ir::topology::Sense;
@@ -4866,7 +4866,7 @@ mod tests {
             )
         });
         let line = LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(0.0, 1.0)).unwrap();
-        let range = cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]);
+        let range = cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0]);
         let derived = [0, 1].map(|coedge| super::super::DerivedNurbsPcurve {
             coedge,
             pcurve: super::super::Pcurve {

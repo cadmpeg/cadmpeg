@@ -6,9 +6,9 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::periods::lifted;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
-use cadmpeg_ir::math::minimum::{narrowed, Minimum};
+use cadmpeg_ir::numeric::minimum::{narrowed, Minimum};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::super::{parameter_cache::memoize, rolling_ball_patch::fit_edge_with_error};
 use super::{curve_point, interval_parameter, Use, GAP_MM};
@@ -33,7 +33,7 @@ pub(super) fn edge_relation(first: &Use, second: &Use) -> Option<bool> {
 fn evaluate_uv(pcurve: &PcurveGeometry, t: f64) -> Option<Point2> {
     eval::decode::pcurve_uv(EvaluationAdmission::Standard, pcurve, t)
         .ok()
-        .map(cadmpeg_ir::units::FinitePoint2::get)
+        .map(cadmpeg_ir::scalar::FinitePoint2::get)
 }
 
 fn solved_lift(surface: &SolvedSurfaceGeometry, uv: Point2) -> Option<Point3> {
@@ -221,7 +221,7 @@ fn reproject_with_tolerance(
             let range = edge.curve.full_knot_endpoints().endpoints();
             let project = |parameter| {
                 let fraction =
-                    cadmpeg_ir::math::parameter_fraction(parameter, range[0], range[1])?.get();
+                    cadmpeg_ir::scalar::parameter_fraction(parameter, range[0], range[1])?.get();
                 let seed = seed_fn(fraction);
                 let point = curve_point(&edge.curve, parameter)?;
                 let mut uv = eval::analytic_surface_parameters_solved(analytic, point)?.get();
@@ -261,7 +261,7 @@ pub(super) fn project_spline(
             .map(FinitePoint3::get)
     };
     let project = |parameter| {
-        let fraction = cadmpeg_ir::math::parameter_fraction(parameter, range[0], range[1])?.get();
+        let fraction = cadmpeg_ir::scalar::parameter_fraction(parameter, range[0], range[1])?.get();
         let seed = seed(fraction)?;
         let point = curve_point(&edge.curve, parameter)?;
         let uv = eval::nurbs_surface_parameter_near_point(

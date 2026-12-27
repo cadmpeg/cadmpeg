@@ -58,7 +58,7 @@ impl RevolutionChart {
             }
             _ => return None,
         };
-        let reference = cadmpeg_ir::geometry::derive_reference_direction(axis);
+        let reference = cadmpeg_ir::scalar::reference::derive_reference_direction(axis);
         Some(Self {
             origin,
             axis,

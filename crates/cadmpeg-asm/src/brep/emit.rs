@@ -59,10 +59,8 @@ use cadmpeg_ir::ids::{
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::native::unknown::UnknownRecord;
-use cadmpeg_ir::topology::{
-    Body, Coedge, Edge, Face, IncreasingParameterInterval, Loop, Point, Region, Sense, Shell,
-    Vertex,
-};
+use cadmpeg_ir::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 pub(crate) const SAVED_EDGE_BODY_ORIGIN: cadmpeg_ir::ids::IdentityComponent =
     cadmpeg_ir::identity_component!("saved-edge-body");
@@ -622,7 +620,7 @@ fn construct_surface(
             );
             out.curves.push(Curve::new(directrix_id.clone(), directrix));
             ProceduralSurfaceDefinition::Revolution(
-                cadmpeg_ir::units::FinitePoint3::new(axis_origin)
+                cadmpeg_ir::scalar::FinitePoint3::new(axis_origin)
                 .ok_or(cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
                     "revolution axis_origin and axis_direction must be finite, with unit axis_direction",
                 ))
@@ -4070,7 +4068,7 @@ pub(super) fn emit_pcurves_dense(
             };
             let uv_offset = uv_offset
                 .map(|offset| {
-                    cadmpeg_ir::units::FiniteVector::new(offset)
+                    cadmpeg_ir::scalar::FiniteVector::new(offset)
                         .ok_or(PcurveMetadata::NON_FINITE_UV_OFFSET)
                 })
                 .transpose()
@@ -4141,7 +4139,7 @@ pub(super) fn emit_points_dense(
         let r = raw.as_ref();
         let c = collect_carrier(r);
         if let Some(p) = c.first_position() {
-            let position = cadmpeg_ir::units::FinitePoint3::new(millimetres(p))
+            let position = cadmpeg_ir::scalar::FinitePoint3::new(millimetres(p))
                 .ok_or(Point::NON_FINITE_POSITION)
                 .map_err(cadmpeg_core::CodecError::malformed)?;
             out.points.push(Point::new(
@@ -4514,7 +4512,7 @@ pub(super) fn emit_coedges_dense(
                 view.chunk(pos, r, parameter_start + 1),
             ) {
                 (Some(Token::Double(start)), Some(Token::Double(end))) => {
-                    let parameter_range = cadmpeg_ir::units::FiniteVector::new([*start, *end])
+                    let parameter_range = cadmpeg_ir::scalar::FiniteVector::new([*start, *end])
                         .ok_or_else(|| {
                             cadmpeg_core::CodecError::malformed(format_args!(
                                 "tolerant coedge parameter interval must be finite"
@@ -4547,7 +4545,7 @@ pub(super) fn emit_coedges_dense(
                     ..
                 },
             )) => {
-                match cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(
+                match cadmpeg_ir::scalar::ParameterInterval::from_finite_endpoints(
                     parameter_range.unwrap_or(*range),
                 ) {
                     Ok(parameter_range) => {
@@ -4591,7 +4589,7 @@ pub(super) fn emit_coedges_dense(
                         parameter_range: (pcurve_parameter_ranges
                             .get(&super::CoedgeRecordIndex(i))
                             .copied())
-                        .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new)
+                        .map(cadmpeg_ir::scalar::DirectedParameterRange::new)
                         .transpose()
                         .map_err(cadmpeg_core::CodecError::malformed)?,
                         ..cadmpeg_ir::topology::PcurveUse::new(<PcurveId>::from(
@@ -5468,10 +5466,10 @@ pub(super) fn emit_passthrough_unknowns(
 /// embedded curve only by floating-point noise, moved onto that domain.
 #[must_use]
 pub fn clamp_to_knot_domain(
-    interval: cadmpeg_ir::topology::ParameterInterval,
+    interval: cadmpeg_ir::scalar::ParameterInterval,
     curve: &NurbsCurve,
-) -> cadmpeg_ir::topology::ParameterInterval {
-    let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve) else {
+) -> cadmpeg_ir::scalar::ParameterInterval {
+    let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(curve) else {
         return interval;
     };
     let [below, above] = domain
@@ -5480,9 +5478,9 @@ pub fn clamp_to_knot_domain(
     let [start, end] = interval.endpoints();
     let start = snap_to_domain(start, domain, [below, 0.0]);
     let end = snap_to_domain(end, domain, [0.0, above]);
-    cadmpeg_ir::units::FiniteVector::new([start, end])
+    cadmpeg_ir::scalar::FiniteVector::new([start, end])
         .and_then(|endpoints| {
-            cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(endpoints).ok()
+            cadmpeg_ir::scalar::ParameterInterval::from_finite_endpoints(endpoints).ok()
         })
         .unwrap_or(interval)
 }

@@ -24,7 +24,7 @@ use cadmpeg_ir::design::options::{Boolean, BooleanOp, SolidOutput, SymmetricMeas
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::ReadOptions;
 
 fn round_trip_cadir(ir: &CadIr) -> CadIr {

@@ -7,7 +7,7 @@ use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, LineCurve};
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PlacedPcurve,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
@@ -65,7 +65,7 @@ fn scaled_patch() -> CadIr {
     for (key, position) in corners {
         ir.geometry.points.push(Point::new(
             id(PointId::mint, key),
-            cadmpeg_ir::units::FinitePoint3::new(position).unwrap(),
+            cadmpeg_ir::scalar::FinitePoint3::new(position).unwrap(),
             None,
         ));
         ir.geometry

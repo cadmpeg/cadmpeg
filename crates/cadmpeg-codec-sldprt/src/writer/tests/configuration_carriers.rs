@@ -2,7 +2,7 @@
 //! Semantic writer tests.
 
 use crate::test_support::write_with_moved_point;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use cadmpeg_test_support::EditableDecodeResult;
 

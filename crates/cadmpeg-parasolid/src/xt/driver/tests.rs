@@ -21,7 +21,7 @@ fn surface_curve_fixture() -> (
 ) {
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::units::{FinitePoint2, NonzeroPoint2};
+    use cadmpeg_ir::scalar::{FinitePoint2, NonzeroPoint2};
 
     let pcurve_id = cadmpeg_ir::ids::PcurveId::mint("xt:s0:pcurve#544").expect("a pcurve id");
     let mut ir = cadmpeg_ir::CadIr::empty();
@@ -569,7 +569,7 @@ fn the_charts_that_something_reads_are_searched_first() {
         chart: super::PointChart::new(
             (0..points)
                 .map(|x| Point3::new(f64::from(x), 0.0, 0.0))
-                .map(|point| cadmpeg_ir::units::FinitePoint3::new(point).expect("a point"))
+                .map(|point| cadmpeg_ir::scalar::FinitePoint3::new(point).expect("a point"))
                 .collect(),
             0.0,
             1.0,

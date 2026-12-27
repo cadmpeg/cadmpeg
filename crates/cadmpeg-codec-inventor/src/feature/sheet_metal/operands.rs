@@ -2,7 +2,7 @@
 //! Attached-plate dimensions and retained construction controls.
 
 use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::refusal::{require, PlateRefusal, Refuse};
 use super::{style::Style, Attachment, SheetMetalProperty};

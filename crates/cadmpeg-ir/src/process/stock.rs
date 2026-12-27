@@ -17,7 +17,7 @@ use crate::design::ids::SetupId;
 use crate::design::selection::SetSelection;
 use crate::scalar::Length;
 use crate::transform::Transform;
-use crate::units::FinitePoint3;
+use crate::scalar::FinitePoint3;
 
 /// The rule that states a setup's stock.
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]

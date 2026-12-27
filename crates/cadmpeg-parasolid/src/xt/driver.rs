@@ -1839,7 +1839,7 @@ fn emit_curves(
             .parameter_at(0)
             .zip(last)
             .and_then(|(first, last)| {
-                cadmpeg_ir::topology::IncreasingParameterInterval::new([first.get(), last.get()])
+                cadmpeg_ir::scalar::IncreasingParameterInterval::new([first.get(), last.get()])
             });
         ir.geometry.curves.push(Curve {
             parameter_range: domain,
@@ -2818,7 +2818,7 @@ fn bound_spun_profile(
     };
     let mut range = range.map(|value| value * scale);
     range.sort_by(f64::total_cmp);
-    let bounds = cadmpeg_ir::topology::IncreasingParameterInterval::new(range)
+    let bounds = cadmpeg_ir::scalar::IncreasingParameterInterval::new(range)
         .ok_or_else(|| CodecError::malformed("SPUN_SURF profile bounds are not increasing"))?;
     if let Some(id) = copy {
         let bounded = cadmpeg_ir::geometry::Curve {
@@ -4334,7 +4334,7 @@ fn bound_chart_trims(
         let Some(range) = sub
             .carrier
             .parameter_range
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
         else {
             continue;
         };

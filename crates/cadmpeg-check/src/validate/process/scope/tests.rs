@@ -20,7 +20,7 @@ use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::test_support::process::{
     document, id, place_pin, width_through, workpiece_selection,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 #[test]
 fn every_setup_machines_a_design_scope() {

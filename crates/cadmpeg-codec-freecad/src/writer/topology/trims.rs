@@ -14,7 +14,7 @@ use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
 use cadmpeg_ir::geometry::pcurve::image::CurveImage;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::periods::{pole_travel, LoopWalk};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::index::StandardIndex;

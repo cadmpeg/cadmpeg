@@ -33,7 +33,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Fraction, InteriorAngle, NonNegativeLength, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::extents::{
     named_of_class, nonnegative_length, positive_length, profile_side, simple_limit, slot,

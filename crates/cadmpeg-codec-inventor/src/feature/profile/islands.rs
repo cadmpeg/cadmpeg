@@ -12,13 +12,10 @@
 use std::collections::HashSet;
 
 use cadmpeg_ir::design::regions::nesting::Nesting;
-use cadmpeg_ir::math::planar::{
-    circle_intersections, circle_touch, line_circle_intersections, line_circle_touch,
-    line_crossing, same_circle,
-};
+use cadmpeg_ir::numeric::planar::{circle_intersections, circle_touch, line_circle_intersections, line_circle_touch, line_crossing, same_circle};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 use super::{
     distance, encloses, polar, ring_nesting, LoopCurve, LoopRegion, ProfileIndex,

@@ -12,7 +12,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{EdgeId, FaceId, ProceduralCurveId, ProceduralSurfaceId};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
 /// Puts the first face of `ir` on an extrusion of the first curve along +z,

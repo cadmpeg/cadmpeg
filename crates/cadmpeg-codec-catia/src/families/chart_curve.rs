@@ -4,7 +4,7 @@
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
 use crate::wire::bytes::{compact_int, f64_le, finite_f64_lane, read_f64_array};
 

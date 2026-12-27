@@ -13,7 +13,7 @@ use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 
 use crate::loss::CatiaLossCode;
 use crate::test_support::test_rolling_ball::rolling_ball;

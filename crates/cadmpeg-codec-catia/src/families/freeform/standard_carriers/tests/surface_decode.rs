@@ -369,7 +369,7 @@ fn winding_ball(
     };
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::scalar::FiniteReal;
-    use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
     const FREQUENCY: f64 = 0.02;
     const OPENING: f64 = 1.6;

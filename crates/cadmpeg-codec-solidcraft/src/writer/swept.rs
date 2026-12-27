@@ -13,7 +13,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::reference::ReferenceRule;
+use cadmpeg_ir::scalar::reference::ReferenceRule;
 use serde_json::Value;
 
 use super::expr::dimension;

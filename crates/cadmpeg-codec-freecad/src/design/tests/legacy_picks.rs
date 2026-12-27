@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 

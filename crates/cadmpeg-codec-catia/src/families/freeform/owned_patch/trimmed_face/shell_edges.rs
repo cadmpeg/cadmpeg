@@ -215,7 +215,7 @@ fn recover_on_chart(
                         );
                         eval::decode::pcurve_uv(EvaluationAdmission::Standard, &side.pcurve, t)
                             .ok()
-                            .map(cadmpeg_ir::units::FinitePoint2::get)
+                            .map(cadmpeg_ir::scalar::FinitePoint2::get)
                             .is_none_or(|p| {
                                 p.u < bu0 - super::CHART_SLACK
                                     || p.u > bu1 + super::CHART_SLACK
@@ -257,7 +257,7 @@ pub(super) fn select_line(
         .iter()
         .filter_map(|id| {
             eval::analytic_surface_parameters_solved(&surface, *vertices.get(id)?)
-                .map(cadmpeg_ir::units::FinitePoint2::get)
+                .map(cadmpeg_ir::scalar::FinitePoint2::get)
         })
         .collect::<Vec<_>>();
     if sites.is_empty() {
@@ -268,7 +268,7 @@ pub(super) fn select_line(
         let endpoints = trim.range.map(|t| {
             eval::decode::pcurve_uv(EvaluationAdmission::Standard, geometry, t)
                 .ok()
-                .map(cadmpeg_ir::units::FinitePoint2::get)
+                .map(cadmpeg_ir::scalar::FinitePoint2::get)
         });
         let [Some(a), Some(b)] = endpoints else {
             return false;

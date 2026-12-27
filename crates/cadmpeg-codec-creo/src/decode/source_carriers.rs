@@ -15,9 +15,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
 use cadmpeg_ir::products::Occurrence;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::topology::{
-    Body, Coedge, Edge, EdgeCarrier, Face, IncreasingParameterInterval, Point, Vertex,
-};
+use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Point, Vertex};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 
@@ -523,7 +522,7 @@ impl SourceUnitCarriers {
         mut edge: Edge,
     ) -> Result<(), CodecError> {
         self.scale_tolerance(&mut edge.tolerance)?;
-        let source_range = edge.param_range().map(cadmpeg_ir::units::FiniteVector::get);
+        let source_range = edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get);
         if let (Some(scale), EdgeCarrier::Bounded(curve_id, interval)) =
             (self.length_scale_mm, &mut edge.carrier)
         {
@@ -564,7 +563,7 @@ impl SourceUnitCarriers {
         self.edge_parameter_ranges
             .get(&edge.id)
             .copied()
-            .or_else(|| edge.param_range().map(cadmpeg_ir::units::FiniteVector::get))
+            .or_else(|| edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get))
     }
 
     pub(super) fn admit_coedge(
@@ -777,10 +776,8 @@ mod tests {
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::products::Occurrence;
     use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength, PositiveReal};
-    use cadmpeg_ir::topology::{
-        Body, BodyKind, Coedge, CoedgeUseCurve, Edge, EdgeCarrier, Face, FaceLoops,
-        ParameterInterval, Point, Sense, Vertex,
-    };
+    use cadmpeg_ir::topology::{Body, BodyKind, Coedge, CoedgeUseCurve, Edge, EdgeCarrier, Face, FaceLoops, Point, Sense, Vertex};
+use cadmpeg_ir::scalar::ParameterInterval;
     use cadmpeg_ir::transform::Transform;
     use cadmpeg_test_support::assembly::translation;
     use cadmpeg_test_support::ids::mint;
@@ -793,12 +790,12 @@ mod tests {
         )
     }
 
-    fn at(x: f64, y: f64, z: f64) -> cadmpeg_ir::units::FinitePoint3 {
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).expect("finite")
+    fn at(x: f64, y: f64, z: f64) -> cadmpeg_ir::scalar::FinitePoint3 {
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(x, y, z)).expect("finite")
     }
 
-    fn along_z() -> cadmpeg_ir::units::NonzeroVector3 {
-        cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction")
+    fn along_z() -> cadmpeg_ir::scalar::NonzeroVector3 {
+        cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("direction")
     }
 
     fn depth(value: f64) -> NonZeroLength {
@@ -911,7 +908,7 @@ mod tests {
             helix(HelixAxis::Placed {
                 origin: at(unit, 0.0, 0.0),
                 direction: along_z(),
-                reference: cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0))
+                reference: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0))
                     .expect("direction"),
                 radius: length(unit),
                 pitch: depth(unit),
@@ -1198,7 +1195,7 @@ mod tests {
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let point = Point::new(
             mint::<cadmpeg_ir::ids::PointId>("creo:visibgeom:point#1"),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                 .expect("finite source point"),
             None,
         );
@@ -1247,7 +1244,7 @@ mod tests {
         assert_eq!(
             ir.geometry.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([0.0, 50.8])
         );
         assert_eq!(

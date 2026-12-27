@@ -322,7 +322,7 @@ fn geometry_diff_tsv() {
 fn geometry_diff_marks_signature_pairs() {
     use cadmpeg_ir::math::Vector3;
     use cadmpeg_ir::transform::Transform;
-    use cadmpeg_ir::units::FiniteVector3;
+    use cadmpeg_ir::scalar::FiniteVector3;
 
     let dir = tempdir().unwrap();
     let ir = unit_cube().expect("unit cube fixture is admitted");
@@ -417,10 +417,8 @@ fn id_diff_report_has_no_geometry_member() {
 }
 
 fn polyhedron(points: &[[f64; 3]], faces: &[Vec<usize>]) -> cadmpeg_ir::document::CadIr {
-    use cadmpeg_ir::geometry::{
-        derive_reference_direction, Curve, CurveGeometry, SolvedCurveGeometry,
-        SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-    };
+    use cadmpeg_ir::scalar::reference::derive_reference_direction;
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::{
         BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, RegionId, ShellId, SurfaceId,
         VertexId,
@@ -430,7 +428,7 @@ fn polyhedron(points: &[[f64; 3]], faces: &[Vec<usize>]) -> cadmpeg_ir::document
         Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
         LoopRing, Point, Region, Sense, Shell, Vertex,
     };
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use std::collections::HashMap;
     macro_rules! id {
         ($ty:ident, $kind:literal, $n:expr) => {

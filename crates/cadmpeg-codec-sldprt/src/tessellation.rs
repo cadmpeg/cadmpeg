@@ -3,9 +3,9 @@
 
 mod owner_index;
 
-use cadmpeg_ir::math::planar::segment::angle_in_sweep;
-use cadmpeg_ir::math::planar::{point_segment_distance, ray_crosses, segments_intersect};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::numeric::planar::segment::angle_in_sweep;
+use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses, segments_intersect};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_parasolid::xt::emitted::evaluate;
 
 use crate::brep::feature_source::FeatureSourceId;
@@ -29,8 +29,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::tessellation::{TessellationChannel, TessellationMesh};
 use cadmpeg_ir::topology::FaceBoundary;
-use cadmpeg_ir::units::OrthonormalFrame3;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::OrthonormalFrame3;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{HashMap, HashSet};
 
@@ -3087,7 +3087,7 @@ impl SweptEdge {
 
 fn is_simple_polygon(polygon: &[Point2], edges: &[SweptEdge], tolerance: f64) -> bool {
     if polygon.len() < 3
-        || cadmpeg_ir::math::planar::polygon_area_twice(polygon)
+        || cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)
             .is_none_or(|area| area.get().abs() <= tolerance * tolerance)
     {
         return false;
@@ -3111,7 +3111,7 @@ fn triangulate_polygon(
     if !charge_product(work, polygon.len(), polygon.len()) || !boundary.is_simple(tolerance) {
         return None;
     }
-    let orientation = cadmpeg_ir::math::planar::polygon_area_twice(polygon)?
+    let orientation = cadmpeg_ir::numeric::planar::polygon_area_twice(polygon)?
         .get()
         .signum();
     let finite_tol = tolerance.is_finite() && tolerance >= 0.0;

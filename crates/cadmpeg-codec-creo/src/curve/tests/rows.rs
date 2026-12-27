@@ -285,7 +285,7 @@ fn fc05_cap_circle(curve_id: u32, ordinate: f64, offset: usize) -> Fc05Circle {
         curve_id,
         center_row_frame: [3.0, 4.0],
         radius_mm: 2.0,
-        sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length([
+        sample_direction_row_frame: cadmpeg_ir::scalar::HypotDirection2::normalized_with_length([
             1.0, 0.0,
         ])
         .expect("unit sample direction")

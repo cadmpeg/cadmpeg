@@ -17,7 +17,7 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 use crate::loss::VwxLossCode;
 use crate::records::{kind, Record, RecordTree};

@@ -76,7 +76,7 @@ struct ChartRef<'a> {
     parameter_errors: [f64; 2],
     points: ChartPoints<'a>,
     native_parameters: Option<ChartParameters<'a>>,
-    ext_support_uv: [Option<&'a [cadmpeg_ir::units::FiniteVector<2>]>; 2],
+    ext_support_uv: [Option<&'a [cadmpeg_ir::scalar::FiniteVector<2>]>; 2],
     point_layout: ChartPointLayout,
     framing: ChartFraming,
     inflated_offset: u64,

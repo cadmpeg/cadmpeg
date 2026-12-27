@@ -13,7 +13,7 @@ use cadmpeg_ir::eval::foot::{
 use cadmpeg_ir::eval::NurbsSurfaceSpanPatch;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::CurveGeometry;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 pub(crate) fn curve_point(
     ctx: &DecodeContext<'_>,
@@ -31,7 +31,7 @@ pub(crate) fn curve_tangent(
     ctx: &DecodeContext<'_>,
     curve: &CurveGeometry,
     parameter: f64,
-) -> Result<Option<cadmpeg_ir::units::FiniteVector3>, CodecError> {
+) -> Result<Option<cadmpeg_ir::scalar::FiniteVector3>, CodecError> {
     Ok(cadmpeg_ir::eval::finite_or_refusal(
         cadmpeg_ir::eval::decode::curve_tangent(ctx, curve, parameter),
     )?)
@@ -41,7 +41,7 @@ pub(crate) fn pcurve_uv(
     ctx: &DecodeContext<'_>,
     pcurve: &cadmpeg_ir::geometry::pcurve::PcurveGeometry,
     parameter: f64,
-) -> Result<Option<cadmpeg_ir::units::FinitePoint2>, CodecError> {
+) -> Result<Option<cadmpeg_ir::scalar::FinitePoint2>, CodecError> {
     Ok(cadmpeg_ir::eval::finite_or_refusal(
         cadmpeg_ir::eval::decode::pcurve_uv(ctx, pcurve, parameter),
     )?)
@@ -95,7 +95,7 @@ pub fn nurbs_surface_parameter_near_point(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     point: cadmpeg_ir::math::Point3,
     seed: Option<cadmpeg_ir::math::Point2>,
-) -> Result<Option<cadmpeg_ir::units::FinitePoint2>, CodecError> {
+) -> Result<Option<cadmpeg_ir::scalar::FinitePoint2>, CodecError> {
     super::inverse_cache::surface(
         || surface_inverse_key(surface, point, seed),
         || {
@@ -111,7 +111,7 @@ pub(crate) fn nurbs_surface_parameter_and_point_near_point(
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     point: cadmpeg_ir::math::Point3,
     seed: Option<cadmpeg_ir::math::Point2>,
-) -> Result<Option<(cadmpeg_ir::units::FinitePoint2, FinitePoint3)>, CodecError> {
+) -> Result<Option<(cadmpeg_ir::scalar::FinitePoint2, FinitePoint3)>, CodecError> {
     super::inverse_cache::surface_and_point(
         || surface_inverse_key(surface, point, seed),
         || {
@@ -135,7 +135,7 @@ pub fn nurbs_surface_partials(
     u: f64,
     v: f64,
 ) -> Result<
-    Option<cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::units::FiniteVector3>>,
+    Option<cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::scalar::FiniteVector3>>,
     CodecError,
 > {
     Ok(cadmpeg_ir::eval::finite_or_refusal(
@@ -316,7 +316,7 @@ pub(super) fn local_nurbs_surface_foot(
 > {
     let (Some(axes), Some(seed)) = (
         FootAxis::over_nurbs(nurbs),
-        cadmpeg_ir::units::FinitePoint2::new(seed),
+        cadmpeg_ir::scalar::FinitePoint2::new(seed),
     ) else {
         return Ok(None);
     };
@@ -356,7 +356,7 @@ pub(super) fn local_nurbs_surface_foot(
         };
         let at = at.get();
         let arm = at.vector_from(point);
-        let [du, dv] = partials.map(cadmpeg_ir::units::FiniteVector3::get);
+        let [du, dv] = partials.map(cadmpeg_ir::scalar::FiniteVector3::get);
         let slope = du.dot(arm).powi(2) + dv.dot(arm).powi(2);
         if second.is_none() {
             let off_surface =
@@ -533,7 +533,7 @@ fn wrap_periodic_surface_uv(
             let (Some(&start), Some(&end)) = (knots.get(degree), knots.get(count)) else {
                 return value;
             };
-            cadmpeg_ir::math::wrap_parameter(value, start, end)
+            cadmpeg_ir::scalar::wrap_parameter(value, start, end)
                 .map_or(value, cadmpeg_ir::scalar::FiniteReal::get)
         };
         u = wrap(
@@ -560,7 +560,7 @@ pub(crate) fn solved_surface_partials(
     u: f64,
     v: f64,
 ) -> Result<
-    Option<cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::units::FiniteVector3>>,
+    Option<cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::scalar::FiniteVector3>>,
     cadmpeg_core::decode::ResourceLimit,
 > {
     let (u, v) = wrap_periodic_surface_uv(surface, u, v);
@@ -577,7 +577,7 @@ fn analytic_first_partials(
     surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
     u: f64,
     v: f64,
-) -> Option<cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::units::FiniteVector3>> {
+) -> Option<cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::scalar::FiniteVector3>> {
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry as S;
     use cadmpeg_ir::math::{Point3, Vector3};
     let combine = |terms: &[(f64, Vector3)]| {
@@ -704,8 +704,8 @@ fn analytic_first_partials(
     let point = Point3::new(base.x + point.x, base.y + point.y, base.z + point.z);
     Some(cadmpeg_ir::eval::SurfacePartials {
         point: FinitePoint3::new(point)?,
-        du: cadmpeg_ir::units::FiniteVector3::new(du)?,
-        dv: cadmpeg_ir::units::FiniteVector3::new(dv)?,
+        du: cadmpeg_ir::scalar::FiniteVector3::new(du)?,
+        dv: cadmpeg_ir::scalar::FiniteVector3::new(dv)?,
     })
 }
 
@@ -804,8 +804,8 @@ impl HoistedFoot {
                 let normal = *plane.frame().axis().as_raw();
                 let u_axis = *plane.frame().reference().as_raw();
                 let v_axis = normal.cross(u_axis);
-                let u_axis = cadmpeg_ir::units::FiniteVector3::new(u_axis)?.get();
-                let v_axis = cadmpeg_ir::units::FiniteVector3::new(v_axis)?.get();
+                let u_axis = cadmpeg_ir::scalar::FiniteVector3::new(u_axis)?.get();
+                let v_axis = cadmpeg_ir::scalar::FiniteVector3::new(v_axis)?.get();
                 let base = plane.origin().get();
                 let (uu, uv, vv) = (u_axis.dot(u_axis), u_axis.dot(v_axis), v_axis.dot(v_axis));
                 let determinant = uu * vv - uv * uv;
@@ -939,7 +939,7 @@ impl HoistedFoot {
         }
         let validate_foot = |foot: Point3, normal: Vector3| -> Option<(Point3, Vector3)> {
             let foot = FinitePoint3::new(foot)?.get();
-            let normal = cadmpeg_ir::units::FiniteVector3::new(normal)?.get();
+            let normal = cadmpeg_ir::scalar::FiniteVector3::new(normal)?.get();
             Some((foot, normal))
         };
         match *self {
@@ -1435,8 +1435,8 @@ impl HoistedFoot {
                 base.z + point_offset.z,
             );
             let at = FinitePoint3::new(at)?.get();
-            let du = cadmpeg_ir::units::FiniteVector3::new(du)?.get();
-            let dv = cadmpeg_ir::units::FiniteVector3::new(dv)?.get();
+            let du = cadmpeg_ir::scalar::FiniteVector3::new(du)?.get();
+            let dv = cadmpeg_ir::scalar::FiniteVector3::new(dv)?.get();
             let (u_before, v_before) = (u, v);
             let residual = point.vector_from(at);
             let (uu, uv, vv) = (du.dot(du), du.dot(dv), dv.dot(dv));

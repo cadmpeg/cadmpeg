@@ -9,7 +9,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{FiniteBinary32, FiniteReal};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::Point;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::SourceObjectAssociation;
 
 pub(crate) mod mesh_placement;

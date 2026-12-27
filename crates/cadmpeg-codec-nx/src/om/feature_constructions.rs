@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::bytes::find;
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, Tolerances, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::Tolerances;
 
 use super::model_objects::{
     parse_axis_object, parse_datum_plane, parse_direction_vector, parse_section_sketch_refs,

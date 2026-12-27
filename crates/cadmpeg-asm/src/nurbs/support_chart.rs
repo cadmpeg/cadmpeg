@@ -250,7 +250,7 @@ impl SupportChart {
                         point.v + translated.v - origin.v,
                     )
                 };
-                cadmpeg_ir::units::FinitePoint2::new(result).ok_or(())
+                cadmpeg_ir::scalar::FinitePoint2::new(result).ok_or(())
             })
             .ok()
     }
@@ -259,7 +259,7 @@ impl SupportChart {
         if let Self::Native { .. } = self {
             pcurve
                 .try_map_control_points(|_, point| {
-                    cadmpeg_ir::units::FinitePoint2::new(self.neutral_point(point.get())).ok_or(())
+                    cadmpeg_ir::scalar::FinitePoint2::new(self.neutral_point(point.get())).ok_or(())
                 })
                 .ok()?;
         }

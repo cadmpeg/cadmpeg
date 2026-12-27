@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::identity_hash::FastBuildHasher;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3};
 
 use super::project::InverseResolution;
 use super::replay_solves::CompactInputKey;

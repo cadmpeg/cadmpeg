@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::operation::{
     BodyBoolean, Extent, ExtrudeOrigin, FaceSelection, Operation, PlaneFrame, PlaneSource,

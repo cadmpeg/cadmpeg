@@ -18,8 +18,8 @@ use crate::ids::{
 use crate::references::InstanceTarget;
 use crate::scalar::{NonNegativeReal, PositiveReal};
 use crate::transform::Transform;
-use crate::units::UnitVector3;
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::UnitVector3;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 
 pub mod solver;
 

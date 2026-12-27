@@ -118,7 +118,7 @@ fn fit(ir: &CadIr, surface: &SurfaceId, ranges: [[f64; 2]; 2]) -> (NurbsSurface,
                     model_surface_point_by_id(admission, &index, surface, u, v)
                 }),
         )
-        .map(crate::units::FinitePoint3::get)
+        .map(crate::scalar::FinitePoint3::get)
     };
     let procedural = index
         .procedural_surface_for_surface(surface.as_str(), StandardIndex)

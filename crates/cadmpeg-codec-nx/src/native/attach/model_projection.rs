@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::construction::{AxisValue, FrameValue, PlaneValue};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::{FinitePoint3, Tolerances};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::units::Tolerances;
 
 use crate::container::{Container, EntryContent};
 use crate::om::datum_csys::datum_csys_references;

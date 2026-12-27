@@ -23,11 +23,11 @@ fn edge_sample_is_compact_and_round_trips_both_shapes() {
     let carrier = crate::history_records::HistoricalEdgeCarrier {
         curve: crate::history_records::HistoricalEdgeCurve::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::new(
-                cadmpeg_ir::units::FinitePoint3::new(origin).unwrap(),
-                cadmpeg_ir::units::UnitVector3::new(tangent).unwrap(),
+                cadmpeg_ir::scalar::FinitePoint3::new(origin).unwrap(),
+                cadmpeg_ir::scalar::UnitVector3::new(tangent).unwrap(),
             ),
         ),
-        range: cadmpeg_ir::topology::ParameterInterval::new([0.0, 2.0]).unwrap(),
+        range: cadmpeg_ir::scalar::ParameterInterval::new([0.0, 2.0]).unwrap(),
     };
     let full = AsmHistoricalEdgeSample::new(
         9,

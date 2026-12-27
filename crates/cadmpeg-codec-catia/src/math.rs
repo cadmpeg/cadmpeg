@@ -2,7 +2,7 @@
 //! Shared numerical operations for CATIA geometry.
 
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 pub(crate) fn unit_vector<V>(value: V) -> Option<UnitVector3>
 where

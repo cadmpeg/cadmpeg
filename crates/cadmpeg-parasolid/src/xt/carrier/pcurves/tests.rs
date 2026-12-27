@@ -699,7 +699,7 @@ fn exact_boundary_pcurve_uses_trimmed_edge_parameter_range() {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::geometry::CurveGeometry;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::topology::{IncreasingParameterInterval, ParameterInterval};
+    use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
     use cadmpeg_ir::AnnotationBuilder;
 
     let mut ir = intersection_cube(1000.0, 1.0e-5).expect("the intersection fixture");

@@ -398,12 +398,12 @@ fn midpoint_hint(
     let admission: EvaluationAdmission<'_, '_> = ctx.into();
     let t_mid = span.domain[0].midpoint(span.domain[1]);
     for &(surf, pcurve, from_intcurve) in pcurve_sources {
-        let Some([k0, k1]) = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+        let Some([k0, k1]) = cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
             pcurve.degree(),
             pcurve.knots(),
             pcurve.pole_rows().count(),
         )
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints) else {
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints) else {
             continue;
         };
         let map_t = |t: f64| {
@@ -717,12 +717,12 @@ fn fit_from_pcurve(
         tol,
     } = span;
     let admission: EvaluationAdmission<'_, '_> = ctx.into();
-    let Some([k0, k1]) = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+    let Some([k0, k1]) = cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
         pcurve.degree(),
         pcurve.knots(),
         pcurve.pole_rows().count(),
     )
-    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints) else {
+    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints) else {
         return Ok(None);
     };
     let map_t = |t: f64| if negate_parameter { -t } else { t };

@@ -30,7 +30,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::Tolerances;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct SolidBodyIndex<'a> {
@@ -525,7 +525,7 @@ pub(super) fn block_placement(
     }
 
     fn canonical_normal(
-        normal: cadmpeg_ir::units::UnitVector3,
+        normal: cadmpeg_ir::scalar::UnitVector3,
         angular_tolerance: f64,
     ) -> Option<Vector3> {
         let mut normal = *normal.to_unit_length_charted().as_raw();
@@ -1685,7 +1685,7 @@ pub(super) struct BlindBoreCylinderWitness {
 }
 
 pub(super) fn canonical_axis(
-    axis: cadmpeg_ir::units::UnitVector3,
+    axis: cadmpeg_ir::scalar::UnitVector3,
     angular_tolerance: f64,
 ) -> Option<Vector3> {
     let mut axis = *axis.to_unit_length_charted().as_raw();

@@ -24,8 +24,8 @@ fn datum_feature_rejects_conflicting_local_and_transferred_plane_carriers() {
         .push(crate::surface::OutlinePlane {
             surface_id: 6,
             origin: [0.0, 1.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::Z_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
             offset: 1,
         });
     let mut ir = CadIr::empty();
@@ -76,7 +76,7 @@ fn skewed_local_system_scan(skew: f64) -> crate::container::ContainerScan<'stati
         kind: FeatureParameterFrameKind::LocalSystem,
         owner: FeatureParameterFrameOwner::Other,
         body: Vec::new(),
-        decoded_values: cadmpeg_ir::units::FiniteVector::new([
+        decoded_values: cadmpeg_ir::scalar::FiniteVector::new([
             1.0, 0.0, skew, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 4.0, 5.0, 6.0,
         ]),
         offset: 0,

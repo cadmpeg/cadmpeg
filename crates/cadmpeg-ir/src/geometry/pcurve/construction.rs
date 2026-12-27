@@ -10,7 +10,7 @@ use crate::geometry::nurbs::{
     NurbsError, PoleValue,
 };
 use crate::scalar::{FiniteReal, NonZeroReal};
-use crate::units::FinitePoint2;
+use crate::scalar::FinitePoint2;
 
 pub(super) fn pair_pcurve_lanes<P, W>(
     points: Vec<P>,

@@ -15,9 +15,9 @@ use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
 const EPS_NURBS_GEOMETRY: f64 = 1.0e-9;
 
@@ -1297,7 +1297,7 @@ pub(crate) fn canonical_model_curve_range(
     }
     (|| match geometry {
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?;
+            let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?;
             let [lower, upper] = domain.endpoints();
             let domain_span = upper - lower;
             let tolerance = EPS_NURBS_GEOMETRY.max(if domain_span.is_finite() {

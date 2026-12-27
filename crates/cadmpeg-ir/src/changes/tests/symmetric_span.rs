@@ -27,7 +27,7 @@ use crate::math::{Point3, Vector3};
 use crate::scalar::Length;
 use crate::topology::{Body, BodyKind, Face, FaceLoops, Region, Sense, Shell};
 use crate::transform::Transform;
-use crate::units::UnitVector3;
+use crate::scalar::UnitVector3;
 
 fn container_id(key: u32) -> crate::design::ids::ContainerId {
     id("container", key)

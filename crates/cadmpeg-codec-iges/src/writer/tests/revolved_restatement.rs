@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::analytic::{
 };
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -32,7 +32,7 @@ use cadmpeg_ir::topology::{
     LoopBoundary, LoopRing, PcurveUse, Region, Sense, Shell,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::CadIr;
 
 use crate::test_support::decoded_with;

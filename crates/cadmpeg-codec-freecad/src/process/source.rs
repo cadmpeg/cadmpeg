@@ -10,7 +10,7 @@ use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::design::names::Names;
 use crate::design::v11::sketches::frame_part;

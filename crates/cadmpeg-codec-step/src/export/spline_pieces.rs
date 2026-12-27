@@ -25,7 +25,8 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, Face, PcurveUse};
-use cadmpeg_ir::units::{binding_allowance, FinitePoint3};
+use cadmpeg_ir::units::binding_allowance;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::point_uses::span_samples;
 

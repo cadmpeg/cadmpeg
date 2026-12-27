@@ -14,7 +14,7 @@ use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::test_support::design::{document, id};
 use cadmpeg_ir::topology::{Edge, EdgeEnds, FaceLoops, Loop, Shell};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 fn delta(ir: &mut CadIr) -> &mut Topology {
     &mut ir.design.evaluations[0]

@@ -19,7 +19,7 @@ use cadmpeg_ir::design::selection::{Picked, SetSelection};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::super::profile_check::Unchecked;
 use super::super::read::selections::Stored;

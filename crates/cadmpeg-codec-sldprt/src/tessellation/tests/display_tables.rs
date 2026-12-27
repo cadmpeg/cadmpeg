@@ -138,7 +138,7 @@ fn next_face_class_ends_face_table_sequence() {
         assert_eq!(
             mesh.vertices()
                 .into_iter()
-                .map(cadmpeg_ir::units::FinitePoint3::get)
+                .map(cadmpeg_ir::scalar::FinitePoint3::get)
                 .collect::<Vec<_>>(),
             [
                 Point3::new(0.0, 0.0, 0.0),

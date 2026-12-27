@@ -402,6 +402,41 @@ rewrite_scalars!(
     ()
 );
 
+impl<const N: usize> RewriteIdentities for crate::scalar::FiniteVector<N> {
+    const HAS_IDENTITY_FIELDS: bool = false;
+    fn visit_identity_references(
+        &self,
+        _ctx: &DecodeContext<'_>,
+        _visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        Ok(())
+    }
+    fn rewrite_identities(
+        self,
+        _ctx: &DecodeContext<'_>,
+        _map: &mut IdentityMap<'_>,
+    ) -> Result<Self, CodecError> {
+        Ok(self)
+    }
+}
+impl<const N: usize> RewriteIdentities for crate::scalar::NonzeroVector<N> {
+    const HAS_IDENTITY_FIELDS: bool = false;
+    fn visit_identity_references(
+        &self,
+        _ctx: &DecodeContext<'_>,
+        _visitor: &mut dyn FnMut(&str) -> Result<(), CodecError>,
+    ) -> Result<(), CodecError> {
+        Ok(())
+    }
+    fn rewrite_identities(
+        self,
+        _ctx: &DecodeContext<'_>,
+        _map: &mut IdentityMap<'_>,
+    ) -> Result<Self, CodecError> {
+        Ok(self)
+    }
+}
+
 impl RewriteIdentities for String {
     fn visit_identity_references(
         &self,

@@ -135,7 +135,7 @@ impl Derivation<'_, '_, '_, '_, '_> {
             return crate::eval_in_slice(sampler.admission, sampler.work, |admission| {
                 curve_tangent_solved(admission, geometry, t)
             })
-            .map(|tangent| tangent.map(cadmpeg_ir::units::FiniteVector3::get));
+            .map(|tangent| tangent.map(cadmpeg_ir::scalar::FiniteVector3::get));
         }
         let [low, high] = self.range;
         let step = (high - low) * DIFFERENCE_STEP;

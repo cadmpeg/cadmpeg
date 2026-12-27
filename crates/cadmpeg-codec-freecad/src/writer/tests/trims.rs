@@ -25,7 +25,7 @@ use cadmpeg_ir::topology::{
     Point, Sense, ShellMember, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 

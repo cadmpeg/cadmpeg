@@ -6,7 +6,7 @@ use crate::families::freeform::owned_patch::ruled::Ruled;
 use crate::loss::CatiaLossCode;
 use crate::test_support::test_a5a8::a5_guide_curve_stream;
 use crate::wire::records::consolidated_records;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 fn ruled_face(v: [f64; 2]) -> DecodedFace<'static> {
     let bytes = a5_guide_curve_stream();

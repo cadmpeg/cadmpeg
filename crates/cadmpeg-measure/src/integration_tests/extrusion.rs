@@ -17,7 +17,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{PositiveI64, PositiveLength};
 use cadmpeg_ir::topology::{BodyKind, Edge, EdgeCarrier, EdgeEnds, Sense};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
 use crate::select::Selection;

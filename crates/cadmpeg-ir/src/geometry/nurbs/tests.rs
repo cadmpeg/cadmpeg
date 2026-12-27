@@ -9,7 +9,7 @@ use cadmpeg_core::serde_erase::json;
 #[test]
 fn curve_map_updates_every_polynomial_and_rational_pole_atomically() {
     use crate::geometry::nurbs::NurbsCurve;
-    use crate::units::FinitePoint3;
+    use crate::scalar::FinitePoint3;
 
     let polynomial = NurbsCurve::from_lanes(
         1,
@@ -67,7 +67,7 @@ fn curve_map_updates_every_polynomial_and_rational_pole_atomically() {
 #[test]
 fn surface_map_updates_every_polynomial_and_rational_pole_atomically() {
     use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
-    use crate::units::FinitePoint3;
+    use crate::scalar::FinitePoint3;
 
     let rational = surface();
     let polynomial = NurbsSurface::from_lanes(
@@ -215,7 +215,7 @@ fn bspline_surface_numeric_admission_and_transactional_edit() {
         .try_map_control_points(|_, point| {
             let mut moved = point.get();
             moved.x = f64::NAN;
-            crate::units::FinitePoint3::new(moved).ok_or(())
+            crate::scalar::FinitePoint3::new(moved).ok_or(())
         })
         .is_err());
     assert_eq!(surface, original);
@@ -226,7 +226,7 @@ fn bspline_surface_numeric_admission_and_transactional_edit() {
         .try_map_control_points(|_, point| {
             let mut moved = point.get();
             moved.z = 2.0;
-            crate::units::FinitePoint3::new(moved).ok_or(())
+            crate::scalar::FinitePoint3::new(moved).ok_or(())
         })
         .unwrap();
     assert!(surface
@@ -259,4 +259,33 @@ fn surface_cache_fit_round_trips_and_rejects_invalid_values() {
         wire["cache_fit_tolerance"] = invalid;
         assert!(json::from_value::<NurbsSurface>(wire).is_err());
     }
+}
+
+#[test]
+fn knot_spans_read_finite_intervals_between_knots() {
+    let knots = crate::geometry::nurbs::KnotVector::new(vec![0.0, 0.0, 1.0, 1.0, 2.5, 4.0])
+        .expect("non-decreasing knots");
+    assert_eq!(
+        knots
+            .span(1, 4)
+            .map(crate::scalar::ParameterInterval::endpoints),
+        Some([0.0, 2.5])
+    );
+    assert!(knots.span(4, 1).is_none());
+    assert!(knots.span(1, 6).is_none());
+    assert_eq!(
+        knots.active_spans(0, 5).map(|spans| spans
+            .iter()
+            .copied()
+            .map(crate::scalar::IncreasingParameterInterval::endpoints)
+            .collect::<Vec<_>>()),
+        Some(vec![[0.0, 1.0], [1.0, 2.5], [2.5, 4.0]])
+    );
+    assert_eq!(knots.active_spans(2, 3), Some(Vec::new()));
+    assert!(knots.active_spans(0, 6).is_none());
+    assert_eq!(
+        knots.finite_knot(4).map(crate::scalar::FiniteReal::get),
+        Some(2.5)
+    );
+    assert!(knots.finite_knot(6).is_none());
 }

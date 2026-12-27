@@ -13,7 +13,7 @@ use crate::geometry::nurbs::{
 use crate::geometry::SolvedCurveGeometry;
 use crate::math::Point3;
 use crate::scalar::{FiniteReal, NonZeroReal};
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::decode::WorkBudget;
 
 type AxisBasis = super::AxisBasis<{ decode::INLINE_SUPPORT }>;

@@ -493,7 +493,7 @@ mod tests {
     use crate::ids::PointId;
     use crate::math::Point3;
     use crate::topology::Point;
-    use crate::units::FinitePoint3;
+    use crate::scalar::FinitePoint3;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
     fn make_point(id: &str, x: f64) -> Point {

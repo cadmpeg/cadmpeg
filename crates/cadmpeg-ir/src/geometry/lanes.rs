@@ -52,8 +52,8 @@ use super::variable_blends::{
 use super::OffsetAsm;
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
-use crate::topology::ParameterInterval;
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::ParameterInterval;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 
 struct Refused;
 

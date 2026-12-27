@@ -23,7 +23,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{BodyKind, Face};
 use cadmpeg_ir::transform::{Transform, Turn};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{HashMap, HashSet};
 

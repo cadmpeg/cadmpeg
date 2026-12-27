@@ -13,8 +13,8 @@ use crate::math::{Point3, Vector3};
 use crate::provenance::SourceObjectAssociation;
 use crate::scalar::NonNegativeReal;
 use crate::topology::Color;
-use crate::units::FinitePoint2;
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::FinitePoint2;
+use crate::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::text::NonBlankString;
 
 crate::ids::id_type!(

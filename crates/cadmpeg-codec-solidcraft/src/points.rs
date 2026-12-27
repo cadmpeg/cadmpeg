@@ -20,7 +20,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::point_cloud::PointCloud;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use serde_json::Value;
 
 use crate::history::make;

@@ -7,7 +7,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set::{groups, labels};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, LoopId, VertexId};
 use cadmpeg_ir::topology::reversal::reverse_uses;
@@ -423,7 +423,7 @@ fn surface_normal_at<'ctx, 'arena: 'ctx>(
         (uv, if nurbs.normal_reversed() { -1.0 } else { 1.0 })
     } else {
         let uv = cadmpeg_ir::eval::analytic_surface_parameters(geometry, target);
-        (uv.map(cadmpeg_ir::units::FinitePoint2::get), 1.0)
+        (uv.map(cadmpeg_ir::scalar::FinitePoint2::get), 1.0)
     };
     let Some(uv) = uv else {
         return Ok(None);
@@ -605,7 +605,7 @@ mod tests {
         Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
         Sense, Vertex,
     };
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     fn orient(ir: &mut CadIr) {
         orient_shells(EvaluationAdmission::Standard, ir).expect("orient shells");
@@ -655,7 +655,7 @@ mod tests {
             geometry: line_pcurve(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)),
             metadata: PcurveMetadata::general(
                 None,
-                cadmpeg_ir::units::FiniteVector::new([0.25, 0.75]),
+                cadmpeg_ir::scalar::FiniteVector::new([0.25, 0.75]),
                 None,
             ),
         });

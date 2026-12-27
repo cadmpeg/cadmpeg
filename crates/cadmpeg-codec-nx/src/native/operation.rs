@@ -15,7 +15,7 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3, UnitVector3};
 
 use super::features::FeatureBooleanKind;
 use crate::om::feature_constructions::{

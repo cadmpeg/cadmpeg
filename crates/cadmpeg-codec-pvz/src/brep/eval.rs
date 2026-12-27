@@ -6,7 +6,7 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::eval::SpanBasis;
 use cadmpeg_ir::math::array::{add, distance, norm, scale, sub};
-use cadmpeg_ir::math::minimum;
+use cadmpeg_ir::numeric::minimum;
 
 use super::model::{BsplineCurve, BsplineSurface, CurveGeometry, SurfaceGeometry, Vec2, Vec3};
 

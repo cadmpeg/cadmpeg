@@ -12,7 +12,7 @@ use crate::geometry::curve_payloads::ProjectionCurvePayload;
 use crate::geometry::SolvedCurveGeometry;
 use crate::index::ModelIndex;
 use crate::math::{Point3, Vector3};
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 
 /// The largest sine of the angle between the normal of an offset and the axis
 /// of a circle that it offsets as a circle. The two directions can come from

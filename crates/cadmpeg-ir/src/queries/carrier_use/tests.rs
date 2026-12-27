@@ -6,7 +6,8 @@ use super::{
 use crate::document::CadIr;
 use crate::ids::Identity;
 use crate::test_support::with_depth_limit;
-use crate::topology::{CoedgeUseCurve, ParameterInterval};
+use crate::topology::CoedgeUseCurve;
+use crate::scalar::ParameterInterval;
 
 const DEPTH: u64 = 64;
 

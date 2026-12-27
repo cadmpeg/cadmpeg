@@ -4,7 +4,7 @@ use crate::layout::{
 };
 use crate::records::identity::Located;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
-use cadmpeg_ir::units::NonzeroVector3;
+use cadmpeg_ir::scalar::NonzeroVector3;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

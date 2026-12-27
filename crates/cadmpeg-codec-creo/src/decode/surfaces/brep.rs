@@ -1420,7 +1420,7 @@ fn resolve_complementary_semicircle_ranges(
     solved_vertices: &BTreeMap<u32, [f64; 3]>,
     edge_vertices: &BTreeMap<u32, [u32; 2]>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
-) -> Result<Vec<(u32, cadmpeg_ir::topology::IncreasingParameterInterval)>, cadmpeg_core::CodecError>
+) -> Result<Vec<(u32, cadmpeg_ir::scalar::IncreasingParameterInterval)>, cadmpeg_core::CodecError>
 {
     struct Pending {
         curve_id: u32,
@@ -1540,7 +1540,7 @@ fn resolve_complementary_semicircle_ranges(
         else {
             continue;
         };
-        let Some(interval) = cadmpeg_ir::topology::IncreasingParameterInterval::new(oriented)
+        let Some(interval) = cadmpeg_ir::scalar::IncreasingParameterInterval::new(oriented)
         else {
             continue;
         };
@@ -1557,7 +1557,7 @@ struct PlanarLoopCircleIndex<'a> {
     native_pcurves: &'a NativePcurveCandidates,
     chart_paths: &'a ChartPaths<'a>,
     refused_revolution_ranges: &'a BTreeSet<u32>,
-    existing_ranges: &'a BTreeMap<u32, cadmpeg_ir::topology::IncreasingParameterInterval>,
+    existing_ranges: &'a BTreeMap<u32, cadmpeg_ir::scalar::IncreasingParameterInterval>,
     solved_vertices: &'a BTreeMap<u32, [f64; 3]>,
     edge_vertices: &'a BTreeMap<u32, [u32; 2]>,
 }
@@ -1568,7 +1568,7 @@ fn resolve_planar_loop_circle_ranges(
     ir: &mut CadIr,
     index: &PlanarLoopCircleIndex<'_>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
-) -> Result<Vec<(u32, cadmpeg_ir::topology::IncreasingParameterInterval)>, cadmpeg_core::CodecError>
+) -> Result<Vec<(u32, cadmpeg_ir::scalar::IncreasingParameterInterval)>, cadmpeg_core::CodecError>
 {
     let mut curve_faces = BTreeMap::<u32, [u32; 2]>::new();
     for row in scan.curves.joined_topology_rows() {
@@ -1659,7 +1659,7 @@ fn resolve_planar_loop_circle_ranges(
                     source_carriers,
                 )?;
         }
-        let Some(interval) = range.and_then(cadmpeg_ir::topology::IncreasingParameterInterval::new)
+        let Some(interval) = range.and_then(cadmpeg_ir::scalar::IncreasingParameterInterval::new)
         else {
             continue;
         };
@@ -1697,8 +1697,8 @@ fn scalar_values_agree(first: f64, second: f64) -> bool {
 }
 
 fn points_are_geometrically_coincident(
-    first: cadmpeg_ir::units::FinitePoint3,
-    second: cadmpeg_ir::units::FinitePoint3,
+    first: cadmpeg_ir::scalar::FinitePoint3,
+    second: cadmpeg_ir::scalar::FinitePoint3,
 ) -> bool {
     let (first, second) = (first.get(), second.get());
     let scale = [first.x, first.y, first.z, second.x, second.y, second.z]
@@ -1715,7 +1715,7 @@ fn vectors_are_parallel(first: Vector3, second: Vector3) -> bool {
 
 #[derive(Clone, Copy)]
 struct NativeCircleLoop {
-    center: cadmpeg_ir::units::FinitePoint3,
+    center: cadmpeg_ir::scalar::FinitePoint3,
     axis: Vector3,
     radius: f64,
 }
@@ -2268,7 +2268,7 @@ fn geometry_sampled_chart_loop_polygon(
     if polygon.is_empty() {
         return Ok(None);
     }
-    let [lower, upper] = cadmpeg_ir::math::planar::bounds(&polygon);
+    let [lower, upper] = cadmpeg_ir::numeric::planar::bounds(&polygon);
     for (axis, period) in surface_periods(surface).into_iter().enumerate() {
         let Some(period) = period else {
             continue;
@@ -2868,7 +2868,7 @@ fn disjoint_native_parameter_regions<'a>(
     place_on_containing_turn(&mut polygons, periods);
     let boxes: Vec<_> = polygons
         .iter()
-        .map(|polygon| cadmpeg_ir::math::planar::bounds(polygon))
+        .map(|polygon| cadmpeg_ir::numeric::planar::bounds(polygon))
         .collect();
     let all_apart = |turns: &[[f64; 2]]| {
         boxes.iter().enumerate().all(|(index, first)| {
@@ -4049,7 +4049,7 @@ pub(in super::super) fn transfer_native_brep(
                     (
                         id,
                         geometry,
-                        cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, end]),
+                        cadmpeg_ir::scalar::IncreasingParameterInterval::new([0.0, end]),
                     ),
                     CarrierRecord {
                         section: section_name,
@@ -4512,7 +4512,7 @@ pub(in super::super) fn transfer_native_brep(
         annotations.exactness(&point_id, Exactness::Derived);
         let source_object =
             crate::identity::source_object(format_args!("topology:vertex#{vertex_id}"))?;
-        let position = cadmpeg_ir::units::FinitePoint3::new(Point3::from(*position))
+        let position = cadmpeg_ir::scalar::FinitePoint3::new(Point3::from(*position))
             .ok_or(Point::NON_FINITE_POSITION)
             .map_err(cadmpeg_core::CodecError::malformed)?;
         let point_position = ir.geometry.points.len();
@@ -5322,7 +5322,7 @@ pub(in super::super) fn transfer_native_brep(
                         let whole = pieces.len() == 1;
                         for (index, (geometry, range)) in pieces.into_iter().enumerate() {
                             let parameter_range =
-                                match range.map(cadmpeg_ir::units::FiniteVector::new) {
+                                match range.map(cadmpeg_ir::scalar::FiniteVector::new) {
                                     Some(None) => {
                                         pcurves.clear();
                                         break;

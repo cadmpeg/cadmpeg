@@ -27,7 +27,7 @@ use cadmpeg_ir::tessellation::{
 };
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::Exactness;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{SourceFidelity, SourceObjectAssociation};

@@ -266,7 +266,7 @@ fn relation_measures_its_value(
             .iter()
             .find(|entity| entity.id() == entity_ref && is_finite_point(entity))?
             .coordinates_m
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
     };
     let [first, second] = relation.operands.as_slice() else {
         return false;

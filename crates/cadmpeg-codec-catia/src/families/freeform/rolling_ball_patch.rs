@@ -366,15 +366,15 @@ pub(super) fn closed_patch(
                     .collect::<Vec<_>>();
                 let points = points
                     .into_iter()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     .collect::<Vec<_>>();
                 let first = first
                     .into_iter()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     .collect::<Vec<_>>();
                 let second = second
                     .into_iter()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     .collect::<Vec<_>>();
                 let geometry = crate::assemble::quintic_jet_pcurve(
                     crate::wire::records::ConsolidatedPcurve::DEGREE,

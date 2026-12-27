@@ -4,7 +4,7 @@
 //! A `value` is infinite where the function has none. An error from `value` ends
 //! the search.
 
-use super::interpolate;
+use crate::scalar::interpolate;
 
 /// The part of a bracket that a golden-section step keeps.
 const KEPT_SHARE: f64 = 0.618_033_988_749_894_9;

@@ -4,7 +4,7 @@
 
 use cadmpeg_ir::physics::ColliderShape;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::super::text::{floats, real};
 

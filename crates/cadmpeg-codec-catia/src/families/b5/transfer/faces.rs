@@ -14,7 +14,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{
     radial_rings, Body, Coedge, Face, FaceLoops, Loop, PcurveUse, Region, Sense, Shell,
 };
-use cadmpeg_ir::units::OrthonormalFrame3;
+use cadmpeg_ir::scalar::OrthonormalFrame3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use super::super::graph::{controls::B5FramingControl, B5Face, B5Graph, B5Surface};

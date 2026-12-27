@@ -11,7 +11,7 @@ use cadmpeg_ir::geometry::analytic::LineCurve;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction;
 use cadmpeg_ir::geometry::{
@@ -28,7 +28,7 @@ use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
     PcurveUse, Region, Sense, Shell,
 };
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, UnitVector3};
 use cadmpeg_ir::CadIr;
 
 use crate::model::{id, push_edge, push_vertex};

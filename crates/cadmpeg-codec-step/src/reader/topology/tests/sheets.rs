@@ -325,7 +325,7 @@ fn decode_builds_a_sheet_from_a_geometric_surface_set() {
     assert_eq!(
         result.ir().geometry.edges[0]
             .param_range()
-            .map(cadmpeg_ir::units::FiniteVector::get),
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, std::f64::consts::TAU])
     );
     assert_eq!(

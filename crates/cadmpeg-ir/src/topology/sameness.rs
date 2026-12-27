@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Whether two splines are one curve.
 
-use super::NurbsCurve;
+use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::{Point2, Point3};
 use crate::topology::Sense;

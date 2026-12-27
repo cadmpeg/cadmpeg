@@ -13,7 +13,7 @@ use cadmpeg_ir::design::ops::swept::{
 use cadmpeg_ir::design::options::{BodyForm, Hand, SolidOutput};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::geometry::parallel::planes;
+use cadmpeg_ir::topology::parallel::planes;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::Exactness;
 

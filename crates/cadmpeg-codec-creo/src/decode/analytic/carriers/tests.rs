@@ -247,8 +247,8 @@ fn duplicate_model_surface_ids_remove_native_carrier() {
         .push(crate::surface::OutlinePlane {
             surface_id: 7,
             origin: [0.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 0,
         });
     let mut ir = CadIr::empty();

@@ -25,7 +25,7 @@ use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
     Sense, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_test_support::model::id;
 use cadmpeg_test_support::solids::{closed_edge, solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 

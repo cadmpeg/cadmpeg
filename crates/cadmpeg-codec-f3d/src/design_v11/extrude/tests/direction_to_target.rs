@@ -4,7 +4,7 @@ use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector3};
 
 use super::*;
 use cadmpeg_f3d_native::records::feature::owner::DesignScopeOwner;

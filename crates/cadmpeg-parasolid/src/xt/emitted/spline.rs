@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::layout::{b_curve_short as b_curve, bspline_vertices_header as arr_hdr};
 use crate::xt::emitted::topology::word_at;

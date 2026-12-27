@@ -13,8 +13,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::pmi::{MeasuredAlong, Placement};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 
 use super::{ViewListKind, ViewRecord, ViewTables, Viewport};
 use crate::history::v11::options::Options;

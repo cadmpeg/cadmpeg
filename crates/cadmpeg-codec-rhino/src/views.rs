@@ -148,9 +148,9 @@ struct ViewportUserdataScan {
 #[derive(Debug, Serialize)]
 struct ConstructionPlane {
     plane_origin_mm: crate::settings::CoordinateLane<3>,
-    plane_x_axis: cadmpeg_ir::units::FiniteVector<3>,
-    plane_y_axis: cadmpeg_ir::units::FiniteVector<3>,
-    plane_z_axis: cadmpeg_ir::units::FiniteVector<3>,
+    plane_x_axis: cadmpeg_ir::scalar::FiniteVector<3>,
+    plane_y_axis: cadmpeg_ir::scalar::FiniteVector<3>,
+    plane_z_axis: cadmpeg_ir::scalar::FiniteVector<3>,
     plane_equation_mm: crate::settings::CoordinateLane<4>,
     grid_spacing_mm: FiniteReal,
     snap_spacing_mm: FiniteReal,
@@ -237,8 +237,8 @@ struct TraceImage {
     width_mm: FiniteReal,
     height_mm: FiniteReal,
     plane_origin_mm: crate::settings::CoordinateLane<3>,
-    plane_x_axis: cadmpeg_ir::units::FiniteVector<3>,
-    plane_y_axis: cadmpeg_ir::units::FiniteVector<3>,
+    plane_x_axis: cadmpeg_ir::scalar::FiniteVector<3>,
+    plane_y_axis: cadmpeg_ir::scalar::FiniteVector<3>,
     grayscale: bool,
     hidden: bool,
     filtered: bool,

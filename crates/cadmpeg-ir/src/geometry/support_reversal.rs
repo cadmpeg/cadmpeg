@@ -2,16 +2,15 @@
 //! Support contexts of a curve whose solved parameter `t` is replaced by `-t`.
 
 use super::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-use super::procedural_curves::{
-    DirectedParameterRange, IntersectionAsm, ProceduralCurveDefinition, SupportPcurve,
-};
+use crate::scalar::DirectedParameterRange;
+use super::procedural_curves::{IntersectionAsm, ProceduralCurveDefinition, SupportPcurve};
 use super::revision_forms::RevisionCacheForm;
 use super::surface_curves::{
     CacheFirstCurveForm, CacheFirstCurveParameterization, SpringLayout, SurfaceCurveFamily,
     SurfaceCurveTail,
 };
 use crate::scalar::FiniteReal;
-use crate::topology::ParameterInterval;
+use crate::scalar::ParameterInterval;
 
 impl ProceduralCurveDefinition {
     /// Restate the support context of an intersection, three-surface

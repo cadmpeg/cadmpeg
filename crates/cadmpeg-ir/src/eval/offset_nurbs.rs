@@ -12,7 +12,7 @@ use crate::geometry::legacy_cache::FitTolerance;
 use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use crate::geometry::SolvedCurveGeometry;
 use crate::scalar::PositiveLength;
-use crate::units::FinitePoint3;
+use crate::scalar::FinitePoint3;
 
 /// A B-spline that replaces an offset curve.
 #[derive(Debug, Clone, PartialEq)]

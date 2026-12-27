@@ -8,7 +8,7 @@ use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
 use cadmpeg_ir::topology::Body;
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 
 use cadmpeg_tessellate::{FaceBatch, FaceMesh, Refusal};
 

@@ -116,7 +116,7 @@ pub(super) fn native_tolerant_coedge_extension(
                 curve,
                 use_curve.parameter_range,
             ) {
-                (*parameter_range).map(cadmpeg_ir::units::FiniteVector::get)
+                (*parameter_range).map(cadmpeg_ir::scalar::FiniteVector::get)
             } else {
                 Some(use_curve.parameter_range.endpoints())
             };

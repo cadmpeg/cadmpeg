@@ -18,7 +18,7 @@ use super::{
     ModelEvaluationDepthGuard, ModelEvaluationIdentity, SurfaceFirstOrder, SurfaceJet,
     UNREACHED_POINT,
 };
-use crate::geometry::procedural_curves::DirectedParameterRange;
+use crate::scalar::DirectedParameterRange;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::surface_payloads::SubsetSurfaceConstruction;
 use crate::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
@@ -26,7 +26,7 @@ use crate::ids::SurfaceId;
 use crate::index::{ModelIndex, SurfaceLookup};
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 
 type JetResult = Result<SurfaceJet, EvaluationFailure<Point3>>;
 
@@ -472,7 +472,7 @@ fn construction_mapping(
         ProceduralSurfaceDefinition::Subset(payload) => {
             let [u_range, v_range] = payload
                 .parameter_ranges()
-                .map(crate::geometry::procedural_curves::DirectedParameterRange::finite_endpoints);
+                .map(crate::scalar::DirectedParameterRange::finite_endpoints);
             let (support_u, u_reversed) = subset_parameter(u_range, u, *payload.u_sense())
                 .ok_or(EvaluationFailure::NoValue)?;
             let (support_v, v_reversed) = subset_parameter(v_range, v, *payload.v_sense())

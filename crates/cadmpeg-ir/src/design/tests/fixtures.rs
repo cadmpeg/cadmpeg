@@ -31,7 +31,7 @@ use crate::ids::{
     ProceduralCurveId, ProceduralSurfaceId, RegionId, ShellId, SubdId, SurfaceId, VertexId,
 };
 use crate::scalar::{FiniteReal, NonNegativeReal};
-use crate::units::UnitVector3;
+use crate::scalar::UnitVector3;
 
 pub(super) fn text(value: &str) -> NonBlankString {
     NonBlankString::new(value).unwrap()

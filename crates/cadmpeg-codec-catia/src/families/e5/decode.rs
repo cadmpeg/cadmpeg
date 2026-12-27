@@ -24,9 +24,8 @@ use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::placement::placed_curve;
-use cadmpeg_ir::geometry::procedural_curves::{
-    DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
-};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 use cadmpeg_ir::geometry::{
@@ -45,7 +44,7 @@ use cadmpeg_ir::topology::{
     Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Turn};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, FiniteVector3};
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -2767,7 +2766,7 @@ fn emit_e5_pcurves(
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 None,
                 Some(
-                    cadmpeg_ir::units::FiniteVector::new(*range)
+                    cadmpeg_ir::scalar::FiniteVector::new(*range)
                         .ok_or(
                             cadmpeg_ir::geometry::pcurve::PcurveMetadata::NON_FINITE_PARAMETER_RANGE,
                         )
@@ -4265,7 +4264,7 @@ mod route_tests {
             cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                 cadmpeg_ir::eval::decode::surface_point(ctx, surface, uv.u, uv.v),
             )?)?
-            .map(cadmpeg_ir::units::FinitePoint3::get),
+            .map(cadmpeg_ir::scalar::FinitePoint3::get),
         )
     }
 
@@ -4898,13 +4897,13 @@ mod route_tests {
         ir.geometry.points.extend([
             Point::new(
                 PointId::mint("catia:test:point#point-10".to_string()).expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 PointId::mint("catia:test:point#point-11".to_string()).expect("identity grammar"),
-                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+                cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
@@ -4952,7 +4951,7 @@ mod route_tests {
         assert_eq!(
             ir.geometry.coedges[0].pcurves[0]
                 .parameter_range
-                .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints),
+                .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
             Some([1.0, 0.0])
         );
         assert_eq!(ir.geometry.loops[0].coedges().len(), 3);

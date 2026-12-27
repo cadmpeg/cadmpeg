@@ -11,7 +11,7 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::NonzeroVector;
+use cadmpeg_ir::scalar::NonzeroVector;
 use cadmpeg_ir::CadIr;
 
 use super::charges::{Charged, Charges};

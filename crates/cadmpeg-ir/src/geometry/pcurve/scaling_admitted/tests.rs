@@ -152,7 +152,7 @@ fn polar_pcurve_scaling_scales_axial_coordinates_and_preserves_surface_points() 
     use crate::geometry::SolvedSurfaceGeometry;
     use crate::math::{Point3, Vector3};
     use crate::scalar::PositiveReal;
-    use crate::units::FinitePoint3;
+    use crate::scalar::FinitePoint3;
 
     let scale = 10.0;
     let cyl = SolvedSurfaceGeometry::Cylinder(

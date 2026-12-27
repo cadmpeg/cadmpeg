@@ -41,7 +41,7 @@ use cadmpeg_ir::tessellation::{
 };
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpPart, GivenUpRecord};
 
 use super::appearance::{
@@ -1843,7 +1843,7 @@ mod tests {
         use super::{body_id, build_tessellation, MeshData, MeshExtras, TessellationDrops};
         use cadmpeg_ir::assets::AssetId;
         use cadmpeg_ir::topology::Color;
-        use cadmpeg_ir::units::FinitePoint2;
+        use cadmpeg_ir::scalar::FinitePoint2;
 
         let body = body_id("body0");
         let mesh = MeshData {

@@ -13,7 +13,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Edge, EdgeCarrier, EdgeEnds, Point, Region, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::extras::{PrimaryExtras, PrimaryWireShell};
 use crate::xt::driver::MISSING_TOLERANCE;
@@ -340,7 +340,7 @@ fn whole_curve(
             None,
         ) => conic
             .closed_traversal_range()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
         (Some(SolvedCurveGeometry::Nurbs(_)), None) => ring_bcurve_domain(geometry),
         (Some(SolvedCurveGeometry::Polyline(_)), None) => None,
         _ => return Ok(None),

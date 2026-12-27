@@ -41,14 +41,14 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::math::planar::encloses;
+use cadmpeg_ir::numeric::planar::encloses;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::cmp::Ordering;
@@ -680,7 +680,7 @@ fn procedural_pcurve_parameter_map(
         ProceduralSurfaceDefinition::Extrusion(definition_payload) => {
             let stated = definition_payload
                 .parameter_interval()
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints);
             if let Some(interval) = directrix_file_interval(directrix_is_line, stated) {
                 u_map = affine_parameter_map(interval, carrier_interval)?;
             }
@@ -689,10 +689,10 @@ fn procedural_pcurve_parameter_map(
             let angular_interval = definition_payload.angular_interval().endpoints();
             let angular_parameter_interval = definition_payload
                 .angular_parameter_interval()
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints);
             let parameter_interval = definition_payload
                 .parameter_interval()
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints);
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints);
             let transposed = definition_payload.transposed();
             {
                 let directrix_map =
@@ -1256,7 +1256,7 @@ fn linear_boundary_geometry(
     }
 }
 
-type UseRanges = Vec<Vec<Option<cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange>>>;
+type UseRanges = Vec<Vec<Option<cadmpeg_ir::scalar::DirectedParameterRange>>>;
 
 fn use_ranges(items: &[BoundaryItem], runs_backward: bool) -> Result<UseRanges, &'static str> {
     items
@@ -1269,7 +1269,7 @@ fn use_ranges(items: &[BoundaryItem], runs_backward: bool) -> Result<UseRanges, 
                     if !backward {
                         return Ok(None);
                     }
-                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
+                    cadmpeg_ir::scalar::DirectedParameterRange::new([
                         *end, *start,
                     ])
                     .map(Some)
@@ -2359,15 +2359,15 @@ fn synthesize_bounded_edge_for_curve(
     };
     let domain = curve
         .parameter_range
-        .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+        .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
         .or_else(|| match curve.geometry.solved() {
             Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
-                cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+                cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
                     nurbs.degree(),
                     nurbs.knots(),
                     nurbs.pole_count(),
                 )
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             }
             _ => None,
         });
@@ -2453,13 +2453,13 @@ fn model_curve_bounds_support(
         .into_iter()
         .flatten()
         .filter_map(|edge| edge.param_range())
-        .map(cadmpeg_ir::units::FiniteVector::get)
+        .map(cadmpeg_ir::scalar::FiniteVector::get)
         .collect();
     if ranges.is_empty() {
         ranges.extend(
             curve
                 .parameter_range
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
         );
     }
     if ranges.is_empty() {
@@ -2571,8 +2571,8 @@ fn support_evaluation_domain(
 /// The knot domain of `nurbs` on each axis.
 pub(super) fn knot_domains(nurbs: &NurbsSurface) -> [Option<[f64; 2]>; 2] {
     [
-        cadmpeg_ir::eval::nurbs_domain_knots(nurbs.u_degree(), nurbs.u_knots(), nurbs.u_count()),
-        cadmpeg_ir::eval::nurbs_domain_knots(nurbs.v_degree(), nurbs.v_knots(), nurbs.v_count()),
+        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(nurbs.u_degree(), nurbs.u_knots(), nurbs.u_count()),
+        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(nurbs.v_degree(), nurbs.v_knots(), nurbs.v_count()),
     ]
 }
 
@@ -4131,7 +4131,7 @@ fn stage_trimmed_entry_reading<'entry>(
                 item.model_curve,
                 item.source_edge
                     .param_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get),
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
             ) {
                 Ok(carrier) => carrier,
                 Err(error) => {
@@ -4161,7 +4161,7 @@ fn stage_trimmed_entry_reading<'entry>(
             if item
                 .pcurves
                 .iter()
-                .any(|(_, range)| cadmpeg_ir::units::FiniteVector::new(*range).is_none())
+                .any(|(_, range)| cadmpeg_ir::scalar::FiniteVector::new(*range).is_none())
             {
                 super::push_geometry_loss(
                     &mut losses,
@@ -4195,7 +4195,7 @@ fn stage_trimmed_entry_reading<'entry>(
                     geometry,
                     metadata: PcurveMetadata::general(
                         None,
-                        cadmpeg_ir::units::FiniteVector::new(parameter_range),
+                        cadmpeg_ir::scalar::FiniteVector::new(parameter_range),
                         None,
                     ),
                 });

@@ -19,7 +19,7 @@ use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks,
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use serde_json::Value;
 use std::collections::BTreeMap;
 

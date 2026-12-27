@@ -254,7 +254,7 @@ fn pattern_signature(operation: &Operation) -> serde_json::Value {
         "direction": axis.direction.get(), "spacing": axis.spacing.get(), "count": axis.count, "symmetric": axis.symmetric,
         "whole_length": axis.whole_length, "count_parameter": axis.count_parameter.as_ref().map(cadmpeg_ir::design::ids::ParameterId::as_str)
     }));
-    cadmpeg_core::json!({ "seeds": seeds, "direction": direction.map(cadmpeg_ir::units::NonzeroVector3::get),
+    cadmpeg_core::json!({ "seeds": seeds, "direction": direction.map(cadmpeg_ir::scalar::NonzeroVector3::get),
         "spacing": spacing.get(), "count": count, "symmetric": symmetric, "second": second, "omitted": omitted })
 }
 

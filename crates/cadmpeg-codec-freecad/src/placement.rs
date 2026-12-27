@@ -6,8 +6,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector3;
-use cadmpeg_ir::units::{FiniteVector, ProperRigidTransform, UnitVector3};
+use cadmpeg_ir::scalar::FiniteVector3;
+use cadmpeg_ir::scalar::{FiniteVector, UnitVector3};
+use cadmpeg_ir::transform::ProperRigidTransform;
 
 pub(crate) fn placement_matrix(
     property: &PropertyRecord,

@@ -485,7 +485,7 @@ impl<'a> Spine<'a> {
         parameter: f64,
     ) -> Result<Option<Point3>, CodecError> {
         let point = evaluate::curve_point(ctx, self.projected.curve, self.in_period(parameter))?;
-        Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
+        Ok(point.map(cadmpeg_ir::scalar::FinitePoint3::get))
     }
 
     /// The parameter moved into the domain of a closed spine by whole periods.
@@ -816,7 +816,7 @@ fn foot(
         | SolvedSurfaceGeometry::Sphere(_)
         | SolvedSurfaceGeometry::Torus(_) => {
             cadmpeg_ir::eval::analytic_surface_parameters_solved(support, point)
-                .map(cadmpeg_ir::units::FinitePoint2::get)
+                .map(cadmpeg_ir::scalar::FinitePoint2::get)
         }
         SolvedSurfaceGeometry::Cone(cone) => {
             if cone.ratio().get() != 1.0 {

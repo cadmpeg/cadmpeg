@@ -17,7 +17,7 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::math::{Point2, Point3};
 use std::collections::BTreeSet;
 

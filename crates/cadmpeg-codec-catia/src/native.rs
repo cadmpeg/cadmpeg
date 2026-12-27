@@ -19,8 +19,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::native::catalogue::{Catalogue, FamilyRow, Phase};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::FiniteVector;
 
 cadmpeg_core::named_optional_field!(deserialize_active<T>, T, "active");
 cadmpeg_core::named_optional_field!(deserialize_allocation_owner<T>, T, "allocation_owner");
@@ -622,13 +622,13 @@ pub(crate) struct CatiaConsolidatedCone {
     /// The radius of the cross-section at the origin.
     reference_radius: FiniteReal,
     /// Active azimuth interval.
-    angular_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    angular_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Native slant-coordinate interval.
-    slant_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    slant_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Scale from azimuth to stored U parameter.
     angular_scale: cadmpeg_ir::scalar::PositiveReal,
     /// Full-turn azimuth chart domain.
-    angular_domain: cadmpeg_ir::topology::IncreasingParameterInterval,
+    angular_domain: cadmpeg_ir::scalar::IncreasingParameterInterval,
 }
 
 #[derive(Deserialize)]
@@ -641,10 +641,10 @@ struct CatiaConsolidatedConeWire {
     axis: crate::checked::RelaxedUnitVector3,
     radial_angle: cadmpeg_ir::scalar::Angle,
     reference_radius: FiniteReal,
-    angular_range: cadmpeg_ir::topology::IncreasingParameterInterval,
-    slant_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    angular_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
+    slant_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     angular_scale: cadmpeg_ir::scalar::PositiveReal,
-    angular_domain: cadmpeg_ir::topology::IncreasingParameterInterval,
+    angular_domain: cadmpeg_ir::scalar::IncreasingParameterInterval,
 }
 
 impl TryFrom<CatiaConsolidatedConeWire> for CatiaConsolidatedCone {
@@ -704,7 +704,7 @@ pub(crate) struct CatiaConsolidatedCircle {
     /// Circle radius in millimetres.
     radius: cadmpeg_ir::scalar::PositiveLength,
     /// Arc-length parameter interval.
-    pub(crate) range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    pub(crate) range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Length-valued angular chart shift.
     chart_shift: FiniteReal,
 }
@@ -726,7 +726,7 @@ struct CatiaConsolidatedCircleWire {
     frame_token: u8,
     center_pair: FiniteVector<2>,
     radius: cadmpeg_ir::scalar::PositiveLength,
-    range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     full_circle: bool,
     chart_shift: FiniteReal,
 }
@@ -801,7 +801,7 @@ impl CatiaConsolidatedCylinderPayload {
 
     fn resolved_5a(
         radius: cadmpeg_ir::scalar::PositiveLength,
-        u_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+        u_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
         frame_token: u8,
         axis: crate::checked::RelaxedHypotUnitVector3,
         reference_direction: crate::checked::RelaxedHypotUnitVector3,
@@ -839,9 +839,9 @@ pub(crate) struct CatiaConsolidatedCylinder {
     /// Cylinder radius.
     radius: cadmpeg_ir::scalar::PositiveLength,
     /// Arc-length circumferential interval.
-    u_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    u_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Axial interval.
-    v_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    v_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Layout-specific frame data.
     payload: CatiaConsolidatedCylinderPayload,
 }
@@ -854,8 +854,8 @@ struct CatiaConsolidatedCylinderWire {
     layout: u8,
     origin: FiniteVector<3>,
     radius: cadmpeg_ir::scalar::PositiveLength,
-    u_range: cadmpeg_ir::topology::IncreasingParameterInterval,
-    v_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    u_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
+    v_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     payload: CatiaConsolidatedCylinderPayloadWire,
 }
 
@@ -1200,7 +1200,7 @@ pub(crate) struct CatiaConsolidatedPcurve {
     /// Second derivatives at the parameter sites.
     second_derivatives: Vec<FiniteVector<2>>,
     /// Native evaluation interval.
-    range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Bytes following the evaluation interval in the framed payload.
     tail: NativeBytes<Vec<u8>>,
 }
@@ -1235,9 +1235,9 @@ pub(crate) struct CatiaConsolidatedSphere {
     /// Sphere radius.
     radius: cadmpeg_ir::scalar::PositiveLength,
     /// Active azimuth interval.
-    azimuth_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    azimuth_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Active latitude interval.
-    latitude_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    latitude_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
 }
 
 /// One structurally complete consolidated `B:2b` torus chart.
@@ -1260,13 +1260,13 @@ pub(crate) struct CatiaConsolidatedTorus {
     /// Minor radius.
     minor_radius: cadmpeg_ir::scalar::PositiveLength,
     /// Active major-angle interval.
-    major_angular_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    major_angular_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Full-turn major-angle chart domain.
-    major_angular_domain: cadmpeg_ir::topology::IncreasingParameterInterval,
+    major_angular_domain: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Active minor-angle interval.
-    minor_angular_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    minor_angular_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Full-turn minor-angle chart domain.
-    minor_angular_domain: cadmpeg_ir::topology::IncreasingParameterInterval,
+    minor_angular_domain: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Scale from major angle to stored U parameter.
     major_scale: cadmpeg_ir::scalar::PositiveReal,
     /// Scale from minor angle to stored V parameter.
@@ -1285,7 +1285,7 @@ pub(crate) struct CatiaConsolidatedLineProfile {
     /// Unit line direction.
     direction: crate::checked::ExactUnitVector3,
     /// Increasing stored parameter interval.
-    range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    range: cadmpeg_ir::scalar::IncreasingParameterInterval,
 }
 
 /// One structurally complete consolidated `B:2d` surface-of-revolution record.
@@ -1309,9 +1309,9 @@ pub(crate) struct CatiaConsolidatedRevolution {
     /// Revolution-axis unit direction.
     axis: crate::checked::ExactUnitVector3,
     /// Stored full-turn angular parameter interval.
-    angular_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    angular_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Stored profile parameter interval.
-    profile_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    profile_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Unique consolidated circle with the same stored profile interval.
     #[serde(
         default,
@@ -1334,7 +1334,7 @@ pub(crate) struct CatiaConsolidatedEdgeRun {
     /// Retained pcurve identities in serialized side order.
     pcurves: [String; 2],
     /// Shared native parameter interval.
-    parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval,
+    parameter_range: cadmpeg_ir::scalar::IncreasingParameterInterval,
     /// Shared geometric tolerance.
     tolerance: FiniteReal,
     /// Exact terminal edge node.

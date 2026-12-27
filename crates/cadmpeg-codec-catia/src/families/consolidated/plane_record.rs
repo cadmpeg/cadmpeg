@@ -4,8 +4,8 @@
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
-use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 
 use crate::layout::{
     b2_unbounded_bitmask_plane_header as unbounded_header,

@@ -39,9 +39,10 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::test_support::process::{
     constant, document, id, lit, place_pin, text, width_through, workpiece_selection,
 };
-use cadmpeg_ir::topology::{IncreasingParameterInterval, Unstated};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 fn length(value: f64) -> Length {
     Length::new(value).unwrap()

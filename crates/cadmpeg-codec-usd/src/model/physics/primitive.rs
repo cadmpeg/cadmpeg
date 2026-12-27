@@ -10,7 +10,7 @@ use cadmpeg_ir::physics::solver::SolverTarget;
 use cadmpeg_ir::physics::{Collider, ColliderShape, PhysicsTarget};
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, UnitVector3};
 
 use crate::schema::intrinsic::{Axis, Primitive};
 use crate::schema::physx::Holder;

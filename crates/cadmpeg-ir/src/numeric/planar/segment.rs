@@ -6,9 +6,10 @@ use super::{
     point_segment_distance, ray_crosses, same_circle,
 };
 use crate::math::portable::Portable;
-use crate::math::{interpolate, Point2};
+use crate::math::Point2;
+use crate::scalar::interpolate;
+use crate::scalar::FinitePoint2;
 use crate::scalar::PositiveLength;
-use crate::units::FinitePoint2;
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 

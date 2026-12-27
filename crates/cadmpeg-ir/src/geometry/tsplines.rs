@@ -234,7 +234,7 @@ impl TSplineSubtransform {
 #[derive(cadmpeg_derive::Identities)]
 pub struct TSplineSurfaceConstruction {
     /// Ordered U and V native parameter intervals.
-    pub(super) parameter_ranges: [crate::topology::ParameterInterval; 2],
+    pub(super) parameter_ranges: [crate::scalar::ParameterInterval; 2],
     /// Native T-spline type integer.
     pub(super) type_code: i64,
     /// Inline or referenced shared subtransform object.
@@ -271,9 +271,9 @@ impl TSplineSurfaceConstruction {
         cache: Option<CacheContract<RevisionSurfaceForm>>,
     ) -> Result<Self, ProceduralGeometryError> {
         let parameter_ranges = [
-            crate::topology::ParameterInterval::new(parameter_ranges[0])
+            crate::scalar::ParameterInterval::new(parameter_ranges[0])
                 .map_err(ProceduralGeometryError::Payload)?,
-            crate::topology::ParameterInterval::new(parameter_ranges[1])
+            crate::scalar::ParameterInterval::new(parameter_ranges[1])
                 .map_err(ProceduralGeometryError::Payload)?,
         ];
         let discontinuities = FiniteReal::lanes(discontinuities).ok_or(
@@ -298,7 +298,7 @@ impl TSplineSurfaceConstruction {
     }
 
     /// Return ordered U and V intervals.
-    pub fn parameter_ranges(&self) -> [crate::topology::ParameterInterval; 2] {
+    pub fn parameter_ranges(&self) -> [crate::scalar::ParameterInterval; 2] {
         self.parameter_ranges
     }
 

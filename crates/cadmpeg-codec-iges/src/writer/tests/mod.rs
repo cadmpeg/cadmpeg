@@ -36,7 +36,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::topology::{Edge, PcurveUse, Point, Vertex};
 use cadmpeg_ir::CadIr;
@@ -449,13 +449,13 @@ fn generated_resolution_covers_large_coordinate_endpoint_admission() {
     ir.geometry.points.extend([
         Point::new(
             point_start.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(2_000_000.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(2_000_000.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             point_end.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(Point3::new(2_000_001.0, 0.0, 0.0))
+            cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(2_000_001.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
@@ -501,7 +501,7 @@ fn generated_global_uses_emitted_coordinate_bound() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:point#global-profile").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(123.0, -4.0, 5.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(123.0, -4.0, 5.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -594,7 +594,7 @@ fn encode_uses_neutral_linear_tolerance_as_global_floor() {
         cadmpeg_ir::scalar::PositiveLength::new(2.5).expect("positive finite tolerance");
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:point#resolution-floor").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+        cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -946,7 +946,7 @@ fn reversed_hyperbola_uses_an_equivalent_reflected_conic_frame() {
     ));
     let range = [0.2, 1.1];
     let span = CurveSpan {
-        range: cadmpeg_ir::units::FiniteVector::new(range).expect("finite test range"),
+        range: cadmpeg_ir::scalar::FiniteVector::new(range).expect("finite test range"),
         start: cadmpeg_ir::eval::decode::curve_point(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
             &geometry,
@@ -1007,7 +1007,7 @@ fn a_reversed_arc_stays_an_arc_on_a_turned_axis() {
     let range = [0.2_f64, 1.1_f64];
     let at = |angle: f64| Point3::new(1.0 + 2.0 * angle.cos(), 2.0 + 2.0 * angle.sin(), 3.0);
     let span = CurveSpan {
-        range: cadmpeg_ir::units::FiniteVector::new(range).expect("finite test range"),
+        range: cadmpeg_ir::scalar::FiniteVector::new(range).expect("finite test range"),
         start: at(range[0]),
         end: at(range[1]),
     };
@@ -1048,7 +1048,7 @@ fn orthonormal_pair_repairs_admitted_skew_and_axis_length() {
             Vector3::new(1.0, 0.0, 0.0),
         ),
     ] {
-        let frame = cadmpeg_ir::units::OrthonormalFrame3::new(axis, reference)
+        let frame = cadmpeg_ir::scalar::OrthonormalFrame3::new(axis, reference)
             .expect("a frame within the tolerance is admitted");
         let (repaired_axis, repaired_reference) = orthonormal_pair(&frame);
         assert_eq!(repaired_axis, Vector3::new(0.0, 0.0, 1.0));
@@ -1197,7 +1197,7 @@ fn generated_circle_refuses_a_zero_length_edge_span() {
         .expect("valid CircleCurve fixture"),
     ));
     let span = CurveSpan {
-        range: cadmpeg_ir::units::FiniteVector::new([0.5, 0.5]).expect("finite test range"),
+        range: cadmpeg_ir::scalar::FiniteVector::new([0.5, 0.5]).expect("finite test range"),
         start: Point3::new(0.0, 0.0, 0.0),
         end: Point3::new(0.0, 0.0, 0.0),
     };
@@ -1313,7 +1313,7 @@ fn unsupported_curves_are_refused_with_reason() {
     test_ctx!(ctx);
 
     let span = |range: [f64; 2], end_x: f64| CurveSpan {
-        range: cadmpeg_ir::units::FiniteVector::new(range).expect("finite test range"),
+        range: cadmpeg_ir::scalar::FiniteVector::new(range).expect("finite test range"),
         start: Point3::new(0.0, 0.0, 0.0),
         end: Point3::new(end_x, 0.0, 0.0),
     };

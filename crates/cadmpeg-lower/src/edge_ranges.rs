@@ -31,7 +31,8 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::schema::EntityKind;
-use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, IncreasingParameterInterval, Sense};
+use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Sense};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::units::binding_allowance;
 
 /// The ranges [`unstated_edge_ranges`] states, and what a writer reports for them.

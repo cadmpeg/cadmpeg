@@ -18,7 +18,7 @@ use super::toolpath::{Motion, MotionValue, NoCycle};
 use crate::design::construction::FrameAxis;
 use crate::design::units::{Duration, Feed};
 use crate::scalar::{Angle, Length};
-use crate::units::FinitePoint3;
+use crate::scalar::FinitePoint3;
 
 /// A drilling or probing cycle at one point.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]

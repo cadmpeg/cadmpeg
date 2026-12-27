@@ -69,7 +69,8 @@ use cadmpeg_ir::design::selection::{
     Selection, SelectionRule, UnresolvedPick, UnresolvedPickReason, Witness,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::geometry::{parallel, InlineSurface};
+use cadmpeg_ir::topology::parallel;
+use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, ProductDefinitionId, VertexId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Sense;

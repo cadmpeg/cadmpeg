@@ -16,7 +16,8 @@ use cadmpeg_ir::geometry::helix::{HelixCurveConstruction, HelixSurfaceConstructi
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::periods::LoopWalk;
-use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
 use cadmpeg_ir::geometry::{
@@ -35,7 +36,7 @@ use cadmpeg_ir::topology::{
     Shell, Vertex,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::DirectionAboveEpsilon;
+use cadmpeg_ir::scalar::DirectionAboveEpsilon;
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::point_uses::span_samples;
 
@@ -497,7 +498,7 @@ impl<'a> ModelTables<'a> {
                 uv.u,
                 uv.v,
             ))
-            .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
+            .map(|point| point.map(cadmpeg_ir::scalar::FinitePoint3::get))
         };
         let (Some(at_first), Some(at_second)) = (lift(first)?, lift(second)?) else {
             return Ok(None);
@@ -538,7 +539,7 @@ impl<'a> ModelTables<'a> {
                 &curve.geometry,
                 parameter,
             ))
-            .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
+            .map(|point| point.map(cadmpeg_ir::scalar::FinitePoint3::get))
         };
         let step = (end - start) * CLOSED_EDGE_PROBE;
         Ok(at(start + step)?

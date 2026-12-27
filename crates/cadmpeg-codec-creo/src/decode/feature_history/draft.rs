@@ -57,7 +57,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn thicken_operation(
@@ -834,7 +834,7 @@ pub(in super::super) fn datum_plane_operation(
             normal[2] * datum.offset(),
         ),
         Vector3::from(normal),
-        cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal)),
+        cadmpeg_ir::scalar::reference::derive_reference_direction(Vector3::from(normal)),
     ))
 }
 
@@ -865,7 +865,7 @@ fn reconciled_datum_plane_operation(
                 _ => None,
             }
         })
-        .unwrap_or_else(|| cadmpeg_ir::geometry::derive_reference_direction(normal));
+        .unwrap_or_else(|| cadmpeg_ir::scalar::reference::derive_reference_direction(normal));
     Ok(Some(Operation::DatumPlane(PlaneFrame::new(
         Point3::from(plane.origin),
         normal,

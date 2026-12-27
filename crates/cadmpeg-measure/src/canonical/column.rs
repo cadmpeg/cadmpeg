@@ -9,7 +9,7 @@ use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use super::surface::{Chart, Partials, SecondPartials};
 use crate::cached_values::CanalColumn;
@@ -8976,7 +8976,7 @@ mod batch_curve_tests {
         use cadmpeg_ir::scalar::NonZeroReal;
         use cadmpeg_ir::topology::BodyKind;
         use cadmpeg_ir::transform::Transform;
-        use cadmpeg_ir::units::FinitePoint3;
+        use cadmpeg_ir::scalar::FinitePoint3;
 
         let make_knots = |deg: usize, spans: usize| -> Vec<f64> {
             let mut knots = vec![0.25_f64; deg + 1];
@@ -9433,7 +9433,7 @@ mod batch_curve_tests {
         };
         use cadmpeg_ir::math::Point3;
         use cadmpeg_ir::scalar::NonZeroReal;
-        use cadmpeg_ir::units::FinitePoint3;
+        use cadmpeg_ir::scalar::FinitePoint3;
 
         let ir = crate::test_support::builders::Builder::new()
             .finish(cadmpeg_ir::topology::BodyKind::Sheet);
@@ -9615,7 +9615,7 @@ mod batch_curve_tests {
         };
         use cadmpeg_ir::math::Point3;
         use cadmpeg_ir::scalar::NonZeroReal;
-        use cadmpeg_ir::units::FinitePoint3;
+        use cadmpeg_ir::scalar::FinitePoint3;
 
         let ir = crate::test_support::builders::Builder::new()
             .finish(cadmpeg_ir::topology::BodyKind::Sheet);

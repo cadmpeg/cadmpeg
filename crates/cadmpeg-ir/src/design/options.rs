@@ -18,7 +18,7 @@ use super::selection::{Anchor, OrderedSelection, Picks, Selection, SetSelection}
 use super::units::{Area, Quantity, ValueKind};
 use crate::pmi::{PmiQuantity, PmiValue};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 
 /// Source options that Rule N leaves native, by key. A key is `codec:name`.
 pub type NativeOptions = BTreeMap<CodecName, NativeOption>;

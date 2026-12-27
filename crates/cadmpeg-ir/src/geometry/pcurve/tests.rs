@@ -10,7 +10,7 @@ use cadmpeg_core::serde_erase::json;
 
 #[test]
 fn admitted_pcurve_point_replacement_preserves_weights_and_rejects_short_lanes() {
-    use crate::units::FinitePoint2;
+    use crate::scalar::FinitePoint2;
 
     let mut curve = pcurve();
     let prior = curve.clone();
@@ -37,7 +37,7 @@ fn admitted_pcurve_point_replacement_preserves_weights_and_rejects_short_lanes()
 
 #[track_caller]
 fn assert_second_pole_refusal_changes_nothing(curve: &mut PcurveNurbs) {
-    use crate::units::FinitePoint2;
+    use crate::scalar::FinitePoint2;
 
     let original = curve.clone();
     let refusal = curve.try_map_control_points(|index, point| {
@@ -54,7 +54,7 @@ fn assert_second_pole_refusal_changes_nothing(curve: &mut PcurveNurbs) {
 
 #[test]
 fn polynomial_pcurve_map_updates_all_poles_and_refuses_last_atomically() {
-    use crate::units::FinitePoint2;
+    use crate::scalar::FinitePoint2;
 
     let mut curve = PcurveNurbs::from_lanes(
         1,
@@ -83,7 +83,7 @@ fn polynomial_pcurve_map_updates_all_poles_and_refuses_last_atomically() {
 
 #[test]
 fn rational_pcurve_map_updates_all_poles_keeps_weights_and_refuses_last_atomically() {
-    use crate::units::FinitePoint2;
+    use crate::scalar::FinitePoint2;
 
     let mut curve = pcurve();
     let weights = curve.weights();

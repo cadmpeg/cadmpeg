@@ -6,7 +6,7 @@ use crate::design::profile_select::tests::resolution_rules::circle_entity;
 use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::test_support::empty_sketch;
 use cadmpeg_ir::design::ids::SketchId;
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
 use std::f64::consts::{PI, TAU};
 

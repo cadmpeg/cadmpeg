@@ -8,7 +8,7 @@ use super::{
 use crate::math::Point2;
 use crate::scalar::{FiniteReal, NonZeroReal};
 use crate::transform::Transform2;
-use crate::units::FinitePoint2;
+use crate::scalar::FinitePoint2;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 

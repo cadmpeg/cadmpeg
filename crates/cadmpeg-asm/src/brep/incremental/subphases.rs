@@ -14,13 +14,14 @@ use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::eval::decode::{pcurve_uv, surface_point};
 use cadmpeg_ir::eval::edge_range::{canonical_conic_range, seam_allowance, snap_to_domain};
 use cadmpeg_ir::eval::end_order::EndOrder;
-use cadmpeg_ir::eval::{nurbs_curve_parameter_domain, EvaluationFailure};
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
+use cadmpeg_ir::eval::EvaluationFailure;
 use cadmpeg_ir::geometry::analytic::DegenerateCurve;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{
     Pcurve, PcurveGeneralForm, PcurveGeometry, PcurveInlineForm, PcurveMetadata, PcurveNurbs,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -30,12 +31,10 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
-use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, CoedgeUseCurve, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops,
-    IncreasingParameterInterval, Loop, LoopBoundary, LoopRing, ParameterInterval, PcurveUse, Point,
-    Region, Sense, Shell, Vertex,
-};
-use cadmpeg_ir::units::{binding_allowance, FinitePoint3, FiniteVector, COINCIDENCE_TOLERANCE};
+use cadmpeg_ir::topology::{Body, BodyKind, Coedge, CoedgeUseCurve, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex};
+use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
+use cadmpeg_ir::units::{binding_allowance, COINCIDENCE_TOLERANCE};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
 
 use super::graph::{chunk_at, double_at, ref_at, sense_at, LiveSlotGraph, PcurveUseSite};
 use super::minter::ScopeMinter;

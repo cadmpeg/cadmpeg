@@ -25,7 +25,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::NonzeroVector3;
+use cadmpeg_ir::scalar::NonzeroVector3;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -681,7 +681,7 @@ fn direction(
     {
         return None;
     }
-    let mut vector = cadmpeg_ir::units::UnitVector3::normalized(*span)?;
+    let mut vector = cadmpeg_ir::scalar::UnitVector3::normalized(*span)?;
     if operands
         .raw
         .get(&(token.to_owned(), geometry.record_ordinal()?))
@@ -706,7 +706,7 @@ fn direction(
 fn axis_direction(
     record: &PmDcFeatureProperty,
     version: u8,
-) -> Option<cadmpeg_ir::units::UnitVector3> {
+) -> Option<cadmpeg_ir::scalar::UnitVector3> {
     let PmDcFeaturePropertyKind::WorkAxis {
         entity_flags: 0,
         values,
@@ -725,7 +725,7 @@ fn axis_direction(
     {
         return None;
     }
-    cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(
+    cadmpeg_ir::scalar::UnitVector3::normalized(Vector3::new(
         span[0].get(),
         span[1].get(),
         span[2].get(),

@@ -5,7 +5,7 @@ use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::SketchGeometry;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
 use std::f64::consts::PI;
 

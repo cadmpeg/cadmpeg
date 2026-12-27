@@ -18,7 +18,7 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Edge, Point, Vertex};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 
@@ -1074,7 +1074,7 @@ fn refused_carrier_support_records(
     let poles: Vec<_> = nurbs
         .control_points()
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint2::get)
+        .map(cadmpeg_ir::scalar::FinitePoint2::get)
         .collect();
     let isoparametric = poles.first().is_some_and(|first| {
         poles.iter().all(|pole| pole.u == first.u) || poles.iter().all(|pole| pole.v == first.v)
@@ -1114,7 +1114,7 @@ mod tests {
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::math::Vector3;
     use cadmpeg_ir::topology::BodyKind;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::AnnotationBuilder;
     use std::collections::HashMap;
     use std::num::NonZeroUsize;
@@ -1240,7 +1240,7 @@ mod tests {
         assert_eq!(
             ir.geometry.edges[edge]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some(expected)
         );
     }

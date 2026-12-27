@@ -25,8 +25,8 @@ use crate::references::InstanceTarget;
 use crate::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 use crate::tessellation::TessellationId;
 use crate::transform::Transform;
-use crate::units::FinitePoint3;
-use crate::units::{FiniteVector, NonzeroVector};
+use crate::scalar::FinitePoint3;
+use crate::scalar::{FiniteVector, NonzeroVector};
 
 pub mod display;
 pub mod modifiers;

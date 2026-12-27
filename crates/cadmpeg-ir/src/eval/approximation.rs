@@ -8,12 +8,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use crate::eval::{
-    admission::EvaluationAdmission, decode::pcurve_uv, exact_blend_cap_point,
-    exact_blend_rail_point, exact_intersection_point, finite_or_refusal, model_curve_point_by_id,
-    model_surface_point_by_id, nurbs_curve_parameter_domain, procedural_surface_breaks,
-    spine_rolling_ball_domain, EvaluationFailure, SmoothChart,
-};
+use crate::eval::admission::EvaluationAdmission;
+use crate::eval::decode::pcurve_uv;
+use crate::eval::{exact_blend_cap_point, exact_blend_rail_point, exact_intersection_point, finite_or_refusal, model_curve_point_by_id, model_surface_point_by_id, procedural_surface_breaks, spine_rolling_ball_domain, EvaluationFailure, SmoothChart};
+use crate::geometry::nurbs::nurbs_curve_parameter_domain;
 use crate::geometry::nurbs::{
     bezier::cubic_through, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
@@ -907,7 +905,7 @@ fn fit_surface(
                 }),
         );
         evaluation.settle(1);
-        point.map(crate::units::FinitePoint3::get)
+        point.map(crate::scalar::FinitePoint3::get)
     };
     if !trims_meet_vertices(
         ir,
@@ -1389,7 +1387,7 @@ fn fit_exact_intersection(
     let carrier = exact_carrier(index, context)?;
     let free_form = carrier.has_free_form_surface();
     let range = nurbs_curve_parameter_domain(chart)
-        .map(crate::topology::IncreasingParameterInterval::endpoints)?;
+        .map(crate::scalar::IncreasingParameterInterval::endpoints)?;
     let seeds = &SmoothChart::of(chart)?;
     let attempts: &[(f64, &WorkBudget)] = if free_form {
         &[
@@ -1432,7 +1430,7 @@ fn fit_exact_intersection(
                             }),
                     );
                     evaluation.settle(1);
-                    point.map(crate::units::FinitePoint3::get)
+                    point.map(crate::scalar::FinitePoint3::get)
                 };
                 let axis = Axis::new(range, &[], SEED_PATCHES)?;
                 if let Some((curve, _)) = fit_curve(axis, tolerance, budget, &mut evaluate) {
@@ -1491,7 +1489,7 @@ fn sample_curve_with_limit(
     let edges_inside = edges
         .get(owner)
         .iter()
-        .filter_map(|edge| edge.param_range().map(crate::units::FiniteVector::get))
+        .filter_map(|edge| edge.param_range().map(crate::scalar::FiniteVector::get))
         .all(|[start, end]| {
             start.min(end) >= range[0] - slack && start.max(end) <= range[1] + slack
         });
@@ -1520,7 +1518,7 @@ fn sample_curve_with_limit(
                 }),
         );
         evaluation.settle(1);
-        point.map(crate::units::FinitePoint3::get)
+        point.map(crate::scalar::FinitePoint3::get)
     };
     let axis = match procedural.definition().plane_offset() {
         Some(offset) => {
@@ -2192,7 +2190,7 @@ fn spine_blend_face_domain(
                 let Some((curve, range)) = edge.curve().and_then(|curve| {
                     let range = edge
                         .param_range()
-                        .map(crate::units::FiniteVector::get)
+                        .map(crate::scalar::FiniteVector::get)
                         .or_else(|| curve_domain(index, edges, curve))?;
                     Some((curve, range))
                 }) else {
@@ -2239,7 +2237,7 @@ fn curve_domain(
     }
     if let Some(SolvedCurveGeometry::Nurbs(nurbs)) = carrier.geometry.solved() {
         return nurbs_curve_parameter_domain(nurbs)
-            .map(crate::topology::IncreasingParameterInterval::endpoints);
+            .map(crate::scalar::IncreasingParameterInterval::endpoints);
     }
     if let Some(ProceduralCurveDefinition::SurfaceCurve {
         family: crate::geometry::surface_curves::SurfaceCurveFamily::Parametric { context, .. },
@@ -2272,7 +2270,7 @@ fn curve_domain(
     edges
         .get(curve)
         .iter()
-        .filter_map(|edge| edge.param_range().map(crate::units::FiniteVector::get))
+        .filter_map(|edge| edge.param_range().map(crate::scalar::FiniteVector::get))
         .reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])])
         .or_else(|| {
             let source =
@@ -2281,7 +2279,7 @@ fn curve_domain(
                 .geometry
                 .solved()?
                 .closed_traversal_range()
-                .map(crate::topology::IncreasingParameterInterval::endpoints)
+                .map(crate::scalar::IncreasingParameterInterval::endpoints)
         })
 }
 
@@ -2356,7 +2354,7 @@ fn exact_projection_or_offset(
                                     .get()
                                     .translated(*line.direction().as_raw(), t),
                             )
-                            .map(crate::units::FinitePoint3::get)
+                            .map(crate::scalar::FinitePoint3::get)
                     });
                     let [Some(first), Some(last)] = points else {
                         return None;

@@ -225,7 +225,7 @@ fn an_assigned_real_keeps_its_bits_in_the_length_and_angle_families() {
 
 #[test]
 fn wide_intervals_have_finite_affine_coefficients() {
-    use crate::topology::IncreasingParameterInterval;
+    use crate::scalar::IncreasingParameterInterval;
 
     let wide = IncreasingParameterInterval::new([-f64::MAX, f64::MAX]).unwrap();
     let unit = IncreasingParameterInterval::new([0.0, 1.0]).unwrap();
@@ -259,8 +259,8 @@ fn finite_lanes_optional_bounds_and_arrays_admit_all_or_nothing() {
 
 #[test]
 fn an_interval_projects_a_value_onto_its_nearest_point() {
+    use crate::scalar::ParameterInterval;
     use crate::scalar::{ExtendedReal, FiniteReal};
-    use crate::topology::ParameterInterval;
 
     let interval = ParameterInterval::new([-1.0, 2.0]).unwrap();
     let project = |value| interval.project(ExtendedReal::new(value).unwrap()).get();
@@ -300,7 +300,7 @@ fn an_interval_projects_a_value_onto_its_nearest_point() {
 #[test]
 fn finite_reals_halve_average_and_count_without_a_check() {
     use crate::scalar::FiniteReal;
-    use crate::units::FiniteVector;
+    use crate::scalar::FiniteVector;
 
     let max = FiniteReal::new(f64::MAX).unwrap();
     assert_eq!(max.midpoint(max).get(), f64::MAX);
@@ -411,7 +411,7 @@ fn an_ordered_pair_scales_and_refuses_the_first_failing_value() {
 #[test]
 fn a_vector_charts_by_the_binade_of_its_largest_component() {
     use crate::math::Vector3;
-    use crate::units::FiniteVector3;
+    use crate::scalar::FiniteVector3;
 
     let ([x, y, z], exponent) = FiniteVector3::new(Vector3::new(3.0, -4.0, 0.5))
         .expect("finite vector")
@@ -431,7 +431,7 @@ fn a_vector_charts_by_the_binade_of_its_largest_component() {
 #[test]
 fn a_unit_component_below_the_normal_range_is_one_quotient_of_its_component() {
     use crate::math::Vector3;
-    use crate::units::FiniteVector3;
+    use crate::scalar::FiniteVector3;
 
     let tiny = 1.0e-320;
     let unit = FiniteVector3::new(Vector3::new(1.0, tiny, 0.0))

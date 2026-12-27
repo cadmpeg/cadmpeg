@@ -339,7 +339,7 @@ fn draft_faces_keep_their_native_paths_without_duplicate_picks() {
     use crate::resolved_features::drafts::{DraftAnchor, DraftOperands};
     use cadmpeg_ir::design::names::NativeNameValue;
     use cadmpeg_ir::math::Vector3;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
 
     let ir = part_with_history(
         br#"<Keywords Name="Part"><Feature Name="Draft1" id="9"/></Keywords>"#,

@@ -12,7 +12,7 @@ use cadmpeg_ir::geometry::scaling::ScaleRefusal;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Length, PositiveReal};
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 
 fn scale_point3(point: &mut Point3, scale: PositiveReal) {
     point.x *= scale.get();
@@ -21,7 +21,7 @@ fn scale_point3(point: &mut Point3, scale: PositiveReal) {
 }
 
 pub(in crate::decode) fn scale_finite_point3(
-    point: &mut cadmpeg_ir::units::FinitePoint3,
+    point: &mut cadmpeg_ir::scalar::FinitePoint3,
     scale: PositiveReal,
 ) -> Result<(), CodecError> {
     *point = point
@@ -157,7 +157,7 @@ impl ScaleProceduralLengths
             ProceduralSurfaceDefinition::LinearSweep(payload) => {
                 let mut direction = payload.direction().get();
                 scale_vector3(&mut direction, scale);
-                let direction = cadmpeg_ir::units::DirectionAboveEpsilon::new(direction).ok_or(
+                let direction = cadmpeg_ir::scalar::DirectionAboveEpsilon::new(direction).ok_or(
                     cadmpeg_ir::geometry::legacy_cache::ProceduralGeometryError::Payload(
                         "invalid linear-sweep direction",
                     ),
@@ -168,7 +168,7 @@ impl ScaleProceduralLengths
                 let mut axis_origin = payload.axis_origin().get();
                 scale_point3(&mut axis_origin, scale);
                 payload.set_axis_origin(
-                    cadmpeg_ir::units::FinitePoint3::new(axis_origin)
+                    cadmpeg_ir::scalar::FinitePoint3::new(axis_origin)
                         .ok_or(SCALED_REVOLUTION_AXIS_REFUSAL)?,
                 );
             }
@@ -176,7 +176,7 @@ impl ScaleProceduralLengths
                 let mut axis_origin = payload.axis_origin().get();
                 scale_point3(&mut axis_origin, scale);
                 payload.set_axis_origin(
-                    cadmpeg_ir::units::FinitePoint3::new(axis_origin)
+                    cadmpeg_ir::scalar::FinitePoint3::new(axis_origin)
                         .ok_or(SCALED_REVOLUTION_AXIS_REFUSAL)?,
                 );
             }
@@ -426,7 +426,7 @@ mod tests {
             [101.6, 127.0, 152.4],
         );
         assert_eq!(
-            parameter_interval.map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints),
+            parameter_interval.map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
             Some([1.0, 2.0])
         );
         assert_close(

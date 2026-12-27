@@ -14,7 +14,7 @@ use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use inversion::CurveInverter;
 
 use crate::cached_values::Placement;
@@ -301,8 +301,8 @@ impl<'ir> CurveChart<'ir> {
         }
         match self.curve.geometry.solved().map(leaf) {
             Some(Ok((SolvedCurveGeometry::Nurbs(nurbs), _))) => {
-                cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                    .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                    .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
             }
             _ => None,
         }

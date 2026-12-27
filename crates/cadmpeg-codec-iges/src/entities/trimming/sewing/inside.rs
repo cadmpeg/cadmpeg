@@ -5,13 +5,12 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::surface_point_solved;
-use cadmpeg_ir::eval::{
-    analytic_surface_parameters_solved, finite_or_refusal, nurbs_pcurve_parameter_domain,
-    nurbs_surface_parameter_near_point, surface_partials_solved, SurfacePartials,
-};
+use cadmpeg_ir::eval::{analytic_surface_parameters_solved, finite_or_refusal, nurbs_surface_parameter_near_point, surface_partials_solved, SurfacePartials};
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::{IncreasingParameterInterval, Sense};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::Sense;
 use std::cmp::Ordering;
 
 use super::track::point_segment_distance;
@@ -104,7 +103,7 @@ impl RingedFace<'_> {
             }
             _ => analytic_surface_parameters_solved(surface, start),
         };
-        let Some(place) = place.map(cadmpeg_ir::units::FinitePoint2::get) else {
+        let Some(place) = place.map(cadmpeg_ir::scalar::FinitePoint2::get) else {
             return Ok(None);
         };
         let partials = surface_partials_solved(admission, surface, place.u, place.v);
@@ -140,7 +139,7 @@ impl RingedFace<'_> {
             let [u, v] = [0, 1].map(|axis| place[axis] + reach * direction[axis]);
             let admission = EvaluationAdmission::Decode(ctx);
             let point = surface_point_solved(admission, surface, u, v);
-            Ok(finite_or_refusal(point)?.map(cadmpeg_ir::units::FinitePoint3::get))
+            Ok(finite_or_refusal(point)?.map(cadmpeg_ir::scalar::FinitePoint3::get))
         };
         let way_out = |axis: usize, [low, high]: [f64; 2]| {
             let (from, rate) = (place[axis], direction[axis]);

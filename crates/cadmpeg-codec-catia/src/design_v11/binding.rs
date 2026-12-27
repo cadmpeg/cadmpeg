@@ -23,7 +23,7 @@ use cadmpeg_ir::design::ops::swept::{ExtrudeOrigin, SweepSection};
 use cadmpeg_ir::design::options::{BodyForm, LimitOffset, NativeOption, SolidOutput, ThinWall};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picked, PrincipalEntity, Selection};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::datums;
 use super::selections::{self, construction, construction_on, Field, Reach};
@@ -443,7 +443,7 @@ fn hole_direction(
     })
 }
 
-fn pull<K: ConstructionKind<Value = cadmpeg_ir::units::UnitVector3>>(
+fn pull<K: ConstructionKind<Value = cadmpeg_ir::scalar::UnitVector3>>(
     slope: &Slope,
 ) -> Option<Construction<K>> {
     slope.pull.map(|pull| Construction {

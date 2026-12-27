@@ -24,7 +24,7 @@ use super::refs::{ConfigurationRef, EntityRef, Position};
 use crate::brep::Topology;
 use crate::design::ids::FeatureId;
 use crate::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
-use crate::geometry::parallel::planes;
+use crate::topology::parallel::planes;
 use crate::geometry::{InlineCurve, InlineSurface};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::math::Point3;
@@ -32,8 +32,8 @@ use crate::members::BodySelectionError;
 use crate::scalar::{Angle, FiniteReal, Length};
 use crate::structural_order::StructuralOrd;
 use crate::topology::Sense;
-use crate::units::UnitVector3;
-use crate::units::{FinitePoint2, FinitePoint3};
+use crate::scalar::UnitVector3;
+use crate::scalar::{FinitePoint2, FinitePoint3};
 
 mod sealed {
     pub trait Order {}
@@ -1486,7 +1486,7 @@ mod tests {
     use super::PrincipalEntity;
     use crate::math::Point3;
     use crate::topology::Sense;
-    use crate::units::UnitVector3;
+    use crate::scalar::UnitVector3;
 
     #[test]
     fn a_principal_plane_gives_the_sense_and_distance_of_a_parallel_plane() {

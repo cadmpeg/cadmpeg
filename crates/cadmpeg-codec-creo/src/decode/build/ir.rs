@@ -19,7 +19,7 @@ use cadmpeg_ir::tessellation::{
     ShadedVertex, Strip, Strips, Tessellation, TessellationId, TessellationLaneError,
     TessellationMesh,
 };
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
@@ -186,7 +186,7 @@ fn transfer_reference_circles(
             circle.offset,
             unique_circle_ids.contains(&circle.entity_id),
         )?;
-        let frame = cadmpeg_ir::units::OrthonormalFrame3::from_units(circle.axis(), reference)
+        let frame = cadmpeg_ir::scalar::OrthonormalFrame3::from_units(circle.axis(), reference)
             .ok_or_else(|| {
                 CodecError::malformed(
                     "CircleCurve.axis/ref_direction must form an orthonormal frame",
@@ -244,7 +244,7 @@ fn transfer_reference_ellipses(
             CurveGeometry::Solved(SolvedCurveGeometry::Ellipse(
                 cadmpeg_ir::geometry::analytic::EllipseCurve::try_from_parts(
                     ellipse.center(),
-                    cadmpeg_ir::units::OrthonormalFrame3::from_units(
+                    cadmpeg_ir::scalar::OrthonormalFrame3::from_units(
                         ellipse.axis(),
                         ellipse.major_direction(),
                     )
@@ -427,7 +427,7 @@ fn transfer_datum_plane_surfaces(
                 (
                     normal.map(|component| component * plane.plane().offset()),
                     normal,
-                    cadmpeg_ir::geometry::derive_reference_direction(Vector3::from(normal)),
+                    cadmpeg_ir::scalar::reference::derive_reference_direction(Vector3::from(normal)),
                 )
             },
             |frame| {

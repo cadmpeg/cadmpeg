@@ -11,7 +11,7 @@ use cadmpeg_ir::queries::body_reach::{BodyIndex, UsedRecord};
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeEnds, Face, Loop, LoopBoundary, Point, Sense, Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use super::{EntityPool, LiveState, PagedBits};
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;

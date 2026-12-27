@@ -35,7 +35,7 @@ use crate::test_support::changes::{
     with_bodies,
 };
 use crate::topology::{Body, Region};
-use crate::units::FinitePoint3;
+use crate::scalar::FinitePoint3;
 use crate::CadIr;
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;

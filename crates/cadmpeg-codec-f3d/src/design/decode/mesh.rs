@@ -65,7 +65,7 @@ use cadmpeg_ir::tessellation::{
     TessellationTriangleGroup,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FiniteVector3;
+use cadmpeg_ir::scalar::FiniteVector3;
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -3215,8 +3215,8 @@ mod tests {
     use crate::test_support::{lp_ascii, lp_utf16};
     use cadmpeg_core::CodecError;
     use cadmpeg_f3d_native::records::entity_header::SegmentTypeData;
-    use cadmpeg_ir::units::FinitePoint3;
-    use cadmpeg_ir::units::UnitVector3;
+    use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::UnitVector3;
 
     #[track_caller]
     fn registered_type<'a>(meta: &'a MetaStream, type_guid: &str) -> &'a SegmentTypeData {

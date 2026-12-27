@@ -54,12 +54,10 @@ use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::topology::loop_order::open_joints;
 use cadmpeg_ir::topology::radial_rings::ring;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
-use cadmpeg_ir::topology::{
-    BodyKind, Coedge, Color, Edge, FaceBoundary, IncreasingParameterInterval, Loop,
-    LoopBoundaryRole, PcurveUse, Region, Sense, Shell,
-};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FinitePoint2, FiniteVector, OrthonormalFrame3};
+use cadmpeg_ir::topology::{BodyKind, Coedge, Color, Edge, FaceBoundary, Loop, LoopBoundaryRole, PcurveUse, Region, Sense, Shell};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector, OrthonormalFrame3};
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::edge_ranges::{edges_with_directed_uses, state_edge_ranges, EdgeRangeNotes};
 use cadmpeg_lower::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};
@@ -4758,7 +4756,7 @@ fn source_pcurve(
     nurbs
         .try_map_control_points(|_, point| {
             let point = point.get();
-            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
+            cadmpeg_ir::scalar::FinitePoint2::new(cadmpeg_ir::math::Point2::new(
                 point.u.mul_add(u_factor, u_offset),
                 point.v,
             ))
@@ -4804,7 +4802,7 @@ fn reverse_nurbs(
     let non_finite =
         || CodecError::malformed("IGES reversed NURBS knot or parameter is non-finite");
     let reflect = |parameter| {
-        cadmpeg_ir::math::reflect_parameter(parameter, start, end).ok_or_else(non_finite)
+        cadmpeg_ir::scalar::reflect_parameter(parameter, start, end).ok_or_else(non_finite)
     };
     let mut reversed = nurbs.into_owned();
     reversed
@@ -6201,7 +6199,7 @@ fn revolution_surface_entities(
             ),
         };
     let generatrix_span = CurveSpan {
-        range: FiniteVector::from(cadmpeg_ir::topology::ParameterInterval::from(
+        range: FiniteVector::from(cadmpeg_ir::scalar::ParameterInterval::from(
             parameter_interval,
         )),
         start: start.get(),
@@ -7369,7 +7367,7 @@ fn append_unbounded_line(
         )));
     }
     let origin = line.origin().get();
-    let direction = cadmpeg_ir::units::UnitVector3::normalized(*line.direction().as_raw())
+    let direction = cadmpeg_ir::scalar::UnitVector3::normalized(*line.direction().as_raw())
         .map(|direction| *direction.as_raw())
         .ok_or_else(|| CodecError::NotImplemented("IGES line direction has no unit form".into()))?;
     let magnitude = point_coordinate_scale(origin);
@@ -7378,7 +7376,7 @@ fn append_unbounded_line(
         step *= 2.0;
     }
     let through = origin.translated(direction, step);
-    let stated = cadmpeg_ir::units::UnitVector3::normalized(through.vector_from(origin))
+    let stated = cadmpeg_ir::scalar::UnitVector3::normalized(through.vector_from(origin))
         .map(|stated| *stated.as_raw());
     if !stated.is_some_and(|stated| (stated - direction).norm() <= UNBOUNDED_LINE_DIRECTION) {
         return Err(CodecError::NotImplemented(
@@ -7609,7 +7607,7 @@ fn conic_coefficients(major: f64, minor: f64) -> Result<[FiniteReal; 3], CodecEr
         ));
     }
     let shift = (-(minimum + maximum) / 2).clamp(lower, upper);
-    let scale = cadmpeg_ir::math::scale_power_of_two;
+    let scale = cadmpeg_ir::scalar::scale_power_of_two;
     let coefficients = [
         scale(1.0 / (a * a), shift + exponents[0]),
         scale(1.0 / (b * b), shift + exponents[1]),
@@ -8161,8 +8159,8 @@ fn placement(origin: Point3, x_axis: Vector3, y_axis: Vector3) -> Result<Placeme
     let y_axis = divided(y_axis - x_axis.scale(x_axis.dot(y_axis)));
     let z_axis = divided(x_axis.cross(y_axis));
     let column = |axis: Vector3, field: &str| {
-        cadmpeg_ir::units::FiniteVector3::new(axis)
-            .map(cadmpeg_ir::units::FiniteVector3::components)
+        cadmpeg_ir::scalar::FiniteVector3::new(axis)
+            .map(cadmpeg_ir::scalar::FiniteVector3::components)
             .ok_or_else(|| {
                 CodecError::NotImplemented(format!(
                     "IGES writer computed the non-finite placement {field} {axis:?}, which \
@@ -8229,8 +8227,8 @@ fn hyperbola_point(
 ) -> Result<[FiniteReal; 2], CodecError> {
     (|| {
         let parameter = FiniteReal::new(parameter)?;
-        let (_, major_cosh) = cadmpeg_ir::math::scaled_sinh_cosh(major_radius, parameter).ok()?;
-        let minor_sinh = match cadmpeg_ir::math::scaled_sinh_cosh(minor_radius, parameter) {
+        let (_, major_cosh) = cadmpeg_ir::scalar::scaled_sinh_cosh(major_radius, parameter).ok()?;
+        let minor_sinh = match cadmpeg_ir::scalar::scaled_sinh_cosh(minor_radius, parameter) {
             Ok((sinh, _)) => Some(sinh),
             Err((sinh, _)) => FiniteReal::new(sinh),
         }?;

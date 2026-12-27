@@ -11,7 +11,7 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::shell_volume::{mean_chart_point, ShellVolume};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::super::{curve_point, interval_parameter, Patch, Use, GAP_MM};
 use crate::closed_shell::{ClosedShell, Triangle};
@@ -78,7 +78,7 @@ fn side_sample(side: &Use, step: u32, steps: u32) -> Option<(f64, Point3)> {
 
 fn chart_point(side: &Use, at: f64) -> Result<Option<Point2>, CodecError> {
     let uv = pcurve_uv(EvaluationAdmission::Standard, &side.pcurve, at);
-    Ok(finite_or_refusal(uv)?.map(cadmpeg_ir::units::FinitePoint2::get))
+    Ok(finite_or_refusal(uv)?.map(cadmpeg_ir::scalar::FinitePoint2::get))
 }
 
 fn surface_point(patch: &Patch, uv: Point2) -> Result<Option<Point3>, CodecError> {

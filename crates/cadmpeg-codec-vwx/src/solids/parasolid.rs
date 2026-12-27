@@ -31,7 +31,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::EdgeCarrier;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{DirectionAboveEpsilon, FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{DirectionAboveEpsilon, FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{AnnotationBuilder, SourceFidelity, StreamName};
@@ -655,7 +655,7 @@ fn scale_topology(
                     return Ok(Err("non-finite scaled curve parameter range".to_owned()));
                 };
                 let Some(next) =
-                    cadmpeg_ir::topology::IncreasingParameterInterval::from_finite_endpoints(
+                    cadmpeg_ir::scalar::IncreasingParameterInterval::from_finite_endpoints(
                         [new_lo, new_hi].into(),
                     )
                 else {
@@ -733,7 +733,7 @@ fn scale_topology(
                 ) else {
                     return Ok(Err("non-finite scaled edge interval".to_owned()));
                 };
-                let next = cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(
+                let next = cadmpeg_ir::scalar::ParameterInterval::from_finite_endpoints(
                     [new_lo, new_hi].into(),
                 )
                 .map_err(|_| ())
@@ -758,7 +758,7 @@ fn scale_topology(
                 ) else {
                     return Ok(Err("non-finite scaled coedge curve range".to_owned()));
                 };
-                let Ok(next) = cadmpeg_ir::topology::ParameterInterval::from_finite_endpoints(
+                let Ok(next) = cadmpeg_ir::scalar::ParameterInterval::from_finite_endpoints(
                     [new_lo, new_hi].into(),
                 ) else {
                     return Ok(Err("invalid scaled coedge curve range".to_owned()));

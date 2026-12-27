@@ -11,7 +11,7 @@ use std::ops::Range;
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::AxisValue;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use super::axes::{
     line_block_axes, line_blocks, line_segment, linear_pattern_display_directions,

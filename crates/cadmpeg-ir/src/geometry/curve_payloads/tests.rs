@@ -7,10 +7,8 @@ use super::{
 use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use crate::geometry::legacy_cache::CacheContract;
 use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
-use crate::geometry::procedural_curves::{
-    DeformableCurveData, DeformableCurveSource, DirectedParameterRange, ProceduralCurveDefinition,
-    SupportPcurve,
-};
+use crate::geometry::procedural_curves::{DeformableCurveData, DeformableCurveSource, ProceduralCurveDefinition, SupportPcurve};
+use crate::scalar::DirectedParameterRange;
 use crate::geometry::revision_forms::RevisionCacheForm;
 use crate::geometry::surface_curves::{
     CacheFirstCurveForm, CacheFirstCurveParameterization, ProjectionRole, ProjectionTail,
@@ -18,7 +16,7 @@ use crate::geometry::surface_curves::{
 };
 use crate::ids::CurveId;
 use crate::math::{Point2, Vector3};
-use crate::units::UnitVector3;
+use crate::scalar::UnitVector3;
 use cadmpeg_core::serde_erase::json;
 
 #[test]

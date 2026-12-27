@@ -7,7 +7,7 @@ use cadmpeg_ir::geometry::{InlineCurve, InlineSurface};
 use cadmpeg_ir::ids::{EdgeId, FaceId, LoopId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::FaceLoops;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 use super::*;
 use cadmpeg_f3d_native::records::feature::work_geometry::{

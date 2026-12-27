@@ -17,7 +17,7 @@ use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::{
     CirclePcurve, EllipsePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
 };
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::{
     AxisRevolutionSurfaceConstruction, LinearSweepSurfaceConstruction,
@@ -33,7 +33,7 @@ use cadmpeg_ir::topology::{
     radial_rings, AnchoredVertexUse, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, HypotDirection2, UnitVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, HypotDirection2, UnitVector3};
 
 use crate::brep::{
     finite_point, rational, AnalyticSurface, Brep, Catalog, CurveKind, Frame, PcurveKind,
@@ -240,7 +240,7 @@ fn surface_shape(
                         .ok_or("a revolution has no profile curve")?;
                     let axis = unit(record.frame.axis).ok_or("a revolution axis is zero")?;
                     let origin = finite_point(record.frame.position, scale)?;
-                    let direction = cadmpeg_ir::units::UnitVector3::new(vector(axis))
+                    let direction = cadmpeg_ir::scalar::UnitVector3::new(vector(axis))
                         .ok_or("a revolution axis is not a unit vector")?;
                     return Ok(SurfaceShape::Constructed(Box::new(
                         ProceduralSurfaceDefinition::AxisRevolution(

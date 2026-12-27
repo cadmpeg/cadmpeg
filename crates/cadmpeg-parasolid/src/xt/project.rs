@@ -35,11 +35,9 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::topology::shell_components::{Join, ShellArenas};
-use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop, Point, Region, Shell,
-    Vertex,
-};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::{AnnotationBuilder, SourceObjectAssociation};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -933,7 +931,7 @@ pub(crate) fn emit_topology(
                 let surface = surface_ref.clone();
                 let parameter_range = pcurve
                     .parameter_range()
-                    .map(cadmpeg_ir::units::FiniteVector::get)
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
                     .or(param_range)
                     .or_else(|| pcurve_parameter_range(&pcurve.geometry));
                 let Some(parameter_range) = parameter_range.and_then(ordered_parameter_range)
@@ -1339,11 +1337,11 @@ pub(crate) fn emit_topology(
             let curve = ir.geometry.curves.get(index)?;
             curve
                 .parameter_range
-                .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
                 .or_else(|| match curve.geometry.solved() {
                     Some(SolvedCurveGeometry::Nurbs(nurbs)) if !nurbs.periodic() => {
-                        cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)
-                            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+                        cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
                     }
                     _ => None,
                 })
@@ -1876,7 +1874,7 @@ pub(crate) fn emit_topology(
                 let parameter_range = use_range
                     .or(carrier
                         .parameter_range()
-                        .map(cadmpeg_ir::units::FiniteVector::get))
+                        .map(cadmpeg_ir::scalar::FiniteVector::get))
                     .or_else(|| pcurve_parameter_range(&carrier.geometry));
                 Some((*fin_xmt, edge, support, carrier, parameter_range))
             })
@@ -2143,7 +2141,7 @@ pub(crate) fn emit_topology(
                         None,
                         stated_range
                             .map(|range| {
-                                cadmpeg_ir::units::FiniteVector::new(range)
+                                cadmpeg_ir::scalar::FiniteVector::new(range)
                                     .ok_or(PcurveMetadata::NON_FINITE_PARAMETER_RANGE)
                                     .map_err(cadmpeg_core::CodecError::malformed)
                             })
@@ -2189,7 +2187,7 @@ pub(crate) fn emit_topology(
         if let Some(pcurve) = pcurve {
             pcurve_uses.push(cadmpeg_ir::topology::PcurveUse {
                 parameter_range: attached_pcurve_use_range
-                    .map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new)
+                    .map(cadmpeg_ir::scalar::DirectedParameterRange::new)
                     .transpose()
                     .map_err(CodecError::malformed)?,
                 ..cadmpeg_ir::topology::PcurveUse::new(pcurve)
@@ -3395,7 +3393,7 @@ pub(crate) fn bound_trim_range_solved(
     if nurbs.periodic() {
         return canonical_trim_range_solved(solved, raw);
     }
-    let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs)?.endpoints();
+    let domain = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?.endpoints();
     let range = raw.map(|value| value.clamp(domain[0], domain[1]));
     (raw.into_iter().all(f64::is_finite) && (range[0] != range[1] || raw[0] == raw[1]))
         .then_some(range)
@@ -3796,7 +3794,7 @@ fn linear_pcurve_points(geometry: &PcurveGeometry) -> Option<(Vec<f64>, Vec<Poin
     let points: Vec<Point2> = nurbs
         .control_points()
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint2::get)
+        .map(cadmpeg_ir::scalar::FinitePoint2::get)
         .collect();
     let count = points.len();
     let clamped = count >= 2
@@ -3831,7 +3829,7 @@ pub fn fin_trim_use_range(range: [f64; 2]) -> Option<[f64; 2]> {
 pub fn snap_pcurve_use_range(geometry: &PcurveGeometry, range: [f64; 2]) -> Option<[f64; 2]> {
     if let PcurveGeometry::Nurbs { nurbs } = geometry {
         if nurbs.periodic() {
-            let [lower, upper] = cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+            let [lower, upper] = cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
                 nurbs.degree(),
                 nurbs.knots().as_slice(),
                 nurbs.pole_rows().count(),

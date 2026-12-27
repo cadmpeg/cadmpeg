@@ -31,9 +31,9 @@
 use super::basis::{bspline_span_counting, bspline_span_hinted};
 use super::decode::INLINE_SUPPORT;
 use crate::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, WeightedPole3};
-use crate::math::sum::two_sum;
+use crate::scalar::sum::two_sum;
 use crate::scalar::FiniteReal;
-use crate::units::FinitePoint3;
+use crate::scalar::FinitePoint3;
 use cadmpeg_core::convert::f64_from_index;
 
 #[cfg(test)]

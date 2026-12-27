@@ -24,7 +24,7 @@ use cadmpeg_ir::design::selection::{NativeOwner, OrderedSelection, PickTarget, P
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use super::super::names::Copies;
 use super::sizes::{ANGLE, LENGTH};

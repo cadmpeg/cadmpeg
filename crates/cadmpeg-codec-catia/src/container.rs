@@ -25,7 +25,7 @@ use cadmpeg_core::bytes::{find, find_from};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::image::JpegFrame;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::layout::extent_struct as extent;
 use crate::layout::fbb_face_row as fbb_row;

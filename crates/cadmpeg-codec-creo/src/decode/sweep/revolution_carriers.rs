@@ -101,7 +101,7 @@ const EPS_INTERVAL_POSITION: f64 = 1.0e-9;
 pub(in crate::decode) enum CircleInterval {
     Unrelated,
     Unresolved,
-    Admitted(cadmpeg_ir::topology::IncreasingParameterInterval),
+    Admitted(cadmpeg_ir::scalar::IncreasingParameterInterval),
 }
 
 fn boundary_frame(
@@ -154,7 +154,7 @@ pub(in crate::decode) fn circle_parameter_range(
         return CircleInterval::Unrelated;
     }
     let Some(range) = circle_interval(geometry, points, frames.into_iter().flatten())
-        .and_then(cadmpeg_ir::topology::IncreasingParameterInterval::new)
+        .and_then(cadmpeg_ir::scalar::IncreasingParameterInterval::new)
     else {
         losses.push(crate::loss::CreoLossCode::RevolutionBoundaryIntervalUnresolved.note(format!("Curve {curve_id} on source faces {} and {} has no unique circle interval inside their stored revolution domains", faces[0],faces[1])));
         return CircleInterval::Unresolved;

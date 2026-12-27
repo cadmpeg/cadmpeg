@@ -5,8 +5,8 @@ use crate::ids::SubdId;
 use crate::math::{Point3, Vector3};
 use crate::provenance::SourceObjectAssociation;
 use crate::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
-use crate::units::FinitePoint3;
-use crate::units::UnitVector3;
+use crate::scalar::FinitePoint3;
+use crate::scalar::UnitVector3;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;

@@ -117,7 +117,7 @@ fn overflowed_scaled_physics_values_are_not_written_as_inf() {
         MassProperties, PhysicalMaterial, PhysicsScene, PhysicsTarget, PrincipalInertia, RigidBody,
     };
     use cadmpeg_ir::scalar::{NonNegativeReal, PositiveReal};
-    use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+    use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
     let source = crate::test_support::decode(
         "#usda 1.0\n\

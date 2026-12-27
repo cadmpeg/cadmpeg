@@ -281,7 +281,7 @@ fn native_sketch_groups_require_unique_exact_ownership_atomically() {
         operation_label: label.id.clone(),
         name: "Point1".to_string(),
         points: vec!["payload-point".to_string()],
-        coordinates: cadmpeg_ir::units::FiniteVector::new([12.5, -3.0])
+        coordinates: cadmpeg_ir::scalar::FiniteVector::new([12.5, -3.0])
             .expect("finite coordinates"),
     };
     let point_use = crate::native::features::FeatureSketchPointUse {

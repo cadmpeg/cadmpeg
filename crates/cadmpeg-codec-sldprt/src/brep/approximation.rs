@@ -281,12 +281,11 @@ impl ApproximationCounts {
 
         use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide;
         use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-        use cadmpeg_ir::geometry::procedural_curves::{
-            DirectedParameterRange, ProceduralCurveDefinition, SupportPcurve,
-        };
+        use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
         use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
         use cadmpeg_ir::identity_hash::FastBuildHasher;
-        use cadmpeg_ir::topology::ParameterInterval;
+        use cadmpeg_ir::scalar::ParameterInterval;
         use cadmpeg_parasolid::xt::emitted::replay_solves::FitWorkers;
 
         #[derive(Default)]
@@ -634,7 +633,7 @@ fn side_pcurve_departure(
     pcurve: &cadmpeg_ir::geometry::procedural_curves::SupportPcurve,
     side: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide,
     surface: &cadmpeg_ir::geometry::SurfaceGeometry,
-    solved: cadmpeg_ir::topology::ParameterInterval,
+    solved: cadmpeg_ir::scalar::ParameterInterval,
 ) -> Result<SupportDeviation, cadmpeg_core::decode::ResourceLimit> {
     use cadmpeg_ir::eval::{self, admission::EvaluationAdmission, EvaluationFailure};
     use cadmpeg_ir::math::{Point2, Point3};
@@ -718,7 +717,7 @@ fn support_deviation(
                         )
                         .map_err(EvaluationFailure::ResourceLimit)
                     };
-                    let miss = |found: &Option<(_, cadmpeg_ir::units::FinitePoint3)>| {
+                    let miss = |found: &Option<(_, cadmpeg_ir::scalar::FinitePoint3)>| {
                         found.map_or(f64::INFINITY, |(_, on)| on.get().distance(point.get()))
                     };
                     let mut found = match seed {

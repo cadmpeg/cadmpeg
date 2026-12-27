@@ -57,8 +57,8 @@ use cadmpeg_ir::queries::design::DesignRecords;
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::units::FinitePoint2;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 fn id<T: DeserializeOwned>(raw: &str) -> T {
     cadmpeg_core::serde_erase::from_json_value(&Value::String(format!("test:design:id#{raw}")))

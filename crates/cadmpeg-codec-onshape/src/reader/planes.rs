@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::json;
-use cadmpeg_ir::geometry::parallel;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::transform::Transform;
 use serde_json::Value;

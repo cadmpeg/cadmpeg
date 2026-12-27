@@ -16,7 +16,7 @@ use cadmpeg_ir::ids::{LoopId, PcurveId, SurfaceId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::queries::body_placement::placed_records;
 use cadmpeg_ir::topology::{Face, Loop, LoopBoundary, LoopRing, PcurveUse, Sense};
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};

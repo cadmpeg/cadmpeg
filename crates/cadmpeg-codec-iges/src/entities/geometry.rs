@@ -18,15 +18,16 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, FaceId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::math::point_plane::PointPlane;
+use cadmpeg_ir::numeric::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::queries::carrier_display::CarrierRef;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::topology::{IncreasingParameterInterval, Point, Vertex};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::{Point, Vertex};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::{CadIr, SourceObjectAssociation};
 use std::cell::LazyCell;
@@ -1489,8 +1490,8 @@ fn point_on_plane(point: Point3, plane: (Point3, Vector3), resolution: f64) -> b
 
 fn normal_matches_plane(normal: Vector3, plane_normal: Vector3) -> bool {
     let unit = |vector| {
-        cadmpeg_ir::units::FiniteVector3::new(vector)
-            .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
+        cadmpeg_ir::scalar::FiniteVector3::new(vector)
+            .and_then(cadmpeg_ir::scalar::FiniteVector3::unit_nonzero)
     };
     let (Some(normal), Some(plane_normal)) = (unit(normal), unit(plane_normal)) else {
         return false;
@@ -1608,7 +1609,7 @@ impl CoplanarCheck<'_, '_, '_> {
             }),
             SolvedCurveGeometry::Polyline(polyline) => polyline
                 .points()
-                .map(cadmpeg_ir::units::FinitePoint3::get)
+                .map(cadmpeg_ir::scalar::FinitePoint3::get)
                 .all(point_valid),
             SolvedCurveGeometry::Composite { segments, .. } => {
                 let mut valid = true;
@@ -2470,7 +2471,7 @@ pub(crate) fn project_geometry(
         };
         let Some(basis_x) = transform
             .apply_vector(Vector3::new(1.0, 0.0, 0.0))
-            .map(cadmpeg_ir::units::FiniteVector3::get)
+            .map(cadmpeg_ir::scalar::FiniteVector3::get)
         else {
             super::push_geometry_loss(
                 &mut losses,
@@ -2482,7 +2483,7 @@ pub(crate) fn project_geometry(
         };
         let Some(basis_y) = transform
             .apply_vector(Vector3::new(0.0, 1.0, 0.0))
-            .map(cadmpeg_ir::units::FiniteVector3::get)
+            .map(cadmpeg_ir::scalar::FiniteVector3::get)
         else {
             super::push_geometry_loss(
                 &mut losses,

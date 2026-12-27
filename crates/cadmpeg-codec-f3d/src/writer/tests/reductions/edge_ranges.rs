@@ -16,7 +16,7 @@ use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point,
     Sense, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::{charges, write};
 use crate::loss::F3dLossCode;
@@ -731,7 +731,7 @@ fn a_vertex_raised_by_one_edge_prevents_false_record_invalid_on_a_sibling_edge()
         .expect("e1 curve row")
         .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
         FinitePoint3::new(Point3::new(0.0, 0.2, 0.0)).unwrap(),
-        cadmpeg_ir::units::UnitVector3::try_from(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        cadmpeg_ir::scalar::UnitVector3::try_from(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
     )));
     ir.geometry
         .curves
@@ -740,7 +740,7 @@ fn a_vertex_raised_by_one_edge_prevents_false_record_invalid_on_a_sibling_edge()
         .expect("e2 curve row")
         .geometry = CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
         FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-        cadmpeg_ir::units::UnitVector3::try_from(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+        cadmpeg_ir::scalar::UnitVector3::try_from(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
     )));
     ir.geometry.edges[0].ends = Some(EdgeEnds::new(v_id.clone(), x_id));
     ir.geometry.edges[0].carrier = EdgeCarrier::new(Some(e1_curve), None).unwrap();

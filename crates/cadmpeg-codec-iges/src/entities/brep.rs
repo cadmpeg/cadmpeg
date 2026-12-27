@@ -24,7 +24,7 @@ use cadmpeg_ir::topology::{
     radial_rings, AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundary,
     PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -236,13 +236,13 @@ fn project_pcurve_uses(
 ) -> Result<Vec<PcurveUse>, PcurveProjectionError> {
     let mut projected = Vec::new();
     for (index, ((isoparametric, _), (geometry, range))) in uses.iter().zip(resolved).enumerate() {
-        let parameter_range = cadmpeg_ir::units::FiniteVector::new(range).ok_or(
+        let parameter_range = cadmpeg_ir::scalar::FiniteVector::new(range).ok_or(
             PcurveProjectionError::Invalid(PcurveMetadata::NON_FINITE_PARAMETER_RANGE),
         )?;
         let use_range = match traversal {
             Sense::Forward => None,
             Sense::Reversed => Some(
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([
+                cadmpeg_ir::scalar::DirectedParameterRange::new([
                     range[1], range[0],
                 ])
                 .map_err(|_| {

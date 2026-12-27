@@ -4,9 +4,9 @@
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::period::{nearest_turn, whole_periods};
-use cadmpeg_ir::math::planar::{point_segment_distance, ray_crosses, segments_intersect};
+use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses, segments_intersect};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint2;
 
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-10;
 const EPS_AXIS_NEIGHBORHOOD: f64 = 1.0e-8;
@@ -340,7 +340,7 @@ fn chart_box(polygon: &[Point2]) -> [Point2; 2] {
 
 fn project_axial(
     origin: Point3,
-    frame: &cadmpeg_ir::units::OrthonormalFrame3,
+    frame: &cadmpeg_ir::scalar::OrthonormalFrame3,
     boundaries: &[impl AsRef<[Point3]>],
 ) -> Option<Vec<Vec<Point2>>> {
     let (reference, binormal, axis) = frame_axes(frame);
@@ -389,7 +389,7 @@ fn project_axial(
 }
 
 fn frame_axes(
-    frame: &cadmpeg_ir::units::OrthonormalFrame3,
+    frame: &cadmpeg_ir::scalar::OrthonormalFrame3,
 ) -> (
     cadmpeg_ir::math::Vector3,
     cadmpeg_ir::math::Vector3,

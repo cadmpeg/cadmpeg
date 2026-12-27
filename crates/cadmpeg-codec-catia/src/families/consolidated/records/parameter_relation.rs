@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
-use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use serde::Serialize;
 
 use crate::families::parameter_map::AffineMap;

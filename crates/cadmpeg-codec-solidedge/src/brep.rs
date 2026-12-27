@@ -12,7 +12,8 @@ use cadmpeg_ir::eval::edge_range::{
     closure, directed_range, model_curve_period, vertex_parameters,
 };
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
@@ -28,7 +29,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, PcurveUse, Point, Region, RegionUnstated, Sense, Shell, Unstated, Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::{CadIr, SourceProvenance, StreamName};
 use cadmpeg_parasolid::precision;
 use cadmpeg_parasolid::records::primary::Node;
@@ -1898,7 +1899,7 @@ fn swept_surface(
         return Ok(());
     };
     let sweep_vec = cadmpeg_ir::math::Vector3::new(raw_sweep[0], raw_sweep[1], raw_sweep[2]);
-    let Some(unit_sweep) = cadmpeg_ir::units::SumSquaresUnitVector3::new(sweep_vec) else {
+    let Some(unit_sweep) = cadmpeg_ir::scalar::SumSquaresUnitVector3::new(sweep_vec) else {
         let reason = if !sweep_vec.is_finite() {
             "non-finite"
         } else if sweep_vec.norm() <= f64::EPSILON {
@@ -2505,7 +2506,7 @@ mod tests {
     use cadmpeg_ir::report::loss::LossNote;
     use cadmpeg_ir::scalar::PositiveLength;
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::CadIr;
     use cadmpeg_parasolid::records::{node_type as kind, PrimaryRecords};
     use std::collections::BTreeMap;
@@ -2727,7 +2728,7 @@ mod tests {
             assert_eq!(losses.is_empty(), placed);
             let range = ir.geometry.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get);
+                .map(cadmpeg_ir::scalar::FiniteVector::get);
             assert_eq!(range.is_some(), placed);
             if let Some([start, end]) = range {
                 assert!(start.abs() <= 1.0e-6 && (end - 2.0).abs() <= 1.0e-6);
@@ -2747,7 +2748,7 @@ mod tests {
         assert_eq!(
             ir.geometry.edges[0]
                 .param_range()
-                .map(cadmpeg_ir::units::FiniteVector::get),
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             Some([0.0, 3.0])
         );
     }

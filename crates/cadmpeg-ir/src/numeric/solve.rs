@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scaled geometric least-squares solves and dense linear systems.
 
-use super::Vector3;
+use crate::math::Vector3;
 use crate::scalar::FiniteReal;
-use crate::units::FiniteVector3;
+use crate::scalar::FiniteVector3;
 
 /// Scalar least-squares step along a finite nonzero tangent. Exact products
 /// retain the quotient when either squared norms or projections overflow or underflow.
@@ -11,8 +11,8 @@ pub fn projection_step(tangent: Vector3, residual: Vector3) -> Option<FiniteReal
     if !tangent.is_finite() || !residual.is_finite() {
         return None;
     }
-    let mut numerator = super::sum::ExactSignedSum::default();
-    let mut denominator = super::sum::ExactSignedSum::default();
+    let mut numerator = crate::scalar::sum::ExactSignedSum::default();
+    let mut denominator = crate::scalar::sum::ExactSignedSum::default();
     for (t, r) in [
         (tangent.x, residual.x),
         (tangent.y, residual.y),
@@ -150,8 +150,8 @@ impl LeastSquares2x3 {
             dv_squared,
             determinant,
         } = self;
-        let mut u_numerator = super::sum::ExactSignedSum::default();
-        let mut v_numerator = super::sum::ExactSignedSum::default();
+        let mut u_numerator = crate::scalar::sum::ExactSignedSum::default();
+        let mut v_numerator = crate::scalar::sum::ExactSignedSum::default();
         for (u, v, r) in [
             (du.x, dv.x, residual.x),
             (du.y, dv.y, residual.y),
@@ -162,9 +162,9 @@ impl LeastSquares2x3 {
             v_numerator.add_factors([du_squared, v, r]);
             v_numerator.add_factors([-mixed, u, r]);
         }
-        let mut u_denominator = super::sum::ExactSignedSum::default();
+        let mut u_denominator = crate::scalar::sum::ExactSignedSum::default();
         u_denominator.add_product(determinant, du_scale);
-        let mut v_denominator = super::sum::ExactSignedSum::default();
+        let mut v_denominator = crate::scalar::sum::ExactSignedSum::default();
         v_denominator.add_product(determinant, dv_scale);
         let u_denominator = u_denominator.finish()?;
         let v_denominator = v_denominator.finish()?;
@@ -212,13 +212,13 @@ fn plain_or_small_dot2(a: [f64; 2], b: [f64; 2]) -> Option<f64> {
     if sum.is_finite() && sum.abs() >= scale * f64::EPSILON {
         Some(sum)
     } else {
-        super::sum::exact_small_dot(a, b, [p0, p1]).map(FiniteReal::get)
+        crate::scalar::sum::exact_small_dot(a, b, [p0, p1]).map(FiniteReal::get)
     }
 }
 
 /// Exact left-to-right IEEE-754 3-lane dot product when every product is
 /// normal-or-exact-zero and the sum does not cancel below `scale * EPSILON`,
-/// falling back directly to [`super::sum::exact_small_dot`] without re-running
+/// falling back directly to [`crate::scalar::sum::exact_small_dot`] without re-running
 /// the plain check.
 #[inline]
 fn plain_or_small_dot3(a: [f64; 3], b: [f64; 3]) -> Option<f64> {
@@ -239,7 +239,7 @@ fn plain_or_small_dot3(a: [f64; 3], b: [f64; 3]) -> Option<f64> {
     if sum.is_finite() && sum.abs() >= scale * f64::EPSILON {
         Some(sum)
     } else {
-        super::sum::exact_small_dot(a, b, [p0, p1, p2]).map(FiniteReal::get)
+        crate::scalar::sum::exact_small_dot(a, b, [p0, p1, p2]).map(FiniteReal::get)
     }
 }
 
@@ -271,7 +271,7 @@ fn unit_norm_sq(v: Vector3) -> f64 {
         || (pz < f64::MIN_POSITIVE && v.z != 0.0)
     {
         let a = [v.x, v.y, v.z];
-        super::sum::dot_after_plain(a, a, [px, py, pz])
+        crate::scalar::sum::dot_after_plain(a, a, [px, py, pz])
     } else {
         ((0.0 + px) + py) + pz
     }
@@ -295,7 +295,7 @@ fn dot3_inline(a: [f64; 3], b: [f64; 3]) -> f64 {
             return sum;
         }
     }
-    super::sum::dot_after_plain(a, b, [p0, p1, p2])
+    crate::scalar::sum::dot_after_plain(a, b, [p0, p1, p2])
 }
 
 #[inline]
@@ -341,7 +341,7 @@ fn dot3_finite_bounded(a: [f64; 3], b: [f64; 3]) -> f64 {
             return sum;
         }
     }
-    super::sum::dot_after_plain(a, b, [p0, p1, p2])
+    crate::scalar::sum::dot_after_plain(a, b, [p0, p1, p2])
 }
 
 /// Solve the normal-range 2×2 Gauss-Newton system directly in IEEE-754

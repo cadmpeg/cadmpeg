@@ -358,7 +358,7 @@ fn edge_samples(
     let Some([start, end]) = interval.or_else(|| {
         solved
             .closed_traversal_range()
-            .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
+            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
     }) else {
         return Ok((!points.is_empty()).then_some(points));
     };

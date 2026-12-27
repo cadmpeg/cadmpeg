@@ -14,7 +14,7 @@ use cadmpeg_ir::design::ops::shared::{MirrorLayout, PatternLayout};
 use cadmpeg_ir::design::options::Thickness;
 use cadmpeg_ir::design::selection::Picked;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 pub(super) fn loss(kind: Option<&str>) -> Option<OnshapeLossCode> {
     Some(match kind? {

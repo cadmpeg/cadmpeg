@@ -17,7 +17,7 @@ use super::sampled::GeometryLayoutError;
 use super::{InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::scalar::{NonZeroLength, PositiveLength, PositiveReal};
 use crate::transform::Transform;
-use crate::units::FinitePoint3;
+use crate::scalar::FinitePoint3;
 
 /// A unit scaling that a solved carrier refuses.
 #[derive(Debug, Clone, PartialEq)]

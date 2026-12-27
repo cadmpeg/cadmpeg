@@ -33,10 +33,10 @@ use crate::geometry::analytic::LineCurve;
 use crate::geometry::InlineCurve;
 use crate::test_support::nurbs;
 use crate::test_support::round_trip::{refuses, round_trip, to_value};
-use crate::topology::IncreasingParameterInterval;
+use crate::scalar::IncreasingParameterInterval;
 use crate::transform::Transform2;
-use crate::units::FinitePoint3;
-use crate::units::{UnitVector2, UnitVector3};
+use crate::scalar::FinitePoint3;
+use crate::scalar::{UnitVector2, UnitVector3};
 
 /// The ids, a direction, and curves of one sketch space.
 trait Fixture: SketchSpace + Clone + Debug + PartialEq {

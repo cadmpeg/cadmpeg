@@ -10,7 +10,7 @@ use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature, EquationCo
 use cadmpeg_ir::design::ops::swept::{Helix, HelixLaw, HelixShape, HelixStart};
 use cadmpeg_ir::design::options::{Hand, NativeOptions};
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::decode::operation::{self, CoordinateFrame, HelixAxis};
 

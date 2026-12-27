@@ -20,7 +20,7 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::CadIr;
 
 use super::super::extrude::Extrusion;

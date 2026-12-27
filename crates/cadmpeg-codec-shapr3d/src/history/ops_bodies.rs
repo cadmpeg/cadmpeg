@@ -23,7 +23,7 @@ use cadmpeg_ir::design::ops::swept::{
 };
 use cadmpeg_ir::design::options::{BooleanOp, NativeOptions, SolidOutput};
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroReal};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::loss::Shapr3dLossCode;
 

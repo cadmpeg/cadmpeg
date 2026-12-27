@@ -7,7 +7,7 @@ use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::end_order::EndOrder;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbsPoles};
-use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
@@ -113,7 +113,7 @@ fn directed_range(
         lifted[at] = cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
             cadmpeg_ir::eval::decode::surface_point(ctx, surface, uv.get().u, uv.get().v),
         )?)?
-        .map(cadmpeg_ir::units::FinitePoint3::get);
+        .map(cadmpeg_ir::scalar::FinitePoint3::get);
     }
     let [Some(first), Some(second)] = lifted else {
         return Ok(None);
@@ -170,12 +170,12 @@ fn retained_size(
     match nurbs.pole_rows() {
         PcurveNurbsPoles::Polynomial { points } => add(
             points.len(),
-            std::mem::size_of::<cadmpeg_ir::units::FinitePoint2>(),
+            std::mem::size_of::<cadmpeg_ir::scalar::FinitePoint2>(),
         )?,
         PcurveNurbsPoles::Rational { points } => add(
             points.len(),
             std::mem::size_of::<
-                cadmpeg_ir::geometry::pcurve::WeightedPole2<cadmpeg_ir::units::FinitePoint2>,
+                cadmpeg_ir::geometry::pcurve::WeightedPole2<cadmpeg_ir::scalar::FinitePoint2>,
             >(),
         )?,
     }
@@ -500,7 +500,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                     geometry,
                     metadata: PcurveMetadata::general(
                         None,
-                        cadmpeg_ir::units::FiniteVector::new(range),
+                        cadmpeg_ir::scalar::FiniteVector::new(range),
                         None,
                     ),
                 };

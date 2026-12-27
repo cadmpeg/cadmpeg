@@ -19,7 +19,7 @@ use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::sheet_metal_settings::SETTINGS_GUID;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::units::NonzeroVector3;
+use cadmpeg_ir::scalar::NonzeroVector3;
 
 const CONTOUR_GUID: &str = "7AFA0A65-B53C-472C-ACA4-5C7C0A65001C";
 const CARRIER_GUID: &str = "CAA55628-037B-4D01-9C74-26118F70B63E";

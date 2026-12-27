@@ -879,7 +879,7 @@ fn torus_offset_distance_follows_the_oriented_normal() {
     use cadmpeg_ir::geometry::{analytic::TorusSurface, Surface};
     use cadmpeg_ir::ids::SurfaceId;
     use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
-    use cadmpeg_ir::units::{FinitePoint3, OrthonormalFrame3};
+    use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3};
 
     let support = SurfaceId::mint("test:model:entity#synthetic:support-torus").unwrap();
     let offset = SurfaceId::mint("test:model:entity#synthetic:offset-torus").unwrap();

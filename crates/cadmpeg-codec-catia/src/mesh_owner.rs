@@ -166,7 +166,7 @@ fn shown_bodies<'a>(
     let vertices = tessellation
         .vertices()
         .into_iter()
-        .map(cadmpeg_ir::units::FinitePoint3::get)
+        .map(cadmpeg_ir::scalar::FinitePoint3::get)
         .collect::<Vec<_>>();
     let Some(bounds) = point_box(&vertices) else {
         return Ok(Vec::new());

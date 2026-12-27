@@ -60,7 +60,7 @@ fn cached_subset_retains_local_parameters_for_points_derivatives_and_inversion()
                 &subset,
                 1.0
             )
-            .map(crate::units::FinitePoint3::get),
+            .map(crate::scalar::FinitePoint3::get),
             Ok(expected)
         );
         let differential = model_curve_differential_by_id(
@@ -188,7 +188,7 @@ fn subset_curve_over_wide_interval_maps_finite_local_parameter() {
             &subset,
             f64::MAX
         )
-        .map(crate::units::FinitePoint3::get),
+        .map(crate::scalar::FinitePoint3::get),
         Ok(Point3::new(0.0, 0.0, 0.0))
     );
 }
@@ -196,7 +196,7 @@ fn subset_curve_over_wide_interval_maps_finite_local_parameter() {
 #[test]
 fn model_differential_refusal_stops_later_derivatives() {
     use crate::eval::EvaluationFailure;
-    use crate::units::{FinitePoint3, FiniteVector3};
+    use crate::scalar::{FinitePoint3, FiniteVector3};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     for tangent_refuses in [false, true] {
         let mut policy = DecodePolicy::service();

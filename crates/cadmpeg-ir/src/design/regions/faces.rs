@@ -17,7 +17,7 @@ use crate::design::ops::sketch::{Sketch, SketchLoop};
 use crate::design::options::{LoopNesting, ProfileRef};
 use crate::design::selection::{BoundaryUse, Fragment, PickTarget, Picked, Picks, SketchRegion};
 use crate::disjoint_set::{roots, union_to_least};
-use crate::math::planar::{merged_bounds, point_in_box};
+use crate::numeric::planar::{merged_bounds, point_in_box};
 use crate::math::point_grid::PointGrid;
 use crate::math::portable::Portable;
 use crate::math::Point2;

@@ -53,9 +53,8 @@ use cadmpeg_ir::native::unknown::UnknownRecord;
 #[cfg(test)]
 use cadmpeg_ir::schema::rewrite::typed::IdentityMap;
 use cadmpeg_ir::schema::rewrite::typed::RewriteIdentities;
-use cadmpeg_ir::topology::{
-    Coedge, Edge, EdgeCarrier, IncreasingParameterInterval, ParameterInterval, Point, Vertex,
-};
+use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, Point, Vertex};
+use cadmpeg_ir::scalar::{IncreasingParameterInterval, ParameterInterval};
 use cadmpeg_ir::units::Tolerances;
 
 use crate::geometry_admission::{self, Note, Projection};
@@ -2226,7 +2225,7 @@ impl RetentionAdmissionState {
         if let Some(edges) = self.curve_to_edges.get(curve_id) {
             for eid in edges {
                 if let Some(edge) = self.admitted_edges.get(eid) {
-                    merge(edge.param_range().map(cadmpeg_ir::units::FiniteVector::get));
+                    merge(edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get));
                 }
             }
         }
@@ -2575,7 +2574,7 @@ mod tests {
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::{CoedgeUseCurve, EdgeEnds};
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     fn make_line_curve(id: &str, origin: Point3, dir: Vector3) -> Curve {
         Curve::new(

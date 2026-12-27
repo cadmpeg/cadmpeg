@@ -16,7 +16,7 @@ use cadmpeg_ir::drawings::{
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Length, PositiveLength, PositiveReal};
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 
 use crate::loss::FreecadLossCode;
 use crate::native::{parse_finite, PropertyRecord};

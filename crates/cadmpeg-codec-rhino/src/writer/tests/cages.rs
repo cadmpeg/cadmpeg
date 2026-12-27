@@ -6,7 +6,7 @@
 
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::topology::Color;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::cages::{push_cage, push_cage_body, CageBody};
 

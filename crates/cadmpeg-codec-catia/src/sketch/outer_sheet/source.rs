@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::math::planar::segments_intersect;
+use cadmpeg_ir::numeric::planar::segments_intersect;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use crate::boundary_roles::{strictly_inside_planar_polygon, MAX_PLANAR_BOUNDARY_POINTS};

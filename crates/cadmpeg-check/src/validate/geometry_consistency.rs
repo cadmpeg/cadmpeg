@@ -628,7 +628,7 @@ mod parallel_tests {
     use super::*;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
     use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-    use cadmpeg_ir::units::FinitePoint3;
+    use cadmpeg_ir::scalar::FinitePoint3;
 
     #[test]
     fn ordered_geometry_checks_preserve_partial_findings_and_work_caps() {

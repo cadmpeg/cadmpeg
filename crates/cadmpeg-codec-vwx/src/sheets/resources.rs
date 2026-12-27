@@ -14,7 +14,7 @@ use cadmpeg_ir::native::{NativeRecord, NativeToken};
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, Presentation, PresentationForm};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::scalar::FiniteVector;
 use serde_json::{Map, Value};
 
 use crate::loss::VwxLossCode;

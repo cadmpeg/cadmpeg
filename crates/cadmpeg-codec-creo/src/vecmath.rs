@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 const EPS_NEAR_ZERO: f64 = 1.0e-12;
 

@@ -16,7 +16,7 @@ use crate::test_support::vertex_tolerance::{
     moved_corner_gap, moved_origin_corner, moved_point, vertex_id, vertex_tolerance,
 };
 use crate::topology::PcurveUse;
-use crate::units::FinitePoint3;
+use crate::scalar::FinitePoint3;
 use crate::CadIr;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use std::collections::BTreeMap;

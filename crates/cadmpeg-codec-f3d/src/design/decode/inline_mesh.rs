@@ -13,7 +13,7 @@ use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::records::inline_mesh::DesignInlineMesh;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 
 const MESH_SCOPE_TYPE_GUID: &str = "6050B41C-C7D0-49DF-B5B9-DEC19A6682D2";
 const MESH_SCOPE_TYPE_VERSION: u32 = 1;

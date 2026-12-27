@@ -16,7 +16,7 @@ use crate::nurbs::support_chart::SupportChart;
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
 use crate::sab::Token;
 use crate::units::{millimetres, LEN_TO_MM};
-use cadmpeg_ir::eval::nurbs_domain_knots;
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::helix::HelixSurfaceConstruction;
 use cadmpeg_ir::geometry::isoline::Isoline;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
@@ -242,7 +242,7 @@ pub struct EmbeddedSilhouette {
     /// The embedded surface the silhouette is cast on.
     pub cast_surface: SurfaceGeometry,
     /// The projection direction of the silhouette light.
-    pub light_direction: cadmpeg_ir::units::UnitVector3,
+    pub light_direction: cadmpeg_ir::scalar::UnitVector3,
 }
 
 /// Shared context and tail fields of an `off_surf_int_cur`.

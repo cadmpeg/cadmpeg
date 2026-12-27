@@ -10,7 +10,7 @@ use cadmpeg_ir::topology::{
     BodyKind, Coedge, Edge, EdgeCarrier, FaceLoops, Loop, LoopBoundary, LoopRing, Point, Sense,
     Vertex,
 };
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::polyhedron::{box_faces, edge_touching_cubes, polyhedron};
 use std::io::Cursor;

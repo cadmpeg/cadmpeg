@@ -22,7 +22,8 @@ use crate::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{NativeOwner, PickTarget, Picks};
 use crate::geometry::analytic::PlaneSurface;
-use crate::geometry::{parallel, SolvedSurfaceGeometry, SurfaceGeometry};
+use crate::topology::parallel;
+use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, FaceId, ProductDefinitionId, RegionId, ShellId};
 use crate::math::portable::Portable;
@@ -31,7 +32,7 @@ use crate::queries::state_view::StateChains;
 use crate::queries::timeline::{ScopeTimeline, TimelineFeature, TimelineProblem, Timelines};
 use crate::topology::owners::BodyOwners;
 use crate::transform::Transform;
-use crate::units::{FinitePoint3, UnitVector3};
+use crate::scalar::{FinitePoint3, UnitVector3};
 use crate::CadIr;
 use cadmpeg_core::decode::ResourceLimits;
 

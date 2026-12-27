@@ -70,13 +70,13 @@ pub enum CurveOffsetRange<R = f64> {
     Uniform {
         /// Parameter interval on the source curve.
         #[serde(deserialize_with = "deserialize_curve_offset_interval")]
-        parameter_range: crate::topology::IncreasingParameterInterval,
+        parameter_range: crate::scalar::IncreasingParameterInterval,
     },
     /// Variable-distance offset over the interval used by its law.
     Variable {
         /// Parameter interval on the source curve.
         #[serde(deserialize_with = "deserialize_curve_offset_interval")]
-        parameter_range: crate::topology::IncreasingParameterInterval,
+        parameter_range: crate::scalar::IncreasingParameterInterval,
         /// Variable signed-distance law.
         distance_law: CurveOffsetDistanceLaw<R>,
     },
@@ -87,15 +87,15 @@ pub(crate) const INVALID_CURVE_OFFSET: &str =
 
 pub(super) fn admit_curve_offset_interval(
     range: [f64; 2],
-) -> Result<crate::topology::IncreasingParameterInterval, ProceduralGeometryError> {
-    crate::topology::IncreasingParameterInterval::new(range)
+) -> Result<crate::scalar::IncreasingParameterInterval, ProceduralGeometryError> {
+    crate::scalar::IncreasingParameterInterval::new(range)
         .ok_or(ProceduralGeometryError::Payload(INVALID_CURVE_OFFSET))
 }
 
 pub(super) fn deserialize_curve_offset_interval<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
-) -> Result<crate::topology::IncreasingParameterInterval, D::Error> {
-    crate::topology::IncreasingParameterInterval::new(<[f64; 2]>::deserialize(deserializer)?)
+) -> Result<crate::scalar::IncreasingParameterInterval, D::Error> {
+    crate::scalar::IncreasingParameterInterval::new(<[f64; 2]>::deserialize(deserializer)?)
         .ok_or_else(|| serde::de::Error::custom(INVALID_CURVE_OFFSET))
 }
 
@@ -200,7 +200,7 @@ pub enum CurveOffsetDistanceLaw<R = f64> {
         distances: [R; 2],
         /// Ordered arc-length or neutral carrier-parameter controls.
         #[serde(deserialize_with = "deserialize_curve_offset_interval")]
-        control_range: crate::topology::IncreasingParameterInterval,
+        control_range: crate::scalar::IncreasingParameterInterval,
     },
     /// One coordinate of another curve defines the signed distance.
     Coordinate {

@@ -63,7 +63,7 @@ fn surface_admission_requires_ordered_ranges_and_resolved_subtransform() {
     assert_eq!(
         valid
             .parameter_ranges()
-            .map(crate::topology::ParameterInterval::endpoints),
+            .map(crate::scalar::ParameterInterval::endpoints),
         [[0.0, 1.0], [2.0, 2.0]]
     );
     for ranges in [

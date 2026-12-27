@@ -11,7 +11,8 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set::labels;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, PlaneSurface};
-use cadmpeg_ir::geometry::{derive_reference_direction, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::scalar::reference::derive_reference_direction;
+use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::analytic::{
@@ -119,7 +120,7 @@ fn assemble(
             let frame = trims
                 .as_ref()
                 .and_then(|records| records.get(index)?.frame_vector)
-                .map(cadmpeg_ir::units::FiniteVector::get);
+                .map(cadmpeg_ir::scalar::FiniteVector::get);
             let (face, cone_is_fitted) = face_carrier(surfaces, record, mesh, frame, sag)?;
             faces.push(face);
             if cone_is_fitted {

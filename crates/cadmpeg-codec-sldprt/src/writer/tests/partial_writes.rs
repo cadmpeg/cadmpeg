@@ -19,7 +19,8 @@ use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, ProceduralSurfaceId, SurfaceId}
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, PositiveReal};
 use cadmpeg_ir::tessellation::{Tessellation, TessellationMesh};
-use cadmpeg_ir::topology::{radial_rings, BodyKind, CoedgeUseCurve, ParameterInterval};
+use cadmpeg_ir::topology::{radial_rings, BodyKind, CoedgeUseCurve};
+use cadmpeg_ir::scalar::ParameterInterval;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::ids::mint;
 use cadmpeg_test_support::solids::source_less_cube;

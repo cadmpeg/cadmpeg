@@ -37,13 +37,11 @@ use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::loop_order::loop_order;
-use cadmpeg_ir::topology::{
-    radial_rings, Body, BodyKind, Coedge, Edge, Face, IncreasingParameterInterval, Loop, PcurveUse,
-    Point, Region, Sense, Shell, ShellMember, Unstated, Vertex,
-};
+use cadmpeg_ir::topology::{radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell, ShellMember, Unstated, Vertex};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::NonzeroPoint2;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::NonzeroPoint2;
 use cadmpeg_ir::SourceObjectAssociation;
 
 use crate::{
@@ -2041,7 +2039,7 @@ fn normalize_pcurve_parameter_range(
     let range = range?;
     let domain = match geometry {
         PcurveGeometry::Nurbs { nurbs } if nurbs.periodic() => return Some(range),
-        PcurveGeometry::Nurbs { nurbs } => cadmpeg_ir::eval::nurbs_pcurve_parameter_domain(
+        PcurveGeometry::Nurbs { nurbs } => cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
             nurbs.degree(),
             nurbs.knots(),
             nurbs.pole_rows().count(),
@@ -2904,7 +2902,7 @@ fn is_parabola(geometry: &SolvedCurveGeometry) -> bool {
 pub fn occt_parabola_range(parabola: &ParabolaCurve, range: [f64; 2]) -> Option<[f64; 2]> {
     let focal_distance = parabola.focal_distance().get();
     let [start, end] =
-        range.map(|t| cadmpeg_ir::math::product_quotient([2.0, focal_distance, t], []));
+        range.map(|t| cadmpeg_ir::scalar::product_quotient([2.0, focal_distance, t], []));
     Some([start?.get(), end?.get()])
 }
 
@@ -2926,15 +2924,15 @@ pub fn normalize_occt_curve_range(
             let focal_distance = parabola_curve.focal_distance().magnitude();
             let [start, end] = range?;
             Some([
-                cadmpeg_ir::math::multiply_divide(start, FiniteReal::HALF, focal_distance)?,
-                cadmpeg_ir::math::multiply_divide(end, FiniteReal::HALF, focal_distance)?,
+                cadmpeg_ir::scalar::multiply_divide(start, FiniteReal::HALF, focal_distance)?,
+                cadmpeg_ir::scalar::multiply_divide(end, FiniteReal::HALF, focal_distance)?,
             ])
         }
         SolvedCurveGeometry::Transformed(placed) => {
             normalize_occt_curve_range(placed.basis(), range)
         }
         SolvedCurveGeometry::Nurbs(nurbs) if !nurbs.periodic() => {
-            let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(nurbs) else {
+            let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) else {
                 return range;
             };
             let [lower, upper] = domain.endpoints();

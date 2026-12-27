@@ -3,7 +3,7 @@
 //! terms they were formed from, which is what states the degree of the problem
 //! and the sign of its discriminant.
 
-use cadmpeg_ir::math::{multiply_divide, power_of_two_bound, scale_power_of_two};
+use cadmpeg_ir::scalar::{multiply_divide, power_of_two_bound, scale_power_of_two};
 use cadmpeg_ir::scalar::FiniteReal;
 use std::ops::{Deref, DerefMut};
 

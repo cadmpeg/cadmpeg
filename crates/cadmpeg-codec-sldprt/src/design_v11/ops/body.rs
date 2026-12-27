@@ -20,7 +20,7 @@ use cadmpeg_ir::design::selection::{
     SetSelection,
 };
 use cadmpeg_ir::scalar::{Angle, Length, NonZeroReal};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::super::names::body_copies;
 use super::super::operation::principal;

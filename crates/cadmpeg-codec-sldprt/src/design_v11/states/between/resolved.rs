@@ -26,7 +26,7 @@ use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::ids::{EdgeId, FaceId, VertexId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds};
-use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use serde_json::Value;
 
 use crate::brep::attrib::NativeIdentity;

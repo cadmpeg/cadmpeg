@@ -21,7 +21,8 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::topology::{ParameterInterval, PcurveUse, Sense};
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::{PcurveUse, Sense};
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::ConsolidatedCarrierChart;
@@ -1867,7 +1868,7 @@ pub(in crate::families) fn attach_with_journal(
                 geometry,
                 metadata: PcurveMetadata::general(
                     None,
-                    cadmpeg_ir::units::FiniteVector::new(range.endpoints()),
+                    cadmpeg_ir::scalar::FiniteVector::new(range.endpoints()),
                     fit_tolerance,
                 ),
             });
@@ -2105,12 +2106,12 @@ mod tests {
         let end_pt = Point3::new(0.0, 10.0, 2.5);
         ir.geometry.points.push(Point::new(
             p0_id.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(start_pt).expect("finite p0"),
+            cadmpeg_ir::scalar::FinitePoint3::new(start_pt).expect("finite p0"),
             None,
         ));
         ir.geometry.points.push(Point::new(
             p1_id.clone(),
-            cadmpeg_ir::units::FinitePoint3::new(end_pt).expect("finite p1"),
+            cadmpeg_ir::scalar::FinitePoint3::new(end_pt).expect("finite p1"),
             None,
         ));
         ir.geometry.vertices.push(Vertex::new(v0_id.clone(), p0_id));

@@ -9,7 +9,7 @@ use super::lofts::{CompoundLoftDirection, LoftPath, LoftProfileMember, LoftSecti
 use super::pcurve::PcurveGeometry;
 use crate::ids::{CurveId, SurfaceId};
 use crate::scalar::{FiniteReal, PositiveI64};
-use crate::units::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FinitePoint3, FiniteVector3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

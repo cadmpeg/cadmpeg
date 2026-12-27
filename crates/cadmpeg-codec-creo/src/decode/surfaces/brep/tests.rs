@@ -662,8 +662,8 @@ fn native_brep_rejects_ambiguous_model_carriers() {
         .push(crate::surface::OutlinePlane {
             surface_id: 5,
             origin: [0.0, 0.0, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Z_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 0,
         });
     scan.planes
@@ -1111,7 +1111,7 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
         for (id, center) in [(5, -2.0), (6, -2.0), (7, second_center), (8, second_center)] {
             curves.push(Curve {
                 parameter_range: Some(
-                    cadmpeg_ir::topology::IncreasingParameterInterval::new([
+                    cadmpeg_ir::scalar::IncreasingParameterInterval::new([
                         0.0,
                         if half_turn {
                             std::f64::consts::PI
@@ -1717,8 +1717,8 @@ fn cap_edges_whose_values_form_no_carrier_are_charged() {
         .map(|(_, plane, height)| crate::surface::OutlinePlane {
             surface_id: plane,
             origin: [0.0, height, 0.0],
-            normal: cadmpeg_ir::units::UnitVector3::Y_AXIS,
-            u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            normal: cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
+            u_axis: cadmpeg_ir::scalar::UnitVector3::X_AXIS,
             offset: 0,
         })
         .to_vec();
@@ -1741,7 +1741,7 @@ fn cap_edges_whose_values_form_no_carrier_are_charged() {
             curve_id,
             center_row_frame: [2.0, 3.0],
             radius_mm: 0.0,
-            sample_direction_row_frame: cadmpeg_ir::units::HypotDirection2::normalized_with_length(
+            sample_direction_row_frame: cadmpeg_ir::scalar::HypotDirection2::normalized_with_length(
                 [1.0, 0.0],
             )
             .expect("unit sample direction")

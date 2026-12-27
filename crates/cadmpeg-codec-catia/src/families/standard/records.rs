@@ -15,8 +15,8 @@ use cadmpeg_ir::scalar::{
     FiniteReal, NonNegativeLength, NonZeroAngle, NonZeroLength, PositiveAngle, PositiveLength,
     PositiveReal,
 };
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::families::standard::fbb::FbbPopulationLayout;
@@ -962,7 +962,7 @@ pub(super) fn plane_params<S: std::hash::BuildHasher>(
 
 pub(super) fn decode_plane(params: &PlaneParams) -> Option<SurfaceGeometry> {
     let normal = unit_vector(Vector3::from(params.normal.get()))?;
-    let ref_direction = UnitVector3::new(cadmpeg_ir::geometry::derive_reference_direction(
+    let ref_direction = UnitVector3::new(cadmpeg_ir::scalar::reference::derive_reference_direction(
         *normal.as_raw(),
     ))?;
     let frame = OrthonormalFrame3::from_units(normal, ref_direction)?;
@@ -1181,7 +1181,7 @@ pub(super) fn decode_curved(brep: &[u8], prefix: &SurfacePrefix) -> Option<Surfa
             let axis = axis_from_xy(ax, ay, signed_major.get())?;
             let frame = OrthonormalFrame3::new(
                 *axis.as_raw(),
-                cadmpeg_ir::geometry::derive_reference_direction(*axis.as_raw()),
+                cadmpeg_ir::scalar::reference::derive_reference_direction(*axis.as_raw()),
             )?;
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
                 cadmpeg_ir::geometry::analytic::TorusSurface::new(
@@ -1210,7 +1210,7 @@ pub(super) fn decode_curved(brep: &[u8], prefix: &SurfacePrefix) -> Option<Surfa
             let axis = axis_from_xy(ax, ay, signed_radius.get())?;
             let frame = OrthonormalFrame3::new(
                 *axis.as_raw(),
-                cadmpeg_ir::geometry::derive_reference_direction(*axis.as_raw()),
+                cadmpeg_ir::scalar::reference::derive_reference_direction(*axis.as_raw()),
             )?;
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 cadmpeg_ir::geometry::analytic::CylinderSurface::new(
@@ -1227,7 +1227,7 @@ pub(super) fn decode_curved(brep: &[u8], prefix: &SurfacePrefix) -> Option<Surfa
             }
             let frame = OrthonormalFrame3::new(
                 *axis.as_raw(),
-                cadmpeg_ir::geometry::derive_reference_direction(*axis.as_raw()),
+                cadmpeg_ir::scalar::reference::derive_reference_direction(*axis.as_raw()),
             )?;
             Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
                 cadmpeg_ir::geometry::analytic::ConeSurface::new(
@@ -1378,7 +1378,7 @@ mod tests {
         bytes.extend_from_within(..);
         let normals = std::collections::HashMap::from([(
             1,
-            cadmpeg_ir::units::FiniteVector::new([0.0, 0.0, 1.0]).expect("finite plane normal"),
+            cadmpeg_ir::scalar::FiniteVector::new([0.0, 0.0, 1.0]).expect("finite plane normal"),
         )]);
         let planes = crate::test_support::with_service_context(|_ctx| {
             super::plane_params(&bytes, &records, &normals)

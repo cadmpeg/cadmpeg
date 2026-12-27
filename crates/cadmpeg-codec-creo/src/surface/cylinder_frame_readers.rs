@@ -88,7 +88,7 @@ pub(crate) fn bounded_rotation_envelope(
 pub(crate) fn bounded_rotation_cylinder_frame(
     bounds: [f64; 4],
     corners: [f64; 6],
-    slots: cadmpeg_ir::units::FiniteVector<12>,
+    slots: cadmpeg_ir::scalar::FiniteVector<12>,
     radius: f64,
 ) -> Option<PositionalCylinderFrame> {
     let [.., origin] = local_system_lanes(slots.get());
@@ -149,7 +149,7 @@ pub(crate) fn bounded_rotation_parameter_bounds(
         cadmpeg_ir::math::Vector3::from(n).cross(cadmpeg_ir::math::Vector3::from(u)),
     );
     let o = frame.frame().origin();
-    let slots = cadmpeg_ir::units::FiniteVector::new([
+    let slots = cadmpeg_ir::scalar::FiniteVector::new([
         u[0], v[0], n[0], u[1], v[1], n[1], u[2], v[2], n[2], o[0], o[1], o[2],
     ])?;
     bounded_rotation_cylinder_frame(bounds, corners, slots, frame.radius().get())?;
@@ -279,7 +279,7 @@ pub(crate) fn named_rotation_cylinder_parameter_frame(
 fn named_rotation_cylinder_slots(
     prototype: &super::SurfacePrototypeRecord,
     cache: &scalar::ScalarCache,
-) -> Option<(cadmpeg_ir::units::FiniteVector<12>, bool, bool)> {
+) -> Option<(cadmpeg_ir::scalar::FiniteVector<12>, bool, bool)> {
     let field = prototype.field("local_sys")?;
     let body = field.body.strip_prefix(&psb::token::LOCAL_SYSTEM_PREFIX)?;
     let (slots, end) = scalar::decode_cylinder_rotation_prefix(body, cache)?;
@@ -1187,7 +1187,7 @@ fn decode_local_system_cylinder_frame(
     let (radius_start, radius) = unique_terminal_positive_scalar(body, cursor)?;
     let slots = crate::uniqueness::exactly_one((cursor..radius_start).filter_map(|start| {
         scalar::decode_positional_plane_local_system_slots(body.get(start..radius_start)?, cache)
-            .map(cadmpeg_ir::units::FiniteVector::get)
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
     }))?;
     let length = envelope[0];
     let scale = envelope
@@ -1675,7 +1675,7 @@ pub(super) fn decode_local_system_suffix_cylinder_frame(
                     body.get(start..radius_start)?,
                     cache,
                 )
-                .map(cadmpeg_ir::units::FiniteVector::get)
+                .map(cadmpeg_ir::scalar::FiniteVector::get)
             })
             .filter(|slots| {
                 let first = [slots[0], slots[1], slots[2]];

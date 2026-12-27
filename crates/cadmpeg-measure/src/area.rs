@@ -13,7 +13,7 @@
 use crate::flux::{crease_shift, settled, Bridge, LoopCut};
 use crate::geom::Aabb;
 use crate::tolerance::NESTING_SAMPLE_RELATIVE_DEVIATION;
-use cadmpeg_ir::math::planar::bounds;
+use cadmpeg_ir::numeric::planar::bounds;
 
 use crate::ahead::integrate_piece;
 use crate::boundary::piece::Sample;
