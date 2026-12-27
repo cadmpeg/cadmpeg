@@ -283,12 +283,6 @@ fn sketch_container_row(
         DESIGN_MODULE_SKETCH,
         SKETCH_CONTAINER_MEMBER_TYPE_GUID,
     )?;
-    if frame.design_type.version != CURRENT_SKETCH_CONTAINER_VERSION {
-        return Err(crate::design::text::malformed_design(format_args!(
-            "F3D sketch container {} has the unread version {}",
-            frame.entity_id, frame.design_type.version
-        )));
-    }
     let Some(NamedEntityHeader {
         entity_id,
         end: header_end,
@@ -390,7 +384,24 @@ fn decode_sketch_visibilities_with_frames(
         .refused
         .into_iter()
         .map(|(entity, error)| (entity, Err(error)));
-    let read = containers.frames.iter().map(|frame| {
+    let (current, others) = containers
+        .frames
+        .into_iter()
+        .partition::<Vec<_>, _>(|frame| {
+            frame.design_type.version == CURRENT_SKETCH_CONTAINER_VERSION
+        });
+    let mut unread = std::collections::BTreeMap::<u32, NamedRecords>::new();
+    for frame in others {
+        let version = unread.entry(frame.design_type.version).or_default();
+        version.push(&frame.entity_id.to_string());
+    }
+    for (version, records) in unread {
+        losses.push(F3dLossCode::SketchContainerUndecoded.note(format!(
+            "{} sketch container record(s) in {stream} have type version {version}, whose visibility and name the decoder does not read: {records}",
+            records.count()
+        )));
+    }
+    let read = current.iter().map(|frame| {
         (
             frame.entity_id,
             sketch_container_row(bytes, metadata, frame, offsets, losses),
