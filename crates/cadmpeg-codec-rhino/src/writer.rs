@@ -30,7 +30,7 @@ use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
+use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::tessellation::MeshProperty;

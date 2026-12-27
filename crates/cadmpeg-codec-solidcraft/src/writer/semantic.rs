@@ -313,10 +313,10 @@ mod tests {
     use cadmpeg_ir::codec::write::target::TargetRequest;
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use cadmpeg_ir::design::edit::{DependencyNode, Literal};
     use cadmpeg_ir::design::evaluation::EvaluationStatus;
     use cadmpeg_ir::design::parameter::ParameterValue;
     use cadmpeg_ir::design::units::{Unit, UnitSymbol};
+    use cadmpeg_ir::edit::{DependencyNode, Literal};
     use cadmpeg_ir::report::strictness::Strictness;
     use cadmpeg_ir::scalar::FiniteReal;
 

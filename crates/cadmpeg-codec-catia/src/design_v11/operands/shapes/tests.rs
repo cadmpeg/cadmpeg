@@ -661,3 +661,38 @@ fn refused_feature_read_drops_earlier_open_charges_on_that_feature() {
         ""
     ));
 }
+
+#[test]
+fn a_translation_along_world_components_has_no_assumed_sense() {
+    let translate = |dir_type: u8, with_frame: bool, with_element: bool| {
+        let mut dir =
+            NamedEntity::new(30, "GSMDirection").property("DirType", Property::Integer(dir_type));
+        let mut extra = vec![length(31, "Length", 25.0)];
+        if with_element {
+            dir = dir.one("ElementDir", PLANE);
+        } else {
+            dir = dir.one("RatioX", 32).one("RatioY", 33).one("RatioZ", 34);
+            extra.extend([
+                number(32, "RatioX", 1.0),
+                number(33, "RatioY", 0.0),
+                number(34, "RatioZ", 0.0),
+            ]);
+            if with_frame {
+                dir = dir.one("RefAxis", 35);
+                extra.push(NamedEntity::new(35, "AxisSystem"));
+            }
+        }
+        extra.push(dir);
+        after_surfaces(
+            feature("GSMTranslate")
+                .one("ToTransfor", SURFACE)
+                .one("Direction", 30)
+                .one("Distance", 31)
+                .property("Type", Property::Integer(0)),
+            extra,
+        )
+    };
+    assert_eq!(losses(&translate(1, false, false)), [false, false, false]);
+    assert_eq!(losses(&translate(1, true, false)), [false, false, true]);
+    assert_eq!(losses(&translate(0, false, true)), [false, false, true]);
+}

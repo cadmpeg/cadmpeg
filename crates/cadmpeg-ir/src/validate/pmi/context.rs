@@ -19,11 +19,11 @@ use crate::ids::BodyId;
 use crate::index::FastBuildHasher;
 use crate::pmi::{PmiAnnotation, PmiDimension, PmiDimensionKind, PmiTarget};
 use crate::products::ProductDefinition;
+use crate::queries::design::{DesignRecords, MemberKey};
 use crate::references::InstanceTarget;
 use crate::tessellation::Meshed;
 use crate::topology::owners::loop_bodies;
 use crate::topology::{LoopBoundary, ShellMember};
-use crate::validate::design::records::{DesignRecords, MemberKey};
 
 pub(super) enum Agreement<'a> {
     None,

@@ -1507,13 +1507,15 @@ fn part_properties(
             PropertyValue::Text(text) => Some(AttributeValue::String(text.clone())),
         };
         ir.model.attributes.push(SourceAttribute {
-            id: AttributeId::compose(
-                &cadmpeg_ir::identity_namespace!("ironcad", "model", "attribute"),
-                IdentityKey::from(rank).dash(index),
-            ),
-            target: AttributeTarget::ProductDefinition(definition.id.clone()).into(),
-            name: name.clone(),
             values: vec![value],
+            ..SourceAttribute::new(
+                AttributeId::compose(
+                    &cadmpeg_ir::identity_namespace!("ironcad", "model", "attribute"),
+                    IdentityKey::from(rank).dash(index),
+                ),
+                AttributeTarget::ProductDefinition(definition.id.clone()).into(),
+                name.clone(),
+            )
         });
     }
     Ok(())

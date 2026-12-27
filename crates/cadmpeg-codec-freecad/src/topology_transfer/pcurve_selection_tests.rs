@@ -416,3 +416,50 @@ Fa 0 0.001 1 0 1001000 +2 0 *
     assert_eq!(range_on("3%3A2%3A1"), None);
     assert_eq!(range_on("4%3A2%3A1"), Some([0.0, 1.0]));
 }
+
+#[test]
+fn single_pcurve_matching_after_dropping_identity_datums_is_selected() {
+    let identity_chain = "Locations 4\n\
+1\n1 0 0 0\n0 1 0 0\n0 0 1 0\n\
+1\n1 0 0 0\n0 1 0 0\n0 0 1 0\n\
+1\n1 0 0 0\n0 1 0 0\n0 0 1 0\n\
+2\n2 1 3 1 0";
+    let result = decode_shapes(&[("Shape", pcurve_brep(identity_chain, "2 2 1 4 2 5", 1, 0))]);
+    assert_eq!(selected_origins(&result), [3.0, 3.0]);
+    assert_eq!(edge_intervals(&result), [[2.0, 5.0]; 2]);
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "pcurve.location-ambiguous"));
+
+    let conjugated = "Locations 4\n\
+1\n1 0 0 0\n0 1 0 0\n0 0 1 0\n\
+1\n1 0 0 5\n0 1 0 0\n0 0 1 0\n\
+1\n1 0 0 0\n0 1 0 0\n0 0 1 0\n\
+2\n2 -1 3 1 2 1 0";
+    let result = decode_shapes(&[("Shape", pcurve_brep(conjugated, "2 2 1 4 2 5", 1, 0))]);
+    assert_eq!(selected_origins(&result), [3.0, 3.0]);
+    assert_eq!(edge_intervals(&result), [[2.0, 5.0]; 2]);
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "pcurve.location-ambiguous"));
+}
+
+#[test]
+fn single_pcurve_on_distinct_non_identity_equal_matrix_datum_stays_ambiguous() {
+    let locations = "Locations 2\n1\n1 0 0 7\n0 1 0 0\n0 0 1 0\n1\n1 0 0 7\n0 1 0 0\n0 0 1 0";
+    let result = decode_shapes(&[("Shape", pcurve_brep(locations, "2 2 1 2 2 5", 1, 0))]);
+    assert!(result
+        .ir()
+        .geometry
+        .coedges
+        .iter()
+        .all(|coedge| coedge.pcurves.is_empty()));
+    assert!(result.ir().geometry.pcurves.is_empty());
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code.local_code() == "pcurve.location-ambiguous" && loss.severity == Severity::Blocking
+    }));
+}
