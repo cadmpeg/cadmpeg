@@ -5211,7 +5211,10 @@ pub(super) fn restate_departures(
 fn fit_of(metadata: Option<&cadmpeg_ir::geometry::pcurve::PcurveMetadata>) -> f64 {
     metadata
         .and_then(cadmpeg_ir::geometry::pcurve::PcurveMetadata::fit_tolerance)
-        .map_or(f64::INFINITY, |fit| fit.get())
+        .map_or(
+            f64::INFINITY,
+            cadmpeg_ir::geometry::legacy_cache::FitTolerance::get,
+        )
 }
 
 impl DepartureStatement {
