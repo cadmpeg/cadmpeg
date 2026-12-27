@@ -190,9 +190,31 @@ fn exact(
     Ok(mesh)
 }
 
-fn note(code: MeshLossCode, records: &[String], text: &str, losses: &mut Vec<LossNote>) {
-    if let Some(first) = records.first() {
-        losses.push(code.note(format!("{} {text}, first {first}", records.len())));
+impl Faults {
+    fn losses(&self) -> Vec<LossNote> {
+        [
+            (
+                MeshLossCode::WriterFaceUnmeshed,
+                &self.unmeshed,
+                "face(s) do not mesh and are not written",
+            ),
+            (
+                MeshLossCode::WriterFaceCoarse,
+                &self.coarse,
+                "face(s) are coarser than the chord and angle limits",
+            ),
+            (
+                MeshLossCode::WriterMeshOpen,
+                &self.open,
+                "solid(s) give a mesh that is not closed",
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(code, records, text)| {
+            let first = records.first()?;
+            Some(code.note(format!("{} {text}, first {first}", records.len())))
+        })
+        .collect()
     }
 }
 
@@ -347,24 +369,7 @@ pub(crate) fn collect(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Collected, 
                 .filter(|mesh| !mesh.triangles.is_empty()),
         );
     }
-    note(
-        MeshLossCode::WriterFaceUnmeshed,
-        &faults.unmeshed,
-        "face(s) do not mesh and are not written",
-        &mut losses,
-    );
-    note(
-        MeshLossCode::WriterFaceCoarse,
-        &faults.coarse,
-        "face(s) are coarser than the chord and angle limits",
-        &mut losses,
-    );
-    note(
-        MeshLossCode::WriterMeshOpen,
-        &faults.open,
-        "solid(s) give a mesh that is not closed",
-        &mut losses,
-    );
+    losses.extend(faults.losses());
     Ok(Collected { meshes, losses })
 }
 

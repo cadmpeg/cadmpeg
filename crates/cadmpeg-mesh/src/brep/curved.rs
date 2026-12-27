@@ -33,10 +33,10 @@ const NORMAL_COS: f64 = 0.93;
 
 /// Greatest difference between the turn from facet to facet and the turn of
 /// the surface, as a share of the first.
-const MAX_TURN_ERROR: f64 = 0.6;
+const TURN_ERROR_SHARE: f64 = 0.6;
 
 /// Greatest share of one facet in the area of a patch.
-const MAX_FACET_SHARE: f64 = 0.6;
+const FACET_AREA_SHARE: f64 = 0.6;
 
 /// Fewest points of a cone whose axis is no axis of another patch.
 const FREE_CONE_POINTS: usize = 10;
@@ -46,7 +46,14 @@ const FREE_CONE_POINTS: usize = 10;
 const VERTEX_COS: f64 = 0.866;
 
 /// Most failed large patches around a facet before no more are tried.
+// resource-cap: MAX_MISSES = 4
 const MAX_MISSES: u8 = 2;
+
+/// The noise of coordinates near the origin.
+const LEAST_NOISE_MM: f64 = 1.0e-6;
+/// Two axes are one within this angle and distance.
+const SAME_AXIS_COS: f64 = 0.999_999_999;
+const SAME_AXIS_MM: f64 = 1.0e-3;
 
 /// Farthest vertex from an exact shape as a multiple of the noise.
 const EXACT_NOISE: f64 = 2.0;
@@ -129,7 +136,7 @@ impl<'a> Curved<'a> {
             .iter()
             .flatten()
             .fold(0.0_f64, |far, c| far.max(c.abs()));
-        let noise = 1.0e-6 + 4.0 * f64::from(f32::EPSILON) * extent;
+        let noise = LEAST_NOISE_MM + 4.0 * f64::from(f32::EPSILON) * extent;
         // The regions of the model join a strip of one surface with slivers of
         // the next one.
         let regions = super::regions::build_within(mesh, twin, noise)?;
@@ -274,7 +281,7 @@ impl<'a> Curved<'a> {
                 whole += weight * norm(turn);
             }
         }
-        wrong <= MAX_TURN_ERROR * whole
+        wrong <= TURN_ERROR_SHARE * whole
     }
 
     /// Whether the vertices of `members` lie on `shape` much more closely than
@@ -298,7 +305,7 @@ impl<'a> Curved<'a> {
         let whole: f64 = members.iter().map(|&f| self.facets[f].area).sum();
         if members
             .iter()
-            .any(|&f| self.facets[f].area > MAX_FACET_SHARE * whole)
+            .any(|&f| self.facets[f].area > FACET_AREA_SHARE * whole)
         {
             return false;
         }
@@ -342,7 +349,7 @@ impl<'a> Curved<'a> {
                         let patch = self.reached(start, shape, FIT_TOLERANCE_MM, &mut reached);
                         if patch.is_none() && reached.len() >= LARGE_PATCH {
                             for misses in reached.iter().filter_map(|&f| self.misses.get(f)) {
-                                misses.set(misses.get().saturating_add(1));
+                                misses.set(MAX_MISSES.min(misses.get() + 1));
                             }
                         }
                         patch
@@ -537,14 +544,14 @@ impl<'a> Curved<'a> {
         about_axis.resize_with(self.facets.len(), || None);
         let mut tried = vec![0; self.facets.len()];
         for (pass, (least, exact)) in PASSES.into_iter().enumerate() {
-            for middle in 0..self.facets.len() {
+            for (middle, kept) in small.iter_mut().enumerate() {
                 if self.taken[middle] || self.facets[middle].smooth.len() < 2 {
                     continue;
                 }
                 let found = if pass == 0 {
                     self.seeded(middle).map(|patch| self.widened(patch, middle))
                 } else {
-                    match small[middle].take() {
+                    match kept.take() {
                         Some(patch) if patch.members.iter().any(|&facet| self.taken[facet]) => {
                             self.seeded(middle).map(|patch| self.widened(patch, middle))
                         }
@@ -555,7 +562,7 @@ impl<'a> Curved<'a> {
                     Some(patch) if patch.members.len() >= least && patch.exact >= exact => {
                         self.take(&mut patches, patch);
                     }
-                    found => small[middle] = found,
+                    found => *kept = found,
                 }
             }
             loop {
@@ -568,7 +575,8 @@ impl<'a> Curved<'a> {
                     .filter_map(|(index, p)| Some((index, p.shape.axis()?)))
                 {
                     let same = axes.iter().any(|&(o, a, _)| {
-                        dot(a, axis).abs() > 1.0 - 1.0e-9 && norm(about(origin, o, a).1) < 1.0e-3
+                        dot(a, axis).abs() > SAME_AXIS_COS
+                            && norm(about(origin, o, a).1) < SAME_AXIS_MM
                     });
                     if !same {
                         axes.push((origin, axis, index));
@@ -714,11 +722,11 @@ impl<'a> Curved<'a> {
         let mut best = Turn::Open;
         let mut best_length = 0.0;
         for (origin, axis) in axes {
-            let x = perpendicular(axis);
-            let y = cross(axis, x);
+            let right = perpendicular(axis);
+            let up = cross(axis, right);
             let angle = |p: V3| {
                 let offset = about(p, origin, axis).1;
-                (norm(offset) > FIT_TOLERANCE_MM).then(|| dot(offset, y).atan2(dot(offset, x)))
+                (norm(offset) > FIT_TOLERANCE_MM).then(|| dot(offset, up).atan2(dot(offset, right)))
             };
             let mut angles = Vec::new();
             let mut meridians: BTreeMap<i64, (f64, f64)> = BTreeMap::new();
@@ -736,15 +744,18 @@ impl<'a> Curved<'a> {
                     *slot = (p, turned);
                 }
                 for (from, to) in [(0, 1), (1, 2), (2, 0)] {
-                    let ((p, a), (q, b)) = (at[from], at[to]);
-                    let Some(place) = a.or(b) else { continue };
-                    let reach = norm(about(p, origin, axis).1).max(norm(about(q, origin, axis).1));
-                    if turn_between(place, b.or(a).unwrap_or(place)).abs() * reach
+                    let ((start, turned), (end, turned_end)) = (at[from], at[to]);
+                    let Some(place) = turned.or(turned_end) else {
+                        continue;
+                    };
+                    let reach =
+                        norm(about(start, origin, axis).1).max(norm(about(end, origin, axis).1));
+                    if turn_between(place, turned_end.unwrap_or(place)).abs() * reach
                         < 2.0 * FIT_TOLERANCE_MM
                     {
                         let bucket = bucket_of(place);
                         let entry = meridians.entry(bucket).or_insert((place, 0.0));
-                        entry.1 += norm(sub(p, q));
+                        entry.1 += norm(sub(start, end));
                     }
                 }
             }

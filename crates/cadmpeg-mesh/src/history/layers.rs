@@ -18,6 +18,7 @@ const ALONG: f64 = 0.999_999;
 const ACROSS: f64 = 1.0e-4;
 
 /// Most features of one body. A part with more is not of this form.
+// resource-cap: MAX_SWEEPS = 4
 const MAX_SWEEPS: usize = 200;
 
 #[derive(Debug, Clone, Copy)]
@@ -169,7 +170,7 @@ fn directions(sides: &[Side]) -> Vec<V3> {
         sides.iter().all(|side| match side.carrier {
             Carrier::Plane { normal } => {
                 let share = dot(normal, *z).abs();
-                share > ALONG || share < ACROSS
+                !(ACROSS..=ALONG).contains(&share)
             }
             Carrier::Cylinder { axis, .. } => dot(axis, *z).abs() > ALONG,
         })
@@ -204,7 +205,7 @@ fn section(sides: &[Side], frame: &Frame, level: f64) -> Option<Vec<Outline>> {
             if super::outline::far(a2, b2) > SAME {
                 return None;
             }
-            let place = [(a2[0] + b2[0]) / 2.0, (a2[1] + b2[1]) / 2.0];
+            let place = [0, 1].map(|k| f64::midpoint(a2[k], b2[k]));
             if a > 0.0 {
                 left.push((id, place));
             } else {
@@ -304,7 +305,7 @@ fn part(sides: &[Side], frame: Frame) -> Option<Part> {
     let layers: Vec<Layer> = levels
         .windows(2)
         .map(|pair| {
-            let (outer, inner) = section(sides, &frame, (pair[0] + pair[1]) / 2.0)?
+            let (outer, inner) = section(sides, &frame, f64::midpoint(pair[0], pair[1]))?
                 .into_iter()
                 .partition(|outline| area(outline) > 0.0);
             Some(Layer { outer, inner })

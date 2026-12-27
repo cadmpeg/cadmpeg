@@ -39,7 +39,7 @@ pub(super) enum Shape {
 
 pub(super) fn unit(v: V3) -> Option<V3> {
     let length = norm(v);
-    (length > 1.0e-12 && length.is_finite()).then(|| scale(v, 1.0 / length))
+    (length > LEAST_LENGTH && length.is_finite()).then(|| scale(v, 1.0 / length))
 }
 
 /// A unit vector perpendicular to `axis`.
@@ -263,7 +263,7 @@ impl Shape {
         let mut best = self;
         let mut best_cost = cost(&best);
         let mut damping = 1.0e-4;
-        let converged = 1.0e-18 * points.len() as f64;
+        let converged: f64 = points.iter().map(|_| 1.0e-18).sum();
         for _ in 0..REFINE_STEPS {
             let p = best.parameters();
             let count = p.len();
@@ -281,7 +281,7 @@ impl Shape {
             for _ in 0..REFINE_TRIES {
                 let mut damped = normal;
                 for (index, row) in damped.iter_mut().enumerate().take(count) {
-                    row[index] += damping * (row[index].abs() + 1.0e-9);
+                    row[index] += damping * (row[index].abs() + LEAST_DAMPING);
                 }
                 let next = solve(&mut damped[..count]).and_then(|delta| {
                     let moved: Vec<f64> = p.iter().zip(&delta).map(|(a, b)| a + b).collect();
@@ -348,6 +348,10 @@ impl Shape {
 
 /// The count of values of a torus, which has most.
 const MOST_VALUES: usize = 8;
+/// A shorter vector has no direction.
+const LEAST_LENGTH: f64 = 1.0e-12;
+/// Keeps a value without influence in the damped system.
+const LEAST_DAMPING: f64 = 1.0e-9;
 const REFINE_STEPS: usize = 12;
 const REFINE_TRIES: usize = 8;
 const AXIS_SNAP_COS: f64 = 0.999_999_5;
@@ -523,7 +527,7 @@ pub(super) fn revolved(origin: V3, axis: V3, points: &[V3], allowed: f64) -> Opt
         return Some(Shape::Cylinder {
             origin: add(origin, scale(axis, low)),
             axis,
-            radius: (near + far) / 2.0,
+            radius: f64::midpoint(near, far),
         });
     }
     if high - low <= 2.0 * allowed {

@@ -29,15 +29,18 @@ pub(super) enum EdgeCurve {
 
 const ARC_SAMPLES: u32 = 16;
 
+/// Points this near to each other or to a surface are on it.
+const ON_CURVE_MM: f64 = 1.0e-9;
+
 /// Farthest distance of an edge from its faces.
 const EDGE_TOLERANCE_MM: f64 = 0.01;
 
 /// Greatest angle of an arc between two vertices of the mesh.
-const MAX_STEP: f64 = 0.8;
+const ARC_STEP_ANGLE: f64 = 0.8;
 
 /// Greatest distance of a curve from the edge between two vertices of the
-/// mesh, as a share of its length: the height of an arc of `MAX_STEP`.
-const MAX_RISE: f64 = 0.1;
+/// mesh, as a share of its length: the height of an arc of `ARC_STEP_ANGLE`.
+const RISE_SHARE: f64 = 0.1;
 
 fn on(shapes: [&Shape; 2], point: V3) -> bool {
     shapes
@@ -61,8 +64,8 @@ fn arc(chain: &[V3], origin: V3, axis: V3, shapes: [&Shape; 2]) -> Option<EdgeCu
     let (&from, &to) = chain.first().zip(chain.last())?;
     let (height, first) = about(from, origin, axis);
     let (last_height, last) = about(to, origin, axis);
-    let radius = (norm(first) + norm(last)) / 2.0;
-    let center = add(origin, scale(axis, (height + last_height) / 2.0));
+    let radius = f64::midpoint(norm(first), norm(last));
+    let center = add(origin, scale(axis, f64::midpoint(height, last_height)));
     let start = unit(first)?;
     let side = cross(axis, start);
     let mut sweep = 0.0;
@@ -74,7 +77,7 @@ fn arc(chain: &[V3], origin: V3, axis: V3, shapes: [&Shape; 2]) -> Option<EdgeCu
         }
         let angle = dot(offset, side).atan2(dot(offset, start));
         let turn = turn_between(before, angle);
-        if turn.abs() > MAX_STEP {
+        if turn.abs() > ARC_STEP_ANGLE {
             return None;
         }
         sweep += turn;
@@ -103,18 +106,18 @@ fn arc(chain: &[V3], origin: V3, axis: V3, shapes: [&Shape; 2]) -> Option<EdgeCu
 }
 
 /// The axis of the circle through three points.
-fn axis_of(a: V3, b: V3, c: V3) -> Option<(V3, V3)> {
-    let (u, v) = (sub(b, a), sub(c, a));
-    let normal = cross(u, v);
+fn axis_of(first: V3, second: V3, third: V3) -> Option<(V3, V3)> {
+    let (one, two) = (sub(second, first), sub(third, first));
+    let normal = cross(one, two);
     let square = dot(normal, normal);
     if square < 1.0e-18 {
         return None;
     }
     let toward = add(
-        scale(cross(v, normal), dot(u, u)),
-        scale(cross(normal, u), dot(v, v)),
+        scale(cross(two, normal), dot(one, one)),
+        scale(cross(normal, one), dot(two, two)),
     );
-    Some((add(a, scale(toward, 0.5 / square)), unit(normal)?))
+    Some((add(first, scale(toward, 0.5 / square)), unit(normal)?))
 }
 
 /// The point near `point` that lies on both surfaces.
@@ -122,7 +125,7 @@ fn onto(shapes: [&Shape; 2], mut point: V3) -> Option<V3> {
     for _ in 0..INTERSECTION_STEPS {
         let [a, b] = shapes;
         let (da, db) = (a.distance(point), b.distance(point));
-        if da.abs().max(db.abs()) < 1.0e-9 {
+        if da.abs().max(db.abs()) < ON_CURVE_MM {
             return Some(point);
         }
         let (na, nb) = (a.normal(point)?, b.normal(point)?);
@@ -160,7 +163,8 @@ fn spline(chain: &[V3], shapes: [&Shape; 2]) -> Option<EdgeCurve> {
                 let t = f64::from(piece) / f64::from(pieces);
                 let chord = add(pair[0], scale(sub(pair[1], pair[0]), t));
                 let point = onto(shapes, chord)?;
-                if distance(point, chord) > MAX_RISE * distance(pair[0], pair[1]) + FIT_TOLERANCE_MM
+                if distance(point, chord)
+                    > RISE_SHARE * distance(pair[0], pair[1]) + FIT_TOLERANCE_MM
                 {
                     return None;
                 }
@@ -174,7 +178,7 @@ fn spline(chain: &[V3], shapes: [&Shape; 2]) -> Option<EdgeCurve> {
         for (index, pair) in points.windows(2).enumerate() {
             let chord = sub(pair[1], pair[0]);
             let length = norm(chord);
-            if length < 1.0e-9 {
+            if length < ON_CURVE_MM {
                 return None;
             }
             let (from, to) = (
@@ -222,7 +226,7 @@ pub(super) fn near(chain: &[V3], shapes: [&Shape; 2]) -> Option<(EdgeCurve, f64)
     }
     let count = chain.len();
     let toward = |at: usize| {
-        let before = chain[at.saturating_sub(1)];
+        let before = chain[at.max(1) - 1];
         let after = chain[(at + 1).min(count - 1)];
         unit(sub(after, before))
     };
@@ -231,7 +235,7 @@ pub(super) fn near(chain: &[V3], shapes: [&Shape; 2]) -> Option<(EdgeCurve, f64)
     let mut at = 0.0;
     for (index, pair) in chain.windows(2).enumerate() {
         let length = distance(pair[0], pair[1]);
-        if length < 1.0e-9 {
+        if length < ON_CURVE_MM {
             return None;
         }
         let one = add(pair[0], scale(toward(index)?, length / 3.0));
@@ -248,12 +252,14 @@ pub(super) fn near(chain: &[V3], shapes: [&Shape; 2]) -> Option<(EdgeCurve, f64)
     (farthest <= EDGE_TOLERANCE_MM).then_some((EdgeCurve::Spline { knots, poles }, farthest))
 }
 
-pub(super) fn cubic([a, b, c, d]: [V3; 4], t: f64) -> V3 {
+pub(super) fn cubic(poles: [V3; 4], t: f64) -> V3 {
     let s = 1.0 - t;
-    add(
-        add(scale(a, s * s * s), scale(b, 3.0 * s * s * t)),
-        add(scale(c, 3.0 * s * t * t), scale(d, t * t * t)),
-    )
+    let weights = [s * s * s, 3.0 * s * s * t, 3.0 * s * t * t, t * t * t];
+    poles
+        .into_iter()
+        .zip(weights)
+        .map(|(pole, weight)| scale(pole, weight))
+        .fold([0.0; 3], add)
 }
 
 /// The curve on both `shapes` along the vertices of an edge.

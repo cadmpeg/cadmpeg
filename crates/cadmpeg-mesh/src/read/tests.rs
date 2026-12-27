@@ -19,14 +19,21 @@ fn a_facet_without_a_vertex_is_reported() {
 }
 
 #[test]
-fn an_assumed_unit_is_reported() {
+fn a_document_holds_the_losses_of_its_file() {
     let mut file = ReadFile::new(DIALECT);
     file.meshes.push(boxed(&SIDES));
     file.assume_millimetres("OFF");
+    file.losses
+        .push(MeshLossCode::SourceMaterialOmitted.note("the colors are not transferred"));
     let arena = DecodeArena::new();
     let (ctx, root) =
         DecodeContext::from_root_bytes(b"", &arena, &DecodePolicy::default()).expect("admit input");
     let decoded = crate::decode(&ctx, root, file, &NAMESPACES).expect("state the mesh");
-    let assumed = MeshLossCode::SourceUnitAssumed.note("").code;
-    assert!(decoded.body.losses.iter().any(|loss| loss.code == assumed));
+    for code in [
+        MeshLossCode::SourceUnitAssumed,
+        MeshLossCode::SourceMaterialOmitted,
+    ] {
+        let code = code.note("").code;
+        assert!(decoded.body.losses.iter().any(|loss| loss.code == code));
+    }
 }

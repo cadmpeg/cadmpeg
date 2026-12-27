@@ -9,6 +9,10 @@ pub(super) type P2 = [f64; 2];
 
 /// Greatest distance between points that are one.
 pub(super) const SAME: f64 = 0.004;
+/// A sweep this near to a full turn is one.
+const FULL_TURN_RAD: f64 = 1.0e-6;
+/// A shorter segment has no length.
+const LEAST_SEGMENT_MM: f64 = 1.0e-6;
 
 /// A line, or an arc about `center` over `sweep` radians.
 #[derive(Debug, Clone, Copy)]
@@ -88,10 +92,10 @@ impl Segment {
             if self.is_circle() {
                 return (center, sweep);
             }
-            let radius = rounded((far(center, self.from) + far(center, self.to)) / 2.0);
+            let radius = rounded(f64::midpoint(far(center, self.from), far(center, self.to)));
             let half = far(from, to) / 2.0;
             let rise = (radius * radius - half * half).max(0.0).sqrt();
-            let middle = [(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0];
+            let middle = [0, 1].map(|k| f64::midpoint(from[k], to[k]));
             let left = [
                 -(to[1] - from[1]) / (2.0 * half),
                 (to[0] - from[0]) / (2.0 * half),
@@ -111,7 +115,7 @@ impl Segment {
 
     pub(super) fn is_circle(&self) -> bool {
         self.arc.is_some_and(|(_, sweep)| {
-            (sweep.abs() - TAU).abs() < 1.0e-6 && near(self.from, self.to)
+            (sweep.abs() - TAU).abs() < FULL_TURN_RAD && near(self.from, self.to)
         })
     }
 }
@@ -163,7 +167,7 @@ pub(super) fn tidied(outline: &[Segment]) -> Option<Outline> {
     let count = merged.len();
     for (index, segment) in merged.iter_mut().enumerate() {
         let (from, to) = (ends[index], ends[(index + 1) % count]);
-        if far(from, to) < 1.0e-6 {
+        if far(from, to) < LEAST_SEGMENT_MM {
             return None;
         }
         *segment = segment.between(from, to);

@@ -45,7 +45,7 @@ fn columns(cells: &[[f64; 4]]) -> Mesh {
             );
             levels.sort_by(f64::total_cmp);
             for pair in levels.windows(2) {
-                let middle = (pair[0] + pair[1]) / 2.0;
+                let middle = f64::midpoint(pair[0], pair[1]);
                 if middle < other_low || middle > other_high {
                     add([
                         [px, py, pair[0]],

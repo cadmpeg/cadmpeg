@@ -2,7 +2,6 @@
 //! The closed loops of a sketch profile.
 
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::planar::{orientation, segments_intersect};
@@ -15,39 +14,32 @@ use super::{refuse, Curve};
 const SAME_POINT_MM: f64 = 1.0e-7;
 /// Greatest angle of a chord that stands for a part of an arc.
 const CHORD_ANGLE: f64 = 0.1;
+/// The count of chords of a full turn.
+const MOST_CHORDS: u32 = 64;
 
-/// The points of the profile, each with one position.
-#[derive(Default)]
-struct Points {
-    cells: BTreeMap<[i64; 2], Vec<usize>>,
-    list: Vec<Point2>,
-}
-
-impl Points {
-    fn index(&mut self, point: Point2) -> usize {
-        // A cell is wider than the distance, so that a near point is in this
-        // cell or in one beside it.
-        #[allow(clippy::cast_possible_truncation)]
-        let cell = [point.u, point.v].map(|x| (x / (4.0 * SAME_POINT_MM)).floor() as i64);
-        for u in -1..=1 {
-            for v in -1..=1 {
-                let beside = [cell[0].saturating_add(u), cell[1].saturating_add(v)];
-                let found = self.cells.get(&beside).and_then(|cell| {
-                    cell.iter().copied().find(|&at| {
-                        let known = self.list[at];
-                        (known.u - point.u).hypot(known.v - point.v) <= SAME_POINT_MM
-                    })
-                });
-                if let Some(at) = found {
-                    return at;
-                }
-            }
-        }
-        let at = self.list.len();
-        self.list.push(point);
-        self.cells.entry(cell).or_default().push(at);
-        at
+/// The points at the ends of the curves, each with one position, and the point
+/// at each end.
+fn joined(ends: &[Point2]) -> (Vec<Point2>, Vec<usize>) {
+    let mut order: Vec<usize> = (0..ends.len()).collect();
+    order.sort_by(|&a, &b| ends[a].u.total_cmp(&ends[b].u));
+    let mut points: Vec<Point2> = Vec::new();
+    let mut point_of = vec![0; ends.len()];
+    for at in order {
+        let end = ends[at];
+        // The points are in the order of their first coordinate.
+        let known = points
+            .iter()
+            .enumerate()
+            .rev()
+            .take_while(|(_, point)| end.u - point.u <= SAME_POINT_MM)
+            .find(|(_, point)| (end.u - point.u).hypot(end.v - point.v) <= SAME_POINT_MM)
+            .map(|(index, _)| index);
+        point_of[at] = known.unwrap_or_else(|| {
+            points.push(end);
+            points.len() - 1
+        });
     }
+    (points, point_of)
 }
 
 /// The count of the loops of a profile.
@@ -67,8 +59,9 @@ struct Chord {
 
 /// The points of an arc, with its ends.
 fn arc_points(center: Point2, radius: f64, start: f64, end: f64) -> Vec<Point2> {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let count = ((end - start) / CHORD_ANGLE).ceil().clamp(2.0, 64.0) as u32;
+    let count = (2..MOST_CHORDS)
+        .find(|&count| f64::from(count) * CHORD_ANGLE >= end - start)
+        .unwrap_or(MOST_CHORDS);
     (0..=count)
         .map(|k| {
             let (sin, cos) = (start + (end - start) * f64::from(k) / f64::from(count)).sin_cos();
@@ -84,24 +77,19 @@ fn arc_points(center: Point2, radius: f64, start: f64, end: f64) -> Vec<Point2> 
 /// Refuses a profile with an open, branching or crossing loop, and one with a
 /// loop inside a hole.
 pub(super) fn loops(geometry: &[Curve]) -> Result<Loops, CodecError> {
-    let mut points = Points::default();
-    // Each curve as a chain of points.
+    // Each curve as a chain of points, and whether it is closed.
     let mut chains: Vec<Vec<Point2>> = Vec::new();
-    let mut ends: Vec<Option<[usize; 2]>> = Vec::new();
+    let mut closed: Vec<bool> = Vec::new();
     for curve in geometry {
-        let (chain, closed) = match curve {
+        let (chain, whole) = match curve {
             Curve::Circle {
                 center,
                 radius,
                 construction: false,
-            } => {
-                let mut chain = arc_points(center.get(), *radius, 0.0, std::f64::consts::TAU);
-                if let Some(first) = chain.first().copied() {
-                    chain.pop();
-                    chain.push(first);
-                }
-                (chain, true)
-            }
+            } => (
+                arc_points(center.get(), *radius, 0.0, std::f64::consts::TAU),
+                true,
+            ),
             Curve::Arc {
                 center,
                 radius,
@@ -116,26 +104,32 @@ pub(super) fn loops(geometry: &[Curve]) -> Result<Loops, CodecError> {
             } => (vec![start.get(), end.get()], false),
             _ => continue,
         };
-        let mut chain = chain;
-        let last = chain.len() - 1;
-        let pair = if closed {
-            None
-        } else {
-            let pair = [points.index(chain[0]), points.index(chain[last])];
-            if pair[0] == pair[1] {
-                return Err(refuse("zero-length profile curve"));
-            }
-            chain[0] = points.list[pair[0]];
-            chain[last] = points.list[pair[1]];
-            Some(pair)
-        };
         chains.push(chain);
-        ends.push(pair);
+        closed.push(whole);
+    }
+    let tips: Vec<Point2> = chains
+        .iter()
+        .flat_map(|chain| [chain[0], chain[chain.len() - 1]])
+        .collect();
+    let (points, point_of) = joined(&tips);
+    let mut ends: Vec<Option<[usize; 2]>> = Vec::new();
+    for (index, chain) in chains.iter_mut().enumerate() {
+        let pair = [point_of[2 * index], point_of[2 * index + 1]];
+        let last = chain.len() - 1;
+        chain[0] = points[pair[0]];
+        chain[last] = points[pair[1]];
+        if closed[index] {
+            ends.push(None);
+        } else if pair[0] == pair[1] {
+            return Err(refuse("zero-length profile curve"));
+        } else {
+            ends.push(Some(pair));
+        }
     }
     if chains.is_empty() {
         return Err(refuse("profile has no curve"));
     }
-    let polygons = polygons(&chains, &ends, points.list.len())?;
+    let polygons = polygons(&chains, &ends, &points)?;
     check_crossings(&chains)?;
     Ok(Loops {
         total: polygons.len(),
@@ -147,15 +141,18 @@ pub(super) fn loops(geometry: &[Curve]) -> Result<Loops, CodecError> {
 fn polygons(
     chains: &[Vec<Point2>],
     ends: &[Option<[usize; 2]>],
-    point_count: usize,
+    points: &[Point2],
 ) -> Result<Vec<Vec<Point2>>, CodecError> {
-    let mut at_point = vec![Vec::new(); point_count];
+    let mut at_point: Vec<Vec<usize>> = points.iter().map(|_| Vec::new()).collect();
     for (curve, pair) in ends.iter().enumerate() {
         for &point in pair.iter().flatten() {
             at_point[point].push(curve);
         }
     }
-    if at_point.iter().any(|curves| curves.len() != 2) {
+    if at_point
+        .iter()
+        .any(|curves| curves.len() != 2 && !curves.is_empty())
+    {
         return Err(refuse("open or branching profile"));
     }
     let mut taken = vec![false; chains.len()];

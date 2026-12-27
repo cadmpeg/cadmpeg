@@ -78,9 +78,10 @@ fn a_face_that_needs_more_vertices_is_coarse() {
                 &mut faults,
             )
             .expect("mesh the cylinder");
-            faults.coarse.len()
+            let code = MeshLossCode::WriterFaceCoarse.note("").code;
+            faults.losses().iter().any(|loss| loss.code == code)
         })
     };
-    assert_eq!(coarse(200_000), 0);
-    assert!(coarse(16) > 0);
+    assert!(!coarse(200_000));
+    assert!(coarse(16));
 }

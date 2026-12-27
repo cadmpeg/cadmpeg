@@ -162,7 +162,7 @@ impl Curved<'_> {
                 .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), h| {
                     (low.min(h), high.max(h))
                 });
-            add(origin, scale(axis, (low + high) / 2.0))
+            add(origin, scale(axis, f64::midpoint(low, high)))
         };
         let (first, second) = (middle(a, from, along), middle(b, to, next));
         // The planes across both slices meet in the axis of the torus.
