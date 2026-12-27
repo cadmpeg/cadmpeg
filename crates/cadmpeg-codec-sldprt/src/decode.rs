@@ -4196,7 +4196,7 @@ fn finish_design_projection(
         losses,
     )?;
     let replaced = projection
-        .shared_point_relations
+        .left_out_relations
         .iter()
         .map(cadmpeg_ir::design::ids::SketchConstraintId::as_str)
         .collect::<HashSet<_>>();
