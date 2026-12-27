@@ -9,7 +9,6 @@ use cadmpeg_ir::design::selection::PickTarget;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::transform::Transform;
 
 use super::body::Source;
 use super::read;
@@ -17,7 +16,6 @@ use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::base_feature::{
     DesignBaseFeatureConstruction, DesignMovedBody,
 };
-use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 pub(super) mod consumed;
 
@@ -99,7 +97,11 @@ pub(super) fn base(
         })
         .collect::<Option<Vec<_>>>()?;
     source.unread.push(UNREAD_BODIES);
-    if stored.moved_bodies().iter().any(|body| body.unplaced) {
+    if stored
+        .moved_bodies()
+        .iter()
+        .any(|body| body.map().is_none())
+    {
         source.unread.push(UNREAD_PLACEMENT);
     }
     Some(FeatureOperation::Native {
@@ -132,15 +134,10 @@ fn moved(
     else {
         return operation;
     };
-    let map = |body: &DesignMovedBody| body.transform.map(|transform| transform.value);
-    let one_map = moved
-        .iter()
-        .all(|body| !body.unplaced && map(body) == map(first));
-    let transform = match map(first) {
-        _ if !one_map => None,
-        Some(transform) => crate::design::components::neutral_motion(transform),
-        None => Some(Transform::identity()),
-    };
+    let map = first
+        .map()
+        .filter(|map| moved.iter().all(|body| body.map().as_ref() == Some(map)));
+    let transform = map.and_then(crate::design::components::neutral_motion);
     if transform.is_none() {
         source.unread.push(UNREAD_PLACEMENT);
     }
@@ -179,16 +176,9 @@ fn moved_options(moved: &[DesignMovedBody]) -> NativeOptions {
         cadmpeg_ir::codec_name!("f3d:moved_body_suffixes"),
         NativeOption::List(suffixes),
     );
-    if moved.iter().any(|body| body.unplaced) {
-        return options;
-    }
     let maps = moved
         .iter()
         .map(|body| {
-            let rows = body
-                .transform
-                .map_or(SketchPlacementMatrix::IDENTITY, |map| map.value)
-                .rows();
             let row = |row: [f64; 4]| {
                 row.into_iter()
                     .map(|value| {
@@ -198,7 +188,8 @@ fn moved_options(moved: &[DesignMovedBody]) -> NativeOptions {
                     .collect::<Option<Vec<_>>>()
                     .map(NativeOption::List)
             };
-            rows.into_iter()
+            body.map()?
+                .into_iter()
                 .map(row)
                 .collect::<Option<Vec<_>>>()
                 .map(NativeOption::List)

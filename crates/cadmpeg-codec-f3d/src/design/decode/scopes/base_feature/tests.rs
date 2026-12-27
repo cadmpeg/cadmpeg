@@ -12,11 +12,12 @@ use crate::loss::F3dLossCode;
 use crate::test_support::{indexed_header, lp_utf16, typed_local_reference};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_f3d_native::records::feature::base_feature::{
-    DesignBaseFeatureConstruction, DesignMovedBody, DesignPasteSource,
+    DesignBaseFeatureConstruction, DesignMovePlacements, DesignMovedBody, DesignPasteSource,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_ir::report::loss::{LossKind, LossNote};
 use std::collections::HashMap;
 
@@ -228,8 +229,22 @@ fn moving_groups(placements: [Placement; 2], removed: [u64; 2]) -> PasteNodes {
 
 const EQUAL: Placement = Placement::Between {
     object: 50,
-    equal: true,
+    placements: placements(SketchPlacementMatrix::IDENTITY),
 };
+
+/// The placement `target` and the identity as the placement of the source.
+const fn placements(target: SketchPlacementMatrix) -> DesignMovePlacements {
+    DesignMovePlacements {
+        target: Located {
+            value: target,
+            offset: 8,
+        },
+        source: Located {
+            value: SketchPlacementMatrix::IDENTITY,
+            offset: 9,
+        },
+    }
+}
 const EMPTY_LISTS: [u8; 12] = [0; 12];
 
 fn moved(nodes: &PasteNodes, tail: &[u8]) -> (Vec<DesignMovedBody>, Vec<LossKind>) {
@@ -244,12 +259,17 @@ fn a_cut_paste_without_entries_takes_its_sources_from_its_groups() {
     let source = |value| Located { value, offset: 7 };
     let placed = |value| DesignMovedBody::placed(source(value), None);
     let unplaced = |value| DesignMovedBody::unplaced(source(value));
-    let between = |object, equal| Placement::Between { object, equal };
+    let shift = crate::test_support::translation(3.0, 0.0, 0.0);
+    let apart = placements(shift.try_into().unwrap());
+    let between = |object, placements| Placement::Between { object, placements };
     for (placements, bodies) in [
         ([EQUAL, EQUAL], [placed(91), placed(92)]),
         ([Placement::Kept, EQUAL], [placed(91), placed(92)]),
-        ([EQUAL, between(50, false)], [placed(91), unplaced(92)]),
-        ([between(49, true), EQUAL], [unplaced(91), placed(92)]),
+        (
+            [EQUAL, between(50, apart)],
+            [placed(91), DesignMovedBody::between(source(92), apart)],
+        ),
+        ([between(49, apart), EQUAL], [unplaced(91), placed(92)]),
         ([Placement::Unread, EQUAL], [unplaced(91), placed(92)]),
     ] {
         let nodes = moving_groups(placements, [81, 82]);

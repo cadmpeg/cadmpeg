@@ -10,6 +10,7 @@ use crate::metastream::MetaStream;
 use crate::test_support::{indexed_header, lp_utf16, push_reference_u64};
 use cadmpeg_core::decode::{u64_from_index, View};
 use cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID;
+use cadmpeg_f3d_native::records::sketch_placement::SketchPlacementMatrix;
 
 const SELECTION_TYPE: &str = "9716F783-676D-42E0-93F9-EBF273E7C035";
 const SELECTION_BASE: &str = "6144EA59-3ACA-4172-9F14-A6531E94D69B";
@@ -129,33 +130,31 @@ impl Stream {
     }
 }
 
+/// The object and the two placements that a group states.
+fn between(placement: Placement) -> Option<(u64, [SketchPlacementMatrix; 2])> {
+    let Placement::Between { object, placements } = placement else {
+        return None;
+    };
+    Some((object, [placements.target.value, placements.source.value]))
+}
+
+fn matrix(offset: Option<f64>) -> SketchPlacementMatrix {
+    crate::test_support::translation(offset.unwrap_or(0.0), 0.0, 0.0)
+        .try_into()
+        .unwrap()
+}
+
 #[test]
 fn a_body_group_names_its_source_and_the_placements_of_two_occurrences() {
-    let equal = |equal| Placement::Between {
-        object: OBJECT,
-        equal,
-    };
     let end = &[1, 0, 0, 0, 0, 0][..];
-    for (target, source, placement) in [
-        ((OBJECT, None, end), (OBJECT, None, end), equal(true)),
-        (
-            (OBJECT, Some(3.0), end),
-            (OBJECT, Some(3.0), end),
-            equal(true),
-        ),
-        ((OBJECT, Some(0.0), end), (OBJECT, None, end), equal(true)),
-        ((OBJECT, Some(3.0), end), (OBJECT, None, end), equal(false)),
-        ((91, None, end), (OBJECT, None, end), Placement::Unread),
-        (
-            (OBJECT, None, &[1, 0, 0, 0, 0, 0, 0][..]),
-            (OBJECT, None, end),
-            Placement::Unread,
-        ),
-        (
-            (OBJECT, None, &[1, 0, 0, 0, 0, 1][..]),
-            (OBJECT, None, end),
-            Placement::Unread,
-        ),
+    let long = &[1, 0, 0, 0, 0, 0, 0][..];
+    let marked = &[1, 0, 0, 0, 0, 1][..];
+    for (target, source, read) in [
+        ((OBJECT, Some(3.0), end), (OBJECT, None, end), true),
+        ((OBJECT, None, end), (OBJECT, Some(4.0), end), true),
+        ((91, None, end), (OBJECT, None, end), false),
+        ((OBJECT, None, long), (OBJECT, None, end), false),
+        ((OBJECT, None, marked), (OBJECT, None, end), false),
     ] {
         let mut stream = Stream::new();
         stream.group([Some(37), Some(38)]);
@@ -164,29 +163,35 @@ fn a_body_group_names_its_source_and_the_placements_of_two_occurrences() {
         let group = stream.moves().group(39).expect("the group");
         assert_eq!(group.source.value, 50);
         assert_eq!(group.source.offset, u64_from_index(stream.body_at));
-        assert_eq!(group.placement, placement, "{target:?} {source:?}");
+        assert_eq!(
+            between(group.placement),
+            read.then(|| (OBJECT, [matrix(target.1), matrix(source.1)])),
+            "{target:?} {source:?}"
+        );
     }
 }
 
 #[test]
 fn each_version_of_a_locator_stores_its_placement() {
     for version in [2, 3, 5] {
-        for (target, source, equal) in [
-            (None, None, true),
-            (Some(3.0), Some(3.0), true),
-            (Some(3.0), None, false),
-        ] {
+        for (target, source) in [(None, None), (Some(3.0), Some(4.0)), (Some(3.0), None)] {
             let mut stream = Stream::new();
             stream.group([Some(37), Some(38)]);
             stream.locator_of(version, 37, OBJECT, target, &[1, 0, 0, 0, 0, 0]);
             stream.locator_of(version, 38, OBJECT, source, &[1, 0, 0, 0, 0, 0]);
             let group = stream.moves().group(39).expect("the group");
-            let object = OBJECT;
             assert_eq!(
-                group.placement,
-                Placement::Between { object, equal },
+                between(group.placement),
+                Some((OBJECT, [matrix(target), matrix(source)])),
                 "{version}"
             );
+            let Placement::Between { placements, .. } = group.placement else {
+                panic!("expected two placements")
+            };
+            for (placement, stored) in [(placements.target, target), (placements.source, source)] {
+                let at = usize::try_from(placement.offset).unwrap();
+                assert_eq!(stream.bytes[at], u8::from(stored.is_none()), "{version}");
+            }
         }
     }
 }

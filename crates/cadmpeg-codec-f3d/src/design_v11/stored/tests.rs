@@ -6,7 +6,7 @@ use crate::loss::F3dLossCode;
 use crate::test_support::mesh_feature::mesh_feature_fixture;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::feature::base_feature::{
-    DesignBaseFeatureEntry, DesignMovedBody, DesignPasteSource,
+    DesignBaseFeatureEntry, DesignMovePlacements, DesignMovedBody, DesignPasteSource,
 };
 use cadmpeg_f3d_native::records::feature::derived_base::DesignDerivedBaseOwner;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
@@ -705,6 +705,72 @@ fn bodies_that_move_by_different_maps_leave_the_placement_unstated() {
     };
     assert_eq!(link.transform, None);
     assert!(stated.lost("the placement of the moved bodies"));
+}
+
+#[test]
+fn a_body_that_moves_between_two_occurrences_keeps_its_place_in_the_root() {
+    let shift = crate::test_support::translation;
+    let turn = [
+        [0.0, -1.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for (target, source, map) in [
+        (
+            shift(3.0, 0.0, 0.0),
+            shift(0.0, 0.0, 1.0),
+            shift(-30.0, 0.0, 10.0),
+        ),
+        (
+            turn,
+            shift(0.0, 2.0, 0.0),
+            [
+                [0.0, 1.0, 0.0, 20.0],
+                [-1.0, 0.0, 0.0, 10.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+        ),
+    ] {
+        let mut document = moving(&[8], &[(7, None)]);
+        let DesignScopePayloadMut::BaseFeature(Some(
+            DesignBaseFeatureConstruction::TimelineOwnedBodies { moved_bodies, .. },
+        )) = document.records.design_parameter_scopes[0].payload_mut()
+        else {
+            panic!("expected an owned base feature")
+        };
+        let place = |rows: [[f64; 4]; 4]| Located {
+            value: rows.try_into().unwrap(),
+            offset: 0,
+        };
+        moved_bodies[0] = DesignMovedBody::between(
+            moved_bodies[0].source,
+            DesignMovePlacements {
+                target: place(target),
+                source: place(source),
+            },
+        );
+        let unbound = document.stated();
+        let FeatureOperation::Native { native_options, .. } = &unbound.operation else {
+            panic!("expected a native feature")
+        };
+        assert!(
+            native_options.contains_key(&cadmpeg_ir::codec_name!("f3d:moved_body_transforms_cm"))
+        );
+        assert!(!unbound.lost("the placement of the moved bodies"));
+
+        let stated = bound(document, &["b"], &[(8, "b")]).stated();
+        let FeatureOperation::Stored {
+            origin: StoredOrigin::Linked(link),
+            ..
+        } = &stated.operation
+        else {
+            panic!("expected linked bodies")
+        };
+        assert_eq!(link.transform.expect("a transform").rows(), map);
+        assert!(!stated.lost("the placement of the moved bodies"));
+    }
 }
 
 #[test]
