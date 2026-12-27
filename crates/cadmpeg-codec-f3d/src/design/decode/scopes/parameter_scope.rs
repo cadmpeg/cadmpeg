@@ -512,7 +512,6 @@ fn read_streams(
             losses.extend(records_without_scope(
                 bytes,
                 &records,
-                &headers,
                 &stream_types,
                 &out[stream_scope_start..],
                 &entry.name,
@@ -534,7 +533,6 @@ fn read_streams(
 fn records_without_scope(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    headers: &[RecordFrame],
     types: &crate::design::decode::meta::StreamTypes<'_>,
     scopes: &[DesignParameterScope],
     stream: &str,
@@ -544,8 +542,8 @@ fn records_without_scope(
         .map(|scope| scope.record_index)
         .collect::<HashSet<_>>();
     let mut unread = BTreeMap::<_, BTreeSet<u32>>::new();
-    for header in headers {
-        let Some((guid, _)) = types.get(u64::from(header.record_index)) else {
+    for (entity, (guid, _)) in types {
+        let Ok(record_index) = u32::try_from(entity) else {
             continue;
         };
         let family = match family::from_type_guid(guid) {
@@ -553,14 +551,15 @@ fn records_without_scope(
             None if guid.eq_ignore_ascii_case(family::PASTE_TYPE) => "paste".to_owned(),
             None => continue,
         };
-        if !admitted.contains(&header.record_index)
-            && unparsed_rigid_group_frame(bytes, records, header.record_index, header.byte_offset)
-                .is_none()
+        let starts = records.offsets(record_index);
+        if !starts.is_empty()
+            && !admitted.contains(&record_index)
+            && !starts.iter().any(|start| {
+                unparsed_rigid_group_frame(bytes, records, record_index, u64_from_index(*start))
+                    .is_some()
+            })
         {
-            unread
-                .entry(family)
-                .or_default()
-                .insert(header.record_index);
+            unread.entry(family).or_default().insert(record_index);
         }
     }
     unread
