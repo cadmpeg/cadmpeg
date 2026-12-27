@@ -1140,7 +1140,9 @@ impl SketchPoint {
     }
 
     pub fn entity_genesis(&self) -> Option<u64> {
-        self.v11_fields().and_then(|(genesis, _)| genesis)
+        self.record_form
+            .v11_fields()
+            .and_then(|(genesis, _)| genesis)
     }
 
     pub fn persistent_id(&self) -> Option<u64> {

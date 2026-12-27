@@ -550,8 +550,6 @@ struct DesignEntitySelectionOperandWire {
     group_record_index: u32,
     /// Zero-based position in the group's ordered member run.
     group_member_ordinal: u32,
-    /// Primary indexed-record identity.
-    record_index: u32,
     #[serde(flatten)]
     envelope: EntitySelectionEnvelopeWire,
     /// Input-state edge proofs derived from the two serialized identities.
