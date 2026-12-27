@@ -789,9 +789,9 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
 
 pub(in crate::decode) struct PlacedCarrierState<'a> {
     namespaces: NativeSurfaceNamespaces<'a>,
-    placed_planes: Vec<(u32, PlaneEquation)>,
+    placed_planes: BTreeMap<u32, PlaneEquation>,
     row_ids: BTreeMap<u32, Option<()>>,
-    schema_classes: FeatureSchemaClasses,
+    schema_classes: FeatureSchemaClasses<'a>,
     visible_parameters: UniqueById<'a, crate::surface::SurfaceParameterRecord>,
     nonvisible_parameters: UniqueById<'a, crate::surface::SurfaceParameterRecord>,
 }
@@ -827,7 +827,7 @@ impl<'a> PlacedCarrierState<'a> {
         let mut carriers = BTreeMap::new();
         let namespaces = &self.namespaces;
         let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
-        for &(id, plane) in &self.placed_planes {
+        for (&id, &plane) in &self.placed_planes {
             carriers.insert(id, CarrierEquation::Plane(plane));
         }
         let row_ids = &self.row_ids;

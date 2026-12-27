@@ -166,13 +166,15 @@ fn legacy_directory_row_with_bad_header_reports_loss() {
     );
     bytes.extend_from_slice(b"#BasicData\nabc");
     bytes.extend_from_slice(b"#WrongName\ndef");
-    let scan = super::super::scan_bytes_ok(bytes);
+    let mut losses = Vec::new();
+    let sections = super::super::legacy_sections(
+        &bytes,
+        super::super::legacy_directory_rows(&bytes, 0),
+        &mut losses,
+    );
+    assert_eq!(sections.len(), 1);
     assert!(
-        scan.framing
-            .local_work_cap_losses
-            .iter()
-            .any(|loss| loss.message.contains("MissingXX")),
-        "expected loss for unverified legacy row, got {:?}",
-        scan.framing.local_work_cap_losses
+        losses.iter().any(|loss| loss.message.contains("MissingXX")),
+        "expected loss for unverified legacy row, got {losses:?}",
     );
 }
