@@ -1336,6 +1336,29 @@ fn a_region_without_an_interior_point_leaves_the_other_regions_sampled() {
 }
 
 #[test]
+fn a_region_borders_another_whichever_way_their_shared_edge_is_stored() {
+    let entities = [
+        line("shared", (0.0, 0.0), (1.0, 0.0)),
+        line("other", (0.0, 0.0), (0.0, 1.0)),
+    ];
+    let regions = [
+        region(&entities[..1], &[[0.0, 1.0]]),
+        region(&entities[..1], &[[1.0, -0.0]]),
+        region(&entities[..1], &[[1.0, 2.0]]),
+        region(&entities[1..], &[[0.0, 1.0]]),
+    ];
+    let mut samples: Vec<_> = regions
+        .iter()
+        .flat_map(|region| sampled(region, (0.5, 0.5)))
+        .collect();
+    let shares = |samples: &[Sampled<'_>], other| super::share_a_piece(samples, &[0], &[other]);
+    assert!(shares(&samples, 1));
+    assert!(!shares(&samples, 2) && !shares(&samples, 3));
+    samples[0].nested = vec![3];
+    assert!(shares(&samples, 3));
+}
+
+#[test]
 fn an_overlap_between_two_heights_of_many_is_found() {
     let levels = 0..=600;
     let point = |u, level: i32| Point2::new(u, f64::from(level));

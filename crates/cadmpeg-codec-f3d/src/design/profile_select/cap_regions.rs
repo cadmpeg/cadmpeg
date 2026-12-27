@@ -1172,7 +1172,7 @@ pub(super) fn removed_regions(
     };
     let sampled = sample_regions(&regions, tolerance, work);
     let mut selected = Vec::new();
-    let mut unread = HashSet::new();
+    let mut unread = Vec::new();
     let mut used = HashSet::new();
     for (index, region) in sampled.iter().enumerate() {
         if !beyond_profile
@@ -1185,13 +1185,7 @@ pub(super) fn removed_regions(
             continue;
         }
         let Some(point) = region.point else {
-            unread.extend(
-                region
-                    .region
-                    .boundary
-                    .iter()
-                    .map(SketchProfileBoundaryUse::interval_key),
-            );
+            unread.push(index);
             continue;
         };
         let MaterialChange { lost, kept, gained } = MaterialChange::over(&planes, point);
@@ -1204,10 +1198,7 @@ pub(super) fn removed_regions(
         }
     }
     if selected.is_empty()
-        || selected
-            .iter()
-            .flat_map(|index| &sampled[*index].region.boundary)
-            .any(|use_| unread.contains(&use_.interval_key()))
+        || share_a_piece(&sampled, &selected, &unread)
         || if beyond_profile {
             used.iter().all(|entity| curves.contains(entity))
         } else {
@@ -1230,6 +1221,16 @@ pub(super) fn removed_regions(
         }
     }
     Ok(selection)
+}
+
+/// Whether a piece of a curve bounds a region of `some` and one of `others`.
+fn share_a_piece(sampled: &[Sampled<'_>], some: &[usize], others: &[usize]) -> bool {
+    let pieces = |regions: &[usize]| {
+        let uses = regions.iter().flat_map(|index| ring_uses(sampled, *index));
+        uses.map(|(use_, _)| use_.sorted_interval_key())
+            .collect::<HashSet<_>>()
+    };
+    !pieces(some).is_disjoint(&pieces(others))
 }
 
 fn chosen_regions(

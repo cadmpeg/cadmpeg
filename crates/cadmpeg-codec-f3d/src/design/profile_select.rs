@@ -7448,7 +7448,7 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
             .find(|sketch| sketch.id == spatial_sketch_id)
         {
             let id = spatial_sketch_id.clone();
-            match loft_spatial_section(
+            let section = match loft_spatial_section(
                 stream,
                 group,
                 placement,
@@ -7456,9 +7456,11 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 curve_selections.as_deref(),
                 spatial_sketch,
                 resolution,
-            )
-            .and_then(|section| forms_one_chain(section, resolution, ctx))
-            {
+            ) {
+                Ok(section) => forms_one_chain(section, resolution, ctx)?,
+                Err(reason) => Err(reason),
+            };
+            match section {
                 Ok(resolved) => resolved,
                 Err(reason) => {
                     losses.push(unresolved_spatial_section(
@@ -7954,34 +7956,46 @@ fn loft_spatial_section(
     ProfileRef::spatial_sketch_entities(id, entities).map_err(str::to_owned)
 }
 
-/// `section`, unless it states the curves of a spatial Sketch and they part or
-/// branch.
+/// `section`, unless it states curves of a spatial Sketch that are not one
+/// closed curve and form no single chain by their ends.
 fn forms_one_chain(
     section: crate::design::profiles::ProfileRef,
     resolution: &SketchProfileResolution<'_>,
     ctx: &DecodeContext<'_>,
-) -> Result<crate::design::profiles::ProfileRef, String> {
+) -> Result<Result<crate::design::profiles::ProfileRef, String>, CodecError> {
     let crate::design::profiles::ProfileRef::SpatialSketchEntities { sketch, entities } = &section
     else {
-        return Ok(section);
+        return Ok(Ok(section));
     };
-    let ends: Option<Vec<_>> = entities
+    let curves: Option<Vec<_>> = entities
         .as_slice()
         .iter()
         .map(|id| {
             let held = resolution.paths.spatial_sketch_entities.iter();
-            let curve = sole(held.filter(|held| held.sketch == *sketch && held.id() == id))?;
-            spatial_sketch_entity_endpoints(ctx, &curve.geometry)
-                .ok()
-                .flatten()
+            sole(held.filter(|held| held.sketch == *sketch && held.id() == id))
+                .map(|curve| &curve.geometry)
         })
         .collect();
-    if ends.is_some_and(|ends| sole_chain::<_, 3>(&ends, resolution.linear_tolerance).is_none()) {
-        return Err(format!(
+    let one = match curves.as_deref() {
+        None => false,
+        Some(
+            [SpatialSketchGeometry::Circle { .. }
+            | SpatialSketchGeometry::Ellipse { range: None, .. }],
+        ) => true,
+        Some([SpatialSketchGeometry::Nurbs { curve }]) if curve.periodic() => true,
+        Some(curves) => curves
+            .iter()
+            .map(|curve| spatial_sketch_entity_endpoints(ctx, curve))
+            .collect::<Result<Option<Vec<_>>, _>>()?
+            .is_some_and(|ends| sole_chain::<_, 3>(&ends, resolution.linear_tolerance).is_some()),
+    };
+    Ok(if one {
+        Ok(section)
+    } else {
+        Err(format!(
             "its curves in spatial Sketch {sketch} form no single chain"
-        ));
-    }
-    Ok(section)
+        ))
+    })
 }
 
 fn loft_open_sketch_curve_entities(
@@ -7993,7 +8007,6 @@ fn loft_open_sketch_curve_entities(
     linear_tolerance: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<crate::design::profiles::PlanarProfileRef>, CodecError> {
-    const DEFAULT_OPEN_ENDPOINT_TOLERANCE_CM: f64 = 1.0e-7;
     if selections.iter().any(|selection| {
         selection.reference_lost()
             || selection
@@ -8031,26 +8044,26 @@ fn loft_open_sketch_curve_entities(
         };
         ends.push(held);
     }
-    let tolerance = if linear_tolerance.is_finite() && linear_tolerance > 0.0 {
-        linear_tolerance
-    } else {
-        DEFAULT_OPEN_ENDPOINT_TOLERANCE_CM
-    };
-    Ok(
-        matches!(sole_chain::<_, 2>(&ends, tolerance), Some(Chain::Open(_)))
-            .then(|| {
-                crate::design::profiles::PlanarProfileRef::sketch_entities(sketch_id, curves).ok()
-            })
-            .flatten(),
+    Ok(matches!(
+        sole_chain::<_, 2>(&ends, linear_tolerance),
+        Some(Chain::Open(_))
     )
+    .then(|| crate::design::profiles::PlanarProfileRef::sketch_entities(sketch_id, curves).ok())
+    .flatten())
 }
 
 /// The one chain that curves with these `ends` form. `None` when they part or
 /// branch.
 fn sole_chain<P: Copy + Into<[f64; N]>, const N: usize>(
     ends: &[[P; 2]],
-    tolerance: f64,
+    linear_tolerance: f64,
 ) -> Option<Chain> {
+    const DEFAULT_ENDPOINT_TOLERANCE_CM: f64 = 1.0e-7;
+    let tolerance = if linear_tolerance.is_finite() && linear_tolerance > 0.0 {
+        linear_tolerance
+    } else {
+        DEFAULT_ENDPOINT_TOLERANCE_CM
+    };
     let joints = PointGrid::<P, N>::of(tolerance, ends.iter().flatten().copied()).joints();
     let ends: Vec<_> = joints
         .chunks_exact(2)

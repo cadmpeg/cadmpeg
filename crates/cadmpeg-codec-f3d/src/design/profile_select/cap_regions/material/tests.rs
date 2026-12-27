@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::changed_regions;
+use super::super::{PlaneFrame, Sampled};
+use super::{changed_regions, Change};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
-use crate::design::geometry::ProfileGeometryWork;
+use crate::design::geometry::{AtomicSketchRegion, ProfileGeometryWork};
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
-use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use crate::design::test_support::empty_sketch;
 use crate::test_support::extrusion::{distance, travel};
 use crate::test_support::history::{delta_state, history};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis, AsmHistoricalEdge,
-    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalRelation, AsmHistoricalTopology,
+    AsmHistoricalEntityDelta, AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane,
+    AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::{Point2, Point3};
 use std::collections::BTreeSet;
 
@@ -461,4 +463,79 @@ fn a_join_that_copies_another_target_body_shows_no_region() {
     assert_eq!(shown(lower, DesignExtrudeOperation::Join), Some(2));
     assert_eq!(shown(beside, DesignExtrudeOperation::Join), Some(2));
     assert_eq!(shown(whole, DesignExtrudeOperation::NewBody), Some(2));
+}
+
+/// Whether a Cut under two unit cells picks both when its new wall ends within
+/// their shared edge, which the second cell traces against the first one when
+/// `opposite`.
+fn picks_beside_a_wall_on_the_shared_edge(opposite: bool) -> bool {
+    let ring = |low: f64| {
+        let high = low + 1.0;
+        [(low, 0.0), (high, 0.0), (high, 1.0), (low, 1.0)].map(|(u, v)| Point2::new(u, v))
+    };
+    let [first, second] = [ring(0.0), ring(1.0)];
+    let mut entities = Vec::new();
+    let mut side = |start: Point2, end: Point2| {
+        let id = format!("synthetic:test:curve#side-{}", entities.len());
+        let entity = SketchEntity::new(
+            SketchEntityId::mint(id).unwrap(),
+            sketch().id,
+            SketchGeometry::line(start, end).unwrap(),
+        );
+        let use_ = SketchProfileBoundaryUse {
+            entity: entity.id().clone(),
+            parameter_range: DirectedParameterRange::new([0.0, 1.0]).unwrap(),
+            reversed: false,
+        };
+        entities.push(entity);
+        use_
+    };
+    let shared = side(first[1], first[2]);
+    let left = [(0, 1), (2, 3), (3, 0)].map(|(from, to)| side(first[from], first[to]));
+    let right = [(0, 1), (1, 2), (2, 3)].map(|(from, to)| side(second[from], second[to]));
+    let region = |sides: [SketchProfileBoundaryUse; 3], reversed, ring: [Point2; 4]| {
+        let shared = SketchProfileBoundaryUse {
+            reversed,
+            ..shared.clone()
+        };
+        AtomicSketchRegion {
+            boundary: sides.into_iter().chain([shared]).collect(),
+            polyline: ring.to_vec(),
+            encloses_island: false,
+            island_absence_assumed: false,
+        }
+    };
+    let regions = [region(left, false, first), region(right, opposite, second)];
+    let sampled = [0.5, 1.5].map(|u| Point2::new(u, 0.5));
+    let sampled: Vec<Sampled<'_>> = regions
+        .iter()
+        .zip(sampled)
+        .map(|(region, point)| Sampled {
+            region,
+            point: Some(point),
+            nested: Vec::new(),
+        })
+        .collect();
+    let before = body(&[block(10, [0.0, 2.0], -1.0, 2.0)]);
+    let after = body(&[Block {
+        depth: 0.4,
+        ..block(11, [1.0, 2.0], -1.0, 0.5)
+    }]);
+    let faces = AsmHistoricalEntityDelta {
+        inserted: after.faces.clone(),
+        deleted: before.faces.clone(),
+        updated: Vec::new(),
+    };
+    let frame = PlaneFrame::of_sketch(&sketch());
+    let change = Change::of(&frame, [&before, &after], &faces, false, TOLERANCE).unwrap();
+    let cut = DesignExtrudeOperation::Cut;
+    let through = travel(cut, TravelSides::One(TravelEnd::ThroughAll));
+    let work = ProfileGeometryWork::new();
+    super::picked(&change, &through, &sampled, &entities, &work, TOLERANCE).is_some()
+}
+
+#[test]
+fn a_shared_edge_leaves_the_outline_only_when_its_uses_run_in_opposite_directions() {
+    assert!(picks_beside_a_wall_on_the_shared_edge(false));
+    assert!(!picks_beside_a_wall_on_the_shared_edge(true));
 }

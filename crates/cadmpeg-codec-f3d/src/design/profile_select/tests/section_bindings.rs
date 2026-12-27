@@ -10,7 +10,9 @@ use super::coincident_losses::{line, profile_group, sketch_of, OWNER, STREAM};
 use super::{loop_selection, spatial_line, spatial_profile};
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use crate::design::revolutions::Revolution;
-use crate::design::sketches::{SketchEntity, SketchGeometry, SpatialSketch, SpatialSketchEntity};
+use crate::design::sketches::{
+    SketchEntity, SketchGeometry, SpatialSketch, SpatialSketchEntity, SpatialSketchGeometry,
+};
 use crate::loss::F3dLossCode;
 use crate::record_ids::neutral_spatial_sketch_id;
 use crate::test_support::indexed_header;
@@ -18,11 +20,13 @@ use crate::test_support::multiple_profiles::{
     fixture_with_member_ring, fixture_with_nested_records,
 };
 use crate::test_support::zip_fixture::with_scan;
+use cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id;
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_f3d_native::records::sketch_geometry::SketchText;
 use cadmpeg_ir::design::ids::SketchEntityId;
-use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::Length;
 
 const TEXT_RECORD: u32 = 77;
 
@@ -119,13 +123,32 @@ fn an_open_loft_section_is_one_chain_without_a_gap_or_a_branch() {
     }
 }
 
-fn spatial_section(ends: &[[(f64, f64, f64); 2]]) -> (ProfileRef, bool) {
-    let (placements, _, _, curves) = sketch_of(vec![line((0.0, 0.0), (1.0, 0.0)); ends.len()]);
-    let id = neutral_spatial_sketch_id(&placements[0]);
+type Ends = [(f64, f64, f64); 2];
+
+fn spatial_shape([start, end]: Ends) -> SpatialSketchGeometry {
     let point = |(x, y, z)| Point3::new(x, y, z);
+    SpatialSketchGeometry::line(point(start), point(end)).unwrap()
+}
+
+fn spatial_circle() -> SpatialSketchGeometry {
+    SpatialSketchGeometry::circle(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        Length::new(1.0).unwrap(),
+    )
+    .unwrap()
+}
+
+fn spatial_section(shapes: &[SpatialSketchGeometry], linear_tolerance: f64) -> (ProfileRef, bool) {
+    let (placements, _, _, curves) = sketch_of(vec![line((0.0, 0.0), (1.0, 0.0)); shapes.len()]);
+    let id = neutral_spatial_sketch_id(&placements[0]);
     let entities: Vec<SpatialSketchEntity> = (1..)
-        .zip(ends)
-        .map(|(primary, [start, end])| spatial_line(&id, primary, point(*start), point(*end)))
+        .zip(shapes)
+        .map(|(primary, shape)| {
+            let curve = neutral_spatial_sketch_curve_id(&id, primary, 0);
+            SpatialSketchEntity::new(curve, id.clone(), shape.clone())
+        })
         .collect();
     let sketches = [SpatialSketch {
         id,
@@ -134,12 +157,13 @@ fn spatial_section(ends: &[[(f64, f64, f64); 2]]) -> (ProfileRef, bool) {
         profiles: Vec::new(),
         native_ref: None,
     }];
-    let named: Vec<u64> = (1..).take(ends.len()).collect();
+    let named: Vec<u64> = (1..).take(shapes.len()).collect();
     let mut selection = loop_selection(100, 0, &named, true);
     selection.id = format!("{STREAM}:profile-100");
     selection.owner_text = OWNER.to_string();
     let (archive, ..) = fixture_with_member_ring(&named, [0, 1, 1]);
     let resolution = SketchProfileResolution {
+        linear_tolerance,
         paths: EntitySelectionPathResolution {
             profile_curves: std::slice::from_ref(&selection),
             spatial_sketches: &sketches,
@@ -153,22 +177,31 @@ fn spatial_section(ends: &[[(f64, f64, f64); 2]]) -> (ProfileRef, bool) {
 
 #[test]
 fn the_spatial_curves_of_a_loft_section_form_one_chain() {
-    let (section, unresolved) = spatial_section(&[
-        [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)],
-        [(1.0, 0.0, 0.0), (1.0, 1.0, 1.0)],
-    ]);
-    assert!(matches!(section, ProfileRef::SpatialSketchEntities { .. }));
-    assert!(!unresolved);
-
-    let (section, unresolved) = spatial_section(&[
-        [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)],
-        [(5.0, 0.0, 0.0), (6.0, 0.0, 1.0)],
-    ]);
-    assert!(
-        matches!(section, ProfileRef::SpatialSketchSelection { .. }),
-        "{section:?}"
-    );
-    assert!(unresolved);
+    let first = spatial_shape([(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)]);
+    let next = spatial_shape([(1.0, 0.0, 0.0), (1.0, 1.0, 1.0)]);
+    let apart = spatial_shape([(5.0, 0.0, 0.0), (6.0, 0.0, 1.0)]);
+    let unread = SpatialSketchGeometry::Native { kind: "unread" };
+    let chain = [first.clone(), next];
+    let binds = |shapes: &[SpatialSketchGeometry], tolerance: f64| {
+        let (section, unresolved) = spatial_section(shapes, tolerance);
+        let kept = matches!(section, ProfileRef::SpatialSketchSelection { .. });
+        let bound = matches!(section, ProfileRef::SpatialSketchEntities { .. });
+        assert!(bound != kept && kept == unresolved, "{section:?}");
+        bound
+    };
+    for tolerance in [1.0e-7, 0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert!(binds(&chain, tolerance), "{tolerance}");
+    }
+    assert!(binds(&[spatial_circle()], 1.0e-7));
+    for parted in [
+        vec![first.clone(), apart],
+        vec![spatial_circle(), first.clone()],
+        vec![spatial_circle(), spatial_circle()],
+        vec![first, unread.clone()],
+        vec![unread],
+    ] {
+        assert!(!binds(&parted, 1.0e-7), "{parted:?}");
+    }
 }
 
 /// The section of an operand that picks the text of record `TEXT_RECORD`.

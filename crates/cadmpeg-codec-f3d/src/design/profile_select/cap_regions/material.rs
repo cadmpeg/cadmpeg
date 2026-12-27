@@ -27,8 +27,8 @@ use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use super::{
     atomic_sketch_regions, boundary_use_carrier, carrier_pieces_contain, chosen_regions, distance,
     edge_piece, full_circle, oriented_loops, refined_samples, ring_bounds, sides_of_middle,
-    unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, PlaneFrame, Sampled, Step,
-    PARALLEL_CAP, SIDE_OFFSET,
+    unique_state_pair_with_envelopes, Aabb2, HistoricalTopologyIndex, NetOutline, PlaneFrame,
+    Sampled, Step, PARALLEL_CAP, SIDE_OFFSET,
 };
 use crate::design::extrude_travel::ExtrudeTravel;
 use crate::design::geometry::ProfileGeometryWork;
@@ -692,20 +692,17 @@ fn picked(
             _ => return None,
         }
     }
-    let mut outline = HashMap::new();
-    for (key, piece) in selected
+    let chosen = selected
         .iter()
-        .flat_map(|picked| &outlines[picked.region].pieces)
-    {
-        outline.entry(*key).or_insert((piece, 0_usize)).1 += 1;
-    }
+        .map(|picked| picked.region)
+        .collect::<Vec<_>>();
+    let net = NetOutline::of(sampled, &chosen, entities, work, tolerance);
     change
         .corners
         .iter()
         .all(|corner| {
-            outline
-                .values()
-                .any(|(piece, count)| count % 2 == 1 && piece.distance(*corner) <= tolerance)
+            let mut pieces = net.carriers.iter().flatten();
+            pieces.any(|piece| piece.distance(*corner) <= tolerance)
         })
         .then_some(selected)
 }

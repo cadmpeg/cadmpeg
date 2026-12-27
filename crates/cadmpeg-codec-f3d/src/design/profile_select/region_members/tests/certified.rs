@@ -13,6 +13,7 @@ use crate::design::profile_select::stored_loop_cap::tests::stale::{
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::design::test_support::empty_sketch;
+use crate::loss::F3dLossCode;
 use crate::test_support::extrusion::distance;
 use crate::test_support::stream_sketch_curve;
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
@@ -21,14 +22,14 @@ use cadmpeg_ir::math::Point2;
 
 const ABSENT: u32 = 90;
 
-/// Whether the stale reader and the certified reader select a profile for the
-/// regions of the curves `stored`, in the Sketch of a divided rectangle and a
-/// second line on its right side.
+/// The losses of the profiles that the stale reader and the certified reader
+/// select for the regions of the curves `stored`, in the Sketch of a divided
+/// rectangle and a second line on its right side.
 fn selects(
     stored: &[&[u32]],
     states: (Versioned, Versioned),
     operation: DesignExtrudeOperation,
-) -> [bool; 2] {
+) -> [Option<Vec<F3dLossCode>>; 2] {
     let sketch = empty_sketch(SketchId::mint("synthetic:test:sketch#counted").unwrap());
     let mut shapes: Vec<SketchGeometry> = divided_rectangle()
         .into_iter()
@@ -85,7 +86,7 @@ fn selects(
                 &travel,
             )
             .unwrap()
-            .is_some(),
+            .map(|(_, losses)| losses),
             resolve_certified(
                 "stream",
                 &operand,
@@ -96,40 +97,40 @@ fn selects(
                 &travel,
             )
             .unwrap()
-            .is_some(),
+            .map(|(_, losses)| losses),
         ]
     })
 }
 
-const STALE: [bool; 2] = [true, false];
-const CERTIFIED: [bool; 2] = [false, true];
-const NATIVE: [bool; 2] = [false, false];
+const STALE: F3dLossCode = F3dLossCode::FeatureProfileRegionIdentitiesStale;
 
 #[test]
 fn a_stale_counted_operand_reads_a_cut_and_an_added_body() {
     let halves: [&[u32]; 2] = [&[1, 5, 3, 4], &[1, 2, ABSENT, 5]];
     let new_body = DesignExtrudeOperation::NewBody;
     let join = DesignExtrudeOperation::Join;
-    assert_eq!(selects(&halves, cut(), DesignExtrudeOperation::Cut), STALE);
-    assert_eq!(selects(&halves, added(prism_over(2.0)), join), STALE);
-    assert_eq!(selects(&halves, added(prism_over(2.0)), new_body), STALE);
-    assert_eq!(selects(&halves, added(prism_over(1.0)), join), NATIVE);
+    let stale = [Some(vec![STALE]), None];
+    assert_eq!(selects(&halves, cut(), DesignExtrudeOperation::Cut), stale);
+    assert_eq!(selects(&halves, added(prism_over(2.0)), join), stale);
+    assert_eq!(selects(&halves, added(prism_over(2.0)), new_body), stale);
+    assert_eq!(selects(&halves, added(prism_over(1.0)), join), [None, None]);
 }
 
 #[test]
 fn a_stored_region_without_a_surviving_curve_selects_nothing() {
     let lost: [&[u32]; 2] = [&[1, 5, 3, 4], &[ABSENT]];
-    assert_eq!(selects(&lost, cut(), DesignExtrudeOperation::Cut), NATIVE);
+    let cut = selects(&lost, cut(), DesignExtrudeOperation::Cut);
+    assert_eq!(cut, [None, None]);
 }
 
 #[test]
 fn a_counted_operand_with_a_curve_on_a_certified_boundary_selects_the_regions() {
     let join = DesignExtrudeOperation::Join;
-    let rectangle: [&[u32]; 1] = [&[1, 2, 3, 4]];
-    assert_eq!(selects(&rectangle, added(prism_over(2.0)), join), CERTIFIED);
-    let coincident: [&[u32]; 1] = [&[1, 7, 3, 4]];
-    assert_eq!(
-        selects(&coincident, added(prism_over(2.0)), join),
-        CERTIFIED
-    );
+    let certified = |stored| selects(&[stored], added(prism_over(2.0)), join);
+    assert_eq!(certified(&[1, 2, 3, 4]), [None, Some(Vec::new())]);
+    let losses = vec![
+        F3dLossCode::FeatureProfilePartialEntryAssumed,
+        F3dLossCode::FeatureProfileCoincidentBoundaryAssumed,
+    ];
+    assert_eq!(certified(&[1, 7, 3, 4]), [None, Some(losses)]);
 }
