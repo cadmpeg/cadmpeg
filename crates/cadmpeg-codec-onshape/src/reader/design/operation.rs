@@ -409,7 +409,14 @@ fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusa
         && !matches!(refusal.cause, Cause::Parameters | Cause::PathBudget)
     {
         OnshapeLossCode::SweepNotSupported
-    } else if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
+    } else if refusal.cause == Cause::Absent
+        && matches!(source.kind(), Some("linearPattern" | "circularPattern"))
+    {
+        OnshapeLossCode::PatternDefaultMissing
+    } else if matches!(
+        refusal.cause,
+        Cause::Parameters | Cause::Parameter(_) | Cause::Absent
+    ) {
         OnshapeLossCode::DesignOperationUnresolved
     } else if source.kind() == Some("hole") && refusal.reason.starts_with("versioned hole row ") {
         OnshapeLossCode::HoleVersionUnsupported
@@ -417,8 +424,6 @@ fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusa
         OnshapeLossCode::PlaneNotSupported
     } else if source.kind() == Some("loft") {
         OnshapeLossCode::LoftNotSupported
-    } else if matches!(refusal.cause, Cause::Form) && refusal.reason.ends_with(" is absent") {
-        OnshapeLossCode::PatternDefaultMissing
     } else if matches!(refusal.cause, Cause::Form) && refusal.reason.starts_with("centered pattern")
     {
         OnshapeLossCode::PatternCenteredUnresolved

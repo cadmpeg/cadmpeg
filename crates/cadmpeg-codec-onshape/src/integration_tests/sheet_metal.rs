@@ -91,16 +91,28 @@ fn conversion_expression_keeps_its_binding() {
 }
 
 #[test]
-fn absent_flange_controls_refuse_instead_of_assuming_defaults() {
-    for key in ["flangeAlignment", "useDefaultRadius", "oppositeDirection"] {
-        let mut rows = flange();
+fn absent_sheet_metal_controls_refuse_as_a_native_form() {
+    let hem = || rolled_hem(Some("IN_PLACE"));
+    for (kind, rows, key) in [
+        ("sheetMetalFlange", flange(), "flangeAlignment"),
+        ("sheetMetalFlange", flange(), "useDefaultRadius"),
+        ("sheetMetalFlange", flange(), "oppositeDirection"),
+        ("sheetMetalHem", hem(), "oppositeDirection"),
+        ("sheetMetalUnfold", unfold(), "unfoldAll"),
+    ] {
+        let mut rows = rows;
         rows.retain(|row| row["parameterId"] != key);
-        let result = review::decode(&bundle("sheetMetalFlange", rows));
-        assert_ne!(
-            review::design_operation(result.ir(), "Corner round")["kind"],
-            "sheet_metal"
+        let result = review::decode(&bundle(kind, rows));
+        let operation = review::design_operation(result.ir(), "Corner round");
+        assert_eq!(operation["kind"], "native", "{kind} {key}");
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                loss.code.to_string() == "onshape/sheet-metal.form-native"
+                    && loss.message.contains(key)
+            }),
+            "{kind} {key}: {:?}",
+            result.report().losses
         );
-        assert!(!result.report().losses.is_empty());
     }
 }
 

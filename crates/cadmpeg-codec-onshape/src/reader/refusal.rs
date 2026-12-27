@@ -15,6 +15,8 @@ pub(crate) enum Cause {
     Control(Control),
     Parameters,
     Parameter(String),
+    /// A row that the operation needs is not stored, so its default is unknown.
+    Absent,
     Profile,
     BodyFaceProfile,
     Axis,

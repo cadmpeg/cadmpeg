@@ -224,7 +224,10 @@ fn pattern_requires_stored_defaults() {
             .report()
             .losses
             .iter()
-            .any(|loss| loss.message.contains(reason)));
+            .any(
+                |loss| loss.code.to_string() == "onshape/pattern.default-missing"
+                    && loss.message.contains(reason)
+            ));
     }
 }
 
