@@ -11,6 +11,7 @@ use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{parallel, InlineSurface, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::math::Portable;
 use cadmpeg_ir::queries::state_view::StateChains;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Body, Face, Region, Shell};
@@ -158,6 +159,17 @@ pub(super) fn resolve(
     Ok(())
 }
 
+struct StateTables<'a, 'b> {
+    bodies: FastMap<&'a str, &'a Body>,
+    regions: &'b FastMap<&'a str, &'a Region>,
+    shells: &'b FastMap<&'a str, &'a Shell>,
+    faces: &'b FastMap<&'a str, &'a Face>,
+    face_order: Vec<&'a str>,
+    surfaces: FastMap<&'a str, &'a Surface>,
+    stored_faces: &'b FastMap<&'a str, Option<()>>,
+    stored_surfaces: &'b FastMap<&'a str, Option<()>>,
+}
+
 struct FaceState<'a> {
     bodies: FastMap<&'a str, &'a Body>,
     owners: cadmpeg_ir::topology::owners::BodyOwners<'a>,
@@ -169,29 +181,87 @@ struct FaceState<'a> {
 impl<'a> FaceState<'a> {
     #[cfg(test)]
     fn from_topology(topology: &'a Topology) -> Self {
-        let mut bodies =
-            FastMap::with_capacity_and_hasher(topology.bodies.len(), FastBuildHasher::default());
-        for body in &topology.bodies {
-            bodies.insert(body.id.as_str(), body);
-        }
-        let mut faces = Vec::with_capacity(topology.faces.len());
-        let mut face_unique =
-            FastMap::with_capacity_and_hasher(topology.faces.len(), FastBuildHasher::default());
+        let bodies = topology
+            .bodies
+            .iter()
+            .map(|body| (body.id.as_str(), body))
+            .collect();
+        let regions = topology
+            .regions
+            .iter()
+            .map(|region| (region.id.as_str(), region))
+            .collect();
+        let shells = topology
+            .shells
+            .iter()
+            .map(|shell| (shell.id.as_str(), shell))
+            .collect();
+        let mut faces = FastMap::with_hasher(FastBuildHasher::default());
+        let mut face_order = Vec::with_capacity(topology.faces.len());
+        let mut stored_faces = FastMap::default();
         for face in &topology.faces {
-            faces.push(face);
-            insert_unique(&mut face_unique, face.id.as_str(), face);
+            if faces.insert(face.id.as_str(), face).is_none() {
+                face_order.push(face.id.as_str());
+            }
+            insert_unique(&mut stored_faces, face.id.as_str(), ());
         }
-        let mut surfaces =
-            FastMap::with_capacity_and_hasher(topology.surfaces.len(), FastBuildHasher::default());
+        let mut surfaces = FastMap::with_hasher(FastBuildHasher::default());
+        let mut stored_surfaces = FastMap::default();
         for surface in &topology.surfaces {
-            insert_unique(&mut surfaces, surface.id.as_str(), surface);
+            surfaces.insert(surface.id.as_str(), surface);
+            insert_unique(&mut stored_surfaces, surface.id.as_str(), ());
         }
+        let tables = StateTables {
+            bodies,
+            regions: &regions,
+            shells: &shells,
+            faces: &faces,
+            face_order,
+            surfaces,
+            stored_faces: &stored_faces,
+            stored_surfaces: &stored_surfaces,
+        };
+        Self::build(tables)
+    }
+
+    fn build(tables: StateTables<'a, '_>) -> Self {
+        let StateTables {
+            bodies,
+            regions,
+            shells,
+            faces,
+            face_order,
+            surfaces,
+            stored_faces,
+            stored_surfaces,
+        } = tables;
+        let mut ordered_faces = Vec::with_capacity(faces.len());
+        let mut face_unique =
+            FastMap::with_capacity_and_hasher(faces.len(), FastBuildHasher::default());
+        for id in face_order {
+            if let Some(face) = faces.get(id).copied() {
+                let val = (stored_faces.get(id) != Some(&None)).then_some(face);
+                if face_unique.insert(id, val).is_none() {
+                    ordered_faces.push(face);
+                }
+            }
+        }
+        let mut surface_unique =
+            FastMap::with_capacity_and_hasher(surfaces.len(), FastBuildHasher::default());
+        for (id, surface) in surfaces {
+            let val = (stored_surfaces.get(id) != Some(&None)).then_some(surface);
+            surface_unique.insert(id, val);
+        }
+        let owners = cadmpeg_ir::topology::owners::BodyOwners::from_refs(
+            regions.values().copied(),
+            shells.values().copied(),
+        );
         Self {
             bodies,
-            owners: topology.body_owners(),
-            faces,
+            owners,
+            faces: ordered_faces,
             face_unique,
-            surfaces,
+            surfaces: surface_unique,
         }
     }
 
@@ -327,35 +397,16 @@ impl<'a> FaceStates<'a> {
             }
         }
 
-        let mut ordered_faces = Vec::with_capacity(faces.len());
-        let mut face_unique =
-            FastMap::with_capacity_and_hasher(faces.len(), FastBuildHasher::default());
-        for id in face_order {
-            if let Some(face) = faces.get(id).copied() {
-                let val = (stored_faces.get(id) != Some(&None)).then_some(face);
-                if face_unique.insert(id, val).is_none() {
-                    ordered_faces.push(face);
-                }
-            }
-        }
-        let mut surface_unique =
-            FastMap::with_capacity_and_hasher(surfaces.len(), FastBuildHasher::default());
-        for (id, surface) in surfaces {
-            let val = (stored_surfaces.get(id) != Some(&None)).then_some(surface);
-            surface_unique.insert(id, val);
-        }
-
-        let owners = cadmpeg_ir::topology::owners::BodyOwners::from_refs(
-            regions.values().copied(),
-            shells.values().copied(),
-        );
-        Some(FaceState {
+        Some(FaceState::build(StateTables {
             bodies,
-            owners,
-            faces: ordered_faces,
-            face_unique,
-            surfaces: surface_unique,
-        })
+            regions: &regions,
+            shells: &shells,
+            faces: &faces,
+            face_order,
+            surfaces,
+            stored_faces: &stored_faces,
+            stored_surfaces: &stored_surfaces,
+        }))
     }
 }
 
@@ -393,18 +444,9 @@ fn retain_resolved_witness_indexed(pick: &mut Picked, state: &FaceState<'_>, bod
                 return None;
             }
             let surface = (*state.surfaces.get(face.surface.as_str())?)?;
-            match surface.geometry.solved()? {
-                SolvedSurfaceGeometry::Plane(value) => Some(InlineSurface::Plane(*value)),
-                SolvedSurfaceGeometry::Cylinder(value) => Some(InlineSurface::Cylinder(*value)),
-                SolvedSurfaceGeometry::Cone(value) => Some(InlineSurface::Cone(*value)),
-                SolvedSurfaceGeometry::Sphere(value) => Some(InlineSurface::Sphere(*value)),
-                SolvedSurfaceGeometry::Torus(value) => Some(InlineSurface::Torus(*value)),
-                SolvedSurfaceGeometry::Nurbs(value) => Some(InlineSurface::Nurbs(value.clone())),
-                SolvedSurfaceGeometry::Polygonal(value) => {
-                    Some(InlineSurface::Polygonal(value.clone()))
-                }
-                _ => None,
-            }
+            let solved = surface.geometry.solved()?;
+            let flat = solved.flattened();
+            InlineSurface::from_solved(flat.as_deref().unwrap_or(solved))
         })
         .collect::<Option<Vec<_>>>();
     let Some(surfaces) = surfaces else {
@@ -482,8 +524,8 @@ fn resolve_pick_indexed(
             .surfaces
             .get(face.surface.as_str())
             .and_then(|slot| *slot)
-            .and_then(|surface| surface.geometry.solved())
-            .is_some_and(|surface| same_surface(witness, surface, tolerances));
+            .and_then(|surface| surface.geometry.solved()?.flattened())
+            .is_some_and(|surface| same_surface(witness, surface.as_ref(), tolerances));
         if matches {
             matching += 1;
             matched = Some(face.id.clone());
@@ -510,7 +552,7 @@ fn same_surface(
     tolerances: &Tolerances,
 ) -> bool {
     let linear = tolerances.linear.get();
-    let angular = tolerances.angular.get().sin();
+    let angular = tolerances.angular.get().portable_sin();
     match (witness, surface) {
         (InlineSurface::Cylinder(left), SolvedSurfaceGeometry::Cylinder(right)) => {
             (left.radius().get() - right.radius().get()).abs() <= linear

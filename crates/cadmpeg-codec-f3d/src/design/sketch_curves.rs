@@ -119,15 +119,12 @@ impl<'a> SketchCurveIndex<'a> {
         sketch: &SketchId,
         curve: &SketchCurveIdentity,
     ) -> SketchEntityId {
-        if self.shares_name(curve) {
-            cadmpeg_f3d_native::ids::neutral_sketch_record_id(sketch, curve.record_index)
-        } else {
-            cadmpeg_f3d_native::ids::neutral_sketch_curve_id(
-                sketch,
-                curve.primary_id.get(),
-                curve.secondary_id,
-            )
-        }
+        self.id_in(
+            sketch,
+            curve,
+            cadmpeg_f3d_native::ids::neutral_sketch_record_id,
+            cadmpeg_f3d_native::ids::neutral_sketch_curve_id,
+        )
     }
 
     pub(crate) fn spatial_entity_id(
@@ -135,14 +132,25 @@ impl<'a> SketchCurveIndex<'a> {
         sketch: &SpatialSketchId,
         curve: &SketchCurveIdentity,
     ) -> SpatialSketchEntityId {
+        self.id_in(
+            sketch,
+            curve,
+            cadmpeg_f3d_native::ids::neutral_spatial_sketch_record_id,
+            cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id,
+        )
+    }
+
+    fn id_in<S, T>(
+        &self,
+        sketch: &S,
+        curve: &SketchCurveIdentity,
+        record_id: fn(&S, u32) -> T,
+        curve_id: fn(&S, u64, u64) -> T,
+    ) -> T {
         if self.shares_name(curve) {
-            cadmpeg_f3d_native::ids::neutral_spatial_sketch_record_id(sketch, curve.record_index)
+            record_id(sketch, curve.record_index)
         } else {
-            cadmpeg_f3d_native::ids::neutral_spatial_sketch_curve_id(
-                sketch,
-                curve.primary_id.get(),
-                curve.secondary_id,
-            )
+            curve_id(sketch, curve.primary_id.get(), curve.secondary_id)
         }
     }
 

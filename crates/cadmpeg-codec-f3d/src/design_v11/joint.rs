@@ -100,6 +100,7 @@ pub(super) struct Places<'a> {
     placements: cadmpeg_ir::products::Placements<'a>,
     by_parent: KeyedOccurrences<'a>,
     by_definition: KeyedChildren<&'a ProductDefinitionId, usize>,
+    by_definition_native: KeyedChildren<&'a ProductDefinitionId, usize>,
 }
 
 pub(super) struct NamedPlace<'a> {
@@ -137,14 +138,18 @@ impl<'a> Places<'a> {
     ) -> Self {
         let parents = crate::tree::parent_ids(definitions, occurrences);
         let placements = cadmpeg_ir::products::Placements::new(definitions, occurrences);
+        let owned_entries: Vec<_> = occurrences
+            .iter()
+            .enumerate()
+            .filter_map(|(at, child)| Some((&placements.owner(&child.id)?.id, at, child)))
+            .collect();
         Self {
             occurrences,
             by_parent: keys.children(occurrences, &parents),
-            by_definition: keys.index(
-                occurrences
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(at, child)| Some((&placements.owner(&child.id)?.id, at, child))),
+            by_definition: keys.index(owned_entries.iter().copied()),
+            by_definition_native: keys.index_with(
+                crate::tree::operand_keys::KeyMode::NativeOnly,
+                owned_entries,
             ),
             parents,
             placements,
@@ -224,21 +229,28 @@ impl<'a> Places<'a> {
         Some(paths)
     }
 
+    pub(super) fn named_checked(
+        &self,
+        keys: &[DesignOccurrenceKey],
+        owner: &'a ProductDefinitionId,
+    ) -> Result<Option<NamedPlace<'a>>, &'a str> {
+        let mut named = NamedPlace::at(owner);
+        for key in keys {
+            match self.by_definition.step(&named.definition, key.as_str()) {
+                Some(Named::Child(child)) => named.enter(&self.occurrences[child]),
+                Some(Named::Shared) => return Err("ambiguous occurrence key"),
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(named))
+    }
+
     pub(super) fn named(
         &self,
         keys: &[DesignOccurrenceKey],
         owner: &'a ProductDefinitionId,
     ) -> Option<NamedPlace<'a>> {
-        let mut named = NamedPlace::at(owner);
-        for key in keys {
-            let Some(Named::Child(child)) =
-                self.by_definition.step(&named.definition, key.as_str())
-            else {
-                return None;
-            };
-            named.enter(&self.occurrences[child]);
-        }
-        Some(named)
+        self.named_checked(keys, owner).ok().flatten()
     }
 
     pub(super) fn named_since(
@@ -246,8 +258,10 @@ impl<'a> Places<'a> {
         keys: &[DesignOccurrenceKey],
         owner: &'a ProductDefinitionId,
     ) -> Option<NamedPlace<'a>> {
-        if let Some(named) = self.named(keys, owner) {
-            return Some(named);
+        match self.named_checked(keys, owner) {
+            Ok(Some(named)) => return Some(named),
+            Err(_) => return None,
+            Ok(None) => {}
         }
         let Some(Named::Child(last)) = self.by_definition.anywhere(keys.last()?.as_str()) else {
             return None;
@@ -334,22 +348,46 @@ impl<'a> Places<'a> {
         Some((descent.occurrence.clone(), rest))
     }
 
+    pub(super) fn below_with_mode<'k>(
+        &self,
+        start: &'a Occurrence,
+        keys: &'k [impl AsRef<str>],
+        mode: crate::tree::operand_keys::KeyMode,
+    ) -> (Vec<&'a Occurrence>, Option<&'k str>) {
+        let index = match mode {
+            crate::tree::operand_keys::KeyMode::NativeOnly => &self.by_definition_native,
+            crate::tree::operand_keys::KeyMode::NativeAndSegment => &self.by_definition,
+        };
+        let mut at = start;
+        let mut below = Vec::new();
+        let mut ambiguous = None;
+        for key in keys {
+            match index.step(&&at.prototype, key.as_ref()) {
+                Some(Named::Child(child)) => {
+                    at = &self.occurrences[child];
+                    below.push(at);
+                }
+                Some(Named::Shared) => {
+                    ambiguous = Some(key.as_ref());
+                    break;
+                }
+                None => break,
+            }
+        }
+        (below, ambiguous)
+    }
+
     pub(super) fn below(
         &self,
         start: &'a Occurrence,
         keys: &[impl AsRef<str>],
     ) -> Vec<&'a Occurrence> {
-        let mut at = start;
-        let mut below = Vec::new();
-        for key in keys {
-            let Some(Named::Child(child)) = self.by_definition.step(&&at.prototype, key.as_ref())
-            else {
-                break;
-            };
-            at = &self.occurrences[child];
-            below.push(at);
-        }
-        below
+        self.below_with_mode(
+            start,
+            keys,
+            crate::tree::operand_keys::KeyMode::NativeAndSegment,
+        )
+        .0
     }
 
     fn member_path(
@@ -424,8 +462,12 @@ impl<'a> Places<'a> {
             .occurrences
             .iter()
             .find(|occurrence| occurrence.id == *start)?;
-        let named = self.below(start_at, &keys);
-        if named.len() != keys.len() {
+        let (named, ambiguous) = self.below_with_mode(
+            start_at,
+            &keys,
+            crate::tree::operand_keys::KeyMode::NativeAndSegment,
+        );
+        if ambiguous.is_some() || named.len() != keys.len() {
             return None;
         }
         let mut chain = vec![start_at];

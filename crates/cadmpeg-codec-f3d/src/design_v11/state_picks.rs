@@ -566,8 +566,12 @@ fn walk_feature_in_scope(
     };
     walker.operation(&mut feature.definition.operation);
     let losses = &mut walked.losses;
-    for (code, reason) in std::mem::take(&mut walker.unresolved) {
-        losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
+    for (code, role, reason) in std::mem::take(&mut walker.unresolved) {
+        let mut note = code.note(format!("feature {}: {reason}.", feature.id));
+        if let Some(role) = role {
+            note = note.about(&feature.id).with_fields([role]);
+        }
+        losses.push(note);
     }
     for (code, reason) in std::mem::take(&mut walker.loft_losses) {
         losses.push(code.note(format!("feature {}: {reason}.", feature.id)));
@@ -3210,7 +3214,7 @@ struct FeatureWalker<'a, 'b> {
     marks: &'a mut Vec<Mark>,
     proven_roles: &'a mut BTreeSet<FeatureId>,
     given_up: &'a mut Vec<GivenUp>,
-    unresolved: Vec<(F3dLossCode, String)>,
+    unresolved: Vec<(F3dLossCode, Option<String>, String)>,
     loft_losses: Vec<(F3dLossCode, String)>,
 }
 
@@ -3262,6 +3266,7 @@ impl FeatureWalker<'_, '_> {
             };
             out.push((
                 code,
+                Some(role.to_owned()),
                 format!("its {role} pick {record} keeps its native identity: {reason}"),
             ));
         };
@@ -3295,6 +3300,7 @@ impl FeatureWalker<'_, '_> {
                 if terms.is_empty() && unbound > 0 {
                     out.push((
                         code,
+                        Some(role.to_owned()),
                         format!("{unbound} of the picks that its {role} group selects together name no entity of the state before the feature"),
                     ));
                 }
@@ -3349,6 +3355,7 @@ impl FeatureWalker<'_, '_> {
         self.unresolved.extend(charged.into_iter().map(|record| {
             (
                 F3dLossCode::FeatureExtrudeLimitFaceUnresolved,
+                Some(role.to_owned()),
                 format!("its {role} pick {record} states no witness geometry: its face is outside the input state and lacks a name of its recipe"),
             )
         }));

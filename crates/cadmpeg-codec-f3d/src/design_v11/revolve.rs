@@ -15,7 +15,7 @@ use cadmpeg_ir::scalar::{Angle, NonZeroAngle};
 use cadmpeg_ir::Exactness;
 
 use super::body::{output, Source};
-use super::extrude::{body_form, plane, profile, profile_place, targets};
+use super::extrude::{body_form, profile, profile_place, targets, travel_plane};
 use super::read::Read;
 use crate::loss::F3dLossCode;
 use cadmpeg_f3d_native::records::feature::path_features::{
@@ -188,25 +188,9 @@ fn span(
     Span::between(start, end)
 }
 
-fn assume_work_plane(group: Option<&DesignConstructionOperandGroup>, source: &mut Source<'_>) {
-    let work_plane = group
-        .and_then(|group| group.members().first())
-        .and_then(|member| source.read.named_work_plane(source.scope, member.value));
-    if let Some(work_plane) = work_plane {
-        source.assume(
-            F3dLossCode::FeatureRevolvePlaneWorkPlaneAssumed,
-            format_args!(
-                "the target plane is read from work plane scope {}, which the identity of its selection names (DR-400)",
-                work_plane.record_index
-            ),
-        );
-    }
-}
-
 fn target(record: u32, source: &mut Source<'_>) -> Limit<Angle> {
     let group = source.read.group_at(source.scope, record);
-    if let Some(plane) = group.and_then(|group| plane(group, TARGET, source)) {
-        assume_work_plane(group, source);
+    if let Some(plane) = group.and_then(|group| travel_plane(group, TARGET, source)) {
         return Limit::ToPlane(plane);
     }
     Limit::ToGeometry {

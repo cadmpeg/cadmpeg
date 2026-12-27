@@ -42,3 +42,61 @@ fn unread_pins_keep_their_registered_entity_ids() {
     let empty = pins(&mut ir, &Records::default(), &mut losses);
     assert!(empty.unread.is_empty());
 }
+
+#[test]
+fn target_of_refuses_ambiguous_key_and_neutral_only_continuation() {
+    use crate::tree::operand_keys::{KeyMode, OperandKeys};
+    use cadmpeg_f3d_native::records::feature::assembly_features::{
+        DesignComponentOccurrence, DesignComponentOccurrenceWire,
+    };
+    use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+    use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
+
+    const STREAM: &str = "f3d:Design/BulkStream.dat";
+    let root_id = ProductDefinitionId::mint("f3d:model:def#root").unwrap();
+    let sub_id = ProductDefinitionId::mint("f3d:model:def#sub").unwrap();
+    let leaf_id = ProductDefinitionId::mint("f3d:model:def#leaf").unwrap();
+    let occ_start = OccurrenceId::mint("f3d:model:occ#start").unwrap();
+    let occ_a = OccurrenceId::mint("f3d:model:occ#alpha").unwrap();
+    let occ_b = OccurrenceId::mint("f3d:model:occ#beta").unwrap();
+    let mut root = ProductDefinition::root(root_id.clone(), ExternalDocument::default());
+    root.occurrences = vec![occ_start.clone()];
+    let mut sub = ProductDefinition::new(sub_id.clone(), cadmpeg_ir::products::Storage::Embedded);
+    sub.occurrences = vec![occ_a.clone(), occ_b.clone()];
+    let leaf = ProductDefinition::new(leaf_id.clone(), cadmpeg_ir::products::Storage::Embedded);
+    let defs = [root, sub, leaf];
+    let carrier = |idx: u32, guid: &str| {
+        DesignComponentOccurrence::try_from(DesignComponentOccurrenceWire {
+            id: format!("{STREAM}:component-occurrence#{idx}"),
+            record_index: idx,
+            occurrence_guid: guid.to_owned(),
+            ..Default::default()
+        })
+        .unwrap()
+    };
+    let carriers = [
+        carrier(1, "START-KEY"),
+        carrier(2, "DUP-KEY"),
+        carrier(3, "dup-key"),
+    ];
+    let mut occs = [
+        Occurrence::new(occ_start.clone(), sub_id.clone(), None),
+        Occurrence::new(occ_a, leaf_id.clone(), None),
+        Occurrence::new(occ_b, leaf_id, None),
+    ];
+    for (occ, c) in occs.iter_mut().zip(&carriers) {
+        occ.native_ref = cadmpeg_ir::native::native_record_id(c.id.clone());
+    }
+    let keys = OperandKeys::new(&carriers, &[], &[]);
+    let places = Places::new(&defs, &occs, &keys);
+    let paths = LocalOccurrencePaths::new(&carriers, &[], &defs, &occs, &[]);
+
+    let dup_chain = vec!["start-key".to_owned(), "DUP-KEY".to_owned()];
+    assert!(Target::of(&paths, &places, Some(&root_id), STREAM, &dup_chain).is_none());
+
+    let neutral_chain = vec!["start-key".to_owned(), "alpha".to_owned()];
+    let (named, ambiguous) =
+        places.below_with_mode(&occs[0], &neutral_chain[1..], KeyMode::NativeOnly);
+    assert!(named.is_empty());
+    assert!(ambiguous.is_none());
+}

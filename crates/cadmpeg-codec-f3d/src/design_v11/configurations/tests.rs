@@ -14,7 +14,7 @@ use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::{evaluations, resolved};
+use super::{parameter_values, resolved, ParameterValueSource};
 
 fn id(name: &str) -> ParameterId {
     ParameterId::mint(format!("test:values:parameter#{name}")).unwrap()
@@ -83,9 +83,15 @@ fn evaluated(
         .iter()
         .map(|parameter| (&parameter.id, parameter))
         .collect();
-    evaluations(overrides, &scoped, parameters, &[])
-        .get(&id(name))
-        .cloned()
+    parameter_values(
+        overrides,
+        &scoped,
+        parameters,
+        &[],
+        ParameterValueSource::EvaluatedOnly,
+    )
+    .get(&id(name))
+    .cloned()
 }
 
 #[test]

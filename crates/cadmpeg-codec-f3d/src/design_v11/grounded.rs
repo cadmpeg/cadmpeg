@@ -285,7 +285,11 @@ impl<'k> Target<'k> {
             .iter()
             .find(|occurrence| occurrence.id == start)?;
         let (_, rest) = keys.split_at(consumed);
-        let named = places.below(start, rest);
+        let (named, ambiguous) =
+            places.below_with_mode(start, rest, crate::tree::operand_keys::KeyMode::NativeOnly);
+        if ambiguous.is_some() {
+            return None;
+        }
         let mut occurrence = start;
         let mut path = scope.and_then(|scope| places.path(&start.id, scope));
         let mut linked = false;

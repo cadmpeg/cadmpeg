@@ -93,9 +93,6 @@ impl Inserted<'_> {
             Ok(tools) => tools,
             Err(reason) => return Some(unbound(reason)),
         };
-        for (pick, tool) in picks.iter_mut().zip(&tools) {
-            pick.context = Some(tool.context.clone());
-        }
         let stray = tools.iter().find(|tool| {
             !self
                 .current
@@ -109,6 +106,7 @@ impl Inserted<'_> {
             )));
         }
         for (pick, tool) in picks.iter_mut().zip(&tools) {
+            pick.context = Some(tool.context.clone());
             pick.resolved = Some(vec![EntityRef::Body(tool.body.clone())]);
         }
         let bound = tools

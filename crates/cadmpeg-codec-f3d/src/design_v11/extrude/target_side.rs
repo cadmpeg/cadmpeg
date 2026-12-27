@@ -188,9 +188,51 @@ impl<'a, 'b> Heights<'a, 'b> {
     }
 
     fn between(&self, [first, second]: [Option<&Group>; 2]) -> Option<(Order, bool)> {
-        let (first, second) = (self.target(first, 0)?, self.target(second, 1)?);
-        let order = Order::of([first[1], second[1]])?;
-        Some((order, Order::of([first[0], second[0]]) != Some(order)))
+        if let (Some(first), Some(second)) = (self.target(first, 0), self.target(second, 1)) {
+            let order = Order::of([first[1], second[1]])?;
+            return Some((order, Order::of([first[0], second[0]]) != Some(order)));
+        }
+        self.inclined_between([first, second])
+    }
+
+    fn inclined_between(&self, [first, second]: [Option<&Group>; 2]) -> Option<(Order, bool)> {
+        let (frame, curves) = self.source.read.profile_curves(self.source.scope)?;
+        let form = |group: Option<&Group>, side: usize| -> Option<[LinearForm; 2]> {
+            if let Some(places) = self.target(group, side) {
+                return Some(places.map(|constant| LinearForm {
+                    constant,
+                    slope: [0.0; 2],
+                }));
+            }
+            let (at, facing) = limit_plane(self.present(group)?, self.source)?;
+            let along = facing.dot(self.normal);
+            let height =
+                LinearForm::along_to_plane(frame, self.normal, (at, facing), EPS_PARALLEL)?;
+            let offset = self.offset(side)?;
+            Some([0.0, offset].map(|offset| LinearForm {
+                constant: height.constant + offset / along - self.start,
+                slope: height.slope,
+            }))
+        };
+        let order_of = |first: LinearForm, second: LinearForm| -> Option<Order> {
+            let first_side = Side::of(first.range_over(curves)?, EPS_TRAVEL_MM).positive()?;
+            let second_side = Side::of(second.range_over(curves)?, EPS_TRAVEL_MM).positive()?;
+            let diff = Side::of((first - second).range_over(curves)?, EPS_TRAVEL_MM).positive()?;
+            let (reversed, last, same) = match (first_side, second_side) {
+                (true, true) => (false, usize::from(!diff), true),
+                (false, false) => (true, usize::from(diff), true),
+                (true, false) => (false, 0, false),
+                (false, true) => (true, 0, false),
+            };
+            Some(Order {
+                reversed,
+                last,
+                same,
+            })
+        };
+        let (first, second) = (form(first, 0)?, form(second, 1)?);
+        let order = order_of(first[1], second[1])?;
+        Some((order, order_of(first[0], second[0]) != Some(order)))
     }
 
     fn on_side(&self, reversed: bool, group: Option<&Group>, side: usize) -> bool {
@@ -245,7 +287,10 @@ impl<'a, 'b> Heights<'a, 'b> {
         };
         let along = facing.dot(self.normal);
         let bare = at.vector_from(self.origin).dot(self.normal) - self.start;
-        (1.0 - along.abs() <= EPS_PARALLEL).then(|| [bare, bare + along.signum() * offset])
+        let parallel =
+            crate::design::face_resolve::parallel_vectors(facing, self.normal, EPS_PARALLEL)
+                .is_some();
+        parallel.then(|| [bare, bare + along.signum() * offset])
     }
 }
 
@@ -267,10 +312,16 @@ pub(super) fn facing(
     group: &Group,
     prologue: DesignExtrudePrologue,
     source: &Source<'_>,
-) -> Option<f64> {
+) -> Option<(f64, bool)> {
     let (_, normal) = limit_plane(group, source)?;
     let (_, profile) = profile_plane(prologue, source)?;
-    Some(normal.dot(profile)).filter(|cosine| cosine.abs() > EPS_PARALLEL)
+    let cosine = normal.dot(profile);
+    if cosine.abs() <= EPS_PARALLEL {
+        return None;
+    }
+    let parallel =
+        crate::design::face_resolve::parallel_vectors(normal, profile, EPS_PARALLEL).is_some();
+    Some((cosine, parallel))
 }
 
 fn stored(measure: Option<&Measure>, role: &'static str, source: &Source<'_>) -> Option<f64> {

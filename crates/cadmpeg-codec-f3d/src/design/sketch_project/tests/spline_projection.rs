@@ -220,7 +220,7 @@ fn invalid_spatial_spline_degrades_to_native_entity() {
     };
     let bad = SketchNurbsGeometry::from_checked_parts(
         3,
-        1.0e-3,
+        cadmpeg_ir::scalar::NonNegativeLength::new(1.0e-3).unwrap(),
         vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
         SketchNurbsPoles::from_checked_points(
             vec![

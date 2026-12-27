@@ -75,11 +75,18 @@ pub(super) fn thicken(
     let boolean = stored.map(|stored| match stored.boolean {
         None => Boolean::NewBody,
         Some(boolean) => Boolean::Apply {
-            op: match boolean.operation {
-                DesignThickenBooleanOperation::Join => BooleanOp::Join,
-                DesignThickenBooleanOperation::Cut => BooleanOp::Cut,
-                DesignThickenBooleanOperation::Intersect => BooleanOp::Intersect,
-            },
+            op: super::body::boolean_op(match boolean.operation {
+                DesignThickenBooleanOperation::Join => {
+                    cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation::Join
+                }
+                DesignThickenBooleanOperation::Cut => {
+                    cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation::Cut
+                }
+                DesignThickenBooleanOperation::Intersect => {
+                    cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation::Intersect
+                }
+            })
+            .expect("apply operation"),
             targets: Some(Targets::Selected(
                 source.listed([boolean.target_group_record_index], "the target bodies"),
             )),

@@ -203,18 +203,21 @@ fn an_open_chain_is_open_in_any_order_and_sense_of_its_curves() {
 
 #[test]
 fn closed_loop_with_ellipse_arc_is_not_open() {
-    let major_axis = cadmpeg_ir::units::UnitVector2::new(cadmpeg_ir::math::Vector2::new(1.0, 0.0))
-        .expect("major axis");
+    let major = cadmpeg_ir::units::UnitVector2::new([1.0, 0.0]).expect("major axis");
     let ellipse_arc = PlanarCurve::Ellipse {
         center: at(0.0, 0.0),
-        major_axis,
-        major_radius: cadmpeg_ir::scalar::PositiveLength::new(2.0).unwrap(),
-        minor_radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
-        start: Some(cadmpeg_ir::scalar::Angle::new(0.0).unwrap()),
-        end: Some(cadmpeg_ir::scalar::Angle::new(std::f64::consts::PI).unwrap()),
+        major,
+        radii: [
+            cadmpeg_ir::scalar::PositiveLength::new(2.0).unwrap(),
+            cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
+        ],
+        range: Some([
+            cadmpeg_ir::scalar::Angle::new(0.0).unwrap(),
+            cadmpeg_ir::scalar::Angle::new(std::f64::consts::PI).unwrap(),
+        ]),
     };
     let closing = line([-2.0, 0.0], [2.0, 0.0]);
-    assert_eq!(open(&[ellipse_arc, closing]), Some(false));
+    assert_eq!(is_open(&[&ellipse_arc, &closing]), Some(false));
 }
 
 #[test]

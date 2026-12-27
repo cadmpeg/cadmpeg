@@ -473,9 +473,15 @@ fn transformed_plane_surface_retains_flattened_witness() {
     )
     .unwrap();
     let placed = SolvedSurfaceGeometry::Transformed(
-        cadmpeg_ir::geometry::TransformedSurface::try_new(
-            SolvedSurfaceGeometry::Plane(plane),
-            cadmpeg_ir::transform::Transform::from_translation(Vector3::new(0.0, 0.0, 4.0)),
+        cadmpeg_ir::geometry::PlacedSurface::try_new(
+            Box::new(SolvedSurfaceGeometry::Plane(plane)),
+            cadmpeg_ir::transform::Transform::from_matrix([
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 4.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ])
+            .unwrap(),
         )
         .unwrap(),
     );
