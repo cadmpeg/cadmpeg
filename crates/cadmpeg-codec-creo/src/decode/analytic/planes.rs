@@ -878,16 +878,16 @@ fn fc05_reference_cylinder(
     legacy: super::equations::CylinderEquation,
 ) -> Option<super::equations::CylinderEquation> {
     let mut curve_ids = BTreeSet::new();
-    for curve_id in
-        scan.curves
-            .fc05_circles
-            .iter()
-            .filter(|circle| {
-                scan.curves.topology_rows.iter().any(|topology| {
-                    topology.id == circle.curve_id && topology.bounds_face(cylinder_id)
-                })
-            })
-            .map(|circle| circle.curve_id)
+    for curve_id in scan
+        .curves
+        .fc05_circles
+        .iter()
+        .filter(|circle| {
+            scan.curves
+                .topology_row(circle.curve_id)
+                .is_some_and(|topology| topology.bounds_face(cylinder_id))
+        })
+        .map(|circle| circle.curve_id)
     {
         curve_ids.insert(curve_id);
     }

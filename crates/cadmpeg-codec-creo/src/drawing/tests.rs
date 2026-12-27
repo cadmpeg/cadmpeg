@@ -214,7 +214,14 @@ fn decode_drawing_transfers_sheet_template_and_excludes_internal_parts() {
     let scanned = scan.drawing.as_ref().expect("drawing scan");
     assert_eq!(scanned.sheets.len(), 1);
     assert_eq!(scanned.referenced_models.len(), 2);
-    assert_eq!(scanned.total_declared_views(), Some(3));
+    assert_eq!(
+        scanned
+            .view_arrays
+            .iter()
+            .map(|array| array.declared)
+            .collect::<Vec<_>>(),
+        [3]
+    );
     assert_eq!(
         scanned.view_arrays[0]
             .first_view

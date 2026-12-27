@@ -119,8 +119,8 @@ fn component_rows_place_external_children_under_the_root() {
     assert_eq!(
         loss_messages(&result, CreoLossCode::AssemblyComponentsExternal),
         [
-            "3 component occurrence(s) reference 2 external model file(s); \
-          the referenced files are not opened"
+            "Component occurrences reference external model files, which are not opened: \
+             PART_A.prt, SUBASM.asm"
         ]
     );
     assert_eq!(
@@ -166,8 +166,11 @@ fn config_names_record_occurrence_configurations_without_renaming_components() {
     assert_eq!(configurations, ["CONFIG_A", "CONFIG_B"]);
     assert_eq!(
         loss_messages(&result, CreoLossCode::AssemblyConfigurationNameAssumed),
-        ["2 component occurrence(s) carry a ConfigName attribute; \
-             it is read as the prototype's family-table configuration name"]
+        [
+            "The ConfigName attribute of these component occurrences is read as the family-table \
+             configuration name of the prototype: creo:model:occurrence#member-42, \
+             creo:model:occurrence#member-2576"
+        ]
     );
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
@@ -482,12 +485,16 @@ fn a_family_instance_row_has_an_unresolved_prototype() {
                         && definition.unstated == Some(cadmpeg_ir::topology::Unstated::Members)
                 })
         })
-        .count();
-    assert_eq!(unresolved, 1);
-    assert_eq!(
-        loss_messages(&result, CreoLossCode::AssemblyMemberReferenceUnresolved).len(),
-        1
-    );
+        .map(|occurrence| occurrence.id.as_str())
+        .collect::<Vec<_>>();
+    let [unresolved] = unresolved.as_slice() else {
+        panic!("{unresolved:?}");
+    };
+    let losses = loss_messages(&result, CreoLossCode::AssemblyMemberReferenceUnresolved);
+    let [loss] = losses.as_slice() else {
+        panic!("{losses:?}");
+    };
+    assert!(loss.ends_with(&format!(": {unresolved}")), "{loss}");
 }
 
 fn charges(result: &EditableDecodeResult) -> Vec<String> {

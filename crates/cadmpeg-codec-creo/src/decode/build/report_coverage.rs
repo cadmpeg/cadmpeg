@@ -308,35 +308,23 @@ pub(super) fn push_undecoded_row_losses(
 
 pub(super) fn push_configuration_driver_loss(
     losses: &mut Vec<LossNote>,
-    coverage: &cadmpeg_ir::report::decode::Coverage,
-) -> Result<(), CodecError> {
-    let unresolved_configuration_driver_tables = coverage_count(
-        coverage,
-        "decoded_configuration_driver_table_reference_count",
-    )
-    .checked_sub(coverage_count(
-        coverage,
-        "transferred_configuration_driver_table_count",
-    ))
-    .ok_or_else(|| CodecError::malformed("transferred driver count exceeds decoded count"))?;
-    if unresolved_configuration_driver_tables != 0 {
+    table: Option<crate::container::FamilyTableRecord>,
+) {
+    if let Some(crate::container::FamilyTablePointer::Entity(id)) = table.map(|row| row.pointer) {
         push_report_loss(
             losses,
             CreoLossCode::ConfigurationDriverUnresolved,
             format_args!(
-                "{unresolved_configuration_driver_tables} referenced configuration driver \
-             table(s) retain unresolved traversal and row semantics."
+                "The referenced configuration driver table retains unresolved traversal and row \
+                 semantics: entity {id}"
             ),
         );
     }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        give_up_unread_section_rows, push_configuration_driver_loss, push_undecoded_row_losses,
-    };
+    use super::{give_up_unread_section_rows, push_undecoded_row_losses};
     use crate::feature::definitions::{
         DefinitionIdentity, FeatureDefinition, FeatureRelationTable, FeatureSolverTableHeader,
         FeatureVariableTable, SolverSubtable,
@@ -457,23 +445,6 @@ mod tests {
             assert_eq!(retained.data(), Some(&body[start..end]));
         }
         assert_eq!(fidelity.retained_records().len(), expected.len());
-    }
-
-    #[track_caller]
-    fn assert_count_above_decoded_refused(key: cadmpeg_ir::report::decode::CoverageKey) {
-        let mut coverage = cadmpeg_ir::report::decode::Coverage::default();
-        coverage.record(key, 1);
-        assert!(matches!(
-            push_configuration_driver_loss(&mut Vec::new(), &coverage),
-            Err(CodecError::Malformed(_))
-        ));
-    }
-
-    #[test]
-    fn driver_coverage_refuses_transferred_count_above_decoded() {
-        assert_count_above_decoded_refused(
-            crate::coverage::TRANSFERRED_CONFIGURATION_DRIVER_TABLE_COUNT,
-        );
     }
 
     #[test]

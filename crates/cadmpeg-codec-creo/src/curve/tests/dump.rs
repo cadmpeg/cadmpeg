@@ -45,8 +45,8 @@ fn decode_reports_a_doubling_relation_string_at_the_text_cap() {
     assert_eq!(
         capped,
         [
-            "1 curve-equation relation condition(s) or assignment(s) have no value: their \
-             string text exceeded MAX_RELATION_EXPRESSION_TEXT_BYTES."
+            "Relation conditions or assignments of these curve equations have no value because \
+             their string text exceeded MAX_RELATION_EXPRESSION_TEXT_BYTES: 7"
         ]
     );
 }

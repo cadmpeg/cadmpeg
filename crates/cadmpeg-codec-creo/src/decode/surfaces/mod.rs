@@ -437,12 +437,7 @@ pub(super) fn transfer_fc05_cap_circles(
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<(), cadmpeg_core::CodecError> {
     for circle in &scan.curves.fc05_circles {
-        let Some(topology) = crate::uniqueness::exactly_one(
-            scan.curves
-                .topology_rows
-                .iter()
-                .filter(|row| row.id == circle.curve_id),
-        ) else {
+        let Some(topology) = scan.curves.topology_row(circle.curve_id) else {
             continue;
         };
         let cap_plane =

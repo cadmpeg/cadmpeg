@@ -354,121 +354,89 @@ pub(super) fn coverage_count(coverage: &cadmpeg_ir::report::decode::Coverage, ke
     coverage.get(key).copied().unwrap_or(0)
 }
 
-fn legacy_type_count(
-    coverage: &cadmpeg_ir::report::decode::Coverage,
-    prefix: &str,
-    type_code: u8,
-    suffix: &str,
-) -> usize {
-    coverage
-        .iter()
-        .find_map(|(key, count)| {
-            let stored_type = key
-                .strip_prefix(prefix)?
-                .strip_suffix(suffix)?
-                .parse::<u8>()
-                .ok()?;
-            (stored_type == type_code).then_some(*count)
-        })
-        .unwrap_or(0)
-}
-
-pub(super) fn push_legacy_value_losses(
-    losses: &mut Vec<LossNote>,
-    coverage: &cadmpeg_ir::report::decode::Coverage,
-    unresolved_string_array_rows: usize,
-) {
-    for type_code in [3u8, 4] {
-        let undecoded = legacy_type_count(
-            coverage,
-            "undecoded_legacy_type_",
-            type_code,
-            "_encoding_count",
-        );
-        if undecoded != 0 {
-            push_report_loss(
-                losses,
+/// Names the legacy records and the triangle strips that keep their bytes without a full reading.
+pub(super) fn push_partial_record_losses(losses: &mut Vec<LossNote>, scan: &ContainerScan) {
+    use crate::legacy::{serialized_object_node_id, LegacyCode, ObjectRecord, ValueRecord};
+    fn ids<'a, K: LegacyCode + 'a>(
+        records: impl Iterator<Item = &'a ValueRecord<K>>,
+    ) -> Vec<String> {
+        records.map(|record| record.id().to_string()).collect()
+    }
+    fn object_ids<'a>(records: impl Iterator<Item = &'a ObjectRecord>) -> Vec<String> {
+        records
+            .map(|record| serialized_object_node_id(record.offset).to_string())
+            .collect()
+    }
+    if let Some(legacy) = scan.framing.layout.legacy_ascii() {
+        let values = &legacy.persistence;
+        let mut byte_strings = ids(values
+            .type_3_values
+            .rows
+            .iter()
+            .filter(|record| record.payload.undecoded_encoding_count() != 0));
+        byte_strings.extend(ids(values
+            .type_4_values
+            .rows
+            .iter()
+            .filter(|record| record.payload.undecoded_encoding_count() != 0)));
+        for (code, text, names) in [
+            (
                 CreoLossCode::LegacyByteStringEncodingRetained,
-                format_args!(
-                    "{undecoded} legacy type-{type_code} byte-string value(s) retain exact \
-                 source bytes because their character encoding is not UTF-8."
-                ),
-            );
+                "Legacy byte-string values retain exact source bytes because their character \
+                 encoding is not UTF-8",
+                byte_strings,
+            ),
+            (
+                CreoLossCode::LegacyObjectArrayIncomplete,
+                "Legacy object arrays have a direct element count that differs from their \
+                 declared extents",
+                object_ids(values.incomplete_object_arrays()),
+            ),
+            (
+                CreoLossCode::LegacyObjectPayloadUndefined,
+                "Legacy object rows use an undefined payload form",
+                object_ids(values.unresolved_objects()),
+            ),
+            (
+                CreoLossCode::LegacyStringArrayIncomplete,
+                "Legacy string arrays have a direct element count that differs from their first \
+                 extent",
+                ids(values.incomplete_string_arrays()),
+            ),
+            (
+                CreoLossCode::LegacyStringContinuationUndefined,
+                "Rows of these legacy string arrays use an undefined continuation form",
+                ids(values
+                    .string_values
+                    .iter()
+                    .filter(|record| record.payload.unread_continuation_count() != 0)),
+            ),
+            (
+                CreoLossCode::LegacyStringEncodingRetained,
+                "Elements of these legacy string values retain exact source bytes because their \
+                 character encoding is not UTF-8",
+                ids(values
+                    .string_values
+                    .iter()
+                    .filter(|record| record.payload.undecoded_encoding_count() != 0)),
+            ),
+        ] {
+            losses.extend(code.notes_naming(text, &names));
         }
     }
-    let incomplete_legacy_object_arrays =
-        coverage_count(coverage, "incomplete_legacy_object_array_count");
-    if incomplete_legacy_object_arrays != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::LegacyObjectArrayIncomplete,
-            format_args!(
-                "{incomplete_legacy_object_arrays} legacy type-0 object array(s) have a direct \
-             element count that differs from their declared extents."
-            ),
-        );
-    }
-    let unresolved_legacy_objects =
-        coverage_count(coverage, "unresolved_legacy_object_value_count");
-    if unresolved_legacy_objects != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::LegacyObjectPayloadUndefined,
-            format_args!(
-                "{unresolved_legacy_objects} legacy type-0 value row(s) use an undefined object \
-             payload form."
-            ),
-        );
-    }
-    let incomplete_legacy_string_arrays =
-        coverage_count(coverage, "incomplete_legacy_string_array_count");
-    if incomplete_legacy_string_arrays != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::LegacyStringArrayIncomplete,
-            format_args!(
-                "{incomplete_legacy_string_arrays} legacy type-10 string array(s) have a direct \
-             element count that differs from their first extent."
-            ),
-        );
-    }
-    if unresolved_string_array_rows != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::LegacyStringContinuationUndefined,
-            format_args!(
-                "{unresolved_string_array_rows} legacy type-10 array row(s) use an undefined \
-             continuation form."
-            ),
-        );
-    }
-    let undecoded_legacy_string_encodings =
-        coverage_count(coverage, "undecoded_legacy_string_encoding_count");
-    if undecoded_legacy_string_encodings != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::LegacyStringEncodingRetained,
-            format_args!(
-                "{undecoded_legacy_string_encodings} legacy type-10 string element(s) retain \
-             exact source bytes because their character encoding is not UTF-8."
-            ),
-        );
-    }
-
-    let conflicting_triangle_strip_representations = coverage_count(
-        coverage,
-        "conflicting_primitive_triangle_strip_representation_count",
+    let strips = scan
+        .primitives
+        .conflicting_triangle_strips
+        .iter()
+        .map(|offset| format!("SolidPrimdata byte {offset}"))
+        .collect::<Vec<_>>();
+    losses.extend(
+        CreoLossCode::TriangleStripRepresentationConflict.notes_naming(
+            "Primitive triangle-strip records contain complete position representations that \
+             disagree",
+            &strips,
+        ),
     );
-    if conflicting_triangle_strip_representations != 0 {
-        push_report_loss(
-            losses,
-            CreoLossCode::TriangleStripRepresentationConflict,
-            format_args!(
-                "{conflicting_triangle_strip_representations} primitive triangle-strip record(s) \
-             contain complete position representations that disagree."
-            ),
-        );
-    }
 }
 
 /// One give-up per legacy value row that forms no record. Rows kept with a
@@ -1048,19 +1016,6 @@ pub(super) fn push_carrier_transfer_notes(
     }
 }
 
-fn unstatable_vertex_orbit_note(orbits: &[crate::topology::HalfEdgeId]) -> Option<LossNote> {
-    let first = orbits.first()?;
-    let count = orbits.len();
-    Some(
-        CreoLossCode::TopologyVertexIdentifierUnstatable.note(format!(
-            "{count} half-edge orbit(s) lie past the one-based topological vertex identifier \
-                 width, so they state no vertex and their half-edges carry no incidence. The first \
-                 is the orbit at half-edge curve {} side {}.",
-            first.curve_id, first.side,
-        )),
-    )
-}
-
 pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &ContainerScan) {
     struct CurveExpressionTransfer(usize);
     impl std::fmt::Display for CurveExpressionTransfer {
@@ -1084,9 +1039,20 @@ pub(super) fn push_structural_layer_notes(losses: &mut Vec<LossNote>, scan: &Con
         }
     }
 
-    if let Some(note) = unstatable_vertex_orbit_note(&scan.topology.unstatable_vertex_orbits) {
-        losses.push(note);
-    }
+    let orbits = scan
+        .topology
+        .unstatable_vertex_orbits
+        .iter()
+        .map(|orbit| format!("curve {} side {}", orbit.curve_id, orbit.side))
+        .collect::<Vec<_>>();
+    losses.extend(
+        CreoLossCode::TopologyVertexIdentifierUnstatable.notes_naming(
+            "The vertex orbits that start at these half-edges lie past the one-based topological \
+             vertex identifier width, so they state no vertex and their half-edges carry no \
+             incidence",
+            &orbits,
+        ),
+    );
     for refusal in scan
         .surfaces
         .prototype_field_refusals

@@ -411,11 +411,22 @@ fn transfers_a_second_composite_segment_from_its_display_value() {
     let result = crate::CreoCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .expect("decode synthetic part");
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == crate::loss::CreoLossCode::PmiAttributeUnitAssumed.kind()));
+    for (code, record) in [
+        (
+            crate::loss::CreoLossCode::PmiAttributeUnitAssumed,
+            "PTC_GTOL_PRIMARY_TOL",
+        ),
+        (
+            crate::loss::CreoLossCode::PmiTextMagnitudeInferred,
+            "creo:annotation:pmi#3:1:segment2",
+        ),
+    ] {
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code == code.kind() && loss.message.contains(record)));
+    }
     let values: Vec<_> = result
         .ir()
         .model

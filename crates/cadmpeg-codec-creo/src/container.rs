@@ -343,7 +343,7 @@ pub(crate) struct PrimitiveScan {
     pub(crate) double_xar_tables: Vec<ModelDoubleXarTable>,
     pub(crate) scalar_arrays: Vec<PrimitiveScalarArray>,
     pub(crate) triangle_strips: Vec<PrimitiveTriangleStrip>,
-    pub(crate) conflicting_triangle_strip_representation_count: usize,
+    pub(crate) conflicting_triangle_strips: Vec<usize>,
 }
 
 pub(crate) struct ReferenceScan {
@@ -428,6 +428,11 @@ pub(crate) struct CurveScan {
 }
 
 impl CurveScan {
+    /// The only visible topology row with `id`; an id on two rows names neither.
+    pub(crate) fn topology_row(&self, id: u32) -> Option<&CurveTopologyRow> {
+        crate::uniqueness::exactly_one(self.topology_rows.iter().filter(|row| row.id == id))
+    }
+
     pub(crate) fn joined_topology_rows(&self) -> impl Iterator<Item = &CurveTopologyRow> {
         self.topology_rows
             .iter()
@@ -3529,7 +3534,7 @@ fn scan_primitives(
     let mut double_xar_tables = Vec::new();
     let mut primitive_scalar_arrays = Vec::new();
     let mut primitive_triangle_strips = Vec::new();
-    let mut conflicting_triangle_strip_representation_count = 0usize;
+    let mut conflicting_triangle_strips = Vec::new();
     let mut primitive_namespace_seen = false;
     for section in expanded_sections {
         let tables = crate::double_xar::tables(ctx, &section.name, &section.data)?;
@@ -3554,15 +3559,14 @@ fn scan_primitives(
             primitive_scalar_arrays.extend(arrays);
             let scan = primdata::triangle_strips(&section.data);
             primitive_triangle_strips.extend(scan.strips);
-            conflicting_triangle_strip_representation_count +=
-                scan.conflicting_representation_count;
+            conflicting_triangle_strips.extend(scan.conflicting);
         }
     }
     Ok(PrimitiveScan {
         double_xar_tables,
         scalar_arrays: primitive_scalar_arrays,
         triangle_strips: primitive_triangle_strips,
-        conflicting_triangle_strip_representation_count,
+        conflicting_triangle_strips,
     })
 }
 

@@ -681,7 +681,7 @@ pub(in crate::decode) fn report_non_visible_carriers(
     if count > 0 {
         transfer_losses.push(
             crate::loss::CreoLossCode::NonVisibleCarrierVisibilityNotStated.note(format!(
-                "{count} surface carrier(s) of the non-visible geometry namespace state their visibility only in their source object id"
+                "{count} surface carrier(s) of the non-visible geometry namespace state their visibility only in their source object id, which starts with {prefix}"
             )),
         );
     }
