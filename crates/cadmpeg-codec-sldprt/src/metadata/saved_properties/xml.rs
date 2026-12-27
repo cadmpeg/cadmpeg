@@ -4,7 +4,6 @@
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::AttributeValue;
-use std::borrow::Cow;
 
 use super::{Alias, Root, SavedValue, Stored, Table, USER_DEFINED_FMTID};
 
@@ -16,8 +15,8 @@ pub(super) fn table(
     payload: &[u8],
     root: &Root,
 ) -> Result<Table, CodecError> {
-    let text = xml_text(ctx, payload)?;
-    let document = ctx.parse_xml(text.as_ref(), "decode saved-property XML")?;
+    let decoded = xml_text(ctx, payload)?;
+    let document = ctx.parse_xml(decoded.text.as_ref(), "decode saved-property XML")?;
     let element = document.root_element();
     if element.tag_name().name() != root.name
         || element.tag_name().namespace() != Some(root.namespace)
@@ -59,6 +58,7 @@ pub(super) fn table(
             },
             "allocate saved XML aliases",
         )?,
+        utf16_damaged: decoded.utf16_damaged,
     };
     let mut values = table.values.iter_mut();
     let mut aliases = table.aliases.iter_mut();
@@ -105,13 +105,15 @@ fn in_no_namespace(node: roxmltree::Node<'_, '_>) -> bool {
     node.tag_name().namespace().is_none_or(str::is_empty)
 }
 
-fn xml_text<'a>(ctx: &DecodeContext<'_>, bytes: &'a [u8]) -> Result<Cow<'a, str>, CodecError> {
-    crate::container::decode_xml_text(bytes, false, |body| {
-        let maximum = (body.len() / 2)
+fn xml_text<'a>(
+    ctx: &DecodeContext<'_>,
+    bytes: &'a [u8],
+) -> Result<crate::container::DecodedXml<'a>, CodecError> {
+    crate::container::decode_xml_text(bytes, false, |units| {
+        let maximum = units
             .checked_mul(3)
             .ok_or_else(|| CodecError::malformed("saved-property XML text length overflow"))?;
-        ctx.retain_bytes(u64_from_index(maximum), "admit saved XML UTF16 text")?;
-        ctx.utf16le_text(body, body.len() / 2, false, "decode saved XML UTF16 text")
+        ctx.retain_bytes(u64_from_index(maximum), "admit saved XML UTF16 text")
     })
 }
 

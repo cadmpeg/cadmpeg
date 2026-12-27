@@ -22,7 +22,8 @@ use cadmpeg_container::compound::{
 use cadmpeg_container::compression::{explode_dcl_owned, inflate_deflate_owned};
 use cadmpeg_core::bytes::contains;
 use cadmpeg_core::decode::{
-    index_from_u32, u64_from_index, utf16le, ArenaClass, DecodeContext, ExpandSpec, View,
+    index_from_u32, u64_from_index, utf16le, utf16le_lossy, ArenaClass, DecodeContext, ExpandSpec,
+    View,
 };
 use cadmpeg_core::dialect::DialectLayers;
 use cadmpeg_core::{CodecError, ContainerEntry};
@@ -1818,11 +1819,23 @@ pub(crate) fn virtual_component_key(name: &str) -> Option<String> {
 
 const XML_LEAD_MARKERS: [u8; 2] = [0x85, 0x86];
 
-pub(crate) fn decode_xml_text(
-    bytes: &[u8],
+pub(crate) struct DecodedXml<'a> {
+    pub(crate) text: std::borrow::Cow<'a, str>,
+    pub(crate) utf16_damaged: bool,
+}
+
+pub(crate) fn utf16_damage_note(section: &str) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::SldprtLossCode::ContainerXmlUtf16Damaged.note(format!(
+        "{section}: UTF-16LE XML text had an odd trailing byte or unpaired surrogate; \
+         replaced damaged units with U+FFFD and ignored any trailing byte."
+    ))
+}
+
+pub(crate) fn decode_xml_text<'a>(
+    bytes: &'a [u8],
     strip_lead: bool,
-    decode_utf16: impl FnOnce(&[u8]) -> Result<String, CodecError>,
-) -> Result<std::borrow::Cow<'_, str>, CodecError> {
+    admit_utf16: impl FnOnce(usize) -> Result<(), CodecError>,
+) -> Result<DecodedXml<'a>, CodecError> {
     let bytes = if strip_lead {
         match bytes.split_first() {
             Some((lead, rest)) if XML_LEAD_MARKERS.contains(lead) => rest,
@@ -1832,24 +1845,30 @@ pub(crate) fn decode_xml_text(
         bytes
     };
     if let Some(body) = bytes.strip_prefix(&[0xff, 0xfe]) {
-        if !body.len().is_multiple_of(2) {
-            return Err(CodecError::malformed(
-                "SolidWorks XML has truncated UTF16 text",
-            ));
-        }
-        return decode_utf16(body).map(std::borrow::Cow::Owned);
+        admit_utf16(body.len() / 2)?;
+        let (text, utf16_damaged) = match utf16le(body) {
+            Some(text) => (text, false),
+            None => (utf16le_lossy(body), true),
+        };
+        return Ok(DecodedXml {
+            text: std::borrow::Cow::Owned(text),
+            utf16_damaged,
+        });
     }
     std::str::from_utf8(bytes)
-        .map(std::borrow::Cow::Borrowed)
+        .map(|text| DecodedXml {
+            text: std::borrow::Cow::Borrowed(text),
+            utf16_damaged: false,
+        })
         .map_err(|_| CodecError::malformed("SolidWorks XML has no supported text encoding"))
 }
 
+pub(crate) fn xml_text_checked(bytes: &[u8]) -> Option<DecodedXml<'_>> {
+    decode_xml_text(bytes, true, |_| Ok(())).ok()
+}
+
 pub(crate) fn xml_text(bytes: &[u8]) -> Option<String> {
-    decode_xml_text(bytes, true, |body| {
-        utf16le(body).ok_or_else(|| CodecError::malformed("invalid UTF-16LE surrogate sequence"))
-    })
-    .ok()
-    .map(std::borrow::Cow::into_owned)
+    xml_text_checked(bytes).map(|decoded| decoded.text.into_owned())
 }
 
 /// `text` stored in the encoding of `original`, a section that
@@ -1886,6 +1905,7 @@ pub(crate) struct SolidWorksEnvelopeScan {
     manifest_active_configuration: ManifestActiveConfiguration,
     configuration_source_indices: BTreeMap<String, Vec<usize>>,
     configuration_bindings: configuration_bindings::ConfigurationBindings,
+    pub(crate) utf16_damaged: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1918,10 +1938,14 @@ fn scan_solidworks_envelopes<'a>(
 ) -> Result<SolidWorksEnvelopeScan, CodecError> {
     let mut scan = SolidWorksEnvelopeScan::default();
     for (section, payload) in sections {
-        let Some(text) = xml_text(payload) else {
+        let Some(decoded) = xml_text_checked(payload) else {
             continue;
         };
-        let Some(document) = readable(ctx.parse_xml(&text, operation))? else {
+        if decoded.utf16_damaged {
+            scan.utf16_damaged
+                .push(section.unwrap_or("SolidWorks XML envelope").to_owned());
+        }
+        let Some(document) = readable(ctx.parse_xml(decoded.text.as_ref(), operation))? else {
             continue;
         };
         let root = document.root_element();

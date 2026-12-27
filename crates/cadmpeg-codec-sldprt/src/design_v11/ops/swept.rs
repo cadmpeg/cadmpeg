@@ -756,7 +756,9 @@ pub(super) fn rib(mut reader: Reader<'_>) -> FeatureOperation {
             None
         }
         None => {
-            reader.inferred(RIB_BOOLEAN_FIELD);
+            if reader.body {
+                reader.inferred(RIB_BOOLEAN_FIELD);
+            }
             reader.boolean(Some(&BooleanOp::Join), true, RIB_BOOLEAN_FIELD)
         }
     };

@@ -5272,6 +5272,9 @@ fn append_parasolid_container_losses(
     for deviation in &scan.noncanonical {
         losses.push(SldprtLossCode::ContainerNoncanonical.note(deviation.clone()));
     }
+    for section in &scan.solidworks.utf16_damaged {
+        losses.push(crate::container::utf16_damage_note(section));
+    }
     for stream in &scan.compound_streams {
         if let Some(count) = stream.count_mismatch {
             losses.push(SldprtLossCode::ContainerBodyCountMismatch.note(format!(

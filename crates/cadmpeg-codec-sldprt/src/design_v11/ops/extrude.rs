@@ -450,7 +450,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
             .as_ref()
             .and_then(|sketch| reader.travel(sketch, sheet, claim, &span));
         let stated = stored.is_some() || spec.is_some_and(|spec| spec.reversed.is_some());
-        Some(reader.direction(claim, stored.is_some(), stated, swept.as_ref()))
+        reader.direction(claim, stored.is_some(), stated, cut, swept.as_ref())
     };
     let direction = spec
         .filter(|_| !record.properties.contains_key("Direction"))
@@ -941,13 +941,18 @@ impl Reader<'_> {
         reversed: bool,
         stored: bool,
         stated: bool,
+        cut: bool,
         swept: Option<&Swept>,
-    ) -> ExtrudeDirection {
+    ) -> Option<ExtrudeDirection> {
         let solid = &self.context.solid;
         let verdict = swept.and_then(|swept| solid.verdict(swept));
         let contradicted = verdict == Some(false);
         let two_sided = swept.is_some_and(|swept| matches!(swept.reach, Reach::TwoSided { .. }));
         if contradicted && !reversed {
+            if cut && !stored && !two_sided {
+                self.unread("the direction of an extrude that its solid contradicts");
+                return None;
+            }
             let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
             if stated {
                 self.out.extrudes.overruled.push(extrude);
@@ -955,9 +960,9 @@ impl Reader<'_> {
                 self.out.extrudes.contradicted.push(extrude);
             }
             self.inferred("definition.operation.value.direction");
-            return ExtrudeDirection::ProfileNormal {
+            return Some(ExtrudeDirection::ProfileNormal {
                 reversed: Some(Dimension::Literal(true)),
-            };
+            });
         }
         if contradicted || (two_sided && verdict == Some(true)) {
             self.inferred("definition.operation.value.direction");
@@ -969,9 +974,9 @@ impl Reader<'_> {
             let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
             self.out.extrudes.contradicted.push(extrude);
         }
-        ExtrudeDirection::ProfileNormal {
+        Some(ExtrudeDirection::ProfileNormal {
             reversed: (reversed && !contradicted).then_some(Dimension::Literal(true)),
-        }
+        })
     }
 
     fn travel(
