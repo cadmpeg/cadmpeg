@@ -3751,8 +3751,9 @@ archive graph, when a geometry-depth decode holds bodies, or when an input of a 
 document changed after its decode in a record that the retained-document path does not write
 and construction holds the complete input: its design history or, without one, each of its
 bodies. Construction uses the
-parametric path when the input carries design history that the path admits, and topology
-synthesis otherwise.
+parametric path when the input carries design history that the path admits, except a
+`SolidWorks` history, which topology synthesis writes (§15.1), and topology synthesis
+otherwise.
 
 Parametric construction compiles a resolved design history into `PartDesign::Body`
 objects (each with an `App::Origin`, `Group`, `Tip`, and `<ObjectDeps>`),
@@ -3819,21 +3820,119 @@ parametric path does not admit. Each supported body
 becomes a `Part::Feature`. Its `Shape` property requests a text B-rep member. Body
 placement is stored in the root shape location and the `Placement` property. Product
 definitions become `App::Part` containers; occurrences become `App::Link` objects with
-`LinkedObject` and `LinkPlacement`. `GuiDocument.xml` stores body RGB color,
+`LinkedObject` and `LinkPlacement`. Each `App::Part` has its `App::Origin` with the
+three axes, the three planes and the origin point, because `FreeCAD` refuses to
+recompute a part without an origin. `GuiDocument.xml` stores body RGB color,
 transparency, and visibility. RGB channels have eight-bit precision; transparency is a
 percentage.
 
 Topology synthesis supports face shells with analytic surfaces, circular cones, and
 non-periodic NURBS surfaces with forward normals. Edge carriers support lines, conics,
-and non-periodic NURBS curves. Lines and open curves need a stated edge parameter
-interval. Closed circles and ellipses use a full turn when the interval is absent;
-`fcstd/writer.interval-assumed` names that assumption. Partial boundaries, non-face
-shell members, and unsupported carriers omit the affected body with
-`fcstd/writer.record-omitted`. The same code names unwritten topology and geometry,
-product fields, face display fields, and reduced color precision. The export arena
-vocabulary reports omitted features, PMI, materials, drawings, pcurves, and other
-unrepresented arenas. Native records from other formats are reported through native
-dispositions.
+and non-periodic NURBS curves. When the edge parameter interval is absent and the edge
+has end vertices, the writer derives the interval from the vertex positions. The edge
+runs from its start vertex to its end vertex in the parameter direction of the carrier.
+A line parameter is the projection on the line direction. A circle or ellipse parameter
+is the angle in the conic frame; the end angle is the first angle after the start angle,
+and equal ends give one full turn. A non-periodic NURBS curve uses its knot domain when
+its first and last control points are the end vertices. Each vertex must lie on the
+carrier within the larger of the edge and vertex tolerances. Closed circles and ellipses
+without vertices use a full turn. `fcstd/writer.interval-assumed` names each derived or
+assumed interval. The text writes each real number in the shortest form that reads
+back to the same value, with an exponent below magnitude `1e-5`; the OCCT reader
+refuses long decimal tokens. Each shape record ends its geometry lines with an empty
+line, because the OCCT reader reads the face triangulation marker from the character
+that follows the face line. Partial boundaries, non-face shell members, and unsupported carriers
+omit the affected body with `fcstd/writer.record-omitted`. The same code names unwritten
+topology and geometry, product fields, face display fields, and reduced color precision.
+The export arena vocabulary reports omitted features, PMI, materials, drawings, pcurves,
+and other unrepresented arenas. Native records from other formats are reported through
+native dispositions.
+
+### 15.1 Design history
+
+The synthesis path writes this history for a `SolidWorks` source; another source with
+a design history keeps the parametric path. When the design layer holds a solid
+feature, the schema-4 writer also writes an editable `PartDesign` history. It embeds no
+kernel: `FreeCAD` builds the solids on recompute. Each written object is
+`Touched`. The stored bodies stay as hidden `Part::Feature` objects with the
+label suffix ` (stored geometry)`, for comparison.
+
+The writer walks the first timeline container in member order. A new-body
+boolean starts a `PartDesign::Body` when the current body has a solid feature;
+join and cut apply to the current body. Each body has its `App::Origin`, and its
+`Group` lists its sketches, datum lines and features in history order. Each
+solid feature links the previous solid feature as `BaseFeature`; the last one
+is the `Tip`.
+
+A sketch is written when a feature first reads it, in the body of that feature;
+the writer writes the remaining sketches in the last body. The sketch attaches
+to the body origin's `XY_Plane` with map mode `ObjectXY` and an attachment
+offset at its solved frame, so that `FreeCAD` places it on recompute. Without
+a solved frame, a sketch on a principal plane takes the frame of that plane:
+`xy_plane` has sketch axes +X and +Y, `xz_plane` +X and -Z, and `yz_plane` -Z
+and +Y. `fcstd/writer.design-reading-assumed` names this reading. Lines,
+circles, arcs, ellipses and bounded parabolas become `Sketcher` geometry, with
+construction and centerline entities as construction geometry. Arcs run
+counterclockwise from their start angle. A point entity at a start, end or
+center locus of the curve its role names becomes that locus; the writer writes
+a coincidence for each further role. A point entity with no locus is a
+geometry point when a constraint or a hole reads it.
+
+Typed relations become `Sketcher` constraints: coincident, concentric,
+collinear, parallel, perpendicular, tangent, horizontal, vertical, midpoint,
+symmetric, equal, distance (aligned, horizontal and vertical), length, radius,
+diameter, and angle between two lines. A driven parameter gives a reference
+constraint. The writer admits a driving constraint only when the stored
+geometry satisfies it and its equations are independent of the admitted
+constraints at the stored geometry, because `FreeCAD` refuses to solve a sketch
+with a redundant or conflicting constraint. A line collinear with a sketch axis
+takes one point constraint for each end. A distance between two lines takes the
+distance of one end and a parallel constraint. The writer leaves out a part that
+the admitted constraints imply, and the whole relation where the stored geometry
+does not satisfy a part. A constraint value whose sign is opposite to that of
+its parameter binds to the negated parameter. A native relation has no specified
+constraint and is not written. `fcstd/writer.sketch-constraint-not-transferred`
+names each relation that the sketch does not hold.
+
+Each parameter that a written property or constraint reads becomes an aliased
+cell of the `Spreadsheet::Sheet` `Parameters`. Column A holds the parameter
+name and owner, column B the value, column C the source expression text. A
+source literal `<number>[<unit>]` keeps its unit; another value is written in
+millimetres or degrees, and a parameter whose expression the cell does not
+hold charges `fcstd/writer.parameter-expression-not-transferred`. The alias is
+the parameter name and the owner feature name as an identifier; it is never a
+`FreeCAD` unit symbol or a cell address. The `ExpressionEngine` of each object
+binds the property or `Constraints[<index>]` to `Parameters.<alias>`.
+
+| Operation | `PartDesign` feature |
+|---|---|
+| extrusion, join or new body | `Pad`: `SideType`, `Type`/`Length`, second side `Type2`/`Length2`, through-all as `UpToLast`, next as `UpToFirst`, `Reversed`, start offset as `StartType` `Offset` |
+| extrusion, cut | `Pocket`, with through-all as `ThroughAll` |
+| revolution, join or cut | `Revolution` or `Groove`; the axis is a construction line of the profile (`Axis<k>`) or an attached `PartDesign::Line` at the solved axis; two angles as `Type` `TwoAngles` with `Angle` and `Angle2`, a symmetric span as `Midplane` with the total `Angle` |
+| hole | `Hole` at each point of its sketch (`BaseProfileType` `1`): diameter, depth or through-all, counterbore, countersink, flat or angled bottom |
+| linear or circular pattern | `LinearPattern` or `PolarPattern` on attached `PartDesign::Line` directions, with count and pitch bound to cells |
+| mirror | `Mirrored` on an origin plane or an attached `PartDesign::Plane` |
+| constant-radius fillet, equal-distance chamfer | `Fillet` or `Chamfer`, suppressed, with no edges |
+
+An extrusion that states no start and owns one more non-driven length than
+its extent reads takes that parameter as a start offset; the stored model gives
+the side of the offset. A pattern whose seed features are not read patterns the
+previous solid feature. A feature whose target bodies are not read acts on the
+body that the history builds. Each reading charges
+`fcstd/writer.design-reading-assumed`. An extrusion with a draft, a thin wall, a
+surface result, a fitted profile, an outside cut or a sheet cut, a revolution
+with a thin wall, a surface result or a fitted profile, and a feature that acts
+on another body are not written. A hole is written without its thread, wall
+taper and chamfers, and each charges `fcstd/writer.feature-not-transferred`. A
+plane is a plane of the body origin only where its construction picks that plane
+and changes nothing; each other plane takes its solved frame. A dress-up feature needs edge
+references that only the target engine can resolve: the writer writes it
+suppressed, keeps the source edge picks in its `Label2` description,
+and charges `fcstd/writer.edge-references-unresolved`. Each other feature
+charges `fcstd/writer.feature-not-transferred`, and the history continues
+without it. The design arenas `features`, `sketches`, `sketch_entities`,
+`sketch_constraints` and `parameters` are reported; each record outside the
+written history charges `fcstd/writer.record-omitted`.
 
 An input with a retained FCStd archive graph uses the retained-document path. That
 path preserves its target resolution, archive members, property patching, and

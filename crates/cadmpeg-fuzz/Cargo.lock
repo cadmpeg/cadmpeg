@@ -190,6 +190,7 @@ dependencies = [
  "cadmpeg-core",
  "cadmpeg-ir",
  "cadmpeg-lower",
+ "cadmpeg-tessellate",
  "crc32fast",
  "roxmltree",
  "serde",
