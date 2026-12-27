@@ -92,7 +92,7 @@ fn driving_dimension_links_its_named_parameter_and_both_operands_under_edit() {
     editor
         .set_dimension(
             &id,
-            cadmpeg_check::edit::Literal::Number {
+            cadmpeg_ir::changes::Literal::Number {
                 value: cadmpeg_ir::scalar::FiniteReal::new(0.02).unwrap(),
                 unit: cadmpeg_ir::design::units::UnitSymbol::M.into(),
             },
