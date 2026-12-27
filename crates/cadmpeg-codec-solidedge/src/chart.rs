@@ -185,7 +185,8 @@ pub(crate) fn closed_trim_range(
     if start_pt.distance(end_pt) > allowance {
         return None;
     }
-    let [p0, p1] = samples.parameter_range();
+    let params = samples.parameters();
+    let (p0, p1) = (*params.first()?, *params.last()?);
     let (chart_low, chart_high) = (p0.min(p1), p0.max(p1));
     let chart_span = chart_high - chart_low;
     let [t0, t1] = [limits[0].min(limits[1]), limits[0].max(limits[1])];
@@ -201,7 +202,6 @@ pub(crate) fn closed_trim_range(
         start_pt
     } else {
         let pts = samples.points();
-        let params = samples.parameters();
         let mut found = start_pt;
         for (i, pair) in params.windows(2).enumerate() {
             let [a, b] = [pair[0], pair[1]];
@@ -221,17 +221,17 @@ pub(crate) fn closed_trim_range(
     match solved {
         SolvedCurveGeometry::Circle(circle) => {
             let frame = circle.frame();
-            let rel = point.vector_from(frame.origin().get());
+            let rel = point.vector_from(circle.center().get());
             let angle = rel
-                .dot(*frame.y_axis().as_raw())
-                .atan2(rel.dot(*frame.x_axis().as_raw()));
+                .dot(*frame.binormal().as_raw())
+                .atan2(rel.dot(*frame.reference().as_raw()));
             Some([angle, angle + std::f64::consts::TAU])
         }
         SolvedCurveGeometry::Ellipse(ellipse) => {
             let frame = ellipse.frame();
-            let rel = point.vector_from(frame.origin().get());
-            let y = rel.dot(*frame.y_axis().as_raw()) / ellipse.minor_radius().get();
-            let x = rel.dot(*frame.x_axis().as_raw()) / ellipse.major_radius().get();
+            let rel = point.vector_from(ellipse.center().get());
+            let y = rel.dot(*frame.binormal().as_raw()) / ellipse.minor_radius().get();
+            let x = rel.dot(*frame.reference().as_raw()) / ellipse.major_radius().get();
             let angle = y.atan2(x);
             Some([angle, angle + std::f64::consts::TAU])
         }

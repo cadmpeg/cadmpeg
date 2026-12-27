@@ -580,10 +580,8 @@ fn ring_limits<'a>(nodes: &Nodes<'a>, curve: Node<'a>) -> Result<Option<[f64; 2]
     };
     let basis = geometry::trim_basis(nodes, curve);
     if basis.kind() == kind::INTERSECTION {
-        let Some(solved) = geometry::curve(nodes, basis)
-            .as_ref()
-            .and_then(CurveGeometry::solved)
-        else {
+        let solved_curve = geometry::curve(nodes, basis);
+        let Some(solved) = solved_curve.as_ref().and_then(CurveGeometry::solved) else {
             return Ok(None);
         };
         if solved.closed_traversal_range().is_none() {
