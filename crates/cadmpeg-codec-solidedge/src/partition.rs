@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{ParseError, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_parasolid::deltas::pmark_state::PmarkState;
 use cadmpeg_parasolid::deltas::replay::MainLine;
+use cadmpeg_parasolid::records::deltas::pmark_state::PmarkState;
 use cadmpeg_parasolid::records::deltas::{DeltasEnd, EventContent, Metadata};
 use cadmpeg_parasolid::records::DeltasRecords;
 use cadmpeg_parasolid::xt::file;

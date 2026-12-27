@@ -190,8 +190,8 @@ pub(crate) fn curve_length(
 mod tests {
     use super::curve_length;
     use crate::budget::{PassAllowance, WorkProfile};
+    use crate::cached_values::Placement;
     use crate::canonical::curve::CurveChart;
-    use crate::canonical::placement::Placement;
     use crate::context::Eval;
     use crate::quadrature::{integrate, Target};
     use crate::test_support::builders::service_context;

@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use cadmpeg_ir::geometry::sampled::PolygonalSurface;
 use cadmpeg_ir::math::Point3;
 
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::flux::{triangle_flux, Flux, FLUX};

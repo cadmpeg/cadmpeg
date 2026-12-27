@@ -4,8 +4,8 @@ use cadmpeg_ir::geometry::{PlacedSurface, SolvedSurfaceGeometry, Surface, Surfac
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 
-use super::placement::Placement;
 use super::{Carrier, Sources};
+use crate::cached_values::Placement;
 use crate::reason::UnavailableReason;
 use crate::report::{CarrierParameters, NormalDirection, PlacementClass};
 use crate::select::SurfaceKind;

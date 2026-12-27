@@ -99,10 +99,8 @@ pub(super) fn state(
             .reference
             .iter()
             .map(|selection| ConstructionInput {
-                role: None,
                 reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
-                value: None,
-                reversed: None,
+                ..ConstructionInput::new()
             })
             .collect(),
         after: stating.flips("Reversed", read.reversed),
@@ -128,19 +126,20 @@ pub(super) fn state(
         );
     }
     let operation = FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
-        section: HelicalSection::Profile(profile),
-        helix: Helix {
-            placement,
-            start: None,
-            shape,
-            hand: Some(stating.hand(read.left_handed)),
-        },
-        output: SolidOutput {
-            body: Some(BodyForm::Solid),
-            boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
-        },
         native_options,
         source_settings,
+        ..HelicalSweep::new(
+            HelicalSection::Profile(profile),
+            Helix {
+                hand: Some(stating.hand(read.left_handed)),
+                ..Helix::new(placement, shape)
+            },
+            SolidOutput {
+                body: Some(BodyForm::Solid),
+                boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
+                ..SolidOutput::new()
+            },
+        )
     }));
     (
         operation,

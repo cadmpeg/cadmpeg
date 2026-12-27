@@ -35,10 +35,8 @@ pub(super) fn state(
             .iter()
             .map(|selection| {
                 let mut input = ConstructionInput {
-                    role: None,
                     reference: Some(InputReference::Picks(stating.ordered_selection(selection))),
-                    value: None,
-                    reversed: None,
+                    ..ConstructionInput::new()
                 };
                 along_line(&mut input, selection, Relation::Coincident);
                 input
@@ -90,21 +88,22 @@ pub(super) fn state(
     }
     stating.note(&dropped, losses);
     let operation = FeatureOperation::Revolve(Box::new(Revolve {
-        profile,
         loops,
         axis: Some(axis),
         span: Some(span),
-        fit: None,
-        output: SolidOutput {
-            body: Some(if read.solid {
-                BodyForm::Solid
-            } else {
-                BodyForm::Sheet
-            }),
-            boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
-        },
         native_options,
-        source_settings: BTreeMap::new(),
+        ..Revolve::new(
+            profile,
+            SolidOutput {
+                body: Some(if read.solid {
+                    BodyForm::Solid
+                } else {
+                    BodyForm::Sheet
+                }),
+                boolean: Some(stated_boolean(read.boolean, &stating.anchor)),
+                ..SolidOutput::new()
+            },
+        )
     }));
     (operation, false)
 }

@@ -152,11 +152,9 @@ fn a_sheet_that_ends_as_a_shell_reports_no_opposite_normal() {
             },
         ),
     ] {
-        ir.geometry.surfaces.push(Surface {
-            id: SurfaceId::mint(id).unwrap(),
-            geometry,
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(Surface::new(SurfaceId::mint(id).unwrap(), geometry));
     }
     ir.geometry.procedural_surfaces.push(part);
     let mut face = ir.geometry.faces[0].clone();

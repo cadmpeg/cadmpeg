@@ -84,16 +84,13 @@ pub(super) fn restate(
     let mut restated = Restated {
         configuration: read.configuration.clone(),
         sketch: SpatialSketch {
-            id: read.id.clone(),
-            owner: owner.clone(),
             name: read.name.clone(),
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
             native_ref: read.native_ref.clone().and_then(native_record_id),
+            ..SpatialSketch::new(
+                read.id.clone(),
+                owner.clone(),
+                SketchSolve::new(EvaluationStatus::Current),
+            )
         },
         entities: Vec::new(),
         constraints: Vec::new(),
@@ -117,22 +114,19 @@ pub(super) fn restate(
             restated.native_entities.push(entity.id().clone());
         }
         restated.entities.push(SketchEntity {
-            id: entity.id().clone(),
-            sketch: read.id.clone(),
-            definition: curve.map_or_else(
-                || EntityDefinition::Defined {
-                    form: Box::new(EntityForm::Native(native_name(shape))),
-                    solved: None,
-                },
-                EntityDefinition::Free,
-            ),
-            roles: Vec::new(),
             construction: entity.construction,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
             native_ref: entity.native_ref.clone().and_then(native_record_id),
+            ..SketchEntity::new(
+                entity.id().clone(),
+                read.id.clone(),
+                curve.map_or_else(
+                    || EntityDefinition::Defined {
+                        form: Box::new(EntityForm::Native(native_name(shape))),
+                        solved: None,
+                    },
+                    EntityDefinition::Free,
+                ),
+            )
         });
     }
     let mut places = Places(
@@ -218,10 +212,9 @@ fn curve(geometry: &record::SpatialSketchGeometry) -> Option<SpatialCurve> {
             BoundedCurve::segment(*start, *end).map(SpatialCurve::Bounded)
         }
         Geometry::Arc(arc) => arc_curve(arc),
-        Geometry::Nurbs(curve) => Some(SpatialCurve::Bounded(BoundedCurve {
-            carrier: InlineCurve::Nurbs(curve.clone()),
-            range: None,
-        })),
+        Geometry::Nurbs(curve) => Some(SpatialCurve::Bounded(BoundedCurve::new(
+            InlineCurve::Nurbs(curve.clone()),
+        ))),
         Geometry::UnreadSpline => None,
     }
 }
@@ -246,8 +239,8 @@ fn arc_curve(arc: &record::SpatialArc) -> Option<SpatialCurve> {
     };
     let circle = CircleCurve::try_new(center, normal, across, radius).ok()?;
     Some(SpatialCurve::Bounded(BoundedCurve {
-        carrier: InlineCurve::Circle(circle),
         range: Some(IncreasingParameterInterval::new([0.0, turn])?),
+        ..BoundedCurve::new(InlineCurve::Circle(circle))
     }))
 }
 

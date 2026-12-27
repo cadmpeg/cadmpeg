@@ -199,12 +199,7 @@ fn rigid() -> JointKind {
     JointKind::Motion {
         motion: JointMotion::Rigid,
         axes: None,
-        offset: JointOffset {
-            x: None,
-            y: None,
-            z: None,
-            angle: None,
-        },
+        offset: JointOffset::new(),
         limits: Vec::new(),
         drives: Vec::new(),
     }
