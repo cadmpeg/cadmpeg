@@ -2380,7 +2380,7 @@ fn blend_section_frame_with_index_and_budget_and_options(
         };
         let mut directions = [None, None];
         for (ordinal, direction) in directions.iter_mut().enumerate() {
-            let Some(unit) = section_contact_direction_with_index_and_budget(
+            let Some(contact) = section_contact_with_index_and_budget(
                 index,
                 &BallContactQuery {
                     support: supports[ordinal],
@@ -2397,16 +2397,16 @@ fn blend_section_frame_with_index_and_budget_and_options(
             else {
                 return Ok(None);
             };
-            *direction = Some(unit);
+            *direction = Some(contact);
         }
         let [Some(first), Some(second)] = directions else {
             return Ok(None);
         };
-        let start = section_start_support(first, second, *tangent.as_raw());
+        let start = section_start_support(first.rail, second.rail, *tangent.as_raw());
         let (first, second) = if start == 0 {
-            (first, second)
+            (first.contact, second.contact)
         } else {
-            (second, first)
+            (second.contact, first.contact)
         };
         Ok(Some(((center, tangent, first, second, radius), start)))
     })()?;
@@ -2444,16 +2444,30 @@ struct BallContactQuery<'inputs> {
     radius: f64,
 }
 
-fn section_contact_direction_with_index_and_budget(
+/// The directions from a ball centre to its contact with one support.
+struct SectionContact {
+    contact: Vector3,
+    /// The direction that decides which support has the first rail. A row of a
+    /// coarse spine lies off the ball, and beside the point where the two rails
+    /// meet it can lie beyond the other contact. The contact solved from the
+    /// support decides there, where it exists.
+    rail: Vector3,
+}
+
+fn section_contact_with_index_and_budget(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     query: &BallContactQuery<'_>,
     depth: usize,
     allow_offset_contact: bool,
     contact_seeds: &mut BlendContactSeedCache,
     geometry_budget: &GeometryWorkBudget<'_>,
-) -> Result<Option<Vector3>, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<Option<SectionContact>, cadmpeg_core::decode::ResourceLimit> {
     let unit = |point: Point3| {
         FiniteVector3::new(point.vector_from(query.center)).and_then(FiniteVector3::unit_nonzero)
+    };
+    let both = |direction| SectionContact {
+        contact: direction,
+        rail: direction,
     };
     let spine_lane = spine_contact_point_with_index_and_budget_and_options(
         index,
@@ -2468,20 +2482,40 @@ fn section_contact_direction_with_index_and_budget(
         contact_seeds,
         geometry_budget,
     )?;
-    let linear = index.ir().tolerances.linear.get();
     if let Some(point) = spine_lane {
-        if touches_ball((query.center, query.radius), point, linear) {
-            return Ok(unit(point));
+        let miss = (Point3::distance(point, query.center) - query.radius).abs();
+        if miss <= index.ir().tolerances.linear.get() {
+            return Ok(unit(point).map(both));
         }
     }
     let solved =
         solved_contact_direction_with_index_and_budget(index, query, depth, geometry_budget)?;
-    Ok(solved.or_else(|| spine_lane.and_then(unit)))
+    let Some(point) = spine_lane else {
+        return Ok(solved.map(both));
+    };
+    if touches_ball(index, query.spine, (query.center, query.radius), point) {
+        return Ok(unit(point).map(|contact| SectionContact {
+            contact,
+            rail: solved.unwrap_or(contact),
+        }));
+    }
+    Ok(solved.or_else(|| unit(point)).map(both))
 }
 
-/// Whether `contact` lies one radius from the ball centre. A row of a coarse
-/// spine can name another point of the support.
-fn touches_ball((center, radius): (Point3, f64), contact: Point3, tolerance: f64) -> bool {
+/// Whether `contact` lies one radius from the ball centre, within the tolerance
+/// of the spine. A row of a coarse spine can name another point of the support.
+fn touches_ball(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    spine: &CurveId,
+    (center, radius): (Point3, f64),
+    contact: Point3,
+) -> bool {
+    let tolerance = index
+        .ir()
+        .tolerances
+        .linear
+        .get()
+        .max(curve_fit_tolerance_with_index(index, spine));
     (Point3::distance(contact, center) - radius).abs() <= tolerance
 }
 
@@ -2772,33 +2806,8 @@ fn blend_boundary_point_with_index_and_budget(
         return Ok(None);
     };
     let center = model_curve_point_with_index_and_budget(index, spine, parameter, geometry_budget)?;
-    if let Some(center) = center {
-        let linear = index.ir().tolerances.linear.get();
-        if !touches_ball((center, radius), point, linear) {
-            let near = touches_ball(
-                (center, radius),
-                point,
-                linear.max(curve_fit_tolerance_with_index(index, spine)),
-            );
-            let query = BallContactQuery {
-                support,
-                spine,
-                parameter,
-                center,
-                radius,
-            };
-            if !near
-                || solved_contact_direction_with_index_and_budget(
-                    index,
-                    &query,
-                    depth + 1,
-                    geometry_budget,
-                )?
-                .is_some()
-            {
-                return Ok(None);
-            }
-        }
+    if center.is_some_and(|center| !touches_ball(index, spine, (center, radius), point)) {
+        return Ok(None);
     }
     geometry_budget
         .blend_frame_cache()
