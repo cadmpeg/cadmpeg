@@ -1226,23 +1226,30 @@ fn trimmed_selection(
     let mut out = Vec::new();
     for &index in selected {
         let region = &sampled[index];
-        let holes = region
-            .nested
-            .iter()
-            .map(|nested| {
-                sampled[*nested]
-                    .region
-                    .boundary
-                    .iter()
-                    .rev()
-                    .map(|use_| {
-                        let mut use_ = use_.clone();
-                        use_.reversed = !use_.reversed;
-                        use_
-                    })
-                    .collect()
-            })
-            .collect();
+        let divided = region
+            .region
+            .holes
+            .as_ref()
+            .filter(|holes| !holes.is_empty() && holes.len() < region.nested.len());
+        let holes = divided.cloned().unwrap_or_else(|| {
+            region
+                .nested
+                .iter()
+                .map(|nested| {
+                    sampled[*nested]
+                        .region
+                        .boundary
+                        .iter()
+                        .rev()
+                        .map(|use_| {
+                            let mut use_ = use_.clone();
+                            use_.reversed = !use_.reversed;
+                            use_
+                        })
+                        .collect()
+                })
+                .collect()
+        });
         let Ok(region) = crate::design::profiles::SketchProfileRegion::trimmed(
             region.region.boundary.clone(),
             holes,

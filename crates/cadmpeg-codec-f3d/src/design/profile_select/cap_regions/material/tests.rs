@@ -380,33 +380,32 @@ fn picked_around_a_hole(divided: bool) -> Option<Vec<SketchProfileRegion>> {
 }
 
 #[test]
-fn a_new_body_with_a_hole_shows_its_region_with_the_hole() {
-    let regions = picked_around_a_hole(false).expect("one region");
-    let [SketchProfileRegion::Trimmed {
-        outer_boundary,
-        hole_boundaries,
-    }] = regions.as_slice()
-    else {
-        panic!("one trimmed region: {regions:?}");
-    };
-    assert_eq!(
-        names(outer_boundary),
-        ["bottom", "left", "right", "top"].map(str::to_owned).into()
-    );
-    let [hole] = hole_boundaries.as_slice() else {
-        panic!("one hole: {hole_boundaries:?}");
-    };
-    assert_eq!(
-        names(hole),
-        ["inner-bottom", "inner-left", "inner-right", "inner-top"]
-            .map(str::to_owned)
-            .into()
-    );
-}
-
-#[test]
-fn a_new_body_around_a_divided_hole_shows_no_region() {
-    assert_eq!(picked_around_a_hole(true), None);
+fn a_new_body_with_a_hole_shows_its_region_with_the_whole_hole() {
+    for divided in [false, true] {
+        let regions = picked_around_a_hole(divided).expect("one region");
+        let [SketchProfileRegion::Trimmed {
+            outer_boundary,
+            hole_boundaries,
+        }] = regions.as_slice()
+        else {
+            panic!("one trimmed region: {regions:?}");
+        };
+        assert_eq!(
+            names(outer_boundary),
+            ["bottom", "left", "right", "top"].map(str::to_owned).into()
+        );
+        let [hole] = hole_boundaries.as_slice() else {
+            panic!("one hole: {hole_boundaries:?}");
+        };
+        assert_eq!(
+            names(hole),
+            ["inner-bottom", "inner-left", "inner-right", "inner-top"]
+                .map(str::to_owned)
+                .into()
+        );
+        // The lines of the hole run counterclockwise and the hole clockwise.
+        assert!(hole.iter().all(|use_| use_.reversed));
+    }
 }
 
 #[test]

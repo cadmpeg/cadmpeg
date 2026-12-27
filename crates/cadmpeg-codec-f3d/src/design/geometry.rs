@@ -2813,14 +2813,15 @@ fn sketch_arrangement_faces(
 pub(super) struct AtomicSketchRegion {
     pub(super) boundary: Vec<crate::design::profiles::SketchProfileBoundaryUse>,
     pub(super) polyline: Vec<Point2>,
-    /// The number of loops directly inside. `None` when one is not read.
-    pub(super) holes: Option<usize>,
+    /// The outlines directly inside, each in hole direction. `None` when one
+    /// is not read.
+    pub(super) holes: Option<Vec<Vec<crate::design::profiles::SketchProfileBoundaryUse>>>,
     pub(super) island_absence_assumed: bool,
 }
 
 impl AtomicSketchRegion {
     pub(super) fn encloses_island(&self) -> bool {
-        self.holes != Some(0)
+        self.holes.as_ref().is_none_or(|holes| !holes.is_empty())
     }
 }
 
@@ -2893,9 +2894,8 @@ pub(super) fn atomic_sketch_regions(
                     polyline: face.polyline,
                     holes: face
                         .holes
-                        .as_ref()
                         .filter(|_| face.excluded_island != ExcludedIsland::Present)
-                        .map(Vec::len),
+                        .map(|holes| holes.into_iter().map(|hole| hole.boundary).collect()),
                     island_absence_assumed: face.excluded_island == ExcludedIsland::Possible,
                 })
                 .collect(),

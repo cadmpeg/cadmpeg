@@ -754,7 +754,10 @@ pub(in crate::design::profile_select) fn changed_regions(
     .filter(|shown| {
         shown.iter().all(|picked| {
             let read = &sampled[picked.region];
-            read.region.holes == Some(read.nested.len())
+            read.region
+                .holes
+                .as_ref()
+                .is_some_and(|holes| holes.is_empty() == read.nested.is_empty())
         })
     }) else {
         return Ok(None);
