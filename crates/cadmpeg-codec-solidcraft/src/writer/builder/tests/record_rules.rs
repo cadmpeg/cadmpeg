@@ -284,6 +284,35 @@ fn a_primitive_keeps_the_bodies_that_it_changes() {
     assert_eq!(records[3]["targets"], json!(["Body1"]));
 }
 
+/// `SolidCraft` chooses the bodies of a cut that states no `targets`, so only a
+/// source that states none may be written so.
+#[test]
+fn a_cut_whose_target_bodies_did_not_read_is_refused() {
+    let cut = |targets: Option<Value>| {
+        let mut cut = block(4, "cut");
+        if let Some(targets) = targets {
+            cut["targets"] = targets;
+        }
+        let mut features = plate();
+        features.extend([block(3, "new_body"), cut]);
+        read(features)
+    };
+    let unstated = write(&cut(None)).unwrap().0;
+    assert_eq!(unstated["features"][3].get("targets"), None);
+    refusal(write(&cut(Some(json!(["Renamed"])))));
+    let mut current = cut(None);
+    let FeatureOperation::Primitive(primitive) =
+        &mut design_feature(&mut current, "Block4").definition.operation
+    else {
+        panic!("a primitive")
+    };
+    let Some(Boolean::Apply { targets, .. }) = &mut primitive.output.boolean else {
+        panic!("a cut")
+    };
+    *targets = Some(Targets::unread(Anchor::Current));
+    refusal(write(&current));
+}
+
 #[test]
 fn a_full_sphere_is_written_in_every_orientation() {
     let mut ir = read(vec![

@@ -3340,43 +3340,64 @@ mod tests {
             },
         );
         assert!(refused(&center).contains("does not match a circle edge gap"));
+    }
 
-        let mut axis = line_sketch(vec![design::line([0.0, 0.0], [2.0, 2.0])]);
-        design::push_constraint(
-            &mut axis,
-            "Sketch",
-            "y",
-            SketchRelation::Angle {
-                between: AngleOperands::Between([
-                    Operand::Frame(PrincipalEntity::YAxis),
-                    line("Sketch-0"),
-                ]),
-                sector: None,
-                value: Dimension::Literal(cadmpeg_ir::scalar::Angle::new(0.0).unwrap()),
-            },
-        );
-        assert!(refused(&axis).contains("unsupported curve"));
+    #[test]
+    fn a_relation_to_a_sketch_axis_without_a_record_does_not_cost_the_sketch() {
+        use cadmpeg_ir::scalar::{Angle, Length};
+        use cadmpeg_test_support::design;
 
-        axis.design.sketch_constraints.clear();
-        design::push_constraint(
-            &mut axis,
-            "Sketch",
-            "clockwise",
-            SketchRelation::Angle {
-                between: AngleOperands::Between([
-                    Operand::Frame(PrincipalEntity::XAxis),
-                    line("Sketch-0"),
-                ]),
-                sector: Some(AngleSector::Directed {
-                    second_reversed: false,
-                    clockwise: true,
-                }),
-                value: Dimension::Literal(
-                    cadmpeg_ir::scalar::Angle::new(std::f64::consts::FRAC_PI_4).unwrap(),
-                ),
+        let line = || Operand::Entity(design::entity_id("Sketch-0"));
+        let axis = || Operand::Frame(PrincipalEntity::YAxis);
+        let angle = |sector| SketchRelation::Angle {
+            between: AngleOperands::Between([axis(), line()]),
+            sector,
+            value: Dimension::Literal(Angle::new(std::f64::consts::FRAC_PI_4).unwrap()),
+        };
+        for relation in [
+            angle(None),
+            angle(Some(AngleSector::Directed {
+                second_reversed: false,
+                clockwise: true,
+            })),
+            SketchRelation::Parallel {
+                a: line(),
+                b: axis(),
             },
-        );
-        assert!(refused(&axis).contains("unsupported angle"));
+            SketchRelation::Equal {
+                members: vec![line(), axis()],
+            },
+            SketchRelation::Tangent {
+                a: axis(),
+                b: line(),
+                contact: None,
+            },
+            SketchRelation::Symmetric {
+                a: Operand::Entity(design::entity_id("p")),
+                b: Operand::Entity(design::entity_id("q")),
+                about: axis(),
+            },
+            SketchRelation::Distance {
+                a: axis(),
+                b: Operand::Entity(design::entity_id("p")),
+                along: None,
+                doubled: None,
+                value: Dimension::Literal(Length::new(1.0).unwrap()),
+            },
+        ] {
+            let mut ir = line_sketch(vec![design::line([0.0, 0.0], [2.0, 2.0])]);
+            for (key, u) in [("p", 1.0), ("q", -1.0)] {
+                ir.design.sketch_entities.push(design::entity(
+                    &design::sketch_id("Sketch"),
+                    key,
+                    PlanarCurve::Point(design::point(u, 0.0)),
+                ));
+            }
+            design::push_constraint(&mut ir, "Sketch", "axis", relation);
+            let lineage = super::super::lower::Lineage::default();
+            let (written, _) = lowered(&ir, &lineage).unwrap();
+            assert_eq!(written["sketch"]["constraints"], json!([]));
+        }
     }
 
     #[test]

@@ -210,3 +210,34 @@ fn a_mirror_on_a_plane_without_a_record_keeps_its_stored_plane() {
     let baked = SolidcraftLossCode::WriterMirrorPlaneBaked.kind();
     assert_eq!(charged_kind(&built.losses, &baked).len(), 1);
 }
+
+#[test]
+fn a_construction_axis_does_not_cost_the_design() {
+    use cadmpeg_ir::design::construction::{AxisValue, Construction};
+    use cadmpeg_ir::units::FinitePoint3;
+    let push_axis = |ir: &mut CadIr| {
+        let axis = Construction::new(
+            Vec::new(),
+            Some(AxisValue {
+                origin: FinitePoint3::ZERO,
+                direction: UnitVector3::Z_AXIS,
+            }),
+        );
+        let datum = Datum {
+            element: DatumElement::Axis(axis),
+            link: None,
+            native_options: NativeOptions::new(),
+        };
+        design::push_feature(ir, "Axis", FeatureOperation::Datum(Box::new(datum)));
+    };
+    let mut alone = design::cube();
+    push_axis(&mut alone);
+    assert_eq!(names_of(&generated(&alone).document), ["Import1"]);
+
+    let mut live = design::cube();
+    add_cube_features(&mut live, None, 10.0);
+    push_axis(&mut live);
+    let built = generated(&live);
+    assert_eq!(names_of(&built.document), ["Sketch", "Extrude"]);
+    assert_eq!(built.frozen_imports, 0);
+}
