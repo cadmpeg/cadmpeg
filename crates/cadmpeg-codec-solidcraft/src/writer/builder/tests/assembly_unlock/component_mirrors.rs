@@ -14,14 +14,11 @@ fn mirrored_cube() -> CadIr {
         &mut ir,
         "Mirror",
         FeatureOperation::MirrorComponents(Box::new(MirrorComponents {
-            seeds: design::picked(PickTarget::Component),
-            plane: Construction::new(Vec::new(), None),
-            results: vec![MirrorResult {
-                occurrence,
-                orientation: None,
-            }],
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
+            results: vec![MirrorResult::new(occurrence)],
+            ..MirrorComponents::new(
+                design::picked(PickTarget::Component),
+                Construction::new(Vec::new(), None),
+            )
         })),
     );
     ir

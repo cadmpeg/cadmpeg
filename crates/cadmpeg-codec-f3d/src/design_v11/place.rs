@@ -599,20 +599,18 @@ fn mirror(
     let selection = source.selection(pick.into_iter().collect(), PLANE);
     Some(FeatureOperation::MirrorComponents(Box::new(
         MirrorComponents {
-            seeds: source.selection(vec![seed], SEED),
-            plane: Construction::new(
-                vec![input(
-                    selection,
-                    Some((Subject::Whole, Relation::Coincident)),
-                )],
-                resolved,
-            ),
-            results: vec![MirrorResult {
-                occurrence: result.clone(),
-                orientation: None,
-            }],
-            native_options: NativeOptions::new(),
+            results: vec![MirrorResult::new(result.clone())],
             source_settings: source_settings.clone(),
+            ..MirrorComponents::new(
+                source.selection(vec![seed], SEED),
+                Construction::new(
+                    vec![input(
+                        selection,
+                        Some((Subject::Whole, Relation::Coincident)),
+                    )],
+                    resolved,
+                ),
+            )
         },
     )))
 }

@@ -167,18 +167,12 @@ fn a_row_states_the_copy_of_a_component_mirror_that_it_suppresses() {
         "mirror",
         false,
         FeatureOperation::MirrorComponents(Box::new(MirrorComponents {
-            seeds: Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            },
-            plane: Construction::new(Vec::new(), None),
-            results: vec![MirrorResult {
-                occurrence: copy.id.clone(),
-                orientation: None,
-            }],
-            native_options: NativeOptions::new(),
+            results: vec![MirrorResult::new(copy.id.clone())],
             source_settings: item("DerivedInstance"),
+            ..MirrorComponents::new(
+                Selection::new(Anchor::Input, Picks::Unread),
+                Construction::new(Vec::new(), None),
+            )
         })),
     );
     let occurrences = [copy];
