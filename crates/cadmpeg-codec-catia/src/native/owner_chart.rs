@@ -9,6 +9,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 use serde::{Deserialize, Serialize};
 
 use super::CatiaAllocationReferenceEncoding;
+use crate::families::b2::records::{CatiaOwnerChartMiddleControl, CatiaOwnerChartTerminalControl};
 
 /// Parameter axis held constant by operands 1 and 2 in a
 /// consolidated owner chart.
@@ -214,52 +215,6 @@ impl TryFrom<CatiaOwnerChartBridgeReferenceWire> for CatiaOwnerChartBridgeRefere
             _ => {}
         }
         Ok(reference)
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CatiaOwnerChartMiddleControl {
-    Control03,
-    Control05,
-}
-
-impl CatiaOwnerChartMiddleControl {
-    pub(crate) fn from_byte(value: u8) -> Option<Self> {
-        match value {
-            0x03 => Some(Self::Control03),
-            0x05 => Some(Self::Control05),
-            _ => None,
-        }
-    }
-
-    fn as_byte(self) -> u8 {
-        match self {
-            Self::Control03 => 0x03,
-            Self::Control05 => 0x05,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CatiaOwnerChartTerminalControl {
-    Control01,
-    Control05,
-}
-
-impl CatiaOwnerChartTerminalControl {
-    pub(crate) fn from_byte(value: u8) -> Option<Self> {
-        match value {
-            0x01 => Some(Self::Control01),
-            0x05 => Some(Self::Control05),
-            _ => None,
-        }
-    }
-
-    fn as_byte(self) -> u8 {
-        match self {
-            Self::Control01 => 0x01,
-            Self::Control05 => 0x05,
-        }
     }
 }
 

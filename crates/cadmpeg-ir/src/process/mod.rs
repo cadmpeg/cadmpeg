@@ -51,7 +51,7 @@ pub type ProcessDimension<T> = Dimension<T, ParamRef>;
 /// of them together: a cache, absent where one of their values is absent.
 /// Where `parameters` is empty the source holds the choice as a constant, and
 /// `value` is present.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "Choice_{T}"))]
 #[serde(
@@ -82,7 +82,7 @@ pub struct Choice<T> {
 /// A process record that selects workpiece geometry holds one per workpiece,
 /// in source order. Its picks name design entities, with witnesses in design
 /// coordinates.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]
@@ -105,7 +105,7 @@ pub struct WorkpieceSelection {
 /// Its construction's picks name design entities of the workpiece, and its
 /// `resolved` value is in setup space: the picks' geometry under the
 /// workpiece's `placement`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "Process{K}Construction"))]
 #[cfg_attr(

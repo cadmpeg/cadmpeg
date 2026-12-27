@@ -7,9 +7,10 @@ use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{
-    ClassId, FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
+    FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
 };
+use crate::label::ClassId;
 use crate::loss::InventorLossCode;
 
 pub(crate) const CLASS_BYTES: [u8; 16] = [
@@ -92,7 +93,7 @@ pub(crate) fn admission<'a>(
     }) {
         return Err(NativeReason::Profile);
     }
-    if !slot(2, super::WORK_AXIS_TYPE).is_some_and(|record| {
+    if !slot(2, crate::sketch::spatial::WORK_AXIS_TYPE).is_some_and(|record| {
         matches!(
             &record.kind,
             PmDcFeaturePropertyKind::WorkAxis {
@@ -194,7 +195,7 @@ pub(super) fn parse_extent(
 pub(super) fn project(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     source: &PmDcFeature,
-    label: &super::PmDcFeatureLabel,
+    label: &crate::label::PmDcFeatureLabel,
     index: &super::ProjectionIndex<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Option<Result<super::FeatureResult, cadmpeg_core::CodecError>> {

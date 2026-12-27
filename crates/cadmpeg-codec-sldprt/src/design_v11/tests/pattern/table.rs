@@ -1123,11 +1123,11 @@ fn a_table_pattern_retains_supported_frames_across_configurations_when_another_l
     ];
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    let shared_datums = Datums::read(&ctx, &native.feature_histories, &lanes, None).unwrap();
-    let active_datums = Datums::read(&ctx, &native.feature_histories, &lanes[0..1], None).unwrap();
-    let second_datums = Datums::read(&ctx, &native.feature_histories, &lanes[1..2], None).unwrap();
-    let other_datums = Datums::read(&ctx, &native.feature_histories, &lanes[2..3], None).unwrap();
-    let derived_datums = Datums::read(&ctx, &native.feature_histories, &lanes[3..4], None).unwrap();
+    let shared_datums = Datums::read(&native.feature_histories, &lanes, None).unwrap();
+    let active_datums = Datums::read(&native.feature_histories, &lanes[0..1], None).unwrap();
+    let second_datums = Datums::read(&native.feature_histories, &lanes[1..2], None).unwrap();
+    let other_datums = Datums::read(&native.feature_histories, &lanes[2..3], None).unwrap();
+    let derived_datums = Datums::read(&native.feature_histories, &lanes[3..4], None).unwrap();
     assert!(!shared_datums.frames.contains_key(&csys_record_id));
     assert!(active_datums.frames.contains_key(&csys_record_id));
     assert!(second_datums.frames.contains_key(&csys_record_id));

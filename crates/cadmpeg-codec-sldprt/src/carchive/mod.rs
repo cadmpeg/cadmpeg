@@ -121,7 +121,11 @@ pub(crate) struct Walk {
     pub(crate) plane_references: Vec<reader::WalkedPlane>,
     /// The turn words of each helix read, in stream order.
     pub(crate) helices: Vec<reader::HelixWords>,
+    /// The references of points, in stream order.
+    pub(crate) point_references: Vec<reader::WalkedPoint>,
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
+    /// The fill patterns, in stream order.
+    pub(crate) fills: Vec<reader::WalkedFill>,
     pub(crate) starts: Vec<reader::WalkedStart>,
     pub(crate) start_types: Vec<(usize, u32)>,
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
@@ -494,7 +498,9 @@ fn finish(
         drafts: r.drafts,
         plane_references: r.plane_references,
         helices: r.helices,
+        point_references: r.point_references,
         mirrors: r.mirrors,
+        fills: r.fills,
         starts: r.starts,
         start_types: r.start_types,
         plane_face_refs: r.plane_face_refs.into_map(),
@@ -884,23 +890,6 @@ fn known_map(checkpoint: &reader::Checkpoint) -> BTreeMap<u32, String> {
         .iter()
         .map(|(&index, name)| (index, name.to_string()))
         .collect()
-}
-
-/// The version the walk reads a configuration with: the declared `swVersion`
-/// when it is a number, else the u32 at offset 22 of the `Config-N` stream
-/// when it lies in 9000..=40000, else `storage`, the version that the
-/// `_MO_VERSION_<n>` storage names give. `None` when the file states none of
-/// them: the walk does not substitute a grammar for an undeclared dialect.
-pub(crate) fn walk_version(
-    declared: Option<&str>,
-    config: &[u8],
-    storage: Option<&str>,
-) -> Option<u32> {
-    let decimal = |value: &str| value.trim().parse::<u32>().ok();
-    declared
-        .and_then(decimal)
-        .or_else(|| View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value)))
-        .or_else(|| storage.and_then(decimal))
 }
 
 #[derive(Debug, Default)]

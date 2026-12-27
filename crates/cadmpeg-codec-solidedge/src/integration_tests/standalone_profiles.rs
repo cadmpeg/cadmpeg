@@ -44,12 +44,12 @@ fn navigator_profile_has_one_owner_when_a_function_also_names_it() {
         .any(|loss| loss.code.local_code() == "sketch.unread"));
     assert_eq!(
         result.ir().design.sketches[0].owner,
-        crate::features::feature_id(101)
+        crate::feature_list::feature_id(101)
     );
     assert_eq!(
         crate::sketches::stated_sketch(
             result.ir(),
-            &crate::features::feature_id(10),
+            &crate::feature_list::feature_id(10),
             101,
             "extrusion"
         )
@@ -80,7 +80,7 @@ fn a_base_tab_on_a_navigator_profile_names_the_profile() {
     let tab = design
         .features
         .iter()
-        .find(|feature| feature.id == crate::features::feature_id(10))
+        .find(|feature| feature.id == crate::feature_list::feature_id(10))
         .unwrap();
     let options = match &tab.definition.operation {
         FeatureOperation::Unresolved { native_options, .. }
@@ -100,7 +100,7 @@ fn a_base_tab_with_its_slots_on_a_navigator_profile_reads_as_a_wall() {
     let tab = design
         .features
         .iter()
-        .find(|feature| feature.id == crate::features::feature_id(10))
+        .find(|feature| feature.id == crate::feature_list::feature_id(10))
         .unwrap();
     let FeatureOperation::SheetMetal(sheet) = &tab.definition.operation else {
         panic!(

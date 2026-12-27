@@ -866,6 +866,9 @@ pub(super) fn source_meta(
     if let Some(count) = scan.framing.declared_body_count {
         insert_source_attribute(&mut attributes, "declared_body_count", count);
     }
+    if let Some(value) = scan.framing.solid_geometry_root {
+        insert_source_attribute(&mut attributes, "frst_geom_ptr", value);
+    }
     if let Some(value) = scan.framing.first_quilt_ptr {
         insert_source_attribute(&mut attributes, "first_quilt_ptr", value);
     }

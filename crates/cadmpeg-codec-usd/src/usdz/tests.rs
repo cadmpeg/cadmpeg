@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_container::PackageEvidence;
+
 use super::{detect, member_name, open, package, DATA_ALIGNMENT};
 use crate::test_support::with_root;
 
@@ -10,7 +12,10 @@ fn a_package_stores_its_root_layer_aligned() {
     for name in ["a.usda", "root.usda", "nested/directory/layer.usda"] {
         let bytes = package(&[(name, LAYER)]).0;
         with_root(&bytes, |ctx, root| {
-            assert!(detect(ctx, root.window()).expect("detect"));
+            assert_eq!(
+                detect(ctx, root.window()).expect("detect"),
+                PackageEvidence::Signed
+            );
             let package = open(ctx, root).expect("open");
             assert_eq!(package.root_name, name);
             assert_eq!(package.root.window(), LAYER);
@@ -38,7 +43,10 @@ fn a_package_after_other_bytes_is_detected_and_opened() {
     let mut bytes = b"stub".to_vec();
     bytes.extend(package(&[("root.usda", LAYER)]).0);
     with_root(&bytes, |ctx, root| {
-        assert!(detect(ctx, root.window()).expect("detect"));
+        assert_eq!(
+            detect(ctx, root.window()).expect("detect"),
+            PackageEvidence::Listed
+        );
     });
     crate::test_support::decode_bytes(&bytes);
 }
@@ -54,9 +62,34 @@ fn a_layer_that_ends_with_a_zip_directory_is_a_layer() {
 fn a_package_whose_first_member_is_no_layer_is_refused() {
     let bytes = package(&[("texture.png", LAYER)]).0;
     with_root(&bytes, |ctx, root| {
-        assert!(!detect(ctx, root.window()).expect("detect"));
+        assert_eq!(
+            detect(ctx, root.window()).expect("detect"),
+            PackageEvidence::Zip
+        );
         assert!(open(ctx, root).is_err());
     });
+}
+
+#[test]
+fn usdz_detection_tolerates_later_duplicate_names_and_checks_header_signature() {
+    use cadmpeg_ir::codec::Confidence;
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
+
+    let with_dups = archive(&[
+        RawEntry::stored("root.usda", LAYER),
+        RawEntry::stored("aux.txt", b"one"),
+        RawEntry::stored("aux.txt", b"two"),
+    ]);
+    assert_eq!(
+        cadmpeg_test_support::detection::confidence(&crate::UsdCodec, &with_dups),
+        Confidence::High
+    );
+
+    let fake_usd = archive(&[RawEntry::stored("foo.usd", b"not a usd layer payload")]);
+    assert_eq!(
+        cadmpeg_test_support::detection::confidence(&crate::UsdCodec, &fake_usd),
+        Confidence::Medium
+    );
 }
 
 #[test]

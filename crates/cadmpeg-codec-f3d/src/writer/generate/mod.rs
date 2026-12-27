@@ -6,7 +6,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Seek, Write};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::lowering::lowering_report;
 use cadmpeg_ir::codec::write::{
     ArenaDisposition, ArenaDispositions, DesignArenaDispositions, MissingStateForm,
     NativeDispositions,
@@ -15,6 +14,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_lower::lowering::lowering_report;
 
 use crate::design_v11::configurations::rebase::{rebased, rebased_features, Rebased};
 use crate::design_v11::configurations::ActiveRows;

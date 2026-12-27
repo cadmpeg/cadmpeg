@@ -15,12 +15,12 @@ use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, Picks, Se
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, PositiveLength};
-use cadmpeg_ir::topology::Unstated;
 
 use super::contour_controls::Reader;
 use super::{option_key, positive, VariableObjects};
-use crate::extents::{measure_slot, named_of_class, profile_selection, slot};
-use crate::features::{feature_id, feature_indices, part_functions, Listed};
+use crate::extents::ScalarSlot::Measure;
+use crate::extents::{named_of_class, optional_slot, profile_selection, slot, FeatureSlots};
+use crate::feature_list::{feature_id, project_part_functions, Kind, Listed};
 use crate::layout::attached_contour_slots as slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{edge_line, sheet_edges, PROXY_CLASS};
@@ -93,19 +93,18 @@ fn relief(
             "relief_length",
             variables[super::RELIEF_LENGTH].filter(|_| has_rule),
         ),
-        width_ratio: None,
+        ..Relief::new()
     })
 }
 
-fn edges(
-    reader: &mut Reader<'_, '_>,
-    profile: u32,
-) -> Result<(OrderedSelection, bool), String> {
+fn edges(reader: &mut Reader<'_, '_>, profile: u32) -> Result<(OrderedSelection, bool), String> {
     let id = slot(reader.object, reader.end, slots::EDGE)?;
     let proxy = named_of_class(reader.cluster, reader.types, id, "first edge", PROXY_CLASS)?;
     let (selection, complete) = sheet_edges::<cadmpeg_ir::design::selection::Ordered>(&proxy)?;
     if !complete {
-        reader.unread.push("a first-edge record does not read".to_owned());
+        reader
+            .unread
+            .push("a first-edge record does not read".to_owned());
     }
     let frame = crate::sketches::profile_frame(reader.cluster, reader.types, profile)
         .ok_or("the contour profile has no frame")?;
@@ -122,8 +121,8 @@ fn edges(
         Picks::Named(members) => members.into_vec(),
         _ => return Err("the first edge is unread".into()),
     };
-    if let Ok(id) = slot(reader.object, reader.end, slots::MORE_EDGES) {
-        if id != 0 {
+    match optional_slot(reader.object, reader.end, slots::MORE_EDGES) {
+        Ok(Some(id)) => {
             let further = named_of_class(
                 reader.cluster,
                 reader.types,
@@ -133,23 +132,32 @@ fn edges(
             )
             .and_then(|proxy| sheet_edges::<cadmpeg_ir::design::selection::Ordered>(&proxy));
             match further {
-                Ok((Selection { picks: Picks::Named(members), .. }, complete)) => {
+                Ok((
+                    Selection {
+                        picks: Picks::Named(members),
+                        ..
+                    },
+                    complete,
+                )) => {
                     picks.extend(members.into_vec());
                     if !complete {
-                        reader.unread.push("a further-edge record does not read".into());
+                        reader
+                            .unread
+                            .push("a further-edge record does not read".into());
                     }
                 }
                 Ok(_) => reader.unread.push("the further edges are unread".into()),
                 Err(reason) => reader.unread.push(reason),
             }
         }
+        Ok(None) => {}
+        Err(reason) => reader.unread.push(reason),
     }
     Ok((
-        Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(Members::new(picks).map_err(|_| "the edge list is empty")?),
-            native: None,
-        },
+        Selection::new(
+            Anchor::Input,
+            Picks::Named(Members::new(picks).map_err(|_| "the edge list is empty")?),
+        ),
         run,
     ))
 }
@@ -180,25 +188,23 @@ fn flange(
             );
             Some(FlangeWidth::Full)
         } else {
-            reader.unread.push("the attached extent does not establish a full edge width".into());
+            reader
+                .unread
+                .push("the attached extent does not establish a full edge width".into());
             None
         };
         if !projection.is_some_and(|side| [1, 2, 3].contains(&side)) {
-            reader.unread.push("the projection side is not 1, 2 or 3".into());
+            reader
+                .unread
+                .push("the projection side is not 1, 2 or 3".into());
         }
         (Some(edges), width, None)
     } else {
         if kind != Some(13) {
             return Err("a contour flange without an edge requires finite extent kind 13".into());
         }
-        let metres = measure_slot(
-            reader.cluster,
-            reader.types,
-            reader.object,
-            reader.end,
-            slots::DISTANCE,
-            "extent distance",
-        )?;
+        let metres = FeatureSlots::new(reader.cluster, reader.types, reader.object, reader.end)
+            .scalar(slots::DISTANCE, "extent distance", Measure)?;
         let amount = super::millimetres(metres)
             .filter(|_| metres > 0.0)
             .ok_or("the extent distance is not positive")?;
@@ -216,7 +222,9 @@ fn flange(
     let thickness_value = reader.take(thickness_value).and_then(|value| {
         let thickness = positive(value);
         if thickness.is_none() {
-            reader.unread.push("the sheet thickness is not positive".into());
+            reader
+                .unread
+                .push("the sheet thickness is not positive".into());
         }
         thickness
     });
@@ -236,11 +244,13 @@ fn flange(
     }
     let value = reader.double(slots::RADIUS, "inside bend radius");
     let radius = reader.take(value).and_then(|value| {
-        let radius = NonNegativeLength::new(value * crate::extents::MM_PER_M)
+        let radius = NonNegativeLength::new(value * crate::units::MM_PER_M)
             .filter(|_| value > 0.0)
             .map(Dimension::Literal);
         if radius.is_none() {
-            reader.unread.push("the inside bend radius is not positive".into());
+            reader
+                .unread
+                .push("the inside bend radius is not positive".into());
         }
         radius
     });
@@ -249,7 +259,9 @@ fn flange(
     let value = reader.double(slots::NEUTRAL_FACTOR, "neutral factor");
     if let Some(value) = reader.take(value).and_then(FiniteReal::new) {
         if let Some(key) = option_key("neutral_factor") {
-            reader.options.insert(key, NativeOption::Real(Dimension::Literal(value)));
+            reader
+                .options
+                .insert(key, NativeOption::Real(Dimension::Literal(value)));
         }
     }
     let relief = relief(reader, variables, has_rule);
@@ -265,12 +277,14 @@ fn flange(
                 );
             }
         }
-        Some(code) => reader.unread.push(format!("unknown corner relief kind {code}")),
+        Some(code) => reader
+            .unread
+            .push(format!("unknown corner relief kind {code}")),
         None => {}
     }
     reader.miter(true);
-    if slot(reader.object, reader.end, slots::CORNER_TREATMENT).is_ok_and(|id| id != 0) {
-        match reader.code(slots::CORNER_TREATMENT, "corner_treatment") {
+    match optional_slot(reader.object, reader.end, slots::CORNER_TREATMENT) {
+        Ok(Some(_)) => match reader.code(slots::CORNER_TREATMENT, "corner_treatment") {
             Some(175) => {}
             Some(176 | 177) => {
                 let gap = reader.double(slots::CORNER_GAP, "corner gap");
@@ -281,11 +295,13 @@ fn flange(
                     "the corner treatment stays native; CADIR has no treatment field on a contour flange".into(),
                 );
             }
-            Some(code) => reader.unread.push(format!("unknown corner treatment {code}")),
+            Some(code) => reader
+                .unread
+                .push(format!("unknown corner treatment {code}")),
             None => {}
-        }
-    } else {
-        assumptions.push("the missing corner-treatment object is read as no treatment");
+        },
+        Ok(None) => assumptions.push("the missing corner-treatment object is read as no treatment"),
+        Err(reason) => reader.unread.push(reason),
     }
     let rule = ir.design.sheet_metal_rules.first().filter(|_| {
         follows_method
@@ -293,21 +309,24 @@ fn flange(
             || reader.follows(slots::RELIEF_LENGTH, variables[super::RELIEF_LENGTH])
     });
     Ok((
-        SheetMetal {
-            kind: SheetMetalKind::ContourFlange {
-                profile: profile_ref,
-                edges,
-                width,
-                extent,
-                thickness: Some(Thickness::OneSide { value: thickness_value, side }),
-                bend: BendSpec { radius, radius_side: Some(RadiusSide::Inside), relief },
-                vertex_bends: Vec::new(),
-                rule: rule.map(|rule| rule.id.clone()),
+        SheetMetal::new(SheetMetalKind::ContourFlange {
+            profile: profile_ref,
+            edges,
+            width,
+            extent,
+            thickness: Some(Thickness::OneSide {
+                value: thickness_value,
+                side,
+            }),
+            bend: BendSpec {
+                radius,
+                radius_side: Some(RadiusSide::Inside),
+                relief,
+                ..BendSpec::new()
             },
-            allowance: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        },
+            vertex_bends: Vec::new(),
+            rule: rule.map(|rule| rule.id.clone()),
+        }),
         assumptions,
     ))
 }
@@ -320,50 +339,64 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let indices = feature_indices(&ir.design.features);
-    let alone = part_functions(cluster, types, listed, |name| {
-        matches!(name, FUNCTION | "JMMultiFlangeFunction" | "JMFlangeFunction"
-            | "JMBaseContourFlangeFunction" | "JMHemAssocFunction" | "JMInsertBendFunction")
-    }).count() == 1;
-    for (entry, _, object, end) in part_functions(cluster, types, listed, |name| name == FUNCTION) {
-        let mut reader = Reader {
-            cluster,
-            types,
-            object: &object,
-            end,
-            options: NativeOptions::new(),
-            unread: Vec::new(),
-            native: Vec::new(),
-        };
-        let result = flange(&mut reader, variables, alone, ir);
-        let feature = indices.get(&feature_id(entry)).and_then(|&i| ir.design.features.get_mut(i));
-        if let Some(feature) = feature {
-            match result {
+    let alone = listed
+        .iter()
+        .filter(|entry| {
+            matches!(&entry.kind, Kind::Function(Some(name)) if matches!(name.as_str(),
+            FUNCTION | "JMMultiFlangeFunction" | "JMFlangeFunction"
+            | "JMBaseContourFlangeFunction" | "JMHemAssocFunction" | "JMInsertBendFunction"))
+        })
+        .count()
+        == 1;
+    project_part_functions(
+        cluster,
+        types,
+        listed,
+        |name| name == FUNCTION,
+        ir,
+        losses,
+        |feature, _, object, end, ir, losses| {
+            let entry = object.id;
+            let mut reader = Reader {
+                cluster,
+                types,
+                object,
+                end,
+                options: NativeOptions::new(),
+                unread: Vec::new(),
+                native: Vec::new(),
+            };
+            let operation = match flange(&mut reader, variables, alone, ir) {
                 Ok((mut sheet, assumed)) => {
                     sheet.native_options = reader.options;
-                    feature.definition.operation = FeatureOperation::SheetMetal(Box::new(sheet));
                     for reason in assumed {
-                        losses.push(SolidEdgeLossCode::SheetMetalContourFlangeAttachmentAssumed.note(reason));
+                        losses.push(
+                            SolidEdgeLossCode::SheetMetalContourFlangeAttachmentAssumed
+                                .note(reason),
+                        );
                     }
+                    FeatureOperation::SheetMetal(Box::new(sheet))
                 }
                 Err(reason) => {
                     reader.unread.push(reason);
-                    if let FeatureOperation::Unresolved { native_options, .. } = &mut feature.definition.operation {
+                    let mut operation = feature.definition.operation.clone();
+                    if let FeatureOperation::Unresolved { native_options, .. } = &mut operation {
                         native_options.extend(reader.options);
                     }
+                    operation
                 }
+            };
+            let incomplete = !reader.unread.is_empty();
+            for reason in reader.unread {
+                losses.push(
+                    SolidEdgeLossCode::SheetMetalContourFlangeUnread
+                        .note(format!("contour flange object {entry:#x}: {reason}")),
+                );
             }
-            if !reader.unread.is_empty() {
-                feature.unstated = Some(Unstated::Members);
-            }
-        }
-        for reason in reader.unread {
-            losses.push(SolidEdgeLossCode::SheetMetalContourFlangeUnread.note(format!(
-                "contour flange object {entry:#x}: {reason}"
-            )));
-        }
-        losses.extend(reader.native);
-    }
+            losses.extend(reader.native);
+            Ok((operation, incomplete))
+        },
+    );
 }
 
 #[cfg(test)]

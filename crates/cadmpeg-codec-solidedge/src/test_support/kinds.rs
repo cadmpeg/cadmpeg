@@ -135,7 +135,12 @@ pub(crate) fn kind_document_bound(
 ) -> Vec<u8> {
     let mut body = part_body(function);
     let end = body.len();
-    let area = slots.iter().map(|(after, _)| *after).max().unwrap_or(AREA).max(AREA);
+    let area = slots
+        .iter()
+        .map(|(after, _)| *after)
+        .max()
+        .unwrap_or(AREA)
+        .max(AREA);
     body.resize(end + area + 4, 0);
     let mut extra = Vec::new();
     let mut classes = KIND_CLASSES.to_vec();
@@ -146,6 +151,7 @@ pub(crate) fn kind_document_bound(
             // The geometry class identifier ends at object offset 119 and
             // the geometry kind byte of a straight edge is at offset 120
             // (§7.6).
+            proxy[104 - 8 - 9..104 - 8 - 5].copy_from_slice(&1_u32.to_le_bytes());
             proxy[110 - 8..120 - 8]
                 .copy_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
             proxy[120 - 8] = 3;
@@ -180,14 +186,20 @@ pub(crate) fn kind_document_bound(
     }
     if let Operand::Attached(_, _, Some(edge)) = operand {
         let mut proxy = vec![0_u8; 559 - 8];
+        proxy[104 - 8 - 9..104 - 8 - 5].copy_from_slice(&1_u32.to_le_bytes());
         proxy[110 - 8..120 - 8]
             .copy_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
         proxy[120 - 8] = 3;
         put_reals(&mut proxy, 121, &edge.start);
         put_reals(&mut proxy, 145, &edge.direction);
         put_reals(&mut proxy, 177, &[edge.length]);
-        extra.push(Object {id: PROXY_OBJECT,form:PROXY_FORM,flags:0,body:proxy});
-        body[end+96..end+100].copy_from_slice(&PROXY_OBJECT.to_le_bytes());
+        extra.push(Object {
+            id: PROXY_OBJECT,
+            form: PROXY_FORM,
+            flags: 0,
+            body: proxy,
+        });
+        body[end + 96..end + 100].copy_from_slice(&PROXY_OBJECT.to_le_bytes());
     }
     for (index, (after, slot)) in slots.iter().enumerate() {
         let id = SLOT_OBJECT + u32::try_from(index).unwrap();
@@ -200,12 +212,19 @@ pub(crate) fn kind_document_bound(
         let form = u16::try_from(classes.len()).unwrap();
         classes.push("Assoc subsystem Standard Relation implementation");
         for (index, (after, variable)) in bindings.iter().enumerate() {
-            let Some(slot_index) = slots.iter().position(|(at, _)| at == after) else { continue; };
+            let Some(slot_index) = slots.iter().position(|(at, _)| at == after) else {
+                continue;
+            };
             let own = SLOT_OBJECT + u32::try_from(slot_index).unwrap();
-            let mut relation = vec![0_u8; 161-8];
-            put_words(&mut relation,99,&[own]);
-            put_words(&mut relation,127,&[*variable]);
-            extra.push(Object {id:3000+u32::try_from(index).unwrap(),form,flags:0,body:relation});
+            let mut relation = vec![0_u8; 161 - 8];
+            put_words(&mut relation, 99, &[own]);
+            put_words(&mut relation, 127, &[*variable]);
+            extra.push(Object {
+                id: 3000 + u32::try_from(index).unwrap(),
+                form,
+                flags: 0,
+                body: relation,
+            });
         }
     }
     feature_with_streams(body, extra, &classes, streams)

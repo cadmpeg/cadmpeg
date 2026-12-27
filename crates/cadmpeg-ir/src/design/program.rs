@@ -18,7 +18,7 @@ use crate::design::ids::FeatureId;
 use crate::ids::ProductDefinitionId;
 
 /// An ordered list of statements that sets parameters.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[derive(cadmpeg_derive::OneZero)]

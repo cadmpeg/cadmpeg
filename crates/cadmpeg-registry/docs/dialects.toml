@@ -818,7 +818,7 @@ witness = "code:crates/cadmpeg-codec-sldprt/src/dialect.rs"
 # `complete = false`: the CATIA V5 storage-family space is not published.
 [format.catia]
 complete = false
-aliases = ["catpart"]
+aliases = ["catpart", "catproduct", "catdrawing"]
 
 [[dialect]]
 # `Variant::StandardNested` (variant.rs:16), selected when
@@ -2213,3 +2213,117 @@ unknown_kind = "detect-unreachable"
 title = "Input outside the AutoCAD R13-R2018+ DWG identity"
 discriminants = { container = "any other input" }
 witness = "code:crates/cadmpeg-codec-dwg/src/container.rs"
+
+# --------------------------------------------------------------------------
+# ZW3D (.z3, .z3prt, .z3asm)
+# --------------------------------------------------------------------------
+# Standard ZW3D and legacy VX CAD/CAM files open with a 768-byte ASCII
+# asterisk-padded preamble (magic `Z3` or `VX`). Variant single-object
+# `.z3prt` containers open with the 8-byte `Z3******` prefix.
+[format.zw3d]
+complete = false
+aliases = ["z3", "z3prt", "z3asm"]
+
+[[dialect]]
+id = "zw3d:z3"
+title = "ZW3D Z3 768-byte preamble container"
+discriminants = { magic = "Z3", preamble = "768-byte asterisk-padded ASCII lines" }
+witness = "spec:docs/formats/zw3d.md"
+
+[[dialect]]
+id = "zw3d:z3-variant"
+title = "ZW3D Z3 variant preamble container"
+discriminants = { magic = "Z3******", preamble = "variant length or padding with known marker or star line" }
+witness = "spec:docs/formats/zw3d.md"
+
+[[dialect]]
+id = "zw3d:vx-legacy"
+title = "Legacy VX CAD/CAM 768-byte preamble container"
+discriminants = { magic = "VX", preamble = "768-byte asterisk-padded ASCII lines" }
+witness = "spec:docs/formats/zw3d.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `zw3d:z3`, `zw3d:z3-variant`, and `zw3d:vx-legacy`.
+id = "zw3d:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the ZW3D and legacy VX container identity"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-zw3d/src/container.rs"
+
+# --------------------------------------------------------------------------
+# Plasticity (.plasticity)
+# --------------------------------------------------------------------------
+# A Plasticity document opens with the 10-byte ASCII signature `plasticity`,
+# a u32 LE container version, and a u32 LE declared total file length, followed
+# by unpadded `(length: u32 LE, tag: [u8; 4], payload)` chunks (`JSON`, `BIN\0`,
+# optional `THMB`).
+[format.plasticity]
+complete = false
+
+[[dialect]]
+id = "plasticity:v1-manifest-2"
+title = "Plasticity container v1, JSON manifest version 2"
+discriminants = { container_version = "1", manifest_version = "2" }
+witness = "spec:docs/formats/plasticity.md"
+
+[[dialect]]
+id = "plasticity:v1-manifest-2.1"
+title = "Plasticity container v1, JSON manifest version 2.1"
+discriminants = { container_version = "1", manifest_version = "2.1" }
+witness = "spec:docs/formats/plasticity.md"
+
+[[dialect]]
+id = "plasticity:v1-manifest-2.5"
+title = "Plasticity container v1, JSON manifest version 2.5"
+discriminants = { container_version = "1", manifest_version = "2.5" }
+witness = "spec:docs/formats/plasticity.md"
+
+[[dialect]]
+id = "plasticity:v1-manifest-2.8"
+title = "Plasticity container v1, JSON manifest version 2.8"
+discriminants = { container_version = "1", manifest_version = "2.8" }
+witness = "spec:docs/formats/plasticity.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Container versions other than 1 or manifest
+# versions outside {2, 2.0, 2.1, 2.5, 2.8} are admitted as residual.
+id = "plasticity:unknown"
+unknown_kind = "recovered-residual"
+title = "Plasticity document with an undeclared container or manifest version"
+discriminants = { container_version = "other than 1, or manifest_version absent or outside 2/2.1/2.5/2.8" }
+witness = "code:crates/cadmpeg-codec-plasticity/src/dialect.rs"
+
+# --------------------------------------------------------------------------
+# Bentley MicroStation DGN (.dgn)
+# --------------------------------------------------------------------------
+# Bentley MicroStation DGN files occur in V7 (Intergraph Standard File Format,
+# a flat little-endian element stream starting with a Type 9 TCB element) and
+# V8 (a Microsoft CFB container carrying `Dgn~H` / `Dgn^H` / `Dgn~Mf` / `Dgn-Md`
+# entries).
+[format.dgn]
+complete = false
+aliases = ["microstation", "isff"]
+
+[[dialect]]
+id = "dgn:v7"
+title = "Bentley MicroStation DGN V7 (ISFF)"
+discriminants = { container = "ISFF flat binary element stream starting with Type 9 TCB" }
+witness = "spec:docs/formats/dgn.md"
+
+[[dialect]]
+id = "dgn:v8"
+title = "Bentley MicroStation DGN V8 (OLE2/CFB)"
+discriminants = { container = "CFB", streams = "Dgn~H or Dgn^H with Dgn~Mf/Dgn-Md/Dgn-Mh/Dgn~S/Dgn^Nm/Dgn^Ix, or Dgn~Mf with Dgn-Md/Dgn-Mh" }
+witness = "spec:docs/formats/dgn.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `dgn:v7` and `dgn:v8`.
+id = "dgn:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside the Bentley MicroStation DGN V7 and V8 identities"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-dgn/src/decode.rs"

@@ -176,15 +176,8 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
     if View::f64_le_at(bytes, scale)?.to_bits() != 1.0_f64.to_bits() {
         return None;
     }
-    let orthonormal = (0..3).all(|i| {
-        (0..3).all(|j| {
-            near(
-                dot(columns[i], columns[j]),
-                if i == j { 1.0 } else { 0.0 },
-                EPS_PLANE_FRAME,
-            )
-        })
-    });
+    let orthonormal =
+        Transform::from_columns(columns.map(Vector3::from))?.rigid_deviation() <= EPS_PLANE_FRAME;
     let offset = [0, 1, 2].map(|i| point[i] - translation[i]);
     if !orthonormal
         || !near(dot(columns[2], normal).abs(), 1.0, EPS_PLANE_FRAME)

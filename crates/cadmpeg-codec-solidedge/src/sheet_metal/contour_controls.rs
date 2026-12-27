@@ -8,7 +8,8 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal};
 
 use super::{code_of, millimetres, option_key, VariableObjects};
-use crate::extents::{double_slot, slot};
+use crate::extents::ScalarSlot::Double;
+use crate::extents::{optional_slot, slot, FeatureSlots};
 use crate::layout::{attached_contour_slots as attached, contour_slots as base, standard_relation};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -25,7 +26,8 @@ pub(super) struct Reader<'a, 'b> {
 
 impl Reader<'_, '_> {
     pub(super) fn double(&self, after: usize, what: &str) -> Result<f64, String> {
-        double_slot(self.cluster, self.types, self.object, self.end, after, what)
+        FeatureSlots::new(self.cluster, self.types, self.object, self.end)
+            .scalar(after, what, Double)
     }
 
     pub(super) fn take<T>(&mut self, value: Result<T, String>) -> Option<T> {
@@ -69,11 +71,17 @@ impl Reader<'_, '_> {
                 && self.types.class_name(object.form, object.flags)
                     == Some("Assoc subsystem Standard Relation implementation")
                 && View::u32_le_at(object.bytes, standard_relation::OWN_OBJECT) == Some(own)
-                && View::u32_le_at(object.bytes, standard_relation::VARIABLE_OBJECT) == Some(variable)
+                && View::u32_le_at(object.bytes, standard_relation::VARIABLE_OBJECT)
+                    == Some(variable)
         })
     }
 
-    pub(super) fn method(&mut self, attached: bool, variables: &VariableObjects, has_rule: bool) -> bool {
+    pub(super) fn method(
+        &mut self,
+        attached: bool,
+        variables: &VariableObjects,
+        has_rule: bool,
+    ) -> bool {
         let (method_at, factor_at, deduction_at, allowance_at) = if attached {
             (
                 attached::BEND_METHOD,
@@ -89,7 +97,13 @@ impl Reader<'_, '_> {
                 base::BEND_ALLOWANCE,
             )
         };
-        let stored = slot(self.object, self.end, method_at).is_ok_and(|id| id != 0);
+        let stored = match optional_slot(self.object, self.end, method_at) {
+            Ok(method) => method.is_some(),
+            Err(reason) => {
+                self.unread.push(reason);
+                return false;
+            }
+        };
         if !stored && variables[super::BEND_METHOD].is_none() {
             return false;
         }

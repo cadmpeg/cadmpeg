@@ -1816,3 +1816,114 @@ refusal = "no-framing-grammar"
 reason = """
 `dwg:unknown` means no AutoCAD R13-R2018+ DWG header identity matched.
 Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# zw3d
+# --------------------------------------------------------------------------
+
+[format.zw3d]
+level = 0
+scored = [
+  "zw3d:z3",
+  "zw3d:z3-variant",
+  "zw3d:vx-legacy",
+]
+
+[[support]]
+dialect = "zw3d:z3"
+read = "detected"
+write = "none"
+reason = "Content detection, 768-byte Z3 asterisk-padded preamble parsing, ASCII field extraction, bounded marker and embedded PNG/BMP preview inventory, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "zw3d:z3-variant"
+read = "detected"
+write = "none"
+reason = "Content detection for Z3****** variant preambles, bounded marker and embedded PNG/BMP preview inventory, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "zw3d:vx-legacy"
+read = "detected"
+write = "none"
+reason = "Content detection, 768-byte legacy VX asterisk-padded preamble parsing, ASCII field extraction, bounded marker and embedded PNG/BMP preview inventory, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "zw3d:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`zw3d:unknown` means no ZW3D or legacy VX container preamble matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
+
+# --------------------------------------------------------------------------
+# plasticity
+# --------------------------------------------------------------------------
+
+[format.plasticity]
+level = 0
+scored = [
+  "plasticity:v1-manifest-2",
+  "plasticity:v1-manifest-2.1",
+  "plasticity:v1-manifest-2.5",
+  "plasticity:v1-manifest-2.8",
+]
+
+[[support]]
+dialect = "plasticity:v1-manifest-2"
+read = "detected"
+write = "none"
+reason = "Content detection, chunked container framing (JSON, BIN, optional THMB), manifest metadata, units, hierarchy, and embedded Parasolid transmit stream decoding via cadmpeg-parasolid. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "plasticity:v1-manifest-2.1"
+read = "detected"
+write = "none"
+reason = "Content detection, chunked container framing (JSON, BIN, THMB), manifest metadata, units, hierarchy, PBR material bindings, and embedded Parasolid transmit stream decoding via cadmpeg-parasolid. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "plasticity:v1-manifest-2.5"
+read = "detected"
+write = "none"
+reason = "Content detection, chunked container framing (JSON, BIN, THMB), manifest metadata including document UUID and revision timestamps, units, hierarchy, PBR material bindings, and embedded Parasolid transmit stream decoding via cadmpeg-parasolid. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "plasticity:v1-manifest-2.8"
+read = "detected"
+write = "none"
+reason = "Content detection, chunked container framing (JSON, BIN, THMB), manifest metadata including mass units, node IDs, and material density, hierarchy, PBR material bindings, and embedded Parasolid transmit stream decoding via cadmpeg-parasolid. No evaluation of real files is recorded in docs/evaluations.toml, so the dialect row remains detected."
+
+[[support]]
+dialect = "plasticity:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "Residual Plasticity container or manifest versions are framed and decoded best-effort with explicit losses when required chunks or fields are missing."
+
+# --------------------------------------------------------------------------
+# dgn
+# --------------------------------------------------------------------------
+
+[format.dgn]
+level = 0
+scored = ["dgn:v7", "dgn:v8"]
+
+[[support]]
+dialect = "dgn:v7"
+read = "detected"
+write = "none"
+reason = "Content detection, ISFF Type 9 TCB parsing (dimension flag, middle-endian working units, unit labels, VAX D-float global origin), bounded element-stream scanning, and explicit pending geometry losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dgn:v8"
+read = "detected"
+write = "none"
+reason = "Content detection, CFB container inspection, bounded zlib decompression of Dgn~H, Dgn~Mf, and Dgn-Md model headers, OLE SummaryInformation and DocumentSummaryInformation metadata and CF_DIB preview extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "dgn:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`dgn:unknown` means no Bentley MicroStation DGN V7 or V8 identity matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""

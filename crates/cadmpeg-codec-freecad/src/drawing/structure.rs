@@ -171,9 +171,7 @@ pub(crate) fn resolve_targets(
         let mut own = HashMap::new();
         for (native, target) in stated {
             if let Some(native) = native {
-                own.entry(id_key(native).to_owned())
-                    .and_modify(|claimed| *claimed = None)
-                    .or_insert(Some(target));
+                cadmpeg_core::decode::insert_unique(&mut own, id_key(native).to_owned(), target);
             }
         }
         for (object, target) in own {
