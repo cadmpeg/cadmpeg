@@ -989,7 +989,7 @@ impl Change {
     fn leaves_part(
         &self,
         picked: &Picked,
-        outline: &Outline<'_>,
+        region: &[PlanarSegment],
         (reach, has_level_ends): (Span, bool),
         tolerance: f64,
     ) -> Option<bool> {
@@ -1006,12 +1006,7 @@ impl Change {
         {
             return Some(true);
         }
-        let region = outline
-            .pieces
-            .iter()
-            .map(|(_, piece)| *piece)
-            .collect::<Vec<_>>();
-        let points = self.parts_inside(&region, reach, tolerance);
+        let points = self.parts_inside(region, reach, tolerance);
         let faces = self.before.faces.checked_add(self.after.faces)?;
         if points.len().checked_mul(faces)? > MAX_COLUMN_FACES {
             return None;
@@ -1029,6 +1024,46 @@ impl Change {
                     }
                 }),
         )
+    }
+
+    /// Whether material changes off all `regions`, beside an edge of a face that
+    /// the step makes, takes or changes. `None` when the faces are too many to
+    /// tell.
+    fn changes_beside(&self, regions: &[Vec<PlanarSegment>], tolerance: f64) -> Option<bool> {
+        let Some(held) = &self.held else {
+            return Some(false);
+        };
+        let mut points = Vec::new();
+        for face in self.before.faces().chain(self.after.faces()) {
+            let Cover::Sheet(sheet) = &face.cover else {
+                continue;
+            };
+            if held.contains(&face.face) || !sheet.loose.is_empty() {
+                continue;
+            }
+            points.extend(
+                sheet
+                    .pieces
+                    .iter()
+                    .filter_map(|piece| sides_of_middle(piece, SIDE_OFFSET * tolerance))
+                    .flat_map(|(left, right)| [left, right])
+                    .filter(|point| carrier_pieces_contain(&sheet.pieces, *point, tolerance)),
+            );
+        }
+        let faces = self.before.faces.checked_add(self.after.faces)?;
+        if points.len().checked_mul(faces)? > MAX_COLUMN_FACES {
+            return None;
+        }
+        Some(points.into_iter().any(|point| {
+            let is_picked = regions
+                .iter()
+                .any(|region| carrier_pieces_contain(region, point, tolerance));
+            !is_picked
+                && !matches!(
+                    self.over(point, tolerance),
+                    Ok(None | Some(Over::Same(_) | Over::Beside(_)))
+                )
+        }))
     }
 
     /// Whether a picked region can hold the point of `over`. Where nothing
@@ -1073,6 +1108,12 @@ struct Outline<'a> {
     pieces: Vec<(UseKey<'a>, PlanarSegment)>,
 }
 
+impl Outline<'_> {
+    fn segments(&self) -> Vec<PlanarSegment> {
+        self.pieces.iter().map(|(_, piece)| *piece).collect()
+    }
+}
+
 fn outlines<'a>(
     sampled: &'a [Sampled<'a>],
     entities: &[SketchEntity],
@@ -1103,11 +1144,7 @@ fn probes<'a>(
     uses: &HashMap<UseKey<'a>, Option<()>>,
     tolerance: f64,
 ) -> (Vec<Point2>, Vec<Point2>) {
-    let pieces = outline
-        .pieces
-        .iter()
-        .map(|(_, piece)| *piece)
-        .collect::<Vec<_>>();
+    let pieces = outline.segments();
     let mut inside = vec![region.point];
     let mut outside = Vec::new();
     for (key, piece) in &outline.pieces {
@@ -1291,10 +1328,17 @@ fn picked(
         }
     }
     let ends = (reach, has_level_ends(travel));
-    for region in &selected {
-        if change.leaves_part(region, &outlines[region.region], ends, tolerance)? {
+    let regions = selected
+        .iter()
+        .map(|picked| outlines[picked.region].segments())
+        .collect::<Vec<_>>();
+    for (region, segments) in selected.iter().zip(&regions) {
+        if change.leaves_part(region, segments, ends, tolerance)? {
             return None;
         }
+    }
+    if change.changes_beside(&regions, tolerance)? {
+        return None;
     }
     let mut outline = HashMap::new();
     for (key, piece) in selected

@@ -1042,6 +1042,23 @@ fn an_unread_face_inside_a_region_refuses_it_in_the_reach() {
     }
 }
 
+#[test]
+fn a_change_in_a_narrow_part_off_the_picked_region_shows_no_region() {
+    for (x, expected) in [
+        ([0.2, 0.3], None),
+        ([3.2, 3.3], None),
+        ([1.2, 1.3], Some(middle_cell())),
+    ] {
+        let step = [block(12, [1.0, 2.0], 0.0, 5.0), block(16, x, 5.0, 6.0)];
+        let states = step_beside(&step, &[], 5.0, over_all(OFF));
+        assert_eq!(
+            picked_from(states, DesignExtrudeOperation::Cut),
+            expected,
+            "{x:?}"
+        );
+    }
+}
+
 fn cut_by(drafted: bool) -> ExtrudeTravel {
     let end = TravelEnd::Distance {
         length: 5.0,
