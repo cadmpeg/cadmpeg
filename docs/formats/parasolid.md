@@ -13,7 +13,7 @@ length and its ASCII bytes, then a big-endian u32 schema-token length and its
 ASCII bytes. `SCH_<modeller>_<schema>` selects that schema directly; its final
 component is a decimal schema number.
 `SCH_<modeller>_<schema>_<base>` selects embedded schema edits relative to
-`<base>`; `<base>` is a decimal base-schema number. Bases `11000`, `11004`, and `13006` have established field lists, §2.1 gives the schema-30100 field lists, and §2.2 gives the schema-26105 and schema-30000 field lists. An embedded
+`<base>`; `<base>` is a decimal base-schema number. Bases `11000`, `11004`, and `13006` have established field lists, §2.1 gives the schema-30100 field lists, §2.2 gives the schema-26105 and schema-30000 field lists, and §2.3 gives the pre-11004 direct schema field lists for `7007`, `9003`, `9008`, and `10004`. An embedded
 token declares its base component. An
 embedded-schema header adds the maximum node type as a big-endian u16. The
 following big-endian u32 is the user-field size.
@@ -181,6 +181,18 @@ Schema 30000 edits these base types:
 Schema 30000 adds type 204 with the field list of §4.1. Every other base type
 of both schemas keeps its base-13006 field list.
 
+### 2.3 Pre-11004 direct schema field lists
+
+Direct transmit streams for schemas `7007`, `9003`, `9008`, and `10004` derive
+from base 11004 by omitting fields added in later schemas:
+
+| Schema | Differences from base 11004 |
+| ---: | --- |
+| 10004 | `FIN` (17) omits `attributes_features` (9 fields: `loop`, `forward`, `backward`, `vertex`, `other`, `edge`, `curve`, `next_at_vx`, `sense`); `ATTRIB_DEF` (80) carries 13 `legal_owners` flags |
+| 9008 | schema 10004 with `BODY` (12) omitting `nom_geom_state` (22 fields) |
+| 9003 | schema 9008 with `LIST` (70) omitting `notransmit` (11 fields) |
+| 7007 | schema 9003 with `BODY` (12) also omitting `owner` (21 fields) |
+
 ## 3. Host stream extraction
 
 A host inflates each Parasolid stream its container carries and delimits the stream by its container grammar. NX `.prt` extraction is in [`siemens_nx.md`](siemens_nx.md) §3. SolidWorks `.sldprt` extraction is in [`sldprt.md`](sldprt.md) §3. The stream grammar of §1 and §2 is the same for every host.
@@ -192,7 +204,10 @@ ends with LF or with CR LF. The first line is `**`, the 52 ASCII letters in
 order, and `*` characters to 80 characters. The second line is
 `**PARASOLID `, the ASCII punctuation, the ten digits, and `*` characters to
 80 characters. Section lines `**PART1;`, `**PART2;`, and `**PART3;` follow,
-each section holding `KEY=value;` lines. In `**PART1;`, `FORMAT=binary` names
+each section holding `KEY=value;` entries. Multiple entries may share a line,
+entries may follow `**PART<n>;` on the same line, standalone `;` lines carry
+no entry, and an 80-character line that does not end with `;` continues
+directly on the next line without inserting a separator. In `**PART1;`, `FORMAT=binary` names
 the binary form and `FORMAT=text` names the text form. A line that
 starts with `**END_OF_HEADER` and continues with `*` ends the preamble.
 
@@ -1445,7 +1460,7 @@ and periodicity.
 
 ### 6.4 TRIMMED_CURVE (133) and SP_CURVE (137)
 
-**TRIMMED_CURVE (133):** basis_curve ref `+19` (large-index capable → shifts later fields +2), `point_1 +21`, `point_2 +45`, `parm_1:f64 +69`, `parm_2:f64 +77`. The curve is `basis(t)` restricted to the unordered interval bounded by `parm_1` and `parm_2`. The `sense` of the basis applies before the `sense` of the TRIMMED_CURVE: each `-` in the chain of basis curves reverses the direction in which an EDGE or a FIN runs along the carrier once. `point_1` and `point_2` are the basis evaluated at `parm_1` and `parm_2` within the linear resolution `1e-8` m; on an INTERSECTION basis they are points of the intersection beside the chords of its chart, and the parameter is that of the foot of the point on its chord; for an SP_CURVE basis, that evaluation maps the `b_curve` point through the support surface. Parameters are in the basis's native units: LINE uses meters of arc length from the stored point (×1000 for mm), CIRCLE uses radians, and B_CURVE uses knot units. When the basis is a surface pcurve, the interval belongs to the coedge's pcurve occurrence; the shared pcurve carrier retains its intrinsic parameter domain. A FIN whose `curve` is a TRIMMED_CURVE runs from `parm_1` to `parm_2`: `parm_1` is the parameter at the start of the FIN, and the coedge's pcurve use is the directed interval from `parm_1` to `parm_2`. An SP_CURVE basis with sense `-` runs against its `b_curve` parameter, so a FIN trim on it has `parm_1 > parm_2`. On a periodic pcurve basis, the interval spans at most one period and can cross the seam. The interval of a TRIMMED_CURVE on an SP_CURVE can also lie whole widths of the knot domain outside a `b_curve` that is not periodic but closes on its surface. On a ring EDGE it then states the interval that those widths move into the domain: `point_1` and `point_2` are the points of the moved ends. Where they are not, within the linear resolution, or the support gives no point there, the interval keeps its place outside the domain. It also keeps it on an EDGE with vertices, because the parameters of the neighbouring FINs follow on from there. The decoder continues a clamped, non-rational `b_curve` of degree 1 to an interval outside its domain. On any other `b_curve`, and where `parm_1` equals `parm_2`, the coedge keeps the pcurve without the interval, and the loss `topology.pcurve-interval-dropped` counts it. A TRIMMED_CURVE that bounds an EDGE without a vertex has one point as `point_1` and `point_2`, and the EDGE starts there.
+**TRIMMED_CURVE (133):** basis_curve ref `+19` (large-index capable → shifts later fields +2), `point_1 +21`, `point_2 +45`, `parm_1:f64 +69`, `parm_2:f64 +77`. The curve is `basis(t)` restricted to the unordered interval bounded by `parm_1` and `parm_2`. The `sense` of the basis applies before the `sense` of the TRIMMED_CURVE: each `-` in the chain of basis curves reverses the direction in which an EDGE or a FIN runs along the carrier once. `point_1` and `point_2` are the basis evaluated at `parm_1` and `parm_2` within the linear resolution `1e-8` m; on an INTERSECTION basis they are points of the intersection beside the chords of its chart, and the parameter is that of the foot of the point on its chord; for an SP_CURVE basis, that evaluation maps the `b_curve` point through the support surface. A point whose three components are the null real `-31415800000000.0` is not stated. Parameters are in the basis's native units: LINE uses meters of arc length from the stored point (×1000 for mm), CIRCLE uses radians, and B_CURVE uses knot units. When the basis is a surface pcurve, the interval belongs to the coedge's pcurve occurrence; the shared pcurve carrier retains its intrinsic parameter domain. A FIN whose `curve` is a TRIMMED_CURVE runs from `parm_1` to `parm_2`: `parm_1` is the parameter at the start of the FIN, and the coedge's pcurve use is the directed interval from `parm_1` to `parm_2`. An SP_CURVE basis with sense `-` runs against its `b_curve` parameter, so a FIN trim on it has `parm_1 > parm_2`. On a periodic pcurve basis, the interval spans at most one period and can cross the seam. The interval of a TRIMMED_CURVE on an SP_CURVE can also lie whole widths of the knot domain outside a `b_curve` that is not periodic but closes on its surface. On a ring EDGE it then states the interval that those widths move into the domain: `point_1` and `point_2` are the points of the moved ends. Where they are not, within the linear resolution, or the support gives no point there, the interval keeps its place outside the domain. It also keeps it on an EDGE with vertices, because the parameters of the neighbouring FINs follow on from there. The decoder continues a clamped, non-rational `b_curve` of degree 1 to an interval outside its domain. On any other `b_curve`, and where `parm_1` equals `parm_2`, the coedge keeps the pcurve without the interval, and the loss `topology.pcurve-interval-dropped` counts it. A TRIMMED_CURVE that bounds an EDGE without a vertex has one point as `point_1` and `point_2`, and the EDGE starts there.
 
 The typed source record retains the basis reference, both stored model-space points in millimetres, both parameters in basis units, and the inflated-stream offset. Topological transfer aliases the wrapper to its terminal basis carrier and applies the validated parameter range to the owning edge.
 
@@ -1671,7 +1686,7 @@ A mesh-support FACE names its MESH record in the `surface` field. The MESH `owne
 
 A stream description beginning `: MESH FILE created ` identifies a mesh node sequence. Its header carries the same schema token, maximum node type, and user-field size as a transmit node sequence. A mesh node sequence follows the transmit node sequence whose MESH records receive their facets from it. Its first node is a POINTER_LIS_BLOCK (74) chain whose first `n_entries` `entries` of each block list the received PSM_MESH records in order. A MESH record with a null `psm_imesh` and a positive `rcv_index` takes its facets from the PSM_MESH that entry `rcv_index - 1` names, with the comb and tooth records of the mesh node sequence and the MESH `transform` of the transmit node sequence.
 
-A face on a MESH surface whose facets form a closed triangle set, with each triangle side shared by exactly two triangles, has a null `loop` pointer. A BODY whose faces are all such loopless faces, or loopless faces on a sphere or torus, is a solid that uses no edge.
+A face on a MESH surface whose facets form a closed triangle set, with each triangle side shared by exactly two triangles, has a null `loop` pointer. Positions with equal coordinates are one corner of a triangle set. A mesh with per-vertex normals states a corner where its normals differ once for each normal, because `normal_indices` equals `position_indices`. A BODY whose faces are all such loopless faces, or loopless faces on a sphere or torus, is a solid that uses no edge.
 
 A MESH record with a non-null `psm_imesh` names a PSM_MESH in its own node sequence. A comb with `encoding` 1 holds its values in teeth of `2^shift` entries, and the unused entries of the last tooth are zero.
 

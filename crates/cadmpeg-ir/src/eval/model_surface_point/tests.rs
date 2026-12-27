@@ -214,7 +214,7 @@ fn indexed_surface_points_reject_missing_constructions() {
 }
 
 #[test]
-fn indexed_surface_points_keep_the_first_construction_with_an_identity() {
+fn indexed_surface_points_keep_the_last_construction_with_an_identity() {
     let (mut ir, _, _) = fixture(false, false, 2.0);
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         ir.geometry.procedural_surfaces[0].id.clone(),
@@ -237,7 +237,7 @@ fn indexed_surface_points_keep_the_first_construction_with_an_identity() {
     )
     .unwrap()
     .get();
-    assert!(point.distance(Point3::new(1.0, 0.0, 3.0)) < 1.0e-12);
+    assert!(point.distance(Point3::new(1.0, 0.0, 21.0)) < 1.0e-12);
 }
 
 #[test]

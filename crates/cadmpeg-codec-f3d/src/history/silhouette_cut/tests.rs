@@ -191,3 +191,16 @@ fn an_outline_lies_where_the_normal_is_perpendicular_to_the_direction() {
     assert_eq!(outline(&ring, X), Outline::Unread);
     assert_eq!(outline(&ring, slanted.unit().unwrap()), Outline::Unread);
 }
+
+#[test]
+fn circular_cone_outline_tolerates_ratio_rounding() {
+    let slope = 1.0 / 3.0_f64.sqrt();
+    let cone = |ratio| {
+        HistoricalFaceSurface::Cone(
+            ConeSurface::try_new(CENTER, Z, X, slope, ratio, slope.atan()).unwrap(),
+        )
+    };
+    let apex = Point3::new(0.0, 0.0, -1.0);
+    assert_outline(&cone(1.0 + 1.0e-12), X, apex, X);
+    assert_eq!(outline(&cone(1.0 + 1.0e-6), X), Outline::Unread);
+}

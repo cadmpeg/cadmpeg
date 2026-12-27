@@ -868,7 +868,7 @@ fn streaming_parallel_matches_serial_above_24mib_and_reproduces_refusals() {
 
     struct StopAt(usize);
     impl StepStop for StopAt {
-        fn stops(&mut self, _: &CompactChangeDelta, _: &Source) -> bool {
+        fn stops(&mut self, _: &mut CompactChangeDelta, _: &Source) -> bool {
             if self.0 == 0 {
                 return true;
             }

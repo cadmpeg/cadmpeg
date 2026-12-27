@@ -1203,7 +1203,8 @@ impl<'r, 'a> Reader<'r, 'a> {
                 .filter(|first| matches!(first, 0 | 1) && sides.all(|side| side == *first))
                 .map(|side| KeptPieces::Side { against: side == 0 })
         };
-        if matches!(kept, Some(KeptPieces::Side { .. })) {
+        let settled_plane = matches!(tools.as_slice(), [tool] if self.settled_plane(tool));
+        if matches!(kept, Some(KeptPieces::Side { .. })) && !settled_plane {
             self.side(record);
         }
         Ok(Read::new(
