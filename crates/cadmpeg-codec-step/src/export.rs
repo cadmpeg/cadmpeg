@@ -476,7 +476,10 @@ mod tests {
         let mut policy = DecodePolicy::service();
         policy.limits.max_entities = 0;
         let context = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
-        assert!(context.charge_entities(1, "test charge").is_err());
+        assert!(matches!(
+            context.charge_entities(1, "test charge"),
+            Err(cadmpeg_core::CodecError::ResourceLimit(_))
+        ));
         let surface_id = ir.geometry.surfaces[0].id.as_str();
         let mut builder =
             super::Builder::new(&ir, crate::StepSchema::Ap214, HashSet::new(), &context)
@@ -573,7 +576,10 @@ mod tests {
         let mut builder =
             super::Builder::new(&ir, crate::StepSchema::Ap214, HashSet::new(), &context)
                 .expect("builder over the cube");
-        assert!(context.charge_entities(1, "test charge").is_err());
+        assert!(matches!(
+            context.charge_entities(1, "test charge"),
+            Err(cadmpeg_core::CodecError::ResourceLimit(_))
+        ));
         let associated = builder
             .tables
             .edge_coedges
