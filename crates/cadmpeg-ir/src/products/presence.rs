@@ -197,6 +197,7 @@ impl<'ir> Presence<'ir> {
                 .collect(),
             occurrences: absent_occurrences,
             bodies: held_out.difference(&shown).copied().collect(),
+            ..AbsentParts::new()
         }
     }
 }

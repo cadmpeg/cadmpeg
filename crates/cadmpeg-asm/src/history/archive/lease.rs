@@ -345,8 +345,8 @@ impl<'a> ArchiveLease<'a> {
                 span
             })
             .collect();
-        drop(reservation);
         let slab: Option<Arc<[Token]>> = (!slab.is_empty()).then(|| Arc::from(slab));
+        drop(reservation);
         spans
             .into_iter()
             .map(|span| {
