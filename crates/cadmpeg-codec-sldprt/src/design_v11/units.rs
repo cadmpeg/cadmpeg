@@ -7,7 +7,7 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::units::UnitSymbol;
 
 use crate::carchive::declaration::declaration_at;
-use crate::container::{ContainerScan, Section};
+use crate::container::{is_configuration, ContainerScan, Section};
 use crate::layout::{
     units_length_unit_block as block, units_length_unit_compound_four_word as four_word,
     units_length_unit_compound_three_word as three_word,
@@ -67,17 +67,6 @@ fn configurations<'a>(
             };
             (section.payload(), bases)
         })
-}
-
-pub(super) fn is_configuration(stream: &str) -> bool {
-    const PREFIX: &str = "contents/config-";
-    let stream = stream.replace('\\', "/");
-    stream.len() > PREFIX.len()
-        && stream.is_char_boundary(PREFIX.len())
-        && stream[..PREFIX.len()].eq_ignore_ascii_case(PREFIX)
-        && stream[PREFIX.len()..]
-            .bytes()
-            .all(|byte| byte.is_ascii_digit())
 }
 
 fn length_object<'a>(payload: &'a [u8], bases: &[Base]) -> Option<(&'a [u8], Base)> {

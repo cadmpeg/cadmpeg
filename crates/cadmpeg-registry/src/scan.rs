@@ -79,13 +79,13 @@ fn detect(
     let head = reader.take(input.window().len().min(8))?;
     if head
         .window()
-        .starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
+        .starts_with(&cadmpeg_container::compound::MAGIC)
     {
         return Err(StopReason::Unsupported(
             "compound reader has no bounded feature scan".into(),
         ));
     }
-    if head.window().starts_with(b"PK\x03\x04") || head.window().starts_with(b"PK\x05\x06") {
+    if cadmpeg_container::ArchiveSnapshot::starts_archive(head.window()) {
         return detect_zip(catalog, input, budget);
     }
     let length = input.window().len().min(DETECTION_PREFIX_BYTES);

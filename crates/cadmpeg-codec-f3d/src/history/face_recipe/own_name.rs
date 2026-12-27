@@ -350,11 +350,11 @@ impl FaceRecipeIndex {
     ///
     /// The flag tells whether it is a deleted face that the first prefix operand
     /// names alone and that repeats each of its names in full.
-    pub(in crate::history) fn resolve_deleted_own_name(
+    pub(in crate::history) fn resolve_deleted_own_name<S: std::hash::BuildHasher>(
         &self,
         operand: &DesignFaceOperand,
         topology: &AsmHistoricalTopology,
-        deleted: &HashSet<i64>,
+        deleted: &HashSet<i64, S>,
         work: &WorkBudget,
     ) -> Result<Option<(i64, bool)>, BudgetExhausted> {
         let faces = self.own_named_faces(operand, topology, work)?;

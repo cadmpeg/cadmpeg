@@ -151,11 +151,10 @@ fn span(
             Limit::Amount(angle(travel.into(), stored.angle_record_index, source)),
         ),
         (DesignRevolveTravel::Angle(travel), Some(second)) if second.symmetric => {
-            return Span::Symmetric {
-                amount: Some(angle(travel.into(), stored.angle_record_index, source)),
-                measure: Some(SymmetricMeasure::PerSide),
-                limit: None,
-            }
+            return Span::symmetric(
+                angle(travel.into(), stored.angle_record_index, source),
+                SymmetricMeasure::PerSide,
+            )
         }
         (DesignRevolveTravel::Angle(travel), Some(second)) => (
             Limit::Amount(angle(

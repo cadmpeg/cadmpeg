@@ -3,14 +3,14 @@
 
 use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::SketchEntityUse;
+use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::records::topology::entity_selection::DesignProfileCurveLoop;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
-use std::collections::HashMap;
 
 pub(super) fn outline_uses(
     regions: &[SketchProfileRegion],
 ) -> Option<Vec<&SketchProfileBoundaryUse>> {
-    let mut pending = HashMap::<_, Vec<usize>>::new();
+    let mut pending = FastMap::<_, Vec<usize>>::default();
     let mut remaining = Vec::new();
     for region in regions {
         if matches!(region, SketchProfileRegion::Loops { .. }) {

@@ -811,8 +811,9 @@ pub(crate) fn project_relation_point_geometry(
             markers_by_id.insert(marker.id(), marker);
             marker_roster.push(marker);
         }
+        let lists = super::sketch_lists::SketchRecordLists::new(&lane.native_payload);
         let marker_roster =
-            super::endpoints::coordinate_rosters::CoordinateRosters::new(marker_roster);
+            super::endpoints::coordinate_rosters::CoordinateRosters::new(marker_roster, &lists);
         for marker in &lane.sketch_entities {
             native_refs.extend(
                 entities
@@ -870,14 +871,15 @@ pub(crate) fn project_relation_point_geometry(
                 &markers_by_id,
                 &marker_roster,
             );
-            if endpoints.len() != 2 && linked_curve_handle {
+            let stated = marker_roster.stated_points(&lane.native_payload, marker);
+            if stated.is_none() && endpoints.len() != 2 && linked_curve_handle {
                 endpoints = linked_coordinate_line_endpoints(marker, &markers_by_id)
                     .or_else(|| coordinate_line_endpoints_with_linked_point(marker, &markers_by_id))
                     .into_iter()
                     .flatten()
                     .collect();
             }
-            if endpoints.len() != 2 {
+            if stated.is_none() && endpoints.len() != 2 {
                 endpoints.clear();
                 if self_linked_curve_handle {
                     endpoints.push(marker);
@@ -1085,8 +1087,9 @@ pub(crate) fn project_relation_solved_line_geometry(
     for lane in lanes {
         let lane_key = lane.key();
         let marker_roster: Vec<_> = lane.sketch_entities.iter().collect();
+        let lists = super::sketch_lists::SketchRecordLists::new(&lane.native_payload);
         let marker_roster =
-            super::endpoints::coordinate_rosters::CoordinateRosters::new(marker_roster);
+            super::endpoints::coordinate_rosters::CoordinateRosters::new(marker_roster, &lists);
         for relation in &lane.relation_instances {
             let [first_operand, second_operand] = relation.operands.as_slice() else {
                 continue;
