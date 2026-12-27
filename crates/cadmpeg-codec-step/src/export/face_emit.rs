@@ -1396,10 +1396,18 @@ pub(super) fn emit_face_with<'a, S: EmitStore<'a>>(
     let same_sense = matches!(face.sense, Sense::Forward) != reversed;
     let bound_flag = if reversed { ".F." } else { ".T." };
 
-    let sphere = super::sphere_frame::revolved_sphere(s.tables(), face);
+    let sphere = super::sphere_frame::revolved_sphere(
+        s.tables(),
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Write(s.context()),
+        face,
+    );
     let sphere = match sphere {
         Some(Ok(sphere)) => Some(sphere),
-        Some(Err(reason)) => {
+        Some(Err(super::sphere_frame::Unsettled::Refused(limit))) => {
+            s.record_surface_error(limit.into());
+            return None;
+        }
+        Some(Err(super::sphere_frame::Unsettled::Reason(reason))) => {
             // The face is written in full, so its shell stays closed.
             s.loss(
                 StepLossCode::RevolvedSphereUnresolved,

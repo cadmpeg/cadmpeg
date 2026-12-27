@@ -12,10 +12,11 @@
 //! a torus. A circle revolved about its diameter has no sphere frame to keep:
 //! where no circle supplies the axis, it passes through an opening of the face.
 
-use cadmpeg_core::decode::extend_unique;
+use cadmpeg_core::decode::{extend_unique, ResourceLimit};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::curve_point_solved;
 use cadmpeg_ir::eval::edge_sample::edge_interval;
+use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, SphereSurface};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{parallel, SolvedCurveGeometry, SolvedSurfaceGeometry};
@@ -123,10 +124,31 @@ pub(super) struct RevolvedSphere<'a> {
     pub(super) construction: &'a str,
 }
 
+/// Why a revolved ball face has no sphere record.
+pub(super) enum Unsettled {
+    /// The file does not settle the sphere.
+    Reason(&'static str),
+    /// The evaluation of a rim ran into a resource limit.
+    Refused(ResourceLimit),
+}
+
+impl From<&'static str> for Unsettled {
+    fn from(reason: &'static str) -> Self {
+        Self::Reason(reason)
+    }
+}
+
+impl From<ResourceLimit> for Unsettled {
+    fn from(limit: ResourceLimit) -> Self {
+        Self::Refused(limit)
+    }
+}
+
 pub(super) fn revolved_sphere<'a>(
     tables: &ModelTables<'a>,
+    admission: EvaluationAdmission<'_, '_>,
     face: &Face,
-) -> Option<Result<RevolvedSphere<'a>, &'static str>> {
+) -> Option<Result<RevolvedSphere<'a>, Unsettled>> {
     let source = tables
         .procedural_surfaces
         .get(face.surface.as_str())
@@ -169,13 +191,13 @@ pub(super) fn revolved_sphere<'a>(
             || (extremum > range[0] + PARAMETER_ROUNDING
                 && extremum < range[1] - PARAMETER_ROUNDING)
         {
-            return Err("the profile crosses a pole and states opposite normals");
+            return Err("the profile crosses a pole and states opposite normals".into());
         }
         let middle = range[0] + (range[1] - range[0]) * 0.5;
         // The neutral revolution uses angle then profile: (axis × radial) × tangent.
         let outward = -a * middle.portable_sin() + b * middle.portable_cos();
         if outward.abs() <= PARALLEL_SINE {
-            return Err("the profile has no regular normal in its bounds");
+            return Err("the profile has no regular normal in its bounds".into());
         }
         let sphere = SphereSurface::try_new(
             center,
@@ -191,12 +213,12 @@ pub(super) fn revolved_sphere<'a>(
         if bounds.is_empty()
             && (range[1] - range[0] - std::f64::consts::PI).abs() > PARAMETER_ROUNDING
         {
-            return Err("the profile states only part of the whole sphere");
+            return Err("the profile states only part of the whole sphere".into());
         }
         let mut rim = None;
         for bound in bounds.iter() {
             let Some(lp) = tables.loops.get(bound.as_str()) else {
-                return Err("a face loop is absent");
+                return Err("a face loop is absent".into());
             };
             if matches!(lp.boundary, LoopBoundary::Vertex { .. }) {
                 continue;
@@ -223,7 +245,7 @@ pub(super) fn revolved_sphere<'a>(
             )
             .map_err(|_| "the sphere has no finite frame")?
         } else {
-            let frame = opening_frame(tables, center, bounds.iter())?;
+            let frame = opening_frame(tables, admission, center, bounds.iter())?;
             SphereSurface::new(sphere.center(), frame, sphere.radius())
         };
         for bound in bounds.iter() {
@@ -237,7 +259,7 @@ pub(super) fn revolved_sphere<'a>(
                     .get(id.as_str())
                     .is_some_and(|coedge| !coedge.pcurves.is_empty())
                 {
-                    return Err("a stored parameter curve uses the revolution chart");
+                    return Err("a stored parameter curve uses the revolution chart".into());
                 }
             }
         }
@@ -296,9 +318,10 @@ fn winding_rim<'t>(
 /// whose middle lies outside it.
 fn opening_frame<'l>(
     tables: &ModelTables<'_>,
+    admission: EvaluationAdmission<'_, '_>,
     center: Point3,
     bounds: impl Iterator<Item = &'l LoopId>,
-) -> Result<OrthonormalFrame3, &'static str> {
+) -> Result<OrthonormalFrame3, Unsettled> {
     let mut rims = Vec::new();
     for bound in bounds {
         let lp = tables
@@ -307,7 +330,7 @@ fn opening_frame<'l>(
             .ok_or("a face loop is absent")?;
         // A loop at one vertex bounds no opening.
         if !matches!(lp.boundary, LoopBoundary::Vertex { .. }) {
-            rims.push(Rim::of(tables, center, lp)?);
+            rims.push(Rim::of(tables, admission, center, lp)?);
         }
     }
     let mut openings: Vec<(f64, Vector3)> = rims
@@ -342,7 +365,9 @@ fn opening_frame<'l>(
             let first = *rims.first()?.points.first()?;
             OrthonormalFrame3::new(axis, unit(first - axis.scale(first.dot(axis)))?)
         })
-        .ok_or("no loop supplies a sphere axis with one winding")
+        .ok_or(Unsettled::Reason(
+            "no loop supplies a sphere axis with one winding",
+        ))
 }
 
 /// The unit directions from the centre of a sphere to points of one loop.
@@ -354,7 +379,12 @@ struct Rim {
 }
 
 impl Rim {
-    fn of(tables: &ModelTables<'_>, center: Point3, lp: &Loop) -> Result<Self, &'static str> {
+    fn of(
+        tables: &ModelTables<'_>,
+        admission: EvaluationAdmission<'_, '_>,
+        center: Point3,
+        lp: &Loop,
+    ) -> Result<Self, Unsettled> {
         const NO_POINTS: &str = "a face edge has no points to place the sphere by";
         let mut points = Vec::new();
         let mut middles = Vec::new();
@@ -362,7 +392,7 @@ impl Rim {
         for id in lp.coedges() {
             let coedge = tables.coedges.get(id.as_str()).ok_or(NO_POINTS)?;
             if !seen.insert(coedge.edge.as_str()) {
-                return Err("a seam of the revolution bounds the face");
+                return Err("a seam of the revolution bounds the face".into());
             }
             let edge = tables.edges.get(coedge.edge.as_str()).ok_or(NO_POINTS)?;
             let curve = edge
@@ -372,10 +402,9 @@ impl Rim {
             let solved = curve.geometry.solved().ok_or(NO_POINTS)?;
             let [start, end] = edge_interval(edge, curve).ok_or(NO_POINTS)?;
             let direction = |parameter: f64| {
-                curve_point_solved(EvaluationAdmission::Standard, solved, parameter)
-                    .ok()
+                finite_or_refusal(curve_point_solved(admission, solved, parameter))?
                     .and_then(|point| unit(point.get().vector_from(center)))
-                    .ok_or(NO_POINTS)
+                    .ok_or(Unsettled::Reason(NO_POINTS))
             };
             let mut stops = vec![start];
             if let SolvedCurveGeometry::Nurbs(nurbs) = solved {

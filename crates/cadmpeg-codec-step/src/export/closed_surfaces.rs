@@ -15,6 +15,7 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Face, LoopBoundary, Sense};
 
 use super::natural_bound::{emit_natural_bound, NaturalBound, PatchSides};
+use super::sphere_frame::{revolved_sphere, Unsettled};
 use super::Builder;
 use crate::geometry;
 use crate::writer::{push_ref, Ref, StepEmit};
@@ -44,9 +45,12 @@ impl Builder<'_> {
                 return Ok(None);
             }
         }
-        let revolved = super::sphere_frame::revolved_sphere(&self.tables, face)
-            .and_then(Result::ok)
-            .map(|sphere| SolvedSurfaceGeometry::Sphere(sphere.sphere));
+        let admission = EvaluationAdmission::Write(self.context);
+        let revolved = match revolved_sphere(&self.tables, admission, face) {
+            Some(Ok(sphere)) => Some(SolvedSurfaceGeometry::Sphere(sphere.sphere)),
+            Some(Err(Unsettled::Refused(limit))) => return Err(limit),
+            Some(Err(Unsettled::Reason(_))) | None => None,
+        };
         let Some(surface) = revolved.as_ref().or_else(|| {
             self.surfaces
                 .get(face.surface.as_str())
