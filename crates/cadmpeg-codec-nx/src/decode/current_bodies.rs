@@ -15,14 +15,9 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::topology::Color;
 
 use crate::layout::segment_shared_wrapper as shared;
-use crate::layout::segment_table_end as table_end;
-use crate::layout::segment_table_header as table_header;
-use crate::layout::segment_table_row as table_row;
-use crate::om::color::PaletteIndex;
-use crate::om::color_tables;
+use crate::om::color::{color_tables, model_section_span, segments, PaletteIndex, Segment};
 use crate::om::registry::{registry_token_at, RegistryToken};
 
-const MODEL_SEGMENT: u32 = 1;
 const PARTITION_SEGMENT: u32 = 16;
 
 const RECORD_PREFIX: &[u8] = &[0x47, 0x01, 0x04, 0x01, 0xc0, 0x44, 0x04];
@@ -46,44 +41,6 @@ fn word(bytes: &[u8], offset: usize) -> Option<u32> {
 
 fn body_segment(kind: u32) -> bool {
     matches!(kind, 10 | 12 | 13 | 14 | PARTITION_SEGMENT)
-}
-
-struct Segment {
-    kind: u32,
-    offset: usize,
-}
-
-/// The rows of the segment index, keyed by segment identity.
-fn segments(payload: &[u8]) -> Option<BTreeMap<u32, Segment>> {
-    if word(payload, table_header::VERSION)? != table_header::VERSION_VALUE {
-        return None;
-    }
-    let count = usize::try_from(word(payload, table_header::ROW_COUNT)?).ok()?;
-    let end = count
-        .checked_mul(table_row::LEN)?
-        .checked_add(table_header::LEN)?;
-    if !payload.get(end..)?.starts_with(&table_end::MAGIC_VALUE) {
-        return None;
-    }
-    let mut segments = BTreeMap::new();
-    for row in payload
-        .get(table_header::LEN..end)?
-        .chunks_exact(table_row::LEN)
-    {
-        let offset = usize::try_from(View::u64_le_at(row, table_row::OFFSET)?).ok()?;
-        let segment = Segment {
-            kind: word(row, table_row::SEGMENT_TYPE)?,
-            offset,
-        };
-        if offset >= payload.len()
-            || segments
-                .insert(word(row, table_row::SEGMENT_ID)?, segment)
-                .is_some()
-        {
-            return None;
-        }
-    }
-    Some(segments)
 }
 
 /// The registry token that starts `bytes`, and the bytes after it.
@@ -204,19 +161,7 @@ fn body_state(record: &BodyRecord) -> Option<BodyState> {
 
 /// The bytes of the one model section.
 fn model_section<'a>(payload: &'a [u8], segments: &BTreeMap<u32, Segment>) -> Option<&'a [u8]> {
-    let mut models = segments
-        .values()
-        .filter(|segment| segment.kind == MODEL_SEGMENT);
-    let (Some(model), None) = (models.next(), models.next()) else {
-        return None;
-    };
-    let end = segments
-        .values()
-        .map(|segment| segment.offset)
-        .filter(|offset| *offset > model.offset)
-        .min()
-        .unwrap_or(payload.len());
-    payload.get(model.offset..end)
+    model_section_span(payload, segments).map(|(_, bytes)| bytes)
 }
 
 /// The identity of each segment that a body record of the model section names,
