@@ -223,7 +223,7 @@ pub(crate) fn versioned_anonymous_chunk(
     crc_chunk(archive, 0x4000_8000, &payload)
 }
 
-fn anonymous_chunk_excluding(
+pub(crate) fn anonymous_chunk_excluding(
     archive: ArchiveVersion,
     minor: i32,
     body: &[u8],
@@ -809,6 +809,20 @@ pub(crate) fn mesh_parameters(archive: ArchiveVersion) -> Vec<u8> {
     body
 }
 
+pub(crate) fn mesh_parameters_crc_chunk(archive: ArchiveVersion) -> Vec<u8> {
+    let body = mesh_parameters(archive);
+    let subd_start = body
+        .windows(4)
+        .position(|window| window == 0x4000_8000_u32.to_le_bytes())
+        .expect("SubD display parameters anonymous chunk");
+    crc_chunk_excluding(
+        archive,
+        0x4000_8000,
+        &body,
+        std::slice::from_ref(&(subd_start..body.len())),
+    )
+}
+
 pub(crate) fn object_record_without_end(
     archive: ArchiveVersion,
     object_type: i64,
@@ -839,11 +853,11 @@ pub(crate) fn minimal_document(version: &str, tables: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
-pub(crate) fn metadata_record(typecode: u32, data: Vec<u8>) -> (Vec<u8>, crate::container::Record) {
+pub(crate) fn metadata_record(typecode: u32, data: Vec<u8>) -> (Vec<u8>, crate::records::Record) {
     let length = data.len();
     (
         data,
-        crate::container::Record::long(typecode, 0..length, 0..length),
+        crate::records::Record::long(typecode, 0..length, 0..length),
     )
 }
 

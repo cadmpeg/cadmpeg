@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Global field 23 declarations and their relationship to parser grammars.
 
-use crate::global::GlobalTable;
 use crate::IgesVersion;
 
 /// Whether field 23 selected a Global table this codec verified for the version
 /// the source declared, and if not, why not.
 ///
-/// Distinct from [`GlobalTable`], which names the grammar actually used. This
+/// Distinct from [`GlobalTable`](crate::global::GlobalTable), which names the grammar actually used. This
 /// names the relationship between that grammar and the declaration: a decode
 /// can use the shared 5.1--5.3 grammar because the file names one of those
 /// versions, because field 23 was unreadable, or because field 23 named a value
@@ -150,20 +149,6 @@ impl VersionFlag {
             Self::V5_1 => "5.1",
             Self::V5_2 => "5.2",
             Self::V5_3 => "5.3",
-        }
-    }
-
-    pub(crate) const fn global_table(self) -> GlobalTable {
-        match self {
-            Self::V4_0 => GlobalTable::V4_0,
-            Self::V5_0 => GlobalTable::V5_0,
-            Self::V5_1 | Self::V5_2 | Self::V5_3 => GlobalTable::V5Later,
-            Self::V1_0
-            | Self::AnsiY1426M1981
-            | Self::V2_0
-            | Self::V3_0
-            | Self::AsmeAnsiY1426M1987
-            | Self::AsmeY1426M1989 => GlobalTable::Legacy,
         }
     }
 

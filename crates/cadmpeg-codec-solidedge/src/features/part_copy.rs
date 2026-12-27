@@ -12,42 +12,17 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::DefinitionRef;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use super::{feature_id, feature_indices, function_span, sole_changing_feature, Kind, Listed};
-use crate::assembly::{site_definition, site_document, SITE_CLASSES};
+use crate::assembly::{SiteDocuments, SITE_CLASSES};
 use crate::container::DocStreams;
+use crate::feature_list::{
+    feature_id, feature_indices, function_span, sole_changing_feature, Kind, Listed,
+};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
-
-fn source_document<'a>(
-    ctx: &DecodeContext<'a>,
-    streams: &DocStreams<'_, 'a>,
-    site: u32,
-    known: &mut BTreeMap<ProductDefinitionId, bool>,
-    ir: &mut CadIr,
-    losses: &mut Vec<LossNote>,
-) -> Result<Option<DefinitionRef>, CodecError> {
-    let definition = site_definition(site);
-    let read = match known.get(&definition) {
-        Some(read) => *read,
-        None => {
-            let document = site_document(ctx, streams, site, losses)?;
-            let read = document.unstated.is_none();
-            if read {
-                ir.model.product_definitions.push(document);
-            }
-            known.insert(definition.clone(), read);
-            read
-        }
-    };
-    Ok(read.then_some(DefinitionRef {
-        definition,
-        configuration: None,
-    }))
-}
 
 pub(super) fn project<'a>(
     ctx: &DecodeContext<'a>,
@@ -59,12 +34,7 @@ pub(super) fn project<'a>(
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let feature_indices = feature_indices(&ir.design.features);
-    let mut known: BTreeMap<_, _> = ir
-        .model
-        .product_definitions
-        .iter()
-        .map(|definition| (definition.id.clone(), definition.unstated.is_none()))
-        .collect();
+    let mut documents = SiteDocuments::of(ir);
     let mut native_fallbacks = 0_usize;
     for entry in listed {
         if entry.kind != Kind::Function(Some("JMPartCopyFunction".to_owned())) {
@@ -79,9 +49,8 @@ pub(super) fn project<'a>(
                 object.bytes,
                 end.checked_add(crate::layout::part_copy::SOURCE)?,
             )?;
-            let source = cluster.object(source_id)?;
-            (types.class_name(source.form, source.flags) == Some("CLSID_JMPartReference"))
-                .then_some((object, end, source))
+            let source = cluster.object_of_class(types, source_id, "CLSID_JMPartReference")?;
+            Some((object, end, source))
         });
         let Some((object, end, source)) = source_and_object else {
             let feature = &mut ir.design.features[index];
@@ -94,21 +63,19 @@ pub(super) fn project<'a>(
             }
             continue;
         };
-        let reference = |offset: usize| {
-            let id = View::u32_le_at(object.bytes, end.checked_add(offset)?)?;
-            cluster.object(id)
-        };
         let mut native_options = BTreeMap::new();
         let mut scales = Vec::new();
         let site = View::u32_le_at(source.bytes, crate::layout::part_reference::SITE)
-            .and_then(|id| cluster.object(id))
-            .filter(|o| {
-                types
-                    .class_name(o.form, o.flags)
-                    .is_some_and(|name| SITE_CLASSES.contains(&name))
-            });
+            .and_then(|id| cluster.object_of_classes(types, id, &SITE_CLASSES));
         let document = match site {
-            Some(site) => source_document(ctx, snapshot, site.id, &mut known, ir, losses)?,
+            Some(site) => {
+                let (definition, read) =
+                    documents.definition(ctx, snapshot, site.id, ir, losses)?;
+                read.then_some(DefinitionRef {
+                    definition,
+                    configuration: None,
+                })
+            }
             None => None,
         };
         let mut unread = vec![
@@ -127,9 +94,10 @@ pub(super) fn project<'a>(
             (crate::layout::part_copy::DOUBLE_3, "copy_scale_z"),
             (crate::layout::part_copy::DOUBLE_4, "copy_double_4"),
         ] {
-            let value = reference(offset)
-                .filter(|o| types.class_name(o.form, o.flags) == Some("Double Value Object"))
-                .and_then(|o| View::f64_le_at(o.bytes, crate::layout::double_value::VALUE))
+            let value = end
+                .checked_add(offset)
+                .and_then(|at| View::u32_le_at(object.bytes, at))
+                .and_then(|id| crate::slots::double_object(cluster, types, id))
                 .and_then(FiniteReal::new);
             if value.is_none() {
                 unread.push(name);

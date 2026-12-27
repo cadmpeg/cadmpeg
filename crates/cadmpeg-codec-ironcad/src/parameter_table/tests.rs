@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::ParameterTable;
+use super::{frame, ParameterTable, PLACEMENT_TABLE};
 use crate::shape_fixtures::{table, Dialect, Slot};
 
 const DIALECTS: [Dialect; 2] = [Dialect::Modern, Dialect::Legacy];
@@ -67,6 +67,34 @@ fn the_two_legacy_markers_open_the_same_table() {
     bytes[..4].copy_from_slice(&(-2_i32).to_le_bytes());
     assert!(first.is_some());
     assert_eq!(ParameterTable::read(&bytes), first);
+}
+
+#[test]
+fn slot_nine_one_reflects_the_local_x_axis_of_a_frame() {
+    let build = |slot9| {
+        let mut slots = vec![(1, Slot::Lengths(&[0.01])), (7, Slot::Angle(0.0))];
+        if let Some(slot) = slot9 {
+            slots.push((9, slot));
+        }
+        let bytes = table(Dialect::Legacy, PLACEMENT_TABLE, &slots);
+        let (read, _) = ParameterTable::read(&bytes).expect("the table reads");
+        frame(&read, 1000.0)
+    };
+    let plain = build(None).expect("no slot 9");
+    let zero = build(Some(Slot::Integer(0))).expect("slot 9 = 0");
+    assert_eq!(plain, zero);
+    assert!(plain.is_proper_rigid());
+    let mirrored = build(Some(Slot::Integer(1))).expect("slot 9 = 1");
+    assert!(!mirrored.is_proper_rigid());
+    assert_eq!(
+        mirrored.affine_rows(),
+        [
+            [-1.0, 0.0, 0.0, 10.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ]
+    );
+    assert_eq!(build(Some(Slot::Integer(2))), None);
 }
 
 #[test]

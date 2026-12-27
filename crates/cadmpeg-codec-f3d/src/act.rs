@@ -6,12 +6,14 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::container::ContainerRole;
 
 use cadmpeg_f3d_native::records::act::is_entity_key;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 
 use crate::container::ContainerScan;
+use crate::design::decode::record::{self, GivenUpFrame};
 use crate::layout::indexed_design_record_header as header;
 use crate::metastream::{primary_record_frames, MetaStream};
 use cadmpeg_core::text::is_guid_hyphenated;
@@ -24,6 +26,7 @@ use cadmpeg_f3d_native::records::{
     identity::Located,
     references::DesignClassTag,
 };
+use cadmpeg_ir::unknown::part::Cause;
 
 #[derive(Default)]
 pub(crate) struct DecodedAct {
@@ -33,6 +36,24 @@ pub(crate) struct DecodedAct {
     pub(crate) component_links: Vec<ActComponentLink>,
     pub(crate) table_references: Vec<ActTableReference>,
     pub(crate) unread: Vec<(String, CodecError)>,
+    pub(crate) given_up: Vec<GivenUpFrame>,
+}
+
+/// The table rows and change groups of one segment that contradict the rest of
+/// it. Each is given up alone, because its extent is known.
+struct Rejected<'a> {
+    stream: &'a str,
+    frames: Vec<GivenUpFrame>,
+}
+
+impl Rejected<'_> {
+    fn push(&mut self, span: Range<usize>, why: std::fmt::Arguments<'_>) {
+        record::RecordFrame::new(self.stream, span.start, span.end).give_up(
+            Cause::Unreadable,
+            why,
+            &mut self.frames,
+        );
+    }
 }
 
 struct RecordFrame {
@@ -121,33 +142,41 @@ fn decode_segment(
             "F3D ACT segment must have exactly one indexed ACTTable record: {stream}"
         )));
     };
-    let table = decode_table(bytes, table_frame, *table_payload, stream)?;
+    let mut rejected = Rejected {
+        stream,
+        frames: Vec::new(),
+    };
+    let mut table = decode_table(bytes, table_frame, *table_payload, stream, &mut rejected)?;
     let frame_indices = frames
         .iter()
         .map(|frame| frame.record_index)
         .collect::<BTreeSet<_>>();
-    if let Some(reference) = table
-        .references
-        .iter()
-        .find(|reference| !frame_indices.contains(&reference.target_record))
-    {
-        return Err(CodecError::malformed(format_args!(
-            "F3D ACTTable reference targets absent record {}: {stream}",
-            reference.target_record
-        )));
-    }
+    table.references.retain(|(reference, span)| {
+        let target = reference.target_record;
+        let known = frame_indices.contains(&target);
+        if !known {
+            rejected.push(
+                span.clone(),
+                format_args!("F3D ACTTable reference targets absent record {target}"),
+            );
+        }
+        known
+    });
     let mut groups = Vec::new();
     let mut component_links = Vec::new();
     for frame in &frames {
-        groups.extend(decode_channel_group(bytes, frame, stream)?);
+        groups.extend(decode_channel_group(bytes, frame, &mut rejected)?);
         component_links.extend(decode_component_link(bytes, frame, stream)?);
     }
-    let entities = merge_entities(stream, table.entries, groups)?;
+    let entities = merge_entities(stream, table.entries, groups, &mut rejected)?;
     decoded.entities.extend(entities);
     decoded.guids.extend(table.guids);
     decoded.registry_channels.extend(table.registry_channels);
     decoded.component_links.extend(component_links);
-    decoded.table_references.extend(table.references);
+    decoded
+        .table_references
+        .extend(table.references.into_iter().map(|(reference, _)| reference));
+    decoded.given_up.append(&mut rejected.frames);
     Ok(())
 }
 
@@ -166,6 +195,7 @@ fn table_payload_offset(bytes: &[u8], frame: &RecordFrame) -> Option<usize> {
 }
 
 struct TableEntry {
+    span: Range<usize>,
     record_index: u32,
     row: ActTableRow,
     entity_id: String,
@@ -174,7 +204,7 @@ struct TableEntry {
 struct DecodedTable {
     entries: Vec<TableEntry>,
     guids: Vec<ActGuid>,
-    references: Vec<ActTableReference>,
+    references: Vec<(ActTableReference, Range<usize>)>,
     registry_channels: Vec<ActRegistryChannel>,
 }
 
@@ -183,6 +213,7 @@ fn decode_table(
     frame: &RecordFrame,
     payload: usize,
     stream: &str,
+    rejected: &mut Rejected<'_>,
 ) -> Result<DecodedTable, CodecError> {
     let malformed = |detail: &str| {
         CodecError::malformed(format_args!(
@@ -223,6 +254,7 @@ fn decode_table(
             .filter(|(entity_id, _)| is_entity_key(entity_id))
             .ok_or_else(|| malformed("entity key"))?;
         entries.push(TableEntry {
+            span: cursor..end,
             record_index,
             row: ActTableRow::new(u64_from_index(index_offset)).map_err(CodecError::malformed)?,
             entity_id,
@@ -267,7 +299,7 @@ fn decode_table(
         let byte_offset = cursor;
         let (target_record, end) =
             marker_ref(bytes, cursor, 6, frame.end).ok_or_else(|| malformed("table reference"))?;
-        table_references.push(
+        table_references.push((
             ActTableReference::new(
                 cadmpeg_f3d_native::ids::native_scoped_id(
                     stream,
@@ -279,7 +311,8 @@ fn decode_table(
                 target_record,
             )
             .map_err(CodecError::malformed)?,
-        );
+            byte_offset..end,
+        ));
         cursor = end;
     }
 
@@ -304,12 +337,17 @@ fn decode_table(
         let (name, after_name) = lp_ascii_strict(bytes, cursor, 1..=128)
             .filter(|(name, end)| *end <= frame.end && name.is_ascii())
             .ok_or_else(|| malformed("channel-registry name"))?;
-        if !registry_names.insert(name) {
-            return Err(malformed("duplicate channel-registry name"));
-        }
         let (guid, end) = lp_utf16_bounded(bytes, after_name, 36..=36)
             .filter(|(guid, end)| *end <= frame.end && is_guid_hyphenated(guid))
             .ok_or_else(|| malformed("channel-registry GUID"))?;
+        cursor = end;
+        if !registry_names.insert(name) {
+            rejected.push(
+                byte_offset..end,
+                format_args!("F3D ACTTable registers the channel {name:?} twice"),
+            );
+            continue;
+        }
         registry_channels.push(
             ActRegistryChannel::new(
                 cadmpeg_f3d_native::ids::native_scoped_id(
@@ -324,7 +362,6 @@ fn decode_table(
             )
             .map_err(|_| malformed("channel-registry entry"))?,
         );
-        cursor = end;
     }
     if cursor != frame.end {
         return Err(malformed("channel-registry extent"));
@@ -338,6 +375,7 @@ fn decode_table(
 }
 
 struct ChannelGroup {
+    span: Range<usize>,
     record_index: u32,
     record_index_offset: usize,
     entity_id: Option<Located<String, usize>>,
@@ -350,31 +388,37 @@ fn merge_entities(
     stream: &str,
     table: Vec<TableEntry>,
     groups: Vec<ChannelGroup>,
+    rejected: &mut Rejected<'_>,
 ) -> Result<Vec<ActEntity>, CodecError> {
     let mut table_by_index = BTreeMap::new();
     for item in table {
         let record_index = item.record_index;
-        if table_by_index.insert(record_index, item).is_some() {
-            return Err(CodecError::malformed(format_args!(
-                "duplicate F3D ACTTable change-group reference {record_index}: {stream}"
-            )));
+        match table_by_index.entry(record_index) {
+            Entry::Vacant(entry) => {
+                entry.insert(item);
+            }
+            Entry::Occupied(_) => rejected.push(
+                item.span,
+                format_args!("F3D ACTTable names change group {record_index} twice"),
+            ),
         }
     }
     let mut by_index = BTreeMap::new();
     for group in groups {
         let record_index = group.record_index;
-        if by_index.contains_key(&record_index) {
-            return Err(CodecError::malformed(format_args!(
-                "duplicate F3D ACT change group {stream}:{record_index}"
-            )));
-        }
         let (entity_id, row) = if let Some(item) = table_by_index.remove(&record_index) {
             if group
                 .entity_id
                 .as_ref()
                 .is_some_and(|group_id| item.entity_id != group_id.value)
             {
-                return Err(CodecError::malformed(format_args!("F3D ACTTable entity key conflicts with its change group: {stream}:{record_index}")));
+                rejected.push(
+                    group.span,
+                    format_args!(
+                        "F3D ACTTable entity key conflicts with its change group {record_index}"
+                    ),
+                );
+                continue;
             }
             (item.entity_id, Some(item.row))
         } else if let Some(entity_id) = &group.entity_id {
@@ -400,10 +444,11 @@ fn merge_entities(
         .map_err(CodecError::malformed)?;
         by_index.insert(record_index, entity);
     }
-    if let Some(record_index) = table_by_index.keys().next() {
-        return Err(CodecError::malformed(format_args!(
-            "F3D ACTTable reference has no change group: {stream}:{record_index}"
-        )));
+    for (record_index, item) in table_by_index {
+        rejected.push(
+            item.span,
+            format_args!("F3D ACTTable names the absent change group {record_index}"),
+        );
     }
     Ok(by_index.into_values().collect::<Vec<_>>())
 }
@@ -411,11 +456,12 @@ fn merge_entities(
 fn decode_channel_group(
     bytes: &[u8],
     frame: &RecordFrame,
-    stream: &str,
+    rejected: &mut Rejected<'_>,
 ) -> Result<Option<ChannelGroup>, CodecError> {
     let count_offset = frame.payload_offset.checked_add(10).ok_or_else(|| {
         CodecError::malformed(format_args!(
-            "F3D ACT channel-group offset overflows: {stream}"
+            "F3D ACT channel-group offset overflows: {}",
+            rejected.stream
         ))
     })?;
     if count_offset
@@ -452,10 +498,11 @@ fn decode_channel_group(
             )
             .is_some()
         {
-            return Err(CodecError::malformed(format_args!(
-                "duplicate F3D ACT channel {name:?}: {stream}@{}",
-                frame.start
-            )));
+            rejected.push(
+                frame.start..frame.end,
+                format_args!("F3D ACT change group states the channel {name:?} twice"),
+            );
+            return Ok(None);
         }
         cursor = after_guid;
     }
@@ -482,6 +529,7 @@ fn decode_channel_group(
         )
     };
     Ok(Some(ChannelGroup {
+        span: frame.start..frame.end,
         record_index: frame.record_index,
         record_index_offset: frame.record_index_offset,
         entity_id,

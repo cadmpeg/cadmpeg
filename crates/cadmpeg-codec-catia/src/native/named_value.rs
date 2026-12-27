@@ -117,7 +117,7 @@ fn stored_value<'c>(
             let (value, end) = real(suffix, at)?;
             (StoredValue::Real(value), end)
         }
-        kind::TEXT => {
+        kind::TEXT | kind::PACKED_TEXT => {
             let (entry, end) = field_at(suffix, at, catalog)?;
             (StoredValue::Text(&entry.value), end)
         }

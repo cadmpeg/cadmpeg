@@ -19,9 +19,9 @@ use cadmpeg_asm::edit::{
     AsmEditSet, CacheTarget, InlinePcurveEdit, NurbsCurveEdit as AsmNurbsCurveEdit,
     NurbsSurfaceEdit as AsmNurbsSurfaceEdit, PcurveEdit as AsmPcurveEdit,
 };
-use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
 use cadmpeg_asm::nurbs::support_chart::{plane_record_chart, NativeChart};
 use cadmpeg_asm::sab;
+use cadmpeg_asm::units::LEN_TO_MM;
 
 #[derive(Clone, Copy)]
 pub(super) struct GeometryEdits<'a> {

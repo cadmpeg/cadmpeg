@@ -6,11 +6,12 @@ use crate::test_support::resolved_surface_parameters;
 use crate::test_support::visible_surface;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::super::equations::{CarrierEquation, PlaneEquation};
+use super::super::equations::CarrierEquation;
 use super::{
     placed_carriers, report_non_visible_carriers, topology_bound_cylinder_frame,
     topology_bound_cylinder_reversed, transfer_topology_bound_cylinders,
 };
+use crate::plane::PlaneEquation;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,

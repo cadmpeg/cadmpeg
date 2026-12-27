@@ -8,7 +8,7 @@ use std::io::Cursor;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_ir::codec::Codec;
 
-use super::summarize;
+use crate::summary::summarize;
 use crate::test_support::test_container::{external_reference_segment, outer_body_catpart};
 use crate::CatiaCodec;
 

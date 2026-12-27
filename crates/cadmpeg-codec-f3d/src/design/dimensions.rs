@@ -4192,17 +4192,15 @@ pub(crate) fn each_names_its_own<T: Eq + std::hash::Hash>(
         && members.len() >= 2
 }
 
-/// Whether two or more circles or arcs of the sketch entity `owner_reference`
-/// have the size that a radial `parameter` states. The companion reading then
+/// Whether two or more circles or arcs of `curves`, those of one sketch, have
+/// the size that a radial `parameter` states. The companion reading then
 /// relates all of them, unless each parameter of that size has a frame that
 /// names a circle of its own (DR-1285).
 pub(crate) fn repeats_a_radial_size<'a>(
     parameter: &DesignParameter,
-    owner_reference: u32,
     curves: impl Iterator<Item = &'a SketchCurveIdentity>,
 ) -> bool {
     curves
-        .filter(|curve| curve.owner_reference == Some(owner_reference))
         .filter(|curve| states_size_of_circle(parameter, curve))
         .nth(1)
         .is_some()

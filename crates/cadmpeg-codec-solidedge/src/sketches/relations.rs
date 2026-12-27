@@ -24,7 +24,7 @@ use cadmpeg_ir::units::FinitePoint2;
 
 use super::current_members::curve_ends;
 use super::KEYPOINT_CLASS;
-use crate::features::ListedIndex;
+use crate::feature_list::ListedIndex;
 use crate::layout::{align_2d, intersect_2d, keypoint_2d, point_on_2d};
 use crate::proxy::PROXY_CLASS;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -84,9 +84,8 @@ impl RelationCtx<'_, '_> {
             "null operand"
         } else if ids.iter().any(|&id| {
             self.cluster
-                .object(id)
-                .and_then(|object| self.types.class_name(object.form, object.flags))
-                == Some(PROXY_CLASS)
+                .object_of_class(self.types, id, PROXY_CLASS)
+                .is_some()
         }) {
             "proxy operand"
         } else {
@@ -97,7 +96,8 @@ impl RelationCtx<'_, '_> {
 
 pub(super) struct SketchContext {
     pub(super) profile: u32,
-    pub(super) owner_object: u32,
+    /// The first feature that uses the sketch.
+    pub(super) user_object: u32,
     pub(super) sketch: SketchId,
     pub(super) frame: FrameValue,
     pub(super) curves: BTreeMap<u32, (SketchEntityId, PlanarCurve)>,
@@ -610,7 +610,7 @@ fn project_point_on(
         rctx.cluster,
         rctx.types,
         rctx.listed_index,
-        rctx.sketch.owner_object,
+        rctx.sketch.user_object,
         &rctx.sketch.frame,
         curve,
     ) {

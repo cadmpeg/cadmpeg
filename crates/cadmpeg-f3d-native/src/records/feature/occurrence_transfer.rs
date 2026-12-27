@@ -4,6 +4,7 @@
 use super::assembly_features::OCCURRENCE_PLACEMENT_TYPE_GUID;
 use super::scope::DesignParameterScope;
 use crate::layout::{copy_paste_prefix as copy_prefix, cut_paste_prefix as cut_prefix};
+use crate::records::body_ownership::COMPONENT_GUID;
 use crate::records::mesh::DesignRelaxedGuidText;
 use crate::records::sketch_placement::SketchPlacementMatrix;
 use cadmpeg_core::decode::u64_from_index;
@@ -17,7 +18,6 @@ cadmpeg_core::named_optional_field!(
 
 pub const CONTEXT_TYPE: &str = "C3423E04-7E85-4B44-8E31-A5FA9C100052";
 pub const OWNER_TYPE: &str = "3A6D1E62-99F8-4E32-BAAA-DBA0A2CFB27C";
-pub const COMPONENT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -112,14 +112,14 @@ impl DesignOccurrenceTransferIntent {
             && self.component_record_index.is_none_or(|index| {
                 u32::try_from(index)
                     .ok()
-                    .is_some_and(|index| before_scope(index) && has_type(index, COMPONENT_TYPE))
+                    .is_some_and(|index| before_scope(index) && has_type(index, COMPONENT_GUID))
             })
             && self
                 .source_owner_component_record_index
-                .is_none_or(|index| before_scope(index) && has_type(index, COMPONENT_TYPE))
+                .is_none_or(|index| before_scope(index) && has_type(index, COMPONENT_GUID))
             && self
                 .target_owner_component_record_index
-                .is_none_or(|index| before_scope(index) && has_type(index, COMPONENT_TYPE))
+                .is_none_or(|index| before_scope(index) && has_type(index, COMPONENT_GUID))
             && self
                 .occurrence_record_index
                 .zip(self.relation_record_index)
@@ -211,7 +211,7 @@ impl DesignOccurrenceTransfer {
                 .is_some_and(|(a, b)| a < b)
         };
         let owner_valid = |owner: &DesignPasteOwner| {
-            has_type(owner.component, COMPONENT_TYPE)
+            has_type(owner.component, COMPONENT_GUID)
                 && has_type(owner.context, CONTEXT_TYPE)
                 && has_type(owner.collection, OWNER_TYPE)
                 && before(owner.component, owner.context)
@@ -221,7 +221,7 @@ impl DesignOccurrenceTransfer {
             || !has_type(self.occurrence_record_index, OCCURRENCE_PLACEMENT_TYPE_GUID)
             || !u32::try_from(self.component_record_index)
                 .ok()
-                .is_some_and(|index| has_type(index, COMPONENT_TYPE))
+                .is_some_and(|index| has_type(index, COMPONENT_GUID))
             || !self
                 .record_indices()
                 .all(|index| record_offset(index).is_some_and(|at| at < scope.byte_offset()))

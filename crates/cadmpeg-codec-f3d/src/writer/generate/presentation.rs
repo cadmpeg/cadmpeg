@@ -74,6 +74,10 @@ pub(in crate::writer::generate) struct GeneratedDesignType {
 }
 
 impl GeneratedDesignType {
+    pub(in crate::writer::generate) fn is_type(&self, guid: &str) -> bool {
+        self.type_guid.as_str().eq_ignore_ascii_case(guid)
+    }
+
     pub(super) fn listing(&self, written: &BTreeSet<u64>) -> Self {
         Self {
             type_guid: self.type_guid.clone(),
@@ -337,10 +341,7 @@ impl GeneratedDesignRegistry {
                 )
         }) && !types.iter().any(|row| {
             row.module == DESIGN_MODULE_GEOMETRY
-                && row
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(SKETCH_CURVE_BASE_TYPE_GUID)
+                && row.is_type(SKETCH_CURVE_BASE_TYPE_GUID)
         }) {
             register_generated_type(
                 &mut types,
@@ -383,11 +384,7 @@ impl GeneratedDesignRegistry {
 
     pub(super) fn sketch_curve_base_version(&self) -> Option<u32> {
         let mut rows = self.types.iter().filter(|row| {
-            row.module == DESIGN_MODULE_GEOMETRY
-                && row
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(SKETCH_CURVE_BASE_TYPE_GUID)
+            row.module == DESIGN_MODULE_GEOMETRY && row.is_type(SKETCH_CURVE_BASE_TYPE_GUID)
         });
         let version = rows.next()?.version;
         rows.next().is_none().then_some(version)
@@ -435,8 +432,7 @@ impl GeneratedDesignRegistry {
     ) -> Result<Option<cadmpeg_f3d_native::records::references::DesignClassTag>, CodecError> {
         let source = u64::from(source);
         let Some(ordinal) = self.types.iter().position(|design_type| {
-            design_type.entity_ids.contains(&source)
-                && !design_type.type_guid.as_str().eq_ignore_ascii_case(unless)
+            design_type.entity_ids.contains(&source) && !design_type.is_type(unless)
         }) else {
             return Ok(None);
         };
@@ -477,12 +473,7 @@ fn register_generated_type(
     let matches = types
         .iter()
         .enumerate()
-        .filter(|(_, design_type)| {
-            design_type
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(type_guid)
-        })
+        .filter(|(_, design_type)| design_type.is_type(type_guid))
         .map(|(ordinal, _)| ordinal)
         .collect::<Vec<_>>();
     let ordinal = match matches.as_slice() {

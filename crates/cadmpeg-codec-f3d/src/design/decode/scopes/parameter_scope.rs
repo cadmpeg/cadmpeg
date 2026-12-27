@@ -90,6 +90,7 @@ use crate::container::ContainerScan;
 use crate::design::decode::assembly::exact_legacy_as_built_421_operands;
 use crate::design::decode::body_consumers::EXTRUDE_TYPE_GUID;
 use crate::design::decode::canvas::typed_canvas_reference;
+use crate::design::decode::item_tail::{self, ClosingForm as ItemClosingForm};
 use crate::design::decode::operands::construction_groups::RecordFrame;
 use crate::design::decode::text::design_record_id;
 use crate::design::design_feature_family;
@@ -333,7 +334,7 @@ fn read_streams(
         let metadata = if full_history_payloads
             && (needs_browser_metadata
                 || class_types.values().any(|row| {
-                    row.type_guid.as_str().eq_ignore_ascii_case(
+                    row.is_type(
                     cadmpeg_f3d_native::records::feature::work_geometry::POINT_DIRECTION_TYPE_GUID,
                 )
                 })) {
@@ -358,13 +359,13 @@ fn read_streams(
         let paste_nodes = super::base_feature::PasteNodes {
             sources: paste_metadata
                 .and_then(|metadata| {
-                    crate::design::decode::presentation::scan_browser_node_suffixes(
-                        scan,
-                        &entry.name,
-                        bytes,
-                        metadata,
-                    )
-                    .ok()
+                    super::super::meta::scan_design_primary_frames(scan, &entry.name, metadata)
+                        .and_then(|frames| {
+                            crate::design::decode::presentation::browser_node_suffixes(
+                                bytes, metadata, &frames,
+                            )
+                        })
+                        .ok()
                 })
                 .unwrap_or_default(),
             copies: paste_metadata
@@ -392,7 +393,7 @@ fn read_streams(
                 !info.entities.is_empty()
                     && cadmpeg_f3d_native::records::feature::mesh_face_groups::SCOPE_TYPES
                         .iter()
-                        .any(|(guid, _, _)| info.type_guid.as_str().eq_ignore_ascii_case(guid))
+                        .any(|(guid, _, _)| info.is_type(guid))
             })
         {
             if let Some(meta) =
@@ -514,11 +515,7 @@ fn read_streams(
                     .filter(|header| {
                         class_types
                             .get(&header.class_tag.code())
-                            .is_some_and(|row| {
-                                row.type_guid
-                                    .as_str()
-                                    .eq_ignore_ascii_case(super::position::TYPE_GUID)
-                            })
+                            .is_some_and(|row| row.is_type(super::position::TYPE_GUID))
                     })
                     .map(|header| header.record_index),
                 &out[stream_scope_start..],
@@ -615,11 +612,7 @@ fn decode_header_chunk(
         }
         let extrude_version = class_types
             .get(&scope.class_tag.code())
-            .filter(|row| {
-                row.type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(EXTRUDE_TYPE_GUID)
-            })
+            .filter(|row| row.is_type(EXTRUDE_TYPE_GUID))
             .map(|row| row.version);
         withhold_absent_walls(&mut scope, extrude_version);
         losses.extend(super::assembly_v3::unverified_slot_reference(
@@ -791,7 +784,7 @@ fn decode_header_chunk(
         bind_coil_extent_from_parameters(&mut scope, parameters, parameter_owners);
         let version = class_types
             .get(&scope.class_tag.code())
-            .filter(|row| row.type_guid.as_str().eq_ignore_ascii_case(HEM_GUID))
+            .filter(|row| row.is_type(HEM_GUID))
             .map(|row| row.version);
         bind_hem_operation_from_parameters(
             bytes,
@@ -2319,6 +2312,84 @@ pub(super) struct TailStateAt {
     pub(super) flags: usize,
 }
 
+/// The layout of the item tails and the occurrence relations of a stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::design::decode) enum ItemForm {
+    /// Tails of 76 bytes, or of 196 bytes with typed references, and relations
+    /// of 57 bytes, or of 177 bytes with typed references.
+    Unslotted,
+    /// Tails of 77 bytes, relations of 57 bytes.
+    Slotted,
+    /// Tails of 78 bytes, relations of 58 bytes.
+    Marked,
+}
+
+impl ItemForm {
+    pub(in crate::design::decode) fn of(meta: &crate::metastream::MetaStream) -> Option<Self> {
+        let version = |guid: &str| {
+            let mut rows = meta.types.iter().filter(|row| {
+                row.module == cadmpeg_f3d_native::records::entity_header::DESIGN_MODULE_FUSION
+                    && row.is_type(guid)
+            });
+            let version = rows.next()?.version;
+            rows.next().is_none().then_some(version)
+        };
+        match (
+            version(super::position::OPERATION_BASE_TYPE_GUID)?,
+            version(crate::design::decode::scope_tables::SCOPE_MEMBER_TYPE)?,
+        ) {
+            (3, 1) => Some(Self::Unslotted),
+            (4, 1) => Some(Self::Slotted),
+            (4, 2) => Some(Self::Marked),
+            _ => None,
+        }
+    }
+}
+
+/// The timeline state of a feature item tail of the form `form` that starts
+/// at `kind_end` and ends at the paired header `paired_at`.
+pub(in crate::design::decode) fn item_tail_flags(
+    bytes: &[u8],
+    kind_end: usize,
+    paired_at: usize,
+    form: ItemForm,
+) -> Option<scope::DesignScopeTailFlags> {
+    let tail = bytes.get(kind_end..paired_at)?;
+    let label = tail_label(tail, 0).map_or(0, |(label, _)| label.encode_utf16().count());
+    let plain = |length: usize| {
+        (tail.len() == length + 2 * label)
+            .then(|| plain_scope_tail(bytes, kind_end, paired_at, None))
+            .flatten()
+            .map(|tail| tail.state)
+    };
+    let at = match form {
+        ItemForm::Unslotted => typed_scope_tail(bytes, kind_end, paired_at, false, label)
+            .or_else(|| unslotted_scope_tail(tail, label)),
+        ItemForm::Slotted => plain(crate::layout::unslotted_item_tail::LEN + 1),
+        ItemForm::Marked => plain(named_tail::LEN),
+    }?;
+    scope::DesignScopeTailFlags::read(
+        bytes,
+        kind_end.checked_add(at.state)?,
+        kind_end.checked_add(at.flags)?,
+    )
+}
+
+/// The timeline state offsets of the 76-byte tail, which is the plain 77-byte
+/// form without the zero byte of its null reference slot, after a custom label
+/// of `label` code units.
+fn unslotted_scope_tail(tail: &[u8], label: usize) -> Option<TailStateAt> {
+    use crate::layout::unslotted_item_tail as unslotted;
+    if tail.len() != unslotted::LEN + 2 * label {
+        return None;
+    }
+    let (before, after) = tail.split_at(unslotted::PREVIOUS_HISTORY_STATE_ID + 2 * label);
+    let slotted = [before, &[0], after].concat();
+    let mut at = plain_scope_tail(&slotted, 0, slotted.len(), None)?.state;
+    at.flags -= 1;
+    Some(at)
+}
+
 /// The timeline state offsets of a typed-reference tail in the 196-byte form,
 /// or the Assemble form with one more typed reference. A typed reference can
 /// stand in the null reference slot that ends either form.
@@ -3414,38 +3485,14 @@ fn exact_canvas_scope_tail(tail: &[u8], record_index: u32) -> bool {
         && tail.get(canvas_tail::ZERO_TAIL) == Some(&canvas_tail::ZERO_TAIL_VALUE)
 }
 
-enum NamedScopeReference {
-    Null,
-    Local(cadmpeg_f3d_native::records::identity::Located<u32>),
-}
-
-impl NamedScopeReference {
-    fn into_local(self) -> Option<cadmpeg_f3d_native::records::identity::Located<u32>> {
-        match self {
-            Self::Null => None,
-            Self::Local(reference) => Some(reference),
-        }
-    }
-}
-
-fn named_scope_reference(bytes: &[u8], cursor: &mut usize) -> Option<NamedScopeReference> {
+/// A same-segment reference that states no type inline.
+fn plain_reference(
+    bytes: &[u8],
+    cursor: &mut usize,
+) -> Option<cadmpeg_f3d_native::records::identity::Located<u32>> {
     let start = *cursor;
-    match cadmpeg_f3d_native::bytes::take_reference(bytes, cursor)? {
-        cadmpeg_f3d_native::bytes::Reference::Null => Some(NamedScopeReference::Null),
-        cadmpeg_f3d_native::bytes::Reference::Local {
-            target,
-            inline_type_guid: None,
-        } if cursor.checked_sub(start) == Some(11) => {
-            let value = u32::try_from(target).ok().filter(|value| *value != 0)?;
-            Some(NamedScopeReference::Local(
-                cadmpeg_f3d_native::records::identity::Located {
-                    value,
-                    offset: u64_from_index(start.checked_add(1)?),
-                },
-            ))
-        }
-        _ => None,
-    }
+    let reference = item_tail::reference(bytes, cursor)?;
+    (reference.inline_type.is_none() && *cursor - start == 11).then_some(reference.record)
 }
 
 pub(in crate::design::decode) fn tail_label(
@@ -3482,20 +3529,7 @@ fn plain_scope_tail(
 ) -> Option<PlainScopeTail> {
     let bytes = bytes.get(..paired_at)?;
     let labeled = View::u32_le_at(bytes, kind_end.checked_add(named_tail::LABEL_LENGTH)?)? != 0;
-    let label_end = if labeled {
-        tail_label(bytes, kind_end)?.1
-    } else {
-        if View::u32_le_at(bytes, kind_end)? == 0
-            || bytes.get(
-                kind_end.checked_add(named_tail::ZERO_WORD)?
-                    ..kind_end.checked_add(named_tail::LABEL_LENGTH)?,
-            )? != [0; 4]
-        {
-            return None;
-        }
-        named_tail::ASSOCIATED_COUNT
-    };
-    let mut cursor = kind_end.checked_add(label_end)?;
+    let mut cursor = item_tail::associated_count_at(bytes, kind_end)?;
     let count = usize::try_from(View::u32_le_at(bytes, cursor)?).ok()?;
     cursor = cursor.checked_add(4)?;
     if count > paired_at.checked_sub(cursor)? / 11 {
@@ -3503,143 +3537,66 @@ fn plain_scope_tail(
     }
     let mut associated = Vec::with_capacity(count);
     for _ in 0..count {
-        associated.push(named_scope_reference(bytes, &mut cursor)?.into_local()?);
+        associated.push(plain_reference(bytes, &mut cursor)?);
     }
     let state_at = cursor;
-    let state_end = cursor.checked_add(named_tail::FIRST_REFERENCE - named_tail::STATE_BYTES)?;
-    let state = bytes.get(cursor..state_end)?;
-    cursor = state_end;
-    named_scope_reference(bytes, &mut cursor)?.into_local()?;
-    let head = PlainScopeTailHead {
-        labeled,
-        associated,
-        state_at,
-        state,
-        slot_at: cursor,
-    };
-    let without_second_epoch = labeled.then_some((OptionalTailReference::Absent, false));
-    sole(
-        OptionalTailReference::ALL
+    cursor = cursor.checked_add(named_tail::FIRST_REFERENCE - named_tail::STATE_BYTES)?;
+    let state = bytes.get(state_at..cursor)?;
+    plain_reference(bytes, &mut cursor)?;
+    // The form with byte `1` before the flags stores a slot. The form without
+    // it has no associated and no closing reference, except in the short
+    // closing form of an `Assemble` scope. A labeled tail and that form can
+    // store a reference in the slot or omit the slot. An unlabeled tail with
+    // either is a fixed tail.
+    sole(ItemClosingForm::all().filter_map(|form| {
+        let slotless = form.slot == OptionalTailReference::Absent;
+        if (form.marked && slotless) || (!form.second_epoch && !labeled) {
+            return None;
+        }
+        let tail = form.read(bytes, cursor)?;
+        let own = tail.own(bytes).ok()?;
+        let references = [
+            tail.middle,
+            Some(tail.companion),
+            Some(tail.timestamps),
+            own,
+        ];
+        if references
             .into_iter()
-            .map(|slot| (slot, true))
-            .chain(without_second_epoch)
-            .filter_map(|form| {
-                plain_scope_tail_after_slot(bytes, kind_end, paired_at, assemble, &head, form)
-            }),
-    )
-}
-
-struct PlainScopeTailHead<'a> {
-    labeled: bool,
-    associated: Vec<cadmpeg_f3d_native::records::identity::Located<u32>>,
-    state_at: usize,
-    state: &'a [u8],
-    slot_at: usize,
-}
-
-fn plain_scope_tail_after_slot(
-    bytes: &[u8],
-    kind_end: usize,
-    paired_at: usize,
-    assemble: Option<u32>,
-    head: &PlainScopeTailHead<'_>,
-    (slot, second_epoch): (OptionalTailReference, bool),
-) -> Option<PlainScopeTail> {
-    let PlainScopeTailHead {
-        labeled,
-        associated,
-        state_at,
-        state,
-        slot_at,
-    } = head;
-    let (associated, state_at, slot_at) = (associated.as_slice(), *state_at, *slot_at);
-    if !slot.stored(bytes, slot_at) {
-        return None;
-    }
-    let mut cursor = slot_at;
-    let middle = match slot {
-        OptionalTailReference::Absent => None,
-        OptionalTailReference::Null => {
-            named_scope_reference(bytes, &mut cursor)?;
-            None
+            .flatten()
+            .any(|reference| reference.inline_type.is_some())
+        {
+            return None;
         }
-        OptionalTailReference::Present => {
-            Some(named_scope_reference(bytes, &mut cursor)?.into_local()?)
-        }
-    };
-    let previous_history_state_id = cursor.checked_sub(kind_end)?;
-    let epoch_at =
-        cursor.checked_add(named_tail::EVALUATION_EPOCH - named_tail::PREVIOUS_HISTORY_STATE_ID)?;
-    let duration_at =
-        epoch_at.checked_add(named_tail::EVALUATION_DURATION - named_tail::EVALUATION_EPOCH)?;
-    if !View::f64_le_at(bytes, duration_at)?.is_finite() {
-        return None;
-    }
-    cursor = duration_at
-        .checked_add(named_tail::SECOND_EVALUATION_EPOCH - named_tail::EVALUATION_DURATION)?;
-    if second_epoch {
-        cursor = cursor
-            .checked_add(named_tail::SECOND_REFERENCE - named_tail::SECOND_EVALUATION_EPOCH)?;
-    }
-    named_scope_reference(bytes, &mut cursor)?.into_local()?;
-    let flags = named_tail::THIRD_REFERENCE - named_tail::LANE_FLAGS;
-    let flag = |at: usize| bytes.get(at).is_some_and(|flag| *flag <= 1);
-    let close = |mut at: usize| {
-        named_scope_reference(bytes, &mut at)?.into_local()?;
-        let closing = named_scope_reference(bytes, &mut at)?.into_local();
-        (bytes.get(at) == Some(&0) && at.checked_add(1)? == paired_at).then_some(closing)
-    };
-    // The 78-byte form stores `01` before the no-result and rolled-back
-    // flags; the 77-byte form omits it and has no associated and no closing
-    // reference, except in the short closing form of an `Assemble` scope. A
-    // labeled tail and that form can store a reference in the slot of the
-    // 77-byte form or omit the slot. An unlabeled tail with either is a fixed
-    // tail.
-    let long_form = (slot != OptionalTailReference::Absent
-        && bytes.get(cursor) == Some(&1)
-        && flag(cursor + 1)
-        && flag(cursor + 2))
-    .then(|| close(cursor + flags))
-    .flatten();
-    let (closing, no_result_at) = match long_form {
-        Some(closing) => (closing, cursor.checked_add(1)?),
-        None => {
-            if !flag(cursor) || !flag(cursor + 1) {
-                return None;
-            }
-            let closing = close(cursor + flags - 1)?;
-            let assemble_closing = second_epoch
+        let closing = own.map(|own| own.record);
+        let assemble_closing = || {
+            form.second_epoch
                 && assemble.is_some_and(|scope| {
-                    matches!(associated, [first, _] if first.value == scope)
-                        && closing
-                            .as_ref()
-                            .is_some_and(|closing| closing.value == scope)
-                });
-            if !((associated.is_empty()
-                && closing.is_none()
-                && (*labeled || slot == OptionalTailReference::Null))
-                || assemble_closing)
-            {
-                return None;
-            }
-            (closing, cursor)
+                    matches!(associated.as_slice(), [first, _] if first.value == scope)
+                        && closing.is_some_and(|closing| closing.value == scope)
+                })
+        };
+        let bare = associated.is_empty()
+            && closing.is_none()
+            && (labeled || form.slot == OptionalTailReference::Null);
+        if !(form.marked || bare || assemble_closing())
+            || (*bytes.get(tail.flags)? == 0 && *state != [0; 3])
+        {
+            return None;
         }
-    };
-    if *bytes.get(no_result_at)? == 0 && *state != [0; 3] {
-        return None;
-    }
-    Some(PlainScopeTail {
-        references: scope::DesignNamedScopeReferences {
-            associated: associated.to_vec(),
-            middle,
-            closing,
-        },
-        previous_history_state_id,
-        state: TailStateAt {
-            state: state_at.checked_sub(kind_end)?,
-            flags: no_result_at.checked_sub(kind_end)?,
-        },
-    })
+        Some(PlainScopeTail {
+            references: scope::DesignNamedScopeReferences {
+                associated: associated.clone(),
+                middle: tail.middle.map(|middle| middle.record),
+                closing,
+            },
+            previous_history_state_id: tail.preceding.checked_sub(kind_end)?,
+            state: TailStateAt {
+                state: state_at.checked_sub(kind_end)?,
+                flags: tail.flags.checked_sub(kind_end)?,
+            },
+        })
+    }))
 }
 
 pub(super) fn end_anchored_scope_tail(
@@ -3682,7 +3639,7 @@ pub(super) fn end_anchored_scope_tail(
     }
     let flag = |at: usize| bytes.get(at).is_some_and(|flag| *flag <= 1);
     let mut cursor = no_result_at.checked_add(suffix::TIMESTAMP_REFERENCE)?;
-    named_scope_reference(bytes, &mut cursor)?.into_local()?;
+    plain_reference(bytes, &mut cursor)?;
     (flag(no_result_at)
         && flag(no_result_at + suffix::ROLLED_BACK)
         && bytes.get(cursor..)? == [0; 2]

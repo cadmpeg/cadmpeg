@@ -174,14 +174,14 @@ pub(in super::super) fn joined_relation_incidence(
         .relations
         .as_ref()
         .filter(|table| incidence_joins_complete(table))?;
-    let incidence_id = crate::decode::uniqueness::exactly_one(
+    let incidence_id = crate::uniqueness::exactly_one(
         relations
             .triples()
             .iter()
             .filter(|triple| triple.relation_id == Some(relation_id))
             .filter_map(|triple| triple.skamp_id),
     )?;
-    crate::decode::uniqueness::exactly_one(
+    crate::uniqueness::exactly_one(
         relations
             .skamps()
             .iter()
@@ -241,18 +241,12 @@ fn disabled_ids(
     }
     let mut statuses = BTreeMap::new();
     for row in relations.skamps() {
-        statuses
-            .entry(row.id)
-            .and_modify(|status| *status = None)
-            .or_insert(Some(row.status));
+        cadmpeg_core::decode::insert_unique(&mut statuses, row.id, row.status);
     }
     let mut joins = BTreeMap::new();
     for triple in relations.triples() {
         if let (Some(id), Some(skamp)) = (key(triple), triple.skamp_id) {
-            joins
-                .entry(id)
-                .and_modify(|joined| *joined = None)
-                .or_insert(Some(skamp));
+            cadmpeg_core::decode::insert_unique(&mut joins, id, skamp);
         }
     }
     joins
@@ -1053,7 +1047,7 @@ pub(in super::super) fn section_equation_point_on_line_constraints(
                 let Some(point) = section_point_locus(definition, sketch, equation.target) else {
                     return Ok(None);
                 };
-                let Some(line_external_id) = crate::decode::uniqueness::exactly_one(
+                let Some(line_external_id) = crate::uniqueness::exactly_one(
                     segments
                         .iter()
                         .filter(|segment| {
@@ -1385,12 +1379,12 @@ fn linear_locus_point_id(
     Some(match locus {
         SketchLocus::Start(entity) | SketchLocus::End(entity) => {
             let segment =
-                crate::decode::uniqueness::exactly_one(table.rows.ordinary().filter(|segment| {
+                crate::uniqueness::exactly_one(table.rows.ordinary().filter(|segment| {
                     sketch_entity_id(sketch, segment.external_id).as_ref() == Some(entity)
                 }))?;
             segment.point_ids()[usize::from(matches!(locus, SketchLocus::End(_)))]
         }
-        SketchLocus::Entity(entity) => crate::decode::uniqueness::exactly_one(
+        SketchLocus::Entity(entity) => crate::uniqueness::exactly_one(
             table
                 .rows
                 .points()
@@ -1416,7 +1410,7 @@ fn linear_locus_point_id(
                         }),
                 ),
         )?,
-        SketchLocus::Center(entity) => crate::decode::uniqueness::exactly_one(
+        SketchLocus::Center(entity) => crate::uniqueness::exactly_one(
             table
                 .rows
                 .ordinary()
@@ -1517,9 +1511,8 @@ fn single_dimension_reference(
 ) -> Option<u32> {
     let table = dimension.references.as_ref()?;
     (usize::try_from(table.declared_count).ok()? == table.rows.len()).then_some(())?;
-    let row = crate::decode::uniqueness::exactly_one(
-        table.rows.iter().filter(|row| row.item_id.is_some()),
-    )?;
+    let row =
+        crate::uniqueness::exactly_one(table.rows.iter().filter(|row| row.item_id.is_some()))?;
     (row.sense == Some(4)).then_some(())?;
     row.item_id
 }
@@ -1551,7 +1544,7 @@ fn reference_distance_constraint(
         return None;
     };
     let axis = if linear_binding_contradicts(value, [x1, y1], [x2, y2], None) {
-        Some(crate::decode::uniqueness::exactly_one(
+        Some(crate::uniqueness::exactly_one(
             [SectionAxis::U, SectionAxis::V]
                 .into_iter()
                 .filter(|axis| !linear_binding_contradicts(value, [x1, y1], [x2, y2], Some(*axis))),
@@ -1730,7 +1723,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                         let [Some(radius_id), Some(0), Some(0), Some(0)] = vectors[0] else {
                             return None;
                         };
-                        let (external_id, _) = crate::decode::uniqueness::exactly_one(
+                        let (external_id, _) = crate::uniqueness::exactly_one(
                             segments
                                 .iter()
                                 .filter(|segment| {
@@ -1772,7 +1765,7 @@ pub(super) fn section_dimension_constraints_with_losses_resolved(
                                     &saved_coordinate_witnesses,
                                     &ambiguous_point_ids,
                                 );
-                                let measured = crate::decode::uniqueness::exactly_one(
+                                let measured = crate::uniqueness::exactly_one(
                                     segments.iter().filter(|segment| {
                                         segment.point_ids() == [first_id, second_id]
                                             || segment.point_ids() == [second_id, first_id]

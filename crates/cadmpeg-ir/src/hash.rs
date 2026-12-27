@@ -501,8 +501,8 @@ impl PrettyRecords<'_, '_> {
     ) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeSeq;
 
-        const PARALLEL_RECORDS: usize = 512;
-        const PARALLEL_BYTES: usize = 256 << 10;
+        const PARALLEL_RECORDS: usize = 128;
+        const PARALLEL_BYTES: usize = 64 << 10;
         const CHUNK_RECORDS: usize = 512;
         const CHUNK_BYTES: usize = 256 << 10;
         const WAITING_BYTES: usize = 64 << 20;
@@ -730,7 +730,7 @@ struct PrettyRecords<'a, 'input> {
 
 impl Serialize for PrettyRecords<'_, '_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let workers = cadmpeg_core::parallelism();
+        let workers = crate::document::records::effective_workers();
         if self.records.is_sorted_by(|a, b| a.id() <= b.id()) {
             self.serialize_on(self.records, serializer, workers)
         } else {

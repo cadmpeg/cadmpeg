@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sheet-metal Cut operand interpretation.
 
-use super::{ClassId, PmDcFeature, PmDcFeatureEnumFamily, ProjectionIndex};
+use super::{PmDcFeature, PmDcFeatureEnumFamily, ProjectionIndex};
+use crate::label::ClassId;
 
 pub(super) const CLASS_ID: ClassId = ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
     0x55, 0xdb, 0xdf, 0x16, 0xd3, 0x11, 0x8c, 0x9b, 0x60, 0x00, 0xf2, 0xb2, 0x1d, 0x6e, 0xef, 0xb0,

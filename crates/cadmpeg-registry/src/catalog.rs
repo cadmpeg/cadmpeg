@@ -7,30 +7,10 @@
 //! format at once — and it settles nothing about a dialect.
 //! [`crate::resolve_and_inspect_with`] opens the resolved container.
 
+use crate::descriptors::ForcedInput;
 use cadmpeg_core::decode::{DecodeContext, View, WholeInput};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{Codec, Confidence, FormatId};
-
-/// Explicit input selection that bypasses content detection.
-#[derive(Debug, Clone, Copy)]
-pub enum ForcedInput {
-    /// Force the registered native codec witnessed by this descriptor.
-    Codec(&'static crate::descriptors::NativeDescriptor),
-    /// Force CADIR JSON parsing.
-    Cadir,
-}
-
-impl PartialEq for ForcedInput {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Codec(left), Self::Codec(right)) => std::ptr::eq(*left, *right),
-            (Self::Cadir, Self::Cadir) => true,
-            (Self::Codec(_), Self::Cadir) | (Self::Cadir, Self::Codec(_)) => false,
-        }
-    }
-}
-
-impl Eq for ForcedInput {}
 
 enum InputKind {
     Neutral {
@@ -73,7 +53,7 @@ impl InputDescriptor {
         if let InputKind::Native { native, .. } = &self.kind {
             return native.scan_with_budget(input, budget);
         }
-        crate::scan::no_design_scan(self.format_id().as_str(), budget)
+        crate::descriptors::no_design_scan(self.format_id().as_str(), budget)
     }
 
     /// Decoder and inspector implementation for a native format.
@@ -259,7 +239,10 @@ impl InputCatalog {
                             feature = "prc",
                             feature = "rvt",
                             feature = "jt",
-                            feature = "dwg"
+                            feature = "dwg",
+                            feature = "zw3d",
+                            feature = "plasticity",
+                            feature = "dgn"
                         ))]
                         crate::descriptors::FormatKind::Native(native) => InputKind::Native {
                             native,
@@ -491,7 +474,8 @@ pub(crate) fn is_cadir_prefix(prefix: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     mod seekable;
-    use super::{ForcedInput, InputCatalog, ResolvedSource};
+    use super::{InputCatalog, ResolvedSource};
+    use crate::descriptors::ForcedInput;
 
     fn resolve<'a>(
         catalog: &'a InputCatalog,
@@ -511,17 +495,22 @@ mod tests {
     }
 
     #[cfg(any(
+        feature = "creo",
         feature = "edrawings",
         feature = "prc",
         feature = "pvz",
         feature = "rvt",
         feature = "shapr3d",
         feature = "skp",
+        feature = "solidedge",
         feature = "usd",
         feature = "vwx",
         feature = "3dxml",
         feature = "jt",
-        feature = "dwg"
+        feature = "dwg",
+        feature = "zw3d",
+        feature = "plasticity",
+        feature = "dgn"
     ))]
     #[track_caller]
     fn registered_descriptor<'a>(
@@ -538,9 +527,11 @@ mod tests {
     }
 
     #[cfg(any(
+        feature = "creo",
         feature = "edrawings",
         feature = "pvz",
         feature = "rvt",
+        feature = "solidedge",
         feature = "usd",
         feature = "3dxml"
     ))]
@@ -749,6 +740,39 @@ mod tests {
             .is_none());
     }
 
+    #[cfg(feature = "zw3d")]
+    #[test]
+    fn zw3d_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "zw3d", &["z3", "z3prt", "z3asm"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("zw3d")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "plasticity")]
+    #[test]
+    fn plasticity_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "plasticity", &["plasticity"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("plasticity")
+            .expect("registry loads")
+            .is_none());
+    }
+
+    #[cfg(feature = "dgn")]
+    #[test]
+    fn dgn_is_registered_as_a_read_only_codec() {
+        let catalog = InputCatalog::with_builtins();
+        let descriptor = registered_descriptor(&catalog, "dgn", &["dgn"]);
+        assert!(descriptor.codec().is_some());
+        assert!(crate::Format::from_name("dgn")
+            .expect("registry loads")
+            .is_none());
+    }
+
     #[cfg(feature = "edrawings")]
     #[test]
     fn an_edrawings_package_resolves_to_the_read_only_edrawings_codec() {
@@ -793,6 +817,42 @@ synthetic",
             RawEntry::stored("model.ol", b"DIV-OL09BL\0geometry"),
         ]);
         assert_detected_as(&catalog, &package, "pvz");
+    }
+
+    #[cfg(all(feature = "creo", feature = "solidedge"))]
+    #[test]
+    fn creo_and_solidedge_disambiguate_shared_asm_extension_by_content() {
+        use cadmpeg_test_support::bytes::{put_u16, put_u32};
+        use cadmpeg_test_support::compound::{compound_fixture, directory_entry};
+
+        let catalog = InputCatalog::with_builtins();
+        registered_descriptor(&catalog, "creo", &["prt", "asm", "drw"]);
+        registered_descriptor(&catalog, "solidedge", &["par", "psm", "asm", "dft"]);
+
+        assert_detected_as(
+            &catalog,
+            b"#UGC:2 ASSEMBLY 2033 1760 805\n#-END_OF_UGC_HEADER\n",
+            "creo",
+        );
+        assert_detected_as(
+            &catalog,
+            b"#UGC:2 DRAWING 2033 1760 805\n#-END_OF_UGC_HEADER\n",
+            "creo",
+        );
+
+        let mut se_asm = compound_fixture();
+        let dir = &mut se_asm[512..1024];
+        // Solid Edge assembly root CLSID {00c6bf00-483b-11ce-951a-08003601be52}.
+        let clsid: [u8; 16] = [
+            0x00, 0xbf, 0xc6, 0x00, 0x3b, 0x48, 0xce, 0x11, 0x95, 0x1a, 0x08, 0x00, 0x36, 0x01,
+            0xbe, 0x52,
+        ];
+        dir[80..96].copy_from_slice(&clsid);
+        directory_entry(dir, 1, "PSMroots", 2, 0xffff_ffff, 1, 4096);
+        put_u32(dir, 128 + 72, 2);
+        directory_entry(dir, 2, "JSitesList", 2, 0xffff_ffff, 0xffff_fffe, 0);
+        put_u16(&mut se_asm, 26, 3);
+        assert_detected_as(&catalog, &se_asm, "solidedge");
     }
 
     #[cfg(feature = "rvt")]

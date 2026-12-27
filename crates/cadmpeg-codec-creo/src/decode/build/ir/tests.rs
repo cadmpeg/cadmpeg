@@ -202,3 +202,46 @@ fn first_instance_prototype_chart_takes_precedence_over_a_neutral_outline_chart(
         assert_eq!(ir.geometry.surfaces.len(), usize::from(placed));
     }
 }
+
+#[test]
+fn datum_planes_that_share_an_id_give_no_carrier() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.planes.datums = [(4, 1.0), (4, 2.0), (6, 3.0)]
+        .map(|(id, offset)| {
+            crate::datum::DatumPlaneRecord::new(
+                id,
+                1,
+                crate::datum::DatumPlane::new(crate::axis::Axis::Z, offset).expect("datum plane"),
+                offset,
+                [[Some(0.0); 2]; 2],
+                0,
+            )
+            .expect("datum plane record")
+        })
+        .to_vec();
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let mut losses = Vec::new();
+    crate::decode::with_service_context(|ctx| {
+        super::transfer_datum_plane_surfaces(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut cadmpeg_ir::AnnotationBuilder::new(),
+            &mut losses,
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("transfer datum planes");
+    let ambiguous = crate::loss::CreoLossCode::VisibGeomSurfaceAmbiguous.kind();
+    assert_eq!(
+        losses.iter().map(|loss| &loss.code).collect::<Vec<_>>(),
+        [&ambiguous, &ambiguous]
+    );
+    let ids: Vec<_> = ir
+        .geometry
+        .surfaces
+        .iter()
+        .map(|surface| surface.id.as_str())
+        .collect();
+    assert_eq!(ids, ["creo:actdatums:surface#6"]);
+}

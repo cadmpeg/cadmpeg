@@ -2,10 +2,10 @@
 
 use super::document_parameter::{located, SKETCH_ENTITY, STREAM};
 use super::registered_frame::{
-    circle, companion, owner, sketch_header, FRAME_BASE_TYPE, MEMBER, OTHER_SCOPE, SCOPE,
+    circle, companion, sketch_header, FRAME_BASE_TYPE, MEMBER, OTHER_SCOPE, SCOPE,
 };
 use super::{push_genesis_block, push_reference};
-use crate::design::test_support::{name_scope_references, parameter_record};
+use crate::design::test_support::{name_scope_references, parameter_record, typed_dimension_frame};
 use cadmpeg_f3d_native::records::decal::DesignRecordHeader;
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_f3d_native::records::references::DesignClassTag;
@@ -107,7 +107,7 @@ fn read_with(owners: &[u32], frames: &[Frame], genesis: Option<u64>) -> Vec<usiz
     let offset = |owner: u32| owner.checked_sub(A).map_or(0, |at| end + u64::from(at));
     let owner_records = owners
         .iter()
-        .map(|owner| self::owner(*owner, offset(*owner)))
+        .map(|owner| typed_dimension_frame::owner(*owner, offset(*owner), *owner + 1, *owner + 2))
         .collect::<Vec<_>>();
     let parameters = owners
         .iter()

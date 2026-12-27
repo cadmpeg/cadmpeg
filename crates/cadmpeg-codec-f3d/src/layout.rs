@@ -12,6 +12,8 @@
 /// Offsets use an empty label, no associated references and null middle/closing references. Variable fields shift subsequent offsets by their serialized widths.
 /// ```
 pub(crate) mod named_parameter_scope_tail {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 78;
     /// Offset of `zero_word` (`bytes[4]`). Spec §3.1.
     pub(crate) const ZERO_WORD: usize = 4;
     /// Offset of `label_length` (`u32`, little-endian). Spec §3.1.
@@ -32,10 +34,6 @@ pub(crate) mod named_parameter_scope_tail {
     pub(crate) const SECOND_EVALUATION_EPOCH: usize = 47;
     /// Offset of `second_reference` (`bytes[11]`). Spec §3.1.
     pub(crate) const SECOND_REFERENCE: usize = 51;
-    /// Offset of `lane_flags` (`bytes[3]`). Spec §3.1.
-    pub(crate) const LANE_FLAGS: usize = 62;
-    /// Offset of `third_reference` (`bytes[11]`). Spec §3.1.
-    pub(crate) const THIRD_REFERENCE: usize = 65;
 }
 
 /// Byte offsets for the `indexed_design_record_header` record.
@@ -8311,6 +8309,49 @@ pub(crate) mod copy_paste_identity_source_prefix {
     pub(crate) const IDENTITY_FLAG: usize = 61;
 }
 
+/// Byte offsets for the `remove_instance_prefix` record.
+///
+/// Spec §3.1. Record length 135 B.
+pub(crate) mod remove_instance_prefix {
+    /// Offset of `zero_run` (`bytes[22]`). Spec §3.1.
+    pub(crate) const ZERO_RUN: usize = 11;
+    /// Offset of `source_relation_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SOURCE_RELATION_REFERENCE: usize = 33;
+    /// Offset of `zero_run_7` (`bytes[7]`). Spec §3.1.
+    #[cfg(test)]
+    pub(crate) const ZERO_RUN_7: usize = 120;
+}
+
+/// Byte offsets for the `remove_instance_state_run` record.
+///
+/// Spec §3.1. Record length 91 B.
+///
+/// ```text
+/// Offsets are relative to the occurrence key. The source-relation reference ends at offset 0 and the code units of the item kind start at 91.
+/// ```
+pub(crate) mod remove_instance_state_run {
+    /// Offset of `zero_run_7` (`bytes[7]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_7: usize = 76;
+    /// Offset of `history_state` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const HISTORY_STATE: usize = 83;
+    /// Offset of `kind_length` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const KIND_LENGTH: usize = 87;
+}
+
+/// Byte offsets for the `unslotted_item_tail` record.
+///
+/// Spec §3.1. Record length 76 B.
+///
+/// ```text
+/// Offsets are relative to the end of the item kind, for a tail without a custom label. A label of L code units moves each later offset by 2L. The decoder assumes this form (DR-4344).
+/// ```
+pub(crate) mod unslotted_item_tail {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 76;
+    /// Offset of `previous_history_state_id` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const PREVIOUS_HISTORY_STATE_ID: usize = 30;
+}
+
 /// Byte offsets for the `paste_context_owner_tail` record.
 ///
 /// Spec §3.1. Record length 52 B.
@@ -10295,10 +10336,6 @@ pub(crate) mod configuration_root_prefix {
 /// Offsets are relative to the snapshot map's bare entity header. The companion reference has two trailing zeros.
 /// ```
 pub(crate) mod snapshot_body_map_plain_prefix {
-    /// Stated value of `tag_length` (`u32`). Spec §3.1.
-    pub(crate) const TAG_LENGTH_VALUE: u32 = 0x0000_0003;
-    /// Offset of `class_tag` (`bytes[3]`). Spec §3.1.
-    pub(crate) const CLASS_TAG: usize = 4;
     /// Offset of `entity_id` (`u64`, little-endian). Spec §3.1.
     pub(crate) const ENTITY_ID: usize = 7;
     /// Offset of `reserved_zero_run` (`bytes[6]`). Spec §3.1.

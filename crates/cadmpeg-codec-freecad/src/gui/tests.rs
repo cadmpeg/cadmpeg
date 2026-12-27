@@ -489,6 +489,183 @@ Co 1001000 +2 0 *
 }
 
 #[test]
+fn applies_uniform_topology_color_and_material_lists_despite_count_mismatch() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="1"><Object type="Part::Feature" name="Shape" id="1"/></Objects>
+<ObjectData Count="1"><Object name="Shape"><Properties Count="1">
+<Property name="Shape" type="Part::PropertyPartShape">
+<Part ElementMap="1.0" file="Shape.brp"/>
+<ElementMap new="1" count="1"><Element key="compat" value="compat"/></ElementMap>
+<ElementMap2 count="4">
+1 PostfixCount 0 MapCount 1
+ElementMap 1 1 3
+Face ChildCount 0 NameCount 2
+0
+;FaceStable.0.a 0
+Edge ChildCount 0 NameCount 3
+0
+;EdgeStable1.0.a 0
+;EdgeStable2.0.a 0
+Vertex ChildCount 0 NameCount 3
+0
+;VertexStable1.0.a 0
+;VertexStable2.0.a 0
+EndMap
+</ElementMap2>
+</Property></Properties></Object></ObjectData>
+</Document>"#;
+    let brep = b"CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 2
+1 0 0 1 0
+1 1 0 -1 0
+Curves 2
+1 0 0 0 1 0 0
+1 1 0 0 -1 0 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 1
+1 0 0 0 0 0 1 1 0 0 0 1 0
+Triangulations 0
+TShapes 9
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 1 0 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 1 2 1 1 0 0 1 0 1001000 +9 0 -8 0 *
+Ed 0.001 1 1 0 1 2 0 0 1 2 2 1 0 0 1 0 1001000 +8 0 -9 0 *
+Wi 1001000 +7 0 +6 0 *
+Fa 0 0.001 1 0 1001000 +5 0 *
+Sh 1001000 +4 0 *
+So 1001000 +3 0 *
+Co 1001000 +2 0 *
++1 0 *";
+    let color_list = |colors: &[u32]| {
+        let mut bytes = Vec::with_capacity(4 + colors.len() * 4);
+        bytes.extend_from_slice(
+            &(u32::try_from(colors.len()).expect("fixture value fits u32")).to_le_bytes(),
+        );
+        for color in colors {
+            bytes.extend_from_slice(&color.to_le_bytes());
+        }
+        bytes
+    };
+
+    for (
+        property,
+        count,
+        expected_face_bindings,
+        expected_edge_bindings,
+        expected_vertex_bindings,
+    ) in [
+        ("DiffuseColor", 3_usize, 1_usize, 2_usize, 2_usize),
+        ("LineColorArray", 4_usize, 1_usize, 2_usize, 2_usize),
+        ("PointColorArray", 4_usize, 1_usize, 2_usize, 2_usize),
+        ("ShapeAppearance", 4_usize, 1_usize, 2_usize, 2_usize),
+    ] {
+        let shape_appearance_property = if property == "ShapeAppearance" {
+            r#"<Property name="ShapeAppearance" type="App::PropertyMaterialList"><MaterialList file="ShapeAppearance" version="2"/></Property>"#
+        } else {
+            ""
+        };
+        let property_count = if property == "ShapeAppearance" { 5 } else { 4 };
+        let gui = format!(
+            r#"<Document SchemaVersion="1"><ViewProviderData Count="1">
+<ViewProvider name="Shape"><Properties Count="{property_count}">
+<Property name="ShapeColor" type="App::PropertyColor"><PropertyColor value="3435973632"/></Property>
+<Property name="DiffuseColor" type="App::PropertyColorList"><ColorList file="DiffuseColor"/></Property>
+<Property name="LineColorArray" type="App::PropertyColorList"><ColorList file="LineColorArray"/></Property>
+<Property name="PointColorArray" type="App::PropertyColorList"><ColorList file="PointColorArray"/></Property>
+{shape_appearance_property}
+</Properties></ViewProvider></ViewProviderData><Camera settings=""/></Document>"#
+        );
+        let uniform = |n: usize| vec![0xff00_00ff_u32; n];
+        let face_colors = color_list(&uniform(if property == "DiffuseColor" { count } else { 1 }));
+        let edge_colors = color_list(&uniform(if property == "LineColorArray" {
+            count
+        } else {
+            1
+        }));
+        let point_colors = color_list(&uniform(if property == "PointColorArray" {
+            count
+        } else {
+            1
+        }));
+        let mut shape_materials = (u32::try_from(count).expect("u32")).to_le_bytes().to_vec();
+        for _ in 0..count {
+            for packed in [0x1122_3300_u32, 0x00ff_00ff, 0x4455_6600, 0_u32] {
+                shape_materials.extend_from_slice(&packed.to_le_bytes());
+            }
+            shape_materials.extend_from_slice(&0.2_f32.to_le_bytes());
+            shape_materials.extend_from_slice(&0.0_f32.to_le_bytes());
+        }
+        let mut entries = vec![
+            ("Document.xml", document.as_bytes()),
+            ("GuiDocument.xml", gui.as_bytes()),
+            ("DiffuseColor", face_colors.as_slice()),
+            ("LineColorArray", edge_colors.as_slice()),
+            ("PointColorArray", point_colors.as_slice()),
+            ("Shape.brp", brep),
+        ];
+        if property == "ShapeAppearance" {
+            entries.push(("ShapeAppearance", shape_materials.as_slice()));
+        }
+        let result = FcstdCodec
+            .decode(
+                &mut Cursor::new(archive_entries(&entries)),
+                &DecodeOptions::default(),
+            )
+            .expect("uniform mismatched list decodes cleanly");
+        assert!(
+            result.report().losses.is_empty(),
+            "unexpected losses for {property}: {:?}",
+            result.report().losses
+        );
+        let bindings = &result.ir().model.appearance_bindings;
+        assert_eq!(
+            bindings
+                .iter()
+                .filter(|b| matches!(
+                    b.target.entity,
+                    cadmpeg_ir::appearance::AppearanceTarget::Face(_)
+                ))
+                .count(),
+            expected_face_bindings,
+            "face bindings for {property}"
+        );
+        assert_eq!(
+            bindings
+                .iter()
+                .filter(|b| matches!(
+                    b.target.entity,
+                    cadmpeg_ir::appearance::AppearanceTarget::Edge(_)
+                ))
+                .count(),
+            expected_edge_bindings,
+            "edge bindings for {property}"
+        );
+        assert_eq!(
+            bindings
+                .iter()
+                .filter(|b| matches!(
+                    b.target.entity,
+                    cadmpeg_ir::appearance::AppearanceTarget::Vertex(_)
+                ))
+                .count(),
+            expected_vertex_bindings,
+            "vertex bindings for {property}"
+        );
+        if property == "ShapeAppearance" {
+            assert!(
+                bindings.iter().any(|b| matches!(
+                    b.target.entity,
+                    cadmpeg_ir::appearance::AppearanceTarget::Body(_)
+                )),
+                "uniform ShapeAppearance binds the body"
+            );
+        }
+    }
+}
+
+#[test]
 fn quarantines_ambiguous_gui_containers_and_names() {
     let document = br#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="App::Feature" name="Model" id="1"/></Objects>

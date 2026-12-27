@@ -18,10 +18,11 @@ use cadmpeg_ir::products::{InstanceBodies, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
 
-use crate::assembly::{occurrence_id, placement, REFERENCE_CLASSES, SITE_CLASSES};
+use crate::assembly::{occurrence_id, REFERENCE_CLASSES, SITE_CLASSES};
 use crate::container::DocStreams;
 use crate::layout::{external_reference, inter_part_node, reference_engine, weld_part_tail};
 use crate::loss::SolidEdgeLossCode;
+use crate::placement::placement;
 use crate::proxy::counted_name_end;
 use crate::psm::{open_cluster_maps, Cluster, SpaceMap, TypeTable, TYPE_TABLE_STREAM};
 use crate::settings::CLUSTER_STREAM;
@@ -99,11 +100,9 @@ struct Objects<'o> {
 
 impl<'o> Objects<'o> {
     fn of_class(&self, id: u32, classes: &[&str]) -> Option<&'o [u8]> {
-        let object = self.cluster.object(id)?;
-        self.types
-            .class_name(object.form, object.flags)
-            .is_some_and(|name| classes.contains(&name))
-            .then_some(object.bytes)
+        self.cluster
+            .object_of_classes(self.types, id, classes)
+            .map(|object| object.bytes)
     }
 
     fn all<'q>(&'q self, class: &'q str) -> impl Iterator<Item = (u32, &'o [u8])> + 'q {
@@ -212,13 +211,14 @@ impl Embedded<'_, '_> {
         else {
             return Ok(());
         };
+        let placed: BTreeSet<&OccurrenceId> = root.occurrences.iter().collect();
         let mut shown: BTreeMap<&OccurrenceId, Vec<BodyId>> = BTreeMap::new();
         let mut transforms = BTreeMap::new();
         for (identifier, body) in keys {
             let Some(link) = self.links.get(identifier) else {
                 continue;
             };
-            if root.occurrences.contains(&link.occurrence) {
+            if placed.contains(&link.occurrence) {
                 shown
                     .entry(&link.occurrence)
                     .or_default()

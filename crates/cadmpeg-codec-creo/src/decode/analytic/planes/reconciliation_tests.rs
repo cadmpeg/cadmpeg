@@ -1,12 +1,15 @@
-use crate::decode::analytic::carriers::transfer_topology_bound_planes;
-use crate::decode::analytic::equations::PlaneEquation;
+use crate::decode::analytic::carriers::{
+    retain_unresolved_surface_carriers, transfer_topology_bound_planes,
+};
 use crate::decode::analytic::planes::{
     agreed_plane, agreed_plane_surface, agreed_topology_bound_plane, analytic_boundary_line,
     analytic_curve_plane, envelope_reconciled_plane_candidate, frame_bound_outline_plane_candidate,
     held_coordinate_plane, plane_candidates, reconciled_model_plane, topology_bound_line_plane,
-    topology_bound_plane, BoundaryLine, PlaneCandidate, PlaneChart,
+    topology_bound_plane, BoundaryLine,
 };
 use crate::decode::surfaces::fc05_cap_pair_model_frame;
+use crate::plane::PlaneEquation;
+use crate::plane::{PlaneCandidate, PlaneChart};
 use crate::surface::{
     LocalSystemClassification, OutlinePlane, PlaneEnvelope, PlaneEnvelopeRecord, PlaneLocalSystem,
 };
@@ -297,6 +300,42 @@ fn unique_native_conic_loop_places_its_plane_surface() {
     let normal = plane_surface.frame().axis().as_raw();
     assert_eq!(*normal, Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(origin.z, 4.0);
+
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::new();
+    ir.geometry.surfaces.clear();
+    crate::decode::with_service_context(|ctx| {
+        carriers.admit_surface(
+            ctx,
+            &mut ir,
+            Surface {
+                id: SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 5),
+                geometry: SurfaceGeometry::Solved(crate::test_support::plane_geometry(
+                    [0.0, 0.0, 9.0],
+                    [0.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0],
+                )),
+                source_object: None,
+            },
+        )?;
+        transfer_topology_bound_planes(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut annotations,
+            &std::collections::BTreeSet::new(),
+            &mut carriers,
+        )?;
+        retain_unresolved_surface_carriers(ctx, &scan, &mut ir, &mut annotations, &mut carriers)
+    })
+    .expect("a stored plane that contradicts its boundary");
+    let [conflict] = ir.geometry.surfaces.as_slice() else {
+        panic!("one surface for one identity: {:?}", ir.geometry.surfaces);
+    };
+    assert!(matches!(
+        conflict.geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+    ));
 
     scan.curves
         .topology_rows
@@ -1016,3 +1055,20 @@ fn fc05_strict_cap_pair_accepts_a_reference_frame_when_tangency_improves() {
 }
 
 mod branch_witnesses;
+
+#[test]
+fn stored_complete_row_chart_places_a_point_box() {
+    let mut scan = framed_plane_scan(
+        [[Some(0.0); 3]; 2],
+        [Some(true); 3],
+        [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 3.0, 4.0, 8.0].map(Some),
+        crate::scalar::PlaneSupportFrameLayout::RotationColumns,
+    );
+    let system = scan.planes.local_systems.first_mut().expect("one system");
+    system.classification = LocalSystemClassification::StoredRow;
+    let placed = super::placed_plane_surfaces(&scan).expect("stored chart");
+    let plane = placed.get(&42).expect("stored plane");
+    assert_eq!(plane.plane.origin, [3.0, 4.0, 8.0]);
+    assert_eq!(plane.plane.normal, [0.0, 0.0, 1.0]);
+    assert_eq!(plane.u_axis, [1.0, 0.0, 0.0]);
+}

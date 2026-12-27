@@ -18,11 +18,7 @@ use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edge_ranges::{
-    edges_with_directed_uses, state_edge_ranges, EdgeRangeNotes,
-};
 use cadmpeg_ir::codec::write::required_edge_ends;
-use cadmpeg_ir::codec::write::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};
 use cadmpeg_ir::codec::write::{
     output_empty, ArenaCoverage, ArenaDisposition, ArenaDispositions, ExportBody,
     NativeDispositions, WritePath,
@@ -63,6 +59,8 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, FiniteVector, OrthonormalFrame3};
 use cadmpeg_ir::CadIr;
+use cadmpeg_lower::edge_ranges::{edges_with_directed_uses, state_edge_ranges, EdgeRangeNotes};
+use cadmpeg_lower::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
@@ -817,13 +815,12 @@ fn written_part(
         },
         &mut range_losses,
     )?;
-    let lowering =
-        cadmpeg_ir::codec::write::subset_lowering::lower_subset_curves(ranged.as_ref(), |curve| {
-            curve
-                .geometry
-                .solved()
-                .is_none_or(|solved| flatten_curve(solved).is_err())
-        });
+    let lowering = cadmpeg_lower::subset_lowering::lower_subset_curves(ranged.as_ref(), |curve| {
+        curve
+            .geometry
+            .solved()
+            .is_none_or(|solved| flatten_curve(solved).is_err())
+    });
     if let Some(subset) = lowering.unlowered.into_iter().next() {
         return Err(naming(subset.curve.as_str())(subset.error));
     }
@@ -3666,6 +3663,7 @@ fn topology_entities(
         indices.insert(boundary.loop_.id.as_str().to_owned(), index);
     }
 
+    let owners = ir.geometry.body_owners();
     for face in &faces {
         named(face.id.as_str(), || {
             let surface_index = surface_indices[face.surface.as_str()];
@@ -3730,11 +3728,9 @@ fn topology_entities(
                 }
             }
             parameters.push(';');
-            let body = index
-                .shells
-                .get(face.shell.as_str())
-                .and_then(|shell| index.regions.get(shell.region.as_str()))
-                .and_then(|region| index.bodies.get(region.body.as_str()))
+            let body = owners
+                .of_face(face)
+                .and_then(|body| index.bodies.get(body.as_str()))
                 .copied()
                 .ok_or_else(|| {
                     CodecError::malformed(format_args!(
@@ -3861,21 +3857,22 @@ fn validate_trimmed_sheet_topology<'a>(
         .iter()
         .map(|body| body.id.clone())
         .collect::<std::collections::BTreeSet<_>>();
-    let supported_region_ids = ir
+    let supported_region_count = ir
         .geometry
         .regions
         .iter()
         .filter(|region| supported_body_ids.contains(&region.body))
-        .map(|region| region.id.clone())
-        .collect::<std::collections::BTreeSet<_>>();
+        .count();
+    let owners = ir.geometry.body_owners();
     let supported_shell_count = ir
         .geometry
         .shells
         .iter()
-        .filter(|shell| supported_region_ids.contains(&shell.region))
+        .filter_map(|shell| owners.of_shell(&shell.id))
+        .filter(|body| supported_body_ids.contains(*body))
         .count();
     if supported_bodies.len() != ir.geometry.faces.len()
-        || supported_region_ids.len() != ir.geometry.faces.len()
+        || supported_region_count != ir.geometry.faces.len()
         || supported_shell_count != ir.geometry.faces.len()
     {
         let geometry = &ir.geometry;
@@ -3898,9 +3895,9 @@ fn validate_trimmed_sheet_topology<'a>(
                     .faces
                     .iter()
                     .filter(|face| {
-                        !geometry.shells.iter().any(|shell| {
-                            shell.id == face.shell && supported_region_ids.contains(&shell.region)
-                        })
+                        !owners
+                            .of_face(face)
+                            .is_some_and(|body| supported_body_ids.contains(body))
                     })
                     .map(|face| face.id.as_str()),
             )
@@ -8354,31 +8351,15 @@ fn placement(origin: Point3, x_axis: Vector3, y_axis: Vector3) -> Result<Placeme
 }
 
 fn rigid_placement(transform: cadmpeg_ir::transform::Transform) -> Option<Placement> {
-    let rows = transform.affine_rows();
-    let reflected = if transform.is_proper_rigid() {
-        false
-    } else {
-        let mut mirrored = rows;
-        for row in &mut mirrored {
-            row[2] = -row[2];
+    const EPS_RIGID_PLACEMENT: f64 = 1.0e-9;
+    let reflected = transform.rigid_mirrored(EPS_RIGID_PLACEMENT)?;
+    let raw = transform.affine_rows();
+    let mut rows = [[FiniteReal::ZERO; 4]; 3];
+    for (dst, src) in rows.iter_mut().zip(raw) {
+        for (slot, value) in dst.iter_mut().zip(src) {
+            *slot = FiniteReal::new(value)?;
         }
-        if !cadmpeg_ir::transform::Transform::affine(mirrored)?.is_proper_rigid() {
-            return None;
-        }
-        true
-    };
-    let rows = rows
-        .iter()
-        .map(|row| {
-            row.iter()
-                .map(|value| FiniteReal::new(*value))
-                .collect::<Option<Vec<_>>>()?
-                .try_into()
-                .ok()
-        })
-        .collect::<Option<Vec<[FiniteReal; 4]>>>()?
-        .try_into()
-        .ok()?;
+    }
     Some(Placement { rows, reflected })
 }
 

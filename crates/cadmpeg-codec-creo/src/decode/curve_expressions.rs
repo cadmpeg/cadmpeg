@@ -255,14 +255,7 @@ fn curve_expression_assignment_indices(
         };
         let mut key = name.to_owned();
         key.make_ascii_lowercase();
-        match by_name.entry(key) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(Some(ordinal));
-            }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                *entry.get_mut() = None;
-            }
-        }
+        cadmpeg_core::decode::insert_unique(&mut by_name, key, ordinal);
     }
     let mut unique = BTreeMap::new();
     for (name, index) in &by_name {
@@ -481,7 +474,6 @@ pub(super) fn transfer_curve_expression_features(
                 "curve_expression_helix",
                 Exactness::Derived,
             )?;
-            ctx.charge_entities(1, "admit Creo model curves")?;
             source_carriers.admit_curve(
                 ctx,
                 ir,

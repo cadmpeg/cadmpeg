@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History state lookup, state pairs, and state reachability.
 
+use std::collections::HashMap;
+
 use super::fast_map::FastMap;
 use crate::history_records::{AsmDeltaState, AsmHistory};
-use std::collections::HashMap;
 
 pub fn unique_history_state(
     histories: &[AsmHistory],
@@ -39,13 +40,8 @@ impl HistoryLinks {
         );
         let mut ids = nodes.clone();
         for (index, state) in states.iter().enumerate() {
-            nodes
-                .entry(state.node_index)
-                .and_modify(|held| *held = None)
-                .or_insert(Some(index));
-            ids.entry(state.state_id)
-                .and_modify(|held| *held = None)
-                .or_insert(Some(index));
+            cadmpeg_core::decode::insert_unique(&mut nodes, state.node_index, index);
+            cadmpeg_core::decode::insert_unique(&mut ids, state.state_id, index);
         }
         let links = ids.into_iter().filter_map(|(id, index)| {
             let state = &states[index?];
@@ -121,10 +117,7 @@ impl<'a> StateLookup<'a> {
         let mut holders = FastMap::<_, Vec<_>>::default();
         let mut links = Vec::new();
         for (h, history) in histories.iter().enumerate() {
-            names
-                .entry(history.id.as_str())
-                .and_modify(|v| *v = None)
-                .or_insert(Some(h));
+            cadmpeg_core::decode::insert_unique(&mut names, history.id.as_str(), h);
             let held = HistoryLinks::new(history);
             for &id in held.0.keys() {
                 holders.entry(id).or_default().push(h);
@@ -614,13 +607,13 @@ pub fn transition_or_header_previous_state_id(
     StateFollows::of(state, header_previous_state_id(history, state)).state()
 }
 
-pub fn history_state_index(history: &AsmHistory) -> HashMap<i64, Option<&AsmDeltaState>> {
-    let mut states = HashMap::new();
+pub fn history_state_index(history: &AsmHistory) -> FastMap<i64, Option<&AsmDeltaState>> {
+    let mut states = FastMap::with_capacity_and_hasher(
+        history.states().len(),
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    );
     for state in history.states() {
-        states
-            .entry(state.state_id)
-            .and_modify(|state| *state = None)
-            .or_insert(Some(state));
+        cadmpeg_core::decode::insert_unique(&mut states, state.state_id, state);
     }
     states
 }

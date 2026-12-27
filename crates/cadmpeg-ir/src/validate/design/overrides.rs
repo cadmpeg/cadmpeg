@@ -24,7 +24,7 @@ use crate::design::feature::FeatureDefinition;
 use crate::hash::finite_json::{admission::CanonicalAdmission, write_serde_json, Structs};
 use crate::report::check::Finding;
 
-use super::records::DesignRecords;
+use crate::queries::design::DesignRecords;
 
 pub(super) fn check(records: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let design = &records.ir.design;

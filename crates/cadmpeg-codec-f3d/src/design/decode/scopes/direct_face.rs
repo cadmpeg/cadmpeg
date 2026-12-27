@@ -798,11 +798,7 @@ fn unique_move_transform<'a>(
 
 fn rigid_transform_version(registration: Option<&SegmentType>) -> Option<u32> {
     registration
-        .filter(|row| {
-            row.type_guid
-                .as_str()
-                .eq_ignore_ascii_case(RIGID_TRANSFORM_TYPE_GUID)
-        })
+        .filter(|row| row.is_type(RIGID_TRANSFORM_TYPE_GUID))
         .map(|row| row.version)
         .filter(|version| {
             matches!(
