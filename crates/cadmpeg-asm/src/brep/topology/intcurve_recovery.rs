@@ -1131,3 +1131,19 @@ mod tests {
         assert!(plane_plane_intersection(&plane(0.0), &plane(0.0), span).is_none());
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fitted_curve_does_not_depend_on_the_side_of_the_tangents() {
+        let params = [0.0, 0.5, 1.0, 1.5];
+        let points = params.map(|t: f64| Point3::new(t.cos(), t.sin(), 0.0));
+        let along = params.map(|t| Some(Vector3::new(-t.sin(), t.cos(), 0.0)));
+        let against = along.map(|tangent| tangent.map(|tangent| tangent.scale(-1.0)));
+        let forward = build_cubic_hermite_nurbs(&params, &points, &along).expect("fitted curve");
+        let backward = build_cubic_hermite_nurbs(&params, &points, &against).expect("fitted curve");
+        assert_eq!(forward, backward);
+    }
+}
