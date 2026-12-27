@@ -30,7 +30,9 @@ use crate::budget::{idle_threads, Memo, PassAllowance, Record};
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
 use crate::failure::Measure;
-use crate::quadrature::{gauss_kronrod_nodes, integrate_ahead, Ahead, Integral, Target};
+use crate::quadrature::{
+    gauss_kronrod_nodes, integrate_point, Ahead, Integral, RuleSpec, Target, GK15,
+};
 use crate::{fast_map, FastMap};
 
 const SPLITS_IN_ORDER: usize = 16;
@@ -112,14 +114,14 @@ pub(crate) fn integrate_piece<const N: usize>(
             tried: HashSet::default(),
             expensive_chart: matches!(chart, Chart::Canal(_) | Chart::Procedural(_)),
         };
-        let integral = integrate_ahead(
+        let integral = integrate_point(
             &mut charge,
             &mut at,
-            &mut reader,
-            piece.t0,
-            piece.t1,
+            Some(&mut reader),
+            [piece.t0, piece.t1],
             breaks,
-            target,
+            &GK15,
+            RuleSpec::gk15(target),
         );
         board.close();
         integral

@@ -91,6 +91,8 @@ pub(crate) enum SolidcraftLossCode {
     WriterMotionOmitted,
     WriterViewOmitted,
     WriterMaterialDataOmitted,
+    /// The writer counts fewer bodies than a part has, and assumes that the written features make all of them.
+    WriterFeatureBodiesAssumed,
 }
 
 impl SolidcraftLossCode {
@@ -171,6 +173,7 @@ impl SolidcraftLossCode {
         Self::WriterMotionOmitted,
         Self::WriterViewOmitted,
         Self::WriterMaterialDataOmitted,
+        Self::WriterFeatureBodiesAssumed,
     ];
 
     #[must_use]
@@ -253,6 +256,7 @@ impl SolidcraftLossCode {
             Self::WriterMotionOmitted => "writer.motion-omitted",
             Self::WriterViewOmitted => "writer.view-omitted",
             Self::WriterMaterialDataOmitted => "writer.material-data-omitted",
+            Self::WriterFeatureBodiesAssumed => "writer.feature-bodies-assumed",
         }
     }
 
@@ -332,6 +336,7 @@ impl SolidcraftLossCode {
             | Self::WriterMotionOmitted
             | Self::WriterViewOmitted
             | Self::WriterMaterialDataOmitted
+            | Self::WriterFeatureBodiesAssumed
             | Self::WriterTextParameterOmitted => Severity::Warning,
             Self::DocumentUnreadable => Severity::Error,
         }
@@ -380,6 +385,7 @@ impl SolidcraftLossCode {
             | Self::ParametersUndecoded
             | Self::WriterTextParameterOmitted
             | Self::WriterSketchJointAssumed
+            | Self::WriterFeatureBodiesAssumed
             | Self::DocumentSectionUndecoded
             | Self::EntryRetained
             | Self::DrawingUndecoded
@@ -518,6 +524,7 @@ mod tests {
                 "writer.motion-omitted",
                 "writer.view-omitted",
                 "writer.material-data-omitted",
+                "writer.feature-bodies-assumed",
             ]
         );
     }

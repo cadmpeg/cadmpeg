@@ -153,18 +153,7 @@ cadmpeg_core::named_optional_field!(deserialize_direction, Located<NonzeroVector
 
 impl DesignContourFlangeOperation {
     pub fn valid_for_scope(&self, scope: &super::super::scope::DesignParameterScope) -> bool {
-        let has_reference = |index| {
-            scope
-                .reference_members()
-                .values()
-                .any(|value| *value == index)
-        };
-        let within = |offset: u64, width: u64| {
-            offset >= scope.byte_offset()
-                && offset
-                    .checked_add(width)
-                    .is_some_and(|end| end <= scope.reference_count_offset())
-        };
+        let within = |offset, width| scope.holds_field(offset, width);
         self.operation
             .offset
             .checked_sub(scope.byte_offset())
@@ -177,11 +166,11 @@ impl DesignContourFlangeOperation {
             && self
                 .carrier
                 .as_ref()
-                .is_none_or(|carrier| has_reference(carrier.value) && within(carrier.offset, 11))
+                .is_none_or(|carrier| scope.holds_reference(carrier))
             && self
                 .settings
                 .as_ref()
-                .is_none_or(|settings| has_reference(settings.value) && within(settings.offset, 11))
+                .is_none_or(|settings| scope.holds_reference(settings))
             && self.profile_control.as_ref().is_none_or(|control| {
                 within(control.offset, 4)
                     && self.carrier.as_ref().is_some_and(|carrier| {
@@ -195,8 +184,7 @@ impl DesignContourFlangeOperation {
                     })
             })
             && self.travel.as_ref().is_none_or(|travel| {
-                has_reference(travel.owner.value)
-                    && within(travel.owner.offset, 11)
+                scope.holds_reference(&travel.owner)
                     && match (&travel.direction, &self.current) {
                         (None, current) => current.is_some(),
                         (Some(direction), Some(_)) => within(direction.offset, 24),
@@ -212,9 +200,7 @@ impl DesignContourFlangeOperation {
                         .against_owner
                         .iter()
                         .chain([&current.profile_group])
-                        .all(|reference| {
-                            has_reference(reference.value) && within(reference.offset, 11)
-                        })
+                        .all(|reference| scope.holds_reference(reference))
             })
     }
 }

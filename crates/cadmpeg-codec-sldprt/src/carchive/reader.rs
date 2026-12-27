@@ -704,6 +704,13 @@ pub(crate) enum WalkedEntity {
     Edge(Vec<Vec<u32>>),
     Identity(Box<WalkedFaceHop>),
     Beside(Vec<WalkedFaceHop>),
+    /// A curve of the sketch whose feature has the number `sketch`: the class of its handle, and
+    /// its position in the list of the sketch's records of that class.
+    SketchCurve {
+        sketch: u32,
+        handle: String,
+        slot: u16,
+    },
     Vertex(Vec<Vec<u32>>),
     /// A vertex, by the identities of the edges and the faces that meet there, where one of them
     /// has no list.
@@ -724,6 +731,16 @@ pub(crate) enum WalkedEntity {
         held: Option<[f64; 3]>,
     },
     Sketch(u32),
+}
+
+/// What a sketch record projected from outside its sketch names.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedProjection {
+    /// Where the object pointer of the record stands.
+    pub(crate) at: usize,
+    /// Whether the record names the temporary axis of the entity.
+    pub(crate) axis: bool,
+    pub(crate) entity: Option<WalkedEntity>,
 }
 
 impl WalkedEntity {
@@ -1133,6 +1150,9 @@ pub(crate) struct Reader<'b> {
     pub(super) entities: LayeredMap<usize, Option<WalkedEntity>>,
     references: LayeredMap<usize, usize>,
     pub(crate) entity_reads: Vec<(usize, Option<WalkedEntity>)>,
+    pub(crate) projections: Vec<WalkedProjection>,
+    /// The curves of sketches that components name, by where each component starts.
+    sketch_curves: HashMap<usize, WalkedEntity>,
     pub(crate) fillet_lists: Vec<WalkedList>,
     pub(crate) edge_radii: Vec<WalkedRadius>,
     pub(crate) starts: Vec<WalkedStart>,
@@ -1331,6 +1351,7 @@ pub(crate) struct Snapshot {
     entities: LayeredMap<usize, Option<WalkedEntity>>,
     references: LayeredMap<usize, usize>,
     entity_reads: usize,
+    projections: usize,
     fillet_lists: usize,
     edge_radii: usize,
     starts: usize,
@@ -1439,6 +1460,8 @@ impl<'b> Reader<'b> {
             entities: LayeredMap::default(),
             references: LayeredMap::default(),
             entity_reads: Vec::new(),
+            projections: Vec::new(),
+            sketch_curves: HashMap::new(),
             fillet_lists: Vec::new(),
             edge_radii: Vec::new(),
             starts: Vec::new(),
@@ -1588,6 +1611,7 @@ impl<'b> Reader<'b> {
             entities: self.entities.clone(),
             references: self.references.clone(),
             entity_reads: self.entity_reads.len(),
+            projections: self.projections.len(),
             fillet_lists: self.fillet_lists.len(),
             edge_radii: self.edge_radii.len(),
             starts: self.starts.len(),
@@ -1685,6 +1709,7 @@ impl<'b> Reader<'b> {
         self.entities = snapshot.entities;
         self.references = snapshot.references;
         self.entity_reads.truncate(snapshot.entity_reads);
+        self.projections.truncate(snapshot.projections);
         self.fillet_lists.truncate(snapshot.fillet_lists);
         self.edge_radii.truncate(snapshot.edge_radii);
         self.starts.truncate(snapshot.starts);
@@ -2783,6 +2808,36 @@ impl<'b> Reader<'b> {
             };
             self.entities.insert(at, Some(point));
         }
+    }
+
+    /// Keep that the sketch entity component being read names the curve at `slot` of the records
+    /// of class `handle` of the sketch `sketch`.
+    pub(crate) fn note_sketch_curve(&mut self, sketch: u32, handle: &str, slot: u16) {
+        if let Some(&(_, at)) = self.open.last() {
+            let curve = WalkedEntity::SketchCurve {
+                sketch,
+                handle: handle.to_owned(),
+                slot,
+            };
+            self.sketch_curves.insert(at, curve);
+        }
+    }
+
+    /// Keep what the reference `pointer` at `reference_at` names, for the sketch record whose
+    /// `sgExtEnt_c` is being read.
+    pub(crate) fn note_projection(&mut self, reference_at: usize, pointer: &Ptr) {
+        let Some(&(_, at)) = self.open.last() else {
+            return;
+        };
+        let reference = self
+            .pointed_at(reference_at, pointer)
+            .and_then(|at| self.trace.iter().rev().find(|object| object.at == at));
+        let axis = reference.is_some_and(|object| &*object.class == "moTempAxisRef_w");
+        let entity = reference.map(|object| object.body).and_then(|at| {
+            let curve = || self.sketch_curves.get(&at).cloned();
+            self.component(at).or_else(curve)
+        });
+        self.projections.push(WalkedProjection { at, axis, entity });
     }
 
     /// Keep the line `slot` of the sketch `sketch` that the component being read names, where its

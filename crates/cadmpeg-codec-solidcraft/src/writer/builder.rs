@@ -44,7 +44,7 @@ use cadmpeg_ir::queries::state_view::ResolvedState;
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus, LoweringReport};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::string_values::string_values;
+use cadmpeg_ir::string_values::{string_values, strings_in};
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_lower::freeze::{current_is_after, Boundary, Effect, FreezeCut, Step, Timeline};
 use cadmpeg_lower::lowering::lowering_report;
@@ -695,6 +695,40 @@ struct SerializedFeatures {
     sources: Vec<FeatureId>,
     blobs: Vec<super::import::Blob>,
     stored_imports: usize,
+    body_counts: Vec<BodyCount>,
+}
+
+/// The number of bodies that the writer counts after a written feature that
+/// makes or changes a body.
+struct BodyCount {
+    feature: FeatureId,
+    bodies: usize,
+    /// Whether the feature is of a kind that the writer lets make more bodies
+    /// than it counts.
+    several: bool,
+    /// Whether a later record names a body, or states a feature that can make
+    /// or change one.
+    followed: bool,
+}
+
+impl BodyCount {
+    fn after(feature: &Feature, bodies: usize) -> Self {
+        Self {
+            feature: feature.id.clone(),
+            bodies,
+            several: matches!(
+                feature.definition.operation,
+                FeatureOperation::Extrude(_)
+                    | FeatureOperation::Revolve(_)
+                    | FeatureOperation::Sweep(_)
+                    | FeatureOperation::Loft(_)
+                    | FeatureOperation::HelicalSweep(_)
+                    | FeatureOperation::Combine(_)
+                    | FeatureOperation::Pattern(_)
+            ),
+            followed: false,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -834,6 +868,7 @@ fn serialize_features(
     let mut blobs = Vec::new();
     let mut stored_imports = 0usize;
     let mut sources = Vec::new();
+    let mut body_counts = Vec::<BodyCount>::new();
     let records = lowered
         .features
         .iter()
@@ -1332,6 +1367,14 @@ fn serialize_features(
                         }
                     }
                 }
+                let lineage = &lowered.lineage;
+                if changes_bodies(item) {
+                    body_counts.push(BodyCount::after(&item.feature, lineage.active_bodies.len()));
+                } else if let Some(last) = body_counts.last_mut().filter(|last| !last.followed) {
+                    let named = strings_in(&record);
+                    last.followed = !makes_no_body(&item.feature.definition.operation)
+                        || named.iter().any(|name| lineage.body_counter.has_made(name));
+                }
                 sources.push(source);
                 record
             }))
@@ -1350,6 +1393,7 @@ fn serialize_features(
         sources,
         blobs,
         stored_imports,
+        body_counts,
     })
 }
 
@@ -1443,6 +1487,67 @@ fn assembly_body_groups<'a>(
     }
 
     Ok(groups)
+}
+
+/// Whether the last of `counts` can make more bodies than the writer counts.
+/// The target names each of these bodies, and the writer knows one name. So the
+/// design is one part, the writer counts right after each earlier feature, no
+/// later record names a body or can change one, and the current state after the
+/// last feature holds each body.
+fn last_makes_several_bodies(
+    ir: &CadIr,
+    assembly: &AssemblyPlan,
+    lowered: &LoweredDesign,
+    counts: &[BodyCount],
+    limits: &cadmpeg_core::decode::ResourceLimits,
+) -> bool {
+    let (Some(definition), Some((last, earlier))) = (&lowered.scope, counts.split_last()) else {
+        return false;
+    };
+    let configuration = lowered.configuration.as_ref();
+    let scope = ir
+        .design
+        .scopes
+        .iter()
+        .find(|scope| scope.definition == *definition);
+    let Some([current]) = scope.map(|scope| scope.current.as_slice()) else {
+        return false;
+    };
+    // The state after a feature is that of its container alone.
+    let in_one_container = ir.design.containers.iter().any(|container| {
+        let Container::Ordered { id, members, .. } = container else {
+            return false;
+        };
+        let index = |feature: &FeatureId| {
+            let is_feature =
+                |member: &Member| matches!(member, Member::Feature(id) if id == feature);
+            members.iter().position(is_feature)
+        };
+        let current_is_later = |last: usize| match &current.at {
+            Position::After(Member::Container(built)) => built == id,
+            Position::After(Member::Feature(feature)) => {
+                index(feature).is_some_and(|at| at >= last)
+            }
+            _ => false,
+        };
+        index(&last.feature).is_some_and(current_is_later)
+            && earlier.iter().all(|count| index(&count.feature).is_some())
+    });
+    let after = |count: &BodyCount| Position::After(Member::Feature(count.feature.clone()));
+    let counted = |count: &BodyCount| {
+        let state = ir.usable_state_at(definition, configuration, &[after(count)], limits);
+        let state = state.ok().flatten();
+        state.is_some_and(|(_, state)| state.records().bodies.len() == count.bodies)
+    };
+    let bodies = &ir.geometry.bodies;
+    let stated = super::lower::identity_state(ir, definition, configuration, &after(last), limits);
+    last.several
+        && !last.followed
+        && in_one_container
+        && assembly.is_part(ir)
+        && bodies.iter().all(|body| current.bodies.contains(&body.id))
+        && stated.is_none_or(|state| state.records().bodies.len() == bodies.len())
+        && earlier.iter().all(counted)
 }
 
 fn written_body_groups<'a>(
@@ -1676,7 +1781,8 @@ fn component_cut(
     imports.state(&mut trial.lineage, body_components);
     let names = imports.bodies.iter().map(|(_, name, _)| name.clone());
     trial.lineage.active_bodies.extend(names);
-    if require_owned_bodies(ir, assembly, &trial.lineage, body_components).is_err() {
+    let owned = require_owned_bodies(ir, assembly, &trial.lineage, body_components, || false);
+    if owned.is_err() {
         write.omitted = omitted;
         return Ok(None);
     }
@@ -2254,7 +2360,18 @@ fn build_document(
             }
             Ok(done) => {
                 if has_assembly && !ir.geometry.bodies.is_empty() {
-                    require_owned_bodies(ir, &assembly, &lowered.lineage, &body_components)?;
+                    let counts = &done.body_counts;
+                    let assumed = require_owned_bodies(
+                        ir,
+                        &assembly,
+                        &lowered.lineage,
+                        &body_components,
+                        || {
+                            let limits = &ctx.policy().limits;
+                            last_makes_several_bodies(ir, &assembly, &lowered, counts, limits)
+                        },
+                    )?;
+                    lowered.lineage.losses.get_mut().extend(assumed);
                 }
                 live_timeline(&lowered, &write, done)?
             }
@@ -2488,13 +2605,15 @@ fn history_free(
 }
 
 /// Refuses a component whose written features make another number of bodies
-/// than it owns.
+/// than it owns. Where `several`, the last feature that changes a body can make
+/// more bodies than the writer counts, and the loss names the component.
 fn require_owned_bodies(
     ir: &CadIr,
     assembly: &AssemblyPlan,
     lineage: &super::lower::Lineage,
     body_components: &BTreeMap<String, u64>,
-) -> Result<(), CodecError> {
+    several: impl Fn() -> bool,
+) -> Result<Option<LossNote>, CodecError> {
     let mut produced = BTreeMap::<u64, usize>::new();
     for body in &lineage.active_bodies {
         let component = body_components.get(body).copied().unwrap_or(0);
@@ -2514,15 +2633,23 @@ fn require_owned_bodies(
             )));
         }
     }
+    let mut loss = None;
     for (component, product) in groups {
-        if produced.get(&component).copied().unwrap_or(0) < product.bodies.len() {
+        let (id, owned) = (&product.id, product.bodies.len());
+        let count = produced.get(&component).copied().unwrap_or(0);
+        if count >= owned {
+            continue;
+        }
+        if !several() {
             return Err(refuse(format!(
-                "component {} has bodies without a producing feature",
-                product.id
+                "component {id} has bodies without a producing feature"
             )));
         }
+        loss = Some(SolidcraftLossCode::WriterFeatureBodiesAssumed.note(format!(
+            "The writer counts {count} of the {owned} bodies of component {id}. It assumes that the last feature that changes a body makes the others. A look of one of them can be on another one."
+        )));
     }
-    Ok(())
+    Ok(loss)
 }
 
 /// The timeline of `done`, in which each independent result without a record
@@ -4099,6 +4226,7 @@ mod tests {
     }
 
     mod assembly_unlock;
+    mod external_documents;
     mod live_history;
     mod lowering;
     mod native_unlock;

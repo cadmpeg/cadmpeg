@@ -39,22 +39,28 @@ pub fn assemble_short_closing_slot(tail_length: usize) -> Option<OptionalTailRef
     })
 }
 
+/// Whether an unlabeled scope of every kind can store a tail of this length.
+pub fn common_scope_tail_length(tail_length: usize) -> bool {
+    matches!(tail_length, 72 | 76 | 77 | 78 | 82 | 87 | 88 | 104 | 110)
+}
+
 pub fn parameter_scope_tail_length_is_valid(kind: impl AsRef<str>, tail_length: usize) -> bool {
-    let kind = kind.as_ref();
-    if (80..=590).contains(&tail_length) && tail_length.is_multiple_of(2) {
-        return true;
-    }
-    match kind {
-        "Assemble" => {
-            matches!(tail_length, 72 | 76 | 77 | 78 | 87)
-                || assemble_extended_tail(tail_length).is_some()
-                || assemble_short_closing_previous_history_offset(tail_length).is_some()
+    use crate::layout::named_parameter_scope_tail as named_tail;
+    common_scope_tail_length(tail_length)
+        || match kind.as_ref() {
+            "Assemble" => {
+                let associated = named_tail::MIDDLE_REFERENCE - named_tail::FIRST_REFERENCE;
+                let references = tail_length.checked_sub(named_tail::LEN);
+                (0..=2).any(|slots| {
+                    references
+                        .and_then(|bytes| bytes.checked_sub(slots * (associated - 1)))
+                        .is_some_and(|bytes| bytes.is_multiple_of(associated))
+                }) || assemble_short_closing_slot(tail_length).is_some()
+            }
+            "Canvas" => tail_length == crate::layout::canvas_scope_tail_98::LEN,
+            "Hole" => matches!(tail_length, 98 | 108 | 109 | 119 | 120),
+            _ => false,
         }
-        "CopyPasteBodies" => tail_length == 110,
-        "Hole" => matches!(tail_length, 72 | 76 | 77 | 78 | 87 | 109 | 119),
-        "CoilPrimitive" => matches!(tail_length, 72 | 76 | 77 | 78 | 87 | 88),
-        _ => matches!(tail_length, 72 | 76 | 77 | 78 | 87),
-    }
 }
 
 pub fn parameter_scope_previous_history_offset(

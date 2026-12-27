@@ -2149,6 +2149,29 @@ fn restate_references(
         .first()
         .map(|scope| scope.current.clone())
         .unwrap_or_default();
+    for feature in &mut ir.design.features {
+        let FeatureOperation::Stored {
+            bodies: Some(named),
+            ..
+        } = &mut feature.definition.operation
+        else {
+            continue;
+        };
+        let mut restated = Vec::new();
+        for body in named.iter() {
+            if let Some(state) = payload_of(body.as_str(), |key| tip_repeats.contains_key(key))
+                .map(|key| tip_repeats[key])
+            {
+                restated.extend(current[state].bodies.iter().cloned());
+            } else if let Some((id, _)) = rebound.get(body.as_str()) {
+                restated.push(mint(id.clone())?);
+            } else if !dropped(body.as_str()) {
+                restated.push(body.clone());
+            }
+        }
+        restated.dedup();
+        *named = restated;
+    }
     let appearances = ir
         .model
         .appearances
@@ -2199,29 +2222,6 @@ fn restate_references(
         losses.push(FreecadLossCode::AppearanceStateNotTransferred.note(format!(
             "{bindings} appearance binding(s) and {tessellations} tessellation(s) of records held outside the current geometry that no state binding names remain in the GUI document and the side entries of their shapes"
         )));
-    }
-    for feature in &mut ir.design.features {
-        let FeatureOperation::Stored {
-            bodies: Some(named),
-            ..
-        } = &mut feature.definition.operation
-        else {
-            continue;
-        };
-        let mut restated = Vec::new();
-        for body in named.iter() {
-            if let Some(state) = payload_of(body.as_str(), |key| tip_repeats.contains_key(key))
-                .map(|key| tip_repeats[key])
-            {
-                restated.extend(current[state].bodies.iter().cloned());
-            } else if let Some((id, _)) = rebound.get(body.as_str()) {
-                restated.push(mint(id.clone())?);
-            } else if !dropped(body.as_str()) {
-                restated.push(body.clone());
-            }
-        }
-        restated.dedup();
-        *named = restated;
     }
     Ok(())
 }
