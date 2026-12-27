@@ -571,42 +571,25 @@ impl<'a> Reader<'a, '_> {
 }
 
 impl<'a> crate::value_block::DisplayValueCursor<'a> for Reader<'a, '_> {
-    fn peek(&self) -> Option<u8> {
-        Reader::peek(self)
+    fn bytes(&self) -> &'a [u8] {
+        self.bytes
     }
-
-    fn advance(&mut self, count: usize) -> Option<()> {
-        let end = self.at.checked_add(count)?;
-        (end <= self.bytes.len()).then(|| self.at = end)
+    fn at(&mut self) -> &mut usize {
+        &mut self.at
     }
-
-    fn read_slice(&mut self, skip: usize, len: usize) -> Option<&'a [u8]> {
-        let start = self.at.checked_add(skip)?;
-        let end = start.checked_add(len)?;
-        let slice = self.bytes.get(start..end)?;
-        self.at = end;
-        Some(slice)
-    }
-
     fn read_selector(&mut self) -> Option<u32> {
         self.selector()
     }
-
     fn read_name(&mut self) -> Option<()> {
         self.name()?;
         Some(())
     }
-
-    fn read_framed(&mut self) -> Option<()> {
-        let length = usize::try_from(self.form.order.u32_at(self.bytes, self.at)?).ok()?;
-        let end = self.at.checked_add(4)?.checked_add(length)?;
-        (end <= self.bytes.len()).then(|| self.at = end)
-    }
-
     fn read_tag_8f(&mut self) -> Option<()> {
         Some(())
     }
-
+    fn read_u32(&self, at: usize) -> Option<u32> {
+        self.form.order.u32_at(self.bytes, at)
+    }
     fn charge(&mut self) -> bool {
         self.reads.charge()
     }

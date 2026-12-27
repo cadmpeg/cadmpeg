@@ -388,17 +388,26 @@ pub(crate) fn zero_entity_records_in_range(
     data: &[u8],
     range: Range<usize>,
 ) -> Vec<ZeroEntityRecord> {
+    zero_entity_records_in_range_checked(data, range).0
+}
+
+pub(crate) fn zero_entity_records_in_range_checked(
+    data: &[u8],
+    range: Range<usize>,
+) -> (Vec<ZeroEntityRecord>, Option<usize>) {
     if data.get(range.clone()).is_none() {
-        return Vec::new();
+        return (Vec::new(), None);
     }
     let mut records = Vec::new();
     let mut position = range.start;
+    let mut truncated_at = None;
     while let Some(skipped) = data
         .get(position + a9_03::FAMILY..range.end)
         .and_then(|rest| memchr::memmem::find(rest, &[0xa9, 0x03]))
     {
         position += skipped;
         if position + a9_03::LEN > range.end {
+            truncated_at = Some(position);
             break;
         }
         let tag = [
@@ -408,11 +417,13 @@ pub(crate) fn zero_entity_records_in_range(
         let nominal_end =
             position.checked_add(usize::from(data[position + a9_03::TAG_LO_LENGTH_DRIVER]) + 12);
         let Some(nominal_end) = nominal_end else {
+            truncated_at = Some(position);
             break;
         };
         let end = if tag == [0x21, 0x18] {
             if data.get(position.checked_add(12).unwrap_or(data.len())) == Some(&0x10) {
                 let Some(end) = zero_entity_2118_logical_end(data, position) else {
+                    truncated_at = Some(position);
                     break;
                 };
                 end
@@ -421,16 +432,19 @@ pub(crate) fn zero_entity_records_in_range(
             }
         } else if tag == [0x61, 0x42] {
             let Some(end) = zero_entity_face_roster_logical_end(data, position) else {
+                truncated_at = Some(position);
                 break;
             };
             end
         } else if matches!(tag, [0x34, 0xc8 | 0x5e]) {
             let Some(end) = zero_entity_nurbs_logical_end(data, position) else {
+                truncated_at = Some(position);
                 break;
             };
             end
         } else if let Some(length) = zero_entity_fixed_logical_length(tag) {
             let Some(end) = position.checked_add(length) else {
+                truncated_at = Some(position);
                 break;
             };
             end
@@ -438,12 +452,15 @@ pub(crate) fn zero_entity_records_in_range(
             nominal_end
         };
         if end > range.end {
+            truncated_at = Some(position);
             break;
         }
         let Some(one_based_ordinal) = records.len().checked_add(1) else {
+            truncated_at = Some(position);
             break;
         };
         let Ok(ordinal) = u32::try_from(one_based_ordinal) else {
+            truncated_at = Some(position);
             break;
         };
         records.push(ZeroEntityRecord {
@@ -454,7 +471,7 @@ pub(crate) fn zero_entity_records_in_range(
         });
         position = end;
     }
-    records
+    (records, truncated_at)
 }
 
 #[cfg(test)]
@@ -2514,6 +2531,18 @@ mod tests {
         stream.extend(plane);
 
         assert!(zero_entity_records(&stream).is_empty());
+    }
+
+    #[test]
+    fn malformed_face_roster_reports_truncation_offset() {
+        let fixture = zero_entity_support_stream();
+        let plane = &fixture[..0x6a + 12];
+        let mut stream = vec![0xa9, 0x03, 0x61, 0x42, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        stream.extend(plane);
+        let (records, truncated_at) =
+            zero_entity_records_in_range_checked(&stream, 0..stream.len());
+        assert!(records.is_empty());
+        assert_eq!(truncated_at, Some(0));
     }
 
     #[test]

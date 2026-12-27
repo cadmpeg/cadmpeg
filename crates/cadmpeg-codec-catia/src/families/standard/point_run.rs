@@ -26,7 +26,7 @@ use cadmpeg_ir::{AnnotationBuilder, CadIr, Exactness};
 
 use crate::closed_shell::Triangle;
 use crate::face_family::FaceFamilies;
-use crate::families::standard::fbb::{self, FbbFaceRun, EDGE_DELIMITER};
+use crate::families::standard::fbb::{self, FbbFaceRun};
 use crate::families::standard::records::{surface_prefixes, AnalyticSurfaceKind};
 use crate::families::FamilyOutput;
 use crate::layout::analytic_surface_cone as analytic_cone;
@@ -655,7 +655,7 @@ pub(super) fn point_run_id<T>(kind: &str, key: impl std::fmt::Display) -> Result
 where
     T: TryFrom<String, Error = cadmpeg_ir::ids::IdentityError>,
 {
-    T::try_from(format!("catia:point_run:{kind}#{key}")).map_err(CodecError::malformed)
+    crate::ids::scoped_id("point_run", kind, key, T::try_from)
 }
 
 #[cfg(test)]

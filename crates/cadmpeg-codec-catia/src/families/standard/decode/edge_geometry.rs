@@ -13,7 +13,6 @@ use cadmpeg_ir::geometry::section::{
     CylinderSectionLimits,
 };
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::topology::wire_body::WireBodyIds;
 
 pub(super) mod arc_bounds;
 pub(super) mod cylindrical_arcs;
@@ -24,18 +23,17 @@ pub(super) mod sphere_lunes;
 use super::{
     annotate, cgm_source, circle_parameter_range_from_surface_branch, face_surface, ordered_range,
     point_on_nurbs_surface, rational_pcurve_arc, standard_id,
-    standard_native_support_endpoint_pair, unit_vector, unwrap_angle, AnnotationBuilder, BodyId,
-    CadIr, CodecError, Curve, CurveGeometry, CurveId, DecodeContext, DirectedParameterRange,
-    Exactness, FamilyEntityAdmission, FinitePoint3, FiniteVector3, HashMap, IntcurveSupportContext,
+    standard_native_support_endpoint_pair, unit_vector, unwrap_angle, AnnotationBuilder, CadIr,
+    CodecError, Curve, CurveGeometry, CurveId, DecodeContext, DirectedParameterRange, Exactness,
+    FamilyEntityAdmission, FinitePoint3, FiniteVector3, HashMap, IntcurveSupportContext,
     IntcurveSupportSide, NurbsCurve, OrthonormalFrame3, PcurveGeometry, Point, Point2, Point3,
     PositiveLength, ProceduralCurve, ProceduralCurveDefinition, ProceduralCurveId,
-    ProceduralSurface, ProceduralSurfaceId, RegionId, ShellId, SolvedCurveGeometry,
-    SolvedSurfaceGeometry, StandardEdgeSupport, SupportPcurve, Surface, SurfaceGeometry, SurfaceId,
-    UnitVector3, UnknownId, Vector3, ANALYTIC_CURVE_ENDPOINT_TOLERANCE,
-    CYLINDER_CYLINDER_CONIC_TOLERANCE, CYLINDER_PLANE_CONIC_TOLERANCE,
-    EPS_STANDARD_DECODE_COARSE_GEOMETRY, EPS_STANDARD_DECODE_GEOMETRY,
-    SPHERE_CENTER_COINCIDENCE_TOLERANCE, SPHERE_SECTION_ENDPOINT_TOLERANCE,
-    STANDARD_FACE_BOUNDS_TOLERANCE, SUPPORT_AGREEMENT_TOLERANCE,
+    ProceduralSurface, ProceduralSurfaceId, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    StandardEdgeSupport, SupportPcurve, Surface, SurfaceGeometry, SurfaceId, UnitVector3,
+    UnknownId, Vector3, ANALYTIC_CURVE_ENDPOINT_TOLERANCE, CYLINDER_CYLINDER_CONIC_TOLERANCE,
+    CYLINDER_PLANE_CONIC_TOLERANCE, EPS_STANDARD_DECODE_COARSE_GEOMETRY,
+    EPS_STANDARD_DECODE_GEOMETRY, SPHERE_CENTER_COINCIDENCE_TOLERANCE,
+    SPHERE_SECTION_ENDPOINT_TOLERANCE, STANDARD_FACE_BOUNDS_TOLERANCE, SUPPORT_AGREEMENT_TOLERANCE,
 };
 
 const CIRCLE_TOLERANCE: f64 = 2e-3;
@@ -858,8 +856,16 @@ pub(super) fn build_standard_edge_curve(
     >,
 ) -> Result<(Option<CurveId>, Option<[f64; 2]>), cadmpeg_core::CodecError> {
     let mut procedures = ProceduralIndex::new(&inputs.ir.geometry);
-    build_standard_edge_curve_with_deferred(ctx, inputs, &mut procedures, None, None)
-        .map(|built| (built.curve, built.param_range))
+    let mut native_surfaces = NativeSurfaceIndex::new(&inputs.ir.geometry.surfaces);
+    build_standard_edge_curve_with_deferred(
+        ctx,
+        inputs,
+        &mut procedures,
+        &mut native_surfaces,
+        None,
+        None,
+    )
+    .map(|built| (built.curve, built.param_range))
 }
 
 pub(super) fn build_standard_edge_curve_with_deferred(
@@ -871,6 +877,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
         impl cadmpeg_ir::annotations::AnnotationStorage,
     >,
     procedures: &mut ProceduralIndex,
+    native_surfaces: &mut NativeSurfaceIndex,
     samples: Option<&[Point3]>,
     deferred_conic: Option<&mut Option<DeferredConicFallback>>,
 ) -> Result<StandardEdgeCurve, cadmpeg_core::CodecError> {
@@ -1282,6 +1289,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                 native.surface_object_ids[0],
                 &native.carriers[0],
                 admission,
+                native_surfaces,
             )?;
             let second_surface = ensure_native_edge_support_surface(
                 ir,
@@ -1289,13 +1297,22 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                 native.surface_object_ids[1],
                 &native.carriers[1],
                 admission,
+                native_surfaces,
             )?;
             for ((surface, pcurve), chart) in [&first_surface, &second_surface]
                 .into_iter()
                 .zip(&mut pcurves)
                 .zip(&native.charts)
             {
-                if !draw_on_surface(ctx, ir, surface, chart, pcurve, native.parameter_range)? {
+                if !draw_on_surface(
+                    ctx,
+                    ir,
+                    &native_surfaces.by_id,
+                    surface,
+                    chart,
+                    pcurve,
+                    native.parameter_range,
+                )? {
                     return Ok(StandardEdgeCurve::ABSENT);
                 }
             }
@@ -1397,6 +1414,7 @@ pub(super) fn build_standard_edge_curve_with_deferred(
 fn draw_on_surface(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
+    surface_indices: &HashMap<SurfaceId, usize>,
     surface: &SurfaceId,
     chart: &ArcChart,
     pcurve: &mut PcurveGeometry,
@@ -1406,10 +1424,9 @@ fn draw_on_surface(
         return Ok(true);
     };
     let constructed = || {
-        ir.geometry
-            .surfaces
-            .iter()
-            .find(|record| record.id == *surface)
+        surface_indices
+            .get(surface)
+            .and_then(|&index| ir.geometry.surfaces.get(index))
             .is_some_and(|record| record.geometry.procedural_construction().is_some())
     };
     if chart.is_identity() || constructed() {
@@ -1422,12 +1439,43 @@ fn draw_on_surface(
     Ok(true)
 }
 
+pub(super) struct NativeSurfaceIndex {
+    by_id: HashMap<SurfaceId, usize>,
+    by_source: HashMap<String, Option<usize>>,
+}
+
+impl NativeSurfaceIndex {
+    pub(super) fn new(surfaces: &[Surface]) -> Self {
+        let mut index = Self {
+            by_id: HashMap::with_capacity(surfaces.len()),
+            by_source: HashMap::new(),
+        };
+        for (slot, surface) in surfaces.iter().enumerate() {
+            index.record(slot, surface);
+        }
+        index
+    }
+
+    fn record(&mut self, slot: usize, surface: &Surface) {
+        let surface_id = surface.id.clone();
+        if let Some(source) = surface.source_object.as_ref() {
+            cadmpeg_core::decode::insert_unique(
+                &mut self.by_source,
+                source.object_id.as_str().to_owned(),
+                slot,
+            );
+        }
+        self.by_id.insert(surface_id, slot);
+    }
+}
+
 pub(super) fn ensure_native_edge_support_surface(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     surface_object_id: u32,
     carrier: &crate::families::b5::transfer::ResolvedPcurveSurface,
     admission: &mut FamilyEntityAdmission<'_, '_>,
+    native_surfaces: &mut NativeSurfaceIndex,
 ) -> Result<SurfaceId, cadmpeg_core::CodecError> {
     let source = cgm_source("surface", surface_object_id)?;
     let id = crate::resource::compose_u32_id(
@@ -1435,29 +1483,34 @@ pub(super) fn ensure_native_edge_support_surface(
         surface_object_id,
         SurfaceId::mint,
     )?;
-    let ids = |matches: &dyn Fn(&Surface) -> bool| {
-        let mut ids = ir
-            .geometry
-            .surfaces
-            .iter()
-            .filter(|surface| matches(surface))
-            .map(|surface| &surface.id);
-        [ids.next().cloned(), ids.next().cloned()]
-    };
-    match ids(&|surface| surface.source_object.as_ref() == Some(&source)) {
-        [Some(only), None] => return Ok(only),
-        [None, _] => {
-            if let crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(geometry) =
-                carrier
-            {
-                if let [Some(only), None] = ids(&|surface| surface.geometry == *geometry) {
-                    return Ok(only);
+    match native_surfaces.by_source.get(source.object_id.as_str()) {
+        Some(Some(slot)) => {
+            if let Some(surface) = ir.geometry.surfaces.get(*slot) {
+                if surface.source_object.as_ref() == Some(&source) {
+                    return Ok(surface.id.clone());
                 }
             }
         }
-        // An earlier edge can have emitted this carrier beside the others.
-        _ if ir.geometry.surfaces.iter().any(|surface| surface.id == id) => return Ok(id),
-        _ => {}
+        Some(None) => {
+            if native_surfaces.by_id.contains_key(&id) {
+                return Ok(id);
+            }
+        }
+        None => {
+            if let crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(geometry) =
+                carrier
+            {
+                let mut matches = ir
+                    .geometry
+                    .surfaces
+                    .iter()
+                    .filter(|surface| surface.geometry == *geometry)
+                    .map(|surface| &surface.id);
+                if let (Some(only), None) = (matches.next(), matches.next()) {
+                    return Ok(only.clone());
+                }
+            }
+        }
     }
     admission.charge()?;
     let (geometry, procedural_id) = match carrier {
@@ -1488,10 +1541,13 @@ pub(super) fn ensure_native_edge_support_surface(
         "native_edge_support_surface",
         Exactness::ByteExact,
     )?;
-    ir.geometry.surfaces.push(Surface {
+    let slot = ir.geometry.surfaces.len();
+    let surface = Surface {
         source_object: Some(source),
         ..Surface::new(id.clone(), geometry)
-    });
+    };
+    native_surfaces.record(slot, &surface);
+    ir.geometry.surfaces.push(surface);
     if let (
         Some(procedural_id),
         crate::families::b5::transfer::ResolvedPcurveSurface::RollingBall {
@@ -1676,7 +1732,7 @@ pub(super) fn native_support_circle_param_range(
     .transpose()
 }
 
-fn surface_index_map(ir: &CadIr) -> HashMap<SurfaceId, usize> {
+pub(super) fn surface_index_map(ir: &CadIr) -> HashMap<SurfaceId, usize> {
     ir.geometry
         .surfaces
         .iter()
@@ -2081,6 +2137,7 @@ mod incidence_tests {
             });
         }
         let carrier = crate::families::b5::transfer::ResolvedPcurveSurface::Geometry(plane(2.0));
+        let mut native_surfaces = super::NativeSurfaceIndex::new(&ir.geometry.surfaces);
         let ids = crate::test_support::with_service_context(|ctx| {
             let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
             [(); 2].map(|()| {
@@ -2090,6 +2147,7 @@ mod incidence_tests {
                     7,
                     &carrier,
                     &mut admission,
+                    &mut native_surfaces,
                 )
                 .expect("support surface")
             })

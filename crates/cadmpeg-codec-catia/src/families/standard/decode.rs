@@ -1284,6 +1284,33 @@ fn associate_standard_freeform_e5_rolling_ball_jets(
     associated
 }
 
+fn merge_e5_freeform_geometries(
+    geometries: &mut HashMap<u32, SurfaceGeometry>,
+    e5_tags: &mut HashSet<u32>,
+    assumed_tags: &mut HashSet<u32>,
+    incoming: HashMap<u32, (SurfaceGeometry, bool)>,
+) {
+    for (tag, (geometry, assumed_form)) in incoming {
+        match geometries.get(&tag) {
+            Some(existing) if existing != &geometry => {
+                if !assumed_form {
+                    geometries.remove(&tag);
+                    e5_tags.remove(&tag);
+                    assumed_tags.remove(&tag);
+                }
+            }
+            Some(_) => {}
+            None => {
+                geometries.insert(tag, geometry);
+                e5_tags.insert(tag);
+                if assumed_form {
+                    assumed_tags.insert(tag);
+                }
+            }
+        }
+    }
+}
+
 fn add_e5_rolling_ball_procedures(
     procedures: &mut HashMap<u32, StandardSurfaceProcedure>,
     assumed_tags: &mut HashSet<u32>,
@@ -2258,25 +2285,12 @@ fn try_decode_standard_population<'a>(
     };
     let mut e5_freeform_tags = HashSet::new();
     let mut assumed_e5_tags = HashSet::new();
-    for (tag, (geometry, assumed_form)) in e5_freeform_geometries {
-        match freeform_geometries.get(&tag) {
-            Some(existing) if existing != &geometry => {
-                if !assumed_form {
-                    freeform_geometries.remove(&tag);
-                    e5_freeform_tags.remove(&tag);
-                    assumed_e5_tags.remove(&tag);
-                }
-            }
-            Some(_) => {}
-            None => {
-                freeform_geometries.insert(tag, geometry);
-                e5_freeform_tags.insert(tag);
-                if assumed_form {
-                    assumed_e5_tags.insert(tag);
-                }
-            }
-        }
-    }
+    merge_e5_freeform_geometries(
+        &mut freeform_geometries,
+        &mut e5_freeform_tags,
+        &mut assumed_e5_tags,
+        e5_freeform_geometries,
+    );
     let mut freeform_procedural_surfaces = std::mem::take(&mut object_evidence.procedural_surfaces);
     let mut assumed_ball_tags = HashSet::new();
     add_e5_rolling_ball_procedures(
@@ -3745,10 +3759,7 @@ fn attach_standard_faces(
         .map_err(cadmpeg_core::CodecError::malformed)?;
     let shell_id = ShellId::mint("catia:standard:shell#0-0".to_owned())
         .map_err(cadmpeg_core::CodecError::malformed)?;
-    let mut surface_indices = HashMap::new();
-    for (index, stored) in ir.geometry.surfaces.iter().enumerate() {
-        surface_indices.insert(stored.id.clone(), index);
-    }
+    let surface_indices = edge_geometry::surface_index_map(ir);
     for (face_index, (surface, forward, offset)) in bindings.iter().enumerate() {
         let face_id = FaceId::mint(format!("catia:standard:face#{face_index:01}"))
             .map_err(CodecError::malformed)?;
@@ -5022,6 +5033,7 @@ fn emit_standard_topology(
     let mut edge_reversed = Vec::new();
     let mut sampled = Vec::with_capacity(supports.len());
     let mut procedures = cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
+    let mut native_surfaces = edge_geometry::NativeSurfaceIndex::new(&ir.geometry.surfaces);
     let mut deferred_conics = Vec::<(usize, edge_geometry::DeferredConicFallback)>::new();
 
     for (edge_index, (support, &[start_point, end_point])) in
@@ -5067,6 +5079,7 @@ fn emit_standard_topology(
                 admission,
             },
             &mut procedures,
+            &mut native_surfaces,
             edge_samples.get(edge_index).and_then(Option::as_deref),
             Some(&mut deferred_slot),
         )?;

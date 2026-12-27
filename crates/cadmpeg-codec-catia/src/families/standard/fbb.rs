@@ -723,27 +723,7 @@ fn parse_standard_edge_tables_width(
         if !matches!(kind, 0x01 | 0x02) {
             return None;
         }
-        position += 2;
-        let count = parse_count(bytes, &mut position)?;
-        for _ in 0..count {
-            if bytes.get(position) != Some(&0x02) {
-                return None;
-            }
-            position += 1;
-            let arity = parse_count(bytes, &mut position)?;
-            if arity < 2 {
-                return None;
-            }
-            if arity > bytes.get(position..).map_or(0, <[u8]>::len) / handle_width {
-                return None;
-            }
-            let mut handles = Vec::new();
-            for _ in 0..arity {
-                handles.push(read_handle(bytes, position, handle_width)?);
-                position += handle_width;
-            }
-            rows.push(handles);
-        }
+        let count = read_edge_table_rows(bytes, &mut position, handle_width, &mut rows)?;
         let family = edge_delimiter_family(bytes, position)?;
         let compact = handle_width == 1 && first_table_rows.is_none() && kind == 0x01 && count > 0;
         let first_table_rows = *first_table_rows.get_or_insert(rows.len());

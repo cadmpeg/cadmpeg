@@ -803,7 +803,10 @@ pub(in crate::families) fn try_decode_zero_entity(
         };
     }
     let preamble = container::outer_preamble_range(&scan.data)?;
-    let records = crate::families::zero_entity::records::zero_entity_records_in_range(&scan.data, preamble);
+    let (records, truncated_at) =
+        crate::families::zero_entity::records::zero_entity_records_in_range_checked(
+            &scan.data, preamble,
+        );
     let surfaces = crate::families::zero_entity::records::zero_entity_surfaces_from_records(&scan.data, &records, refusal);
     if surfaces.is_empty() {
         return None;
@@ -1017,6 +1020,11 @@ pub(in crate::families) fn try_decode_zero_entity(
         CatiaLossCode::TopologyZeroEntityFaceUnresolved
     };
     let mut losses = vec![topology_loss.note(topology_message.to_string())];
+    if let Some(offset) = truncated_at {
+        losses.push(CatiaLossCode::TopologyZeroEntityFaceUnresolved.note(format!(
+            "The zero-entity record walk stopped at byte offset {offset} after a malformed or truncated record; later records in the preamble were not decoded."
+        )));
+    }
     if topology_counts.is_none() {
         let face_records =
             crate::families::zero_entity::records::zero_entity_face_ordinals_from_records(
