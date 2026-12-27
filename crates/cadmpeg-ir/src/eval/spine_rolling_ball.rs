@@ -131,7 +131,7 @@ struct SpineBlend<'ir, 'payload> {
 }
 
 impl<'ir, 'payload> SpineBlend<'ir, 'payload> {
-    fn of(
+    fn over_supports(
         admission: admission::EvaluationAdmission<'_, '_>,
         index: &crate::index::ModelIndex<'ir>,
         payload: &'payload BlendSurfacePayload,
@@ -172,7 +172,7 @@ pub(super) fn spine_rolling_ball_point(
         .filter(|_| has_circular_section(payload, u, v))
         .ok_or(no_value)?;
     let section = memoized_section(payload, u, || {
-        let blend = SpineBlend::of(admission, index, payload)?;
+        let blend = SpineBlend::over_supports(admission, index, payload)?;
         let (seed, tangent) = blend.seeds.seed_at(admission, index, u)?;
         let solved = supported_section(admission, blend.supports, seed, tangent, radius)?;
         Ok(solved.map(|(section, _)| section))
@@ -202,7 +202,7 @@ pub(super) fn spine_rolling_ball_first_order(
     if !has_circular_section(payload, u, v) {
         return Err(no_value);
     }
-    let blend = SpineBlend::of(admission, index, payload)?;
+    let blend = SpineBlend::over_supports(admission, index, payload)?;
     let (seed, seed_rate) = blend.seeds.seed_at(admission, index, u)?;
     let (section, supports) =
         supported_section(admission, blend.supports, seed, seed_rate, blend.radius)?
@@ -283,7 +283,7 @@ pub fn spine_rolling_ball_domain(
         supports,
         seeds,
         radius,
-    } = SpineBlend::of(admission, index, payload)?;
+    } = SpineBlend::over_supports(admission, index, payload)?;
     let spine = payload.spine().as_ref().ok_or(EvaluationFailure::NoValue)?;
     let Some((domain, periodic, closed)) = spine_domain(admission, index, spine)? else {
         return Ok(None);
@@ -498,7 +498,7 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
     /// The first and second partials of the support at `contact`, the foot that
     /// [`Self::closest_foot`] gave last. A sweep has only the part of the
     /// second partial along its normal. An edge has none.
-    fn bends(&self, contact: Point3) -> Result<Option<Bends>, EvaluationFailure<Point3>> {
+    fn bend_at(&self, contact: Point3) -> Result<Option<Bends>, EvaluationFailure<Point3>> {
         if let Some((curve, direction, distance)) = self.sweep {
             let [parameter, _] = self.parameters.ok_or(EvaluationFailure::NoValue)?;
             let rail = swept_rail(self.admission, curve, direction, parameter)?;
@@ -545,7 +545,7 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
                 .and_then(|[tangent, bend]| curve_follow(reach, tangent, bend)));
         }
         Ok(self
-            .bends(contact)?
+            .bend_at(contact)?
             .and_then(|Bends { first, second }| surface_follow(reach, first, second)))
     }
 }
@@ -897,7 +897,7 @@ fn contact_tangent(
     feet: [Point3; 2],
     normal: Vector3,
 ) -> Result<Option<Vector3>, EvaluationFailure<Point3>> {
-    let (Some(first), Some(second)) = (supports[0].bends(feet[0])?, supports[1].bends(feet[1])?)
+    let (Some(first), Some(second)) = (supports[0].bend_at(feet[0])?, supports[1].bends(feet[1])?)
     else {
         return Ok(None);
     };
