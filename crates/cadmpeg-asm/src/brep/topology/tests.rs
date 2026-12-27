@@ -1592,9 +1592,11 @@ fn a_fit_without_a_surface_pair_states_its_distance_from_the_parameter_curve() {
         panic!("expected one fitted edge");
     };
     let interval = turn / 32.0;
-    let distance = 100.0 * interval * interval / 16.0;
+    // The slope of a parabola through three points of the circle is off by
+    // R h² / 3 at an end and by R h² / 6 at an inner point.
+    let distance = 100.0 * interval.powi(3) / 16.0;
     assert!(
-        (approximated.max_residual - distance).abs() < 1e-3,
+        (approximated.max_residual - distance).abs() < 1e-5,
         "{} is not {distance}",
         approximated.max_residual
     );

@@ -928,52 +928,26 @@ fn build_cubic_hermite_nurbs(
     if n == 2 {
         return exact_line_nurbs(points[0], points[1], [params[0], params[1]]);
     }
+    let mut spans = Vec::with_capacity(n - 1);
+    for (points, params) in points.windows(2).zip(params.windows(2)) {
+        let width = params[1] - params[0];
+        if !width.is_finite() || width <= 0.0 {
+            return None;
+        }
+        spans.push((width, points[1].vector_from(points[0]).scale(1.0 / width)));
+    }
     let mut derivs = Vec::with_capacity(n);
     for i in 0..n {
-        let raw = if i == 0 {
-            let h = params[1] - params[0];
-            if h <= 0.0 {
-                return None;
-            }
-            Vector3::new(
-                (points[1].x - points[0].x) / h,
-                (points[1].y - points[0].y) / h,
-                (points[1].z - points[0].z) / h,
-            )
+        // The slope at a point of the parabola through three points.
+        let ((h0, d0), (h1, d1), sign) = if i == 0 {
+            (spans[0], spans[1], -1.0)
         } else if i + 1 == n {
-            let h = params[n - 1] - params[n - 2];
-            if h <= 0.0 {
-                return None;
-            }
-            Vector3::new(
-                (points[n - 1].x - points[n - 2].x) / h,
-                (points[n - 1].y - points[n - 2].y) / h,
-                (points[n - 1].z - points[n - 2].z) / h,
-            )
+            (spans[n - 2], spans[n - 3], -1.0)
         } else {
-            let h0 = params[i] - params[i - 1];
-            let h1 = params[i + 1] - params[i];
-            if h0 <= 0.0 || h1 <= 0.0 {
-                return None;
-            }
-            let d0 = Vector3::new(
-                (points[i].x - points[i - 1].x) / h0,
-                (points[i].y - points[i - 1].y) / h0,
-                (points[i].z - points[i - 1].z) / h0,
-            );
-            let d1 = Vector3::new(
-                (points[i + 1].x - points[i].x) / h1,
-                (points[i + 1].y - points[i].y) / h1,
-                (points[i + 1].z - points[i].z) / h1,
-            );
-            let w0 = h1 / (h0 + h1);
-            let w1 = h0 / (h0 + h1);
-            Vector3::new(
-                w0 * d0.x + w1 * d1.x,
-                w0 * d0.y + w1 * d1.y,
-                w0 * d0.z + w1 * d1.z,
-            )
+            (spans[i - 1], spans[i], 1.0)
         };
+        let weight = sign * h0 / (h0 + h1);
+        let raw = d0.scale(1.0 - weight) + d1.scale(weight);
         let d = if let Some(unit_tan) = tangents[i] {
             let along = raw.dot(unit_tan);
             let speed = along.abs().max(raw.norm() * 0.5);
@@ -988,22 +962,9 @@ fn build_cubic_hermite_nurbs(
     let mut knots = Vec::with_capacity(3 * m + 5);
     knots.extend_from_slice(&[params[0], params[0], params[0], params[0]]);
     poles.push(points[0]);
-    for i in 0..m {
-        let h = params[i + 1] - params[i];
-        if !h.is_finite() || h <= 0.0 {
-            return None;
-        }
-        let s = h / 3.0;
-        poles.push(Point3::new(
-            points[i].x + s * derivs[i].x,
-            points[i].y + s * derivs[i].y,
-            points[i].z + s * derivs[i].z,
-        ));
-        poles.push(Point3::new(
-            points[i + 1].x - s * derivs[i + 1].x,
-            points[i + 1].y - s * derivs[i + 1].y,
-            points[i + 1].z - s * derivs[i + 1].z,
-        ));
+    for (i, (width, _)) in spans.into_iter().enumerate() {
+        poles.push(points[i].translated(derivs[i], width / 3.0));
+        poles.push(points[i + 1].translated(derivs[i + 1], -width / 3.0));
         poles.push(points[i + 1]);
         let mult = if i + 1 == m { 4 } else { 3 };
         for _ in 0..mult {
