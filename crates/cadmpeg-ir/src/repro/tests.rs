@@ -203,12 +203,13 @@ fn bundle_metadata_reads_an_open_check_name_and_refuses_a_blank_reason() {
 #[test]
 fn repro_signature_reproduces_zero_with_tiny_rounding_drift() {
     let finding = |value: &str| Finding {
-        rule: crate::rule_name!("test.gap"),
-        check: Check::GeometricConsistency,
-        severity: Severity::Error,
         entity: Some("synthetic:scope:edge#1".into()),
-        related: Vec::new(),
-        message: format!("gap is {value}"),
+        ..Finding::new(
+            Check::GeometricConsistency,
+            crate::rule_name!("test.gap"),
+            Severity::Error,
+            format!("gap is {value}"),
+        )
     };
     let signature = Signature::new(&finding("0.0"), crate::codec_id!("cadir"), Stage::Check);
     assert!(signature.reproduces(&finding("1e-16")));
@@ -226,12 +227,13 @@ fn repro_selection_does_not_pull_unrelated_body_whose_id_equals_a_name() {
     let mut ir = Document::empty();
     ir.geometry.bodies = vec![body1, body2];
     let finding = Finding {
-        rule: crate::rule_name!("test.body-issue"),
-        check: Check::GeometricConsistency,
-        severity: Severity::Error,
         entity: Some(id1.as_str().to_owned()),
-        related: Vec::new(),
-        message: "body issue".into(),
+        ..Finding::new(
+            Check::GeometricConsistency,
+            crate::rule_name!("test.body-issue"),
+            Severity::Error,
+            "body issue".into(),
+        )
     };
     let selected = selection::select(&ir, &finding, &CutOptions::default())
         .unwrap()

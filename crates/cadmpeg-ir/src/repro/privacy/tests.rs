@@ -298,7 +298,7 @@ fn non_private_native_guid_and_digit_strings_are_redacted() {
         id.into(),
         RecordFields {
             tokens: BTreeSet::from([token_path.into()]),
-            payloads: BTreeSet::new(),
+            ..RecordFields::new()
         },
     )]);
     let (stripped, _) = strip(value, vec![id.into()], &fields, &BTreeMap::new(), None).unwrap();
