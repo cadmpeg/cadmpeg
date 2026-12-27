@@ -1474,5 +1474,201 @@ fn encode_places_a_brep_outer_loop_first_when_face_storage_is_reordered() {
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
+#[test]
+fn faceless_document_with_unowned_pcurve_writes_free_point() {
+    let mut ir = CadIr::empty();
+    ir.geometry.points.push(Point::new(
+        PointId::mint("test:iges:point#free").expect("id"),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("finite"),
+        None,
+    ));
+    let nurbs = PcurveNurbs::try_new(
+        1,
+        false,
+        vec![0.0, 0.0, 1.0, 1.0],
+        PcurveNurbsPoles::NonRational(vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)]),
+    )
+    .expect("pcurve nurbs");
+    ir.geometry.pcurves.push(Pcurve::new(
+        PcurveId::mint("test:iges:pcurve#orphan").expect("id"),
+        PcurveGeometry::Nurbs { nurbs },
+        Some([0.0, 1.0]),
+    ));
+    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("plan");
+    let mut output = Vec::new();
+    plan.write_to(&mut output).expect("write");
+    let round_trip = decode(output);
+    let entities = &round_trip
+        .ir()
+        .native
+        .namespace_any("iges")
+        .expect("iges native")
+        .arenas()["entities"];
+    assert!(
+        entities
+            .iter()
+            .any(|entity| entity.field("entity_type").and_then(|v| v.as_i64()) == Some(116)),
+        "expected free point as Type 116: {entities:#?}"
+    );
+}
+
+#[test]
+fn global_maximum_coordinate_survives_conic_and_spline_entities() {
+    let mut ir = CadIr::empty();
+    ir.geometry.points.push(Point::new(
+        PointId::mint("test:iges:point#far").expect("id"),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(100.0, 0.0, 0.0)).expect("finite"),
+        None,
+    ));
+    let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        5.0,
+    )
+    .expect("circle");
+    ir.geometry.curves.push(Curve {
+        parameter_range: Some(
+            cadmpeg_ir::topology::ParameterInterval::try_new(0.0, std::f64::consts::PI)
+                .expect("interval"),
+        ),
+        ..Curve::new(
+            CurveId::mint("test:iges:curve#arc").expect("id"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle)),
+        )
+    });
+    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("plan");
+    let mut output = Vec::new();
+    plan.write_to(&mut output).expect("write");
+    let round_trip = decode(output);
+    let global = &round_trip
+        .ir()
+        .native
+        .namespace_any("iges")
+        .expect("iges native")
+        .arenas()["global"][0];
+    let max_coord = global
+        .field("maximum_coordinate")
+        .and_then(|v| v.as_f64())
+        .expect("maximum_coordinate");
+    assert!(
+        max_coord >= 100.0,
+        "expected Global field 20 >= 100.0, got {max_coord}"
+    );
+}
+
+#[test]
+fn procedural_revolution_writes_composite_generatrix_as_type_102() {
+    use cadmpeg_ir::geometry::analytic::{HyperbolaCurve, LineCurve};
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::RevolutionSurfaceConstruction;
+    use cadmpeg_ir::geometry::{CompositeCurveSegment, ProceduralSurface};
+    use cadmpeg_ir::ids::ProceduralSurfaceId;
+    use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+
+    let mut ir = CadIr::empty();
+    let line_id = CurveId::mint("test:iges:curve#line").expect("id");
+    let hyp_id = CurveId::mint("test:iges:curve#hyp").expect("id");
+    let comp_id = CurveId::mint("test:iges:curve#comp").expect("id");
+    let rev_id = ProceduralSurfaceId::mint("test:iges:procedural#rev").expect("id");
+    let surf_id = SurfaceId::mint("test:iges:surface#rev").expect("id");
+
+    ir.geometry.curves.push(Curve {
+        parameter_range: Some(cadmpeg_ir::topology::ParameterInterval::try_new(0.0, 1.0).unwrap()),
+        ..Curve::new(
+            line_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
+                FinitePoint3::new(Point3::new(2.0, 0.0, 0.0)).unwrap(),
+                UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            ))),
+        )
+    });
+    let hyperbola = HyperbolaCurve::try_new(
+        Point3::new(1.0, 0.0, 1.0),
+        Vector3::new(0.0, 1.0, 0.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        1.0,
+        1.0,
+    )
+    .expect("hyperbola");
+    ir.geometry.curves.push(Curve {
+        parameter_range: Some(cadmpeg_ir::topology::ParameterInterval::try_new(0.0, 0.5).unwrap()),
+        ..Curve::new(
+            hyp_id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola)),
+        )
+    });
+    ir.geometry.curves.push(Curve::new(
+        comp_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+            segments: vec![
+                CompositeCurveSegment {
+                    curve: line_id,
+                    same_sense: true,
+                },
+                CompositeCurveSegment {
+                    curve: hyp_id,
+                    same_sense: true,
+                },
+            ],
+            closed: false,
+        }),
+    ));
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        rev_id.clone(),
+        ProceduralSurfaceDefinition::Revolution(
+            RevolutionSurfaceConstruction::try_new(
+                comp_id,
+                Some([0.0, 1.5]),
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                [0.0, std::f64::consts::FRAC_PI_2],
+                None,
+                false,
+                None,
+            )
+            .expect("revolution"),
+        ),
+        None,
+    ));
+    ir.geometry.surfaces.push(Surface::new(
+        surf_id,
+        SurfaceGeometry::Procedural {
+            construction: rev_id,
+            cache: None,
+        },
+    ));
+    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("plan");
+    let mut output = Vec::new();
+    let report = plan.write_to(&mut output).expect("write");
+    assert!(
+        !report
+            .losses
+            .iter()
+            .any(|loss| loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind()),
+        "expected revolution with composite generatrix to be written: {:#?}",
+        report.losses
+    );
+    let round_trip = decode(output);
+    let entities = &round_trip
+        .ir()
+        .native
+        .namespace_any("iges")
+        .expect("iges native")
+        .arenas()["entities"];
+    assert!(
+        entities
+            .iter()
+            .any(|e| e.field("entity_type").and_then(|v| v.as_i64()) == Some(120)),
+        "expected Type 120: {entities:#?}"
+    );
+    assert!(
+        entities
+            .iter()
+            .any(|e| e.field("entity_type").and_then(|v| v.as_i64()) == Some(102)),
+        "expected Type 102: {entities:#?}"
+    );
+}
+
 mod curves;
 mod region_and_surface;

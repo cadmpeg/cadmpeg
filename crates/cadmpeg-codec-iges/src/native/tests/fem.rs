@@ -267,3 +267,71 @@ fn incomplete_element_result_items_do_not_allocate_or_project_values() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn overdeclared_fem_counts_charge_parameter_count_overdeclared() {
+    let cases = [
+        (
+            "136",
+            vec![OwnedTestEntity::new(
+                136,
+                0,
+                "ELEMENT",
+                "00000000",
+                "136,1,5,1,4HBEAM;",
+            )],
+        ),
+        (
+            "138",
+            vec![OwnedTestEntity::new(138, 0, "DISP", "00000000", "138,2,1;")],
+        ),
+        (
+            "146",
+            vec![OwnedTestEntity::new(
+                146,
+                3,
+                "NRESULT",
+                "00000000",
+                "146,0,0,0.0,3,2,1,1,1.0;",
+            )],
+        ),
+        (
+            "148",
+            vec![OwnedTestEntity::new(
+                148,
+                3,
+                "ERESULT",
+                "00000000",
+                "148,0,0,0.0,3,0,2,1,1,3,1,1,0,1,0,3,4.0,5.0,6.0;",
+            )],
+        ),
+        (
+            "418",
+            vec![OwnedTestEntity::new(
+                418,
+                0,
+                "CONSTRNT",
+                "00000000",
+                "418,3,1,1,7;",
+            )],
+        ),
+    ];
+    for (label, entities) in cases {
+        let bytes = owned_test_file_with_global(&entities, GLOBAL_V5_0);
+        // Check that D1 charges iges/parameter.count-overdeclared and refuses in strict mode.
+        let result = decode(bytes.clone());
+        let overdeclared = crate::loss::IgesLossCode::ParameterCountOverdeclared.kind();
+        assert_eq!(
+            result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.code == overdeclared)
+                .count(),
+            1,
+            "type {label}: {:?}",
+            result.report().losses
+        );
+        super::assert_overdeclared_contract(&bytes, 1);
+    }
+}
