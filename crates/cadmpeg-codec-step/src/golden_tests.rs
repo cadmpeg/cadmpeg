@@ -9,10 +9,8 @@
 //! target, and deliberate refusals. Shared harness:
 //! [`cadmpeg_test_support::golden`].
 //!
-//! `inspect` and `decode` run over every fixture. `encode` runs over
-//! [`ENCODE_FIXTURES`] only: a written STEP file is far larger than the report
-//! that describes it, and four sources already span every target resolution
-//! the writer has.
+//! `inspect`, `decode`, and `encode` run over every fixture so every committed
+//! exchange construct has a frozen export witness (ER-03).
 
 use std::io::Cursor;
 
@@ -33,7 +31,7 @@ fn harness() -> Harness {
         .with_fixture_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures"))
 }
 
-fn branches() -> [Branch; 2] {
+fn branches() -> [Branch; 3] {
     [
         Branch::named("inspect", |bytes| {
             inspect_snapshot(&StepCodec::default(), bytes)
@@ -41,32 +39,8 @@ fn branches() -> [Branch; 2] {
         Branch::named("decode", |bytes| {
             decode_snapshot(&StepCodec::default(), bytes)
         }),
+        Branch::named("encode", encode_snapshot),
     ]
-}
-
-fn encode_branch() -> [Branch; 1] {
-    [Branch::named("encode", encode_snapshot)]
-}
-
-const ENCODE_FIXTURES: [&str; 4] = [
-    "ap203_sheet",
-    "ap214_sheet",
-    "ap242_minimal",
-    "ap242_geometry",
-];
-
-fn encode_inputs() -> Vec<(String, Vec<u8>)> {
-    let all = harness().fixture_inputs();
-    let selected: Vec<(String, Vec<u8>)> = all
-        .into_iter()
-        .filter(|(name, _)| ENCODE_FIXTURES.contains(&name.as_str()))
-        .collect();
-    assert_eq!(
-        selected.len(),
-        ENCODE_FIXTURES.len(),
-        "ENCODE_FIXTURES names a stem with no `.{FIXTURE_EXTENSION}` fixture"
-    );
-    selected
 }
 
 /// Decodes `bytes`, then re-encodes it under three target requests.
@@ -132,13 +106,11 @@ fn encode_arm(
 #[test]
 fn golden_snapshots_hold() {
     harness().check(&branches());
-    harness().check_inputs(&encode_inputs(), &encode_branch());
 }
 
 #[test]
 fn golden_output_is_deterministic() {
     harness().check_determinism(&branches());
-    harness().check_determinism_inputs(&encode_inputs(), &encode_branch());
 }
 
 #[test]

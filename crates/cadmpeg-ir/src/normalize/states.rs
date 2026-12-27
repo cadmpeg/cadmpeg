@@ -256,7 +256,7 @@ pub(crate) fn place_in_states<'s>(
         };
         mesh = rename(&ctx, mesh, |id| held(None, id))?;
         mesh.state = Some(state.clone());
-        meshes.insert(mesh.id.as_str().to_owned(), InState { state, id: None });
+        meshes.insert(mesh.id.as_str().to_owned(), InState::new(state));
         Ok(mesh)
     };
     model.tessellations = std::mem::take(&mut model.tessellations)

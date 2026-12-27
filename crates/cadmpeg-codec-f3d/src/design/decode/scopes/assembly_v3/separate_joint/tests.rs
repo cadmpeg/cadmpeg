@@ -5,6 +5,8 @@ use crate::design::decode::joint_motion::JOINT_TYPE_GUID;
 use crate::design::decode::meta::StreamTypes;
 use crate::design::test_support::indexed_record_offsets_for_test;
 use crate::loss::F3dLossCode;
+use crate::test_support::push_reference_u64;
+use cadmpeg_f3d_native::bytes::push_lp_text;
 use cadmpeg_f3d_native::records::feature::assembly::{
     DesignAssemblyOperandPath, DesignAssemblyOperandPathLink,
 };
@@ -22,17 +24,6 @@ fn header(bytes: &mut Vec<u8>, record: u32) {
     bytes.extend(record.to_le_bytes());
 }
 
-fn ascii(bytes: &mut Vec<u8>, text: &str) {
-    bytes.extend(u32::try_from(text.len()).unwrap().to_le_bytes());
-    bytes.extend(text.as_bytes());
-}
-
-fn reference(bytes: &mut Vec<u8>, record: u32) {
-    bytes.push(1);
-    bytes.extend(u64::from(record).to_le_bytes());
-    bytes.extend([0; 2]);
-}
-
 /// A version-5 joint record whose two connectors each name one occurrence.
 fn joint_record(properties: &[(&str, &str, [u8; 8])]) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -44,8 +35,8 @@ fn joint_record(properties: &[(&str, &str, [u8; 8])]) -> Vec<u8> {
         bytes.extend(u32::try_from(properties.len()).unwrap().to_le_bytes());
     }
     for (key, kind, value) in properties {
-        ascii(&mut bytes, key);
-        ascii(&mut bytes, kind);
+        push_lp_text(&mut bytes, key).unwrap();
+        push_lp_text(&mut bytes, kind).unwrap();
         bytes.extend(value);
     }
     bytes.extend([0; 6 * 4]);
@@ -55,8 +46,8 @@ fn joint_record(properties: &[(&str, &str, [u8; 8])]) -> Vec<u8> {
     for _ in 0..2 {
         bytes.push(1);
         bytes.extend(1_u32.to_le_bytes());
-        reference(&mut bytes, OCCURRENCE);
-        reference(&mut bytes, OCCURRENCE + 1);
+        push_reference_u64(&mut bytes, u64::from(OCCURRENCE));
+        push_reference_u64(&mut bytes, u64::from(OCCURRENCE + 1));
     }
     bytes
 }
@@ -122,7 +113,7 @@ fn claims_of_two_scopes(stated: [u32; 2]) -> JointClaims {
     let mut bytes = Vec::new();
     for scope in [SCOPE, OTHER_SCOPE] {
         header(&mut bytes, scope);
-        reference(&mut bytes, JOINT);
+        push_reference_u64(&mut bytes, u64::from(JOINT));
     }
     let records = indexed_record_offsets_for_test(&bytes);
     joint_claims(&bytes, &records, &types, |scope, _| {

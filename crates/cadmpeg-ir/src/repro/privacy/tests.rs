@@ -8,7 +8,7 @@ fn constrained_references_are_rewritten_and_enum_tokens_survive_name_collisions(
     let mut replacements = BTreeMap::from([(original.into(), anonymous.into())]);
     let fields = RecordFields {
         tokens: BTreeSet::from(["/kind".into(), "/parent".into()]),
-        payloads: BTreeSet::new(),
+        ..RecordFields::new()
     };
     let mut row =
         cadmpeg_core::json!({"id":original, "parent":original, "kind":"line", "name":"line"});
@@ -26,8 +26,8 @@ fn constrained_references_are_rewritten_and_enum_tokens_survive_name_collisions(
 /// `payload` as the field `key` of a record after the privacy projection.
 fn projected(key: &str, payload: &[u8]) -> String {
     let fields = RecordFields {
-        tokens: BTreeSet::new(),
         payloads: BTreeSet::from([format!("/{key}")]),
+        ..RecordFields::new()
     };
     let mut row = serde_json::Map::new();
     row.insert(key.into(), cadmpeg_core::text::lower_hex(payload).into());

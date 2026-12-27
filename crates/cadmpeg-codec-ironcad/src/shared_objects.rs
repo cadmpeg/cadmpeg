@@ -10,7 +10,7 @@ use cadmpeg_ir::presentation::PresentationLayer;
 use cadmpeg_ir::CadIr;
 
 use crate::frame;
-use crate::placement::{CLASS_TAIL, NAME_MARKER};
+use crate::placement::{marked_text, CLASS_TAIL, NAME_MARKER};
 
 pub(crate) const SHARED_OBJECTS: &str = "Shared Objects";
 
@@ -125,8 +125,8 @@ fn parse_layer_at(bytes: &[u8], body: usize) -> Option<(LayerRecord, usize)> {
         && View::u32_le_at(bytes, body + 4)? == 0
         && View::u32_le_at(bytes, body + 8)? == 0
     {
-        let (name, cur) = read_utf16_marked(bytes, body + 12)?;
-        let (desc, cur) = read_utf16_marked(bytes, cur)?;
+        let (name, cur) = marked_text(bytes, body + 12)?;
+        let (desc, cur) = marked_text(bytes, cur)?;
         return finish_layer(bytes, cur, name, desc);
     }
     // Legacy form: 8-byte header (u32 1, u32 0), length-prefixed ASCII strings.
@@ -164,21 +164,6 @@ fn finish_layer(
         },
         cur + 16,
     ))
-}
-
-fn read_utf16_marked(bytes: &[u8], at: usize) -> Option<(String, usize)> {
-    if bytes.get(at..at + NAME_MARKER.len()) != Some(NAME_MARKER.as_slice()) {
-        return None;
-    }
-    let count = usize::from(*bytes.get(at + NAME_MARKER.len())?);
-    let start = at + NAME_MARKER.len() + 1;
-    let end = start.checked_add(count.checked_mul(2)?)?;
-    bytes.get(start..end)?;
-    let units: Vec<u16> = (0..count)
-        .map(|i| View::u16_le_at(bytes, start + 2 * i))
-        .collect::<Option<_>>()?;
-    let text = String::from_utf16(&units).ok()?;
-    text.chars().all(|c| !c.is_control()).then_some((text, end))
 }
 
 fn read_ascii_string(bytes: &[u8], at: usize) -> Option<(String, usize)> {

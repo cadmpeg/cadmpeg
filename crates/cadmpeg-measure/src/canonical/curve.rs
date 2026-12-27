@@ -8,6 +8,7 @@
 mod inversion;
 
 use cadmpeg_ir::eval::decode::{curve_point, curve_tangent};
+use cadmpeg_ir::eval::edge_range::closes_within_rounding;
 use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
@@ -291,8 +292,7 @@ impl<'ir> CurveChart<'ir> {
             }
         };
         let (start, end) = (self.placement.point(start), self.placement.point(end));
-        let scale = start.distance(Point3::new(0.0, 0.0, 0.0)).max(1.0);
-        (start.distance(end) <= scale * (f64::EPSILON * 1024.0)).then_some(high - low)
+        closes_within_rounding(start, start.distance(end)).then_some(high - low)
     }
 
     pub(crate) fn domain(&self) -> Option<[f64; 2]> {

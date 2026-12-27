@@ -454,14 +454,16 @@ pub fn drop_unused_carriers(
         uses.release(first, |slot, freed_by| {
             keep[slot] = false;
             dropped.push(DroppedCarrier {
-                arena: match records[slot] {
-                    Carrier::Surface(_) => CarrierArena::Surfaces,
-                    Carrier::Curve(_) => CarrierArena::Curves,
-                    Carrier::ProceduralSurface(_) => CarrierArena::ProceduralSurfaces,
-                    Carrier::ProceduralCurve(_) => CarrierArena::ProceduralCurves,
-                },
-                id: records[slot].id().clone(),
                 freed_by: freed_by.map(|slot| records[slot].id().clone()),
+                ..DroppedCarrier::new(
+                    match records[slot] {
+                        Carrier::Surface(_) => CarrierArena::Surfaces,
+                        Carrier::Curve(_) => CarrierArena::Curves,
+                        Carrier::ProceduralSurface(_) => CarrierArena::ProceduralSurfaces,
+                        Carrier::ProceduralCurve(_) => CarrierArena::ProceduralCurves,
+                    },
+                    records[slot].id().clone(),
+                )
             });
         });
     }

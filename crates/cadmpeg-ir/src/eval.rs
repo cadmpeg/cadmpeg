@@ -17,11 +17,7 @@ pub use near_point::NurbsSurfaceNearPointCache;
 use std::cmp::Ordering;
 use std::ops::Range;
 use surface_local::{
-    nurbs_surface_first_order, nurbs_surface_first_order_with_hint,
-    nurbs_surface_first_order_with_patch,
-    nurbs_surface_foot_jet_with_hint as nurbs_surface_foot_jet_local_with_hint,
-    nurbs_surface_foot_jet_with_patch as nurbs_surface_foot_jet_local_with_patch,
-    nurbs_surface_jet, nurbs_surface_jet_with_hint, nurbs_surface_point_only,
+    nurbs_surface_first_order, nurbs_surface_foot_jet, nurbs_surface_jet, nurbs_surface_point_only,
 };
 
 use crate::geometry::helix::HelixCurveConstruction;
@@ -1390,32 +1386,13 @@ pub fn nurbs_surface_parameter_fit_near_point<'ctx, 'arena: 'ctx>(
     let admission = admission.into();
     let mut span_hint = None;
     if let Some(seed) = seed.and_then(FinitePoint2::new) {
-        let u_degree =
-            usize::try_from(surface.u_degree()).map_err(|_| EvaluationFailure::NoValue)?;
-        let v_degree =
-            usize::try_from(surface.v_degree()).map_err(|_| EvaluationFailure::NoValue)?;
-        let u_start = *surface
-            .u_knots()
-            .get(u_degree)
+        let domains = foot::FootAxis::over_nurbs(surface)
+            .map(|axes| axes.map(foot::FootAxis::domain))
             .ok_or(EvaluationFailure::NoValue)?;
-        let u_end = *surface
-            .u_knots()
-            .get(surface.u_count())
-            .ok_or(EvaluationFailure::NoValue)?;
-        let v_start = *surface
-            .v_knots()
-            .get(v_degree)
-            .ok_or(EvaluationFailure::NoValue)?;
-        let v_end = *surface
-            .v_knots()
-            .get(surface.v_count())
-            .ok_or(EvaluationFailure::NoValue)?;
-        if ![u_start, u_end, v_start, v_end]
-            .into_iter()
-            .all(f64::is_finite)
-            || u_start >= u_end
-            || v_start >= v_end
-        {
+        let [Some([u_start, u_end]), Some([v_start, v_end])] = domains else {
+            return Err(EvaluationFailure::NoValue);
+        };
+        if u_start >= u_end || v_start >= v_end {
             return Err(EvaluationFailure::NoValue);
         }
         let seed = seed.get();
@@ -1874,8 +1851,8 @@ fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
                         return Err(limit);
                     }
                     return Ok::<_, ResourceLimit>(Some(foot::FootJet {
-                        point: finite_point(lanes.point),
                         partials: Some([finite_vector(tangent)]),
+                        ..foot::FootJet::new(finite_point(lanes.point))
                     }));
                 }
             }
@@ -1890,8 +1867,8 @@ fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
                     CurveDerivative::First,
                 ));
                 return Ok::<_, ResourceLimit>(Some(foot::FootJet {
-                    point,
                     partials: finite_or_refusal(tangent)?.map(|tangent| [tangent]),
+                    ..foot::FootJet::new(point)
                 }));
             }
         }
@@ -1908,8 +1885,8 @@ fn nurbs_curve_parameter_near_point_with_nonnegative_tolerance(
             CurveDerivative::First,
         ));
         Ok::<_, ResourceLimit>(Some(foot::FootJet {
-            point,
             partials: finite_or_refusal(tangent)?.map(|tangent| [tangent]),
+            ..foot::FootJet::new(point)
         }))
     })?;
     Ok(Some(
@@ -3351,7 +3328,7 @@ pub fn nurbs_surface_partials<'ctx, 'arena: 'ctx>(
     v_at: f64,
 ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     decode::Scratch::evaluate(admission, |scratch| {
-        nurbs_surface_first_order(scratch, surface, u_at, v_at)?.partials()
+        nurbs_surface_first_order(scratch, surface, u_at, v_at, &mut None, None)?.partials()
     })
 }
 
@@ -3365,7 +3342,7 @@ pub fn nurbs_surface_partials_with_hint<'ctx, 'arena: 'ctx>(
     span_hint: &mut Option<[usize; 2]>,
 ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     decode::Scratch::evaluate(admission, |scratch| {
-        nurbs_surface_first_order_with_hint(scratch, surface, u_at, v_at, span_hint)?.partials()
+        nurbs_surface_first_order(scratch, surface, u_at, v_at, span_hint, None)?.partials()
     })
 }
 
@@ -3398,7 +3375,7 @@ pub fn nurbs_surface_partials_with_patch<'ctx, 'arena: 'ctx>(
     span_hint: &mut Option<[usize; 2]>,
 ) -> Result<SurfacePartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     decode::Scratch::evaluate(admission, |scratch| {
-        nurbs_surface_first_order_with_patch(
+        nurbs_surface_first_order(
             scratch,
             patch.surface,
             u_at,
@@ -3422,7 +3399,7 @@ pub fn nurbs_surface_foot_jet_with_hint<'ctx, 'arena: 'ctx>(
     span_hint: &mut Option<[usize; 2]>,
 ) -> Result<SurfaceFootJet<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     decode::Scratch::evaluate(admission, |scratch| {
-        nurbs_surface_foot_jet_local_with_hint(scratch, surface, u_at, v_at, span_hint)
+        nurbs_surface_foot_jet(scratch, surface, u_at, v_at, span_hint, None)
     })
 }
 
@@ -3437,7 +3414,7 @@ pub fn nurbs_surface_foot_jet_with_patch<'ctx, 'arena: 'ctx>(
     span_hint: &mut Option<[usize; 2]>,
 ) -> Result<SurfaceFootJet<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     decode::Scratch::evaluate(admission, |scratch| {
-        nurbs_surface_foot_jet_local_with_patch(
+        nurbs_surface_foot_jet(
             scratch,
             patch.surface,
             u_at,
@@ -3475,7 +3452,7 @@ pub fn nurbs_surface_second_partials_with_hint<'ctx, 'arena: 'ctx>(
     span_hint: &mut Option<[usize; 2]>,
 ) -> Result<SurfaceSecondPartials<FinitePoint3, FiniteVector3>, EvaluationFailure<Point3>> {
     decode::Scratch::evaluate(admission, |scratch| {
-        nurbs_surface_jet_with_hint(scratch, surface, u_at, v_at, span_hint)?.second_partials()
+        nurbs_surface_jet(scratch, surface, u_at, v_at, span_hint)?.second_partials()
     })
 }
 
@@ -5290,8 +5267,8 @@ fn helix_parameter_near_point(
             return Ok(None);
         };
         Ok::<_, ResourceLimit>(Some(foot::FootJet {
-            point: differential.point,
             partials: finite_or_refusal(differential.tangent)?.map(|tangent| [tangent]),
+            ..foot::FootJet::new(differential.point)
         }))
     })?;
     Ok(foot
@@ -5773,11 +5750,12 @@ fn surface_point_evaluation(
         .enter_leaf(!matches!(geometry, SolvedSurfaceGeometry::Transformed(_)))
         .ok_or(EvaluationFailure::NoValue)?;
     match geometry {
-        SolvedSurfaceGeometry::Nurbs(nurbs) => {
-            nurbs_surface_point_only(scratch, nurbs, u, v).map(|[point_x, point_y, point_z]| {
-                FinitePoint3::from_coordinates(point_x, point_y, point_z)
-            })
-        }
+        SolvedSurfaceGeometry::Nurbs(nurbs) => nurbs_surface_point_only(
+            scratch, nurbs, u, v, &mut None,
+        )
+        .map(|[point_x, point_y, point_z]| {
+            FinitePoint3::from_coordinates(point_x, point_y, point_z)
+        }),
         SolvedSurfaceGeometry::Transformed(placed) => {
             scratch
                 .work(1)
@@ -6104,7 +6082,7 @@ fn surface_jet_solved(
 ) -> Result<SurfaceJet, EvaluationFailure<Point3>> {
     scratch.unless_refused().map_err(EvaluationFailure::from)?;
     match geometry {
-        SolvedSurfaceGeometry::Nurbs(nurbs) => nurbs_surface_jet(scratch, nurbs, u, v),
+        SolvedSurfaceGeometry::Nurbs(nurbs) => nurbs_surface_jet(scratch, nurbs, u, v, &mut None),
         SolvedSurfaceGeometry::Transformed(placed) => {
             scratch.admission.independent_cost(Some(1))?;
             scratch
@@ -6138,7 +6116,9 @@ fn surface_first_order_solved(
 ) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
     scratch.unless_refused().map_err(EvaluationFailure::from)?;
     match geometry {
-        SolvedSurfaceGeometry::Nurbs(nurbs) => nurbs_surface_first_order(scratch, nurbs, u, v),
+        SolvedSurfaceGeometry::Nurbs(nurbs) => {
+            nurbs_surface_first_order(scratch, nurbs, u, v, &mut None, None)
+        }
         SolvedSurfaceGeometry::Transformed(placed) => {
             scratch.admission.independent_cost(Some(1))?;
             scratch
@@ -7344,8 +7324,7 @@ fn cacheless_circular_variable_blend_first_order(
     circular_arc_first_order(
         section.center,
         center_tangent,
-        &section.first,
-        &section.second,
+        [section.first, section.second].map(|track| (track.point(), track.tangent())),
         section.radius,
         section.radius_derivative,
         u,
@@ -7364,8 +7343,7 @@ fn cacheless_constant_rolling_ball_first_order(
     circular_arc_first_order(
         section.center,
         section.center_tangent,
-        &section.first,
-        &section.second,
+        [section.first, section.second].map(|track| (track.point(), track.tangent())),
         section.radius,
         Ok(0.0),
         u,
@@ -7381,25 +7359,21 @@ fn cacheless_constant_rolling_ball_first_order(
 fn circular_arc_first_order(
     center: Point3,
     center_tangent: Result<Vector3, EvaluationFailure<()>>,
-    first: &ContactTrack,
-    second: &ContactTrack,
+    contacts: [(Point3, Result<Vector3, EvaluationFailure<()>>); 2],
     radius: f64,
     radius_derivative: Result<f64, EvaluationFailure<()>>,
     u: f64,
 ) -> Result<SurfaceFirstOrder, EvaluationFailure<Point3>> {
     let unreached = |failure: EvaluationFailure<()>| failure.map(|()| UNREACHED_POINT);
-    let delta_derivative = |track: &ContactTrack| {
-        let center_tangent = center_tangent?;
-        admit_derivative(vector_sum(&[
-            (1.0, track.tangent()?),
-            (-1.0, center_tangent),
-        ]))
-    };
-    let radius_direction = |track: &ContactTrack| {
-        let delta = admit_derivative(point_displacement(track.point(), center))?;
-        unit_vector_with_derivative(delta, delta_derivative(track))
-            .ok_or(EvaluationFailure::NoValue)
-    };
+    let radius_direction =
+        |(contact, tangent): (Point3, Result<Vector3, EvaluationFailure<()>>)| {
+            let delta = admit_derivative(point_displacement(contact, center))?;
+            let delta_derivative = center_tangent.and_then(|center_tangent| {
+                admit_derivative(vector_sum(&[(1.0, tangent?), (-1.0, center_tangent)]))
+            });
+            unit_vector_with_derivative(delta, delta_derivative).ok_or(EvaluationFailure::NoValue)
+        };
+    let [first, second] = contacts;
     let (first_radius, first_radius_v) = radius_direction(first).map_err(unreached)?;
     let (second_radius, second_radius_v) = radius_direction(second).map_err(unreached)?;
     let first_unit = UnitVector3::new(first_radius).ok_or(EvaluationFailure::NoValue)?;
