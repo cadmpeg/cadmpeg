@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::state_view::ResolvedState;
-use super::states::{remove, upsert, ExtentIndex};
+use super::states::{upsert, ExtentIndex};
 use super::EditError;
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
@@ -75,7 +75,7 @@ impl CadIr {
         if leaving.is_empty() {
             return;
         }
-        remove(&mut self.geometry, leaving);
+        self.geometry.retain_records(&|id| !leaving.contains(id));
         self.design
             .names
             .entries_mut()

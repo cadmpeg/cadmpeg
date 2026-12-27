@@ -7,7 +7,7 @@ use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::text::NonBlankString;
 
 use super::*;
-use crate::design::edit::states::{remove, upsert};
+use crate::design::edit::states::upsert;
 use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
@@ -111,7 +111,7 @@ fn composed(ir: &CadIr, id: &EvaluationId) -> State {
             .iter()
             .map(|record| record.id().to_owned())
             .collect();
-        remove(&mut state.records, &removed);
+        state.records.retain_records(&|id| !removed.contains(id));
         upsert(&mut state.records, delta.records.clone());
         state = State {
             records: state.records,

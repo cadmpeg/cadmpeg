@@ -780,7 +780,8 @@ macro_rules! declare_home_arenas {
                 $(self.$field.append(&mut other.$field);)*
             }
 
-            pub(crate) fn retain_records(&mut self, keep: &dyn Fn(&str) -> bool) {
+            /// Keeps the records whose identity `keep` accepts.
+            pub fn retain_records(&mut self, keep: &dyn Fn(&str) -> bool) {
                 $(self.$field.retain(|record| {
                     keep(crate::schema::ArenaRecord::record_identity(record))
                 });)*
