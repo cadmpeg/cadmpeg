@@ -3,6 +3,7 @@
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -232,10 +233,8 @@ pub(crate) fn decode(
             continue;
         };
         let bytes = scan.entry_bytes(&bulk_entry.name)?;
-        let index = match RecordIndex::new(bytes, &meta) {
-            Ok(index) => index,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => continue,
+        let Some(index) = readable(RecordIndex::new(bytes, &meta))? else {
+            continue;
         };
         let states_member_byte = stores_member_byte(&meta);
         let segment = Segment {

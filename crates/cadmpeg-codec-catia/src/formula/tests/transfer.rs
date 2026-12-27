@@ -784,3 +784,32 @@ fn decode_rejects_a_formula_exceeding_the_expression_depth_limit() {
     assert!(inputs(input).is_empty());
     assert!(inputs(output).is_empty());
 }
+
+#[test]
+fn a_formula_with_a_renumbered_input_clause_transfers_by_position() {
+    let decoded = decode_formula(
+        &[("#2_", "LENGTH", "Span", 12.0)],
+        "LENGTH",
+        Some(6.0),
+        "#2_ /2",
+    );
+    let [input, output] = decoded.ir().design.parameters.as_slice() else {
+        panic!("the input and the output")
+    };
+    assert_eq!(name(input), "Span");
+    assert_eq!(text(output), "$0 / 2");
+    assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
+    assert_eq!(withheld_formulas(&decoded), None);
+
+    let undeclared = decode_formula(
+        &[("#2_", "LENGTH", "Span", 12.0)],
+        "LENGTH",
+        Some(6.0),
+        "#1_ /2",
+    );
+    let [_, output] = undeclared.ir().design.parameters.as_slice() else {
+        panic!("the input and the output")
+    };
+    assert!(inputs(output).is_empty());
+    assert_eq!(withheld_formulas(&undeclared), Some(1));
+}
