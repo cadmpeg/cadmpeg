@@ -100,11 +100,10 @@ fn surface(carrier: Carrier) -> SolvedSurfaceGeometry {
 
 fn sheet(carrier: Carrier, apex: Apex) -> CadIr {
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: id(SurfaceId::mint, "surface"),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(surface(carrier)),
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        id(SurfaceId::mint, "surface"),
+        SurfaceGeometry::Solved(surface(carrier)),
+    ));
     let at = apex_point(carrier);
     let top = match apex {
         Apex::OffSurface => Point3::new(0.0, 0.0, 5.0),
@@ -123,9 +122,8 @@ fn sheet(carrier: Carrier, apex: Apex) -> CadIr {
             None,
         ));
         ir.geometry.vertices.push(Vertex {
-            id: id(VertexId::mint, key),
-            point: id(PointId::mint, key),
             tolerance,
+            ..Vertex::new(id(VertexId::mint, key), id(PointId::mint, key))
         });
     }
     let degenerate = |at: Point3| {
@@ -171,22 +169,22 @@ fn sheet(carrier: Carrier, apex: Apex) -> CadIr {
     }
     for (key, geometry, start, end, range, tolerance) in edges {
         let curve = geometry.map(|geometry| {
-            ir.geometry.curves.push(Curve {
-                id: id(CurveId::mint, key),
-                source_object: None,
-                parameter_range: None,
-                geometry: CurveGeometry::Solved(geometry),
-            });
+            ir.geometry.curves.push(Curve::new(
+                id(CurveId::mint, key),
+                CurveGeometry::Solved(geometry),
+            ));
             id(CurveId::mint, key)
         });
         ir.geometry.edges.push(Edge {
-            id: id(EdgeId::mint, key),
-            carrier: EdgeCarrier::new(curve, range).expect("carrier"),
             ends: Some(EdgeEnds::new(
                 id(VertexId::mint, start),
                 id(VertexId::mint, end),
             )),
             tolerance,
+            ..Edge::new(
+                id(EdgeId::mint, key),
+                EdgeCarrier::new(curve, range).expect("carrier"),
+            )
         });
     }
     if matches!(apex, Apex::Pcurve) {
@@ -215,30 +213,29 @@ fn sheet(carrier: Carrier, apex: Apex) -> CadIr {
     for (key, edge, owner, next) in &coedges {
         let pcurves = if matches!(apex, Apex::Pcurve) && *key == "apex" {
             vec![PcurveUse {
-                pcurve: id(PcurveId::mint, "apex"),
-                isoparametric: None,
                 parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).expect("range")),
+                ..PcurveUse::new(id(PcurveId::mint, "apex"))
             }]
         } else {
             Vec::new()
         };
         ir.geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, key),
-            owner_loop: id(LoopId::mint, owner),
-            edge: id(EdgeId::mint, edge),
-            radial_next: id(CoedgeId::mint, next),
-            sense: Sense::Forward,
             pcurves,
-            use_curve: None,
+            ..Coedge::new(
+                id(CoedgeId::mint, key),
+                id(LoopId::mint, owner),
+                id(EdgeId::mint, edge),
+                id(CoedgeId::mint, next),
+                Sense::Forward,
+            )
         });
     }
     let poles = |owner: &str| {
         if matches!(apex, Apex::Pole) && owner == "inner" {
-            vec![AnchoredVertexUse {
-                vertex: id(VertexId::mint, "apex"),
-                after: id(CoedgeId::mint, "apex"),
-                pcurves: Vec::new(),
-            }]
+            vec![AnchoredVertexUse::new(
+                id(VertexId::mint, "apex"),
+                id(CoedgeId::mint, "apex"),
+            )]
         } else {
             Vec::new()
         }
@@ -260,22 +257,19 @@ fn sheet(carrier: Carrier, apex: Apex) -> CadIr {
             boundary: LoopBoundary::Ring(LoopRing::new(ring, poles(owner)).expect("ring")),
         });
     }
-    ir.geometry.faces.push(Face {
-        id: id(FaceId::mint, "face"),
-        shell: id(ShellId::mint, "shell"),
-        surface: id(SurfaceId::mint, "surface"),
-        sense: Sense::Forward,
-        loops: FaceLoops::classified(
+    ir.geometry.faces.push(Face::new(
+        id(FaceId::mint, "face"),
+        id(ShellId::mint, "shell"),
+        id(SurfaceId::mint, "surface"),
+        Sense::Forward,
+        FaceLoops::classified(
             id(LoopId::mint, owners[0]),
             owners[1..]
                 .iter()
                 .map(|owner| id(LoopId::mint, owner))
                 .collect(),
         ),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ));
     ir.geometry.shells.push(Shell::new(
         id(ShellId::mint, "shell"),
         id(RegionId::mint, "region"),
@@ -285,15 +279,9 @@ fn sheet(carrier: Carrier, apex: Apex) -> CadIr {
         id(BodyId::mint, "sheet"),
         vec![id(ShellId::mint, "shell")],
     ));
-    ir.geometry.bodies.push(Body {
-        id: id(BodyId::mint, "sheet"),
-        kind: BodyKind::Sheet,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry
+        .bodies
+        .push(Body::new(id(BodyId::mint, "sheet"), BodyKind::Sheet));
     ir.finalize();
     ir
 }

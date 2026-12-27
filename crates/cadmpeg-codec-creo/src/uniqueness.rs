@@ -10,6 +10,12 @@ pub(crate) fn exactly_one<T>(mut iter: impl Iterator<Item = T>) -> Option<T> {
     iter.next().is_none().then_some(first)
 }
 
+/// The value that every item states, or nothing when two items differ.
+pub(crate) fn all_equal<T: PartialEq>(mut iter: impl Iterator<Item = T>) -> Option<T> {
+    let first = iter.next()?;
+    iter.all(|item| item == first).then_some(first)
+}
+
 pub(crate) struct UniqueById<'a, T> {
     rows: HashMap<u32, Option<&'a T>>,
 }

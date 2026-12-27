@@ -3,6 +3,7 @@
 
 use super::{Datums, Offset, OffsetReference, Plane};
 use crate::records::{Feature, FeatureInputLane, FeatureInputName, ObjectId};
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::test_support::datums::{frame, placed, plane_record, storing};
 use crate::test_support::history::history;
 use crate::test_support::records::{feature_lane, input_name};
@@ -442,7 +443,11 @@ fn an_axis_that_names_a_repeated_plane_id_has_no_line() {
             ..Datums::default()
         };
         datums
-            .place(&[history(records)], std::slice::from_ref(&lane))
+            .place(
+                &[history(records)],
+                std::slice::from_ref(&lane),
+                &mut StreamVotes::default(),
+            )
             .unwrap();
         assert_eq!(datums.axes["axis"].planes, Some([30, 31]));
         datums.axes["axis"].line

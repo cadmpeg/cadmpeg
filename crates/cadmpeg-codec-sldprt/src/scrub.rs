@@ -13,6 +13,7 @@ use cadmpeg_core::CodecError;
 use serde::Serialize;
 
 use crate::property_sections::{open, stated_code_page};
+use crate::sole::sole;
 
 /// An audit that deliberately excludes source values.
 #[derive(Debug, Serialize)]
@@ -202,13 +203,12 @@ fn xml_properties(ctx: &DecodeContext<'_>, bytes: &mut [u8], name: &str, report:
         .descendants()
         .filter(|node| node.is_element() && node.tag_name().name() == "property")
     {
-        let mut values = property.children().filter(roxmltree::Node::is_element);
-        let value = values.next();
+        let value = sole(property.children().filter(roxmltree::Node::is_element));
         let equation = property.attributes().any(|attribute| {
             !matches!(attribute.name(), "name" | "pid" | "fmtid" | "IsEquation")
                 || (attribute.name() == "IsEquation" && attribute.value() != "False")
         });
-        let Some(value) = value.filter(|_| !equation && values.next().is_none()) else {
+        let Some(value) = value.filter(|_| !equation) else {
             report
                 .unchecked
                 .push(format!("{name}: XML formula or unsupported property"));

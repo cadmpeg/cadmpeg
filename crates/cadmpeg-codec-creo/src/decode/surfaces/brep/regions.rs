@@ -567,18 +567,12 @@ fn unshared_points_and_midpoints(polygon: &[[f64; 2]], other: &[[f64; 2]]) -> Ve
 }
 
 fn uniform_side(points: &[[f64; 2]], polygon: &[[f64; 2]]) -> Option<PointSide> {
-    let mut side = None;
-    for point in points {
-        let current = polygon_point_side(polygon, *point);
-        if current == PointSide::Boundary {
-            return None;
-        }
-        if side.is_some_and(|previous| previous != current) {
-            return None;
-        }
-        side = Some(current);
-    }
-    side
+    crate::uniqueness::all_equal(
+        points
+            .iter()
+            .map(|point| polygon_point_side(polygon, *point)),
+    )
+    .filter(|side| *side != PointSide::Boundary)
 }
 
 enum TouchingRelation {

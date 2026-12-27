@@ -1,5 +1,6 @@
 use cadmpeg_ir::codec::write::required_edge_ends;
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -20,7 +21,7 @@ use cadmpeg_ir::topology::{Body, BodyKind, Coedge, Edge, Face, Loop, Sense, Vert
 
 use crate::loss::RhinoLossCode;
 
-use super::trims::{validate_singular_trim, validate_trim};
+use super::trims::{validate_singular_trim, validate_trim, TrimEnd};
 use super::{
     admit_pcurve, check_frame, check_nurbs_curve, check_nurbs_surface, close_point,
     generated_projected_brep_c2_curve, singular_trim_iso, stated_write_tolerance,
@@ -44,9 +45,67 @@ pub(super) struct TrimMiss {
     pub(super) reason: String,
 }
 
+/// The trims of one conversion of a scope that were measured against their
+/// edges, so that writing the scope again without some faces measures the rest
+/// once.
+#[derive(Default)]
+pub(super) struct TrimChecks {
+    /// The faces that a miss leaves out.
+    refusable: BTreeSet<String>,
+    met: RefCell<HashSet<String>>,
+}
+
+impl TrimChecks {
+    pub(super) fn new(refusable: BTreeSet<String>) -> Self {
+        Self {
+            refusable,
+            met: RefCell::default(),
+        }
+    }
+
+    pub(super) fn forget(&mut self) {
+        self.met.get_mut().clear();
+    }
+
+    fn check(
+        &self,
+        coedge: &Coedge,
+        measure: impl FnOnce() -> Result<Option<String>, CodecError>,
+    ) -> Result<Option<String>, CodecError> {
+        if self.met.borrow().contains(coedge.id.as_str()) {
+            return Ok(None);
+        }
+        let finding = measure()?;
+        if finding.is_none() {
+            self.met.borrow_mut().insert(coedge.id.as_str().to_owned());
+        }
+        Ok(finding)
+    }
+
+    fn miss(&self, face: &Face, coedge: &Coedge, finding: &str) -> Option<TrimMiss> {
+        let face = face.id.as_str();
+        self.refusable.contains(face).then(|| TrimMiss {
+            face: face.to_owned(),
+            reason: format!("edge {}: {finding}", coedge.edge.as_str()),
+        })
+    }
+}
+
 pub(super) struct WritableVertex<'a> {
     pub(super) source: &'a Vertex,
     pub(super) point: Point3,
+}
+
+impl WritableVertex<'_> {
+    fn trim_end(&self, tolerance: f64) -> TrimEnd {
+        TrimEnd {
+            point: self.point,
+            reach: self
+                .source
+                .tolerance
+                .map_or(tolerance, |own| own.get().max(tolerance)),
+        }
+    }
 }
 
 pub(super) struct WritableEdge<'a> {
@@ -359,7 +418,7 @@ impl<'a> WritableModel<'a> {
     pub(super) fn try_new(
         ctx: &DecodeContext<'_>,
         ir: &'a CadIr,
-        measured: &BTreeSet<String>,
+        trims: &TrimChecks,
         write_face_colors: bool,
     ) -> Result<Self, CodecError> {
         let model = &ir.model;
@@ -653,17 +712,9 @@ impl<'a> WritableModel<'a> {
             let start = resolve(&vertex_positions, ends.start.as_str())?;
             let end = resolve(&vertex_positions, ends.end.as_str())?;
             let tolerance = stated_write_tolerance(edge.tolerance, ir);
-            let reach = |vertex: &WritableVertex<'_>| {
-                vertex
-                    .source
-                    .tolerance
-                    .map_or(tolerance, |own| own.get().max(tolerance))
-            };
-            if !close_point(
-                vertices[start].point,
-                expected_start,
-                reach(&vertices[start]),
-            ) || !close_point(vertices[end].point, expected_end, reach(&vertices[end]))
+            let [from, to] = [start, end].map(|vertex| vertices[vertex].trim_end(tolerance));
+            if !close_point(from.point, expected_start, from.reach)
+                || !close_point(to.point, expected_end, to.reach)
             {
                 findings.push(record_invalid(
                     EntityKind::Edge,
@@ -864,19 +915,16 @@ impl<'a> WritableModel<'a> {
                             .get(coedge.edge.as_str())
                             .and_then(|(_, edge)| edge.tolerance)
                             .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get);
-                        if let Some(finding) = validate_singular_trim(
-                            ctx,
-                            surfaces[face.surface],
-                            face_tolerance.max(edge_tolerance),
-                            vertices[vertex].point,
-                            &pcurve,
-                        )? {
-                            if measured.contains(face.source.id.as_str()) {
-                                trim_misses.push(TrimMiss {
-                                    face: face.source.id.as_str().to_owned(),
-                                    reason: format!("edge {}: {finding}", coedge.edge.as_str()),
-                                });
-                            }
+                        let finding = trims.check(coedge, || {
+                            validate_singular_trim(
+                                ctx,
+                                surfaces[face.surface],
+                                vertices[vertex].trim_end(face_tolerance.max(edge_tolerance)),
+                                &pcurve,
+                            )
+                        })?;
+                        if let Some(finding) = finding {
+                            trim_misses.extend(trims.miss(face.source, coedge, &finding));
                             findings.push(record_invalid(EntityKind::Pcurve, finding));
                         }
                         let iso = singular_trim_iso(surfaces[face.surface], &pcurve);
@@ -894,61 +942,48 @@ impl<'a> WritableModel<'a> {
                     }
                     TrimEdge::Edge(position) => position,
                 };
-                let projected = match surfaces[face.surface] {
-                    WritableFaceSurface::Plane {
-                        origin,
-                        normal,
-                        u_axis,
-                    } => Some(generated_projected_brep_c2_curve(
+                let (c2, domain) = if let Some(pcurve) = pcurve {
+                    let (from, to) = if reversed {
+                        (edges[edge].end, edges[edge].start)
+                    } else {
+                        (edges[edge].start, edges[edge].end)
+                    };
+                    let finding = trims.check(coedge, || {
+                        validate_trim(
+                            ctx,
+                            surfaces[face.surface],
+                            face_tolerance,
+                            &edges[edge],
+                            &edge_samples[edge],
+                            [from, to].map(|vertex| vertices[vertex].trim_end(face_tolerance)),
+                            &pcurve,
+                        )
+                    })?;
+                    if let Some(finding) = finding {
+                        trim_misses.extend(trims.miss(face.source, coedge, &finding));
+                        findings.push(record_invalid(EntityKind::Pcurve, finding));
+                    }
+                    (pcurve.payload, pcurve.domain)
+                } else if let WritableFaceSurface::Plane {
+                    origin,
+                    normal,
+                    u_axis,
+                } = surfaces[face.surface]
+                {
+                    let projected = generated_projected_brep_c2_curve(
                         &vertices,
                         &edges[edge],
                         reversed,
                         origin,
                         normal,
                         u_axis,
-                    )?),
-                    WritableFaceSurface::Nurbs { .. } => None,
-                };
-                let (c2, domain) = match (pcurve, projected) {
-                    (None, Some(projected)) => {
-                        (projected, FiniteReal::raw_array(edges[edge].domain))
-                    }
-                    (None, None) => {
-                        return Err(CodecError::NotImplemented(format!(
-                            "coedge {} has no explicit pcurve",
-                            coedge.id.as_str(),
-                        )))
-                    }
-                    (Some(pcurve), projected) => {
-                        let (from, to) = if reversed {
-                            (edges[edge].end, edges[edge].start)
-                        } else {
-                            (edges[edge].start, edges[edge].end)
-                        };
-                        let finding = if projected.as_ref() == Some(&pcurve.payload) {
-                            None
-                        } else {
-                            validate_trim(
-                                ctx,
-                                surfaces[face.surface],
-                                face_tolerance,
-                                &edges[edge],
-                                &edge_samples[edge],
-                                [vertices[from].point, vertices[to].point],
-                                &pcurve,
-                            )?
-                        };
-                        if let Some(finding) = finding {
-                            if measured.contains(face.source.id.as_str()) {
-                                trim_misses.push(TrimMiss {
-                                    face: face.source.id.as_str().to_owned(),
-                                    reason: format!("edge {}: {finding}", coedge.edge.as_str()),
-                                });
-                            }
-                            findings.push(record_invalid(EntityKind::Pcurve, finding));
-                        }
-                        (pcurve.payload, pcurve.domain)
-                    }
+                    )?;
+                    (projected, FiniteReal::raw_array(edges[edge].domain))
+                } else {
+                    return Err(CodecError::NotImplemented(format!(
+                        "coedge {} has no explicit pcurve",
+                        coedge.id.as_str(),
+                    )));
                 };
                 Ok(WritableCoedge {
                     source: coedge,
