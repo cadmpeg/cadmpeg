@@ -1830,7 +1830,7 @@ fn two_chart_pcurves_with_modes(
                 curve::two_chart_pcurve_samples_from_section(ctx, section, losses)?;
             angular_ids.extend(angular);
             legacy_compatible_ids.extend(legacy_compatible);
-            Ok(records)
+            Ok::<_, CodecError>(records)
         },
         |r| r.offset,
         |r, b| r.offset += b,

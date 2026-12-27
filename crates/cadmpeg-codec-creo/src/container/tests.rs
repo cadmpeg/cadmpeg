@@ -86,7 +86,12 @@ fn duplicate_two_chart_rows_are_recorded_as_ambiguous() {
     let scan = crate::decode::with_service_context(|ctx| {
         super::two_chart_pcurves_with_modes(
             ctx,
-            &super::curve_sections(&sections, &BTreeSet::from([10, 11]), &mut Vec::new()),
+            &super::curve_sections(
+                &sections,
+                &BTreeSet::from([10, 11]),
+                crate::loss::CreoLossCode::VisibGeomCurveUntransferred,
+                &mut Vec::new(),
+            ),
             &mut Vec::new(),
         )
     })
@@ -113,7 +118,12 @@ fn same_section_duplicate_two_chart_rows_are_recorded_as_ambiguous() {
     let scan = crate::decode::with_service_context(|ctx| {
         super::two_chart_pcurves_with_modes(
             ctx,
-            &super::curve_sections(&sections, &BTreeSet::from([10, 11]), &mut Vec::new()),
+            &super::curve_sections(
+                &sections,
+                &BTreeSet::from([10, 11]),
+                crate::loss::CreoLossCode::VisibGeomCurveUntransferred,
+                &mut Vec::new(),
+            ),
             &mut Vec::new(),
         )
     })
