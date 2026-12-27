@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scan-budget admission around the shared Zstandard block reader.
 
-use std::io::Read;
-
 use super::{
-    frame_header, skip_body, ActiveFrame, FrameDecoder, FrameFacts, FrameFault, BLOCK_BYTES,
-    MAX_DECODER_WINDOW,
+    frame_header, skip_body, ActiveFrame, FrameFacts, FrameFault, BLOCK_BYTES, MAX_DECODER_WINDOW,
 };
-use crate::decode::scan_budget::{ScanBudget, StopReason};
+use crate::decode::scan_budget::{RetainedLease, ScanBudget, StopReason};
 use crate::decode::{u64_from_index, View};
 use crate::CodecError;
 
@@ -24,6 +21,7 @@ impl From<FrameFault> for StopReason {
         match fault {
             FrameFault::Truncated => Self::Truncated("Zstandard frame".into()),
             FrameFault::ReservedBlock => Self::Malformed("Zstandard reserved block type".into()),
+            FrameFault::BlockTooLarge => Self::Malformed("Zstandard block maximum".into()),
         }
     }
 }
@@ -49,6 +47,7 @@ pub(crate) fn decode(source: View<'_>, budget: &ScanBudget<'_>) -> Result<Vec<u8
         return Err(StopReason::Truncated("Zstandard frame".into()));
     }
     let mut output = Vec::new();
+    let mut output_lease = RetainedLease::empty(budget);
     while !input.is_empty() {
         budget.check()?;
         let start = input.position();
@@ -69,71 +68,53 @@ pub(crate) fn decode(source: View<'_>, budget: &ScanBudget<'_>) -> Result<Vec<u8
             .checked_mul(4)
             .and_then(|bytes| bytes.checked_add(DECODER_STORAGE))
             .ok_or(StopReason::RetainedBytes)?;
-        budget.retain(storage)?;
-        let mut decoder = FrameDecoder::new();
-        decoder.set_max_window_size(facts.window);
-        let mut active = ActiveFrame {
-            decoder,
-            source: frame.window(),
-            window: facts.window,
-            block_maximum: facts.window.min(BLOCK_BYTES),
-            content_size: facts.content_size,
-            produced: 0,
-            buffered: Some(0),
-        };
-        active
-            .decoder
-            .init(&mut active.source)
-            .map_err(|error| failure(&super::zstd_error(&error, facts.window)))?;
+        let _storage = budget.retain_lease(storage)?;
+        let mut active =
+            ActiveFrame::open(frame.window(), facts).map_err(|error| failure(&error))?;
         let mut reserved = 0_u64;
         while !active.decoder.is_finished() {
             budget.check()?;
-            let header = View::u24_le_at(active.source, 0)
-                .ok_or_else(|| StopReason::Truncated("Zstandard block header".into()))?;
-            let kind = (header >> 1) & 3;
-            let declared = u64::from(header >> 3);
-            if declared > active.block_maximum {
-                return Err(StopReason::Malformed("Zstandard block maximum".into()));
-            }
-            let allowance = if kind == 2 {
+            let header = active.peek_block()?;
+            let allowance = if header.kind == 2 {
                 LITERAL_BYTES
                     .checked_add(BLOCK_BYTES)
                     .ok_or(StopReason::ExpandedBytes)?
             } else {
-                declared
+                header.declared
             };
             budget.expand(allowance)?;
             reserved = reserved
                 .checked_add(allowance)
                 .ok_or(StopReason::ExpandedBytes)?;
-            active.decode_block().map_err(|error| failure(&error))?;
+            active
+                .decode_block(header)
+                .map_err(|error| failure(&error))?;
             while active.decoder.can_collect() != 0 {
                 budget.check()?;
                 let capacity = active.decoder.can_collect().min(CHUNK);
-                budget.retain(u64_from_index(capacity))?;
+                if active
+                    .produced
+                    .checked_add(u64_from_index(capacity))
+                    .is_none()
+                {
+                    return Err(StopReason::ExpandedBytes);
+                }
+                let mut chunk_lease = budget.retain_lease(u64_from_index(capacity))?;
                 output
                     .try_reserve(capacity)
                     .or_else(|_| output.try_reserve_exact(capacity))
                     .map_err(|_| StopReason::RetainedBytes)?;
                 let mut chunk = [0; CHUNK];
                 let count = active
-                    .decoder
-                    .read(&mut chunk[..capacity])
-                    .map_err(|error| StopReason::Malformed(error.to_string()))?;
+                    .read_output(&mut chunk[..capacity])
+                    .map_err(|error| failure(&error))?;
                 if count == 0 {
                     return Err(StopReason::Malformed("Zstandard output progress".into()));
                 }
-                active.produced = active
-                    .produced
-                    .checked_add(u64_from_index(count))
-                    .ok_or(StopReason::ExpandedBytes)?;
                 output.extend_from_slice(&chunk[..count]);
-                if active
-                    .content_size
-                    .is_some_and(|declared| active.produced > declared)
-                {
-                    return Err(StopReason::Malformed("Zstandard content size".into()));
-                }
+                let kept = u64_from_index(count);
+                chunk_lease.keep(kept);
+                output_lease.adopt(kept);
             }
             let decoded_bound = active
                 .produced
@@ -144,30 +125,14 @@ pub(crate) fn decode(source: View<'_>, budget: &ScanBudget<'_>) -> Result<Vec<u8
                 reserved = decoded_bound;
             }
         }
-        if let (Some(declared), Some(computed)) = (
-            active.decoder.get_checksum_from_data(),
-            active.decoder.get_calculated_checksum(),
-        ) {
-            if declared != computed {
-                return Err(StopReason::Malformed("Zstandard checksum".into()));
-            }
-        }
-        if active
-            .content_size
-            .is_some_and(|declared| declared != active.produced)
-            || !active.source.is_empty()
-        {
-            return Err(StopReason::Malformed(
-                "Zstandard frame extent or content size".into(),
-            ));
-        }
+        let produced = active.produced;
+        active.close().map_err(|error| failure(&error))?;
         budget.release_expansion(
             reserved
-                .checked_sub(active.produced)
+                .checked_sub(produced)
                 .ok_or(StopReason::ExpandedBytes)?,
         );
-        drop(active);
-        budget.release_retained(storage);
     }
+    output_lease.keep_all();
     Ok(output)
 }

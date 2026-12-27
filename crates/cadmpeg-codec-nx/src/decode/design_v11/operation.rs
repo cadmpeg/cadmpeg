@@ -694,33 +694,21 @@ fn thicken(
             let second_val = parameters
                 .unique(&resolved.second_offset_expression, Quantity::LENGTH)
                 .and_then(ParameterIndex::cached_number)?;
-            if second_val == 0.0 && first_val != 0.0 {
-                let (dim, negated) =
-                    parameters.positive_abs_length_dim(&resolved.first_offset_expression)?;
-                mark_dim_bound(&mut bound, operation, &dim);
-                Some(Thickness::OneSide {
-                    value: Some(dim),
-                    side: Some(if negated {
-                        WallSide::Inside
-                    } else {
-                        WallSide::Outside
-                    }),
-                })
-            } else if first_val == 0.0 && second_val != 0.0 {
-                let (dim, negated) =
-                    parameters.positive_abs_length_dim(&resolved.second_offset_expression)?;
-                mark_dim_bound(&mut bound, operation, &dim);
-                Some(Thickness::OneSide {
-                    value: Some(dim),
-                    side: Some(if negated {
-                        WallSide::Inside
-                    } else {
-                        WallSide::Outside
-                    }),
-                })
-            } else {
-                None
-            }
+            let offset = match (first_val == 0.0, second_val == 0.0) {
+                (false, true) => &resolved.first_offset_expression,
+                (true, false) => &resolved.second_offset_expression,
+                _ => return None,
+            };
+            let (dim, negated) = parameters.positive_abs_length_dim(offset)?;
+            mark_dim_bound(&mut bound, operation, &dim);
+            Some(Thickness::OneSide {
+                value: Some(dim),
+                side: Some(if negated {
+                    WallSide::Inside
+                } else {
+                    WallSide::Outside
+                }),
+            })
         });
     let mut stated = Stated::partly_read(FeatureOperation::Thicken(Box::new(Thicken {
         thickness,
@@ -978,37 +966,22 @@ fn extrude(
     });
     let span = value.limits.as_ref().and_then(|limits| match limits {
         ResolvedExtrudeLimits::Between { start, end } => {
-            let start = match start {
+            let mut limit = |end: &ResolvedExtrudeLimit, against: bool| match end {
                 ResolvedExtrudeLimit::Distance(name) => {
-                    let dim = parameters.length_dim(name, true)?;
+                    let dim = parameters.length_dim(name, against)?;
                     mark_dim_bound(&mut bound, operation, &dim);
-                    Limit::Amount(dim)
+                    Some(Limit::Amount(dim))
                 }
-                ResolvedExtrudeLimit::ThroughAll => Limit::ThroughAll,
-                ResolvedExtrudeLimit::Next => Limit::Next,
-                ResolvedExtrudeLimit::Selected => Limit::ToGeometry {
+                ResolvedExtrudeLimit::ThroughAll => Some(Limit::ThroughAll),
+                ResolvedExtrudeLimit::Next => Some(Limit::Next),
+                ResolvedExtrudeLimit::Selected => Some(Limit::ToGeometry {
                     target: unread(),
                     offset: None,
                     extend: None,
                     far: None,
-                },
+                }),
             };
-            let end = match end {
-                ResolvedExtrudeLimit::Distance(name) => {
-                    let dim = parameters.length_dim(name, false)?;
-                    mark_dim_bound(&mut bound, operation, &dim);
-                    Limit::Amount(dim)
-                }
-                ResolvedExtrudeLimit::ThroughAll => Limit::ThroughAll,
-                ResolvedExtrudeLimit::Next => Limit::Next,
-                ResolvedExtrudeLimit::Selected => Limit::ToGeometry {
-                    target: unread(),
-                    offset: None,
-                    extend: None,
-                    far: None,
-                },
-            };
-            Some(Span::between(start, end))
+            Some(Span::between(limit(start, true)?, limit(end, false)?))
         }
         ResolvedExtrudeLimits::SymmetricTotal(total_expression) => {
             let amount = parameters.nonzero_length_dim(total_expression)?;

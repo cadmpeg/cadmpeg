@@ -1,0 +1,51 @@
+{
+  "container_kind": "zip",
+  "entries": [
+    {
+      "attributes": {
+        "central_header_offset": "606",
+        "crc32": "8e89589e",
+        "data_offset": "43",
+        "header_offset": "0"
+      },
+      "expanded": 113,
+      "kind": "deflate",
+      "name": "meta/meta.dat",
+      "role": "metadata",
+      "stored": 110
+    },
+    {
+      "attributes": {
+        "central_header_offset": "665",
+        "crc32": "1fefca0a",
+        "data_offset": "192",
+        "header_offset": "153"
+      },
+      "expanded": 992,
+      "kind": "deflate",
+      "name": "model.dat",
+      "role": "model-data",
+      "stored": 414
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "skp_version": "24.0.0",
+          "vff_major": "1",
+          "vff_minor": "15",
+          "zip_offset": "65"
+        },
+        "dialect": "skp:vff"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": []
+}

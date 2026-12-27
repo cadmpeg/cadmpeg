@@ -209,7 +209,7 @@ fn load(
     let sidecar = artifact_store::load_matching_sidecar(path, &prefix, max_bytes)?;
     let loaded = match sidecar {
         SidecarLoad::Absent => LoadedDocument::read(read, input_bytes, None),
-        SidecarLoad::Stale(loss) => LoadedDocument::read(read, input_bytes, Some(loss)),
+        SidecarLoad::Stale(loss) => LoadedDocument::read(read, input_bytes, Some(*loss)),
         SidecarLoad::Matching(sidecar, notes) => {
             let DecodeSidecar {
                 report, fidelity, ..

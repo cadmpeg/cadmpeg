@@ -14,13 +14,13 @@ use std::cell::Cell;
 use std::cmp::Reverse;
 use std::convert::Infallible;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::parallelism::pool::WorkerPool;
 use crate::parallelism::Schedule;
 
-use super::budget::{AtomicWorkPool, WorkBudget};
+use super::budget::{AtomicWorkPool, SharedPool, WorkBudget};
 use super::transaction::{DecodeCheckpoint, DecodeTrace};
 use super::{DecodeArena, DecodeContext};
 use crate::error::resource::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
@@ -29,7 +29,7 @@ const CHUNK: u64 = 1 << 20;
 
 #[derive(Debug)]
 pub(super) struct Pool {
-    remaining: [AtomicU64; 3],
+    remaining: [SharedPool; 3],
     workers: u64,
 }
 
@@ -67,32 +67,11 @@ impl ForkAccount {
         if self.abandoned.get() || self.fan_out.end.load(Ordering::Relaxed) <= self.item {
             return self.abandon();
         }
-        let held = self.reserved[slot].get();
-        if let Some(left) = held.checked_sub(amount) {
-            self.reserved[slot].set(left);
-            return true;
-        }
-        let need = amount - held;
         let pool = &self.fan_out.pool;
-        let remaining = &pool.remaining[slot];
-        let mut current = remaining.load(Ordering::Relaxed);
-        loop {
-            let Some(spare) = current.checked_sub(need) else {
-                return self.abandon();
-            };
-            let extra = (spare / (2 * pool.workers)).min(CHUNK);
-            match remaining.compare_exchange_weak(
-                current,
-                spare - extra,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => {
-                    self.reserved[slot].set(extra);
-                    return true;
-                }
-                Err(actual) => current = actual,
-            }
+        if pool.remaining[slot].draw(&self.reserved[slot], amount, pool.workers, CHUNK) {
+            true
+        } else {
+            self.abandon()
         }
     }
 
@@ -108,9 +87,7 @@ impl ForkAccount {
 
     pub(super) fn refund(&self, amounts: [u64; 3]) {
         for (amount, remaining) in amounts.into_iter().zip(&self.fan_out.pool.remaining) {
-            if amount > 0 {
-                remaining.fetch_add(amount, Ordering::Relaxed);
-            }
+            remaining.refund(amount);
         }
     }
 
@@ -135,12 +112,7 @@ impl ForkAccount {
     }
 
     fn release(&self) {
-        for (held, remaining) in self.reserved.iter().zip(&self.fan_out.pool.remaining) {
-            let held = held.take();
-            if held > 0 {
-                remaining.fetch_add(held, Ordering::Relaxed);
-            }
-        }
+        self.refund(self.reserved.each_ref().map(Cell::take));
     }
 }
 
@@ -366,7 +338,7 @@ impl DecodeContext<'_> {
         let pool = match &self.budget.fork {
             Some(account) => Arc::clone(&account.fan_out.pool),
             None => Arc::new(Pool {
-                remaining: self.budget.headroom().map(AtomicU64::new),
+                remaining: self.budget.headroom().map(SharedPool::new),
                 workers: super::u64_from_index(workers),
             }),
         };

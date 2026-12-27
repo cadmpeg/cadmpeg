@@ -302,8 +302,12 @@ impl PlanarSegment {
         };
         let radius = radius.get();
         let on_arc = |point: Point2| {
+            let sweep = end_angle - start_angle;
+            if sweep == 0.0 {
+                return false;
+            }
             let angle = (point.v - center.v).portable_atan2(point.u - center.u);
-            passes_angle(angle, *start_angle, *end_angle)
+            angle_in_sweep(angle, *start_angle, *end_angle, EPS_CROSSING)
         };
         if start == end {
             let meets = gap(start, *center) == radius && on_arc(start);
