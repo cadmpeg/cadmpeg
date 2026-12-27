@@ -296,7 +296,7 @@ fn decode_container<'a>(
     let protein_parts = protein.give_ups(ctx)?;
     let protein_members_unread = !protein_parts.is_empty();
     let protein_instances = protein.members;
-    let material_catalog =
+    let mut material_catalog =
         crate::materials::project_catalog(ctx, &protein_instances, &mut admitted_entities)?;
     let ProteinNativeRecords {
         assets: protein_assets,
@@ -304,7 +304,7 @@ fn decode_container<'a>(
         rejected: protein_rejected,
     } = project_protein_records(ctx, protein_instances)?;
     let mut ufrx_rejected = Rejections::default();
-    ir.model.appearances = material_catalog.appearances;
+    ir.model.appearances = std::mem::take(&mut material_catalog.appearances);
     let protein_appearance_count = ir.model.appearances.len();
     let ufrx = project_ufrx_state(ctx, &container.ufrx, &mut ufrx_rejected)?;
     let protein_issue_records = protein_rejected.records;
