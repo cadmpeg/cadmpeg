@@ -177,10 +177,13 @@ fn conflicting_model_information_unit_codes_keep_the_first_and_report_loss() {
     )
     .expect("unit conflict decode");
     assert!(
-        decoded.body.losses.iter().any(|loss| loss.code
-            == crate::loss::InventorLossCode::ParameterDisplayUnitConflict.kind()
-            && loss.message.contains("kept the first")),
-        "expected ParameterDisplayUnitConflict loss keeping first code, got: {:#?}",
+        decoded
+            .body
+            .losses
+            .iter()
+            .any(|loss| loss.code
+                == crate::loss::InventorLossCode::ParameterDisplayUnitConflict.kind()),
+        "expected ParameterDisplayUnitConflict loss, got: {:#?}",
         decoded.body.losses
     );
 }

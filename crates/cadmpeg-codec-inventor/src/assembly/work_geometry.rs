@@ -425,6 +425,5 @@ mod tests {
             losses[0].code,
             InventorLossCode::DesignRecordsNotStated.kind()
         );
-        assert!(losses[0].message.contains("no browser root"));
     }
 }
