@@ -14,6 +14,7 @@
 use std::collections::HashSet;
 use std::ops::Range;
 
+use super::scan_budget::{ScanBudget, StopReason};
 use super::{u64_from_index, DecodeContext, DepthGuard, ResourceDimension, ResourceFailure};
 use crate::CodecError;
 
@@ -305,15 +306,13 @@ impl DecodeContext<'_> {
     }
 }
 
-impl crate::scan::ScanBudget<'_> {
+impl ScanBudget<'_> {
     /// Parses XML after admitting its input, tree storage, name comparisons,
     /// entity expansion and nesting depth.
     pub fn parse_xml<'input>(
         &self,
         text: &'input str,
-    ) -> Result<roxmltree::Document<'input>, crate::scan::StopReason> {
-        use crate::scan::StopReason;
-
+    ) -> Result<roxmltree::Document<'input>, StopReason> {
         self.source(u64_from_index(text.len()))?;
         self.retain(XML_FIXED_BYTES)?;
         let plan = plan_xml(

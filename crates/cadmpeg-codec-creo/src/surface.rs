@@ -3299,17 +3299,13 @@ fn row_candidates(
     result.dedup_by_key(|(row, _)| row.offset);
     result
         .retain(|(row, _)| frame_containing(&fields.parameters, row.offset, |span| span).is_none());
-    let mut counts = BTreeMap::<u32, [usize; 2]>::new();
-    for (row, anchored) in &result {
-        let [total, starts] = counts.entry(row.id).or_default();
-        *total += 1;
-        *starts += usize::from(*anchored);
-    }
+    let unique_ids = cadmpeg_core::decode::unique_keys(result.iter().map(|(row, _)| row.id));
+    let anchors = result.iter().filter(|(_, anchored)| *anchored);
+    let unique_anchors = cadmpeg_core::decode::unique_keys(anchors.map(|(row, _)| row.id));
     let mut repeated = Vec::new();
     let mut rows = Vec::new();
     for (row, anchored) in result {
-        let [total, starts] = counts[&row.id];
-        if total == 1 || (anchored && starts == 1) {
+        if unique_ids.contains(&row.id) || (anchored && unique_anchors.contains(&row.id)) {
             rows.push(row);
         } else if anchored {
             repeated.push(row);

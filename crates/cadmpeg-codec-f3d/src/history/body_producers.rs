@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The scopes that produce the bodies a feature names in its input state.
 
+use cadmpeg_core::decode::insert_unique;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::scope_graph::ScopeHistoryGraph;
-use cadmpeg_f3d_native::history_records::fast_map::FastMap;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, scope_state_pair,
 };
@@ -62,8 +63,6 @@ impl<'a> BodyProducerIndex<'a> {
         let mut inserters_all: FastMap<i64, Option<(&'a str, i64)>> = FastMap::default();
         let mut inserters_in_history: FastMap<(&'a str, i64), Option<i64>> = FastMap::default();
         let mut writers_in_history: FastMap<(&'a str, i64), Vec<usize>> = FastMap::default();
-        let mut inserted_seen: FastMap<i64, usize> = FastMap::default();
-        let mut inserted_hist_seen: FastMap<(&'a str, i64), usize> = FastMap::default();
 
         for history in &native.asm_histories {
             let hid = history.id.as_str();
@@ -97,20 +96,8 @@ impl<'a> BodyProducerIndex<'a> {
                     continue;
                 };
                 for &slot in &transition.topology.bodies.inserted {
-                    let count = inserted_seen.entry(slot).or_insert(0);
-                    *count += 1;
-                    if *count == 1 {
-                        inserters_all.insert(slot, Some((hid, state.state_id)));
-                    } else {
-                        inserters_all.insert(slot, None);
-                    }
-                    let hcount = inserted_hist_seen.entry((hid, slot)).or_insert(0);
-                    *hcount += 1;
-                    if *hcount == 1 {
-                        inserters_in_history.insert((hid, slot), Some(state.state_id));
-                    } else {
-                        inserters_in_history.insert((hid, slot), None);
-                    }
+                    insert_unique(&mut inserters_all, slot, (hid, state.state_id));
+                    insert_unique(&mut inserters_in_history, (hid, slot), state.state_id);
                 }
             }
         }
@@ -744,9 +731,9 @@ pub(super) fn combine_recipe_family_tool_slots(
         ));
     }
 
-    let mut selected = BTreeSet::new();
+    let mut selected = FastSet::default();
     for family in families.into_values() {
-        let mut exact = BTreeSet::new();
+        let mut exact = FastSet::default();
         for body in family.iter().filter_map(|(_, body, _)| *body) {
             exact.insert(body);
         }
@@ -759,7 +746,7 @@ pub(super) fn combine_recipe_family_tool_slots(
             }
             continue;
         }
-        let mut selectors = BTreeSet::new();
+        let mut selectors = FastSet::default();
         for (selector, _, _) in &family {
             selectors.insert(*selector);
         }
@@ -774,7 +761,7 @@ pub(super) fn combine_recipe_family_tool_slots(
             .map(|(_, _, candidates)| candidates)
             .filter(|candidates| !candidates.is_empty());
         let candidate_slice = required!(candidate_sets.next());
-        let mut candidates = BTreeSet::new();
+        let mut candidates = FastSet::default();
         for candidate in *candidate_slice {
             candidates.insert(*candidate);
         }
@@ -795,7 +782,9 @@ pub(super) fn combine_recipe_family_tool_slots(
     if selected.len() != tool_record_indices.len() || selected.contains(&target_body) {
         return None;
     }
-    Some(selected.into_iter().collect::<Vec<_>>())
+    let mut out: Vec<i64> = selected.into_iter().collect();
+    out.sort_unstable();
+    Some(out)
 }
 
 pub(super) fn singleton_revised_input_body_across_state_chain(
@@ -804,7 +793,7 @@ pub(super) fn singleton_revised_input_body_across_state_chain(
     previous_state_id: i64,
 ) -> Option<i64> {
     let interval = history.interval(state, previous_state_id)?;
-    let mut revised = BTreeSet::new();
+    let mut revised = FastSet::default();
     for transition in interval.transitions() {
         for &body in transition
             .topology

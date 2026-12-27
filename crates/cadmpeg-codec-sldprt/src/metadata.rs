@@ -255,16 +255,12 @@ pub(crate) fn transformed_enclosure(payload: &[u8], token: usize) -> Option<[f64
     }
     let start = body.checked_add(trans_plane::LEN)?;
     payload.get(start..start.checked_add(enclosure_extent::LEN)?)?;
-    let values: [Option<f64>; 10] =
-        std::array::from_fn(|index| View::f64_le_at(payload, start + index * 8));
-    let values: Vec<_> = values.into_iter().collect::<Option<Vec<_>>>()?;
-    let values: [f64; 10] = values.try_into().ok()?;
+    let values = View::finite_f64s_le_at::<10>(payload, start)?;
     valid_transformed_enclosure(&values).then_some(values)
 }
 
 pub(crate) fn valid_transformed_enclosure(values: &[f64; 10]) -> bool {
-    values.iter().all(|value| value.is_finite())
-        && values[9] >= 0.0
+    values[9] >= 0.0
         && (0..3).all(|axis| values[axis + 6] <= values[axis] && values[axis] <= values[axis + 3])
 }
 

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::{u64_from_index, unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
@@ -158,13 +158,13 @@ fn placement_prototypes(
             .or_default()
             .push(index);
     }
-    let mut uuid_ids_by_text = BTreeMap::<&str, Vec<&str>>::new();
-    for uuid in &model.structure.uuids {
-        uuid_ids_by_text
-            .entry(uuid.uuid.as_str())
-            .or_default()
-            .push(uuid.id.as_str());
-    }
+    let uuid_ids_by_text = unique_index(
+        model
+            .structure
+            .uuids
+            .iter()
+            .map(|uuid| (uuid.uuid.as_str(), uuid.id.as_str())),
+    );
     let mut uses_by_uuid_id = BTreeMap::<&str, Vec<&FastLoadComponentOccurrence>>::new();
     for use_record in model.structure.occurrences.as_slice() {
         uses_by_uuid_id
@@ -178,7 +178,7 @@ fn placement_prototypes(
         "NX assembly placement prototype joins",
     )?;
     for (uuid_text, placement_indices) in &placements_by_uuid {
-        let Some([uuid_id]) = uuid_ids_by_text.get(uuid_text).map(Vec::as_slice) else {
+        let Some(Some(uuid_id)) = uuid_ids_by_text.get(uuid_text) else {
             continue;
         };
         let uses = uses_by_uuid_id.get(uuid_id).map_or(&[][..], Vec::as_slice);

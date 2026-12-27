@@ -10,7 +10,7 @@ use super::relation_geometry::{
     RELATION_PARAMETER_ROLE_REFERENCE,
 };
 use super::relation_loci::same_dimension_length;
-use super::scalars::FeatureObjects;
+use super::scalars::{stating, FeatureObjects};
 use super::selections::variable_fillet_control_references;
 use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::nodes::{Node, Role};
@@ -291,24 +291,8 @@ pub(crate) fn bind_parameter_scalars<'a>(
                         scalars.push(scalar);
                     }
                 }
-                let mut driving = Vec::new();
-                for scalar in &scalars {
-                    if scalar.role == FeatureInputScalarRole::Driving {
-                        driving.push(*scalar);
-                    }
-                }
-                let mut candidates = Vec::new();
-                if driving.is_empty() {
-                    for scalar in scalars {
-                        if scalar.role == FeatureInputScalarRole::Native {
-                            candidates.push(scalar);
-                        }
-                    }
-                } else {
-                    candidates = driving;
-                }
                 let mut compatible = Vec::new();
-                for scalar in candidates {
+                for scalar in stating(scalars, |scalar| scalar.role) {
                     let Some(value) = scalar.value else {
                         if parameter.value.is_none() {
                             compatible.push(scalar);

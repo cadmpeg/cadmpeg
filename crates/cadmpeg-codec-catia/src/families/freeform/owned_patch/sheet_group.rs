@@ -516,8 +516,7 @@ enum Journal {
 
 struct Allocations {
     starts: Vec<usize>,
-    end_index: BTreeMap<usize, usize>,
-    duplicate_ends: BTreeSet<usize>,
+    end_index: BTreeMap<usize, Option<usize>>,
     records: Vec<ConsolidatedRecord>,
     limit: usize,
     journal: Journal,
@@ -545,7 +544,6 @@ impl Allocations {
     fn read_journal(bytes: &[u8], start: usize, end: Option<usize>, journal: Journal) -> Self {
         let mut starts = Vec::new();
         let mut end_index = BTreeMap::new();
-        let mut duplicate_ends = BTreeSet::new();
         let mut records = Vec::new();
         let mut position = start;
         let mut limit = 0usize;
@@ -569,16 +567,13 @@ impl Allocations {
             };
             position = frame.source_range().end;
             starts.push(limit);
-            if end_index.insert(next, records.len()).is_some() {
-                duplicate_ends.insert(next);
-            }
+            cadmpeg_core::decode::insert_unique(&mut end_index, next, records.len());
             records.push(frame);
             limit = next;
         }
         Self {
             starts,
             end_index,
-            duplicate_ends,
             records,
             limit,
             journal,
@@ -694,10 +689,7 @@ impl Allocations {
     }
 
     fn ending_before(&self, end: usize) -> Option<usize> {
-        if self.duplicate_ends.contains(&end) {
-            return None;
-        }
-        self.end_index.get(&end).copied()
+        self.end_index.get(&end).copied().flatten()
     }
 
     fn after(&self, index: usize) -> usize {
@@ -987,7 +979,7 @@ fn selected_groups_by_identity_tokens(
     if selection.allocation_ends.is_empty() {
         return None;
     }
-    let mut by_token = BTreeMap::<usize, Vec<usize>>::new();
+    let mut by_token = BTreeMap::new();
     for &start in allocation_starts {
         let Some(frame) = parse_consolidated_allocation_record(bytes, start, bytes.len()) else {
             continue;
@@ -1001,17 +993,14 @@ fn selected_groups_by_identity_tokens(
         let Some(token) = identity_token(&frame) else {
             continue;
         };
-        by_token.entry(token).or_default().push(start);
+        cadmpeg_core::decode::insert_unique(&mut by_token, token, start);
     }
     let mut groups = BTreeSet::new();
     let mut indices = Vec::new();
     for &end in &selection.allocation_ends {
-        let starts = by_token.get(&end)?;
-        if starts.len() != 1 {
-            return None;
-        }
-        groups.insert(starts[0]);
-        indices.push(starts[0]);
+        let start = (*by_token.get(&end)?)?;
+        groups.insert(start);
+        indices.push(start);
     }
     let journal_start = allocation_starts.first().copied().unwrap_or(0);
     let alloc =

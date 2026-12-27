@@ -3,10 +3,11 @@
 
 use std::collections::HashMap;
 
+use super::owners::loops_from_faces;
 use super::{Coedge, Edge, Face, Loop, Region, RegionUnstated, Shell};
 use crate::disjoint_set;
 use crate::identity_hash::FastBuildHasher;
-use crate::ids::ShellId;
+use crate::ids::{FaceId, ShellId};
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
@@ -41,15 +42,12 @@ pub fn connected_faces(
             .enumerate()
             .map(|(position, face)| (position, face.shell.as_str())),
     );
-    let faces: FastMap<&str, usize> = faces
+    let faces: FastMap<&FaceId, usize> = faces
         .iter()
         .enumerate()
-        .map(|(position, face)| (face.id.as_str(), position))
+        .map(|(position, face)| (&face.id, position))
         .collect();
-    let loop_faces: FastMap<&str, usize> = loops
-        .iter()
-        .filter_map(|loop_| Some((loop_.id.as_str(), *faces.get(loop_.face.as_str())?)))
-        .collect();
+    let loop_faces = loops_from_faces(&faces, loops);
     let (edges, vertex_loops) = match join {
         Join::Edge => (FastMap::default(), &[][..]),
         Join::EdgeOrVertex => (
@@ -62,7 +60,7 @@ pub fn connected_faces(
     };
     let at_edges = coedges
         .iter()
-        .filter_map(|coedge| Some((*loop_faces.get(coedge.owner_loop.as_str())?, &coedge.edge)))
+        .filter_map(|coedge| Some((*loop_faces.get(&coedge.owner_loop)?, &coedge.edge)))
         .flat_map(|(face, edge)| {
             let ends = edges
                 .get(edge.as_str())
@@ -74,7 +72,7 @@ pub fn connected_faces(
         });
     let at_vertices = vertex_loops
         .iter()
-        .filter_map(|loop_| Some((*faces.get(loop_.face.as_str())?, loop_)))
+        .filter_map(|loop_| Some((*faces.get(&loop_.face)?, loop_)))
         .flat_map(|(face, loop_)| {
             loop_
                 .vertices()
