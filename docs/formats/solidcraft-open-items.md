@@ -58,6 +58,22 @@ This document uses ASD-STE100 Simplified Technical English.
 
 **Need.** A design with a periodic spline, a design with tangent handles, and the operand order of each constraint family.
 
+### SC-09. Sign of an axis distance
+
+**Question.** Is the `value` of a `distance_x` or `distance_y` constraint a magnitude or the signed difference from `p` to `q`?
+
+**Known.** Both readings agree where `q` lies on the side that the value names. The decoder takes a positive value as a magnitude and a negative value as a difference. The writer orders `p` and `q` so that a literal value is positive.
+
+**Need.** A design whose `q` lies on the negative side of `p`.
+
+### SC-10. Count of a centred rectangular run
+
+**Question.** Does the count of a rectangular pattern run with the alignment `center` count the copies on each side or all copies?
+
+**Known.** The decoder takes it as the copies on each side, and the count of a circular pattern as all copies.
+
+**Need.** A design with a centred rectangular pattern and its evaluated bodies.
+
 ## 3. Presentation and application data
 
 ### SC-06. Application data without a neutral record

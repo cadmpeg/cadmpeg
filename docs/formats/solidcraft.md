@@ -150,7 +150,7 @@ changes after format `N` that the writing build applied.
 | `name` | The design name. |
 | `units` | The length unit, `mm` by default. |
 | `params` | The parameter table: records with `name`, `expr`, `unit`, and `model`. |
-| `features` | The feature timeline, in order. Each record has `id`, `name`, `suppressed`, and a `type` tag. |
+| `features` | The feature timeline, in order. Each record has `id`, `name`, `suppressed`, and a `type` tag. CADIR decision: the first record with an `id` keeps it, and `solidcraft/history.features-undecoded` names each later record that repeats it. |
 | `next_id` | An identifier counter. Readers compute it from the records. |
 | `next_component_color_index` | A color-index counter for new components. Readers compute it from the component records. |
 | `timeline_groups` | Display groupings of timeline feature ids; contiguous unparented non-crossing groups decode as timeline folders. |
@@ -206,7 +206,9 @@ no sketch entity.
 An `extrude` sweeps the profiles of its `sketch` along the sketch normal.
 Its `extent` has a `distance`, a `direction` (`positive`, `negative`, or
 `symmetric`), and optionally `distance2` (the other side), `start_offset`,
-`through_all`, `to`, and `from`. A symmetric distance is the travel to each
+`through_all`, `through_all2` (the other side), `to`, and `from`.
+An extent with `to2`, `to_offset2`, or `symmetric_offset` stays a native
+operation. A symmetric distance is the travel to each
 side under the `legacy_per_side` convention, and the total travel under
 `total_distance`. A negative distance reverses the side. The `start_offset`
 is along the sketch normal, whatever the `direction`. A `taper` slopes the
@@ -225,14 +227,19 @@ normal: the rotation axis is the axis or its reverse, whichever turns the
 profile's centre toward the normal. Only the curves that bound the chosen
 profiles count for this centre. The decoder keeps the axis where the centre
 lies on it. A negative `angle` without `angle2` turns the profile against the
-normal.
+normal. CADIR decision: an angle within 1e-9 rad of a full turn is a full turn,
+and a revolve whose profile crosses its axis stays a native operation.
 
 A `box` has a `corner`, a `length`, a `width`, and a `height` along x, y,
 and z, centred on the corner when `centred`. A `cylinder` and a `cone`
 stand on `base` along `axis` with a `radius` (and a `top_radius`) and a
 `height`. A `sphere` has a `center` and a `radius`, and a `torus` a
 `center`, a `major`, and a `minor` radius about +Z. The `operation` of each
-is `new_body`, `join`, `cut`, or `intersect`.
+is `new_body`, `join`, `cut`, or `intersect`. `targets`, or the older
+`participants`, names the bodies on which an operation other than `new_body`
+acts, and `["*"]` names none. CADIR decision: a list with a name that no earlier
+feature makes keeps its names as native text, and
+`solidcraft/history.selection-unread` counts it.
 
 A pick is a model point that snaps to the nearest edge or face on each
 evaluation. A `fillet` rounds the `edges` it picks by `radius` (a chord
@@ -259,7 +266,8 @@ A `hole` cuts a bore of `diameter` and `depth` at `position` along
 `face_names` names the face on which the hole starts, and `body` the body
 that it cuts. A hole does not keep such a name when it does not read: it then
 states no start face or no target body, and
-`solidcraft/history.selection-unread` counts it. A hole with another field stays
+`solidcraft/history.selection-unread` counts it. A thread `designation` of `M`
+and a size is metric. A hole with another field stays
 a native operation.
 
 A `pattern` repeats its `features`, or its `bodies`: `rectangular` along
@@ -271,7 +279,9 @@ rectangular pattern whose `distance1` or `distance2` is `count_extent`, the
 `spacing` of a path pattern with a true `extent` is also the whole length. An
 `alignment` of `right` places the copies along
 the direction, `left` against it, and `center` alternately on both sides;
-`reversed` turns the direction round. A `mirror` reflects its `features`
+`reversed` turns the direction round. With `center`, the count of a rectangular
+run counts the copies on each side, and the count of a circular pattern counts
+all copies. A `mirror` reflects its `features`
 or `bodies` in its `plane`. A `sweep` moves a profile of its `sketch`
 along the `path` curves of `path_sketch`; a `loft` blends the profiles of
 its `sections`. A `coil` sweeps a `circular` or `square` section of
@@ -297,7 +307,9 @@ millimetres or radians and, when it drives one, the `param` that holds it:
 `line_angle` (from sketch +X), `angle` (counterclockwise from `a` to `b`,
 plus a half turn when `flip`), `radius`, `diameter`, and the circle, slot,
 arc, and offset dimensions. A `driven` dimension measures and does not
-constrain. Two curves that index one point share it, and two points at one
+constrain. The decoder reads a positive `distance_x` or `distance_y` from the
+lower point to the upper one, and a negative one as the difference from `p` to
+`q`. Two curves that index one point share it, and two points at one
 place are not joined: only a `coincident` constraint keeps them together.
 
 ### 3.7 Components and joints
@@ -340,8 +352,9 @@ CADIR decision: the offset of a joint is `offset_xy`, `offset` and `angle` as
 stored, with or without `flip`. A CADIR limit is measured from where the two
 frames meet, so it is the stored range plus `offset` for a distance and plus
 `angle` for an angle. The values are the native options `angle` and `distance`,
-as stored. A limit with one side has no record, so a joint with one is not
-written. The writer reports a joint option without a record with
+as stored. A limit with one side has no record, and neither has a limit of a
+motion that the joint does not leave. The writer states the joint without such
+a limit, and reports a joint option or limit without a record with
 `solidcraft/writer.joint-option-omitted`. A joint that states no sense is written in the sense in which the
 placed frames lie.
 

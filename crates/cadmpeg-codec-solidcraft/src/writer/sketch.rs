@@ -902,6 +902,11 @@ fn distance_record(
         cadmpeg_ir::scalar::Length::get,
         " mm",
     )?;
+    let ((a, b), number) = if number < 0.0 && binding.is_none() {
+        ((b, a), -number)
+    } else {
+        ((a, b), number)
+    };
     let record = match (
         dist_end(source.ir, map, origin, a),
         dist_end(source.ir, map, origin, b),

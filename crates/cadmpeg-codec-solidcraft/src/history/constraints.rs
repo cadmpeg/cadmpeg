@@ -365,11 +365,12 @@ fn stated<'l>(kind: &str, record: &Value, loci: &'l Loci) -> Option<StatedRelati
     let curve = |field: &str| loci.curves.get(&index(field)?);
     let whole = |field: &str| Some((curve(field)?, None));
     let curves = || Some([whole("a")?, whole("b")?]);
+    let number = record.get("value").and_then(Value::as_f64);
     let distance = |between, along| Stated::Distance {
         between,
         along,
         doubled: kind == "linear_diameter",
-        signed: true,
+        signed: number.is_some_and(|value| value < 0.0),
     };
     let radial = |measure| {
         Some(Stated::Radial {

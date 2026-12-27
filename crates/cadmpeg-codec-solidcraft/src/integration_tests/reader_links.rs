@@ -215,6 +215,22 @@ fn a_fixed_point_is_fixed_once() {
 }
 
 #[test]
+fn a_distance_along_an_axis_runs_from_its_first_point_to_its_second() {
+    let relation = |p: u64, q: u64, value: f64| {
+        let mut document = design(&[]);
+        document["features"][0]["sketch"]["constraints"] =
+            json!([{"type": "distance_x", "p": p, "q": q, "value": value}]);
+        let ir = design_ir(&document);
+        valid(&ir);
+        tree(&ir.design.sketch_constraints[0].relation)
+    };
+    let forward = relation(0, 1, 20.0);
+    assert_eq!(forward["value"]["value"], literal(20.0));
+    assert_eq!(relation(1, 0, 20.0), forward);
+    assert_eq!(relation(1, 0, -20.0)["value"]["value"], literal(-20.0));
+}
+
+#[test]
 fn a_metric_designation_is_an_m_and_a_size() {
     let thread = |designation: &str| {
         let ir = design_ir(&design(&[
