@@ -474,7 +474,7 @@ A 34-property Cut with both sheet Booleans false and a distance extent can omit 
 
 **Question.** Which heal mode does each pair of slot-1 and slot-2 Boolean values of a DeleteFace feature select?
 
-**Known.** Section 13.7 defines the four slots. The pair of a true slot 1 and a false slot 2 leaves a solid body closed and changes its face count. The pair of two false Booleans removes exactly the selected faces and can leave a sheet. A true slot 2 occurs with a false slot 1.
+**Known.** Section 13.7 defines the four slots. The pair of a true slot 1 and a false slot 2 leaves a solid body closed and changes its face count. The pair of two false Booleans removes exactly the selected faces and can leave a sheet. A true slot 2 occurs with a false slot 1. The decoder states the deleted faces without a heal mode, retains both Booleans as native options, and reports `feature.delete-face-heal-unread`.
 
 **Need.** Whether each pair extends the neighbouring faces or fills the opening with a new face. The deleted faces require agreement with the faces of the input and result bodies. The slot-3 ordered body selection requires its operand-or-result ownership and a body-revision join.
 

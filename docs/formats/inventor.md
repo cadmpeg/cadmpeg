@@ -2058,6 +2058,8 @@ Feature-label class `686e16d3334f637161a6a19bdd3d2be8` identifies DeleteFace. It
 
 The face collection references face-item records of type `ccb59f50d1114f6b0008a1ba32a3dc09`. Each face item stores its type-2 u32 index-reference list with the grammar in section 13. The ordered body selection references surface-body wrappers of type `474d8790d011f8d10008cabc0663dc09`. Property references, face-collection member references, and body-selection member references select records in the feature's PmDc segment.
 
+The feature deletes the faces that slot 0 lists. Each member of the collection is a distinct face item, and each non-null member of the body selection is a distinct surface-body wrapper. The decoder states a face deletion with these faces and no heal mode. It retains the Booleans of slots 1 and 2 as native options and reports `feature.delete-face-heal-unread` (DE-28). A feature whose slots differ from the table stays native.
+
 ### 13.8 Tagging selections
 
 Feature-label class `e899dbdfd31165afc0000185e89c6b4f` identifies Tagging. In segment major versions 16, 19, 23, and 31, its owner uses the generic feature grammar of section 13. The property vector uses the type-2 reference-list grammar of section 12 and has one slot:
