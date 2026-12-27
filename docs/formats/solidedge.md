@@ -3277,7 +3277,9 @@ options. It states the rotated result with `SeedAxes` and the mirrored result
 with `None` orientation. A plane away from the part origin leaves the pivot
 unstated and charges `assembly.copy-operands-pending`. An absent or truncated
 external reference uses the seed and result placements to infer the reversed
-axis and charges `assembly.copy-assumed`. An invalid complete reference leaves
+axis and charges `assembly.copy-assumed`. The pivot is the part origin when
+that reversal gives the result position. Otherwise a displacement along the
+reversed axis leaves the pivot unstated. An invalid complete reference leaves
 its result native. A result that disagrees with a readable
 external reference keeps its stored placement and native result identifier.
 The other readable results of the definition keep their typed seed-to-result

@@ -809,25 +809,33 @@ fn an_offset_part_plane_checks_its_point_and_leaves_the_pivot_unstated() {
 #[test]
 fn a_missing_or_unread_external_reference_infers_the_reversed_axis() {
     let seeds = [placed(20, 10, [0.030, 0.0, 0.0])];
-    let copies = [placed(21, 10, [-0.030, 0.0, 0.0])];
-    for external in [None, Some(vec![0; 8])] {
-        let result = decode(assembly_copy_document(
-            &seeds,
-            &copies,
-            &[],
-            &[external],
-            |_| {},
-        ));
-        assert_eq!(
-            typed_mirror(&result).results[0].orientation,
-            Some(MirrorOrientation::SeedAxes {
-                reversed: MirrorReversal::X,
-                about: None
-            })
-        );
-        assert!(has_loss(&result, "assembly.copy-assumed"));
-        assert!(!has_loss(&result, "assembly.copy-operands-pending"));
-        assert_placed_once(&result, &[(20, [30.0, 0.0, 0.0]), (21, [-30.0, 0.0, 0.0])]);
+    for (copy, about) in [(-0.030, Some(MirrorPivot::Origin)), (-0.020, None)] {
+        let copies = [placed(21, 10, [copy, 0.0, 0.0])];
+        for external in [None, Some(vec![0; 8])] {
+            let result = decode(assembly_copy_document(
+                &seeds,
+                &copies,
+                &[],
+                &[external],
+                |_| {},
+            ));
+            assert_eq!(
+                typed_mirror(&result).results[0].orientation,
+                Some(MirrorOrientation::SeedAxes {
+                    reversed: MirrorReversal::X,
+                    about
+                })
+            );
+            assert!(has_loss(&result, "assembly.copy-assumed"));
+            assert_eq!(
+                has_loss(&result, "assembly.copy-operands-pending"),
+                about.is_none()
+            );
+            assert_placed_once(
+                &result,
+                &[(20, [30.0, 0.0, 0.0]), (21, [copy * 1000.0, 0.0, 0.0])],
+            );
+        }
     }
 }
 

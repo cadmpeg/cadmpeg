@@ -1174,26 +1174,6 @@ pub(crate) fn state_current_bodies(ir: &mut CadIr) {
     ir.separate_unproduced_bodies();
 }
 
-cadmpeg_ir::loss_codes! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum AssemblyCopyLossCode {
-        Assumed => "assembly.copy-assumed",
-    }
-}
-
-impl AssemblyCopyLossCode {
-    fn note(self, message: impl Into<String>) -> LossNote {
-        LossNote::new(
-            cadmpeg_ir::report::loss::NamespacedLossKind::new(
-                cadmpeg_ir::loss_namespace!("solidedge"),
-                self.code(),
-                cadmpeg_ir::report::loss::LossTaxonomy::DecodeDiagnostic,
-            ),
-            message,
-        )
-    }
-}
-
 fn charge_assembly_copy_reading(ir: &CadIr, losses: &mut Vec<LossNote>) {
     for feature in &ir.design.features {
         let FeatureOperation::MirrorComponents(mirror) = &feature.definition.operation else {
@@ -1205,8 +1185,8 @@ fn charge_assembly_copy_reading(ir: &CadIr, losses: &mut Vec<LossNote>) {
                 "solidedge:inferred-result-objects"
             ))
         {
-            losses.push(AssemblyCopyLossCode::Assumed.note(format!(
-                "assembly mirror {} uses seed and result placements for an unread external reference; the reversal pivot is not stated",
+            losses.push(SolidEdgeLossCode::AssemblyCopyAssumed.note(format!(
+                "assembly mirror {} infers the reversal of a result from the seed and result placements, because its external reference does not read",
                 feature.id,
             )));
         }

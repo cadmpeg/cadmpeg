@@ -201,18 +201,19 @@ fn inferred_orientation(
     seed: Transform,
     stored: Transform,
 ) -> Option<MirrorOrientation> {
+    let origin = Some(MirrorPivot::Origin);
     [
-        MirrorReversal::X,
-        MirrorReversal::Y,
-        MirrorReversal::Z,
-        MirrorReversal::All,
+        (MirrorReversal::X, origin),
+        (MirrorReversal::Y, origin),
+        (MirrorReversal::Z, origin),
+        (MirrorReversal::All, origin),
+        (MirrorReversal::X, None),
+        (MirrorReversal::Y, None),
+        (MirrorReversal::Z, None),
     ]
     .into_iter()
-    .find_map(|reversed| {
-        let orientation = MirrorOrientation::SeedAxes {
-            reversed,
-            about: None,
-        };
+    .find_map(|(reversed, about)| {
+        let orientation = MirrorOrientation::SeedAxes { reversed, about };
         let expected = mirrored_placement(plane, Some(&orientation), seed, stored)?;
         stored
             .agrees_with(expected, EPS_MIRROR_MM, EPS_MIRROR_ROT)
@@ -440,11 +441,11 @@ fn read_mirror(
                 unread_results.push(copy_id);
                 continue;
             }
-            if matches!(orientation, MirrorOrientation::SeedAxes { about: None, .. }) {
-                pending.push(copy_id);
-            }
         } else {
             inferred.push(copy_id);
+        }
+        if matches!(orientation, MirrorOrientation::SeedAxes { about: None, .. }) {
+            pending.push(copy_id);
         }
         let step = if let Some(seed) = seed_placed {
             seed_ids.push(seed_id);
