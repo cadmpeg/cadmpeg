@@ -677,30 +677,16 @@ fn picks_plane(index: &DesignIndex<'_>, pick: &Picked) -> bool {
 }
 
 fn leading_offset(index: &DesignIndex<'_>, construction: ConstructionView<'_>) -> bool {
-    let planar_whole = construction.inputs().iter().any(|input| {
-        let whole_coincident = input
-            .role
-            .as_ref()
-            .is_some_and(|role| role.subject == Subject::Whole && matches!(role.relation, Relation::Coincident));
-        whole_coincident
-            && match &input.reference {
-                Some(InputReference::Picks(selection)) => {
-                    matches!(&selection.picks, Picks::Named(picks) if matches!(picks.as_slice(), [one] if picks_plane(index, one)))
-                }
-                Some(InputReference::Built(built)) => {
-                    matches!(built.as_ref(), crate::design::construction::AnyConstruction::Plane(_))
-                }
-                None => false,
-            }
-    });
-    planar_whole
-        && matches!(
-            construction.after().first(),
-            Some(PostStep::Translate {
-                axis: crate::design::construction::FrameAxis::Z,
-                ..
-            })
-        )
+    matches!(
+        construction.after().first(),
+        Some(PostStep::Translate {
+            axis: crate::design::construction::FrameAxis::Z,
+            ..
+        })
+    ) && crate::design::construction::sole_planar_whole_coincident(construction.inputs(), |one| {
+        picks_plane(index, one)
+    })
+    .is_some()
 }
 
 const fn literal_step(step: &PostStep) -> bool {

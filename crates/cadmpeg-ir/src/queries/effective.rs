@@ -125,13 +125,7 @@ pub(crate) struct Selected<'a> {
 }
 
 fn occurrence_ids(path: &OccurrencePath) -> Option<Vec<&OccurrenceId>> {
-    path.0
-        .iter()
-        .map(|step| match &step.occurrence {
-            StepRef::Occurrence(occurrence) => Some(occurrence),
-            StepRef::Native(_) => None,
-        })
-        .collect()
+    path.occurrence_ids()
 }
 
 fn names(path: &OccurrencePath, ids: &[&OccurrenceId]) -> bool {

@@ -10,7 +10,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 {
   "description": "A text of white space only, the empty text included.",
   "type": "string",
-  "pattern": "^\\s*$"
+  "pattern": "^[\\u0009-\\u000d\\u0020\\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]*$"
 }
 ```
 

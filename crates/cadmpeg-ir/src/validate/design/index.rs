@@ -17,7 +17,7 @@ use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
 use crate::design::ops::sketch::{Planar, SketchEntity, Spatial};
 use crate::design::refs::{Member, Position};
-use crate::design::selection::{Anchor, NativeOwner, OccurrencePath, PickTarget, StepRef};
+use crate::design::selection::{Anchor, NativeOwner, OccurrencePath, PickTarget};
 use crate::ids::ProductDefinitionId;
 use cadmpeg_core::graph::keyed_cycles;
 
@@ -461,9 +461,9 @@ impl<'a> DesignIndex<'a> {
     pub(super) fn path_prototypes(&self, path: &OccurrencePath) -> Vec<&'a str> {
         path.0
             .iter()
-            .filter_map(|step| match &step.occurrence {
-                StepRef::Occurrence(occurrence) => self.records.prototype(occurrence.as_str()),
-                StepRef::Native(_) => None,
+            .filter_map(|step| {
+                self.records
+                    .prototype(step.occurrence.occurrence_id()?.as_str())
             })
             .collect()
     }

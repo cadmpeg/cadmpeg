@@ -159,11 +159,7 @@ where
 
     impl<K: Serialize, V: Serialize> Serialize for Pair<'_, K, V> {
         fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-            use serde::ser::SerializeTuple;
-            let mut tuple = s.serialize_tuple(2)?;
-            tuple.serialize_element(self.0)?;
-            tuple.serialize_element(self.1)?;
-            tuple.end()
+            (self.0, self.1).serialize(s)
         }
     }
 

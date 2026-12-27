@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use crate::design::ids::FeatureId;
 use crate::design::ops::assembly::creating_features;
 use crate::design::refs::Evaluated;
-use crate::design::selection::{OccurrencePath, StepRef};
+use crate::design::selection::OccurrencePath;
+use crate::ids::OccurrenceId;
 use crate::ids::ProductDefinitionId;
 use crate::report::check::Finding;
 
@@ -125,10 +126,11 @@ fn check_pose(
 }
 
 fn first_occurrence(path: &OccurrencePath) -> Option<&str> {
-    match &path.0.first()?.occurrence {
-        StepRef::Occurrence(occurrence) => Some(occurrence.as_str()),
-        StepRef::Native(_) => None,
-    }
+    path.0
+        .first()?
+        .occurrence
+        .occurrence_id()
+        .map(OccurrenceId::as_str)
 }
 
 #[cfg(test)]

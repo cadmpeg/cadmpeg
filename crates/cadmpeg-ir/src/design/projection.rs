@@ -24,11 +24,11 @@ use crate::unknown::part::Cause;
 /// of `ir`, as one part.
 ///
 /// Where `project` fails with an error that does not end the session, `ir`
-/// holds the design records and product definitions it held before the
-/// projection, `losses` holds the losses it held before the projection and
-/// one `record.undecoded` that names the layer. The geometry and the model
-/// records stand. Where `project` succeeds, each sketch feature takes the
-/// name of its sketch ([`name_sketch_owners`]), and the result is its value.
+/// holds the design and model records it held before the projection,
+/// `losses` holds the losses it held before the projection and one
+/// `record.undecoded` that names the layer. The geometry stands. Where
+/// `project` succeeds, each sketch feature takes the name of its sketch
+/// ([`name_sketch_owners`]), and the result is its value.
 ///
 /// # Errors
 ///
@@ -42,7 +42,7 @@ pub fn project_layer<T>(
     project: impl FnOnce(&mut CadIr, &mut Vec<LossNote>) -> Result<T, CodecError>,
 ) -> Result<Option<T>, CodecError> {
     let design = ir.design.clone();
-    let definitions = ir.model.product_definitions.clone();
+    let model = ir.model.clone();
     let reported = losses.len();
     match ctx.run_part(|| project(ir, losses))? {
         Ok(projected) => {
@@ -51,7 +51,7 @@ pub fn project_layer<T>(
         }
         Err(error) => {
             ir.design = design;
-            ir.model.product_definitions = definitions;
+            ir.model = model;
             losses.truncate(reported);
             losses.push(
                 Cause::Undecoded.note(format!("{codec} v11 design layer is not stated: {error}")),

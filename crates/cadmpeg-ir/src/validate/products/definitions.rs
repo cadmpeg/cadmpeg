@@ -134,22 +134,17 @@ pub(in crate::validate) fn last_prototype<'a>(
     records: &DesignRecords<'a>,
     path: &OccurrencePath,
 ) -> Option<&'a str> {
-    match &path.0.last()?.occurrence {
-        StepRef::Occurrence(occurrence) => records.prototype(occurrence.as_str()),
-        StepRef::Native(_) => None,
-    }
+    records.prototype(path.0.last()?.occurrence.occurrence_id()?.as_str())
 }
 
 pub(in crate::validate) fn settled_prototype<'a>(
     records: &DesignRecords<'a>,
     path: &OccurrencePath,
 ) -> Option<&'a str> {
-    match &path.0.last()?.occurrence {
-        StepRef::Occurrence(occurrence) if records.prototype_is_replaced(occurrence.as_str()) => {
-            None
-        }
-        _ => last_prototype(records, path),
-    }
+    let occurrence = path.0.last()?.occurrence.occurrence_id()?.as_str();
+    (!records.prototype_is_replaced(occurrence))
+        .then(|| records.prototype(occurrence))
+        .flatten()
 }
 
 pub(in crate::validate) fn check_representation(

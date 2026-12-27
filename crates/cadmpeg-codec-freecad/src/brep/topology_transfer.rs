@@ -408,7 +408,7 @@ impl<I: Clone + Eq + std::hash::Hash> Positions<I> {
 
 struct Builder<'a, 'c, 'r, 'p> {
     positions: &'p mut ArenaPositions,
-    procedural_admission: Option<cadmpeg_ir::document::procedural::ProceduralAdmission>,
+    procedural_admission: Option<cadmpeg_ir::document::procedural::ProceduralIndex>,
     ctx: &'c DecodeContext<'r>,
     payload: &'a ShapePayloadRecord,
     tables: Tables<'a>,
@@ -1647,9 +1647,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             if unsolved {
                 let admission = match self.procedural_admission.take() {
                     Some(admission) => admission,
-                    None => {
-                        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry)
-                    }
+                    None => cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry),
                 };
                 self.procedural_admission
                     .insert(admission)
@@ -1725,9 +1723,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             if has_procedural_construction {
                 let admission = match self.procedural_admission.take() {
                     Some(admission) => admission,
-                    None => {
-                        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry)
-                    }
+                    None => cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry),
                 };
                 self.procedural_admission
                     .insert(admission)

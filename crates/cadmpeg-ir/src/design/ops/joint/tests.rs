@@ -262,3 +262,19 @@ fn a_range_holds_a_bound_and_is_not_reversed() {
         Err(Reversed)
     );
 }
+
+#[test]
+fn perpendicular_and_non_finite_frames_do_not_settle_opposed() {
+    let planar = moving(JointMotion::Planar { axis: FrameAxis::Z }, None, None);
+    let perpendicular = |id: &OccurrenceId| {
+        if id.as_str().ends_with("#a") {
+            return Some(Transform::identity());
+        }
+        Transform::affine([
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0, 0.0],
+        ])
+    };
+    assert_eq!(planar.opposed(perpendicular), None);
+}
