@@ -115,7 +115,7 @@ impl Projected {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct ItemRecords<'a> {
     pub(super) types: &'a [SegmentType],
     pub(super) removals: Option<&'a super::removed_occurrences::Options>,
@@ -758,7 +758,15 @@ mod tests {
             .unwrap()
         });
         let documents = crate::test_support::with_decode_context(|ctx| {
-            project(ctx, &stored, &scopes, &timelines, &[], &[], &mut Vec::new())
+            project(
+                ctx,
+                &stored,
+                &scopes,
+                &timelines,
+                ItemRecords::default(),
+                &[],
+                &mut Vec::new(),
+            )
         })
         .unwrap();
         for (index, prefix) in ["first@", "second@"].iter().enumerate() {

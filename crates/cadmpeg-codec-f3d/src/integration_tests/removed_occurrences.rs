@@ -254,6 +254,7 @@ fn selected_occurrences(ir: &CadIr) -> Option<Vec<cadmpeg_ir::ids::OccurrenceId>
     };
     Some(
         picks
+            .as_slice()
             .iter()
             .map(|pick| {
                 assert_eq!(pick.target, PickTarget::Component);

@@ -469,7 +469,7 @@ fn finalize_result(
             let scoped = merge::rescope(id, key).unwrap_or_else(|| id.to_owned());
             members.map(&scoped).unwrap_or(scoped)
         };
-        removed_occurrences.extend_mapped(&member.removed_occurrences, &map)?;
+        removed_occurrences.extend_mapped(&member.removed_occurrences, map)?;
         member_scope_histories.extend(
             member
                 .scope_histories

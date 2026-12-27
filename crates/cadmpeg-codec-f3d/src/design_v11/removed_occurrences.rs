@@ -103,6 +103,7 @@ mod tests {
             panic!("named picks")
         };
         let paths = picks
+            .as_slice()
             .iter()
             .map(|pick| {
                 let Some(PickContext::Occurrence(path)) = &pick.context else {
