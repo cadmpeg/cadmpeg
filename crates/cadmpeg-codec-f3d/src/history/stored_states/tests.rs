@@ -1302,7 +1302,6 @@ fn head_keys_select_by_ordinal_when_the_blob_reads_ordinals() {
             unconsumed: &BTreeSet::new(),
         };
         held.key_bodies(&body_keys)
-            .expect("each key selects one body")
             .get(&1)
             .map(|body| body.as_str().to_owned())
     };
@@ -1323,7 +1322,7 @@ fn a_head_key_that_names_two_bodies_selects_the_first() {
         unnamed: false,
         unconsumed: &BTreeSet::new(),
     };
-    let selected = held.key_bodies(&body_keys).expect("the head stays read");
+    let selected = held.key_bodies(&body_keys);
     assert_eq!(
         selected
             .iter()

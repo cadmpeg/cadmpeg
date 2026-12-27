@@ -1415,7 +1415,7 @@ fn push_body_map_bindings(
                     binding.asm_key,
                     selector_ordinal,
                 )
-                .unwrap_or_else(|two| Some(two.first))
+                .map(|found| found.value)
             };
             if let Some(body) = body {
                 let first = lowest.entry(body.clone()).or_insert(binding.asm_key);
