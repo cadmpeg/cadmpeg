@@ -360,6 +360,21 @@ const NEW_CLASS_WORD: u16 = 0xffff;
 
 const FIELD_WORD_CEILING: u16 = 0x100;
 
+/// The top bytes of an f64 whose magnitude lies between 2^-15 and 2^17, without the exponent's low bits.
+const VALUE_TOP_BYTES: [u8; 4] = [0x3f, 0x40, 0xbf, 0xc0];
+
+/// Whether the byte before `end` closes an f64 of ordinary magnitude with a full mantissa: the bytes of such a value
+/// can hold a class tag, and the exponent's byte then reads as a small field word.
+fn ends_stored_value(bytes: &[u8], end: usize) -> bool {
+    let Some(value) = end
+        .checked_sub(size_of::<f64>())
+        .and_then(|at| bytes.get(at..end))
+    else {
+        return false;
+    };
+    VALUE_TOP_BYTES.contains(&value[7]) && value[..5].iter().all(|&byte| byte != 0)
+}
+
 const MARK_RECORD_CLASS: &str = "moPMarkRecord_c";
 
 const TAG_LEN: usize = 2;
@@ -2156,7 +2171,7 @@ impl<'b> Reader<'b> {
             Word::String => true,
             Word::Tag => self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT)),
             word @ (Word::Small | Word::Data) => {
-                next < FIELD_WORD_CEILING
+                (next < FIELD_WORD_CEILING && !ends_stored_value(self.b, at + 2 * TAG_LEN - 1))
                     || (word == Word::Small && (class == MARK_RECORD_CLASS || counted))
                     || (counted
                         && class.ends_with(HOP_CLASS_SUFFIX)
