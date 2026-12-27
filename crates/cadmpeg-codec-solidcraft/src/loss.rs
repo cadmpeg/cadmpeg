@@ -430,6 +430,8 @@ mod tests {
                 "writer.history-step-fallback",
                 "writer.text-parameter-omitted",
                 "writer.spreadsheet-layout-omitted",
+                "writer.datum-omitted",
+                "writer.sketch-relation-omitted",
                 "writer.sketch-text-omitted",
                 "writer.sketch-joint-assumed",
                 "writer.presentation-feature-omitted",

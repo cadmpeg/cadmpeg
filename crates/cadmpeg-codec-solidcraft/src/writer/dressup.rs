@@ -10,6 +10,7 @@ use cadmpeg_ir::design::ops::dressup::{
     BlendControls, Chamfer, ChamferMeasure, ChamferSize, Fillet, FilletProfile, FilletSet,
     FilletSize,
 };
+use cadmpeg_ir::design::options::Targets;
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, PickDomain, Picks, Selection, SelectionRule,
 };
@@ -521,7 +522,12 @@ pub(super) fn hole(
     {
         return Err(refuse("hole options are unsupported"));
     }
-    let target = match super::body_ops::targets(lineage, value.targets.as_ref())?.as_deref() {
+    // A hole without a read target is in the only body, or it is refused below.
+    let stated = value.targets.as_ref().filter(|targets| {
+        !matches!(targets, Targets::Selected(body)
+            if body.at == Anchor::Input && body.picks == Picks::Unread)
+    });
+    let target = match super::body_ops::targets(lineage, stated)?.as_deref() {
         None => None,
         Some([body]) => Some(body.clone()),
         Some(_) => return Err(refuse("hole requires one target body")),
