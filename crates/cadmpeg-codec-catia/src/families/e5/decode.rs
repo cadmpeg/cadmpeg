@@ -279,7 +279,7 @@ pub(in crate::families) fn try_decode_e5(
             let (offset, tag, exactness) = if surface.is_unread() {
                 (None, "unread_carrier", Exactness::Inferred)
             } else {
-                (u64_from_index(surface.pos).into(), "analytic_surface", Exactness::ByteExact)
+                (Some(u64_from_index(surface.pos)), "analytic_surface", Exactness::ByteExact)
             };
             admitted!(annotate(&mut annotations, &id, "e5_0d_03", offset, tag, exactness));
             if let Err(error) = admission.charge() {
@@ -3422,12 +3422,12 @@ fn e5_profile_parameter(profile: &SolvedCurveGeometry, parameter: f64) -> Option
     e5_within(parameter, [*knots.first()?, *knots.last()?])
 }
 
-fn e5_profile_eval<'a, T, R>(
-    ctx: &'a cadmpeg_core::decode::DecodeContext<'a>,
+fn e5_profile_eval<'a, 'b, T, R>(
+    ctx: &'a cadmpeg_core::decode::DecodeContext<'b>,
     profile: &CurveGeometry,
     parameter: f64,
     eval: impl FnOnce(
-        &'a cadmpeg_core::decode::DecodeContext<'a>,
+        &'a cadmpeg_core::decode::DecodeContext<'b>,
         &CurveGeometry,
         f64,
     ) -> Result<T, cadmpeg_ir::eval::EvaluationFailure<R>>,
