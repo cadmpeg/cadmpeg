@@ -1987,8 +1987,7 @@ mod tests {
         };
         use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
         use cadmpeg_ir::geometry::{
-            Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry,
-            Surface, SurfaceGeometry,
+            Curve, CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
         };
         use cadmpeg_ir::ids::{
             CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProceduralCurveId, ShellId,

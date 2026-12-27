@@ -1835,22 +1835,22 @@ impl<'a> CarrierResolver<'a> {
                 };
                 let range = explicit_range.unwrap_or(line.range);
                 let (line, range) = line.increasing(range);
-                let chart_line = line.line();
-                if let Ok(pcurve) = cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
-                    cadmpeg_ir::math::Point2::from(chart_line.origin),
-                    cadmpeg_ir::math::Vector2::new(
-                        chart_line.direction[0],
-                        chart_line.direction[1],
-                    ),
-                ) {
-                    return lift_pcurve_to_3d(
-                        self.ctx,
-                        &PcurveGeometry::Line(pcurve),
-                        &support_geom,
-                        &support_chart,
-                        range,
-                        refusal,
-                    );
+                if let crate::families::chart_curve::ChartShape::Line { origin, direction } =
+                    line.shape
+                {
+                    if let Ok(pcurve) = cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
+                        cadmpeg_ir::math::Point2::from(origin),
+                        cadmpeg_ir::math::Point2::from(direction),
+                    ) {
+                        return lift_pcurve_to_3d(
+                            self.ctx,
+                            &PcurveGeometry::Line(pcurve),
+                            &support_geom,
+                            &support_chart,
+                            range,
+                            refusal,
+                        );
+                    }
                 }
                 lift_chart_curve_to_3d(
                     self.ctx,
@@ -2185,11 +2185,11 @@ impl AnalyticIsoline {
             match self.axis {
                 cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::U => (
                     cadmpeg_ir::math::Point2::new(self.fixed, varying_origin),
-                    cadmpeg_ir::math::Vector2::new(0.0, varying_dir),
+                    cadmpeg_ir::math::Point2::new(0.0, varying_dir),
                 ),
                 cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis::V => (
                     cadmpeg_ir::math::Point2::new(varying_origin, self.fixed),
-                    cadmpeg_ir::math::Vector2::new(varying_dir, 0.0),
+                    cadmpeg_ir::math::Point2::new(varying_dir, 0.0),
                 ),
             }
         };

@@ -1905,7 +1905,7 @@ fn merge_standard_population_outputs(
             remap: &remap,
             ctx,
         };
-        let mut staged_geometry = cadmpeg_ir::document::Geometry::default();
+        let mut staged_geometry = cadmpeg_ir::document::Topology::default();
         let mut staged_model = cadmpeg_ir::document::Model::default();
         let rewritten = staged_geometry
             .extend_rewritten(population.geometry, &mut rewriter)

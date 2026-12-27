@@ -83,12 +83,12 @@ fn merge_standard_population_outputs_keeps_good_and_isolates_collision() {
     use crate::families::FamilyOutput;
     use crate::loss::CatiaLossCode;
     use crate::nurbs::LaneRefusals;
-    use cadmpeg_ir::annotations::{AnnotationBuilder, Exactness};
+    use cadmpeg_ir::codec::DecodeBody;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::SurfaceId;
-    use cadmpeg_ir::report::decode::DecodeReport;
-    use cadmpeg_ir::unknown::UnknownRecords;
+    use cadmpeg_ir::report::decode::DecodeTransfer;
+    use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
     let make_pop = |surf_name: &str, prov_id: &str, prov_offset: u64, attached: usize| {
         let mut ir = CadIr::empty();
@@ -99,12 +99,12 @@ fn merge_standard_population_outputs_keeps_good_and_isolates_collision() {
         ));
         let mut builder = AnnotationBuilder::new();
         builder
-            .provenance(prov_id, "test", Some(prov_offset), None)
-            .expect("prov");
-        builder
-            .exactness(prov_id, Exactness::ByteExact)
-            .expect("exact");
-        let mut report = DecodeReport::empty(cadmpeg_core::decode::DecodeDepth::Design);
+            .annotate(prov_id, "test", Some(prov_offset), "", Exactness::ByteExact)
+            .expect("annotate");
+        let mut report = DecodeBody::new(DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        ));
         report
             .coverage
             .record(coverage::ATTACHED_STANDARD_TOPOLOGY_COUNT, attached);
@@ -118,7 +118,7 @@ fn merge_standard_population_outputs_keeps_good_and_isolates_collision() {
             ir,
             report,
             annotations: builder.build(),
-            unknowns: UnknownRecords::default(),
+            unknowns: Vec::new(),
             given_up: Vec::new(),
             admitted_model_entities: 5,
             face_families: FaceFamilies::default(),
@@ -127,27 +127,18 @@ fn merge_standard_population_outputs_keeps_good_and_isolates_collision() {
 
     let mut merged = make_pop("catia:standard:surf#0", "catia:standard:surf#0", 1, 1);
     let good = make_pop("catia:standard:surf#0", "catia:standard:surf#0", 2, 1);
-    // Collides with merged's un-rescoped shared provenance key "catia:shared:dup".
-    let mut bad = make_pop("catia:standard:surf#0", "catia:shared:dup", 3, 1);
-    let mut bad_builder = AnnotationBuilder::resume(bad.annotations);
-    bad_builder
-        .provenance("catia:standard:surf#0", "test", Some(3), None)
-        .expect("prov");
-    bad.annotations = bad_builder.build();
+    // Rescoping bad's "catia:standard:surf#0" under "population-2" collides with merged.
+    let bad = make_pop("catia:standard:surf#0", "catia:standard:surf#0", 3, 1);
     let mut merged_builder = AnnotationBuilder::resume(merged.annotations);
     merged_builder
-        .provenance("catia:shared:dup", "test", Some(10), None)
-        .expect("prov");
-    merged.annotations = merged_builder.build();
-    let mut bad_builder = AnnotationBuilder::resume(bad.annotations);
-    bad_builder
-        .provenance("catia:standard:population-2/surf#0", "test", Some(99), None)
-        .expect("prov");
-    bad.annotations = bad_builder.build();
-    let mut merged_builder = AnnotationBuilder::resume(merged.annotations);
-    merged_builder
-        .provenance("catia:standard:population-2/surf#0", "test", Some(98), None)
-        .expect("prov");
+        .annotate(
+            "catia:standard:population-2/surf#0",
+            "test",
+            Some(98),
+            "",
+            Exactness::ByteExact,
+        )
+        .expect("annotate");
     merged.annotations = merged_builder.build();
 
     let mut refusal = LaneRefusals::new();
