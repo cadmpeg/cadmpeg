@@ -43,10 +43,8 @@ mod tests;
 
 fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::Datum(Box::new(Datum {
-        element,
-        link: None,
         native_options,
-        source_settings: BTreeMap::default(),
+        ..Datum::new(element)
     }))
 }
 

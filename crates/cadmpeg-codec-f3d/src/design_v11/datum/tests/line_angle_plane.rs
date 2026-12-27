@@ -139,11 +139,10 @@ fn compact_plane(
         .records
         .design_sketch_placements
         .push(sketch_placement);
-    document.sketches.records.push(Sketch {
-        id: sketch.clone(),
-        owner: sketch_owner,
-        name: None,
-        plane: SketchPlane::Placed(Box::new(cadmpeg_ir::design::construction::Construction {
+    document.sketches.records.push(Sketch::new(
+        sketch.clone(),
+        sketch_owner,
+        SketchPlane::Placed(Box::new(cadmpeg_ir::design::construction::Construction {
             inputs: Vec::new(),
             after: Vec::new(),
             solution: None,
@@ -155,16 +154,8 @@ fn compact_plane(
             ),
             resolved_in: BTreeMap::default(),
         })),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: cadmpeg_ir::design::evaluation::EvaluationStatus::Current,
-        },
-        loops: Vec::new(),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: None,
-    });
+        SketchSolve::new(cadmpeg_ir::design::evaluation::EvaluationStatus::Current),
+    ));
     let native_curve = "f3d:Design/BulkStream.dat:sketch-curve-identity#1".to_owned();
     document
         .records
@@ -192,16 +183,13 @@ fn compact_plane(
             fixed: Some(false),
         });
     document.sketches.entities.push(SketchEntity {
-        id: SketchEntityId::mint("f3d:model:sketch-entity#11".to_owned()).unwrap(),
-        sketch,
-        definition: curve,
-        roles: Vec::new(),
         construction: Some(false),
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
         native_ref: cadmpeg_ir::native::native_record_id(native_curve),
+        ..SketchEntity::new(
+            SketchEntityId::mint("f3d:model:sketch-entity#11".to_owned()).unwrap(),
+            sketch,
+            curve,
+        )
     });
     document = document.parameter(
         "RotateAngle",

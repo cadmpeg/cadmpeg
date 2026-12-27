@@ -116,15 +116,14 @@ pub(super) fn move_faces(
             source,
         );
     }
-    FeatureOperation::MoveFaces(Box::new(MoveFaces {
+    FeatureOperation::MoveFaces(Box::new(MoveFaces::new(
         faces,
-        transformation: Transformation {
+        Transformation {
             steps: vec![step],
             resolved,
+            ..Transformation::new()
         },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    )))
 }
 
 fn marked(stored: &DesignMoveOperation, record: u32) -> bool {

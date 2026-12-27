@@ -219,18 +219,11 @@ impl<'a> Points<'a> {
         let point = SketchEntityId::mint(format!("{origin}:point"))
             .ok()
             .filter(|id| !self.contains(id))?;
-        entities.push(SketchEntity {
-            id: point.clone(),
-            sketch: sketch.clone(),
-            definition: EntityDefinition::Free(PlanarCurve::Point(FinitePoint2::ZERO)),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
-        });
+        entities.push(SketchEntity::new(
+            point.clone(),
+            sketch.clone(),
+            EntityDefinition::Free(PlanarCurve::Point(FinitePoint2::ZERO)),
+        ));
         self.held = Some(point.clone());
         let coincident = SketchRelation::Coincident {
             a: Operand::Entity(point.clone()),

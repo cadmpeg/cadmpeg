@@ -209,14 +209,10 @@ pub(super) fn emboss(
     source.unstated("the mapping");
     source.unread.push("the target bodies");
     FeatureOperation::Emboss(Box::new(Emboss {
-        profile,
-        effect,
         face: Some(face),
-        mapping: None,
-        direction: None,
         targets: Some(Targets::unread(Anchor::Input)),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Emboss::new(profile, effect)
     }))
 }
 

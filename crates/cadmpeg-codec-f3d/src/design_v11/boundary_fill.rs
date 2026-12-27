@@ -56,10 +56,7 @@ pub(super) fn boundary_fill(
             }
         });
     FeatureOperation::BoundaryFill(Box::new(BoundaryFill {
-        tools,
         cells,
-        regions: None,
-        cap_planar: None,
         merge: operands.map(|_| Dimension::Literal(true)),
         tools_after,
         boolean: boolean.map(|op| match op {
@@ -69,8 +66,7 @@ pub(super) fn boundary_fill(
             },
             None => Boolean::NewBody,
         }),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..BoundaryFill::new(tools)
     }))
 }
 

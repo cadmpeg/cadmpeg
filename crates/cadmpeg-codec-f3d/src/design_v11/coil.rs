@@ -108,25 +108,22 @@ pub(super) fn coil(stored: &DesignCoilScope, source: &mut Source<'_>) -> Feature
     }
     let (shape, reversed) = shape(source);
     let helix = Helix {
-        placement: placement(stored, reversed, source),
         start: Some(HelixStart::Radius {
             radius: diameter.map(|id| RadialDimension::Diameter(Dimension::Parameter(id))),
             angle: None,
         }),
-        shape,
         hand,
+        ..Helix::new(placement(stored, reversed, source), shape)
     };
     let output = result(source);
-    FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
-        section: HelicalSection::Generated {
+    FeatureOperation::HelicalSweep(Box::new(HelicalSweep::new(
+        HelicalSection::Generated {
             shape: section,
             placement: section_placement,
         },
         helix,
         output,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    )))
 }
 
 fn placement(
@@ -328,7 +325,7 @@ fn result(source: &mut Source<'_>) -> SolidOutput {
         source.unstated("the result operation");
         return SolidOutput {
             body: Some(BodyForm::Solid),
-            boolean: None,
+            ..SolidOutput::new()
         };
     };
     let groups = source.read.groups(scope).iter().copied().filter(|group| {

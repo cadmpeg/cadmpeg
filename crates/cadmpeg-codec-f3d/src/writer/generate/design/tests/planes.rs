@@ -291,19 +291,16 @@ fn a_sketch_parallel_to_an_origin_plane_is_written_on_an_offset_construction_pla
 fn sketches_share_a_plane_only_where_the_source_names_the_same_support() {
     let datum = feature(
         "plane1",
-        FeatureOperation::Datum(Box::new(Datum {
-            element: DatumElement::Plane(Construction::<kinds::Plane> {
-                inputs: vec![unread()],
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: None,
-                resolved_in: std::collections::BTreeMap::new(),
-            }),
-            link: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
+        FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Plane(Construction::<
+            kinds::Plane,
+        > {
+            inputs: vec![unread()],
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved: None,
+            resolved_in: std::collections::BTreeMap::new(),
+        })))),
     );
     let on_datum = || {
         picked(PickTarget::Datum {

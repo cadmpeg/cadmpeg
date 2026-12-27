@@ -27,17 +27,12 @@ const TOLERANCE: f64 = 1e-9;
 
 pub(super) fn configuration(name: &str) -> DesignConfiguration {
     DesignConfiguration {
-        id: ConfigurationId::mint(format!("test:design:configuration#{name}")).unwrap(),
-        scope: root(),
-        position: None,
         name: cadmpeg_core::text::NonBlankString::new(name.to_owned()),
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(
+            ConfigurationId::mint(format!("test:design:configuration#{name}")).unwrap(),
+            root(),
+            Overrides::default(),
+        )
     }
 }
 
@@ -215,10 +210,7 @@ fn fusion_arithmetic_in_configuration_cells_uses_the_rows_operands() {
         Expression::Neutral(Neutral(
             parse(
                 "max($0 - 1[mm], sqrt(2[mm]^2))",
-                &[ParameterRef {
-                    target: RefTarget::Parameter(width),
-                    through: None,
-                }],
+                &[ParameterRef::new(RefTarget::Parameter(width))],
                 &[],
             )
             .unwrap(),
@@ -235,7 +227,7 @@ fn fusion_arithmetic_in_configuration_cells_uses_the_rows_operands() {
             parameter_id("depth"),
             ParameterOverride {
                 expression: Some(formula(parameter_id("width"))),
-                value: None,
+                ..ParameterOverride::new()
             },
         );
     }
@@ -281,6 +273,7 @@ fn a_timeline_parameter_reference_remains_an_expression_in_design_and_cells() {
             value: Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
                 crate::test_support::real(9.0),
             )),
+            ..ParameterOverride::new()
         },
     );
     let (report, decoded) = write(&ir);
@@ -355,7 +348,7 @@ fn decoded_with_a_sketch_column() -> CadIr {
         sketch,
         FeatureStateOverride {
             suppressed: Some(true),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
     let (_, mut decoded) = write(&ir);
@@ -416,7 +409,7 @@ fn state_in_active(ir: &mut CadIr, sketch: FeatureId, suppressed: bool) {
         sketch,
         FeatureStateOverride {
             suppressed: Some(suppressed),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
 }
