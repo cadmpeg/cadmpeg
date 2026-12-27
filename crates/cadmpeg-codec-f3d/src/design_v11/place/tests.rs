@@ -600,22 +600,34 @@ fn a_mirror_step_states_its_seed_its_plane_and_its_result() {
     }
 }
 
-/// The component that holds seed and copy is turned by 90 degrees about z and
-/// stands at x = 30 mm in the component of the feature.
+/// The component that holds seed and copy has two occurrences. The second is
+/// turned by 90 degrees about z and stands at x = 30 mm in the component of the
+/// feature. The path of the seed names it.
 #[test]
 fn a_mirror_in_a_placed_component_states_its_plane_in_the_component_of_the_feature() {
-    let mut document =
-        Document::new([mirror_step(Some("c"), "d", [-1.0, 1.0, -1.0], 8.0)]).occurrences(&["a"]);
+    use super::super::body::tests::picks;
+    use cadmpeg_f3d_native::records::feature::scope::DesignScopePayloadMut;
+    use cadmpeg_f3d_native::records::mesh::DesignOccurrenceKey;
+    use cadmpeg_ir::design::selection::PickContext;
+    let mut step = mirror_step(Some("3"), "4", [-1.0, 1.0, -1.0], 8.0);
+    if let DesignScopePayloadMut::DerivedInstance(Some(stored)) = step.payload_mut() {
+        stored.component_mirror.as_mut().unwrap().seed_path = ["2", "3"]
+            .map(|key| DesignOccurrenceKey::try_from(key.to_owned()).unwrap())
+            .to_vec();
+    }
+    let mut document = Document::new([step]).occurrences(&["1", "2"]);
     let holder = ProductDefinitionId::mint("f3d:model:component#holder").unwrap();
     let part = ProductDefinitionId::mint("f3d:model:component#part").unwrap();
-    document.occurrences[0].prototype = holder.clone();
-    document.occurrences[0].transform = Transform::affine([
+    for placed in &mut document.occurrences {
+        placed.prototype = holder.clone();
+    }
+    document.occurrences[1].transform = Transform::affine([
         [0.0, -1.0, 0.0, 30.0],
         [1.0, 0.0, 0.0, 0.0],
         [0.0, 0.0, 1.0, 0.0],
     ]);
     let mut definition = ProductDefinition::new(holder, Storage::Embedded);
-    for key in ["c", "d"] {
+    for key in ["3", "4"] {
         definition.occurrences.push(occurrence(key));
         document
             .occurrences
@@ -634,6 +646,15 @@ fn a_mirror_in_a_placed_component_states_its_plane_in_the_component_of_the_featu
     let FeatureOperation::MirrorComponents(mirror) = stated.operation else {
         panic!("expected a component mirror")
     };
+    let [seed] = picks(&mirror.seeds) else {
+        panic!("one seed")
+    };
+    assert_eq!(
+        seed.context,
+        Some(PickContext::Occurrence(
+            [occurrence("2"), occurrence("3")].into_iter().collect()
+        ))
+    );
     let plane = mirror.plane.resolved.expect("the mirror plane");
     assert_eq!(
         plane.origin.get(),

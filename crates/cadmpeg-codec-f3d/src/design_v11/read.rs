@@ -26,7 +26,7 @@ use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, MemberOrder, Members, NativeOwner, OccurrencePath, OrderedSelection,
     PickContext, PickDomain, PickResolution, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm,
-    Selection, SelectionRule, UnresolvedPick, Witness,
+    Selection, SelectionRule, StepRef, UnresolvedPick, Witness,
 };
 use cadmpeg_ir::geometry::{InlineCurve, InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
@@ -78,7 +78,7 @@ use cadmpeg_f3d_native::records::feature::swept_selection::{
 };
 use cadmpeg_f3d_native::records::feature::thread::DesignThreadConstruction;
 use cadmpeg_f3d_native::records::inline_mesh::DesignInlineMesh;
-use cadmpeg_f3d_native::records::mesh::DesignMeshBody;
+use cadmpeg_f3d_native::records::mesh::{DesignMeshBody, DesignOccurrenceKey};
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 use cadmpeg_f3d_native::records::placement_construction::DesignPlacementConstruction;
 use cadmpeg_f3d_native::records::sheet_metal_settings::DesignSheetMetalSettings;
@@ -1752,27 +1752,40 @@ impl<'a> Read<'a> {
         occurrence: &OccurrenceId,
         component: Option<&ProductDefinitionId>,
     ) -> Option<Picked> {
-        Some(Picked {
-            target: PickTarget::Component,
-            context: Some(PickContext::Occurrence(self.path(occurrence, component)?)),
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        })
+        self.path(occurrence, component).map(component_pick)
     }
 
-    /// The placement of the component that contains `occurrence` in the
-    /// component `component` of a feature.
-    pub(super) fn holder_placement(
+    /// The pick of the component `occurrence` in a feature of `component`, and
+    /// the placement there of the component that contains it. The occurrence
+    /// keys `keys` lead to it and tell the placements of its container apart.
+    pub(super) fn held_component(
         &self,
+        keys: &[DesignOccurrenceKey],
         occurrence: &OccurrenceId,
         component: Option<&'a ProductDefinitionId>,
-    ) -> Option<cadmpeg_ir::transform::Transform> {
-        self.scope
-            .places
-            .holder_placement(occurrence, component.unwrap_or(self.scope.definition))
+    ) -> Option<(Picked, Option<Transform>)> {
+        let Scope {
+            definition, places, ..
+        } = self.scope;
+        let owner = component.unwrap_or(definition);
+        let last = StepRef::Occurrence(occurrence.clone());
+        let named = (0..keys.len()).find_map(|from| {
+            let keys = keys.get(from..)?;
+            let (_, above) = keys.split_last()?;
+            let named = places.named(keys, owner)?;
+            if named.path.0.last()?.occurrence != last {
+                return None;
+            }
+            Some((named.path, places.named(above, owner)?.placement))
+        });
+        let (path, placement) = match named {
+            Some(named) => named,
+            None => (
+                places.path(occurrence, owner)?,
+                places.holder_placement(occurrence, owner),
+            ),
+        };
+        Some((component_pick(path), placement))
     }
 
     pub(super) fn datum(&self, plane: &DesignParameterScope) -> Option<Picked> {
@@ -3469,6 +3482,18 @@ fn definition_component_uuid(id: &ProductDefinitionId) -> Option<String> {
     let (prefix, uuid) = trimmed.rsplit_once("model:component#")?;
     let valid_prefix = prefix.is_empty() || prefix.ends_with([':', '@', '/']);
     (valid_prefix && !uuid.is_empty() && !uuid.contains('/')).then(|| uuid.to_ascii_lowercase())
+}
+
+fn component_pick(path: OccurrencePath) -> Picked {
+    Picked {
+        target: PickTarget::Component,
+        context: Some(PickContext::Occurrence(path)),
+        native: None,
+        domain: None,
+        witness: None,
+        resolved: None,
+        resolution: None,
+    }
 }
 
 fn principal(entity: OriginEntity) -> PickTarget {

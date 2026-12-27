@@ -555,7 +555,11 @@ fn mirror(
         return None;
     }
     let seed_occurrence = placed.mirror_seed.as_ref()?;
-    let Some(seed) = source.read.component(seed_occurrence, source.component) else {
+    let Some((seed, holder)) =
+        source
+            .read
+            .held_component(&step.seed_path, seed_occurrence, source.component)
+    else {
         source.unread.push(SEED);
         return None;
     };
@@ -564,9 +568,6 @@ fn mirror(
         .as_ref()
         .and_then(|plane| Frame::from(plane.placement).plane(&source.read.tolerances))
         .filter(|plane| mirrors(construction, plane));
-    let holder = source
-        .read
-        .holder_placement(seed_occurrence, source.component);
     let moved = holder != Some(Transform::identity());
     let confirmed = framed
         .as_ref()
