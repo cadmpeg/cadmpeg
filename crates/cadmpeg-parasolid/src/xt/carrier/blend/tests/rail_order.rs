@@ -441,9 +441,9 @@ fn a_spine_row_that_misses_the_ball_is_no_contact() {
 }
 
 #[test]
-fn a_spine_row_off_the_ball_by_less_than_the_spine_tolerance_gives_way_to_the_solved_contact() {
+fn a_spine_row_on_the_ball_within_the_spine_tolerance_is_the_contact() {
     let contact = second_contact(&blend_with_a_spine_row(2.5));
-    assert!(contact.distance(Point3::new(RADIUS, 0.0, 1.0)) < 1.0e-9);
+    assert!(contact.distance(Point3::new(2.5, 0.0, 1.0)) < 1.0e-9);
 }
 
 /// A blend whose supports meet the ball ten degrees apart, in rail order, on a
