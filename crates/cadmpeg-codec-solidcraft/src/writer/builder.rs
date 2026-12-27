@@ -31,7 +31,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NameKind, TopoName};
 use cadmpeg_ir::design::ops::body::Retention;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
-use cadmpeg_ir::design::ops::shared::{RadialDimension, ToolDisposition};
+use cadmpeg_ir::design::ops::shared::{JointKind, RadialDimension, ToolDisposition};
 use cadmpeg_ir::design::ops::swept::PrimitiveShape;
 use cadmpeg_ir::design::options::{Boolean, Targets};
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
@@ -685,6 +685,7 @@ struct BuiltDocument {
     sketches: std::collections::BTreeSet<cadmpeg_ir::design::ids::SketchId>,
     omissions: Omissions,
     appearances: ArenaDisposition,
+    records: super::records::Coverage,
     losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     lowering: LoweringReport,
 }
@@ -1084,7 +1085,33 @@ fn serialize_features(
                 }
                 return super::body_ops::motion(&mut lowered.lineage, transform, item.id, &feature, item.feature.name.as_deref().unwrap_or("Move"), item.suppressed);
             }
-            let record = if let FeatureOperation::Extrude(extrude) =
+            let head = |fallback: &str| {
+                let name = item.feature.name.as_deref().unwrap_or(fallback);
+                json!({"id": item.id, "name": name, "suppressed": item.suppressed})
+            };
+            if let FeatureOperation::PlateJoint(joint) = &item.feature.definition.operation {
+                let (record, bodies) =
+                    super::fabrication::plate_joint(&lowered.lineage, joint, head("Plate joint"))?;
+                if !item.suppressed {
+                    for body in &bodies {
+                        lowered.lineage.require_body(body)?;
+                    }
+                    lowered
+                        .lineage
+                        .feature_targets
+                        .insert(item.feature.id.clone(), bodies);
+                }
+                return Ok(record);
+            }
+            let record = if let FeatureOperation::CellField(field) =
+                &item.feature.definition.operation
+            {
+                super::fabrication::cell_field(ir, &lowered.lineage, field, head("Cell grid"))?
+            } else if let FeatureOperation::LivingHinge(hinge) =
+                &item.feature.definition.operation
+            {
+                super::fabrication::living_hinge(ir, &lowered.lineage, hinge, head("Living hinge"))?
+            } else if let FeatureOperation::Extrude(extrude) =
                 &item.feature.definition.operation
             {
                 super::extrude::record(
@@ -2118,6 +2145,9 @@ fn build_document(
             omitted.insert(item.feature.id.clone());
         }
         if let FeatureOperation::Joint(joint) = &item.feature.definition.operation {
+            if matches!(joint.kind, JointKind::Coupling { .. }) {
+                continue;
+            }
             let name = item.feature.name.as_deref().unwrap_or("Joint");
             let (mut record, loss) =
                 super::assembly::joint_record(joint, item.id, name, &assembly, |id| {
@@ -2305,6 +2335,39 @@ fn build_document(
     if !joints.is_empty() {
         document["assembly"] = json!({"joints": joints});
     }
+    let mut record_losses = Vec::new();
+    let coverage = {
+        let written = super::records::Written {
+            ir,
+            lineage: &lowered.lineage,
+            assembly: &assembly,
+            features: timeline
+                .emitted
+                .keys()
+                .chain(joint_targets.keys())
+                .collect(),
+        };
+        let couplings = lowered.features.iter().filter_map(|item| {
+            let FeatureOperation::Joint(joint) = &item.feature.definition.operation else {
+                return None;
+            };
+            let coupling = matches!(joint.kind, JointKind::Coupling { .. })
+                && !write.suppressed.contains(&item.feature.id);
+            coupling.then_some((&item.feature.id, &**joint, item.suppressed))
+        });
+        let (coverage, links) = super::records::write(
+            &written,
+            &joints,
+            couplings,
+            &mut document,
+            &mut record_losses,
+        );
+        for link in links {
+            joint_targets.entry(link).or_default();
+        }
+        coverage
+    };
+    lowered.lineage.losses.get_mut().extend(record_losses);
     let imports = (timeline.frozen_imports, timeline.stored_imports);
     let feature_outcomes = (!lowered.features.is_empty() && imports != (0, 0)).then(|| {
         let live = lowered.features[timeline.cut..]
@@ -2352,6 +2415,7 @@ fn build_document(
                 .collect(),
         },
         appearances: appearances.coverage,
+        records: coverage,
         losses,
         lowering,
     })
@@ -2592,6 +2656,7 @@ fn coverage(
     omissions: &Omissions,
     assembly_written: bool,
     appearances: ArenaDisposition,
+    records: super::records::Coverage,
 ) -> ArenaDispositions {
     use ArenaDisposition::{Omitted, Reported, Written};
     let represented = |id: &cadmpeg_ir::design::ids::SketchId| {
@@ -2643,13 +2708,14 @@ fn coverage(
         drawings: Omitted,
         tessellations: Omitted,
         point_clouds: Omitted,
+        saved_views: records.saved_views,
         appearances,
         appearance_bindings: appearances,
         attributes: Omitted,
         pmi: Omitted,
         presentation_layers: Omitted,
-        physical_materials: Omitted,
-        mass_properties: Omitted,
+        physical_materials: records.physical_materials,
+        mass_properties: records.mass_properties,
         rigid_bodies: Omitted,
         colliders: Omitted,
         articulations: Omitted,
@@ -2690,6 +2756,12 @@ fn coverage(
             } else {
                 Omitted
             },
+            welds: records.welds,
+            cable_routes: records.cable_routes,
+            configuration_rules: records.configuration_rules,
+            motion_studies: records.motion_studies,
+            motion_traces: records.motion_traces,
+            contact_sets: records.contact_sets,
             ..DesignArenaDispositions::uniform(Omitted)
         },
         process: ProcessArenaDispositions::uniform(Omitted),
@@ -2773,6 +2845,7 @@ pub(super) fn write(
         sketches,
         omissions,
         appearances,
+        records,
         losses,
         lowering,
     } = build_document(ctx, input.ir, encoding, step_exporter)?;
@@ -2806,6 +2879,7 @@ pub(super) fn write(
             &omissions,
             document.get("components").is_some() || document.get("occurrences").is_some(),
             appearances,
+            records,
         )),
         NativeDispositions::dropped("is not written by SolidCraft generation"),
     );

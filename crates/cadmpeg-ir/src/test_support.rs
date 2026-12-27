@@ -89,6 +89,7 @@ pub mod pmi;
 pub mod presentation;
 pub mod process;
 pub mod round_trip;
+pub mod scope_records;
 pub mod stand_ins;
 #[cfg(test)]
 pub(crate) mod sweep;

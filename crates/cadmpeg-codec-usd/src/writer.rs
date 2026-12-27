@@ -113,6 +113,7 @@ const COVERAGE: ArenaDispositions = {
         drawings: Reported,
         tessellations: Reported,
         point_clouds: Omitted,
+        saved_views: Omitted,
         appearances: Reported,
         appearance_bindings: Reported,
         attributes: Reported,

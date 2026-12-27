@@ -15,12 +15,14 @@ use crate::ids::{
     ArticulationId, BodyId, ColliderId, MassPropertiesId, OccurrenceId, PhysicalMaterialId,
     PhysicsSceneId, ProductDefinitionId, RigidBodyId,
 };
+use crate::physics::material_data::MaterialData;
 use crate::references::InstanceTarget;
 use crate::scalar::{NonNegativeReal, PositiveReal};
 use crate::transform::Transform;
 use crate::units::UnitVector3;
 use crate::units::{FinitePoint3, FiniteVector3};
 
+pub mod material_data;
 pub mod solver;
 
 /// The model entity that a physical record describes.
@@ -89,6 +91,13 @@ pub struct PhysicalMaterial {
         deserialize_with = "deserialize_restitution"
     )]
     pub restitution: Option<NonNegativeReal>,
+    /// Engineering data of the material.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_data"
+    )]
+    pub data: Option<Box<MaterialData>>,
 }
 
 entity_schema!(PhysicalMaterial, PhysicalMaterial);
@@ -371,6 +380,7 @@ entity_schema!(PhysicsScene, PhysicsScene);
 #[cfg(test)]
 mod tests;
 
+cadmpeg_core::named_optional_field!(deserialize_data<T>, T, "data");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_density, PositiveReal, "density");
 cadmpeg_core::named_optional_field!(
