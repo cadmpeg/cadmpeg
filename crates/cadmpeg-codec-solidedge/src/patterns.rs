@@ -644,7 +644,10 @@ fn read_smart_pattern(
     match carrier_seed_list(group, smart.name_end, FAST_PATTERN_SEED_LAYOUT) {
         CarrierSeedList::Absent => {}
         CarrierSeedList::Seeds(ids) if ids == smart.seeds => {}
-        _ => return Err("the smart pattern seed lists do not read or differ".to_owned()),
+        _ => losses.push(SolidEdgeLossCode::FeaturePatternSeedsAssumed.note(format!(
+            "smart pattern {:#x}: the seed list after its function name does not read or differs; the seed list of the group entries is assumed",
+            group.id
+        ))),
     }
     let driver_id = slot(group, smart.name_end, smart_pattern_driver::DRIVER)
         .map_err(|reason| format!("smart pattern driver slot at name end + 68: {reason}"))?;

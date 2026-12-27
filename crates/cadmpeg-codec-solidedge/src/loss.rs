@@ -137,6 +137,7 @@ pub(crate) enum SolidEdgeLossCode {
     FacePatternCopyUnstated,
     FeaturePatternUnread,
     FeaturePatternOccurrencesUnread,
+    FeaturePatternSeedsAssumed,
     FeatureConstructionOffsetAssumed,
     FeatureConstructionOffsetUnread,
     FeatureConstructionExtrudeAssumed,
@@ -687,6 +688,10 @@ impl SolidEdgeLossCode {
             Self::FeaturePatternOccurrencesUnread => (
                 "feature.pattern-occurrences-unread",
                 LossTaxonomy::RecordNotTyped,
+            ),
+            Self::FeaturePatternSeedsAssumed => (
+                "feature.pattern-seeds-assumed",
+                LossTaxonomy::DecodeDiagnostic,
             ),
             Self::FeaturePatternUnread => ("feature.pattern-unread", LossTaxonomy::RecordNotTyped),
             Self::AssemblyOccurrenceOrderAssumed => (

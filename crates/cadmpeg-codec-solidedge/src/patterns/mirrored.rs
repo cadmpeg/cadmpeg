@@ -99,7 +99,7 @@ pub(super) fn read(
             return Err("the pattern copy seed list does not read".to_owned());
         };
         if starts.iter().all(|id| copies.contains(id)) {
-            let read = read_pattern(seeds, &source_object, &source, losses);
+            let read = read_pattern(seeds, &source_object, &source, &mut Vec::new());
             if !read.as_ref().is_ok_and(|read| {
                 matches!(&read.operation, FeatureOperation::Pattern(pat) if matches!(pat.layout, PatternLayout::Linear(_)))
                     && read.normal.as_raw().dot(*value.normal.as_raw()).abs() <= EPS_MIRROR_PARALLEL

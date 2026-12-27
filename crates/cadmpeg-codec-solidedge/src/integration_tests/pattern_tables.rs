@@ -507,7 +507,6 @@ fn pattern_tables_smart_group_refusals() {
         ([3, 1], vec![0, 2, 1], vec![10, 13], vec![10, 13]),
         ([4, 1], vec![0, 0, 1, 1], vec![10, 13], vec![10, 13]),
         ([3, 1], vec![0, 0, 1], vec![], vec![]),
-        ([3, 1], vec![0, 0, 1], vec![10, 13], vec![13, 10]),
         ([0, 1], vec![], vec![10, 13], vec![10, 13]),
     ] {
         let mut objects = smart_objects(Some(&SKIPPED));
@@ -768,7 +767,6 @@ fn pattern_tables_smart_record_bounds_and_seed_refusals() {
         "empty-name",
         "huge-name",
         "truncated-name",
-        "huge-seed-count",
         "missing-seed",
         "self-seed",
         "unlisted-seed",
@@ -785,14 +783,6 @@ fn pattern_tables_smart_record_bounds_and_seed_refusals() {
             "empty-name" => body[48..52].copy_from_slice(&0_u32.to_le_bytes()),
             "huge-name" => body[48..52].copy_from_slice(&u32::MAX.to_le_bytes()),
             "truncated-name" => body[48..52].copy_from_slice(&100_000_u32.to_le_bytes()),
-            "huge-seed-count" => {
-                let end = body
-                    .windows(b"JMSmartPatternFunction\0".len())
-                    .position(|bytes| bytes == b"JMSmartPatternFunction\0")
-                    .unwrap()
-                    + b"JMSmartPatternFunction\0".len();
-                body[end + 120..end + 124].copy_from_slice(&u32::MAX.to_le_bytes());
-            }
             "missing-seed" => *body = smart_body([3, 1], &[0, 0, 1], &[999], &[(30, 2)]),
             "self-seed" => *body = smart_body([3, 1], &[0, 0, 1], &[11], &[(30, 2)]),
             "unlisted-seed" => *body = smart_body([3, 1], &[0, 0, 1], &[40], &[(30, 2)]),
@@ -808,6 +798,36 @@ fn pattern_tables_smart_record_bounds_and_seed_refusals() {
             has_loss(&result, SolidEdgeLossCode::FeaturePatternUnread),
             "{case}"
         );
+    }
+}
+
+#[test]
+fn pattern_tables_an_unread_second_seed_list_keeps_the_group_seeds() {
+    for damage in [false, true] {
+        let mut objects = smart_objects(Some(&SKIPPED));
+        let mut body = smart_body([3, 1], &[0, 0, 1], &[10, 13], &[(30, 2)]);
+        let name = b"JMSmartPatternFunction\0";
+        let end = body
+            .windows(name.len())
+            .position(|bytes| bytes == name)
+            .unwrap()
+            + name.len();
+        seed_list(&mut body, end, &[13, 10]);
+        if damage {
+            body[end + 120..end + 124].copy_from_slice(&u32::MAX.to_le_bytes());
+        }
+        objects
+            .iter_mut()
+            .find(|object| object.id == 11)
+            .unwrap()
+            .body = body;
+        let result = decode(table_document(objects, &[10, 13, 11]));
+        assert_eq!(seeds(pattern(&result, 11)).len(), 2);
+        assert!(has_loss(
+            &result,
+            SolidEdgeLossCode::FeaturePatternSeedsAssumed
+        ));
+        assert!(!has_loss(&result, SolidEdgeLossCode::FeaturePatternUnread));
     }
 }
 

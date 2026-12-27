@@ -2612,8 +2612,9 @@ as in §8.2. When the driver is a `CLSID_JMPattern3dCurve`, or when the counts d
 unresolved with `feature.pattern-unread`. See DR-4525.
 
 The group can store the fast-pattern seed list (§8.1) after its function name.
-When present, this list must equal the earlier list in stored order. An empty,
-malformed, or different seed list leaves the group unresolved. The decoder takes
+When present, this list equals the earlier list in stored order. For an empty,
+malformed, or different list, the decoder assumes the earlier list and charges
+`feature.pattern-seeds-assumed`. The decoder takes
 suppression from the pattern-2d occurrence table. When that table does not read,
 it uses the group entries when both run counts agree. A different distribution
 of the same total count keeps the layout and reports
