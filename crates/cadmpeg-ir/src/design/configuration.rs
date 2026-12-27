@@ -166,13 +166,15 @@ impl<'a> ConfigurationChain<'a> {
 /// What the overrides that apply where a parameter is read state, beyond the
 /// parameters they state (§5.13).
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Stated {
+#[doc(hidden)]
+pub struct Stated {
     pub(crate) anything: bool,
     pub(crate) occurrences: bool,
 }
 
 impl Stated {
-    pub(crate) fn of(chain: &[&DesignConfiguration]) -> Self {
+    #[doc(hidden)]
+    pub fn of(chain: &[&DesignConfiguration]) -> Self {
         Self {
             anything: !chain.iter().all(|level| level.states_nothing()),
             occurrences: chain
@@ -257,7 +259,8 @@ fn own_reads<'a>(
 /// does not resolve or print does not let the value hold.
 ///
 /// The definition of each parameter is read once.
-pub(crate) struct ParameterCaches<'a, 'f> {
+#[doc(hidden)]
+pub struct ParameterCaches<'a, 'f> {
     stated: Stated,
     stating: &'f dyn Fn(&ParameterId) -> Option<&'a ParameterOverride>,
     parameter: &'f dyn Fn(&ParameterId) -> Option<&'a DesignParameter>,
@@ -266,7 +269,8 @@ pub(crate) struct ParameterCaches<'a, 'f> {
 }
 
 impl<'a, 'f> ParameterCaches<'a, 'f> {
-    pub(crate) fn new(
+    #[doc(hidden)]
+    pub fn new(
         stated: Stated,
         stating: &'f dyn Fn(&ParameterId) -> Option<&'a ParameterOverride>,
         parameter: &'f dyn Fn(&ParameterId) -> Option<&'a DesignParameter>,
@@ -281,7 +285,8 @@ impl<'a, 'f> ParameterCaches<'a, 'f> {
         }
     }
 
-    pub(crate) fn of(&mut self, record: &'a DesignParameter) -> Option<&'a ParameterValue> {
+    #[doc(hidden)]
+    pub fn of(&mut self, record: &'a DesignParameter) -> Option<&'a ParameterValue> {
         match (self.stating)(&record.id) {
             Some(entry) => entry.value.as_ref(),
             None => record.value.as_ref().filter(|_| self.hold(&record.id)),
@@ -675,7 +680,8 @@ pub struct Arrangement {
 arena_record!(Arrangement, DesignArrangement, id);
 
 impl Arrangement {
-    pub(crate) fn replaces(&self, other: &Self) -> bool {
+    #[doc(hidden)]
+    pub fn replaces(&self, other: &Self) -> bool {
         self.kind.is_some() && self.kind == other.kind
     }
 }

@@ -20,7 +20,7 @@ use crate::reader::Cursor;
 mod state;
 
 // resource-cap: MAX_SELECTOR_GENERATORS = 1
-const MAX_SELECTOR_GENERATORS: usize = 5;
+const MAX_SELECTOR_GENERATORS: usize = 32;
 
 /// The identity of an edge selector in its segment: the record ordinal of the
 /// edge item that owns it, and its own source index.

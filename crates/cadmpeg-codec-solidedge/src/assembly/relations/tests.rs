@@ -901,7 +901,7 @@ fn jasm_ref_plane_planar_relation_emits_typed_joint_and_refuses_bad_header() {
             Dimension::Literal(true)
         )]
     );
-    let report = cadmpeg_ir::validate::validate_neutral(ok.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(ok.ir()).unwrap();
     assert!(
         !report
             .findings
@@ -980,7 +980,7 @@ fn parallel_offset_axial_relation_emits_distance_joint_and_refuses_mismatched_or
         panic!("expected Distance joint: {:?}", found[0].kind);
     };
     assert!((dist.get() - 10.0).abs() <= EPS_VALUE);
-    let report = cadmpeg_ir::validate::validate_neutral(ok.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(ok.ir()).unwrap();
     assert!(
         !report
             .findings
@@ -1086,7 +1086,7 @@ fn cylinder_tangent_relation_emits_typed_joint_and_rejects_invalid_cases() {
     );
     assert!(matches!(found[0].connectors[0], JointConnector::Entity(_)));
     assert!(matches!(found[0].connectors[1], JointConnector::Entity(_)));
-    let report = cadmpeg_ir::validate::validate_neutral(ext.ir()).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(ext.ir()).unwrap();
     assert!(
         !report
             .findings

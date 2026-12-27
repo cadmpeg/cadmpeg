@@ -80,7 +80,7 @@ fn body_configuration_table_is_retained_native_and_reported() {
         .replace("<ExpressionEngine count=\"1\">", "<ExpressionEngine count=\"2\"><Expression path=\".Variant.Enum\" expression=\"Sheet.cells[&lt;&lt;A1:A2&gt;&gt;]\"/>");
     for (xml, expected) in [
         (document, 1),
-        (malformed.as_str(), 1),
+        (malformed.as_str(), 0),
         (duplicate_binding.as_str(), 1),
         (unbound.as_str(), 0),
         (two_tables.as_str(), 2),
@@ -123,6 +123,16 @@ fn body_configuration_table_is_retained_native_and_reported() {
             .filter(|loss| loss.code == loss_code)
             .collect::<Vec<_>>();
         assert_eq!(losses.len(), expected);
+        let unreadable = crate::test_support::charged_properties(
+            &decoded,
+            "metadata.persistence-payload-unresolved",
+        );
+        let damaged: &[&str] = if xml == malformed {
+            &["Body/Configuration"]
+        } else {
+            &[]
+        };
+        assert_eq!(unreadable, damaged);
         if expected > 0 {
             assert!(losses
                 .iter()

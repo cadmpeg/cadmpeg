@@ -84,7 +84,8 @@ impl<R> Node<R> {
         })
     }
 
-    pub(crate) fn picked<'a, T>(&'a self, pick: impl Fn(&'a Self) -> Option<&'a T>) -> Vec<&'a T> {
+    #[doc(hidden)]
+    pub fn picked<'a, T>(&'a self, pick: impl Fn(&'a Self) -> Option<&'a T>) -> Vec<&'a T> {
         let mut found = Vec::new();
         let mut pending = vec![self];
         while let Some(node) = pending.pop() {

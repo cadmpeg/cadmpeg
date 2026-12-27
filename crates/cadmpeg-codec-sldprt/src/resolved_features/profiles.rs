@@ -4,6 +4,7 @@ use super::assembly::is_supplemental_config_lane;
 use super::bindings::history_metadata_ids;
 use super::compact_reference_planes::CompactReferencePlaneIndex;
 use super::compact_reference_planes::{PlaneBinding, PlaneBindings};
+use super::curve_cells::{marker_locus, Locus};
 use super::curves::{
     closed_marker_profiles, closed_marker_profiles_allowing_shared_endpoints,
     compact_bounded_curve_tangent, compact_legacy_rectangle_line_endpoints,
@@ -37,7 +38,7 @@ use super::grid::{located, native_cell, quantize, QUANTUM};
 use super::holes::SupportFrame;
 use super::markers::{
     compact_legacy_142_profile_curve_endpoints, inline_arc_coordinates,
-    legacy_140_profile_point_variant_coordinates, marker_is_geometry_locus,
+    legacy_140_profile_point_variant_coordinates,
 };
 use super::projections::bind_circular_profile_by_dimension;
 use super::reference_geometry::reference_plane_frame_key;
@@ -79,6 +80,7 @@ use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
 use crate::word::{CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -981,12 +983,11 @@ fn unread_curve_records_loss(
                 ),
             };
             Some(format!("{offset} ({reason})"))
-        })
-        .collect::<Vec<_>>();
+        });
+    let records = NamedCount::of(records);
     (!records.is_empty()).then(|| {
         crate::loss::SldprtLossCode::SketchCurveRecordUnread.note(format!(
-            "{owner}: curve records that no marker stands on give no sketch curve, at {}",
-            records.join(", "),
+            "{owner}: curve records that no marker stands on give no sketch curve, at {records}"
         ))
     })
 }
@@ -1855,7 +1856,7 @@ pub(crate) fn finalize_unread_marker_entities(
                 entity.id(),
                 unresolved_reasons.get(marker).copied().unwrap_or("sketch-record-unavailable")
             ),
-        }));
+        }).with_entity(entity.id().as_str()));
         entity.geometry =
             SketchGeometry::native(cadmpeg_core::nonblank_literal!("sldprt:{role}-handle"));
     }
@@ -1917,7 +1918,7 @@ pub(crate) fn finalize_unread_marker_entities(
             "sketch {} entity {}: the sgSketch curve record of marker {marker} {conflict}; the entity keeps the line its marker reading gives",
             entity.sketch,
             entity.id(),
-        )));
+        )).with_entity(entity.id().as_str()));
     }
     for ((sketch, marker), conflict) in unread_admitted {
         let reason = match conflict {
@@ -2813,6 +2814,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                                     ctx,
                                                     lane,
                                                     native_feature.id.as_str(),
+                                                    losses,
                                                 )?;
                                                 inferred_points.get_or_init(|| inferred)
                                             }
@@ -2837,9 +2839,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                     else {
                                         return Err(MarkerGeometryFailure::Absent);
                                     };
-                                    if start == end {
-                                        return Err(MarkerGeometryFailure::Absent);
-                                    }
                                     line_geometry(start, end)?
                                 } else {
                                     SketchGeometry::native(native_kind)
@@ -3118,7 +3117,7 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                         SketchGeometryDefinition::Native { .. }
                     ) && marker.coordinates_m.is_some()
                         && index_from_u64(marker.offset()).is_none_or(|offset| {
-                            !marker_is_geometry_locus(&lane.native_payload, offset)
+                            marker_locus(&lane.native_payload, offset) != Some(Locus::Geometry)
                         })
                     {
                         return Err(MarkerGeometryFailure::Absent);
@@ -3644,13 +3643,13 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                 .filter_map(move |text| Some((walked_text_id(lane, text.at)?, text)))
         })
         .collect::<Vec<_>>();
-    let mut dropped = Vec::new();
-    let mut off_plane = Vec::new();
+    let mut dropped = NamedCount::default();
+    let mut off_plane = NamedCount::default();
     for (id, text) in &walked {
         match texts.iter().find(|placed| placed.id == *id) {
-            None => dropped.push(id.as_str().to_owned()),
+            None => dropped.push(id.as_str()),
             Some(placed) if placed.anchor.is_some() && text.position[2] != 0.0 => {
-                off_plane.push(id.as_str().to_owned());
+                off_plane.push(id.as_str());
             }
             Some(_) => {}
         }
@@ -3659,18 +3658,16 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
         losses.push(
             crate::loss::SldprtLossCode::DesignSketchTextOffPlane.note(format!(
                 "{} sketch texts store a position off the sketch plane; their anchor is the \
-                 position's first two coordinates: {}",
-                off_plane.len(),
-                off_plane.join(", ")
+                 position's first two coordinates: {off_plane}",
+                off_plane.count()
             )),
         );
     }
     if !dropped.is_empty() {
         losses.push(crate::loss::SldprtLossCode::SketchTextDropped.note(format!(
             "{} sketch texts are not transferred: no sketch the compact or marker pass keeps \
-             holds them: {}",
-            dropped.len(),
-            dropped.join(", ")
+             holds them: {dropped}",
+            dropped.count()
         )));
     }
     Ok(plane_bindings)

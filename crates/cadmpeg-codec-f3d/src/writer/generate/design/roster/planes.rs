@@ -13,7 +13,7 @@ use super::super::types;
 use super::super::{Culprit, RecordFailure};
 use super::owned::{self, Owned};
 use super::sketches::{
-    genesis, item_companion, item_tail, placement_path, placement_tail, placement_transform,
+    item_companion, item_tail, placement_path, placement_tail, placement_transform,
     tracked_results, transform, Classes, ItemTail, PathRecords, PlacementBase, COMPONENT,
     NULL_GUID, ORIGIN_PLANES,
 };
@@ -267,7 +267,7 @@ impl Item<'_> {
             .zeros(9)
             .byte(1)
             .u32(1);
-        genesis(out, PLANE_GENESIS)?;
+        out.genesis(PLANE_GENESIS)?;
         out.u32(PLANE_KIND)
             .f64(LOWER_CORNER[0])
             .f64(LOWER_CORNER[1])
