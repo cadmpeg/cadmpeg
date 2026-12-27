@@ -12,6 +12,15 @@ const CHAMFER_DISTANCE_DIMENSION_KIND: u32 = 9;
 const SHELL_WALL_DIMENSION_KIND: u32 = 209;
 pub(crate) const ANGULAR_DIMENSION_TYPE: u32 = 21;
 
+pub(crate) fn sweep_depth(dimensions: &[ModelDimension], feature_id: u32) -> Option<PositiveReal> {
+    let mut depths = dimensions
+        .iter()
+        .filter(|row| row.feature_id == Some(feature_id) && row.dim_type == 62);
+    let first = depths.next()?;
+    depths.next().is_none().then_some(())?;
+    PositiveReal::new(first.value?)
+}
+
 const DIM_ARRAY_FIELD: &[u8] = b"\xe0\x00dim_array\x00";
 const NAMED_ITEM_LABEL: &[u8] = b"\xe0\x00dtl_named_item\x00\xe2";
 const ITEM_LABELS: &[u8] = b"\xe0\x00dtl_item\x00\xe2\xe0\x0aname\x00";

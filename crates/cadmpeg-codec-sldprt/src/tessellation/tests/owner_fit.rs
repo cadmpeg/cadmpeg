@@ -341,3 +341,138 @@ fn tessellation_owner_parallel_matches_serial() {
         parallel_capped_ir.model.tessellations
     );
 }
+
+#[test]
+fn tessellation_owner_parallel_matches_serial_on_indexed_cylinders_sphere_and_torus() {
+    use cadmpeg_ir::geometry::SurfaceGeometry;
+
+    let build_ir = || {
+        let mut ir = super::model_with_body();
+        let mut faces = Vec::new();
+        // 64 parallel cylinders + 1 sphere + 1 torus (66 >= 64 triggers parallel waves).
+        for i in 0..64_usize {
+            let x = f64::from(u32::try_from(i).unwrap()) * 10.0;
+            let cyl = CylinderSurface::try_new(
+                Point3::new(x, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+            )
+            .unwrap();
+            faces.push(super::add_face(
+                &mut ir,
+                &format!("cyl{i}"),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cyl)),
+                [
+                    Point3::new(x + 1.0, 0.0, 0.0),
+                    Point3::new(x, 1.0, 0.0),
+                    Point3::new(x, 1.0, 2.0),
+                    Point3::new(x + 1.0, 0.0, 2.0),
+                ],
+            ));
+            let s3 = (3.0_f64).sqrt() / 2.0;
+            ir.model.tessellations.push(super::mesh_from(
+                format!("synthetic:test:tessellation#cyl{i}"),
+                vec![
+                    Point3::new(x + 1.0, 0.0, 0.25),
+                    Point3::new(x + s3, 0.5, 0.25),
+                    Point3::new(x + 1.0, 0.0, 1.25),
+                ],
+                vec![[0, 1, 2]],
+            ));
+        }
+        let sphere_center = Point3::new(-30.0, 0.0, 0.0);
+        let sphere = SphereSurface::try_new(
+            sphere_center,
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            2.0,
+        )
+        .unwrap();
+        faces.push(super::add_face(
+            &mut ir,
+            "sph",
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)),
+            [
+                Point3::new(-28.0, 0.0, 0.0),
+                Point3::new(-30.0, 2.0, 0.0),
+                Point3::new(-30.0, 0.0, 2.0),
+                Point3::new(-32.0, 0.0, 0.0),
+            ],
+        ));
+        let d = (2.0_f64).sqrt();
+        ir.model.tessellations.push(super::mesh_from(
+            "synthetic:test:tessellation#sph".to_owned(),
+            vec![
+                Point3::new(-28.0, 0.0, 0.0),
+                Point3::new(-30.0 + d, d, 0.0),
+                Point3::new(-30.0 + d, 0.0, d),
+            ],
+            vec![[0, 1, 2]],
+        ));
+        let torus = TorusSurface::try_new(
+            Point3::new(-60.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            4.0,
+            1.0,
+        )
+        .unwrap();
+        faces.push(super::add_face(
+            &mut ir,
+            "tor",
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus)),
+            [
+                Point3::new(-55.0, 0.0, 0.0),
+                Point3::new(-60.0, 5.0, 0.0),
+                Point3::new(-60.0, 4.0, 1.0),
+                Point3::new(-56.0, 0.0, 1.0),
+            ],
+        ));
+        ir.model.tessellations.push(super::mesh_from(
+            "synthetic:test:tessellation#tor".to_owned(),
+            vec![
+                Point3::new(-55.0, 0.0, 0.0),
+                Point3::new(-56.0, 0.0, 1.0),
+                Point3::new(-60.0, 5.0, 0.0),
+            ],
+            vec![[0, 1, 2]],
+        ));
+        super::set_shell_faces(&mut ir, &faces);
+        ir
+    };
+
+    let ctx_serial = cadmpeg_core::decode::test_support::service_decode_context();
+    let ctx_parallel = cadmpeg_core::decode::test_support::service_decode_context();
+    let stored = std::collections::HashSet::default();
+    let mut serial_ir = build_ir();
+    let mut parallel_ir = build_ir();
+    let mut serial_losses = Vec::new();
+    let mut parallel_losses = Vec::new();
+
+    let serial_assigned = crate::tessellation::assign_unique_surface_owners_with_workers(
+        &ctx_serial,
+        &mut serial_ir,
+        &stored,
+        &mut serial_losses,
+        1_000_000_000,
+        1,
+    )
+    .unwrap();
+    let parallel_assigned = crate::tessellation::assign_unique_surface_owners_with_workers(
+        &ctx_parallel,
+        &mut parallel_ir,
+        &stored,
+        &mut parallel_losses,
+        1_000_000_000,
+        8,
+    )
+    .unwrap();
+    assert_eq!(serial_assigned.len(), 66);
+    assert_eq!(serial_assigned, parallel_assigned);
+    assert_eq!(serial_losses, parallel_losses);
+    assert_eq!(
+        serial_ir.model.tessellations,
+        parallel_ir.model.tessellations
+    );
+}

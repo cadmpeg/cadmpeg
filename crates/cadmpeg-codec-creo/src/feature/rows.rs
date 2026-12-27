@@ -16,6 +16,8 @@ use super::helpers::decode_exact_scalars;
 use super::operations::FeatureRecipe;
 use super::schema::SchemaClass;
 
+pub(crate) mod linear;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureRow {
     pub(crate) feature_id: u32,
