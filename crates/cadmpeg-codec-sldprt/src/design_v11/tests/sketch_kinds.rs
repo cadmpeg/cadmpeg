@@ -375,11 +375,12 @@ fn a_spatial_sketch_is_the_operation_of_its_timeline_feature() {
 
 #[test]
 fn a_reference_dimension_of_a_spatial_sketch_binds_a_driven_parameter() {
+    use crate::classification::FeatureInputRelationFamily;
     use crate::design_read::parameters::{Parameter, ParameterValue};
     use crate::design_read::spatial_sketches::SpatialSketch;
     use crate::records::{
-        FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
-        FeatureInputRelationInstance, FeatureInputScalar, FeatureInputScalarRole,
+        FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationInstance,
+        FeatureInputScalar, FeatureInputScalarRole,
     };
     use cadmpeg_ir::design::ids::{ParameterId, SpatialSketchId};
 

@@ -692,12 +692,15 @@ impl<'a> Index<'a> {
                 .collect(),
             cages: geometry.subds.iter().map(|cage| (&cage.id, cage)).collect(),
             procedural_surfaces: &geometry.procedural_surfaces,
-            body_surfaces: records
+            body_surfaces: if records
                 .design_parameter_scopes
                 .iter()
                 .any(|scope| scope.thread_construction().is_some())
-                .then(|| body_surfaces(geometry))
-                .unwrap_or_default(),
+            {
+                body_surfaces(geometry)
+            } else {
+                FastMap::default()
+            },
             history,
             records,
             scope_histories: scope_histories.clone(),
