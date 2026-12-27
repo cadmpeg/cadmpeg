@@ -919,8 +919,8 @@ pub(in crate::decode) fn legacy_ruled_spline_nurbs_surface(
 fn sketch_nurbs_curve(geometry: &SectionGeometry) -> Option<NurbsCurve> {
     use cadmpeg_ir::geometry::nurbs::{NurbsPoles3, WeightedPole3};
     use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
-    use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::FiniteReal;
 
     let SectionGeometry::Nurbs { curve } = geometry else {
         return None;

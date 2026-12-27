@@ -6,8 +6,8 @@ use super::super::{
     MAX_PLANAR_TRIM_ARC_SEGMENTS,
 };
 use cadmpeg_core::decode::WorkBudget;
-use cadmpeg_ir::numeric::planar::segments_intersect;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segments_intersect;
 const EPS_DISTANCE: f64 = 1e-7;
 #[test]
 fn numerical_audit_tessellation_keeps_small_crossings_and_triangles() {

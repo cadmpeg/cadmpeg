@@ -27,8 +27,8 @@ use cadmpeg_ir::geometry::revision_forms::{
 };
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{FiniteReal, PositiveI64};
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveI64};
 use std::num::NonZeroI64;
 
 /// The legacy and revision offset surface layouts.

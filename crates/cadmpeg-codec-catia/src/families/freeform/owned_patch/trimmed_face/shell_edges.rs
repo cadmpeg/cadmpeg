@@ -60,7 +60,7 @@ fn recover_on_face_window(
     }
     let mut patch = recover_on_chart(face, edges, stated.chart)?;
     for side in &patch.sides {
-        let interval = side.curve.full_knot_endpoints().endpoints();
+        let interval = side.curve.full_knot_endpoints();
         for step in 0..=TRIM_STEPS {
             let t = super::interval_parameter(interval, f64::from(step) / f64::from(TRIM_STEPS));
             let p = super::super::curve_point(&side.curve, t)?;
@@ -207,7 +207,7 @@ fn recover_on_chart(
             .untransferred_plane_bounds()
             .filter(|&[[bu0, bu1], [bv0, bv1]]| {
                 sides[..outer_end].iter().any(|side| {
-                    let [lo, hi] = side.curve.full_knot_endpoints().endpoints();
+                    let [lo, hi] = side.curve.full_knot_endpoints();
                     (0..=TRIM_STEPS).any(|step| {
                         let t = super::interval_parameter(
                             [lo, hi],

@@ -24,15 +24,15 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::end_order::{EndMisses, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{LoopId, SurfaceId, VertexId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::numeric::minimum;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, Sense};
+use cadmpeg_ir::numeric::minimum;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, Sense};
 
 /// The pcurve uses of a model and the intervals over which they reach the
 /// ends of their edges.
@@ -632,16 +632,20 @@ const PERIOD_LIFTS: [f64; 3] = [0.0, -TAU, TAU];
 
 pub(super) fn finite_domain(geometry: &PcurveGeometry) -> Option<[f64; 2]> {
     let domain = match geometry {
-        PcurveGeometry::Nurbs { nurbs } => cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
-            nurbs.degree(),
-            nurbs.knots(),
-            nurbs.pole_rows().count(),
-        )?,
-        PcurveGeometry::PolarNurbs { nurbs } => cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
-            nurbs.degree(),
-            nurbs.knots(),
-            nurbs.pole_rows().count(),
-        )?,
+        PcurveGeometry::Nurbs { nurbs } => {
+            cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
+                nurbs.degree(),
+                nurbs.knots(),
+                nurbs.pole_rows().count(),
+            )?
+        }
+        PcurveGeometry::PolarNurbs { nurbs } => {
+            cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
+                nurbs.degree(),
+                nurbs.knots(),
+                nurbs.pole_rows().count(),
+            )?
+        }
         PcurveGeometry::Trimmed(trimmed) => {
             return ascending(trimmed.parameter_range().endpoints())
         }

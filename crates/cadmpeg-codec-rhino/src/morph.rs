@@ -7,8 +7,8 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
-use cadmpeg_ir::scalar::NonNegativeReal;
 use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::scalar::NonNegativeReal;
 
 use crate::cage::Cage;
 use crate::chunks::{checked_count_bytes, ArchiveVersion, BoundedReader};

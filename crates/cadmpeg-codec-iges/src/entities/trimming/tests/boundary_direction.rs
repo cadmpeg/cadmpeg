@@ -4,8 +4,8 @@
 use crate::test_support::decode;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Coedge, LoopBoundaryRole, Sense};
 use cadmpeg_ir::CadIr;
 

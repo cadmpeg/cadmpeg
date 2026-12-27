@@ -281,10 +281,10 @@ impl ApproximationCounts {
 
         use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide;
         use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-        use cadmpeg_ir::scalar::DirectedParameterRange;
-use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
+        use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
         use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SurfaceGeometry};
         use cadmpeg_ir::identity_hash::FastBuildHasher;
+        use cadmpeg_ir::scalar::DirectedParameterRange;
         use cadmpeg_ir::scalar::ParameterInterval;
         use cadmpeg_parasolid::xt::emitted::replay_solves::FitWorkers;
 

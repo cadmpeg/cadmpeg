@@ -14,9 +14,9 @@ use cadmpeg_ir::geometry::CurveGeometry;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::scalar::FinitePoint3;
 use std::f64::consts::TAU;
 
 pub(crate) fn exact_nurbs(curve: &DecodedCurve, offset: usize) -> Result<NurbsJoin, GeometryError> {

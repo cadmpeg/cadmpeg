@@ -219,9 +219,9 @@ pub(super) fn extended_model() -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, PointId, ShellId, VertexId};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::topology::{CoedgeUseCurve, Point, Shell, Vertex};
-use cadmpeg_ir::scalar::ParameterInterval;
     use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::ParameterInterval;
+    use cadmpeg_ir::topology::{CoedgeUseCurve, Point, Shell, Vertex};
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let curve_id = CurveId::mint("test:model:curve#local").expect("identity grammar");
     ir.geometry.curves.push(Curve::new(

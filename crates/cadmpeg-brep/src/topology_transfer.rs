@@ -32,16 +32,19 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
 };
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::NonzeroPoint2;
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId, TessellationMesh};
 use cadmpeg_ir::topology::edge_balance::EdgeBalance;
 use cadmpeg_ir::topology::loop_order::loop_order;
-use cadmpeg_ir::topology::{radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell, ShellMember, Unstated, Vertex};
-use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::{
+    radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
+    ShellMember, Unstated, Vertex,
+};
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::scalar::FinitePoint3;
-use cadmpeg_ir::scalar::NonzeroPoint2;
 use cadmpeg_ir::SourceObjectAssociation;
 
 use crate::{
@@ -2039,11 +2042,13 @@ fn normalize_pcurve_parameter_range(
     let range = range?;
     let domain = match geometry {
         PcurveGeometry::Nurbs { nurbs } if nurbs.periodic() => return Some(range),
-        PcurveGeometry::Nurbs { nurbs } => cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
-            nurbs.degree(),
-            nurbs.knots(),
-            nurbs.pole_rows().count(),
-        )?,
+        PcurveGeometry::Nurbs { nurbs } => {
+            cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain(
+                nurbs.degree(),
+                nurbs.knots(),
+                nurbs.pole_rows().count(),
+            )?
+        }
         PcurveGeometry::Trimmed(trimmed_pcurve) => {
             let stated = trimmed_pcurve.parameter_range().endpoints();
             let Some(domain) = IncreasingParameterInterval::new(stated) else {
@@ -2932,7 +2937,8 @@ pub fn normalize_occt_curve_range(
             normalize_occt_curve_range(placed.basis(), range)
         }
         SolvedCurveGeometry::Nurbs(nurbs) if !nurbs.periodic() => {
-            let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) else {
+            let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+            else {
                 return range;
             };
             let [lower, upper] = domain.endpoints();

@@ -14,8 +14,8 @@ use crate::geometry::{CurveGeometry, ProceduralSurface, SolvedCurveGeometry};
 use crate::ids::CurveId;
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::Vector3;
-use crate::scalar::FiniteReal;
 use crate::scalar::FinitePoint3;
+use crate::scalar::FiniteReal;
 
 const EPS_PARALLEL: f64 = 1e-12;
 

@@ -33,7 +33,9 @@ use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{
     MeshColors, Meshed, ShadedTriangle, ShadedVertex, Tessellation, TessellationMesh,
     TessellationTriangleGroup, TextureCoordinateAddressing, TextureCoordinates,
@@ -42,8 +44,6 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Color, Edge, EdgeCarrier, Face, FaceLoops, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::scalar::FinitePoint2;
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;

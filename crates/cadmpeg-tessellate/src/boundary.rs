@@ -18,10 +18,10 @@ use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
-use cadmpeg_ir::numeric::minimum::sampled;
 use cadmpeg_ir::math::period::whole_periods;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::minimum::sampled;
 use cadmpeg_ir::topology::{Coedge, Edge, Sense};
 
 use crate::count::{ceil_count, exceeds_limit};

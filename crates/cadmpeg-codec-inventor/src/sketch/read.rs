@@ -24,8 +24,8 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::transform::Transform2;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::transform::Transform2;
 
 use crate::design::PmDcUnitDimension;
 use crate::loss::InventorLossCode;

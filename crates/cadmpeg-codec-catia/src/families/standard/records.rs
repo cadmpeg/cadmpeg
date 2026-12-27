@@ -11,11 +11,11 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{
     FiniteReal, NonNegativeLength, NonZeroAngle, NonZeroLength, PositiveAngle, PositiveLength,
     PositiveReal,
 };
-use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -962,9 +962,9 @@ pub(super) fn plane_params<S: std::hash::BuildHasher>(
 
 pub(super) fn decode_plane(params: &PlaneParams) -> Option<SurfaceGeometry> {
     let normal = unit_vector(Vector3::from(params.normal.get()))?;
-    let ref_direction = UnitVector3::new(cadmpeg_ir::scalar::reference::derive_reference_direction(
-        *normal.as_raw(),
-    ))?;
+    let ref_direction = UnitVector3::new(
+        cadmpeg_ir::scalar::reference::derive_reference_direction(*normal.as_raw()),
+    )?;
     let frame = OrthonormalFrame3::from_units(normal, ref_direction)?;
     Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
         cadmpeg_ir::geometry::analytic::PlaneSurface::new(params.origin, frame),

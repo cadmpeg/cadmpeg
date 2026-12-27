@@ -14,12 +14,12 @@ use cadmpeg_ir::ids::{
     SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell,
     Vertex,
 };
-use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::admission::FamilyEntityAdmission;
@@ -1063,8 +1063,8 @@ mod tests {
     use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::ids::SurfaceId;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::topology::BodyKind;
     use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::topology::BodyKind;
     use cadmpeg_ir::AnnotationBuilder;
 
     fn support(ordinal: u32, start: Point3, end: Point3) -> ZeroEntitySupportOccurrence {

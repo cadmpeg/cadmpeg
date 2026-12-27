@@ -19,10 +19,10 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::identity_hash::FastBuildHasher;
-use cadmpeg_ir::numeric::minimum;
-use cadmpeg_ir::numeric::minimum::Minimum;
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::minimum;
+use cadmpeg_ir::numeric::minimum::Minimum;
 
 use super::blend_patches::{
     build_surface, spline_closes, BlendPatch, Contacts, SectionPoles, SpineExtent,
@@ -666,7 +666,8 @@ fn spine_samples(
 ) -> Result<Vec<Point3>, CodecError> {
     let knots = match spine {
         CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs) else {
+            let Some(domain) = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+            else {
                 return Ok(Vec::new());
             };
             let [lower, upper] = domain.endpoints();
@@ -2034,7 +2035,8 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
         members: [&Side<'a, 'ctx>; 2],
     ) -> Option<ExactSpine> {
-        let [lower, upper] = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?.endpoints();
+        let [lower, upper] =
+            cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)?.endpoints();
         let mut knots: Vec<f64> = nurbs.knots().as_slice().to_vec();
         knots.dedup();
         knots.retain(|knot| (lower..=upper).contains(knot));

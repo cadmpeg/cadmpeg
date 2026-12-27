@@ -117,9 +117,9 @@ fn rectangular_trimmed_surface_preserves_basis_ranges_and_senses() {
                 matched_payload,
             ) => matches!(
                 (
-                    &matched_payload.parameter_ranges().map(
-                        cadmpeg_ir::scalar::DirectedParameterRange::endpoints
-                    ),
+                    &matched_payload
+                        .parameter_ranges()
+                        .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
                     matched_payload.u_sense(),
                     matched_payload.v_sense(),
                 ),
@@ -133,9 +133,9 @@ fn rectangular_trimmed_surface_preserves_basis_ranges_and_senses() {
             matched_payload,
         ) => matches!(
             (
-                &matched_payload.parameter_ranges().map(
-                    cadmpeg_ir::scalar::DirectedParameterRange::endpoints
-                ),
+                &matched_payload
+                    .parameter_ranges()
+                    .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
                 matched_payload.u_sense(),
                 matched_payload.v_sense(),
             ),

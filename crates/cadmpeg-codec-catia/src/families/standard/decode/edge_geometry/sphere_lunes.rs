@@ -4,9 +4,9 @@
 use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::geometry::analytic::CircleCurve;
-use cadmpeg_ir::scalar::reference::derive_reference_direction;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::reference::derive_reference_direction;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 

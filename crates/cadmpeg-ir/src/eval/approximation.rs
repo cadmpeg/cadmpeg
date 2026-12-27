@@ -10,7 +10,11 @@ use std::sync::{Arc, OnceLock};
 
 use crate::eval::admission::EvaluationAdmission;
 use crate::eval::decode::pcurve_uv;
-use crate::eval::{exact_blend_cap_point, exact_blend_rail_point, exact_intersection_point, finite_or_refusal, model_curve_point_by_id, model_surface_point_by_id, procedural_surface_breaks, spine_rolling_ball_domain, EvaluationFailure, SmoothChart};
+use crate::eval::{
+    exact_blend_cap_point, exact_blend_rail_point, exact_intersection_point, finite_or_refusal,
+    model_curve_point_by_id, model_surface_point_by_id, procedural_surface_breaks,
+    spine_rolling_ball_domain, EvaluationFailure, SmoothChart,
+};
 use crate::geometry::nurbs::nurbs_curve_parameter_domain;
 use crate::geometry::nurbs::{
     bezier::cubic_through, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,

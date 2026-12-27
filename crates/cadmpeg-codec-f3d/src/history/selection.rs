@@ -33,8 +33,8 @@ use cadmpeg_f3d_native::records::{
         extrude_selection::{DesignExtrudeSelectionMember, DesignOperandRole},
     },
 };
-use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 

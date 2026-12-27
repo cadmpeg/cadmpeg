@@ -908,11 +908,10 @@ fn fc05_strict_cap_pair_accepts_a_reference_frame_when_tangency_improves() {
             curve_id: 11,
             center_row_frame: [2.0, 3.0],
             radius_mm: 0.5,
-            sample_direction_row_frame: cadmpeg_ir::scalar::HypotDirection2::normalized_with_length(
-                [1.0, 0.0],
-            )
-            .expect("unit sample direction")
-            .0,
+            sample_direction_row_frame:
+                cadmpeg_ir::scalar::HypotDirection2::normalized_with_length([1.0, 0.0])
+                    .expect("unit sample direction")
+                    .0,
             angle_parameter: crate::curve::Fc05AngleParameterRelation::Consistent {
                 sense: crate::curve::ParameterSense::Increasing,
                 reference_direction_row_frame: [1.0, 0.0],
@@ -926,11 +925,10 @@ fn fc05_strict_cap_pair_accepts_a_reference_frame_when_tangency_improves() {
             curve_id: 12,
             center_row_frame: [2.0, 3.0],
             radius_mm: 0.5,
-            sample_direction_row_frame: cadmpeg_ir::scalar::HypotDirection2::normalized_with_length(
-                [1.0, 0.0],
-            )
-            .expect("unit sample direction")
-            .0,
+            sample_direction_row_frame:
+                cadmpeg_ir::scalar::HypotDirection2::normalized_with_length([1.0, 0.0])
+                    .expect("unit sample direction")
+                    .0,
             angle_parameter: crate::curve::Fc05AngleParameterRelation::Consistent {
                 sense: crate::curve::ParameterSense::Increasing,
                 reference_direction_row_frame: [1.0, 0.0],
@@ -1021,7 +1019,8 @@ fn fc05_strict_cap_pair_accepts_a_reference_frame_when_tangency_improves() {
             [
                 cadmpeg_ir::scalar::FinitePoint3::new([2.5, 38.0, -3.0].into())
                     .expect("finite start"),
-                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 38.0, -2.5].into()).expect("finite end"),
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 38.0, -2.5].into())
+                    .expect("finite end"),
             ],
             51,
         )

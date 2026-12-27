@@ -17,7 +17,6 @@ use cadmpeg_ir::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, WeightedPole2,
 };
 use cadmpeg_ir::geometry::placement::{placed_curve, placed_pcurve, placed_plane, placed_surface};
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
@@ -29,6 +28,9 @@ use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::{loss::LossNote, Severity};
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{
@@ -36,8 +38,6 @@ use cadmpeg_ir::topology::{
     Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::scalar::FinitePoint3;
-use cadmpeg_ir::scalar::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::SourceProvenance;
@@ -3542,9 +3542,10 @@ fn stage_extrusion_body<'b>(
             .clone()
             .then(cadmpeg_ir::identity_key!(".lateral-"))
             .then(profile);
-        let profile_range = cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(&boundary.start_nurbs)
-            .ok_or_else(|| staging(&"the profile has no domain"))?
-            .endpoints();
+        let profile_range =
+            cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(&boundary.start_nurbs)
+                .ok_or_else(|| staging(&"the profile has no domain"))?
+                .endpoints();
         let mut vertices = Vec::new();
         let mut rims = Vec::new();
         for (cap, pcurve) in [&boundary.start_pcurve, &boundary.end_pcurve]

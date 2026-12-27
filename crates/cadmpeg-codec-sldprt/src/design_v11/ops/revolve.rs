@@ -17,12 +17,12 @@ use cadmpeg_ir::design::ops::swept::Revolve;
 use cadmpeg_ir::design::options::{Boolean, SolidOutput, SymmetricMeasure};
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::design::selection::PickTarget;
-use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, PositiveAngle};
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{Angle, PositiveAngle};
+use cadmpeg_ir::topology::parallel;
 
 use super::super::swept::Context;
 use super::super::typed::{counted_note, named, profile_differs, profile_unchecked};

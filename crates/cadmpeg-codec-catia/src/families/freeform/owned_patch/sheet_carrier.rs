@@ -12,11 +12,11 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::revolved::{revolved_circle, RevolvedForm};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::transform::Transform;
 
 use crate::analytic::ChartMap;
 use crate::families::a5a8::records::A5FreeformCurve;

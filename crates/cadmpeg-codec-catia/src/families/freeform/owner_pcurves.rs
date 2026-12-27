@@ -7,11 +7,11 @@ use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::end_order::EndOrder;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbsPoles};
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Coedge, PcurveUse, Sense, Vertex};
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 

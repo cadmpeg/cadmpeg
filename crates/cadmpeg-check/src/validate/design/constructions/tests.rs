@@ -18,10 +18,10 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::normalize::normalize;
-use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::test_support::design::document;
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::test_support::design::document;
 
 const IDENTITY: &str = "design.placement-no-inputs-no-bound-step";
 

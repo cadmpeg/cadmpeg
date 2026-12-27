@@ -21,8 +21,8 @@ use crate::ids::Identity;
 use crate::math::Vector3;
 use crate::pmi::PmiTarget;
 use crate::references::InstanceTarget;
-use crate::scalar::{Angle, PositiveLength, PositiveReal};
 use crate::scalar::FinitePoint3;
+use crate::scalar::{Angle, PositiveLength, PositiveReal};
 use crate::scalar::{FiniteVector, NonzeroVector, UnitVector2};
 
 crate::ids::id_type!(

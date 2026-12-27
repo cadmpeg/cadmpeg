@@ -10,8 +10,8 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::transform::Transform;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::reference::{near, Projection, POINT_TOLERANCE};

@@ -16,10 +16,10 @@ use crate::ids::{
     PhysicsSceneId, ProductDefinitionId, RigidBodyId,
 };
 use crate::references::InstanceTarget;
-use crate::scalar::{NonNegativeReal, PositiveReal};
-use crate::transform::Transform;
 use crate::scalar::UnitVector3;
 use crate::scalar::{FinitePoint3, FiniteVector3};
+use crate::scalar::{NonNegativeReal, PositiveReal};
+use crate::transform::Transform;
 
 pub mod solver;
 

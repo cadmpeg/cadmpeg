@@ -43,8 +43,8 @@ use crate::math::Point2;
 use crate::math::Point3;
 use crate::math::Vector3;
 use crate::scalar::FiniteReal;
-use crate::transform::Transform;
 use crate::scalar::{FinitePoint3, FiniteVector3};
+use crate::transform::Transform;
 use crate::CadIr;
 
 fn variable_blend_eval_fixture(

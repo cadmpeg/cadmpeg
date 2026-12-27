@@ -24,8 +24,8 @@ use crate::geometry::{
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
-use crate::transform::Transform;
 use crate::scalar::FinitePoint3;
+use crate::transform::Transform;
 use crate::CadIr;
 
 fn edge_line() -> CurveGeometry {
@@ -430,7 +430,8 @@ fn a_revolution_whose_directrix_point_overflows_reports_the_point_its_revolution
                 curves[0].clone(),
                 (
                     FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite origin"),
-                    crate::scalar::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("unit axis"),
+                    crate::scalar::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                        .expect("unit axis"),
                 ),
                 [0.0, std::f64::consts::TAU],
                 None,

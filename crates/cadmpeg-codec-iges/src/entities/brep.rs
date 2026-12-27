@@ -19,12 +19,12 @@ use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::ids::{BodyId, CoedgeId, EdgeId, FaceId, Identity, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     radial_rings, AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundary,
     PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -242,14 +242,13 @@ fn project_pcurve_uses(
         let use_range = match traversal {
             Sense::Forward => None,
             Sense::Reversed => Some(
-                cadmpeg_ir::scalar::DirectedParameterRange::new([
-                    range[1], range[0],
-                ])
-                .map_err(|_| {
-                    PcurveProjectionError::Invalid(
-                        "a parameter curve has no interval whose reversal a use can state",
-                    )
-                })?,
+                cadmpeg_ir::scalar::DirectedParameterRange::new([range[1], range[0]]).map_err(
+                    |_| {
+                        PcurveProjectionError::Invalid(
+                            "a parameter curve has no interval whose reversal a use can state",
+                        )
+                    },
+                )?,
             ),
         };
         let checked_tolerance = fit_tolerance

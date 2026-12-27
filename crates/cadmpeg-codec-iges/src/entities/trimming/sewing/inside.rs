@@ -5,7 +5,10 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::decode::surface_point_solved;
-use cadmpeg_ir::eval::{analytic_surface_parameters_solved, finite_or_refusal, nurbs_surface_parameter_near_point, surface_partials_solved, SurfacePartials};
+use cadmpeg_ir::eval::{
+    analytic_surface_parameters_solved, finite_or_refusal, nurbs_surface_parameter_near_point,
+    surface_partials_solved, SurfacePartials,
+};
 use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};

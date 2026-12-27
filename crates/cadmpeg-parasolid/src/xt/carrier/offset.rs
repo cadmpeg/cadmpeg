@@ -14,7 +14,6 @@ use cadmpeg_ir::eval::admission::EvaluationRefusal;
 use cadmpeg_ir::eval::foot::{surface_foot, Foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
-use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::eval::swept::{
     offset_base, offset_keeps_sides, walk_offset_lineage, OffsetStep, MAX_OFFSET_DEPTH,
 };
@@ -22,6 +21,7 @@ use cadmpeg_ir::eval::{
     analytic_surface_parameters, finite_or_refusal, nurbs_surface_closest_parameter_with_budget,
     nurbs_surface_partials,
 };
+use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::{
     intersection_curves::IntcurveSupportSide,
     nurbs::{NurbsPoleGrid, NurbsSurface},
@@ -33,11 +33,11 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::numeric::solve::{least_squares_step, solve_dense};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
+use cadmpeg_ir::numeric::solve::{least_squares_step, solve_dense};
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FiniteVector3;
+use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
 

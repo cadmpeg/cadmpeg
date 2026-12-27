@@ -1420,8 +1420,7 @@ fn resolve_complementary_semicircle_ranges(
     solved_vertices: &BTreeMap<u32, [f64; 3]>,
     edge_vertices: &BTreeMap<u32, [u32; 2]>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
-) -> Result<Vec<(u32, cadmpeg_ir::scalar::IncreasingParameterInterval)>, cadmpeg_core::CodecError>
-{
+) -> Result<Vec<(u32, cadmpeg_ir::scalar::IncreasingParameterInterval)>, cadmpeg_core::CodecError> {
     struct Pending {
         curve_id: u32,
         position: usize,
@@ -1540,8 +1539,7 @@ fn resolve_complementary_semicircle_ranges(
         else {
             continue;
         };
-        let Some(interval) = cadmpeg_ir::scalar::IncreasingParameterInterval::new(oriented)
-        else {
+        let Some(interval) = cadmpeg_ir::scalar::IncreasingParameterInterval::new(oriented) else {
             continue;
         };
         source_carriers.replace_curve_geometry(ctx, &mut ir.geometry.curves[position], geometry)?;
@@ -1568,8 +1566,7 @@ fn resolve_planar_loop_circle_ranges(
     ir: &mut CadIr,
     index: &PlanarLoopCircleIndex<'_>,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
-) -> Result<Vec<(u32, cadmpeg_ir::scalar::IncreasingParameterInterval)>, cadmpeg_core::CodecError>
-{
+) -> Result<Vec<(u32, cadmpeg_ir::scalar::IncreasingParameterInterval)>, cadmpeg_core::CodecError> {
     let mut curve_faces = BTreeMap::<u32, [u32; 2]>::new();
     for row in scan.curves.joined_topology_rows() {
         curve_faces.insert(

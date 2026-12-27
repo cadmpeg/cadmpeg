@@ -237,9 +237,7 @@ fn cube_with_one_coedge_pcurve(
         })
         .expect("bottom face uses edge #0");
     coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        parameter_range: Some(
-            cadmpeg_ir::scalar::DirectedParameterRange::new(range).unwrap(),
-        ),
+        parameter_range: Some(cadmpeg_ir::scalar::DirectedParameterRange::new(range).unwrap()),
         ..cadmpeg_ir::topology::PcurveUse::new(id)
     }];
     ir

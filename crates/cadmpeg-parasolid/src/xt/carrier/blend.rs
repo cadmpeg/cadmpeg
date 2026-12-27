@@ -36,9 +36,9 @@ use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector3, UnitVector3};
 use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector3, UnitVector3};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash};
 use std::sync::Arc;
@@ -670,7 +670,8 @@ pub(crate) fn blend_surface_parameter_grid_with_index_and_budget(
     }
     let mut grid = Vec::new();
     for u_index in 0..=8 {
-        let Some(u) = cadmpeg_ir::scalar::interpolate(domain[0], domain[1], f64::from(u_index) / 8.0)
+        let Some(u) =
+            cadmpeg_ir::scalar::interpolate(domain[0], domain[1], f64::from(u_index) / 8.0)
         else {
             return Ok(None);
         };
@@ -752,9 +753,10 @@ fn spine_axis(index: &cadmpeg_ir::index::ModelIndex<'_>, spine: &CurveId) -> Foo
     let curve = index.curves(spine.as_str(), cadmpeg_ir::index::StandardIndex);
     match curve.and_then(|curve| curve.geometry.solved()) {
         Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
-            cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs).map_or(FootAxis::Free, |domain| {
-                FootAxis::over(domain.into(), nurbs.periodic())
-            })
+            cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                .map_or(FootAxis::Free, |domain| {
+                    FootAxis::over(domain.into(), nurbs.periodic())
+                })
         }
         _ => FootAxis::Free,
     }
@@ -3268,7 +3270,8 @@ fn closest_pcurve_parameter_from_seed(
             return Ok(None);
         };
         let tangent = cadmpeg_ir::eval::finite_or_refusal(lifted.tangent)?;
-        let Some(point) = cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(uv.u, uv.v, 0.0)) else {
+        let Some(point) = cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(uv.u, uv.v, 0.0))
+        else {
             return Ok(None);
         };
         let partials = tangent

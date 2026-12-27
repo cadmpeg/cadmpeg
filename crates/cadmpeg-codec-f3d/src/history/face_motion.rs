@@ -2,8 +2,8 @@
 //! Face motion classification and historical transition face binding.
 
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::transform::{Transform, Turn};
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::transform::{Transform, Turn};
 
 use crate::design::components::neutral_motion;
 
@@ -36,7 +36,7 @@ pub(crate) enum FaceMotion {
 /// The motion of a stored Move Face matrix.
 pub(crate) fn move_face_motion(transform: &[[f64; 4]; 4]) -> Option<FaceMotion> {
     use cadmpeg_ir::scalar::{DirectionAboveEpsilon, FinitePoint3};
-use cadmpeg_ir::transform::ProperRigidTransform;
+    use cadmpeg_ir::transform::ProperRigidTransform;
 
     let transform = neutral_motion(*transform)?;
     let rows = transform.affine_rows();

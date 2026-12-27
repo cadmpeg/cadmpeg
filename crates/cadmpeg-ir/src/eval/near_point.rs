@@ -11,8 +11,8 @@ use super::{finite_or_refusal, nurbs_surface_evaluation_cost, EvaluationFailure,
 use crate::geometry::nurbs::NurbsSurface;
 use crate::identity_hash::FastBuildHasher;
 use crate::math::{Point2, Point3};
-use crate::scalar::{ExtendedReal, FiniteReal};
 use crate::scalar::ParameterInterval;
+use crate::scalar::{ExtendedReal, FiniteReal};
 use crate::scalar::{FinitePoint2, FinitePoint3, FiniteVector3};
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};

@@ -14,9 +14,9 @@ use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
 const EPS_NURBS_GEOMETRY: f64 = 1.0e-9;
@@ -1600,7 +1600,7 @@ pub(crate) fn exact_isocurve(
     }
     if [start, end] != range {
         let speed = (range[1] - range[0]) / (end - start).abs();
-        let [first, last] = curve.full_knot_endpoints().endpoints();
+        let [first, last] = curve.full_knot_endpoints();
         curve
             .edit_knots(|knots| {
                 for knot in knots {

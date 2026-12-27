@@ -17,9 +17,9 @@ use cadmpeg_ir::design::stated_relation::{
     CurvePoint, EntityClass, Place, SketchPlaces, StatedRelation, Statement,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveReal};
 use cadmpeg_ir::transform::Transform2;
-use cadmpeg_ir::scalar::UnitVector3;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Serialize};
 

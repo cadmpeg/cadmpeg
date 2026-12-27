@@ -14,15 +14,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::edge_range::{forward_range, model_curve_period, vertex_parameters};
-use cadmpeg_ir::eval::offset_nurbs::{offset_nurbs, OffsetFit};
-use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::eval::nurbs_curve_parameter_near_point;
+use cadmpeg_ir::eval::offset_nurbs::{offset_nurbs, OffsetFit};
 use cadmpeg_ir::geometry::legacy_cache::{LegacyCache, ProceduralGeometryError};
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::{
     index_knots, KnotVector, NurbsCurve, NurbsSurface, NurbsSurfaceAxis,
 };
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::sampled::{PolylineCurve, PolylineSamples};
@@ -36,14 +35,15 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{HypotDirection2, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::transform::{Transform, Transform2};
-use cadmpeg_ir::scalar::FinitePoint3;
-use cadmpeg_ir::scalar::{HypotDirection2, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::geometry::knot_domain;

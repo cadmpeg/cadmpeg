@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::reference::{ReferenceCircle, ReferenceCircleCenter};
-use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::scalar::UnitVector3;
 
 fn point(value: [f64; 3]) -> FinitePoint3 {

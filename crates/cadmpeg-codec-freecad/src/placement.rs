@@ -5,10 +5,10 @@ use crate::native::{parse_finite, PropertyRecord};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::scalar::{FiniteVector, UnitVector3};
 use cadmpeg_ir::transform::ProperRigidTransform;
+use cadmpeg_ir::transform::Transform;
 
 pub(crate) fn placement_matrix(
     property: &PropertyRecord,

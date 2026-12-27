@@ -297,9 +297,9 @@ mod variable_blend_value;
 #[test]
 fn support_context_admission_preserves_mapping_and_numeric_invariants() {
     use super::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-    use crate::scalar::DirectedParameterRange;
-use super::procedural_curves::SupportPcurve;
+    use super::procedural_curves::SupportPcurve;
     use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
+    use crate::scalar::DirectedParameterRange;
     let sides = [
         IntcurveSupportSide {
             pcurve: Some(SupportPcurve::new(

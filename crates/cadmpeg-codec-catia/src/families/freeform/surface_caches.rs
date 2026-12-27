@@ -27,8 +27,8 @@ use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::owned_patch::surface_fit;

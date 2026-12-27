@@ -9,10 +9,10 @@ use super::{depth_above, edit_atomically, placed_carrier};
 use crate::ids::{PcurveId, SurfaceId};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3};
-use crate::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use crate::scalar::ParameterInterval;
-use crate::transform::Transform2;
 use crate::scalar::{FinitePoint2, FiniteVector, NonzeroPoint2};
+use crate::scalar::{FiniteReal, NonZeroReal, PositiveReal};
+use crate::transform::Transform2;
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 #[cfg(feature = "schema")]

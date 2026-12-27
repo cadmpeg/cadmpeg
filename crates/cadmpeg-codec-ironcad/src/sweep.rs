@@ -20,9 +20,9 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, VertexId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_ir::topology::{BodyKind, Edge, EdgeCarrier, Sense};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 
 /// The distance up to which a stored definition and the kernel body agree.
 const AGREEMENT_MM: f64 = 1.0e-4;

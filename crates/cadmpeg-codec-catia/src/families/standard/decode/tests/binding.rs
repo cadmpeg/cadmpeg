@@ -45,10 +45,10 @@ use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::Face;
 use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::HashMap;
 

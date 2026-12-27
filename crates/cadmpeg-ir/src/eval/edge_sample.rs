@@ -8,8 +8,8 @@ use super::decode::curve_point_solved;
 use super::edge_range::bounded_domain;
 use super::{curve_tangent_solved, finite_or_refusal};
 use crate::geometry::{Curve, SolvedCurveGeometry};
-use crate::topology::Edge;
 use crate::scalar::{FinitePoint3, UnitVector3};
+use crate::topology::Edge;
 
 /// The parameters at the two ends of `edge` on `curve`: those that the edge
 /// states, else the domain over which an edge without a range runs, else the

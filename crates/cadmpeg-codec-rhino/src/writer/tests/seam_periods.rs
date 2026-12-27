@@ -8,11 +8,11 @@ use std::f64::consts::TAU;
 
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT};
 

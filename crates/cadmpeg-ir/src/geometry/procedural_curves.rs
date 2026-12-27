@@ -21,6 +21,7 @@ use super::surface_curves::{
 };
 use crate::ids::{CurveId, SurfaceId, UnknownId};
 use crate::math::{Point3, Vector3};
+use crate::scalar::DirectedParameterRange;
 use crate::scalar::FiniteReal;
 use crate::transform::Transform;
 #[cfg(feature = "schema")]

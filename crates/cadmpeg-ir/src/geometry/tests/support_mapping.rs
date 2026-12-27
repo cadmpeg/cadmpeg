@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::geometry::intersection_curves::IntcurveSupportSide;
 use crate::geometry::pcurve::PcurveGeometry;
-use crate::scalar::DirectedParameterRange;
 use crate::geometry::procedural_curves::SupportPcurve;
+use crate::scalar::DirectedParameterRange;
 use crate::scalar::FiniteReal;
-use crate::test_support::nurbs::pcurve;
 use crate::scalar::ParameterInterval;
+use crate::test_support::nurbs::pcurve;
 use cadmpeg_core::serde_erase::json;
 
 #[test]

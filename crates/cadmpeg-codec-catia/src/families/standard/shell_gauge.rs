@@ -7,9 +7,9 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set::{groups, labels};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::{FaceId, LoopId, VertexId};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::{Coedge, Face, PcurveUse, Sense};
 
@@ -598,6 +598,7 @@ mod tests {
         CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
     };
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::tessellation::{
         Tessellation, TessellationId, TessellationMesh, TessellationTriangleGroup,
     };
@@ -605,7 +606,6 @@ mod tests {
         Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
         Sense, Vertex,
     };
-    use cadmpeg_ir::scalar::FinitePoint3;
 
     fn orient(ir: &mut CadIr) {
         orient_shells(EvaluationAdmission::Standard, ir).expect("orient shells");

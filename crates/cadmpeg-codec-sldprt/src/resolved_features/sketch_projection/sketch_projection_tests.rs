@@ -17,11 +17,11 @@ fn face_with_an_unprojectable_loop(order: &[usize]) -> crate::brep::site::Brep {
         CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId,
     };
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::topology::{
         Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
         Sense, Vertex,
     };
-    use cadmpeg_ir::scalar::FinitePoint3;
     let id = |kind: &str, n: u32| format!("sldprt:brep:{kind}#{n}");
     let surface = SurfaceId::mint(id("surf", 1)).unwrap();
     let face = FaceId::mint(id("face", 1)).unwrap();

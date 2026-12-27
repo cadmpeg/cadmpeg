@@ -37,10 +37,10 @@ use crate::geometry::analytic::LineCurve;
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::geometry::InlineCurve;
 use crate::ids::Identity;
-use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use crate::scalar::IncreasingParameterInterval;
-use crate::transform::Transform2;
+use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use crate::scalar::{FinitePoint2, FinitePoint3, FiniteVector3, UnitVector2, UnitVector3};
+use crate::transform::Transform2;
 
 /// A planar sketch: entities in sketch coordinates on a placed plane.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]

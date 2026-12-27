@@ -18,13 +18,13 @@ use super::{
     ModelEvaluationDepthGuard, ModelEvaluationIdentity, SurfaceFirstOrder, SurfaceJet,
     UNREACHED_POINT,
 };
-use crate::scalar::DirectedParameterRange;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::surface_payloads::SubsetSurfaceConstruction;
 use crate::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use crate::ids::SurfaceId;
 use crate::index::{ModelIndex, SurfaceLookup};
 use crate::math::{Point3, Vector3};
+use crate::scalar::DirectedParameterRange;
 use crate::scalar::FiniteReal;
 use crate::scalar::{FinitePoint3, FiniteVector3};
 

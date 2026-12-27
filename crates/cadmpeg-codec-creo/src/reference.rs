@@ -7,9 +7,9 @@ use cadmpeg_core::CodecError;
 use crate::scalar::{self, ScalarCache};
 use crate::vecmath::{dot, normalize_with_length};
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 
 const EPS_ELLIPSE_FRAME_ORTHONORMAL: f64 = 1.0e-9;
 const EPS_ENDPOINT_AGREEMENT: f64 = 1.0e-9;

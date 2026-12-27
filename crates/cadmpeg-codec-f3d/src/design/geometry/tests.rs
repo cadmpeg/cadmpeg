@@ -25,10 +25,10 @@ use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::numeric::planar::segment::{point_chord_distance, PlanarSegment};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::numeric::planar::segment::{point_chord_distance, PlanarSegment};
 use cadmpeg_ir::scalar::Angle;
 use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::scalar::PositiveLength;
@@ -1263,10 +1263,7 @@ fn forward_boundary_use(
 ) -> crate::design::profiles::SketchProfileBoundaryUse {
     crate::design::profiles::SketchProfileBoundaryUse {
         entity,
-        parameter_range: cadmpeg_ir::scalar::DirectedParameterRange::new(
-            parameter_range,
-        )
-        .unwrap(),
+        parameter_range: cadmpeg_ir::scalar::DirectedParameterRange::new(parameter_range).unwrap(),
         reversed: false,
     }
 }

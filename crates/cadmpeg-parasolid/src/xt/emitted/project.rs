@@ -25,8 +25,8 @@ use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, Identity, IdentityKey, IdentityKeyTail, LoopId, PointId,
     SurfaceId, VertexId,
 };
-use cadmpeg_ir::numeric::minimum;
 use cadmpeg_ir::native::unknown::UnknownRecord;
+use cadmpeg_ir::numeric::minimum;
 use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::{
     Body, Coedge as IrCoedge, Edge, Face, FaceLoops, Loop, Point, Region, Sense, Shell, Vertex,
@@ -42,8 +42,8 @@ use crate::xt::emitted::replay_solves::{ReplaySolves, SurfaceDigestScope};
 use crate::xt::identity::{XtIdentityKind, XtScopeRole};
 use crate::xt::policy::{EmittedProjectionHost, IdentityCandidate, XtKeySources, XtProjectionSite};
 use cadmpeg_ir::eval::edge_range::{conic_angle_within, forward_arc, is_full_turn};
-use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::{image::CurveImage, PcurveGeometry};
 use cadmpeg_ir::geometry::revolved::RevolvedForm;
 use cadmpeg_ir::scalar::FinitePoint3;
@@ -782,7 +782,9 @@ pub(crate) fn phase_full_turn_edge_ranges(
         if edge.start() != edge.end() {
             continue;
         }
-        let stated = edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get);
+        let stated = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get);
         if stated.is_some_and(|[start, end]| !is_full_turn(end - start)) {
             continue;
         }
@@ -1395,7 +1397,8 @@ pub(crate) fn derive_spherical_pcurves_with_lookup(
         };
         let vertex_angles = angle(edge.start()).zip(angle(edge.end()));
         let interval = meridian_interval(
-            edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get),
+            edge.param_range()
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             vertex_angles.map(|(start, end)| [start, end]),
             edge.start().is_some() && edge.start() == edge.end(),
         );

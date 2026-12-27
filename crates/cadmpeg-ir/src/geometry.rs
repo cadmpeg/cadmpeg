@@ -7,11 +7,12 @@
 //! entities.
 
 use crate::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId, UnknownId};
-use crate::math::{Point3, Vector3};
+use crate::math::Point3;
 use crate::provenance::SourceObjectAssociation;
+use crate::scalar::DirectedParameterRange;
 use crate::scalar::FiniteReal;
-use crate::transform::Transform;
 use crate::scalar::{FinitePoint3, UnitVector3};
+use crate::transform::Transform;
 use analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
     LineCurve, ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
@@ -21,7 +22,7 @@ use intersection_curves::IntcurveSupportContext;
 use legacy_cache::{CacheContractError, FitTolerance, LegacyCache};
 use nurbs::{NurbsCurve, NurbsSurface};
 use pcurve::PcurveGeometry;
-use procedural_curves::{DirectedParameterRange, ProceduralCurveDefinition};
+use procedural_curves::ProceduralCurveDefinition;
 use procedural_surfaces::ProceduralSurfaceDefinition;
 use revision_forms::RevisionSurfaceForm;
 use sampled::{PolygonalSurface, PolylineCurve};

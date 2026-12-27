@@ -14,8 +14,10 @@ use crate::geometry::{
 };
 use crate::ids::{CurveId, Identity, VertexId};
 use crate::math::Point2;
-use crate::topology::{CoedgeUseCurve, Edge, EdgeCarrier, FaceLoops, Loop, LoopBoundary, PcurveUse, ShellMember};
 use crate::scalar::ParameterInterval;
+use crate::topology::{
+    CoedgeUseCurve, Edge, EdgeCarrier, FaceLoops, Loop, LoopBoundary, PcurveUse, ShellMember,
+};
 use crate::transform::Transform;
 
 pub fn id<T: From<Identity>>(kind: &str, key: &str) -> T {

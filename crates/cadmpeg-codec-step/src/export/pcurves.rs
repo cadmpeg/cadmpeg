@@ -9,10 +9,10 @@ use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, WeightedPole2,
 };
 use cadmpeg_ir::geometry::periods::LoopWalk;
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::topology::Edge;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector};
+use cadmpeg_ir::topology::Edge;
 
 use super::PcurveEnds;
 

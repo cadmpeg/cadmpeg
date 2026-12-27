@@ -56,8 +56,8 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint3, NonzeroVector3};
+use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveLength};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn thicken_operation(

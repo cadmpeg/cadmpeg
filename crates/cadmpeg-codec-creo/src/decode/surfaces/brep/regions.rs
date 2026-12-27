@@ -4,11 +4,13 @@
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
-use cadmpeg_ir::numeric::planar::{circle_intersections, circle_touch, line_circle_intersections, line_circle_touch};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+use cadmpeg_ir::numeric::planar::segment::{loop_winding, PlanarSegment};
+use cadmpeg_ir::numeric::planar::{
+    circle_intersections, circle_touch, line_circle_intersections, line_circle_touch,
+};
 use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
 use crate::decode::analytic::pcurves::unique_oriented_native_pcurve;
 use crate::uniqueness::exactly_one;

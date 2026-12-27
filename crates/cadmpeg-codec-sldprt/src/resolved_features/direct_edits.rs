@@ -9,9 +9,9 @@ use crate::sole::{sole, unanimous_by};
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{FiniteReal, Length};
 use std::collections::BTreeMap;
 use std::ops::Range;
 

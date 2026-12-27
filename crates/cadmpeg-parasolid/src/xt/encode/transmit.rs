@@ -51,9 +51,9 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::topology::{BodyKind, Color, Face, LoopBoundary, PcurveUse, Sense};
-use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::{BodyKind, Color, Face, LoopBoundary, PcurveUse, Sense};
 use cadmpeg_lower::use_intervals::UseIntervals;
 
 pub(super) const TRANSMIT_DESCRIPTION: &str = ": TRANSMIT FILE (partition)";

@@ -12,13 +12,15 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::approximation::Approximator;
 use cadmpeg_ir::eval::composition_bounds::CompositionBound;
 use cadmpeg_ir::eval::end_order::EndMisses;
-use cadmpeg_ir::eval::{decode, finite_or_refusal, model_curve_point_by_id, model_surface_point_by_id, surface_isocurve, EvaluationFailure};
-use cadmpeg_ir::geometry::nurbs::{nurbs_curve_parameter_domain, nurbs_pcurve_parameter_domain};
+use cadmpeg_ir::eval::{
+    decode, finite_or_refusal, model_curve_point_by_id, model_surface_point_by_id,
+    surface_isocurve, EvaluationFailure,
+};
 use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
+use cadmpeg_ir::geometry::nurbs::{nurbs_curve_parameter_domain, nurbs_pcurve_parameter_domain};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry};
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
 use cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily;
 use cadmpeg_ir::geometry::{
@@ -29,6 +31,7 @@ use cadmpeg_ir::ids::{CurveId, EdgeId, ProceduralCurveId, SurfaceId};
 use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Coedge, Edge, EdgeCarrier, PcurveUse, Sense};
 

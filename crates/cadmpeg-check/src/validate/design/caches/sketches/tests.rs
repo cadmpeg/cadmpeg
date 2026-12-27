@@ -15,10 +15,10 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::UnitVector2;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveAngle, PositiveLength};
 use cadmpeg_ir::test_support::design::{document, id, parameter};
 use cadmpeg_ir::transform::Transform2;
-use cadmpeg_ir::scalar::UnitVector2;
 
 const LINEAR: f64 = 1.0 / 1024.0;
 const ANGULAR: f64 = 1.0 / 1024.0;
@@ -326,8 +326,8 @@ fn spatial_constraints_check_current_active_geometry() {
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::geometry::InlineCurve;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::IncreasingParameterInterval;
     use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::IncreasingParameterInterval;
 
     let mut ir = document();
     ir.design.spatial_sketches.push(SpatialSketch::new(

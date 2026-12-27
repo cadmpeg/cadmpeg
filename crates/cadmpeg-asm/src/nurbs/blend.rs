@@ -35,9 +35,9 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveI64;
-use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::FiniteVector3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::PositiveI64;
 
 mod cacheless_support;
 

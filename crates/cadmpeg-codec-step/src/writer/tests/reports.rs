@@ -231,9 +231,8 @@ fn writer_reports_unrepresented_topology_metadata() {
         .find(|coedge| !coedge.pcurves.is_empty())
         .expect("pcurve-backed coedge");
     coedge.pcurves[0].isoparametric = Some(true);
-    coedge.pcurves[0].parameter_range = Some(
-        cadmpeg_ir::scalar::DirectedParameterRange::new([0.0, 1.0]).unwrap(),
-    );
+    coedge.pcurves[0].parameter_range =
+        Some(cadmpeg_ir::scalar::DirectedParameterRange::new([0.0, 1.0]).unwrap());
     coedge.use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve: edge_curve,
         parameter_range: cadmpeg_ir::scalar::ParameterInterval::new([0.0, 1.0]).unwrap(),

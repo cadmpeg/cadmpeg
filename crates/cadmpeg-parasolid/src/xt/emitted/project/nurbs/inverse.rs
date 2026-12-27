@@ -4,9 +4,9 @@
 //! inverse.
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::eval::{nurbs_pcurve_uv, nurbs_surface_isocurve};
 use cadmpeg_ir::geometry::nurbs::homogeneous::{RestrictionError, RANGE_ROUNDING};
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::periods::lifted;

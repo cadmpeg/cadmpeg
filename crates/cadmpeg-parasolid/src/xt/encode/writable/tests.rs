@@ -12,9 +12,9 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::writable_model;
 use crate::test_support::derived::{derived_model, linear_sweep};

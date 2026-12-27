@@ -19,11 +19,11 @@ use cadmpeg_ir::ids::{
     ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
     Sense, Vertex,
 };
-use cadmpeg_ir::scalar::FinitePoint3;
 
 const RADIUS: f64 = 2.0;
 

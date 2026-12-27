@@ -41,14 +41,14 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, PointId, SurfaceId, VertexId};
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::numeric::planar::encloses;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::encloses;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::scalar::FinitePoint2;
-use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::cmp::Ordering;
@@ -1269,11 +1269,11 @@ fn use_ranges(items: &[BoundaryItem], runs_backward: bool) -> Result<UseRanges, 
                     if !backward {
                         return Ok(None);
                     }
-                    cadmpeg_ir::scalar::DirectedParameterRange::new([
-                        *end, *start,
-                    ])
-                    .map(Some)
-                    .map_err(|_| "a parameter curve has no interval whose reversal a use can state")
+                    cadmpeg_ir::scalar::DirectedParameterRange::new([*end, *start])
+                        .map(Some)
+                        .map_err(|_| {
+                            "a parameter curve has no interval whose reversal a use can state"
+                        })
                 })
                 .collect()
         })
@@ -2571,8 +2571,16 @@ fn support_evaluation_domain(
 /// The knot domain of `nurbs` on each axis.
 pub(super) fn knot_domains(nurbs: &NurbsSurface) -> [Option<[f64; 2]>; 2] {
     [
-        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(nurbs.u_degree(), nurbs.u_knots(), nurbs.u_count()),
-        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(nurbs.v_degree(), nurbs.v_knots(), nurbs.v_count()),
+        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+            nurbs.u_degree(),
+            nurbs.u_knots(),
+            nurbs.u_count(),
+        ),
+        cadmpeg_ir::geometry::nurbs::nurbs_domain_knots(
+            nurbs.v_degree(),
+            nurbs.v_knots(),
+            nurbs.v_count(),
+        ),
     ]
 }
 

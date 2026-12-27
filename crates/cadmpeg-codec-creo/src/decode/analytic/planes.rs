@@ -11,11 +11,13 @@ use std::num::NonZeroU32;
 
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
-use cadmpeg_ir::topology::parallel;
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::numeric::point_plane::PointPlane;
+use cadmpeg_ir::geometry::{
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::point_plane::PointPlane;
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::topology::parallel;
 
 use crate::container::ContainerScan;
 use crate::curve::CurveTopologyRow;

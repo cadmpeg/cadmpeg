@@ -77,8 +77,6 @@
 mod arithmetic;
 mod intervals;
 mod products;
-/// The x axis of a plane, an axis or a joint whose source states none.
-pub mod reference;
 #[doc(hidden)]
 pub mod sum;
 mod vectors;
@@ -93,7 +91,7 @@ pub use intervals::{
 };
 pub(crate) use vectors::checked_feature_geometry;
 pub use vectors::{
-    DirectionAboveEpsilon, FinitePoint2, FinitePoint3, FiniteVector, FiniteVector3,
+    reference, DirectionAboveEpsilon, FinitePoint2, FinitePoint3, FiniteVector, FiniteVector3,
     HypotDirection2, NondegenerateImageBounds, NonzeroPoint2, NonzeroVector, NonzeroVector3,
     OrthogonalPlaneFrame, OrthonormalFrame3, PerpendicularUnitPlaneFrame,
     RightHandedUnitCoordinateFrame, SumSquaresUnitVector3, UnitVector2, UnitVector3,

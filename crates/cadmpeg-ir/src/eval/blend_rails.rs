@@ -31,8 +31,8 @@ use crate::brep::Topology;
 use crate::design::ops::shared::Interpolation;
 use crate::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::ids::{CurveId, EdgeId, FaceId};
-use crate::scalar::interpolate;
 use crate::math::Point3;
+use crate::scalar::interpolate;
 use crate::topology::EdgeCarrier;
 
 const STEPS: u8 = 16;

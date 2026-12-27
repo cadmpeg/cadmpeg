@@ -9,12 +9,12 @@ use cadmpeg_ir::eval::edge_range::{
     forward_arc, seam_allowance,
 };
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
-use cadmpeg_ir::scalar::{parameter_fraction, reflect_parameter};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{parameter_fraction, reflect_parameter};
 use cadmpeg_ir::topology::Sense;
-use cadmpeg_ir::scalar::FinitePoint3;
 
 use super::super::surfaces::intersection_resolve::curve_contains_points;
 

@@ -16,9 +16,9 @@ use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeo
 use cadmpeg_ir::ids::{
     BodyId, CurveId, EdgeId, PointId, ProceduralCurveId, RegionId, ShellId, SurfaceId, VertexId,
 };
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::{Edge, Point, Vertex};
-use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 
@@ -1113,8 +1113,8 @@ mod tests {
     use cadmpeg_ir::ids::ProceduralCurveId;
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::math::Vector3;
-    use cadmpeg_ir::topology::BodyKind;
     use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::topology::BodyKind;
     use cadmpeg_ir::AnnotationBuilder;
     use std::collections::HashMap;
     use std::num::NonZeroUsize;

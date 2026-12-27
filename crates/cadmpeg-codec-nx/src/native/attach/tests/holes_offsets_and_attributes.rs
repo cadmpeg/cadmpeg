@@ -244,7 +244,8 @@ fn nx_blind_hole_projection_requires_a_unique_cap_and_entry_direction() {
         );
         let positions = vec![HolePosition::Directed {
             position: cadmpeg_ir::scalar::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            direction: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            direction: cadmpeg_ir::scalar::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0))
+                .unwrap(),
         }];
         let definition = label_definition(
             "SIMPLE HOLE",

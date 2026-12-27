@@ -9,9 +9,9 @@ use super::{
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
-use crate::scalar::{FiniteReal, SegmentPosition};
 use crate::scalar::IncreasingParameterInterval;
 use crate::scalar::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FiniteReal, SegmentPosition};
 
 /// The section between the two rails at one spine parameter.
 #[derive(Debug, Clone, Copy)]

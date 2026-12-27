@@ -29,9 +29,9 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength};
-use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength};
 use cadmpeg_ir::scalar::{UnitVector2, UnitVector3};
 
 fn square() -> Vec<PlanarCurve> {

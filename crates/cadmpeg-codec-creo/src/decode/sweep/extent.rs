@@ -24,13 +24,13 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
-use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::NonZeroLength;
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::topology::parallel;
 use std::collections::BTreeMap;
 
 const EPS_SWEEP_EXTENT_GEOMETRY: f64 = 1.0e-9;

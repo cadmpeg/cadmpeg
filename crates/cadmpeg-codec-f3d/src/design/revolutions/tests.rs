@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveAngle, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, FinitePoint3, UnitVector2};
 

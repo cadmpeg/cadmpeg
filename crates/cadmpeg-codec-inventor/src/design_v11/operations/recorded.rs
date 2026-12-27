@@ -16,9 +16,9 @@ use cadmpeg_ir::design::options::{
     BodyForm, BooleanOp, ProjectionDirection, SolidOutput, SymmetricMeasure,
 };
 use cadmpeg_ir::design::selection::{PickTarget, Picked};
-use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::scalar::NonzeroVector3;
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{Angle, Length};
 
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::{ChamferSize, HoleEnd};

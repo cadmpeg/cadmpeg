@@ -47,7 +47,9 @@ fn shared_rational_nurbs_edge_round_trips_c3_and_reversed_c2() {
             .edges
             .iter()
             .find(|edge| {
-                edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get) == Some([2.0, 5.0])
+                edge.param_range()
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
+                    == Some([2.0, 5.0])
             })
             .expect("NURBS edge domain");
         let curve = decoded
@@ -450,7 +452,8 @@ fn explicit_line_pcurve_round_trips_as_native_c2() {
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 None,
                 Some(
-                    cadmpeg_ir::scalar::FiniteVector::new([0.0, 2.0]).expect("finite fixture range"),
+                    cadmpeg_ir::scalar::FiniteVector::new([0.0, 2.0])
+                        .expect("finite fixture range"),
                 ),
                 Some(
                     cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(0.002)

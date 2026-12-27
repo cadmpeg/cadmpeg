@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Admission of placements, and the admitted parts that a transform gives.
 
-use super::Transform;
 use crate::math::{Point3, Vector3};
 use cadmpeg_core::serde_erase::json as json_wire;
 

@@ -27,8 +27,8 @@ use cadmpeg_ir::eval::model_curve_parameter_near_point_in_index_with_tolerance;
 use cadmpeg_ir::eval::model_curve_point_by_id;
 use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
-use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::eval::swept::SweptSurface;
+use cadmpeg_ir::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::periods::{joint, unwrap_lane};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
@@ -38,16 +38,16 @@ use cadmpeg_ir::ids::{
     PointId, RegionId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::numeric::planar::polygon_area_twice;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::polygon_area_twice;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, Loop, PcurveUse,
     Region, Sense, Shell, Vertex,
 };
-use cadmpeg_ir::scalar::{FinitePoint3, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 use cadmpeg_ir::unknown::part::Cause;
 

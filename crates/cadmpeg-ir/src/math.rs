@@ -6,6 +6,7 @@
 //! non-degenerate" where the IR is expected to hold geometry.
 
 use crate::math::portable::Portable;
+use crate::scalar::{sum, FiniteReal};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

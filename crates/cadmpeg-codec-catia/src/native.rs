@@ -18,8 +18,8 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::native::catalogue::{Catalogue, FamilyRow, Phase};
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FiniteVector;
 
 cadmpeg_core::named_optional_field!(deserialize_active<T>, T, "active");

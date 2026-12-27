@@ -810,8 +810,8 @@ mod subset_carriers {
     use cadmpeg_ir::geometry::{CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
     use cadmpeg_ir::ids::ProceduralCurveId;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::ParameterInterval;
     use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::ParameterInterval;
     use cadmpeg_ir::CadIr;
 
     #[derive(Clone, Copy, Debug)]

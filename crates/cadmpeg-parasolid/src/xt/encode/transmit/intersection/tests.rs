@@ -11,8 +11,8 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::EdgeCarrier;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector};
+use cadmpeg_ir::topology::EdgeCarrier;
 
 use super::chart;
 use crate::test_support::intersection::{

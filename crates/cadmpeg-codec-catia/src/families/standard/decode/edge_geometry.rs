@@ -972,9 +972,10 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                     let mut ambiguous = false;
                     if selected.is_none() {
                         for candidate_axis in [axis, axis.reversed()] {
-                            let reference = cadmpeg_ir::scalar::reference::derive_reference_direction(
-                                *candidate_axis.as_raw(),
-                            );
+                            let reference =
+                                cadmpeg_ir::scalar::reference::derive_reference_direction(
+                                    *candidate_axis.as_raw(),
+                                );
                             let mut range = standard_circle_param_range(
                                 ctx,
                                 StandardCircleParamRangeInputs {
@@ -1020,7 +1021,9 @@ pub(super) fn build_standard_edge_curve_with_deferred(
                         Some((axis, reference, range)) => (axis, reference, Some(range)),
                         None => (
                             axis,
-                            cadmpeg_ir::scalar::reference::derive_reference_direction(*axis.as_raw()),
+                            cadmpeg_ir::scalar::reference::derive_reference_direction(
+                                *axis.as_raw(),
+                            ),
                             None,
                         ),
                     };
@@ -2136,8 +2139,8 @@ mod edge_curve_miss_tests {
     use cadmpeg_ir::geometry::Curve;
     use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
     use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
     use cadmpeg_ir::AnnotationBuilder;
 
     fn line_edge_ir(end: Point3) -> CadIr {

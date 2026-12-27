@@ -15,11 +15,11 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::unknown::UnknownRecord;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::tessellation::{
     ShadedVertex, Strip, Strips, Tessellation, TessellationId, TessellationLaneError,
     TessellationMesh,
 };
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
@@ -427,7 +427,9 @@ fn transfer_datum_plane_surfaces(
                 (
                     normal.map(|component| component * plane.plane().offset()),
                     normal,
-                    cadmpeg_ir::scalar::reference::derive_reference_direction(Vector3::from(normal)),
+                    cadmpeg_ir::scalar::reference::derive_reference_direction(Vector3::from(
+                        normal,
+                    )),
                 )
             },
             |frame| {

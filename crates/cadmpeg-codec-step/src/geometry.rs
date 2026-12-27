@@ -21,8 +21,8 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveReal;
-use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::scalar::{DirectionAboveEpsilon, FinitePoint2, UnitVector3};
+use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 
 use self::parabola::WrittenParabola;

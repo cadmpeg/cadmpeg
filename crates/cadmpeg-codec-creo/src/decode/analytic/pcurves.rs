@@ -14,10 +14,10 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::container::ContainerScan;

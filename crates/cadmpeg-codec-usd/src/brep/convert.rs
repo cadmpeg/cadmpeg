@@ -28,8 +28,8 @@ use cadmpeg_ir::math::array::cross;
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::scalar::reflected_knots;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::reflected_knots;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 

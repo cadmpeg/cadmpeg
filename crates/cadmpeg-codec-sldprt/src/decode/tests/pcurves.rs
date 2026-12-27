@@ -646,7 +646,8 @@ fn a_vertexless_b_curve_ring_edge_spans_its_knot_domain() {
         edge.ends.as_ref().unwrap().end
     );
     assert_eq!(
-        edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get),
+        edge.param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 4.0])
     );
 }

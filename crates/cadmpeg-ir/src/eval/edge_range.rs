@@ -19,12 +19,12 @@ use crate::geometry::{Curve, SolvedCurveGeometry};
 use crate::ids::CurveId;
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::portable::Portable;
-use crate::scalar::wrap_parameter;
 use crate::math::{Point3, Vector3};
+use crate::scalar::wrap_parameter;
+use crate::scalar::FinitePoint3;
 use crate::scalar::FiniteReal;
 use crate::scalar::IncreasingParameterInterval;
 use crate::topology::Sense;
-use crate::scalar::FinitePoint3;
 
 const TAU: f64 = std::f64::consts::TAU;
 

@@ -22,9 +22,9 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, Picked, Selection};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::scalar::UnitVector3;
 
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;

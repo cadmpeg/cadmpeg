@@ -151,8 +151,7 @@ fn carrier(
 ) -> Option<cadmpeg_f3d_native::history_records::HistoricalEdgeCarrier> {
     Some(cadmpeg_f3d_native::history_records::HistoricalEdgeCarrier {
         curve: cadmpeg_f3d_native::history_records::HistoricalEdgeCurve::from_solved(geometry)?,
-        range: cadmpeg_ir::scalar::ParameterInterval::new([start.min(end), start.max(end)])
-            .ok()?,
+        range: cadmpeg_ir::scalar::ParameterInterval::new([start.min(end), start.max(end)]).ok()?,
     })
 }
 

@@ -40,8 +40,8 @@ fn line(start: [f64; 2], end: [f64; 2]) -> SketchGeometry {
 }
 
 fn arc(center: [f64; 2], radius: f64, start: f64, end: f64) -> SketchGeometry {
-    use cadmpeg_ir::scalar::{Angle, PositiveLength};
     use cadmpeg_ir::scalar::FinitePoint2;
+    use cadmpeg_ir::scalar::{Angle, PositiveLength};
     SketchGeometry::from_parts(SketchGeometryDefinition::Arc {
         center: FinitePoint2::new(Point2::new(center[0], center[1])).unwrap(),
         radius: PositiveLength::new(radius).unwrap(),

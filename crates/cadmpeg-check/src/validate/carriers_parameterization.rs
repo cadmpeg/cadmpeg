@@ -61,7 +61,9 @@ pub(super) fn check_parameter_domains(
         }
     });
     for edge in &ir.geometry.edges {
-        let Some([start, end]) = edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get)
+        let Some([start, end]) = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get)
         else {
             continue;
         };
@@ -280,9 +282,9 @@ fn curve_range_in_domain(
                 return true;
             };
             let span = [first.get().min(last.get()), first.get().max(last.get())];
-            [start, end]
-                .into_iter()
-                .all(|value| cadmpeg_ir::scalar::parameter_in_domain(value, span, relative_tolerance))
+            [start, end].into_iter().all(|value| {
+                cadmpeg_ir::scalar::parameter_in_domain(value, span, relative_tolerance)
+            })
         }
         _ => true,
     }

@@ -55,8 +55,8 @@ use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, ProceduralCurveId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FiniteVector3;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet};
@@ -546,9 +546,8 @@ pub(crate) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
             let candidates = incident.entry((curve, surface)).or_default();
             let candidate = (
                 &use_.pcurve,
-                use_.parameter_range.map(
-                    cadmpeg_ir::scalar::DirectedParameterRange::endpoints,
-                ),
+                use_.parameter_range
+                    .map(cadmpeg_ir::scalar::DirectedParameterRange::endpoints),
             );
             if !candidates.contains(&candidate) {
                 candidates.push(candidate);

@@ -44,9 +44,9 @@ use cadmpeg_ir::ids::{
     PhysicalMaterialId, PmiId, ProductDefinitionId,
 };
 use cadmpeg_ir::math::array::dot;
-use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::members::NonEmptyMembers;
+use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget, PrincipalInertia};
 use cadmpeg_ir::pmi::{
     MeasuredAlong, MeasuredIn, Placement, PmiAnnotation, PmiDefinition, PmiDimension,
@@ -55,10 +55,10 @@ use cadmpeg_ir::pmi::{
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonNegativeReal, PositiveReal};
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3, NonzeroVector, UnitVector3};
+use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonNegativeReal, PositiveReal};
 use cadmpeg_ir::transform::ProperRigidTransform;
+use cadmpeg_ir::transform::Transform;
 
 use super::images::ImageTable;
 use super::shape::MILLIMETRES_PER_METRE;

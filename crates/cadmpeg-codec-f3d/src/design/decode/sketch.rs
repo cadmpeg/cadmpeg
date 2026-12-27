@@ -58,9 +58,9 @@ use cadmpeg_f3d_native::records::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength};
-use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::scalar::{FinitePoint2, UnitVector3};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::unknown::part::Cause;
 use std::collections::{HashMap, HashSet};
 

@@ -357,8 +357,11 @@ mod tests {
     };
     use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, LoopId, RegionId, ShellId, VertexId};
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::topology::{BodyKind, CoedgeUseCurve, EdgeCarrier, FaceLoops, Loop, LoopBoundary, Region, Shell, ShellMember};
-use cadmpeg_ir::scalar::ParameterInterval;
+    use cadmpeg_ir::scalar::ParameterInterval;
+    use cadmpeg_ir::topology::{
+        BodyKind, CoedgeUseCurve, EdgeCarrier, FaceLoops, Loop, LoopBoundary, Region, Shell,
+        ShellMember,
+    };
     use cadmpeg_ir::transform::Transform;
     use cadmpeg_ir::CadIr;
     use cadmpeg_test_support::model::{id, push_vertex};

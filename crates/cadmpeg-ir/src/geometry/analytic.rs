@@ -23,8 +23,8 @@
 
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
-use crate::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
 use crate::scalar::FinitePoint3;
+use crate::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
 use crate::scalar::{OrthonormalFrame3, UnitVector3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;

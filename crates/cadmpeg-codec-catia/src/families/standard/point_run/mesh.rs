@@ -11,9 +11,9 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::disjoint_set::labels;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, ConeSurface, PlaneSurface};
-use cadmpeg_ir::scalar::reference::derive_reference_direction;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::reference::derive_reference_direction;
 
 use super::analytic::{
     aabb_of, collinear, decode_face, emit, in_aabb, line_form, normal_of, on_surface, parse_tables,

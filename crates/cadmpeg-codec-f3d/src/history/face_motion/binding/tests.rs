@@ -11,8 +11,8 @@ use cadmpeg_f3d_native::history_records::{
 };
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::Length;
 use cadmpeg_ir::scalar::DirectionAboveEpsilon;
+use cadmpeg_ir::scalar::Length;
 use std::collections::BTreeSet;
 const NORMAL_Z: Vector3 = Vector3 {
     x: 0.0,

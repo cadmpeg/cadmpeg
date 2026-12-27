@@ -17,11 +17,11 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, Magnification, NonNegativeLength, NonZeroLength, PositiveLength,
     PositiveReal,
 };
-use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
 
 use crate::records::node_type::{

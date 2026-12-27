@@ -49,15 +49,18 @@ use cadmpeg_ir::report::{
     export::{CensusBasis, EntityCensus},
     loss::LossNote,
 };
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector, OrthonormalFrame3};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::schema::EntitySchema;
 use cadmpeg_ir::topology::loop_order::open_joints;
 use cadmpeg_ir::topology::radial_rings::ring;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
-use cadmpeg_ir::topology::{BodyKind, Coedge, Color, Edge, FaceBoundary, Loop, LoopBoundaryRole, PcurveUse, Region, Sense, Shell};
-use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::scalar::FinitePoint3;
-use cadmpeg_ir::scalar::{FinitePoint2, FiniteVector, OrthonormalFrame3};
+use cadmpeg_ir::topology::{
+    BodyKind, Coedge, Color, Edge, FaceBoundary, Loop, LoopBoundaryRole, PcurveUse, Region, Sense,
+    Shell,
+};
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::edge_ranges::{edges_with_directed_uses, state_edge_ranges, EdgeRangeNotes};
 use cadmpeg_lower::solved_form_pcurves::{undrawn_message, with_redrawn_pcurves};

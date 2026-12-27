@@ -14,7 +14,6 @@ use super::lofts::{
     ScaledCompoundLoftConstruction, ScaledCompoundLoftShape,
 };
 use super::procedural_curves::CompoundComponent;
-use crate::scalar::DirectedParameterRange;
 use super::procedural_surfaces::ExactSpline;
 use super::procedural_surfaces::TaperSurfaceKind;
 use super::revision_forms::RevisionSurfaceForm;
@@ -25,6 +24,7 @@ use super::OffsetAsm;
 use crate::geometry::pcurve::PcurveGeometry;
 use crate::ids::{CurveId, SurfaceId};
 use crate::math::{Point3, Vector3};
+use crate::scalar::DirectedParameterRange;
 use crate::scalar::FiniteReal;
 use crate::scalar::IncreasingParameterInterval;
 use crate::scalar::{DirectionAboveEpsilon, FiniteVector, UnitVector3};

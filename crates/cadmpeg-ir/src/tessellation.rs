@@ -11,10 +11,10 @@ use crate::design::refs::StateRef;
 use crate::ids::{BodyId, FaceId, PmiId, ProductDefinitionId};
 use crate::math::{Point3, Vector3};
 use crate::provenance::SourceObjectAssociation;
-use crate::scalar::NonNegativeReal;
-use crate::topology::Color;
 use crate::scalar::FinitePoint2;
+use crate::scalar::NonNegativeReal;
 use crate::scalar::{FinitePoint3, FiniteVector3};
+use crate::topology::Color;
 use cadmpeg_core::text::NonBlankString;
 
 crate::ids::id_type!(

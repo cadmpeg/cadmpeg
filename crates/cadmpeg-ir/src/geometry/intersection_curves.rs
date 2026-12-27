@@ -3,12 +3,12 @@
 
 use super::pcurve::PcurveGeometry;
 use super::procedural_curves::{require_mapped_interval, SupportPcurve};
-use crate::scalar::DirectedParameterRange;
 use crate::ids::SurfaceId;
-use crate::scalar::sum::{fast_dot, ExactSignedSum};
 use crate::math::Point3;
-use crate::scalar::{FiniteReal, NonNegativeReal};
+use crate::scalar::sum::{fast_dot, ExactSignedSum};
+use crate::scalar::DirectedParameterRange;
 use crate::scalar::FinitePoint3;
+use crate::scalar::{FiniteReal, NonNegativeReal};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

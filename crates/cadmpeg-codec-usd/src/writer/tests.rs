@@ -1188,8 +1188,8 @@ fn nurbs_patch_rejects_negative_weights() {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::FiniteReal;
 
     let mut ir = decode(
         "#usda 1.0\n\

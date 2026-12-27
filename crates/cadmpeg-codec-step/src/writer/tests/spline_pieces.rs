@@ -149,10 +149,8 @@ fn a_use_of_one_piece_of_a_parameter_curve_is_kept() {
     for coedge in &mut ir.geometry.coedges {
         for use_ in &mut coedge.pcurves {
             if use_.pcurve == id && use_.parameter_range.is_none() {
-                use_.parameter_range = Some(
-                    cadmpeg_ir::scalar::DirectedParameterRange::new(range)
-                        .expect("a range"),
-                );
+                use_.parameter_range =
+                    Some(cadmpeg_ir::scalar::DirectedParameterRange::new(range).expect("a range"));
             }
         }
     }

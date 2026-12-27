@@ -131,7 +131,7 @@ fn shared_sheet_centers_incident_endpoints_within_the_surface_tolerance() {
         for (&(vertex, point), t) in side
             .vertices
             .iter()
-            .zip(side.curve.full_knot_endpoints().endpoints())
+            .zip(side.curve.full_knot_endpoints())
         {
             if vertex == 1 {
                 assert!((point.x - 1.00075).abs() < 1.0e-12);

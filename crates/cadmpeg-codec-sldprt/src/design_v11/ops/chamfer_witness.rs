@@ -7,8 +7,8 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::topology::parallel;
 
 use super::super::names::class;
 use super::Reader;

@@ -10,10 +10,12 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::{decode, finite_or_refusal, nurbs_surface_isocurve};
 use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, SurfaceParameterAxis};
-use cadmpeg_ir::topology::parallel;
-use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
+use cadmpeg_ir::geometry::{
+    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
 use cadmpeg_ir::ids::CurveId;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::AnnotationBuilder;
 
 use crate::container::ContainerScan;

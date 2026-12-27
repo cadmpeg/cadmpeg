@@ -16,8 +16,8 @@ use cadmpeg_ir::ids::PointId;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::topology::Point;
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::topology::Point;
 
 #[test]
 fn standard_circle_without_an_admissible_plane_normal_retains_unknown_carrier() {

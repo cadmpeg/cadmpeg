@@ -639,7 +639,9 @@ pub(super) fn reference_conic_records<'a>(
                 conic.parameter_end.map(cadmpeg_ir::scalar::FiniteReal::get),
             ],
             coefficients: [conic.coefficient_1.get(), conic.coefficient_2.get()],
-            local_system: conic.local_system.map(cadmpeg_ir::scalar::FiniteVector::get),
+            local_system: conic
+                .local_system
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             body: (&conic.body).into(),
             offset: conic.offset,
         });

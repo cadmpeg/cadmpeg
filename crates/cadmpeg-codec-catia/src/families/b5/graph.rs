@@ -16,13 +16,15 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, PositiveAngle, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::{
+    FinitePoint3, FiniteVector, FiniteVector3, OrthonormalFrame3, UnitVector3,
+};
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Turn;
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, FiniteVector3, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::units::COINCIDENCE_TOLERANCE;
 
 /// Bodies that class-`5b` groups own.

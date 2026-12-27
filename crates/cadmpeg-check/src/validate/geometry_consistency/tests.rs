@@ -12,7 +12,6 @@ use cadmpeg_ir::geometry::intersection_curves::{
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::revision_forms::RevisionCacheForm;
@@ -28,6 +27,7 @@ use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::PositiveI64;
 use cadmpeg_ir::topology::{Coedge, Edge, Face, Loop, PcurveUse, Sense, Vertex};
 
@@ -1142,8 +1142,7 @@ fn pcurve_surface_mismatch_is_flagged() {
         .expect("bottom face uses edge #0");
     coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse {
         parameter_range: Some(
-            cadmpeg_ir::scalar::DirectedParameterRange::new([-10.0, 0.0])
-                .unwrap(),
+            cadmpeg_ir::scalar::DirectedParameterRange::new([-10.0, 0.0]).unwrap(),
         ),
         ..cadmpeg_ir::topology::PcurveUse::new(
             cadmpeg_ir::ids::PcurveId::mint("synthetic:cube:pcurve#negative")
@@ -1169,9 +1168,8 @@ fn pcurve_surface_mismatch_is_flagged() {
         .find(|coedge| coedge.id == ranged_coedge_id)
         .expect("ranged coedge")
         .pcurves[0];
-    pcurve_use.parameter_range = Some(
-        cadmpeg_ir::scalar::DirectedParameterRange::new([-11.0, 0.0]).unwrap(),
-    );
+    pcurve_use.parameter_range =
+        Some(cadmpeg_ir::scalar::DirectedParameterRange::new([-11.0, 0.0]).unwrap());
     let invalid_range =
         validate_neutral(&negative_parameterization).expect("validate the neutral model");
     assert!(invalid_range.findings.iter().any(|finding| {

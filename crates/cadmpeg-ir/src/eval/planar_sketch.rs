@@ -12,11 +12,13 @@ use crate::eval::{finite_or_refusal, nurbs_pcurve_contains_point, nurbs_pcurve_u
 use crate::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use crate::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use crate::geometry::pcurve::PcurveNurbs;
-use crate::numeric::planar::segment::{angle_in_sweep, counterclockwise_sweep, point_chord_distance, PlanarSegment};
-use crate::numeric::planar::{ellipse, points_bounds};
 use crate::math::{portable::Portable, Point2};
-use crate::scalar::{Angle, PositiveLength};
+use crate::numeric::planar::segment::{
+    angle_in_sweep, counterclockwise_sweep, point_chord_distance, PlanarSegment,
+};
+use crate::numeric::planar::{ellipse, points_bounds};
 use crate::scalar::FinitePoint2;
+use crate::scalar::{Angle, PositiveLength};
 
 impl PlanarCurve {
     /// The center of a circle, an ellipse, an arc of one, or a hyperbola.

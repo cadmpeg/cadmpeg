@@ -44,8 +44,8 @@ use cadmpeg_ir::design::ids::{
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, RadialMeasure};
 use cadmpeg_ir::design::sketch_measure::{Shape, Straight};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
-use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

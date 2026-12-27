@@ -15,10 +15,10 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, TrimmedPcurve};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::scalar::FinitePoint2;
 
 use crate::boundary_roles;
 use crate::families::a5a8::records::{
@@ -2292,7 +2292,7 @@ fn uncompressed_edge_node(bytes: &[u8]) -> Option<[AllocationReference; 4]> {
 fn polygon(sides: &[Use]) -> Option<Vec<[f64; 2]>> {
     let mut points = Vec::new();
     for side in sides {
-        let [lo, hi] = side.curve.full_knot_endpoints().endpoints();
+        let [lo, hi] = side.curve.full_knot_endpoints();
         for i in 0..TRIM_STEPS {
             let fraction =
                 f64::from(if side.forward { i } else { TRIM_STEPS - i }) / f64::from(TRIM_STEPS);
@@ -2810,9 +2810,9 @@ fn same_patch_boundary(first: &Patch, second: &Patch) -> bool {
             let gauges = [&a.curve, &b.curve].map(CurveGauge::new);
             (0..=TRIM_STEPS).all(|step| {
                 let fraction = f64::from(step) / f64::from(TRIM_STEPS);
-                let at = interval_parameter(a.curve.full_knot_endpoints().endpoints(), fraction);
+                let at = interval_parameter(a.curve.full_knot_endpoints(), fraction);
                 let other = interval_parameter(
-                    b.curve.full_knot_endpoints().endpoints(),
+                    b.curve.full_knot_endpoints(),
                     if same { fraction } else { 1.0 - fraction },
                 );
                 gauges[0].meets(at, &gauges[1], other, GAP_MM)

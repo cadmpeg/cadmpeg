@@ -4,8 +4,8 @@
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::period::{nearest_turn, whole_periods};
-use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses, segments_intersect};
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses, segments_intersect};
 use cadmpeg_ir::scalar::FinitePoint2;
 
 const EPS_PLANAR_COORDINATE: f64 = 1.0e-10;

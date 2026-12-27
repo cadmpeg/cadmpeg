@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The corner of a saved section at which trimmed segments meet.
 
-use cadmpeg_ir::numeric::planar::{circle_touch, line_circle_intersections, line_crossing, point_segment_distance};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::{
+    circle_touch, line_circle_intersections, line_crossing, point_segment_distance,
+};
 use cadmpeg_ir::scalar::FinitePoint2;
 
 const EPS_CORNER: f64 = 1.0e-9;

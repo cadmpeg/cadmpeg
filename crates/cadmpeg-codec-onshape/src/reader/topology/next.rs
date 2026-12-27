@@ -4,8 +4,8 @@
 //! no sample, area or bounding box decides coverage.
 use cadmpeg_ir::design::regions::chains::{chains, Chain, Link};
 use cadmpeg_ir::design::regions::linear_form::Side;
-use cadmpeg_ir::numeric::planar::encloses;
 use cadmpeg_ir::math::point_grid::PointGrid;
+use cadmpeg_ir::numeric::planar::encloses;
 use serde_json::Value;
 
 use super::super::intersection::{coordinate_roundoff, ROUNDOFF};

@@ -1310,8 +1310,10 @@ fn a_spatial_fixed_point_that_a_relation_uses_keeps_its_unprojected_loss() {
                 0.0, 0.0, 0.0,
             ))
             .unwrap(),
-            end: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.0, 4.0, 3.0))
-                .unwrap(),
+            end: cadmpeg_ir::scalar::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                2.0, 4.0, 3.0,
+            ))
+            .unwrap(),
         },
     );
     let coincident = spatial_constraint(Definition::Coincident {

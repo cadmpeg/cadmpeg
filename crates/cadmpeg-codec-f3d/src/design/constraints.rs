@@ -25,8 +25,8 @@ use cadmpeg_f3d_native::records::{
     sketch_placement::DesignSketchPlacement,
     sketch_relations::{SketchConstraintKind, SketchRelation},
 };
-use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::topology::sameness::ParameterRelation;
 use cadmpeg_ir::topology::Sense;
 use std::collections::{HashMap, HashSet};
 

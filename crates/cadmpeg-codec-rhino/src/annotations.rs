@@ -1017,8 +1017,8 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::pmi::{Placement, PmiDefinition, PresentationForm};
-    use cadmpeg_ir::transform::Transform;
     use cadmpeg_ir::scalar::FiniteVector;
+    use cadmpeg_ir::transform::Transform;
     use cadmpeg_test_support::{wire, EditableDecodeResult};
 
     fn with_decode_context<R>(

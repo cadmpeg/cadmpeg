@@ -17,8 +17,8 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::pmi::PmiTarget;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 
 use crate::enumeration::Enumeration;

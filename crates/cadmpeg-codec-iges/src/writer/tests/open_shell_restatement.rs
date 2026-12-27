@@ -12,10 +12,10 @@ use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, Surface, Su
 use cadmpeg_ir::ids::{LoopId, ProceduralSurfaceId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::{BodyKind, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse};
-use cadmpeg_ir::scalar::ParameterInterval;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::{BodyKind, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse};
+use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::appearance::shown_color;
 use cadmpeg_test_support::losses::charged_kind;

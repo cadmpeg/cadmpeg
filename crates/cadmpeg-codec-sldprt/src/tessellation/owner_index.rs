@@ -17,8 +17,8 @@ use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_ir::eval::pole_box::PoleBox;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::transform::Transform;
 
 use super::{charge_product, identity_point, SurfaceCandidate};
 

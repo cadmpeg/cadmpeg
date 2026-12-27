@@ -20,11 +20,17 @@ use cadmpeg_ir::design::regions::nesting::Nesting;
 use cadmpeg_ir::geometry::nurbs::crossings::{Bend, PlanarSpans, MAX_PAIR_EVALS};
 use cadmpeg_ir::geometry::pcurve::evaluator::PcurveEvaluatorLanes;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
-use cadmpeg_ir::numeric::planar::segment::{chord_distance, chords_meet, directed_angle_parameter, loop_winding, on_circle, point_chord_distance, PlanarSegment};
-use cadmpeg_ir::numeric::planar::{boxes_overlap, ellipse, encloses, joined_bounds, merged_bounds, point_in_box, points_bounds, same_circle};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::numeric::planar::segment::{
+    chord_distance, chords_meet, directed_angle_parameter, loop_winding, on_circle,
+    point_chord_distance, PlanarSegment,
+};
+use cadmpeg_ir::numeric::planar::{
+    boxes_overlap, ellipse, encloses, joined_bounds, merged_bounds, point_in_box, points_bounds,
+    same_circle,
+};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use std::borrow::Cow;
@@ -3539,8 +3545,7 @@ fn sketch_arrangement_faces_with_nodes(
             SketchProfileBoundaryUse {
                 entity: id,
                 parameter_range: geometric!(
-                    cadmpeg_ir::scalar::DirectedParameterRange::new(range)
-                        .ok()
+                    cadmpeg_ir::scalar::DirectedParameterRange::new(range).ok()
                 ),
                 reversed: use_.reversed,
             },
@@ -3582,10 +3587,10 @@ fn sketch_arrangement_faces_with_nodes(
             pending.push((
                 SketchProfileBoundaryUse {
                     entity: id,
-                    parameter_range: geometric!(
-                        cadmpeg_ir::scalar::DirectedParameterRange::new(range)
-                            .ok()
-                    ),
+                    parameter_range: geometric!(cadmpeg_ir::scalar::DirectedParameterRange::new(
+                        range
+                    )
+                    .ok()),
                     reversed: use_.reversed,
                 },
                 curve,
@@ -3604,7 +3609,10 @@ fn sketch_arrangement_faces_with_nodes(
             let parameter = if ordinary.is_finite() {
                 ordinary
             } else {
-                geometric!(cadmpeg_ir::scalar::interpolate(range[0], range[1], fraction)).get()
+                geometric!(cadmpeg_ir::scalar::interpolate(
+                    range[0], range[1], fraction
+                ))
+                .get()
             };
             let point = geometric!(sketch_geometry_point(&entity.geometry, parameter, ctx)?);
             let count = nodes.points().len();
@@ -3633,9 +3641,8 @@ fn sketch_arrangement_faces_with_nodes(
         for parameters in parameters.windows(2) {
             let range = [parameters[0], parameters[1]];
             let id = boundary.entity.clone();
-            let parameter_range = geometric!(
-                cadmpeg_ir::scalar::DirectedParameterRange::new(range).ok()
-            );
+            let parameter_range =
+                geometric!(cadmpeg_ir::scalar::DirectedParameterRange::new(range).ok());
             let polyline = geometric!(profile_use_polyline(
                 entity,
                 range,
@@ -5172,7 +5179,10 @@ fn profile_use_polyline(
         let parameter = if ordinary.is_finite() {
             ordinary
         } else {
-            geometric!(cadmpeg_ir::scalar::interpolate(range[0], range[1], fraction)).get()
+            geometric!(cadmpeg_ir::scalar::interpolate(
+                range[0], range[1], fraction
+            ))
+            .get()
         };
         let point = geometric!(sketch_geometry_point(&entity.geometry, parameter, ctx)?);
         points.push(point);

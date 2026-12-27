@@ -9,13 +9,15 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
-use cadmpeg_ir::geometry::procedural_curves::{CompoundComponent, CompoundCurveConstruction, ProceduralCurveDefinition};
-use cadmpeg_ir::scalar::DirectedParameterRange;
+use cadmpeg_ir::geometry::procedural_curves::{
+    CompoundComponent, CompoundCurveConstruction, ProceduralCurveDefinition,
+};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, LoopId, PcurveId, ProceduralCurveId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::topology::{Edge, FaceLoops, PcurveUse, Sense};
 use cadmpeg_ir::CadIr;
 

@@ -10,7 +10,6 @@ use crate::geometry::nurbs::NurbsCurve;
 use crate::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles, PlacedPcurve,
 };
-use crate::scalar::DirectedParameterRange;
 use crate::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
 use crate::geometry::surface_curves::SurfaceCurveFamily;
 use crate::geometry::{
@@ -19,9 +18,10 @@ use crate::geometry::{
 use crate::ids::{CurveId, PcurveId, ProceduralCurveId, SurfaceId};
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::{Point2, Point3};
+use crate::scalar::DirectedParameterRange;
+use crate::scalar::FinitePoint2;
 use crate::topology::PcurveUse;
 use crate::transform::Transform2;
-use crate::scalar::FinitePoint2;
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
 

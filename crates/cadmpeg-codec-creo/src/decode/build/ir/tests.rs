@@ -12,8 +12,8 @@ use crate::surface::{LocalSystemClassification, PlaneLocalSystem};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::scalar::PositiveReal;
 
 fn inch_strip(positions: Vec<[f64; 3]>) -> ContainerScan<'static> {
     let mut scan = scan_bytes_ok(crate::test_support::build_prt("strip", &[]));

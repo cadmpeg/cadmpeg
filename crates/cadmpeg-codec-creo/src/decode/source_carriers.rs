@@ -14,9 +14,9 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
 use cadmpeg_ir::products::Occurrence;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::topology::{Body, Coedge, Edge, EdgeCarrier, Face, Point, Vertex};
-use cadmpeg_ir::scalar::IncreasingParameterInterval;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::{AnnotationBuilder, Exactness, SourceObjectAssociation};
 
@@ -522,7 +522,9 @@ impl SourceUnitCarriers {
         mut edge: Edge,
     ) -> Result<(), CodecError> {
         self.scale_tolerance(&mut edge.tolerance)?;
-        let source_range = edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get);
+        let source_range = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get);
         if let (Some(scale), EdgeCarrier::Bounded(curve_id, interval)) =
             (self.length_scale_mm, &mut edge.carrier)
         {
@@ -563,7 +565,10 @@ impl SourceUnitCarriers {
         self.edge_parameter_ranges
             .get(&edge.id)
             .copied()
-            .or_else(|| edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get))
+            .or_else(|| {
+                edge.param_range()
+                    .map(cadmpeg_ir::scalar::FiniteVector::get)
+            })
     }
 
     pub(super) fn admit_coedge(
@@ -775,9 +780,12 @@ mod tests {
     use cadmpeg_ir::ids::{CurveId, ProceduralCurveId, ProceduralSurfaceId, SurfaceId};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::products::Occurrence;
+    use cadmpeg_ir::scalar::ParameterInterval;
     use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength, PositiveReal};
-    use cadmpeg_ir::topology::{Body, BodyKind, Coedge, CoedgeUseCurve, Edge, EdgeCarrier, Face, FaceLoops, Point, Sense, Vertex};
-use cadmpeg_ir::scalar::ParameterInterval;
+    use cadmpeg_ir::topology::{
+        Body, BodyKind, Coedge, CoedgeUseCurve, Edge, EdgeCarrier, Face, FaceLoops, Point, Sense,
+        Vertex,
+    };
     use cadmpeg_ir::transform::Transform;
     use cadmpeg_test_support::assembly::translation;
     use cadmpeg_test_support::ids::mint;

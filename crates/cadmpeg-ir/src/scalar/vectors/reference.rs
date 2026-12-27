@@ -5,8 +5,8 @@
 //! [`UnitVector3::derived_reference`]. The constants of [`ReferenceRule`] are
 //! the sources that have a rule of their own.
 
+use super::UnitVector3;
 use crate::math::Vector3;
-use crate::scalar::UnitVector3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Seed {

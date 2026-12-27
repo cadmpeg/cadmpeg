@@ -18,9 +18,9 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::scalar::OrthonormalFrame3;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveLength, PositiveReal};
 
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
 use crate::class_wrapper::next_class_wrapper;
@@ -1239,9 +1239,9 @@ mod tests {
     use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::portable::Portable;
     use cadmpeg_ir::math::{Point3, Vector3};
-    use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
     use cadmpeg_ir::scalar::FinitePoint3;
     use cadmpeg_ir::scalar::OrthonormalFrame3;
+    use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 
     const EPS_EXACT_ARC: f64 = 1.0e-12;
 

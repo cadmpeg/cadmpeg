@@ -12,8 +12,8 @@ use std::ops::Range;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::portable::Portable;
-use cadmpeg_ir::scalar::{NonNegativeReal, PositiveReal};
 use cadmpeg_ir::scalar::FiniteVector;
+use cadmpeg_ir::scalar::{NonNegativeReal, PositiveReal};
 
 use crate::chunks::{
     chunk_at, finish_anonymous_chunk, verify_checksum_ranges, ArchiveVersion, BoundedReader,

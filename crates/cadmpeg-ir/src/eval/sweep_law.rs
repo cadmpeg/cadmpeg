@@ -5,10 +5,10 @@ use super::depth::ModelEvaluationDepthGuard;
 use super::{admission, decode, EvaluationFailure};
 use crate::geometry::laws::LawExpression;
 use crate::math::portable::Portable;
-use crate::scalar::sum::{ExactSignedSum, ScaledValue};
 use crate::math::Vector3;
-use crate::scalar::{FiniteReal, NonZeroReal, PositiveReal};
+use crate::scalar::sum::{ExactSignedSum, ScaledValue};
 use crate::scalar::{FinitePoint3, FiniteVector3};
+use crate::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 
 #[derive(Clone, Copy)]
 pub(super) struct ScalarSweepDifferential {

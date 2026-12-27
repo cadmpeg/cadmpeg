@@ -15,10 +15,10 @@ use crate::geometry::{ProceduralSurface, SolvedCurveGeometry, Surface};
 use crate::ids::{CurveId, SurfaceId};
 use crate::index::{ModelIndex, StandardIndex};
 use crate::math::portable::Portable;
-use crate::scalar::interpolate;
 use crate::math::{Point3, Vector3};
-use crate::scalar::FiniteReal;
+use crate::scalar::interpolate;
 use crate::scalar::FinitePoint3;
+use crate::scalar::FiniteReal;
 use cadmpeg_core::convert::f64_from_index;
 use std::convert::Infallible;
 

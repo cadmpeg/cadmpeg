@@ -540,14 +540,12 @@ fn admit_ruled_arc_z_rail(
                 "CircleCurve.axis/ref_direction must form an orthonormal frame",
             )
         })?;
-    let parameter_range =
-        cadmpeg_ir::scalar::IncreasingParameterInterval::new([rail.t0, rail.t1]).ok_or_else(
-            || {
-                cadmpeg_core::CodecError::malformed(
-                    "positional ruled rail requires strictly increasing parameter range",
-                )
-            },
-        )?;
+    let parameter_range = cadmpeg_ir::scalar::IncreasingParameterInterval::new([rail.t0, rail.t1])
+        .ok_or_else(|| {
+            cadmpeg_core::CodecError::malformed(
+                "positional ruled rail requires strictly increasing parameter range",
+            )
+        })?;
     annotate(
         annotations,
         &curve_id,

@@ -9,8 +9,8 @@ use crate::geometry::nurbs::{
     admit_knots, map_pole, pair_weights, require_curve_cardinality, require_weight_lane, KnotValue,
     NurbsError, PoleValue,
 };
-use crate::scalar::{FiniteReal, NonZeroReal};
 use crate::scalar::FinitePoint2;
+use crate::scalar::{FiniteReal, NonZeroReal};
 
 pub(super) fn pair_pcurve_lanes<P, W>(
     points: Vec<P>,

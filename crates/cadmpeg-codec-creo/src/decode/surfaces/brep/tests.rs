@@ -1741,11 +1741,10 @@ fn cap_edges_whose_values_form_no_carrier_are_charged() {
             curve_id,
             center_row_frame: [2.0, 3.0],
             radius_mm: 0.0,
-            sample_direction_row_frame: cadmpeg_ir::scalar::HypotDirection2::normalized_with_length(
-                [1.0, 0.0],
-            )
-            .expect("unit sample direction")
-            .0,
+            sample_direction_row_frame:
+                cadmpeg_ir::scalar::HypotDirection2::normalized_with_length([1.0, 0.0])
+                    .expect("unit sample direction")
+                    .0,
             angle_parameter: crate::curve::Fc05AngleParameterRelation::Inconsistent,
             cap_ordinate_row_frame: Some(height),
             point_count: 8,

@@ -11,8 +11,8 @@ use cadmpeg_ir::geometry::{
     CompositeCurveSegment, CompositeCurveTransition, Curve, CurveGeometry, SolvedCurveGeometry,
 };
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::topology::{EdgeCarrier, FaceLoops, Sense};
 use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::topology::{EdgeCarrier, FaceLoops, Sense};
 use cadmpeg_ir::CadIr;
 
 use super::{explicit_multi_pcurve_loop_file, trimmed_plane_with_inner_loop_file};
@@ -129,7 +129,9 @@ pub(crate) fn composite_edge_outer_loop_model() -> CadIr {
         let composite: CurveId = format!("{child}:composite")
             .try_into()
             .expect("a composite curve id");
-        let range = edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get);
+        let range = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get);
         edge.carrier =
             EdgeCarrier::new(Some(composite.clone()), range).expect("the child edge range");
         let segments = vec![CompositeCurveSegment {

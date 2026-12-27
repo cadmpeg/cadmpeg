@@ -425,8 +425,8 @@ fn folded_sheet_line_cube(ends: [f64; 2]) -> cadmpeg_ir::document::CadIr {
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::SurfaceId;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
     use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::topology::{EdgeCarrier, PcurveUse};
 
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("the example cube");
     let rows = (0..2)

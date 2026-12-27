@@ -24,11 +24,11 @@ use cadmpeg_core::decode::{bounded_len, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::analytic::CylinderSurface;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{NonNegativeLength, PositiveAngle, PositiveLength};
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::scalar::reference::ReferenceRule;
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{NonNegativeLength, PositiveAngle, PositiveLength};
 use cadmpeg_ir::scalar::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::transform::Transform;
 
 use crate::layout::type24_first_coordinate_bounded_round as type24_round;
 use crate::layout::type24_segmented_first_coordinate_bounded_round as type24_seg;

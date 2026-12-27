@@ -12,10 +12,10 @@ use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::topology::{
     Coedge, Edge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point, Sense, Vertex,
 };
-use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 const RADIUS: f64 = 2.5;
@@ -439,8 +439,11 @@ fn sphere_chart_scales_positions_and_both_derivative_channels_in_the_native_gaug
                 radius * (-0.2 + 0.05 * t),
             ])
             .expect("first derivative"),
-            second_derivatives: cadmpeg_ir::scalar::FiniteVector::new([radius * 0.1, radius * 0.05])
-                .expect("second derivative"),
+            second_derivatives: cadmpeg_ir::scalar::FiniteVector::new([
+                radius * 0.1,
+                radius * 0.05,
+            ])
+            .expect("second derivative"),
         })
         .collect::<Vec<_>>();
     let jet = ConsolidatedPcurve {

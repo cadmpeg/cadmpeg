@@ -65,7 +65,7 @@ fn the_unstated_bend_control_belongs_to_save_version_twenty() {
 #[test]
 fn off_axis_first_directions_refuse_an_orthogonal_attachment_frame() {
     use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     let fixture = Fixture::new();
     let first = UnitVector3::normalized(Vector3::new(3.0, 4.0, 0.0)).expect("first");
     let second = UnitVector3::normalized(Vector3::new(-4.0, 3.0, 0.0)).expect("second");
@@ -147,7 +147,7 @@ fn an_oblique_second_direction_with_a_positive_v_component_keeps_the_forward_sid
 #[test]
 fn attachment_directions_admit_v_axis_bend_lines_with_in_plane_second_direction() {
     use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::UnitVector3;
+    use cadmpeg_ir::scalar::UnitVector3;
     let fixture = Fixture::new();
     let run = |first: UnitVector3, second: Vector3| {
         plate_with_directions(

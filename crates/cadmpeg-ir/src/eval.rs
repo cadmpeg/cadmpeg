@@ -12,6 +12,7 @@
 //! [`model_curve_point_by_id`] resolves construction-backed curves whose
 //! parameterization is established by model entities.
 
+use crate::geometry::nurbs::nurbs_curve_parameter_domain;
 use crate::math::portable::Portable;
 pub use near_point::NurbsSurfaceNearPointCache;
 use std::cmp::Ordering;
@@ -32,17 +33,17 @@ use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::sweep_surfaces::SweepSurfaceLayout;
 use crate::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::period::{nearest_lift, nearest_turn};
+use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::sum::{scaled_ratio_products, ExactSignedSum};
 use crate::scalar::{product_quotient, scaled_sinh_cosh};
-use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{
     ExtendedReal, FiniteReal, Length, NonNegativeLength, NonNegativeReal, NonZeroLength,
     NonZeroReal, PositiveReal, SegmentPosition, UnitCosine,
 };
-use crate::scalar::{IncreasingParameterInterval, ParameterInterval};
-use crate::transform::{Transform, Turn};
 use crate::scalar::{FinitePoint2, UnitVector3};
 use crate::scalar::{FinitePoint3, FiniteVector3};
+use crate::scalar::{IncreasingParameterInterval, ParameterInterval};
+use crate::transform::{Transform, Turn};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit, WorkBudget};
 use cadmpeg_core::CodecError;
 
@@ -8316,7 +8317,10 @@ fn pcurve_uv_unsettled(
                 let (cosine_sinh, cosine_cosh) = reached(cosine);
                 let (sine_sinh, sine_cosh) = reached(sine);
                 (
-                    crate::scalar::sum::finite_dot([1.0; 3], [center.get(), cosine_cosh, sine_sinh]),
+                    crate::scalar::sum::finite_dot(
+                        [1.0; 3],
+                        [center.get(), cosine_cosh, sine_sinh],
+                    ),
                     crate::scalar::sum::finite_dot([1.0; 2], [cosine_sinh, sine_cosh]),
                     crate::scalar::sum::finite_dot([1.0; 2], [cosine_cosh, sine_sinh]),
                 )

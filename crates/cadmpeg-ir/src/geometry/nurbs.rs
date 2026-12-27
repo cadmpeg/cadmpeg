@@ -24,6 +24,7 @@ pub(super) mod admitted;
 use crate::math::{Point2, Point3};
 use crate::scalar::FinitePoint3;
 use crate::scalar::{FiniteReal, NonZeroReal};
+use crate::scalar::{IncreasingParameterInterval, ParameterInterval};
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;

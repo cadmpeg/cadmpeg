@@ -167,10 +167,7 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
             ir.geometry.coedges.push(Coedge {
                 pcurves: vec![PcurveUse {
                     parameter_range: Some(
-                        cadmpeg_ir::scalar::DirectedParameterRange::new([
-                            0.0, 10.0,
-                        ])
-                        .unwrap(),
+                        cadmpeg_ir::scalar::DirectedParameterRange::new([0.0, 10.0]).unwrap(),
                     ),
                     ..PcurveUse::new(pcurves[index].clone())
                 }],
@@ -351,10 +348,8 @@ fn serialized_surface_curves_select_a_terminal_intersection_branch() {
         });
         ir.geometry.edges[0].set_param_range(None);
         for coedge in &mut ir.geometry.coedges {
-            coedge.pcurves[0].parameter_range = Some(
-                cadmpeg_ir::scalar::DirectedParameterRange::new(range)
-                    .unwrap(),
-            );
+            coedge.pcurves[0].parameter_range =
+                Some(cadmpeg_ir::scalar::DirectedParameterRange::new(range).unwrap());
         }
         for pcurve in &mut ir.geometry.pcurves {
             let cadmpeg_ir::geometry::pcurve::PcurveMetadata::General { form: metadata } =

@@ -14,7 +14,9 @@ use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, HistoricalBodyId, Identity};
 use cadmpeg_ir::report::decode::DecodeReport;
 use cadmpeg_ir::report::export::ExportReport;
-use cadmpeg_ir::scalar::{OrthogonalPlaneFrame, PerpendicularUnitPlaneFrame, RightHandedUnitCoordinateFrame};
+use cadmpeg_ir::scalar::{
+    OrthogonalPlaneFrame, PerpendicularUnitPlaneFrame, RightHandedUnitCoordinateFrame,
+};
 use cadmpeg_ir::SourceMeta;
 use cadmpeg_ir::{
     cadir_json_schema, CadIr, Exactness, SourceObjectAssociation, StreamName, IR_VERSION,

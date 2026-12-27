@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Checked points, directions, frames and coordinate arrays.
 
-use super::reference::derive_reference_direction;
+/// The x axis of a plane, an axis or a joint whose source states none.
+pub mod reference;
+
+use self::reference::derive_reference_direction;
 use super::sum::ScaledValue;
 use super::{FiniteReal, NonZeroReal, PositiveReal, UnitCosine};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Point3, Vector3};
+use crate::scalar::{IncreasingParameterInterval, ParameterInterval};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -1211,6 +1215,8 @@ macro_rules! checked_feature_geometry {
     };
 }
 
+pub(crate) use checked_feature_geometry;
+
 checked_feature_geometry!(
     /// A model-space point with finite coordinates.
     FinitePoint3, Point3, value,
@@ -1824,7 +1830,6 @@ mod tests {
     mod feature_geometry;
     mod finite_vectors;
 
-    use super::Tolerances;
     use crate::math::portable::Portable;
     use crate::math::Vector3;
     use crate::scalar::PositiveReal;

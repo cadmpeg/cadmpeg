@@ -11,18 +11,18 @@ use crate::nurbs::proc_surface::{
 use crate::sab::{Record, Token};
 use crate::units::{millimetres, LEN_TO_MM};
 use cadmpeg_ir::eval::edge_range::snap_to_domain;
-use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, DegenerateCurve, LineCurve, TorusSurface};
+use cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::topology::edge_balance::Boundaries;
-use cadmpeg_ir::topology::{EdgeCarrier, Sense};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::{FiniteVector, OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::topology::edge_balance::Boundaries;
+use cadmpeg_ir::topology::{EdgeCarrier, Sense};
 
 use crate::fast_hash::{FastMap, FastSet};
 

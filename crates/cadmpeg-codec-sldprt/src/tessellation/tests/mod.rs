@@ -383,7 +383,8 @@ fn add_cylindrical_patch_face(ir: &mut CadIr, name: &str, min_z: f64, max_z: f64
                 .expect("identity grammar");
             ir.geometry.points.push(Point::new(
                 point_id.clone(),
-                cadmpeg_ir::scalar::FinitePoint3::new(*point).expect("a finite position is a point"),
+                cadmpeg_ir::scalar::FinitePoint3::new(*point)
+                    .expect("a finite position is a point"),
                 None,
             ));
             ir.geometry

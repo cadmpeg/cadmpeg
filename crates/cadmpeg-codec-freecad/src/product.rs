@@ -33,9 +33,9 @@ use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::FiniteVector;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::scalar::FiniteVector;
 
 pub(crate) mod array_layout;
 pub(crate) mod copies;

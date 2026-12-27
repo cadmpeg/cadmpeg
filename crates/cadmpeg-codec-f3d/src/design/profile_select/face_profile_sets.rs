@@ -30,9 +30,9 @@ use std::collections::{HashMap, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::numeric::planar::segment::point_chord_distance;
 use cadmpeg_ir::numeric::planar::{encloses, points_bounds};
-use cadmpeg_ir::math::{Point2, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::cap_regions::{

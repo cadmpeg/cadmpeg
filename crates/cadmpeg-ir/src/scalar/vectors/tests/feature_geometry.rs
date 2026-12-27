@@ -50,8 +50,8 @@ fn checked_feature_frame_parts_preserve_wire_and_cross_field_refusal() {
 #[test]
 fn feature_unit_plane_and_image_bounds_reject_degenerate_geometry() {
     use crate::math::{Point2, Point3, Vector3};
+    use crate::scalar::vectors::EPS_FEATURE_UNIT_FRAME;
     use crate::scalar::{NondegenerateImageBounds, PerpendicularUnitPlaneFrame};
-    use crate::units::EPS_FEATURE_UNIT_FRAME;
     let origin = Point3::new(0.0, 0.0, 0.0);
     let x = Vector3::new(1.0, 0.0, 0.0);
     for other in [
@@ -204,8 +204,8 @@ fn plane_frame_admission_rejects_nonfinite_degenerate_and_nonorthogonal_directio
 
 #[test]
 fn plane_frame_uses_sequential_relative_tolerance() {
+    use crate::scalar::vectors::EPS_FEATURE_PLANE_ORTHOGONAL;
     use crate::scalar::OrthogonalPlaneFrame;
-    use crate::units::EPS_FEATURE_PLANE_ORTHOGONAL;
     let origin = Point3::new(0.0, 0.0, 0.0);
     let normal = Vector3::new(0.0, 0.0, 0.1);
     let u_axis = Vector3::new(0.7, 0.0, EPS_FEATURE_PLANE_ORTHOGONAL * 0.7);

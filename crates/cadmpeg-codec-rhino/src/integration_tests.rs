@@ -15,8 +15,8 @@ use cadmpeg_ir::pmi::{
     MeasuredAlong, MeasuredIn, Placement, PmiDimensionKind, PmiQuantity, PresentationForm,
 };
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
+use cadmpeg_ir::transform::Transform;
 
 use crate::chunks::ArchiveVersion;
 use crate::test_support::test_archive as support;

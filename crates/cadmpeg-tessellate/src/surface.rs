@@ -13,7 +13,10 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::edge_range::model_curve_interval;
 use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::swept::{SweepMotion, SweptSurface};
-use cadmpeg_ir::eval::{analytic_surface_parameters_solved, nurbs_surface_isocurve, nurbs_surface_parameter_near_point, EvaluationFailure, ModelSurfaceEvaluator, SurfacePartials};
+use cadmpeg_ir::eval::{
+    analytic_surface_parameters_solved, nurbs_surface_isocurve, nurbs_surface_parameter_near_point,
+    EvaluationFailure, ModelSurfaceEvaluator, SurfacePartials,
+};
 use cadmpeg_ir::geometry::nurbs::nurbs_domain_knots;
 use cadmpeg_ir::geometry::nurbs::sides::side_gap;
 use cadmpeg_ir::geometry::nurbs::{NurbsSurface, SurfaceParameterAxis};

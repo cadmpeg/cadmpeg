@@ -829,7 +829,9 @@ pub(in crate::families::standard::decode) fn repair_ir_revolution_winding(
         };
         Some(PartnerArc {
             circle,
-            range: edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get),
+            range: edge
+                .param_range()
+                .map(cadmpeg_ir::scalar::FiniteVector::get),
             ends: places.edge_ends(ir, place)?,
         })
     });
@@ -2059,9 +2061,9 @@ mod tests {
         use cadmpeg_ir::document::CadIr;
         use cadmpeg_ir::geometry::{Curve, Surface};
         use cadmpeg_ir::ids::{CurveId, EdgeId, SurfaceId};
+        use cadmpeg_ir::scalar::FinitePoint3;
         use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength};
         use cadmpeg_ir::topology::{Edge, EdgeCarrier};
-        use cadmpeg_ir::scalar::FinitePoint3;
 
         let radius = 10.0_f64;
         let sqrt3 = 3.0_f64.sqrt();
@@ -2251,12 +2253,12 @@ mod tests {
             VertexId,
         };
         use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::scalar::FinitePoint3;
+        use cadmpeg_ir::scalar::FiniteVector;
         use cadmpeg_ir::topology::{
             Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
             PcurveUse, Point, Sense, Vertex,
         };
-        use cadmpeg_ir::scalar::FinitePoint3;
-        use cadmpeg_ir::scalar::FiniteVector;
         use cadmpeg_ir::Exactness;
 
         fn add_circle(ir: &mut CadIr, idx: usize, z: f64, r: f64) -> CurveId {

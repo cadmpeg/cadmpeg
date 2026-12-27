@@ -8,8 +8,8 @@ use cadmpeg_ir::pmi::{
     HorizontalAnchor, MeasuredAlong, MeasuredIn, Placement, PmiQuantity, PmiValue,
     PresentationForm, TextAnchor, VerticalAnchor,
 };
-use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{Angle, PositiveLength, PositiveReal};
 use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
 use cadmpeg_ir::Exactness;
 

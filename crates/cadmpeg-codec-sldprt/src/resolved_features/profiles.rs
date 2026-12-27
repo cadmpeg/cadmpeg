@@ -86,9 +86,9 @@ use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 use std::collections::{HashMap, HashSet};
@@ -2819,9 +2819,10 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                         extended_linked_inline_line_endpoints,
                                         extended_identity_inline_line_endpoints,
                                     ];
-                                    let stored = |ends: [cadmpeg_ir::scalar::FiniteVector<2>; 2]| {
-                                        ends.map(cadmpeg_ir::scalar::FiniteVector::get)
-                                    };
+                                    let stored =
+                                        |ends: [cadmpeg_ir::scalar::FiniteVector<2>; 2]| {
+                                            ends.map(cadmpeg_ir::scalar::FiniteVector::get)
+                                        };
                                     let mut endpoints = readers
                                         .iter()
                                         .find_map(|read| {

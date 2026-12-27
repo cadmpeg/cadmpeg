@@ -687,8 +687,10 @@ fn curve_lane(curve: &SolvedCurveGeometry) -> Option<Lane> {
 
 fn curve_domain(curve: &SolvedCurveGeometry) -> Option<[f64; 2]> {
     match curve {
-        SolvedCurveGeometry::Nurbs(nurbs) => cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
-            .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints),
+        SolvedCurveGeometry::Nurbs(nurbs) => {
+            cadmpeg_ir::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                .map(cadmpeg_ir::scalar::IncreasingParameterInterval::endpoints)
+        }
         SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_) => Some([0.0, TAU]),
         _ => None,
     }

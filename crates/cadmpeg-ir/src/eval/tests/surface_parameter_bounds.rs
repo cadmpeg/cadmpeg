@@ -5,8 +5,8 @@ use crate::eval::rational_patch_parameter_segment;
 use crate::eval::RationalBezierSurfacePatch;
 use crate::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
 use crate::math::{Point2, Point3};
-use crate::scalar::IncreasingParameterInterval;
 use crate::scalar::FinitePoint2;
+use crate::scalar::IncreasingParameterInterval;
 use cadmpeg_core::decode::WorkBudget;
 
 #[test]

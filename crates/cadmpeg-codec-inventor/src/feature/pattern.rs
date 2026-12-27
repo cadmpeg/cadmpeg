@@ -24,8 +24,8 @@ use crate::sketch::spatial::WORK_AXIS_TYPE;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::scalar::NonzeroVector3;
+use cadmpeg_ir::scalar::PositiveLength;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 

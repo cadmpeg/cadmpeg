@@ -9,10 +9,10 @@ fn planar_pcurve_recovers_a_solid_for_each_geometry_writer() {
     use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
     use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs};
-    use cadmpeg_ir::scalar::DirectedParameterRange;
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
     use cadmpeg_ir::ids::PcurveId;
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
+    use cadmpeg_ir::scalar::DirectedParameterRange;
     use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, PcurveUse, Sense};
 
     fn round_trip<C: Encoder + Codec>(

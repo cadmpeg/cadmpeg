@@ -15,11 +15,11 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::IncreasingParameterInterval;
+use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::{BodyKind, Sense};
-use cadmpeg_ir::scalar::IncreasingParameterInterval;
-use cadmpeg_ir::scalar::FinitePoint3;
-use cadmpeg_ir::scalar::UnitVector3;
 use cadmpeg_ir::AnnotationBuilder;
 
 use super::graph::body_groups::B5BodyGroup;

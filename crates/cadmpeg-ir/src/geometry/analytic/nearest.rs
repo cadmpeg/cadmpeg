@@ -376,8 +376,8 @@ mod tests {
     use crate::geometry::revolved::{RevolvedForm, RevolvedProfile};
     use crate::geometry::{PlacedSurface, SolvedSurfaceGeometry};
     use crate::math::{Point3, Vector3};
-    use crate::transform::Transform;
     use crate::scalar::UnitVector3;
+    use crate::transform::Transform;
 
     const X: Vector3 = Vector3 {
         x: 1.0,

@@ -3,8 +3,8 @@
 
 use crate::cached_values::Placement;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::transform::{Similarity, Transform};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::transform::{Similarity, Transform};
 
 use super::surface::Partials;
 use crate::failure::{Measure, MeasureFailure};

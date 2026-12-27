@@ -734,8 +734,8 @@ mod tests {
     use cadmpeg_ir::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selection};
     use cadmpeg_ir::document::Design;
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::scalar::{Angle, Length};
     use cadmpeg_ir::scalar::FinitePoint2;
+    use cadmpeg_ir::scalar::{Angle, Length};
     use cadmpeg_test_support::design::bare_feature;
     use cadmpeg_test_support::ids::mint;
     use std::collections::{BTreeSet, HashMap, HashSet};

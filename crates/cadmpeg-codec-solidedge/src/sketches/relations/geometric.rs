@@ -10,8 +10,8 @@ use cadmpeg_ir::design::ops::sketch::{
     Contact, Operand, Planar, PlanarCurve, SketchOffset, SketchRelation,
 };
 use cadmpeg_ir::design::sketch_measure::{Residual, Shape};
-use cadmpeg_ir::numeric::planar::segment::{counterclockwise_sweep, sweeps_share_an_angle};
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::segment::{counterclockwise_sweep, sweeps_share_an_angle};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 use super::super::current_members::curve_ends;

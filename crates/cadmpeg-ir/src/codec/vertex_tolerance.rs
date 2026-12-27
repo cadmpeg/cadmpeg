@@ -60,14 +60,14 @@ use crate::eval::finite_or_refusal;
 use crate::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::identity_hash::FastBuildHasher;
 use crate::index::ModelIndex;
-use crate::numeric::minimum;
 use crate::math::Point3;
+use crate::numeric::minimum;
 use crate::provenance::Exactness;
 use crate::queries::states::visit::{visit_resolved_states, StateView};
 use crate::report::loss::decode::DecodeLossCode;
 use crate::report::loss::LossNote;
-use crate::scalar::PositiveLength;
 use crate::scalar::IncreasingParameterInterval;
+use crate::scalar::PositiveLength;
 use crate::topology::Vertex;
 use crate::CadIr;
 
@@ -1076,8 +1076,10 @@ fn curve_distance(
         Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
             Some([0.0, std::f64::consts::TAU])
         }
-        Some(SolvedCurveGeometry::Nurbs(nurbs)) => crate::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
-            .map(IncreasingParameterInterval::endpoints),
+        Some(SolvedCurveGeometry::Nurbs(nurbs)) => {
+            crate::geometry::nurbs::nurbs_curve_parameter_domain(nurbs)
+                .map(IncreasingParameterInterval::endpoints)
+        }
         _ => None,
     });
     let Some([low, high]) = domain else {

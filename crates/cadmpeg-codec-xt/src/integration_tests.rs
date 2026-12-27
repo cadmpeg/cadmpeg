@@ -450,7 +450,8 @@ fn edge_ranges(
             (
                 position(edge.start().unwrap()),
                 position(edge.end().unwrap()),
-                edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get),
+                edge.param_range()
+                    .map(cadmpeg_ir::scalar::FiniteVector::get),
             )
         })
         .collect()

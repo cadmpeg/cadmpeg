@@ -12,10 +12,10 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, SurfaceId, UnknownId};
 use cadmpeg_ir::math::period::nearest_turn;
-use cadmpeg_ir::numeric::planar::encloses;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::transform::Turn;
+use cadmpeg_ir::numeric::planar::encloses;
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::transform::Turn;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::container::ContainerScan;
@@ -1066,8 +1066,8 @@ fn projected_loop_polygon(
 }
 
 pub(in crate::decode) fn polygon_strictly_contains(polygon: &[[f64; 2]], point: [f64; 2]) -> bool {
+    use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::numeric::planar::{point_segment_distance, ray_crosses};
-use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::FinitePoint2;
     if polygon.len() < 3 {
         return false;

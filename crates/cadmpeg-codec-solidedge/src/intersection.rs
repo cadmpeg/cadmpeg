@@ -10,8 +10,8 @@ use cadmpeg_ir::geometry::section::{
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::numeric::point_plane::PointPlane;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::numeric::point_plane::PointPlane;
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
 use cadmpeg_parasolid::records::primary::Node;
 

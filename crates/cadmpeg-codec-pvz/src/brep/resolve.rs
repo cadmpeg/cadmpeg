@@ -8,8 +8,8 @@ use cadmpeg_core::decode::{work_units, WorkBudget};
 use cadmpeg_ir::eval::end_order::{sense_from_inside, EndMisses, EndOrder};
 use cadmpeg_ir::geometry::periods::{joint, LoopWalk};
 use cadmpeg_ir::math::array::distance;
-use cadmpeg_ir::numeric::planar;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::numeric::planar;
 use cadmpeg_ir::topology::Sense;
 
 use super::eval::{bspline_surface_point, curve_ends, curve_interval, curve_point};

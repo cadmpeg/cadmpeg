@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Finite affine transforms.
 
+use crate::scalar::checked_feature_geometry;
+use crate::scalar::{FiniteVector, OrthonormalFrame3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

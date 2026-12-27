@@ -871,7 +871,9 @@ fn generated_f3d_rewrites_nurbs_pcurve_control_points() {
     assert_eq!(pcurve.wrapper_reversed(), Some(false));
     assert_eq!(pcurve.native_tail_flags(), Some([true, false, true, false]));
     assert_eq!(
-        pcurve.uv_offset().map(cadmpeg_ir::scalar::FiniteVector::get),
+        pcurve
+            .uv_offset()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([-1.0, 2.0])
     );
     assert_eq!(
@@ -1032,7 +1034,9 @@ fn generated_f3d_rewrites_ref_form_pcurve_geometry_and_offset() {
     assert_eq!(pcurve.wrapper_reversed(), None);
     assert_eq!(pcurve.fit_tolerance(), None);
     assert_eq!(
-        pcurve.uv_offset().map(cadmpeg_ir::scalar::FiniteVector::get),
+        pcurve
+            .uv_offset()
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([-2.0, 4.0])
     );
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } = &mut pcurve.geometry else {

@@ -13,8 +13,8 @@ use cadmpeg_core::bytes::{find_from as find, find_in};
 use cadmpeg_core::decode::{bounded_len, index_from_u32};
 use cadmpeg_core::text::number_length;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
-use cadmpeg_ir::numeric::planar::circle;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::circle;
 
 use crate::axis::Sign;
 use crate::linear_system::{unique_solution, uniquely_solved_variables, LinearRow};

@@ -841,7 +841,9 @@ pub(crate) fn restate_refined_chart_edges(
         else {
             continue;
         };
-        let stated_range = edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get);
+        let stated_range = edge
+            .param_range()
+            .map(cadmpeg_ir::scalar::FiniteVector::get);
         let endpoint_positions = [edge.start(), edge.end()]
             .map(|vertex| vertex.and_then(|vertex| vertex_points.get(vertex).copied()));
         edge_tasks.push((
@@ -2558,8 +2560,9 @@ where
                                 .and_then(|vertex| vertex_points.get(vertex))
                                 .zip(edge.end().and_then(|vertex| vertex_points.get(vertex)))
                                 .map(|(start, end)| [*start, *end]);
-                            let range =
-                                edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get);
+                            let range = edge
+                                .param_range()
+                                .map(cadmpeg_ir::scalar::FiniteVector::get);
                             super::super::blend_surface::sample_edge(
                                 ctx,
                                 curve,
@@ -3157,7 +3160,10 @@ fn coedge_pcurves_on_caches(
                         (Some(curve), Some(pcurve), Some(ends)) => {
                             let task_index = eval_tasks.len();
                             let interval = used.parameter_range.map_or_else(
-                                || edge.param_range().map(cadmpeg_ir::scalar::FiniteVector::get),
+                                || {
+                                    edge.param_range()
+                                        .map(cadmpeg_ir::scalar::FiniteVector::get)
+                                },
                                 |range| Some(range.endpoints()),
                             );
                             let span = (ends, interval);
@@ -4242,9 +4248,8 @@ fn stage_derived_uses(
     }
     let mut uses = Vec::with_capacity(derived.len());
     for (index, pcurve, range) in derived {
-        let parameter_range = range.and_then(|range| {
-            cadmpeg_ir::scalar::DirectedParameterRange::new(range).ok()
-        });
+        let parameter_range =
+            range.and_then(|range| cadmpeg_ir::scalar::DirectedParameterRange::new(range).ok());
         uses.push(super::stage_derived_pcurve_arenas(
             pcurves,
             annotations,
@@ -4843,9 +4848,9 @@ mod tests {
     #[test]
     fn the_interval_of_a_derived_use_runs_with_its_coedge() {
         use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry, PcurveMetadata};
-        use cadmpeg_ir::scalar::DirectedParameterRange;
         use cadmpeg_ir::ids::{CoedgeId, EdgeId, LoopId, PcurveId};
         use cadmpeg_ir::math::Point2;
+        use cadmpeg_ir::scalar::DirectedParameterRange;
         use cadmpeg_ir::topology::Sense;
 
         struct Admitted;

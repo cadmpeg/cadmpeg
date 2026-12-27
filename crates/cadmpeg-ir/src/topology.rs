@@ -8,6 +8,7 @@
 //! order carries no meaning (a shell's faces, a body's regions) is derived
 //! from those parent pointers and is not stored.
 
+use crate::geometry::pcurve::{Pcurve, PcurveGeometry};
 use crate::geometry::SurfaceGeometry;
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{
@@ -16,6 +17,7 @@ use crate::ids::{
 };
 use crate::math::Point3;
 use crate::scalar::FinitePoint3;
+use crate::scalar::{FiniteVector, ParameterInterval};
 use crate::scalar::{Fraction, UnitBinary32};
 use crate::transform::Transform;
 use cadmpeg_derive::DeserializeName;

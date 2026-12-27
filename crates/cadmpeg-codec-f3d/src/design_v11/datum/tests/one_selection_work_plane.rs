@@ -20,8 +20,8 @@ use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::FiniteReal;
 
 const OWNER: u32 = 408;
 const SELECTION: u32 = 410;

@@ -8,9 +8,9 @@ use std::f64::consts::TAU;
 use crate::design::profiles::SketchProfileBoundaryUse;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
-use cadmpeg_ir::scalar::DirectedParameterRange;
-use cadmpeg_ir::numeric::planar::encloses;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::numeric::planar::encloses;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::Length;
 
 use crate::design::geometry::{signed_polygon_area, AtomicSketchRegion, ProfileGeometryWork};

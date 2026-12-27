@@ -29,8 +29,8 @@ use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::check::{Check, Finding};
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::scalar::{FiniteVector, NonzeroVector};
+use cadmpeg_ir::transform::Transform;
 
 fn named(text: &str) -> NativeName {
     NativeName::text(

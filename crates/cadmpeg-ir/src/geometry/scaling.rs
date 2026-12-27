@@ -15,9 +15,9 @@ use super::analytic::{
 use super::nurbs::{NurbsError, NurbsSurface};
 use super::sampled::GeometryLayoutError;
 use super::{InlineCurve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry};
+use crate::scalar::FinitePoint3;
 use crate::scalar::{NonZeroLength, PositiveLength, PositiveReal};
 use crate::transform::Transform;
-use crate::scalar::FinitePoint3;
 
 /// A unit scaling that a solved carrier refuses.
 #[derive(Debug, Clone, PartialEq)]

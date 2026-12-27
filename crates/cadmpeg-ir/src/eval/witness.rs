@@ -9,8 +9,8 @@ use crate::geometry::{
     Curve, InlineSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use crate::math::Point3;
-use crate::topology::{Edge, Face, Sense};
 use crate::scalar::{FinitePoint3, UnitVector3};
+use crate::topology::{Edge, Face, Sense};
 
 impl Witness {
     /// The witness of `edge` on `curve`, with the positions of its two

@@ -195,7 +195,7 @@ pub(super) fn loop_edge(
         (Some(range), ..) => range,
         (None, Some(arcs), _) => shorter_arc(arcs),
         (None, None, Some(SolvedCurveGeometry::Nurbs(nurbs))) => {
-            nurbs.full_knot_endpoints().endpoints()
+            nurbs.full_knot_endpoints()
         }
         _ => return Ok(None),
     };

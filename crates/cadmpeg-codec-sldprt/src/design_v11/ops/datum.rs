@@ -17,13 +17,13 @@ use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection,
 };
-use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::topology::parallel;
 use cadmpeg_ir::units::Tolerances;
 
 use super::super::read::Read;

@@ -9,8 +9,8 @@ use crate::test_support::read_entity;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_ir::scalar::FinitePoint2;
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
 use cadmpeg_test_support::ids::mint;
 
 use super::*;

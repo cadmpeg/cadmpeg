@@ -1447,8 +1447,8 @@ mod tests {
     use super::*;
     use cadmpeg_ir::ids::PointId;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::topology::Point;
     use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::topology::Point;
 
     #[test]
     fn cow_tree_insert_remove_and_arc_skip_diff() {

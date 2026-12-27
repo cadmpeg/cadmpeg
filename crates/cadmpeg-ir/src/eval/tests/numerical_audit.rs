@@ -396,8 +396,8 @@ fn numerical_audit_chain_rules_keep_finite_composed_derivatives() {
 #[test]
 fn numerical_audit_polyline_interpolation_spans_the_finite_range() {
     use super::super::{polyline_point, polyline_tangent};
-    use crate::scalar::FiniteReal;
     use crate::scalar::FinitePoint3;
+    use crate::scalar::FiniteReal;
     let far = [
         FinitePoint3::new(Point3::new(-1e308, 0.0, 0.0)).unwrap(),
         FinitePoint3::new(Point3::new(1e308, 0.0, 0.0)).unwrap(),

@@ -15,15 +15,15 @@ use crate::eval::foot::pcurve_foot;
 use crate::eval::model_curve_point_by_id;
 use crate::eval::model_surface_partials_by_id;
 use crate::eval::model_surface_point_by_id;
-use crate::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use crate::eval::EvaluationFailure;
+use crate::geometry::nurbs::nurbs_pcurve_parameter_domain;
 use crate::geometry::{
     pcurve::PcurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use crate::math::Point3;
 use crate::scalar::FiniteReal;
-use crate::topology::Sense;
 use crate::scalar::{FinitePoint3, FiniteVector3};
+use crate::topology::Sense;
 
 use crate::geometry::legacy_cache::FitTolerance;
 use crate::units::{

@@ -25,11 +25,11 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::ProceduralSurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::NativeRecord;
+use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, UnitVector3};
 use cadmpeg_ir::topology::{
     AnchoredVertexUse, BodyKind, Face, LoopBoundary, LoopRing, PcurveUse, Sense,
 };
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::scalar::{FinitePoint3, FiniteVector, UnitVector3};
 use cadmpeg_ir::CadIr;
 use cadmpeg_test_support::losses::charged;
 

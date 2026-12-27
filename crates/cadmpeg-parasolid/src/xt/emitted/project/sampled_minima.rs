@@ -36,7 +36,8 @@ where
             else {
                 return Ok(None);
             };
-            let Some(parameter) = cadmpeg_ir::scalar::interpolate(start, end, position / span_count)
+            let Some(parameter) =
+                cadmpeg_ir::scalar::interpolate(start, end, position / span_count)
             else {
                 return Ok(None);
             };

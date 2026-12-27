@@ -8,13 +8,13 @@ use std::f64::consts::TAU;
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, SphereSurface};
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles};
 use cadmpeg_ir::geometry::periods::LoopWalk;
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
     CurveGeometry, PlacedSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::Edge;
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::Edge;
 
 const EPS_KNOT: f64 = 1.0e-12;
 

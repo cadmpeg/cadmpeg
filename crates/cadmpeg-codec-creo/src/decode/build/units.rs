@@ -11,8 +11,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::geometry::scaling::ScaleRefusal;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{Length, PositiveReal};
 use cadmpeg_ir::scalar::FiniteVector3;
+use cadmpeg_ir::scalar::{Length, PositiveReal};
 
 fn scale_point3(point: &mut Point3, scale: PositiveReal) {
     point.x *= scale.get();

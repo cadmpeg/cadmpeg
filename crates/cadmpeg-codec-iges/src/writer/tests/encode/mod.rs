@@ -711,7 +711,8 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::general(
                 None,
                 Some(
-                    cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0]).expect("finite fixture range"),
+                    cadmpeg_ir::scalar::FiniteVector::new([0.0, 1.0])
+                        .expect("finite fixture range"),
                 ),
                 None,
             ),

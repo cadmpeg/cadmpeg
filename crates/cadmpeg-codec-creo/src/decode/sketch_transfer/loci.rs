@@ -22,8 +22,8 @@ use crate::feature::definitions::FeatureRelationTable;
 use crate::feature::segment_rows::SegmentRow;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::stated_relation::SketchLocus;
-use cadmpeg_ir::numeric::planar::ccw_range;
 use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::numeric::planar::ccw_range;
 use cadmpeg_ir::scalar::FiniteVector;
 use std::collections::BTreeMap;
 

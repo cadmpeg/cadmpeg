@@ -24,8 +24,8 @@ use cadmpeg_ir::design::selection::{
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::scalar::{FinitePoint2, UnitVector3};
 use cadmpeg_test_support::design::bare_feature;
 

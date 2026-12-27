@@ -4,8 +4,8 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{NativeOwner, Picks};
-use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 use cadmpeg_ir::scalar::UnitVector3;
+use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 use cadmpeg_test_support::ids::mint;
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;

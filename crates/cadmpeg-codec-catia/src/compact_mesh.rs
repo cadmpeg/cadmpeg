@@ -8,9 +8,9 @@ use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::scalar::FinitePoint3;
 use cadmpeg_ir::tessellation::Tessellation;
 use cadmpeg_ir::topology::Face;
-use cadmpeg_ir::scalar::FinitePoint3;
 
 use crate::display_mesh::TopologyIndex;
 use crate::face_carrier::FaceCarrier;

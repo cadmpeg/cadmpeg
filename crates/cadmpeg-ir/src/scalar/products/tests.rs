@@ -2,6 +2,26 @@
 use crate::math::{Point3, Vector3};
 use crate::scalar::{FiniteReal, FiniteVector3};
 
+/// Values that reach every case of a cross product component: zeros of
+/// both signs, exact cancellation, subnormal and huge products, and
+/// non-finite components.
+const CROSS_COMPONENTS: [f64; 14] = [
+    0.0,
+    -0.0,
+    1.0,
+    -1.0,
+    3.0,
+    0.1,
+    1.0 + f64::EPSILON,
+    1.0e-160,
+    -2.5e-170,
+    1.0e160,
+    -3.0e200,
+    f64::MIN_POSITIVE,
+    f64::INFINITY,
+    f64::NAN,
+];
+
 const EPS_UNIT_RESULT: f64 = 8.0 * f64::EPSILON;
 
 #[test]

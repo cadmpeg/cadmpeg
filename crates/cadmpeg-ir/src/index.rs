@@ -1107,11 +1107,11 @@ mod tests {
             ProceduralSurfaceId, RegionId, ShellId, SurfaceId, VertexId,
         };
         use crate::math::{Point2, Point3, Vector3};
+        use crate::scalar::{FinitePoint3, UnitVector3};
         use crate::topology::{
             Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
             Region, Sense, Shell, Vertex,
         };
-        use crate::scalar::{FinitePoint3, UnitVector3};
 
         let mut ir = CadIr::empty();
         let region_id = RegionId::mint("test:model:region#0").unwrap();

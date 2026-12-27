@@ -15,9 +15,9 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use cadmpeg_ir::scalar::FinitePoint2;
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -1985,8 +1985,8 @@ mod tests {
     use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::math::Point3;
-    use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_ir::scalar::FinitePoint3;
+    use cadmpeg_ir::scalar::FiniteReal;
     use std::num::NonZeroUsize;
 
     fn zero_entity_model_curve(

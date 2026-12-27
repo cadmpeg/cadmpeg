@@ -31,8 +31,8 @@ use cadmpeg_ir::design::selection::{PickTarget, Picks, Witness};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
-use cadmpeg_ir::scalar::Fraction;
 use cadmpeg_ir::scalar::FinitePoint3;
+use cadmpeg_ir::scalar::Fraction;
 
 mod circular_controls;
 mod circular_spacing;

@@ -8,12 +8,12 @@ use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
 };
-use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::topology::{CoedgeUseCurve, EdgeCarrier, PcurveUse};
+use cadmpeg_ir::scalar::DirectedParameterRange;
 use cadmpeg_ir::scalar::ParameterInterval;
+use cadmpeg_ir::topology::{CoedgeUseCurve, EdgeCarrier, PcurveUse};
 use cadmpeg_ir::CadIr;
 
 fn recover(ir: &CadIr) -> super::EdgeRecovery<'_> {

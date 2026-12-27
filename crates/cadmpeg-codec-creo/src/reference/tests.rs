@@ -72,7 +72,9 @@ fn decodes_named_conic_fields_without_classifying_the_conic() {
         [-1.0, 1.0]
     );
     assert_eq!(
-        conic.local_system.map(cadmpeg_ir::scalar::FiniteVector::get),
+        conic
+            .local_system
+            .map(cadmpeg_ir::scalar::FiniteVector::get),
         Some([0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0])
     );
 }
@@ -102,7 +104,8 @@ fn derives_ellipse_from_orthonormal_frame_and_non_antipodal_endpoints() {
         entity_id: 7,
         type_id: ConicType::Ellipse,
         flip: 1,
-        start: cadmpeg_ir::scalar::FinitePoint3::new([-3.0, 2.0, 4.0].into()).expect("finite start"),
+        start: cadmpeg_ir::scalar::FinitePoint3::new([-3.0, 2.0, 4.0].into())
+            .expect("finite start"),
         end: cadmpeg_ir::scalar::FinitePoint3::new([2.0, 4.0, 4.0].into()).expect("finite end"),
         parameter_start: None,
         parameter_end: None,

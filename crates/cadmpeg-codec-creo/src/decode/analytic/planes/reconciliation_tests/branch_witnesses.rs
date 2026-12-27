@@ -62,7 +62,8 @@ fn fc05_witness_scan() -> crate::container::ContainerScan<'static> {
             cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("positive radius"),
             cadmpeg_ir::scalar::UnitVector3::Y_AXIS,
             [
-                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 0.0, 0.5].into()).expect("finite start"),
+                cadmpeg_ir::scalar::FinitePoint3::new([2.0, 0.0, 0.5].into())
+                    .expect("finite start"),
                 cadmpeg_ir::scalar::FinitePoint3::new([1.0, 0.0, 1.5].into()).expect("finite end"),
             ],
             8,

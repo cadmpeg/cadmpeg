@@ -23,8 +23,8 @@ use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::scalar::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::transform::Transform;
 
 use super::body::{input, Source, MM_PER_CM};
 use super::pattern::{insert_compute_option, seed_kind, state_compute_option};

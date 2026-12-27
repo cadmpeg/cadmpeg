@@ -7,10 +7,10 @@ use super::pcurve::{
 };
 use super::{InlineCurve, SolvedCurveGeometry};
 use crate::math::portable::Portable;
-use crate::scalar::{product_quotient, reflect_parameter, scaled_sinh_cosh, sum};
 use crate::math::Point2;
-use crate::scalar::FiniteReal;
 use crate::scalar::FinitePoint2;
+use crate::scalar::FiniteReal;
+use crate::scalar::{product_quotient, reflect_parameter, scaled_sinh_cosh, sum};
 
 impl SolvedCurveGeometry {
     /// Replaces the parameter `t` by `-t`: the interval `[a, b]` of the curve
