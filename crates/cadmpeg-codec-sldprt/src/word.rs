@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The word after a class tag of an MFC `CArchive` stream, by which a scan
+//! The words that open the objects of an MFC `CArchive` stream, and the word after a class tag, by which a scan
 //! without a rule for the body decides whether the tag opens an object
 //! (`docs/formats/sldprt.md` §2.2).
 
@@ -12,6 +12,11 @@ pub(crate) const CLASS_TAG_BIT: u16 = 0x8000;
 pub(crate) const LONG_TAG_WORD: u16 = 0x7fff;
 
 pub(crate) const LONG_CLASS_TAG_BIT: u32 = 0x8000_0000;
+
+/// Whether `w` can open an object: the first word of a declaration, of a class tag or of its long form.
+pub(crate) fn tagword(w: u16) -> bool {
+    w == LONG_TAG_WORD || w & CLASS_TAG_BIT != 0
+}
 
 /// A word at or above this value, without bit 15, is data inside a body.
 const DATA_WORD_FLOOR: u16 = 0x1000;

@@ -284,8 +284,7 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
             r.skip(28);
             return Ok(list(s));
         }
-        let reference = r.pu16(r.p + 28)?;
-        if reference != 0 && reference & 0x8000 == 0 && objat(r, r.p + 30) {
+        if r.back_ref_at(r.p + 28).is_some() && objat(r, r.tag_end(r.p + 28)) {
             r.skip(28);
             r.ptr(None)?;
             return Ok(list(s));

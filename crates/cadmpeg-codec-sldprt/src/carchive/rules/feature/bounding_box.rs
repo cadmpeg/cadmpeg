@@ -6,6 +6,7 @@ use super::{
     BODY_SELECTOR_IDS, SPLIT_ITEMS, V,
 };
 use crate::framed_string::MARKER as STRING_MARKER;
+use crate::word::tagword;
 
 const BODY_LIST_WORDS: usize = 4;
 
@@ -216,7 +217,7 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
     for l in [6_usize, 8, 20, 10, BBOX_FLAG_TAIL, BBOX_MARK_TAIL] {
         let w = r.pu16(r.p + l)?;
         if l == 6 {
-            if r.pu32(r.p)? <= 1 && box_tail_tag(w) {
+            if r.pu32(r.p)? <= 1 && tagword(w) {
                 if isclass(r, r.p + 6, &["moCompSolidBody_c"])? {
                     r.u32()?;
                     let bodies = bbox_bodies(r)?;
@@ -238,7 +239,7 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
             } else {
                 r.slice(r.p, l).iter().all(|&x| x <= 1)
             };
-            if flags && box_tail_tag(w) {
+            if flags && tagword(w) {
                 r.skip(l);
                 tail_last = Some(0);
                 break;
@@ -269,7 +270,7 @@ pub(crate) fn bbox(r: &mut Reader<'_>) -> Res<V> {
             tail_last = vals.last().copied();
             break;
         }
-        if vals.iter().all(|&x| x <= 1 || x == 0x10001) && box_tail_tag(w) {
+        if vals.iter().all(|&x| x <= 1 || x == 0x10001) && tagword(w) {
             r.skip(l);
             tail_last = vals.last().copied();
             break;
@@ -298,12 +299,6 @@ fn bbox_index_list(r: &Reader<'_>, at: usize) -> bool {
                 .is_ok_and(|v| v == u32::from(n - 1 - i))
         })
         && r.zeros(at + 2 + 4 * usize::from(n), 4)
-}
-
-/// Whether `w` opens an object after a box's tail: a declaration, a class
-/// tag or the long form's u16 `0x7fff`.
-fn box_tail_tag(w: u16) -> bool {
-    w == 0xffff || w == 0x7fff || w & 0x8000 != 0
 }
 
 const BBOX_MARK_TAIL: usize = 14;

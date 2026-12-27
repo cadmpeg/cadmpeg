@@ -1218,6 +1218,7 @@ use crate::layout::linear_edge_geometry as edge_geometry;
 use crate::layout::mfc_new_class_header as new_class_header;
 use crate::layout::revolution_end_spec as rev_end;
 use crate::sole::sole;
+use crate::word::tagword;
 use axis::axistail;
 use dimension::{
     display_object_at, display_object_within, display_within, displays, next_display_object,
@@ -1624,7 +1625,7 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
             }
         }
     }
-    if count != 0 && closing_references(reader)? {
+    if count != 0 && closing_references(reader) {
         return Ok(V::from(kids));
     }
     if class == "moSM3dBend_c" && sketched_bend::further_children(reader, &mut kids)? {
@@ -1877,23 +1878,19 @@ fn thread_frame_lead(
 
 /// Whether the block ends the stream with eight zero bytes, references to
 /// its children and u32 `0`; consumes them when it does.
-fn closing_references(reader: &mut Reader<'_>) -> Res<bool> {
+fn closing_references(reader: &mut Reader<'_>) -> bool {
     if !reader.zeros(reader.p, 8) {
-        return Ok(false);
+        return false;
     }
     let mut at = reader.p + 8;
-    while at + 2 <= reader.len() {
-        let word = reader.pu16(at)?;
-        if word == 0 || word & 0x8000 != 0 {
-            break;
-        }
-        at += 2;
+    while reader.back_ref_at(at).is_some() {
+        at = reader.tag_end(at);
     }
     if at == reader.p + 8 || at + 4 != reader.len() || !reader.zeros(at, 4) {
-        return Ok(false);
+        return false;
     }
     reader.p = reader.len();
-    Ok(true)
+    true
 }
 
 fn ownb(c: &str) -> Option<&'static [u8]> {
@@ -2342,7 +2339,7 @@ pub(crate) fn geo_frame(r: &mut Reader<'_>, limit: usize) -> Res<()> {
         return Ok(());
     }
     let w = r.pu16(r.p + 2)?;
-    if r.pu16(r.p)? != 0 && (w == 0xffff || w & 0x8000 != 0) {
+    if r.pu16(r.p)? != 0 && tagword(w) {
         for _ in 0..2 {
             let k = r.u16()?;
             for _ in 0..k {
@@ -2353,7 +2350,7 @@ pub(crate) fn geo_frame(r: &mut Reader<'_>, limit: usize) -> Res<()> {
     } else {
         r.u32()?;
         let w = r.pu16(r.p + 2)?;
-        if r.pu16(r.p)? != 0 && (w == 0xffff || w & 0x8000 != 0) {
+        if r.pu16(r.p)? != 0 && tagword(w) {
             for _ in 0..2 {
                 let k = r.u16()?;
                 for _ in 0..k {
@@ -2806,7 +2803,7 @@ pub(crate) fn compedge(r: &mut Reader<'_>) -> Res<V> {
     } else {
         0
     };
-    if r.zeros(r.p, 62) && (w == 0xffff || w & 0x8000 != 0) {
+    if r.zeros(r.p, 62) && tagword(w) {
         r.skip(62);
     }
     if me.as_deref() == Some("moCompLoop_c")

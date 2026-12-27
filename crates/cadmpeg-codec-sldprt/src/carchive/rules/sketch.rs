@@ -298,7 +298,7 @@ use crate::layout::sketch_pattern_member_relation as pattern_member;
 use crate::layout::sketch_relation_head_10000 as relation_head_10000;
 use crate::layout::sketch_relation_head_before_10000 as relation_head;
 use crate::layout::three_sentinel_box_block as sentinel_box;
-use crate::word::LONG_TAG_WORD;
+use crate::word::tagword;
 
 /// The first `swVersion` whose two-sentinel handle blocks write eight more zero bytes after their
 /// version: before a plane's box or geometry, a named handle's name or a temporary axis's values
@@ -466,10 +466,6 @@ const UNIT_VECTOR_TOLERANCE: f64 = 1e-6;
 
 fn isattr(r: &Reader<'_>, p: usize) -> bool {
     r.eq(p, &[0xff, 0xff]) && r.ffs(p + 5, 4) && r.eq(p + 13, &[0x00, 0x00, 0x80, 0xbf])
-}
-
-fn tagword(w: u16) -> bool {
-    w == 0xffff || w == LONG_TAG_WORD || w & 0x8000 != 0
 }
 
 /// Three i32 -12345.
@@ -6535,7 +6531,7 @@ fn second_frame_at(r: &Reader<'_>, at: usize) -> bool {
 
 /// Whether a back-reference to a plane, a u32 and a flagged frame start at `at`.
 fn referenced_frame_at(r: &Reader<'_>, at: usize) -> bool {
-    r.pu16(at).is_ok_and(|w| w != 0 && w & 0x8000 == 0) && frame_end(r, at + 6).is_some()
+    r.back_ref_at(at).is_some() && frame_end(r, r.tag_end(at) + 4).is_some()
 }
 
 pub(crate) fn planeframe(r: &mut Reader<'_>, short: bool) -> Res<V> {
