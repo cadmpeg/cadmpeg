@@ -28,6 +28,7 @@ use cadmpeg_parasolid::xt::encode::{NoConeRecord, OpaqueOmission};
 use crate::design_read::configurations::Configuration;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureHistory;
+use crate::writer::digests::LocalDigest;
 
 /// The linear resolution within which a vertex fixes an edge end on its
 /// carrier when the vertex states no larger tolerance (`sldprt.md`, B-rep
@@ -199,6 +200,7 @@ fn range_stated_by_vertices(
 pub(super) fn unwritable_content(
     ir: &mut CadIr,
     held: HeldPmi<'_>,
+    ctx: &DecodeContext<'_>,
 ) -> Result<Vec<LossNote>, CodecError> {
     // The SLDPRT form holds no cage, so a cage body is not written either
     // (§5.6); `WriterSubdOmitted` below names the cage and its body.
@@ -289,7 +291,7 @@ pub(super) fn unwritable_content(
             loss
         }),
     );
-    losses.extend(pmi(ir, held)?);
+    losses.extend(pmi(ir, held, ctx)?);
     Ok(losses)
 }
 
@@ -300,9 +302,12 @@ pub(super) struct HeldPmi<'a> {
     pub(super) histories: &'a [FeatureHistory],
 }
 
-fn pmi(ir: &mut CadIr, held: HeldPmi<'_>) -> Result<Vec<LossNote>, CodecError> {
-    let baseline = crate::codec_digests::baseline(held.digests, super::PMI_LOCAL_DIGEST_ATTRIBUTE)
-        .filter(|_| held.retained);
+fn pmi(
+    ir: &mut CadIr,
+    held: HeldPmi<'_>,
+    ctx: &DecodeContext<'_>,
+) -> Result<Vec<LossNote>, CodecError> {
+    let retained = held.retained && LocalDigest::Pmi.recorded(held.digests).is_some();
     let notes = if held.retained {
         crate::history::project::project_notes(held.histories)?
     } else {
@@ -315,7 +320,7 @@ fn pmi(ir: &mut CadIr, held: HeldPmi<'_>) -> Result<Vec<LossNote>, CodecError> {
     let mut omitted = Vec::new();
     let mut edited_notes = Vec::new();
     ir.model.pmi.retain(|pmi| {
-        if crate::swift::supplies(pmi) && baseline.is_some() {
+        if crate::swift::supplies(pmi) && retained {
             return true;
         }
         if let Some(note) = notes.remove(&pmi.id) {
@@ -342,10 +347,7 @@ fn pmi(ir: &mut CadIr, held: HeldPmi<'_>) -> Result<Vec<LossNote>, CodecError> {
          history states it",
         edited_notes,
     ));
-    let Some(baseline) = baseline else {
-        return Ok(losses);
-    };
-    if baseline == super::pmi_local_sha256(ir)? {
+    if !retained || LocalDigest::Pmi.matches(ctx, held.digests, ir)? {
         return Ok(losses);
     }
     let mut ids = ir
@@ -590,16 +592,7 @@ pub(super) fn unwritable_carriers(
     if surfaces.is_empty() && dangling.is_empty() {
         return Ok(Vec::new());
     }
-    let shell_bodies = ir
-        .geometry
-        .regions
-        .iter()
-        .flat_map(|region| {
-            region
-                .stated_shells()
-                .map(move |shell| (shell.as_str(), region.body.as_str()))
-        })
-        .collect::<HashMap<_, _>>();
+    let owners = ir.geometry.body_owners();
     let mut reasons = std::collections::BTreeMap::<String, Vec<String>>::new();
     let faces = ir
         .geometry
@@ -608,23 +601,19 @@ pub(super) fn unwritable_carriers(
         .map(|face| (face.id.as_str(), face))
         .collect::<HashMap<_, _>>();
     for (face, reason) in dangling {
-        if let Some(body) = faces
-            .get(face)
-            .and_then(|face| shell_bodies.get(face.shell.as_str()))
-        {
+        if let Some(body) = faces.get(face).and_then(|face| owners.of_face(face)) {
             reasons
-                .entry((*body).to_owned())
+                .entry(body.as_str().to_owned())
                 .or_default()
                 .push(format!("face {face} ({reason})"));
         }
     }
     for face in &ir.geometry.faces {
-        if let (Some(reason), Some(body)) = (
-            surfaces.get(face.surface.as_str()),
-            shell_bodies.get(face.shell.as_str()),
-        ) {
+        if let (Some(reason), Some(body)) =
+            (surfaces.get(face.surface.as_str()), owners.of_face(face))
+        {
             reasons
-                .entry((*body).to_owned())
+                .entry(body.as_str().to_owned())
                 .or_default()
                 .push(format!("face {} ({reason})", face.id.as_str()));
         }
@@ -806,17 +795,18 @@ mod tests {
 
     fn quarter_arc_stated(limits: ResourceLimits) -> Result<bool, CodecError> {
         let edge = Edge {
-            id: mint::<EdgeId>("test:model:entity#edge"),
-            carrier: EdgeCarrier::new(
-                Some(mint::<CurveId>("test:model:entity#curve")),
-                Some([0.0, std::f64::consts::FRAC_PI_2]),
-            )
-            .unwrap(),
             ends: Some(EdgeEnds::new(
                 VertexId::mint(START).unwrap(),
                 VertexId::mint(END).unwrap(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                mint::<EdgeId>("test:model:entity#edge"),
+                EdgeCarrier::new(
+                    Some(mint::<CurveId>("test:model:entity#curve")),
+                    Some([0.0, std::f64::consts::FRAC_PI_2]),
+                )
+                .unwrap(),
+            )
         };
         let geometry = SolvedCurveGeometry::Circle(
             CircleCurve::try_new(

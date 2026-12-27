@@ -278,15 +278,13 @@ pub(crate) fn read(inputs: &Inputs<'_>, losses: &mut Vec<LossNote>) -> Vec<Param
             ))
         })
         .collect::<HashMap<_, _>>();
-    let mut names = HashMap::<_, usize>::new();
-    for parameter in inputs.parameters {
-        if NonBlankString::new(parameter.name().to_owned()).is_none() {
-            continue;
-        }
-        if let Some(stream) = native_stream(&parameter.id) {
-            *names.entry((stream, parameter.name())).or_default() += 1;
-        }
-    }
+    let unique_names = cadmpeg_core::decode::unique_keys(
+        inputs
+            .parameters
+            .iter()
+            .filter(|parameter| NonBlankString::new(parameter.name().to_owned()).is_some())
+            .filter_map(|parameter| Some((native_stream(&parameter.id)?, parameter.name()))),
+    );
     let readings = frame_readings(
         inputs.presentation_frames,
         inputs.annotation_frames,
@@ -316,7 +314,7 @@ pub(crate) fn read(inputs: &Inputs<'_>, losses: &mut Vec<LossNote>) -> Vec<Param
                 Some((owner.local_ordinal(), feature))
             });
             let operand = owner_record.and_then(|owner| {
-                if names.get(&(stream, record.name())) != Some(&1) {
+                if !unique_names.contains(&(stream, record.name())) {
                     return None;
                 }
                 let role = (0..)
@@ -562,17 +560,11 @@ fn bind_names(parameters: &mut [Parameter], feature_order: &HashMap<FeatureId, u
         let name = parameter.name.as_str();
         match &parameter.owner {
             Owner::Feature(feature) => {
-                local
-                    .entry((stream, feature, name))
-                    .and_modify(|found| *found = None)
-                    .or_insert(Some(index));
+                cadmpeg_core::decode::insert_unique(&mut local, (stream, feature, name), index);
                 owned.entry((stream, name)).or_default().push(index);
             }
             Owner::Document => {
-                document
-                    .entry((stream, name))
-                    .and_modify(|found| *found = None)
-                    .or_insert(Some(index));
+                cadmpeg_core::decode::insert_unique(&mut document, (stream, name), index);
             }
             Owner::Unresolved(_) => {}
         }

@@ -13,7 +13,6 @@ use std::num::NonZeroI8;
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::parameter_expression_matches;
 use cadmpeg_ir::design::expr::{self, Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::options::NativeOption;
@@ -22,6 +21,7 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::edit::parameter_expression_matches;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::NativeConvertError;
 use cadmpeg_ir::native::{native_record_id, NativeToken};
@@ -139,27 +139,24 @@ pub(super) fn state(
                 .then_some(ParameterOwner::Feature(feature))
         });
         parameters.push(DesignParameter {
-            id,
-            scope: definition.clone(),
             owner,
             position: places.get(&native_ref).copied(),
             name: Some(name),
             kind: Some(declared.kind),
             unit: declared.unit,
-            definition: ParameterDefinition::Expression(definition_expression),
             value,
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
             native_options: BTreeMap::from([(
                 cadmpeg_ir::codec_name!("nx:expression-table-marker"),
                 NativeOption::Text(Dimension::Literal(cadmpeg_core::nonblank_literal!(
                     "hostglobalvariables"
                 ))),
             )]),
-            source_settings: BTreeMap::default(),
             native_ref: native_record_id(native_ref),
+            ..DesignParameter::new(
+                id,
+                definition.clone(),
+                ParameterDefinition::Expression(definition_expression),
+            )
         });
     }
     Ok(Parameters {
@@ -410,10 +407,7 @@ fn kind_of<'a>(
 }
 
 fn reference(id: &ParameterId) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(id.clone()),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(id.clone()))
 }
 
 #[cfg(test)]

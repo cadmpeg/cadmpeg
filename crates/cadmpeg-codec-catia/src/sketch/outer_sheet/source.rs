@@ -7,10 +7,10 @@ use cadmpeg_ir::math::planar::segments_intersect;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use crate::boundary_roles::{strictly_inside_planar_polygon, MAX_PLANAR_BOUNDARY_POINTS};
-use crate::decode::ModelingGraphScope;
 use crate::native::entity_record::{CatiaEntityRecord, CatiaEntityRecordBody};
 use crate::native::paired_records::pair_in_graph;
 use crate::native::{CatiaCatalog, CatiaNative, CatiaObjectGraph};
+use crate::object_graph::ModelingGraphScope;
 use crate::wire::source_frame::{compact, framed, identity};
 use crate::wire::tokens::read_catalog_entry;
 
@@ -502,11 +502,8 @@ fn components(
     for (index, line) in lines.iter().enumerate() {
         if let Some(line) = line {
             let (start, end) = ports(line);
-            outgoing
-                .entry(start)
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(index));
-            *incoming.entry(end).or_insert(0usize) += 1;
+            cadmpeg_core::decode::insert_unique(&mut outgoing, start, index);
+            cadmpeg_core::decode::insert_unique(&mut incoming, end, ());
         }
     }
     let mut seen = allocate(ctx, lines.len(), false)?;
@@ -532,7 +529,9 @@ fn components(
                 break false;
             };
             let (start, end) = ports(&line);
-            if outgoing.get(&start) != Some(&Some(current)) || incoming.get(&start) != Some(&1) {
+            if outgoing.get(&start) != Some(&Some(current))
+                || incoming.get(&start) != Some(&Some(()))
+            {
                 break false;
             }
             if end == initial {
@@ -680,15 +679,11 @@ pub(super) fn plans(
     let records = |id: &str| by_graph.get(id).into_iter().flatten().copied();
     let mut catalogs = std::collections::BTreeMap::new();
     for item in &native.catalogs {
-        catalogs
-            .entry(item.id.as_str())
-            .and_modify(|slot| *slot = None)
-            .or_insert(Some(item));
+        cadmpeg_core::decode::insert_unique(&mut catalogs, item.id.as_str(), item);
     }
-    let mut graph_counts = std::collections::BTreeMap::new();
-    for graph in &native.object_graphs {
-        *graph_counts.entry(graph.id.as_str()).or_insert(0usize) += 1;
-    }
+    let unique_graphs = cadmpeg_core::decode::unique_keys(
+        native.object_graphs.iter().map(|graph| graph.id.as_str()),
+    );
     let catalog =
         |graph: &CatiaObjectGraph| catalogs.get(graph.catalog.as_deref()?).copied().flatten();
     let fill_count = native
@@ -718,7 +713,7 @@ pub(super) fn plans(
     )?;
     let mut count = 0;
     for graph in &native.object_graphs {
-        if !scope.contains(&graph.id) || graph_counts.get(graph.id.as_str()) != Some(&1) {
+        if !scope.contains(&graph.id) || !unique_graphs.contains(graph.id.as_str()) {
             continue;
         }
         let Some(catalog) = catalog(graph) else {

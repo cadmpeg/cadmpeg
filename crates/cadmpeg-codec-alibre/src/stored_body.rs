@@ -13,7 +13,8 @@ use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::{ProceduralSurface, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 
-use crate::history::{Frame, History, Operation, Vec2};
+use crate::frame::{Frame, Vec2};
+use crate::history::{History, Operation};
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Unproven {

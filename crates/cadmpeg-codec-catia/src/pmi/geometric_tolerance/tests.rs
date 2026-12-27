@@ -2,9 +2,9 @@
 
 use super::aspect::SelectedTargets;
 use super::{characteristic, Source, Transfer};
-use crate::decode::ModelingGraphScope;
 use crate::native::named_records::NamedRecords;
 use crate::native::CatiaNative;
+use crate::object_graph::ModelingGraphScope;
 use crate::test_support::test_feature_tree::{named_stream, NamedEntity, Property};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;

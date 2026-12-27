@@ -358,6 +358,7 @@ const DEFAULT_ANGULAR_TOLERANCE: PositiveAngle =
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Tolerances {
     /// Linear tolerance in millimeters.
     #[serde(deserialize_with = "deserialize_linear")]
@@ -385,6 +386,24 @@ impl Tolerances {
             angular: PositiveAngle::new(angular)
                 .ok_or_else(|| "angular tolerance must be positive and finite".to_owned())?,
         })
+    }
+
+    /// The larger linear and the larger angular tolerance of two parts that
+    /// one document holds.
+    #[must_use]
+    pub fn larger(self, other: Self) -> Self {
+        Self {
+            linear: if other.linear.get() > self.linear.get() {
+                other.linear
+            } else {
+                self.linear
+            },
+            angular: if other.angular.get() > self.angular.get() {
+                other.angular
+            } else {
+                self.angular
+            },
+        }
     }
 }
 
@@ -433,6 +452,8 @@ impl SumSquaresUnitVector3 {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "Vector3", into = "Vector3")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct UnitVector3(Vector3);
 
 impl UnitVector3 {
@@ -463,6 +484,18 @@ impl UnitVector3 {
     #[must_use]
     pub fn derived_reference(self) -> Self {
         Self(crate::geometry::derive_reference_direction(self.0))
+    }
+    /// A right-handed pair of unit directions perpendicular to this axis:
+    /// `[u, v]` where `u` is [`Self::derived_reference`] and `v = self × u`.
+    #[must_use]
+    pub fn derived_basis(self) -> [Self; 2] {
+        let reference = self.derived_reference();
+        let binormal = OrthonormalFrame3 {
+            axis: self,
+            reference,
+        }
+        .binormal();
+        [reference, binormal]
     }
     /// The part of `value` perpendicular to this direction: `value` less its
     /// projection onto the direction, at its own length.
@@ -739,6 +772,8 @@ impl From<UnitVector3> for Vector3 {
 /// A finite direction whose Euclidean length exceeds machine epsilon.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct DirectionAboveEpsilon(FiniteVector3);
 
 impl DirectionAboveEpsilon {
@@ -799,6 +834,8 @@ impl From<UnitVector3> for DirectionAboveEpsilon {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "[f64; 2]", into = "[f64; 2]")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct UnitVector2([f64; 2]);
 impl UnitVector2 {
     /// Admit a planar unit direction.
@@ -901,7 +938,9 @@ const EPS_RIGHT_HANDED_FRAME_DISTANCE_SQUARED: f64 = 4.0e-24;
 const EPS_RIGHT_HANDED_FRAME_1E12_DISTANCE_SQUARED: f64 = 1.0e-24;
 
 /// Two perpendicular unit directions within the analytic frame tolerance.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct OrthonormalFrame3 {
     axis: UnitVector3,
     reference: UnitVector3,
@@ -1206,6 +1245,8 @@ impl Transform {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "Point2", into = "Point2")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct FinitePoint2(Point2);
 impl FinitePoint2 {
     /// The parameter-space origin.
@@ -1279,6 +1320,8 @@ impl PartialEq<Point2> for FinitePoint2 {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "Point2", into = "Point2")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct NonzeroPoint2(Point2);
 impl NonzeroPoint2 {
     /// The unit-u direction.
@@ -1640,6 +1683,9 @@ impl ProperRigidTransform {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "PerpendicularUnitPlaneFrameWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct PerpendicularUnitPlaneFrame {
     origin: FinitePoint3,
     u_axis: UnitVector3,
@@ -1716,6 +1762,9 @@ impl TryFrom<PerpendicularUnitPlaneFrameWire> for PerpendicularUnitPlaneFrame {
     try_from = "RightHandedUnitCoordinateFrameWire",
     into = "RightHandedUnitCoordinateFrameWire"
 )]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct RightHandedUnitCoordinateFrame {
     plane: PerpendicularUnitPlaneFrame,
     z_axis: UnitVector3,
@@ -1803,6 +1852,8 @@ impl From<RightHandedUnitCoordinateFrame> for RightHandedUnitCoordinateFrameWire
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "[Point2; 2]", into = "[Point2; 2]")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct NondegenerateImageBounds([FinitePoint2; 2]);
 
 impl NondegenerateImageBounds {

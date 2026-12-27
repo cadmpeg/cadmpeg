@@ -589,6 +589,26 @@ pub(crate) fn history_scope(
     scope
 }
 
+/// An edge operand of the scope with record index 10 without a recipe program.
+pub(crate) fn edge_operand(
+    stream: &str,
+    record_index: u32,
+) -> cadmpeg_f3d_native::records::topology::edge_identity::DesignEdgeOperand {
+    json::from_value(cadmpeg_core::json!({
+        "id": format!("{stream}:design-edge-operand#{record_index}"),
+        "scope_record_index": 10, "scope_reference_ordinal": 0,
+        "record_index": record_index, "byte_offset": 0, "class_tag": "297",
+        "paired_byte_offset": 16, "paired_class_tag": "259",
+        "recipe_record_index": record_index + 3, "recipe_record_byte_offset": 32,
+        "recipe_id": format!("{stream}:construction-recipe#{}", record_index + 3),
+        "recipe_prefix_offset": 43, "recipe_prefix_bytes": "",
+        "recipe_references": [], "recipe_program_offset": 0, "recipe_program": [],
+        "changed_boundary_edge_slots": [], "deleted_boundary_edge_slots": [],
+        "next_record_index": record_index + 4, "next_byte_offset": 160
+    }))
+    .unwrap()
+}
+
 pub(crate) fn single_loop_faces(boundaries: &[(i64, &[i64])]) -> AsmHistoricalTopology {
     let mut topology = AsmHistoricalTopology::default();
     for &(face, edges) in boundaries {
@@ -939,4 +959,56 @@ pub(crate) fn bodies_topology(bodies: &[i64]) -> AsmHistoricalTopology {
             .collect(),
         ..AsmHistoricalTopology::default()
     }
+}
+
+/// A history of the states `prev_id` and `state_id` in that order.
+pub(crate) fn state_pair(id: &str, state_id: i64, prev_id: i64) -> AsmHistory {
+    history(
+        id.into(),
+        0,
+        None,
+        false,
+        vec![
+            (
+                cadmpeg_f3d_native::history_records::AsmDeltaState {
+                    id: format!("{id}:state#{prev_id}"),
+                    parent: id.into(),
+                    byte_offset: 0,
+                    state_id: prev_id,
+                    version_flag: 1,
+                    state_flag: 0,
+                    previous_ref: None,
+                    next_ref: None,
+                    node_index: 0,
+                    partner_ref: None,
+                    owner_ref: 0,
+                    bulletin_boards: Vec::new(),
+                    records: Vec::new(),
+                    transition: None,
+                },
+                None,
+                Vec::new(),
+            ),
+            (
+                cadmpeg_f3d_native::history_records::AsmDeltaState {
+                    id: format!("{id}:state#{state_id}"),
+                    parent: id.into(),
+                    byte_offset: 100,
+                    state_id,
+                    version_flag: 1,
+                    state_flag: 0,
+                    previous_ref: Some(0),
+                    next_ref: Some(0),
+                    node_index: 1,
+                    partner_ref: None,
+                    owner_ref: 0,
+                    bulletin_boards: Vec::new(),
+                    records: Vec::new(),
+                    transition: None,
+                },
+                None,
+                Vec::new(),
+            ),
+        ],
+    )
 }

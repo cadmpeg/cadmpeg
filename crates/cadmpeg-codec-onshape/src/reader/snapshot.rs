@@ -14,7 +14,7 @@ pub(super) fn decode(value: &Value, depth: usize) -> Mapping<Value> {
             let mut result = serde_json::Map::new();
             for entry in inner
                 .as_array()
-                .filter(|v| v.len() <= super::ROWS)
+                .filter(|v| v.len() <= crate::archive::ROWS)
                 .ok_or("typed map is invalid")?
             {
                 let key = decode(entry.get("key").ok_or("map key is missing")?, depth + 1)?;
@@ -28,7 +28,7 @@ pub(super) fn decode(value: &Value, depth: usize) -> Mapping<Value> {
         }
         Some("Array") => inner
             .as_array()
-            .filter(|v| v.len() <= super::ROWS)
+            .filter(|v| v.len() <= crate::archive::ROWS)
             .ok_or("typed array is invalid")?
             .iter()
             .map(|v| decode(v, depth + 1))

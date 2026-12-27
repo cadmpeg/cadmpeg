@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::*;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 
 #[test]
 fn a_range_trims_a_plane_curve_exactly() {
@@ -214,7 +215,7 @@ fn u32_a34_implied_interiors_above_degree3_charge_a_loss_except_degree5() {
 }
 
 #[test]
-fn extract_isoparametric_nurbs_curve_matches_bicubic_rational_patch_exactly() {
+fn exact_isocurve_matches_a_bicubic_rational_patch() {
     use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
     use cadmpeg_ir::geometry::nurbs::{
         NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis, WeightedPole3,
@@ -248,7 +249,7 @@ fn extract_isoparametric_nurbs_curve_matches_bicubic_rational_patch_exactly() {
     )
     .expect("bicubic rational patch");
 
-    let iso_u = super::super::extract_isoparametric_nurbs_curve(&surface, [2.0, -2.5], [8.5, -2.5])
+    let iso_u = crate::nurbs::exact_isocurve(&surface, [[2.0, -2.5], [8.5, -2.5]], [2.0, 8.5])
         .expect("trimmed u iso-curve");
     assert_eq!(iso_u.degree(), 3);
     let iso_u_geom = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(iso_u));
@@ -268,7 +269,7 @@ fn extract_isoparametric_nurbs_curve_matches_bicubic_rational_patch_exactly() {
         );
     }
 
-    let iso_v = super::super::extract_isoparametric_nurbs_curve(&surface, [6.0, -4.0], [6.0, 3.0])
+    let iso_v = crate::nurbs::exact_isocurve(&surface, [[6.0, -4.0], [6.0, 3.0]], [-4.0, 3.0])
         .expect("trimmed v iso-curve");
     assert_eq!(iso_v.degree(), 3);
     let iso_v_geom = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(iso_v));
@@ -286,6 +287,20 @@ fn extract_isoparametric_nurbs_curve_matches_bicubic_rational_patch_exactly() {
             "constant-u iso mismatch at v={v}: {}",
             p_curve.distance(p_surf)
         );
+    }
+
+    let turned = crate::nurbs::exact_isocurve(&surface, [[6.0, 3.0], [6.0, -4.0]], [10.0, 24.0])
+        .expect("a line that runs against the surface parameter");
+    let turned = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(turned));
+    for step in 0..=8 {
+        let fraction = f64::from(step) / 8.0;
+        let at = |geometry, t| {
+            eval::decode::curve_point(EvaluationAdmission::Standard, geometry, t)
+                .expect("iso v point")
+                .get()
+        };
+        let forward = at(&iso_v_geom, 3.0 - 7.0 * fraction);
+        assert!(at(&turned, 10.0 + 14.0 * fraction).distance(forward) < TOL);
     }
 }
 

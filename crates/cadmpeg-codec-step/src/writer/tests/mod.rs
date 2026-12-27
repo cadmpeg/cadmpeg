@@ -18,6 +18,7 @@ mod products;
 mod reports;
 pub(crate) mod round_trips;
 mod signed_carriers;
+mod spline_pieces;
 mod styles;
 mod surface_sets;
 mod swept;

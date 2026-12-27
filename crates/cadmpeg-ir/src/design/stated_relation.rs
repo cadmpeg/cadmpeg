@@ -763,7 +763,7 @@ impl ScalarDimension {
 }
 
 /// An operand as the record of a native relation stores it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, cadmpeg_derive::New)]
 pub struct StoredOperand<'a> {
     /// The source's kind of the operand.
     pub kind: &'a NonBlankString,
@@ -799,7 +799,7 @@ impl StoredOperand<'_> {
     /// carries the record, else the object index, else the kind. The pick
     /// names no `within`: the sketch of the relation holds it, and no sketch
     /// depends on itself (§5.3).
-    fn unresolved<S: SketchSpace>(&self, codec: CodecId, at: &Anchor) -> Operand<S> {
+    pub fn unresolved<S: SketchSpace>(&self, codec: CodecId, at: &Anchor) -> Operand<S> {
         let value = match (self.record.and_then(NonBlankString::new), self.index) {
             (Some(record), _) => NativeNameValue::Text(record),
             (None, Some(index)) => NativeNameValue::Integers(vec![i64::from(index)]),

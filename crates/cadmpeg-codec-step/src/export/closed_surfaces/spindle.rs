@@ -7,6 +7,7 @@ use cadmpeg_ir::geometry::analytic::CircleCurve;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, PcurveGeometry};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::index::StandardIndex;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::{BodyKind, Face, LoopBoundary, Sense};
 
@@ -39,9 +40,9 @@ impl Builder<'_> {
         if minor <= major
             || face_loops.len() != 2
             || self
-                .faces
-                .values()
-                .filter(|other| other.surface == face.surface)
+                .faces_over(face.surface.as_str())
+                .iter()
+                .filter(|other| other.face.surface == face.surface)
                 .count()
                 != 1
         {
@@ -49,11 +50,8 @@ impl Builder<'_> {
         }
         let shell = self.shells.get(face.shell.as_str())?;
         let region = self
-            .ir
-            .geometry
-            .regions
-            .iter()
-            .find(|region| region.id == shell.region)?;
+            .model_index
+            .regions(shell.region.as_str(), StandardIndex)?;
         let body = self.bodies.get(region.body.as_str())?;
         if self.children.stated_shell_faces(&shell.id).len() != 1
             || body.kind != BodyKind::Solid

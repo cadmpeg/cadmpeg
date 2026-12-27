@@ -22,13 +22,13 @@ use cadmpeg_ir::ids::{BodyId, PcurveId};
 use cadmpeg_ir::products::Presence;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{MeshProperty, TessellationId};
+use cadmpeg_parasolid::stream::{read as read_transmit_header, TransmitForm};
 use cadmpeg_parasolid::xt::encode::{
     mesh_bodies, part_structure, pcurve_kind, stated_tessellations, writable_model, CarrierFamily,
     EmitterProfile, MeshBodies, OccurrenceAssumption, OccurrenceOmission, OmissionReason,
     OpaqueOmission, PartStructure, RestatedBodyKind, SchemaDiscriminant,
 };
 use cadmpeg_parasolid::xt::file::{self, PreambleEntry};
-use cadmpeg_parasolid::xt::stream::{read as read_transmit_header, TransmitForm};
 
 use crate::loss::XtLossCode;
 

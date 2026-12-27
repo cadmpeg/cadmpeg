@@ -23,24 +23,28 @@ mod archive;
 mod codec;
 mod coverage;
 mod dialect;
+mod encodings;
 mod export;
 mod geometry;
 mod ids;
 mod loss;
+mod lost;
 mod native;
 mod options;
 mod parse;
 mod pmi_words;
 mod reader;
-mod signature;
-mod strings;
+mod stpx;
+mod target;
 mod writer;
 
 #[doc(hidden)]
 pub mod fuzz;
 
+pub use archive::{ArchiveRootChoice, ArchiveRootKind, ArchiveRootSource, ArchiveRoots};
 pub use codec::StepCodec;
-pub use options::{RegionShells, ShellRoles, StepSchema, StepWriteOptions};
+pub use dialect::StepSchema;
+pub use options::{RegionShells, ShellRoles, StepWriteOptions};
 
 #[cfg(test)]
 mod golden_tests;

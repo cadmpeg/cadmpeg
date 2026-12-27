@@ -348,9 +348,9 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
             mint::<ProceduralCurveId>("test:model:entity#synthetic:seeded-intersection");
         let mut ir = cadmpeg_ir::document::CadIr::empty();
         ir.geometry.surfaces.extend([
-            Surface {
-                id: support.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            Surface::new(
+                support.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                     NurbsSurface::from_lanes(
                         cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
                             3,
@@ -375,19 +375,17 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
                     )
                     .expect("valid seeded offset support"),
                 )),
-                source_object: None,
-            },
-            Surface {
-                id: offset.clone(),
-                geometry: SurfaceGeometry::Procedural {
+            ),
+            Surface::new(
+                offset.clone(),
+                SurfaceGeometry::Procedural {
                     construction: offset_construction.clone(),
                     cache: None,
                 },
-                source_object: None,
-            },
-            Surface {
-                id: plane.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+            ),
+            Surface::new(
+                plane.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                     cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                         Point3::new(0.0, 0.0, 0.45),
                         Vector3::new(0.0, 0.0, 1.0),
@@ -395,8 +393,7 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
                     )
                     .unwrap(),
                 )),
-                source_object: None,
-            },
+            ),
         ]);
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             offset_construction,
@@ -415,12 +412,10 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
             ),
             None,
         ));
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
         let _attached = ir.geometry.add_procedural_curve(
             &curve,
             ProceduralCurve::new(
@@ -430,11 +425,11 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
                         [
                             IntcurveSupportSide {
                                 surface: Some(offset.clone()),
-                                pcurve: None,
+                                ..IntcurveSupportSide::new()
                             },
                             IntcurveSupportSide {
                                 surface: Some(plane),
-                                pcurve: None,
+                                ..IntcurveSupportSide::new()
                             },
                         ],
                         [0.0, 1.0],

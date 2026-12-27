@@ -17695,7 +17695,7 @@
     },
     "tolerances": {
       "angular": 1e-10,
-      "linear": 1e-6
+      "linear": 9.999999999999999e-6
     },
     "units": {
       "angle": "radian",
@@ -17916,18 +17916,6 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `Animation` of 214 bytes is not decoded",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "scene.decode-pending",
-            "kind": "object_records_untransferred",
-            "namespace": "ironcad"
-          }
-        },
         "message": "stream `MetaInfo` of 20 bytes is not decoded",
         "severity": "warning"
       },
@@ -17952,7 +17940,7 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `Shared Objects` of 2513 bytes is not decoded",
+        "message": "stream `Shared Objects` of 2513 bytes is decoded in part",
         "severity": "warning"
       },
       {
@@ -17964,7 +17952,7 @@
             "namespace": "ironcad"
           }
         },
-        "message": "stream `Public Access Data` of 11994 bytes is not decoded",
+        "message": "stream `Public Access Data` of 11994 bytes is decoded in part",
         "severity": "warning"
       },
       {
@@ -18231,7 +18219,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "d669be0e15aff5a01b88a579630573e5fe6ebc44c4391d742d6d01d8d491d581",
+    "content_digest": "cd786e7791536cea3835c240390aa74e3c2c3fe6d41f82d0dd785995864808c7",
     "decode_digest": "03c05ecf71888373235c49c01568f4930ee66ef907a791c00cfac59510b3e8c0",
     "file_digests": {},
     "retained_records": {

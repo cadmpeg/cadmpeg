@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Owners named by `srf_array` rows through `topol_ref_data`.
+//! Stored surface-row owners and guarded single-root ownership assumptions.
+
+pub(crate) mod unstated;
 
 use std::collections::{BTreeSet, HashMap};
 use std::ops::ControlFlow;
@@ -190,13 +192,11 @@ pub(crate) fn separate_quilts(
         .iter()
         .map(|root| quilt_geometry_ids(&[*root], surface_rows, active_datum_rows))
         .collect();
-    let mut claims = HashMap::<u32, usize>::new();
-    for id in chains.iter().flatten().chain(solid) {
-        *claims.entry(*id).or_default() += 1;
-    }
+    let once_claimed =
+        cadmpeg_core::decode::unique_keys(chains.iter().flatten().chain(solid).copied());
     chains
         .into_iter()
-        .filter(|chain| !chain.is_empty() && chain.iter().all(|id| claims.get(id) == Some(&1)))
+        .filter(|chain| !chain.is_empty() && chain.iter().all(|id| once_claimed.contains(id)))
         .collect()
 }
 

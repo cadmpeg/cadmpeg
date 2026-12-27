@@ -65,6 +65,8 @@ pub(super) const fn clear_revision_form_tolerance<P>(
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "f64", into = "f64")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct FitTolerance(f64);
 
 one_zero_wrapper!(FitTolerance);
@@ -128,6 +130,8 @@ impl From<NonNegativeReal> for FitTolerance {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "LegacyCacheWire", into = "LegacyCacheWire")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct LegacyCache {
     fit_tolerance: FitTolerance,
     stated_fit_tolerance: Option<FitTolerance>,
@@ -285,6 +289,7 @@ impl LegacyCache {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "CacheContract_{F}"))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CacheContract<F> {
     /// The construction states its own solved-cache tolerance.
     Legacy {

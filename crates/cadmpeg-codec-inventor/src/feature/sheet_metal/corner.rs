@@ -153,11 +153,7 @@ fn unchanged(
         && values.option
         && values.raw_value == 0
         && matches!(values.corner_form, (8, 3 | 5))
-        && inventory.generated_sources_complete
-        && inventory
-            .generated_sources
-            .as_ref()
-            .is_some_and(|names| !names.contains_key(&source))
+        && super::joint::generated_nothing(source, inventory)
 }
 
 fn assumed_treatment_loss(values: &Operands, node: &Node) -> Option<LossNote> {
@@ -323,7 +319,7 @@ pub(in crate::feature) fn project(
         ) else {
             continue;
         };
-        let plate_id = crate::feature::history_feature_id(&plate.identity)?;
+        let plate_id = crate::record_identity::history_feature_id(&plate.identity)?;
         let result_shared = result_shared(source, plate);
         let plate_active = projected
             .iter()
@@ -569,7 +565,7 @@ fn option(
     Ok(())
 }
 
-fn attachment_count(attachment: &EdgeRead) -> Option<usize> {
+pub(super) fn attachment_count(attachment: &EdgeRead) -> Option<usize> {
     match attachment {
         EdgeRead::Generated { edges, .. } => Some(edges.len()),
         EdgeRead::Historical { edges, .. } => Some(edges.len()),

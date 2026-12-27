@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "zw3d"
+name = "ZW3D"
+scopes = ["zw3d"]
+codec = "Zw3dCodec"
+extensions = ["z3", "z3prt", "z3asm"]

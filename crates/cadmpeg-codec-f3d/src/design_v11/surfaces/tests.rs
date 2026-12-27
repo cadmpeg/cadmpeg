@@ -59,7 +59,7 @@ fn a_stitch_knits_the_members_of_its_groups_and_closes_a_solid() {
         tolerance_record_index: 120,
         settings_record_index: 121,
     };
-    let payload = || scope(DesignScopePayload::SurfaceStitch(stored.clone()));
+    let payload = || scope(DesignScopePayload::SurfaceStitch(Some(stored.clone())));
     let stated = Document::new([payload()])
         .groups([group(0, 100, &[101], SHEETS), group(2, 110, &[111], SHEETS)])
         .stated();
@@ -496,7 +496,7 @@ fn ruled_surface_with(
     edges: impl IntoIterator<Item = DesignEdgeOperand>,
 ) -> Stated {
     let mut document =
-        Document::new([scope(DesignScopePayload::SurfaceRuled(stored))]).groups(groups);
+        Document::new([scope(DesignScopePayload::SurfaceRuled(Some(stored)))]).groups(groups);
     document.records.design_edge_operands.extend(edges);
     if owners {
         document = document.owners([(120, 0.5), (121, 0.3)]);
@@ -679,7 +679,7 @@ fn owned_direction_target(
         ..Default::default()
     }));
     let mut document = Document::new([
-        scope(DesignScopePayload::SurfaceRuled(stored)),
+        scope(DesignScopePayload::SurfaceRuled(Some(stored))),
         work_plane(900),
         scope_at(axis, 950),
     ]);

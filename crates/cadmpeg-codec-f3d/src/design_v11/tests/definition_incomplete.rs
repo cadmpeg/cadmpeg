@@ -63,7 +63,7 @@ fn restated(
 ) -> Vec<LossNote> {
     let reported = incomplete.union(native).cloned().collect();
     let mut losses = Vec::new();
-    crate::design_v11::gaps::report(records, &[], design, &reported, &mut losses);
+    crate::design_v11::gaps::report(records, &[], design, &reported, [None; 2], &mut losses);
     let mut native = native.clone();
     crate::design_v11::restate_incomplete(
         records,
@@ -132,7 +132,7 @@ fn a_later_restate_does_not_count_again_a_feature_that_an_earlier_one_cleared() 
     let (records, design) = fixture();
     let mut native = ids(&design, &[0, 1]);
     let mut losses = Vec::new();
-    crate::design_v11::gaps::report(&records, &[], &design, &native, &mut losses);
+    crate::design_v11::gaps::report(&records, &[], &design, &native, [None; 2], &mut losses);
     crate::design_v11::restate_incomplete(
         &records,
         &design,

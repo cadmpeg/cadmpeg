@@ -18,13 +18,16 @@ use crate::chunks::{
     checksum_note, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader, FramingError,
     TCODE_CLASS_END, TCODE_ENDOFTABLE,
 };
+use crate::class_wrapper::parse_userdata;
 use crate::container::{
-    give_up_retained, give_up_table_record, NativeInstall, OpaqueRecord, Record, Scan,
-    TABLE_RECORD_PART, VIEW_RECORD_PART,
+    give_up_retained, give_up_table_record, NativeInstall, Scan, TABLE_RECORD_PART,
+    VIEW_RECORD_PART,
 };
-use crate::objects::parse_userdata;
-use crate::settings::{plane, utf16_deferred, utf16_retained, MillimeterScale, UnitBinding};
-use crate::wire::{flag_i32, scaled_coordinate, uuid};
+use crate::records::{OpaqueRecord, Record};
+use crate::settings::{
+    plane, scaled_coordinate, utf16_deferred, utf16_retained, MillimeterScale, UnitBinding,
+};
+use crate::wire::{flag_i32, uuid};
 
 pub(crate) mod layouts;
 
@@ -1181,11 +1184,13 @@ fn parse_view_children(
     let mut wallpaper = None;
     let mut children = Vec::new();
     let mut parse_warnings = Vec::new();
+    let mut read_children = std::collections::HashSet::new();
     let mut terminated = false;
     while offset < body.end {
         let child = chunk_at(data, offset, body.end, archive, false)?;
 
         checksum_children.push(child.range());
+        let losses_before = losses.len();
         if matches!(
             child.typecode,
             VIEW_VIEWPORT | VIEW_CPLANE | VIEW_TARGET | VIEW_POSITION | VIEW_NAME | VIEW_WALLPAPER
@@ -1200,183 +1205,206 @@ fn parse_view_children(
                 );
             }
         }
-        match child.typecode {
-            VIEW_CPLANE if !child.short() => {
-                construction_plane = Some(parse_cplane(ctx, data, child.body().clone(), scale)?);
+        if child.typecode == TCODE_ENDOFTABLE {
+            if !child.short() || child.value()? != 0 {
+                return Err(FramingError::structural(
+                    offset,
+                    "view end marker is invalid",
+                ));
             }
-            VIEW_VIEWPORT if !child.short() => {
-                match parse_viewport(data, child.body().clone(), scale) {
-                    Ok(value) => viewport = Some(value),
-                    Err(FramingError::Resource(limit)) => {
-                        return Err(FramingError::Resource(limit));
-                    }
-                    Err(error) => {
-                        let message = format!("viewport retained: {error}");
-
-                        parse_warnings.push(message.clone());
+            terminated = true;
+        }
+        let parsed = (|| {
+            match child.typecode {
+                VIEW_CPLANE if !child.short() => {
+                    construction_plane =
+                        Some(parse_cplane(ctx, data, child.body().clone(), scale)?);
+                }
+                VIEW_VIEWPORT if !child.short() => {
+                    viewport = Some(parse_viewport(data, child.body().clone(), scale)?);
+                }
+                VIEW_TRACE_IMAGE if !child.short() => {
+                    let (value, file_reference_range) =
+                        parse_trace_image(ctx, data, child.body().clone(), archive, scale, losses)?;
+                    let nested_children = file_reference_range.as_slice();
+                    if let Some(warning) = direct_checksum_note(data, &child, nested_children)? {
                         push_view_loss(
                             losses,
-                            crate::loss::RhinoLossCode::PresentationRecordDropped,
+                            crate::loss::RhinoLossCode::IntegrityFailure,
                             child.header_start,
-                            "VIEW/VIEWPORT",
-                            format_args!("{message}"),
+                            "VIEW/TRACE_IMAGE",
+                            format_args!("{warning}"),
                         );
                     }
+                    trace_image = Some(value);
                 }
-            }
-            VIEW_TRACE_IMAGE if !child.short() => {
-                let (value, file_reference_range) =
-                    parse_trace_image(ctx, data, child.body().clone(), archive, scale, losses)?;
-                let nested_children = file_reference_range.as_slice();
-                if let Some(warning) = direct_checksum_note(data, &child, nested_children)? {
-                    push_view_loss(
-                        losses,
-                        crate::loss::RhinoLossCode::IntegrityFailure,
-                        child.header_start,
-                        "VIEW/TRACE_IMAGE",
-                        format_args!("{warning}"),
-                    );
+                VIEW_WALLPAPER if !child.short() => {
+                    let mut reader =
+                        BoundedReader::new(data, child.body().start, child.body().end)?;
+                    let path = utf16_retained(ctx, &mut reader, "Rhino wallpaper path")?;
+                    reader.skip_remaining()?;
+                    wallpaper = Some(Wallpaper {
+                        legacy_file_path: path,
+                        grayscale: true,
+                        hidden: false,
+                        file_reference: None,
+                    });
                 }
-                trace_image = Some(value);
-            }
-            VIEW_WALLPAPER if !child.short() => {
-                let mut reader = BoundedReader::new(data, child.body().start, child.body().end)?;
-                let path = utf16_retained(ctx, &mut reader, "Rhino wallpaper path")?;
-                reader.skip_remaining()?;
-                wallpaper = Some(Wallpaper {
-                    legacy_file_path: path,
-                    grayscale: true,
-                    hidden: false,
-                    file_reference: None,
-                });
-            }
-            VIEW_WALLPAPER_V3 if !child.short() => {
-                let (value, file_reference_range) =
-                    parse_wallpaper(ctx, data, child.body().clone(), archive, losses)?;
-                let nested_children = file_reference_range.as_slice();
-                if let Some(warning) = direct_checksum_note(data, &child, nested_children)? {
-                    push_view_loss(
-                        losses,
-                        crate::loss::RhinoLossCode::IntegrityFailure,
-                        child.header_start,
-                        "VIEW/WALLPAPER",
-                        format_args!("{warning}"),
-                    );
+                VIEW_WALLPAPER_V3 if !child.short() => {
+                    let (value, file_reference_range) =
+                        parse_wallpaper(ctx, data, child.body().clone(), archive, losses)?;
+                    let nested_children = file_reference_range.as_slice();
+                    if let Some(warning) = direct_checksum_note(data, &child, nested_children)? {
+                        push_view_loss(
+                            losses,
+                            crate::loss::RhinoLossCode::IntegrityFailure,
+                            child.header_start,
+                            "VIEW/WALLPAPER",
+                            format_args!("{warning}"),
+                        );
+                    }
+                    wallpaper = Some(value);
                 }
-                wallpaper = Some(value);
-            }
-            VIEW_NAME if !child.short() => {
-                let mut reader = BoundedReader::new(data, child.body().start, child.body().end)?;
-                name = utf16_retained(ctx, &mut reader, "Rhino view name")?;
-                reader.skip_remaining()?;
-            }
-            VIEW_TARGET if !child.short() => {
-                let mut reader = BoundedReader::new(data, child.body().start, child.body().end)?;
-                let raw_point = [reader.f64()?, reader.f64()?, reader.f64()?];
-                let mut point = [FiniteReal::ZERO; 3];
-                for (coordinate, value) in point.iter_mut().zip(raw_point) {
-                    *coordinate = scaled_coordinate(value, scale).map_err(|unscaled| {
-                        unscaled.charge(FramingError::structural(
-                            reader.position() - 24,
-                            "scaled view target is invalid",
-                        ))
-                    })?;
+                VIEW_NAME if !child.short() => {
+                    let mut reader =
+                        BoundedReader::new(data, child.body().start, child.body().end)?;
+                    name = utf16_retained(ctx, &mut reader, "Rhino view name")?;
+                    reader.skip_remaining()?;
                 }
-                reader.skip_remaining()?;
-                target = Some(point);
-            }
-            VIEW_POSITION if !child.short() => {
-                window_position = Some(parse_window_position(data, child.body().clone())?);
-            }
-            VIEW_SHOW_GRID if child.short() => show_grid = child.value()? != 0,
-            VIEW_SHOW_AXES if child.short() => show_axes = child.value()? != 0,
-            VIEW_SHOW_WORLD_AXES if child.short() => show_world_axes = child.value()? != 0,
-            VIEW_V3_DISPLAY_MODE if child.short() => legacy_display_mode = Some(child.value()?),
-            VIEW_ATTRIBUTES if !child.short() => {
-                let (attributes, nested_children) =
-                    parse_attributes(ctx, data, child.body().clone(), archive, scale)?;
-                if let Some(warning) = direct_checksum_note(data, &child, &nested_children)? {
-                    push_view_loss(
-                        losses,
-                        crate::loss::RhinoLossCode::IntegrityFailure,
-                        child.header_start,
-                        "VIEW/ATTRIBUTES",
-                        format_args!("{warning}"),
-                    );
+                VIEW_TARGET if !child.short() => {
+                    let mut reader =
+                        BoundedReader::new(data, child.body().start, child.body().end)?;
+                    let raw_point = [reader.f64()?, reader.f64()?, reader.f64()?];
+                    let mut point = [FiniteReal::ZERO; 3];
+                    for (coordinate, value) in point.iter_mut().zip(raw_point) {
+                        *coordinate = scaled_coordinate(value, scale).map_err(|unscaled| {
+                            unscaled.charge(FramingError::structural(
+                                reader.position() - 24,
+                                "scaled view target is invalid",
+                            ))
+                        })?;
+                    }
+                    reader.skip_remaining()?;
+                    target = Some(point);
                 }
-                attributes_detail = Some(attributes);
-            }
-            VIEW_VIEWPORT_USERDATA => {
-                if child.short() {
-                    push_view_loss(
-                        losses,
-                        crate::loss::RhinoLossCode::ViewportUserdataDropped,
-                        child.header_start,
-                        "VIEW/VIEWPORT_USERDATA",
-                        format_args!(
-                            "viewport userdata at offset {} must be a long chunk",
-                            child.header_start
-                        ),
-                    );
-                } else {
-                    match scan_viewport_userdata(
-                        data,
-                        child.body().clone(),
-                        archive,
-                        VIEWPORT_USERDATA_CHILD_CAP,
-                        losses,
-                    ) {
-                        Ok(scan) => {
-                            if let Some(warning) =
-                                direct_checksum_note(data, &child, &scan.children)?
-                            {
-                                push_view_loss(
-                                    losses,
-                                    crate::loss::RhinoLossCode::IntegrityFailure,
-                                    child.header_start,
-                                    "VIEW/VIEWPORT_USERDATA",
-                                    format_args!("{warning}"),
-                                );
-                            }
-                            if scan.has_untyped_content {
-                                push_view_loss(
-                                    losses,
-                                    crate::loss::RhinoLossCode::ViewportUserdataDropped,
-                                    child.header_start,
-                                    "VIEW/VIEWPORT_USERDATA",
-                                    format_args!(
-                                        "viewport userdata at offset {} has no typed CADIR owner",
-                                        child.header_start
-                                    ),
-                                );
-                            }
-                        }
-                        Err(FramingError::Resource(limit)) => {
-                            return Err(FramingError::Resource(limit));
-                        }
-                        Err(error) => push_view_loss(
+                VIEW_POSITION if !child.short() => {
+                    window_position = Some(parse_window_position(data, child.body().clone())?);
+                }
+                VIEW_SHOW_GRID if child.short() => show_grid = child.value()? != 0,
+                VIEW_SHOW_AXES if child.short() => show_axes = child.value()? != 0,
+                VIEW_SHOW_WORLD_AXES if child.short() => show_world_axes = child.value()? != 0,
+                VIEW_V3_DISPLAY_MODE if child.short() => legacy_display_mode = Some(child.value()?),
+                VIEW_ATTRIBUTES if !child.short() => {
+                    let (attributes, nested_children) =
+                        parse_attributes(ctx, data, child.body().clone(), archive, scale)?;
+                    if let Some(warning) = direct_checksum_note(data, &child, &nested_children)? {
+                        push_view_loss(
+                            losses,
+                            crate::loss::RhinoLossCode::IntegrityFailure,
+                            child.header_start,
+                            "VIEW/ATTRIBUTES",
+                            format_args!("{warning}"),
+                        );
+                    }
+                    attributes_detail = Some(attributes);
+                }
+                VIEW_VIEWPORT_USERDATA => {
+                    if child.short() {
+                        push_view_loss(
                             losses,
                             crate::loss::RhinoLossCode::ViewportUserdataDropped,
                             child.header_start,
                             "VIEW/VIEWPORT_USERDATA",
                             format_args!(
-                                "viewport userdata at offset {} could not be framed: {error}",
+                                "viewport userdata at offset {} must be a long chunk",
                                 child.header_start
                             ),
-                        ),
+                        );
+                    } else {
+                        match scan_viewport_userdata(
+                            data,
+                            child.body().clone(),
+                            archive,
+                            VIEWPORT_USERDATA_CHILD_CAP,
+                            losses,
+                        ) {
+                            Ok(scan) => {
+                                if let Some(warning) =
+                                    direct_checksum_note(data, &child, &scan.children)?
+                                {
+                                    push_view_loss(
+                                        losses,
+                                        crate::loss::RhinoLossCode::IntegrityFailure,
+                                        child.header_start,
+                                        "VIEW/VIEWPORT_USERDATA",
+                                        format_args!("{warning}"),
+                                    );
+                                }
+                                if scan.has_untyped_content {
+                                    push_view_loss(
+                                        losses,
+                                        crate::loss::RhinoLossCode::ViewportUserdataDropped,
+                                        child.header_start,
+                                        "VIEW/VIEWPORT_USERDATA",
+                                        format_args!(
+                                            "viewport userdata at offset {} has no typed CADIR owner",
+                                            child.header_start
+                                        ),
+                                    );
+                                }
+                            }
+                            Err(FramingError::Resource(limit)) => {
+                                return Err(FramingError::Resource(limit));
+                            }
+                            Err(error) => push_view_loss(
+                                losses,
+                                crate::loss::RhinoLossCode::ViewportUserdataDropped,
+                                child.header_start,
+                                "VIEW/VIEWPORT_USERDATA",
+                                format_args!(
+                                    "viewport userdata at offset {} could not be framed: {error}",
+                                    child.header_start
+                                ),
+                            ),
+                        }
                     }
                 }
+                _ => {}
             }
-            TCODE_ENDOFTABLE => {
-                if !child.short() || child.value()? != 0 {
-                    return Err(FramingError::structural(
-                        offset,
-                        "view end marker is invalid",
-                    ));
+            Ok(())
+        })();
+        let tag = view_checksum_tag(child.typecode);
+        match parsed {
+            Ok(()) => {
+                if child_kind(child.typecode) != "extension"
+                    && child.typecode != VIEW_VIEWPORT_USERDATA
+                    && !read_children.insert(child.typecode)
+                {
+                    push_view_loss(
+                        losses,
+                        crate::loss::RhinoLossCode::DuplicateRecordResolved,
+                        child.header_start,
+                        tag,
+                        format_args!(
+                            "duplicate view child {:#010x}; later record wins",
+                            child.typecode
+                        ),
+                    );
                 }
-                terminated = true;
             }
-            _ => {}
+            Err(error @ FramingError::Resource(_)) => return Err(error),
+            Err(error) => {
+                losses.truncate(losses_before);
+                let message = format!("{} dropped: {error}", child_kind(child.typecode));
+                push_view_loss(
+                    losses,
+                    crate::loss::RhinoLossCode::PresentationRecordDropped,
+                    child.header_start,
+                    tag,
+                    format_args!("{message}"),
+                );
+                parse_warnings.push(message);
+            }
         }
 
         children.push(ViewChild {
@@ -1581,7 +1609,7 @@ fn parse_named_cplanes(
     record: &Record,
     archive: ArchiveVersion,
     scale: MillimeterScale,
-) -> Result<Vec<NamedConstructionPlane>, FramingError> {
+) -> Result<(Vec<NamedConstructionPlane>, Vec<LossNote>), FramingError> {
     let mut reader = BoundedReader::new(data, record.body().start, record.body().end)?;
     let count_offset = reader.position();
     let count = usize::try_from(reader.i32()?).map_err(|_| {
@@ -1594,6 +1622,7 @@ fn parse_named_cplanes(
         ));
     }
     let mut values = Vec::new();
+    let mut losses = Vec::new();
     for index in 0..count {
         let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
         if chunk.typecode != VIEW_CPLANE || chunk.short() {
@@ -1602,17 +1631,35 @@ fn parse_named_cplanes(
                 "named construction-plane record is invalid",
             ));
         }
-
-        values.push(NamedConstructionPlane {
-            id: format!("rhino:document:construction_plane#{index:04}"),
-            source_offset: cadmpeg_core::decode::u64_from_index(chunk.header_start),
-            list_index: index,
-            value: parse_cplane(ctx, data, chunk.body().clone(), scale)?,
-        });
+        if let Some(warning) = checksum_note(data, &chunk)? {
+            push_view_loss(
+                &mut losses,
+                crate::loss::RhinoLossCode::IntegrityFailure,
+                chunk.header_start,
+                view_checksum_tag(VIEW_CPLANE),
+                format_args!("{warning}"),
+            );
+        }
+        match parse_cplane(ctx, data, chunk.body().clone(), scale) {
+            Ok(value) => values.push(NamedConstructionPlane {
+                id: format!("rhino:document:construction_plane#{index:04}"),
+                source_offset: cadmpeg_core::decode::u64_from_index(chunk.header_start),
+                list_index: index,
+                value,
+            }),
+            Err(error @ FramingError::Resource(_)) => return Err(error),
+            Err(error) => push_view_loss(
+                &mut losses,
+                crate::loss::RhinoLossCode::PresentationRecordDropped,
+                chunk.header_start,
+                view_checksum_tag(VIEW_CPLANE),
+                format_args!("named construction plane {index} dropped: {error}"),
+            ),
+        }
         reader.skip(chunk.next_offset() - reader.position())?;
     }
     reader.skip_remaining()?;
-    Ok(values)
+    Ok((values, losses))
 }
 
 fn give_up_settings_record(
@@ -1668,13 +1715,14 @@ impl ViewTables {
         &mut self,
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         data: &[u8],
-        body: std::ops::Range<usize>,
+        (view_chunk, body): (std::ops::Range<usize>, std::ops::Range<usize>),
         archive: ArchiveVersion,
         scale: MillimeterScale,
         source_order: usize,
     ) -> Result<usize, FramingError> {
         let start = body.start;
         let mut losses = Vec::new();
+        let mut checksum_children = Vec::new();
         let view = parse_view_children(
             ctx,
             data,
@@ -1685,8 +1733,18 @@ impl ViewTables {
                 kind: ViewListKind::Detail,
                 index: source_order,
             },
-            (&mut losses, &mut Vec::new()),
+            (&mut losses, &mut checksum_children),
         )?;
+        let chunk = chunk_at(data, view_chunk.start, view_chunk.end, archive, false)?;
+        if let Some(warning) = direct_checksum_note(data, &chunk, &checksum_children)? {
+            push_view_loss(
+                &mut losses,
+                crate::loss::RhinoLossCode::IntegrityFailure,
+                chunk.header_start,
+                "VIEW/DETAIL",
+                format_args!("{warning}"),
+            );
+        }
         self.installed.losses.append(&mut losses);
         self.views.push(view);
         Ok(self.views.len() - 1)
@@ -1729,7 +1787,16 @@ pub(crate) fn read(
                         continue;
                     };
                     match parse_named_cplanes(ctx, scan.data, record, scan.archive, scale) {
-                        Ok(values) => cplanes.extend(values),
+                        Ok((values, mut losses)) => {
+                            cplanes.extend(values);
+                            if !losses.is_empty() {
+                                installed.losses.append(&mut losses);
+                                installed.opaque_records.push(OpaqueRecord {
+                                    table_typecode: table.typecode,
+                                    record: record.clone(),
+                                });
+                            }
+                        }
                         Err(FramingError::Resource(limit)) => {
                             return Err(CodecError::ResourceLimit(limit));
                         }
@@ -1803,7 +1870,7 @@ mod tests {
         ViewListKind, Viewport, NAMED_CPLANES, UNSET_POSITIVE_FLOAT,
     };
     use crate::chunks::{ArchiveVersion, FramingError};
-    use crate::container::Record;
+    use crate::records::Record;
     use crate::test_support::test_dump::{
         anonymous_chunk, class_userdata_v2_with_direct_payload, crc_chunk, crc_chunk_excluding,
         file_reference, long_chunk, point, short_chunk, utf16_bytes,
@@ -1979,6 +2046,81 @@ mod tests {
             true,
             cadmpeg_ir::unknown::part::Cause::Unreadable,
         );
+    }
+
+    #[test]
+    fn a_bad_named_construction_plane_leaves_the_others() {
+        let archive = ArchiveVersion::V5;
+        let planes = [construction_plane(), vec![0x21], construction_plane()];
+        let mut body = 3_i32.to_le_bytes().to_vec();
+        for plane in planes {
+            body.extend(crc_chunk(archive, super::VIEW_CPLANE, &plane));
+        }
+        let record = Record::long(NAMED_CPLANES, 0..body.len(), 0..body.len());
+        let (planes, losses) = super::parse_named_cplanes(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &body,
+            &record,
+            archive,
+            crate::settings::MillimeterScale::IDENTITY,
+        )
+        .expect("the framed list");
+        let indices = planes.iter().map(|plane| plane.list_index);
+        assert!(indices.eq([0, 2]));
+        let codes = losses.iter().map(|loss| loss.code.clone());
+        assert!(codes.eq([crate::loss::RhinoLossCode::PresentationRecordDropped.kind()]));
+    }
+
+    fn view_list(archive: ArchiveVersion, children: &[Vec<u8>]) -> Vec<u8> {
+        let mut view_body = children.concat();
+        view_body.extend(short_chunk(archive, super::TCODE_ENDOFTABLE, 0));
+        let whole = 0..view_body.len();
+        let mut body = 1_i32.to_le_bytes().to_vec();
+        body.extend(crc_chunk_excluding(
+            archive,
+            super::VIEW_RECORD,
+            &view_body,
+            std::slice::from_ref(&whole),
+        ));
+        body
+    }
+
+    #[test]
+    fn a_view_child_that_does_not_parse_is_dropped_alone() {
+        let archive = ArchiveVersion::V5;
+        let name = crc_chunk(archive, super::VIEW_NAME, &utf16_bytes("Top"));
+        for typecode in [
+            super::VIEW_CPLANE,
+            super::VIEW_VIEWPORT,
+            super::VIEW_TARGET,
+            super::VIEW_WALLPAPER,
+        ] {
+            let body = view_list(
+                archive,
+                &[crc_chunk(archive, typecode, &[0x21]), name.clone()],
+            );
+            let (views, losses, given_up) = parse_named_list(&body, archive).expect("view list");
+            assert!(given_up.is_empty(), "{typecode:#x}");
+            assert_eq!(views.len(), 1, "{typecode:#x}");
+            assert_eq!(views[0].name, "Top");
+            let codes = losses.iter().map(|loss| loss.code.clone());
+            assert!(
+                codes.eq([crate::loss::RhinoLossCode::PresentationRecordDropped.kind()]),
+                "{typecode:#x}: {losses:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_repeated_view_child_keeps_the_last_one_and_reports_it() {
+        let archive = ArchiveVersion::V5;
+        let names =
+            ["Top", "Front"].map(|name| crc_chunk(archive, super::VIEW_NAME, &utf16_bytes(name)));
+        let body = view_list(archive, &names);
+        let (views, losses, _) = parse_named_list(&body, archive).expect("view list");
+        assert_eq!(views[0].name, "Front");
+        let codes = losses.iter().map(|loss| loss.code.clone());
+        assert!(codes.eq([crate::loss::RhinoLossCode::DuplicateRecordResolved.kind()]));
     }
 
     #[test]
@@ -2705,6 +2847,108 @@ mod tests {
                     .as_ref()
                     .and_then(|provenance| provenance.tag.as_deref())
                     == Some("VIEW/VIEWPORT_USERDATA")
+        }));
+    }
+
+    #[test]
+    fn named_cplane_child_checksum_mismatch_reports_integrity_failure() {
+        let archive = ArchiveVersion::V8;
+        let mut cplane_body = vec![0x11];
+        serialized_plane(&mut cplane_body);
+        cplane_body.extend(1.0_f64.to_le_bytes());
+        cplane_body.extend(0.5_f64.to_le_bytes());
+        cplane_body.extend(10_i32.to_le_bytes());
+        cplane_body.extend(5_i32.to_le_bytes());
+        cplane_body.extend(utf16_bytes("Top"));
+        cplane_body.push(1);
+        let mut cplane = crc_chunk(archive, super::VIEW_CPLANE, &cplane_body);
+        let crc_offset = cplane.len() - 1;
+        cplane[crc_offset] ^= 1;
+
+        let mut list_body = 1_i32.to_le_bytes().to_vec();
+        list_body.extend(&cplane);
+        let list_record =
+            Record::long(super::NAMED_CPLANES, 0..list_body.len(), 0..list_body.len());
+        let (values, losses) = super::parse_named_cplanes(
+            &cadmpeg_core::decode::test_support::service_decode_context(),
+            &list_body,
+            &list_record,
+            archive,
+            crate::settings::MillimeterScale::IDENTITY,
+        )
+        .expect("named cplane list");
+        assert_eq!(values.len(), 1);
+        assert!(losses.iter().any(|loss| {
+            loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind()
+                && loss
+                    .provenance
+                    .as_ref()
+                    .and_then(|provenance| provenance.tag.as_deref())
+                    == Some("VIEW/CPLANE")
+        }));
+    }
+
+    #[test]
+    fn detail_view_chunk_checksum_mismatch_reports_integrity_failure() {
+        let archive = ArchiveVersion::V8;
+        let end = short_chunk(archive, super::TCODE_ENDOFTABLE, 0);
+        let mut payload = 1_i32.to_le_bytes().to_vec();
+        payload.extend(0_i32.to_le_bytes());
+        let end_start = payload.len();
+        payload.extend(&end);
+        let end_end = payload.len();
+        let mut valid = crc_chunk_excluding(
+            archive,
+            0x4000_8000,
+            &payload,
+            std::slice::from_ref(&(end_start..end_end)),
+        );
+        let body = 20..(valid.len() - 4);
+        let mut tables = super::ViewTables {
+            views: Vec::new(),
+            cplanes: Vec::new(),
+            installed: super::NativeInstall {
+                losses: Vec::new(),
+                opaque_records: Vec::new(),
+                given_up: Vec::new(),
+            },
+        };
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        tables
+            .read_detail(
+                &ctx,
+                &valid,
+                (0..valid.len(), body.clone()),
+                archive,
+                crate::settings::MillimeterScale::IDENTITY,
+                0,
+            )
+            .expect("valid detail view");
+        assert!(
+            tables.installed.losses.is_empty(),
+            "{:?}",
+            tables.installed.losses
+        );
+
+        let last = valid.len() - 1;
+        valid[last] ^= 1;
+        tables
+            .read_detail(
+                &ctx,
+                &valid,
+                (0..valid.len(), body),
+                archive,
+                crate::settings::MillimeterScale::IDENTITY,
+                1,
+            )
+            .expect("corrupted detail view CRC still reads");
+        assert!(tables.installed.losses.iter().any(|loss| {
+            loss.code == crate::loss::RhinoLossCode::IntegrityFailure.kind()
+                && loss
+                    .provenance
+                    .as_ref()
+                    .and_then(|provenance| provenance.tag.as_deref())
+                    == Some("VIEW/DETAIL")
         }));
     }
 }

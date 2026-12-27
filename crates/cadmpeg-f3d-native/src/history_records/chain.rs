@@ -13,7 +13,7 @@ use super::{
 };
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use cadmpeg_asm::history::StateChain;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
@@ -23,22 +23,52 @@ mod membership;
 use membership::Memberships;
 
 pub enum FamilySlots<'a> {
-    Sorted(&'a crate::history_records::PagedSlots),
-    Hashed(HashSet<i64, cadmpeg_ir::index::FastBuildHasher>),
+    Sorted {
+        family: &'a crate::history_records::PagedSlots,
+        probes: std::cell::Cell<u8>,
+        dense: std::cell::OnceCell<Option<super::keyed_rows::DenseRanks>>,
+    },
+    Hashed(HashSet<i64, cadmpeg_ir::identity_hash::FastBuildHasher>),
 }
 
 impl<'a> FamilySlots<'a> {
     pub fn new(family: &'a crate::history_records::PagedSlots) -> Self {
         if family.in_key_order() {
-            Self::Sorted(family)
+            Self::Sorted {
+                family,
+                probes: std::cell::Cell::new(0),
+                dense: std::cell::OnceCell::new(),
+            }
         } else {
             Self::Hashed(family.iter().copied().collect())
         }
     }
 
+    #[inline]
     pub fn contains(&self, slot: i64) -> bool {
         match self {
-            Self::Sorted(family) => family.binary_search(&slot).is_ok(),
+            Self::Sorted {
+                family,
+                probes,
+                dense,
+            } => {
+                if let Some(ranks) = dense.get() {
+                    return match ranks {
+                        Some(dense) => dense.rank(slot).is_some(),
+                        None => family.binary_search(&slot).is_ok(),
+                    };
+                }
+                let count = probes.get();
+                if count >= 8 {
+                    let ranks = dense.get_or_init(|| super::keyed_rows::DenseRanks::new(family));
+                    return match ranks {
+                        Some(dense) => dense.rank(slot).is_some(),
+                        None => family.binary_search(&slot).is_ok(),
+                    };
+                }
+                probes.set(count + 1);
+                family.binary_search(&slot).is_ok()
+            }
             Self::Hashed(family) => family.contains(&slot),
         }
     }
@@ -1340,6 +1370,10 @@ impl AsmHistoricalTransition {
                     &entity_tags(old_topology),
                     &entity_tags(new),
                 )?,
+                pick_tags: AsmHistoricalRowDelta::between(
+                    &old_topology.pick_tags.to_vec(),
+                    &new.pick_tags.to_vec(),
+                )?,
                 body_regions: AsmHistoricalRowDelta::between(
                     &old_topology.body_regions.to_vec(),
                     &new.body_regions.to_vec(),
@@ -1735,6 +1769,9 @@ impl AsmHistoricalTransition {
         self.rows
             .face_samples
             .apply_inner_shared(&mut topology.face_samples, trusted_sorted)?;
+        self.rows
+            .pick_tags
+            .apply_inner_shared(&mut topology.pick_tags, trusted_sorted)?;
         let tags = &self.rows.persistent_subentity_tags;
         if !tags.is_empty() {
             if tags.set.iter().any(|group| {
@@ -1973,6 +2010,7 @@ impl AsmHistoricalRowsDelta {
         self.surface_radii = AsmHistoricalRowDelta::default();
         self.surface_axes = AsmHistoricalRowDelta::default();
         self.persistent_subentity_tags = AsmHistoricalRowDelta::default();
+        self.pick_tags = AsmHistoricalRowDelta::default();
         self.body_regions = AsmHistoricalRowDelta::default();
         self.region_shells = AsmHistoricalRowDelta::default();
         self.shell_faces = AsmHistoricalRowDelta::default();
@@ -2047,7 +2085,7 @@ fn reserve_topology_prefix(
     if ordinals_newest_first.is_empty() {
         return;
     }
-    let mut cur: [usize; 37] = [
+    let mut cur: [usize; 38] = [
         topology.bodies.len(),
         topology.regions.len(),
         topology.shells.len(),
@@ -2085,6 +2123,7 @@ fn reserve_topology_prefix(
         topology.edge_samples.len(),
         topology.face_samples.len(),
         topology.persistent_subentity_tags.len(),
+        topology.pick_tags.len(),
     ];
     let start = cur;
     let mut peak = cur;
@@ -2324,6 +2363,12 @@ fn reserve_topology_prefix(
             tags_added,
             rows.persistent_subentity_tags.removed.len(),
         );
+        step_delta(
+            &mut cur[37],
+            &mut peak[37],
+            rows.pick_tags.set.len(),
+            rows.pick_tags.removed.len(),
+        );
     }
 
     macro_rules! finish_reserve {
@@ -2377,6 +2422,7 @@ fn reserve_topology_prefix(
     finish_reserve_shared!(edge_samples, 34);
     finish_reserve_shared!(face_samples, 35);
     finish_reserve_shared!(persistent_subentity_tags, 36);
+    finish_reserve_shared!(pick_tags, 37);
 }
 
 impl AsmHistory {
@@ -2480,10 +2526,11 @@ impl AsmHistory {
             let mut positions = ChainPositions::default();
             positions.reserve(order.len());
             for (position, &index) in order.iter().enumerate() {
-                positions
-                    .entry(self.states[index].state_id)
-                    .and_modify(|held| *held = None)
-                    .or_insert(Some(position));
+                cadmpeg_core::decode::insert_unique(
+                    &mut positions,
+                    self.states[index].state_id,
+                    position,
+                );
             }
             positions
         });
@@ -3189,10 +3236,10 @@ impl AsmHistory {
         }
     }
 
-    pub fn identity_memberships(
+    pub fn identity_memberships<S1: std::hash::BuildHasher, S2: std::hash::BuildHasher>(
         &self,
-        requested: &std::collections::HashSet<i64>,
-        entities: &std::collections::HashSet<i64>,
+        requested: &std::collections::HashSet<i64, S1>,
+        entities: &std::collections::HashSet<i64, S2>,
     ) -> AsmIdentityMemberships {
         type Slots = HashSet<i64, FastBuildHasher>;
         const KINDS: [AsmHistoricalEntityKind; 12] = [
@@ -3400,7 +3447,7 @@ impl AsmHistory {
             return Vec::new();
         };
         let (validity, _) = self.validity_and_retained(order);
-        let mut bodies = HashSet::<i64, cadmpeg_ir::index::FastBuildHasher>::default();
+        let mut bodies = HashSet::<i64, cadmpeg_ir::identity_hash::FastBuildHasher>::default();
         let mut held = Vec::new();
         for &index in order.iter().rev() {
             let state = &self.states[index];

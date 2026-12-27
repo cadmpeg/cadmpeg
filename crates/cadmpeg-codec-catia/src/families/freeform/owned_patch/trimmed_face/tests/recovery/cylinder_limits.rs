@@ -83,6 +83,7 @@ fn decode_strip_with_notes(
     let records = consolidated_records(bytes);
     assert_eq!(records.len(), 15);
     let source = Source {
+        referenced_tensors: std::cell::RefCell::default(),
         bytes,
         records: &records,
         tensors: &BTreeMap::new(),
@@ -131,9 +132,7 @@ fn omitted_cylinder_coordinates_reach_a_face_with_nonzero_lower_limit() {
                 .copied()
                 .zip(corners.map(|uv| face.carrier.evaluate(uv).expect("explicit corner")))
                 .collect();
-            let patch = face
-                .patch(&CadIr::empty(), None)
-                .expect("bounded cylinder face");
+            let patch = face.patch(None).expect("bounded cylinder face");
             assert_eq!(patch.sides.len(), 4);
             for side in &patch.sides {
                 for (vertex, point) in side.vertices {
@@ -168,9 +167,7 @@ fn cylinder_ring_with_a_short_side_keeps_the_ring_for_joint_validation() {
     decode_strip(&bytes, |face| {
         let face = face.expect("decoded ring with a short axial side");
         assert_eq!(face.outer.trims[1].uv(1.0), Some([1.0, 4.998]));
-        let patch = face
-            .patch(&CadIr::empty(), None)
-            .expect("unambiguous cylinder ring");
+        let patch = face.patch(None).expect("unambiguous cylinder ring");
         let expected = face
             .carrier
             .evaluate([1.0 / 3.0, 5.0])

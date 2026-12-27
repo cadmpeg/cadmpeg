@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bake IR body placements into SLDPRT model-space geometry.
 
+use crate::sole::sole;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::placement::{placed_curve, placed_surface};
 use cadmpeg_ir::geometry::{
     sampled::GeometryLayoutError, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceGeometry,
 };
+use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, Carrier};
 use cadmpeg_ir::tessellation::{MeshPlacementError, Meshed, Tessellation};
 use cadmpeg_ir::topology::body_placement::{placed_records, BodyCopies};
 use cadmpeg_ir::topology::Body;
@@ -192,11 +193,7 @@ pub(crate) fn bake(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<Restated, 
             .iter()
             .map(|body| (body.id.clone(), body.transform.unwrap_or_default()))
             .collect::<HashMap<_, _>>();
-        let mut values = transforms.values();
-        let sole_transform = match (values.next(), values.next()) {
-            (Some(transform), None) => Some(*transform),
-            _ => None,
-        };
+        let sole_transform = sole(transforms.values()).copied();
         let placed = |mesh: Tessellation| {
             if matches!(mesh.of, Meshed::Presentation { .. }) {
                 return Ok(mesh);

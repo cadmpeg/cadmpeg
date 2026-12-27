@@ -53,7 +53,6 @@ use crate::document::list;
 use crate::loss::SolidcraftLossCode;
 
 const AXIS_EPSILON: f64 = 1.0e-12;
-const AFFINE_EPSILON: f64 = 1.0e-9;
 
 #[derive(Default)]
 pub(super) struct ResolvedAxes {
@@ -71,10 +70,11 @@ impl ResolvedAxes {
     ) {
         self.by_id.insert(feature_id, (component, line));
         if let Some(name) = name.filter(|name| !name.is_empty()) {
-            self.by_name
-                .entry((component, name.to_owned()))
-                .and_modify(|existing| *existing = None)
-                .or_insert(Some(line));
+            cadmpeg_core::decode::insert_unique(
+                &mut self.by_name,
+                (component, name.to_owned()),
+                line,
+            );
         }
     }
 
@@ -109,22 +109,8 @@ pub(super) struct Outcome {
 /// The transform of a column-major 4×4 matrix. It is absent where the shape, a
 /// value or the last row of the matrix is not that of an affine map.
 fn matrix_transform(matrix: &Value) -> Option<Transform> {
-    let columns: Vec<Vec<f64>> = matrix
-        .as_array()?
-        .iter()
-        .map(|column| column.as_array()?.iter().map(Value::as_f64).collect())
-        .collect::<Option<_>>()?;
-    let [x, y, z, t] = columns.as_slice() else {
-        return None;
-    };
-    if [x, y, z, t].iter().any(|column| column.len() != 4)
-        || [x[3], y[3], z[3], t[3] - 1.0]
-            .iter()
-            .any(|v| v.abs() > AFFINE_EPSILON)
-    {
-        return None;
-    }
-    Transform::affine([0, 1, 2].map(|row| [x[row], y[row], z[row], t[row]]))
+    let columns = make::matrix(matrix)?;
+    make::affine([0, 1, 2, 3].map(|row| columns.map(|column| column[row])))
 }
 
 fn unit(v: Vector3) -> Option<UnitVector3> {
@@ -251,6 +237,7 @@ fn relation(record: &Value) -> Option<Relation> {
                 y: Some(make::length(lateral[1])?),
                 z: Some(make::length(number("offset"))?),
                 angle: Some(make::angle(number("angle"))?),
+                ..JointOffset::new()
             },
             limits,
             drives: Vec::new(),
@@ -378,13 +365,7 @@ impl Assembly<'_, '_> {
             }
             let storage = if component_id == 0 {
                 Storage::File {
-                    document: ExternalDocument {
-                        path: None,
-                        document_id: None,
-                        version: None,
-                        stamp: None,
-                        object: None,
-                    },
+                    document: ExternalDocument::new(),
                     source: None,
                 }
             } else {
@@ -394,10 +375,12 @@ impl Assembly<'_, '_> {
             let id = make::product_id(&key);
             if let Some(color) = color {
                 self.ir.model.attributes.push(SourceAttribute {
-                    id: make::attribute_id(&key),
-                    target: AttributeTarget::ProductDefinition(id.clone()).into(),
-                    name: "identification_color_index".to_owned(),
                     values: vec![Some(AttributeValue::Integer(color))],
+                    ..SourceAttribute::new(
+                        make::attribute_id(&key),
+                        AttributeTarget::ProductDefinition(id.clone()).into(),
+                        "identification_color_index".to_owned(),
+                    )
                 });
             }
             self.ir.model.product_definitions.push(ProductDefinition {
@@ -505,31 +488,24 @@ impl Assembly<'_, '_> {
                     visible = Some(false);
                 } else {
                     overrides.push(NestedOverride {
-                        path: path[1..]
-                            .iter()
-                            .map(|step| make::occurrence_id(&step.to_string()))
-                            .collect(),
-                        transform: None,
-                        suppressed: None,
                         visible: Some(false),
-                        representation: None,
+                        ..NestedOverride::new(
+                            path[1..]
+                                .iter()
+                                .map(|step| make::occurrence_id(&step.to_string()))
+                                .collect(),
+                        )
                     });
                 }
             }
             self.ir.model.occurrences.push(Occurrence {
-                id: id.clone(),
-                prototype: make::product_id(&target.to_string()),
-                transform,
-                suppressed: None,
                 visible,
-                excluded_from_bom: None,
-                representation: None,
                 overrides,
                 name: occurrence
                     .get("name")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
-                native_ref: None,
+                ..Occurrence::new(id.clone(), make::product_id(&target.to_string()), transform)
             });
             places.entry(parent).or_default().insert(target);
             owner.entry(parent).or_default().push(id);
@@ -661,7 +637,6 @@ impl Assembly<'_, '_> {
                 Alignment::Aligned
             };
             outcome.joints.push(Feature {
-                id: make::feature_id(&format!("joint:{joint_id}")),
                 name: joint
                     .get("name")
                     .and_then(Value::as_str)
@@ -670,23 +645,14 @@ impl Assembly<'_, '_> {
                 suppressed: Some(Dimension::Literal(
                     joint.get("suppressed").and_then(Value::as_bool) == Some(true),
                 )),
-                definition: FeatureDefinition {
-                    operation: FeatureOperation::Joint(Box::new(Joint {
-                        connectors: [a, b],
-                        kind: relation.kind,
+                ..Feature::new(
+                    make::feature_id(&format!("joint:{joint_id}")),
+                    FeatureDefinition::new(FeatureOperation::Joint(Box::new(Joint {
                         alignment: Some(alignment),
                         native_options: relation.coordinates,
-                        source_settings: NativeOptions::new(),
-                    })),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
+                        ..Joint::new([a, b], relation.kind)
+                    }))),
+                )
             });
         }
         for occurrence in list(document, "occurrences") {

@@ -12,12 +12,14 @@ use super::operation::{
 use super::{
     boolean, enum16, extent_target_plane, extent_target_point, extrusion_side, references,
     resolve_direction, resolve_property, slot_property, ExtrusionSideSlots, PmDcFeature,
-    PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
-    ProjectionIndex, EXTENT_DISTANCE, EXTENT_FROM_PLANE_DISTANCE, EXTENT_FROM_TO,
-    EXTENT_SYMMETRIC_DISTANCE, EXTENT_THROUGH_ALL, EXTENT_TO, EXTENT_TO_NEXT,
+    PmDcFeatureEnumFamily, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex,
+    EXTENT_DISTANCE, EXTENT_FROM_PLANE_DISTANCE, EXTENT_FROM_TO, EXTENT_SYMMETRIC_DISTANCE,
+    EXTENT_THROUGH_ALL, EXTENT_TO, EXTENT_TO_NEXT,
 };
+use crate::label::PmDcFeatureLabel;
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side as LimitSide};
 use cadmpeg_ir::math::Vector3;
 
@@ -137,7 +139,6 @@ pub(super) struct Operands {
 
 const SURFACE_OPERATION: u16 = 5;
 
-const EPS_TRAVEL_NORMAL: f64 = 1e-9;
 const EPS_TRAVEL_CROSSING: f64 = 1e-6;
 const EPS_PLANE_PARALLEL: f64 = 1e-9;
 const EPS_FACE_GAP: f64 = 1e-6;
@@ -180,18 +181,13 @@ pub(super) fn work_point_plane(
         normal,
         u_axis,
     } = profile_axes(source, label, index)?;
-    let normal = normal.get();
+    let normal = UnitVector3::normalized(normal.get())?;
     let travel = *direction.as_raw();
     let profile_origin = profile_origin.get();
     let ahead = point.origin.vector_from(profile_origin).dot(travel);
-    if !(travel.dot(normal).abs() >= 1.0 - EPS_TRAVEL_NORMAL && ahead > EPS_POINT_AHEAD) {
-        return None;
-    }
-    let oriented_normal = if travel.dot(normal) < 0.0 {
-        normal.scale(-1.0)
-    } else {
-        normal
-    };
+    let reversed = (ahead > EPS_POINT_AHEAD)
+        .then(|| ExtrudeDirection::reversal_against_normal(*direction, normal))??;
+    let oriented_normal = Vector3::from(if reversed { normal.negated() } else { normal });
     let plane = super::operation::PlaneFrame::new(point.origin, oriented_normal, u_axis.get())?;
     Some(Termination::ToPlane(PlaneTarget {
         plane,
@@ -216,11 +212,7 @@ fn plane_is_ahead(
             let normal = *plane.normal.as_raw();
             (normal.dot(travel).abs() >= 1.0 - EPS_PLANE_PARALLEL).then(|| [offset.dot(travel); 2])
         })?;
-    match LimitSide::of(range, EPS_POINT_AHEAD) {
-        LimitSide::Positive => Some(true),
-        LimitSide::Negative => Some(false),
-        LimitSide::On | LimitSide::Both => None,
-    }
+    LimitSide::of(range, EPS_POINT_AHEAD).positive()
 }
 
 fn distance_to(plane: &PlaneFrame, frame: &FrameValue, travel: Vector3) -> Option<LinearForm> {
@@ -455,7 +447,8 @@ pub(super) fn indexed_operands(
             return None;
         }
         let axes = profile_axes(source, label, index)?;
-        normal_sense(direction, axes.normal.get())
+        let normal = UnitVector3::normalized(axes.normal.get())?;
+        ExtrudeDirection::reversal_against_normal(direction, normal)
     })();
     Some(Operands {
         profile_normal,
@@ -697,9 +690,4 @@ pub(super) fn plane_surface_controls(
     zero_surface_controls(version, references, extension, state)
         && form == super::PLANE_SURFACE_FORM
         && value == 0
-}
-
-fn normal_sense(direction: UnitVector3, normal: Vector3) -> Option<bool> {
-    let travel = *direction.as_raw();
-    (travel.cross(normal).norm() <= EPS_TRAVEL_NORMAL).then_some(travel.dot(normal) < 0.0)
 }

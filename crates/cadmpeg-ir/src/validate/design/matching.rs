@@ -13,18 +13,18 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 use crate::design::names::{Generator, TopoName};
 use crate::design::refs::EntityRef;
 use crate::design::selection::{PickTarget, Picked};
 use crate::document::Topology;
 use crate::geometry::{Curve, Surface};
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 use crate::schema::EntitySchema;
 use crate::subd::SubdSurface;
-use crate::topology::{
-    Body, Coedge, Edge, Face, Loop, LoopBoundary, Point, Region, Shell, ShellMember, Vertex,
-};
+use crate::topology::owners::{BodyOwners, EntityOwners};
+use crate::topology::{Body, Coedge, Edge, Face, Loop, LoopBoundary, Point, Region, Shell, Vertex};
 
 use super::selections::Stored;
 use super::states::{Extent, States};
@@ -60,6 +60,10 @@ pub(super) struct StateTopology<'a> {
     pub(super) bodies: HashMap<&'a str, &'a Body, FastBuildHasher>,
     regions: HashMap<&'a str, &'a Region, FastBuildHasher>,
     shells: HashMap<&'a str, &'a Shell, FastBuildHasher>,
+    loops: HashMap<&'a str, &'a Loop, FastBuildHasher>,
+    coedges: HashMap<&'a str, &'a Coedge, FastBuildHasher>,
+    shell_owners: BodyOwners<'a>,
+    owners: OnceLock<EntityOwners<'a>>,
     pub(super) faces: HashMap<&'a str, &'a Face, FastBuildHasher>,
     pub(super) edges: HashMap<&'a str, &'a Edge, FastBuildHasher>,
     pub(super) vertices: HashMap<&'a str, &'a Vertex, FastBuildHasher>,
@@ -67,13 +71,10 @@ pub(super) struct StateTopology<'a> {
     pub(super) curves: HashMap<&'a str, &'a Curve, FastBuildHasher>,
     pub(super) surfaces: HashMap<&'a str, &'a Surface, FastBuildHasher>,
     pub(super) subds: HashMap<&'a str, &'a SubdSurface, FastBuildHasher>,
-    pub(super) edge_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
-    pub(super) vertex_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
-    vertex_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
-    wire_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher>,
-    free_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher>,
-    pub(super) edge_loops: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
-    pub(super) loop_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
+    pub(super) edge_faces: HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
+    pub(super) vertex_faces: HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
+    pub(super) edge_loops: HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
+    pub(super) loop_edges: HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
 }
 
 #[derive(Default)]
@@ -129,13 +130,13 @@ impl<'a> Collected<'a> {
     }
 
     fn finish(self) -> StateTopology<'a> {
-        let mut edge_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher> =
+        let mut edge_faces: HashMap<&'a str, Vec<&'a str>, FastBuildHasher> =
             HashMap::with_capacity_and_hasher(self.edges.len(), FastBuildHasher::default());
-        let mut vertex_faces: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher> =
+        let mut vertex_faces: HashMap<&'a str, Vec<&'a str>, FastBuildHasher> =
             HashMap::with_capacity_and_hasher(self.vertices.len(), FastBuildHasher::default());
-        let mut edge_loops: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher> =
+        let mut edge_loops: HashMap<&'a str, Vec<&'a str>, FastBuildHasher> =
             HashMap::with_capacity_and_hasher(self.edges.len(), FastBuildHasher::default());
-        let mut loop_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher> =
+        let mut loop_edges: HashMap<&'a str, Vec<&'a str>, FastBuildHasher> =
             HashMap::with_capacity_and_hasher(self.loops.len(), FastBuildHasher::default());
         for coedge in self.coedges.values() {
             let Some(record) = self.loops.get(coedge.owner_loop.as_str()) else {
@@ -144,11 +145,23 @@ impl<'a> Collected<'a> {
             let face = record.face.as_str();
             let edge = coedge.edge.as_str();
             if self.faces.contains_key(face) && self.edges.contains_key(edge) {
-                edge_faces.entry(edge).or_default().insert(face);
+                edge_faces.entry(edge).or_default().push(face);
                 let id = record.id.as_str();
-                edge_loops.entry(edge).or_default().insert(id);
-                loop_edges.entry(id).or_default().insert(edge);
+                edge_loops.entry(edge).or_default().push(id);
+                loop_edges.entry(id).or_default().push(edge);
             }
+        }
+        for faces in edge_faces.values_mut() {
+            faces.sort_unstable();
+            faces.dedup();
+        }
+        for loops in edge_loops.values_mut() {
+            loops.sort_unstable();
+            loops.dedup();
+        }
+        for edges in loop_edges.values_mut() {
+            edges.sort_unstable();
+            edges.dedup();
         }
         for (edge, faces) in &edge_faces {
             for vertex in self.edges[edge].vertices() {
@@ -158,45 +171,32 @@ impl<'a> Collected<'a> {
                     .extend(faces.iter().copied());
             }
         }
-        let mut vertex_edges: HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher> =
-            HashMap::with_capacity_and_hasher(self.vertices.len(), FastBuildHasher::default());
-        for (edge, record) in &self.edges {
-            for vertex in record.vertices() {
-                vertex_edges
-                    .entry(vertex.as_str())
-                    .or_default()
-                    .insert(edge);
-            }
-        }
-        let mut wire_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher> = HashMap::default();
-        let mut free_shells: HashMap<&'a str, Vec<&'a Shell>, FastBuildHasher> = HashMap::default();
-        for &shell in self.shells.values() {
-            for member in &shell.members {
-                match member {
-                    ShellMember::WireEdge { id } => {
-                        wire_shells.entry(id.as_str()).or_default().push(shell);
-                    }
-                    ShellMember::FreeVertex { id } => {
-                        free_shells.entry(id.as_str()).or_default().push(shell);
-                    }
-                    ShellMember::Subd { .. } => {}
-                }
-            }
-        }
         for record in self.loops.values() {
             if let LoopBoundary::Vertex { vertex, .. } = &record.boundary {
                 if self.faces.contains_key(record.face.as_str()) {
                     vertex_faces
                         .entry(vertex.as_str())
                         .or_default()
-                        .insert(record.face.as_str());
+                        .push(record.face.as_str());
                 }
             }
         }
+        for faces in vertex_faces.values_mut() {
+            faces.sort_unstable();
+            faces.dedup();
+        }
+        let shell_owners = BodyOwners::from_refs(
+            self.regions.values().copied(),
+            self.shells.values().copied(),
+        );
         StateTopology {
             bodies: self.bodies,
             regions: self.regions,
             shells: self.shells,
+            loops: self.loops,
+            coedges: self.coedges,
+            shell_owners,
+            owners: OnceLock::new(),
             faces: self.faces,
             edges: self.edges,
             vertices: self.vertices,
@@ -206,9 +206,6 @@ impl<'a> Collected<'a> {
             subds: self.subds,
             edge_faces,
             vertex_faces,
-            vertex_edges,
-            wire_shells,
-            free_shells,
             edge_loops,
             loop_edges,
         }
@@ -254,46 +251,34 @@ impl<'a> StateTopology<'a> {
 
     pub(super) fn face_body(&self, face: &str) -> Option<&'a Body> {
         let face = self.faces.get(face)?;
-        let shell = self.shells.get(face.shell.as_str())?;
-        self.shell_body(shell)
-    }
-
-    fn shell_body(&self, shell: &Shell) -> Option<&'a Body> {
-        let region = self.regions.get(shell.region.as_str())?;
-        self.bodies.get(region.body.as_str()).copied()
+        let body = self.shell_owners.of_face(face)?;
+        self.bodies.get(body.as_str()).copied()
     }
 
     pub(super) fn edge_bodies(&self, edge: &str) -> BTreeSet<&'a str> {
-        let mut bodies: BTreeSet<&'a str> = self
-            .edge_faces
-            .get(edge)
-            .into_iter()
-            .flatten()
-            .filter_map(|face| self.face_body(face))
-            .map(|body| body.id.as_str())
-            .collect();
-        for &shell in self.wire_shells.get(edge).into_iter().flatten() {
-            bodies.extend(self.shell_body(shell).map(|body| body.id.as_str()));
-        }
-        bodies
+        self.recorded(self.owners().of_edge(edge))
     }
 
     pub(super) fn vertex_bodies(&self, vertex: &str) -> BTreeSet<&'a str> {
-        let mut bodies: BTreeSet<&'a str> = self
-            .vertex_faces
-            .get(vertex)
-            .into_iter()
-            .flatten()
-            .filter_map(|face| self.face_body(face))
-            .map(|body| body.id.as_str())
-            .collect();
-        for edge in self.vertex_edges.get(vertex).into_iter().flatten() {
-            bodies.extend(self.edge_bodies(edge));
-        }
-        for &shell in self.free_shells.get(vertex).into_iter().flatten() {
-            bodies.extend(self.shell_body(shell).map(|body| body.id.as_str()));
-        }
-        bodies
+        self.recorded(self.owners().of_vertex(vertex))
+    }
+
+    fn recorded(&self, mut bodies: Vec<&'a str>) -> BTreeSet<&'a str> {
+        bodies.retain(|body| self.bodies.contains_key(body));
+        bodies.into_iter().collect()
+    }
+
+    fn owners(&self) -> &EntityOwners<'a> {
+        self.owners.get_or_init(|| {
+            EntityOwners::from_refs(
+                self.regions.values().copied(),
+                self.shells.values().copied(),
+                self.faces.values().copied(),
+                self.loops.values().copied(),
+                self.coedges.values().copied(),
+                self.edges.values().copied(),
+            )
+        })
     }
 
     fn end_faces(&self, edge: &str) -> BTreeSet<&'a str> {
@@ -308,13 +293,17 @@ impl<'a> StateTopology<'a> {
     }
 }
 
+struct NameIndex<'a> {
+    entries: BTreeMap<&'a str, Entry>,
+    names: BTreeMap<TopoName, BTreeSet<&'a str>>,
+}
+
 pub(super) struct Matcher<'a> {
     states: StatesRef<'a>,
     state: StateKey<'a>,
-    entries: BTreeMap<&'a str, Entry>,
-    names: BTreeMap<TopoName, BTreeSet<&'a str>>,
-    face_edges: OnceCell<HashMap<&'a str, Vec<&'a str>>>,
-    face_vertices: OnceCell<HashMap<&'a str, Vec<&'a str>>>,
+    name_index: OnceCell<NameIndex<'a>>,
+    face_edges: OnceCell<HashMap<&'a str, Vec<&'a str>, FastBuildHasher>>,
+    face_vertices: OnceCell<HashMap<&'a str, Vec<&'a str>, FastBuildHasher>>,
     topology: OnceCell<Option<StateTopology<'a>>>,
 }
 
@@ -326,43 +315,66 @@ enum StateKey<'a> {
 
 impl<'a> Matcher<'a> {
     fn new(states: StatesRef<'a>, state: &Stored<'a>) -> Option<Self> {
-        let (entries, key): (BTreeMap<_, _>, _) = match state {
-            Stored::Extents(extents) => (
-                states
-                    .extent_table(extents)
-                    .into_iter()
-                    .filter_map(|(entity, entry)| {
-                        Some((entity.id(), Entry::of(entry.name.as_ref()?)))
-                    })
-                    .collect(),
-                StateKey::Extents(extents.iter().map(std::sync::Arc::as_ptr).collect()),
-            ),
-            Stored::Evaluation(evaluation) => (
-                states
-                    .table(evaluation)?
-                    .into_iter()
-                    .filter_map(|(entity, entry)| {
-                        Some((entity.id(), Entry::of(entry.name.as_ref()?)))
-                    })
-                    .collect(),
-                StateKey::Evaluation(evaluation),
-            ),
+        let key = match state {
+            Stored::Extents(extents) => {
+                StateKey::Extents(extents.iter().map(std::sync::Arc::as_ptr).collect())
+            }
+            Stored::Evaluation(evaluation) => {
+                if !states.has_evaluation(evaluation) {
+                    return None;
+                }
+                StateKey::Evaluation(evaluation)
+            }
         };
-        let mut names = BTreeMap::new();
-        for (&id, entry) in &entries {
-            names
-                .entry(entry.stripped.clone())
-                .or_insert_with(BTreeSet::new)
-                .insert(id);
-        }
         Some(Self {
             states,
             state: key,
-            names,
+            name_index: OnceCell::new(),
             face_edges: OnceCell::new(),
             face_vertices: OnceCell::new(),
-            entries,
             topology: OnceCell::new(),
+        })
+    }
+
+    fn name_index(&self) -> &NameIndex<'a> {
+        self.name_index.get_or_init(|| {
+            let entries: BTreeMap<&'a str, Entry> = match &self.state {
+                StateKey::Extents(extents) => {
+                    let extent_ptrs: HashSet<*const Extent<'a>, FastBuildHasher> =
+                        extents.iter().copied().collect();
+                    let extents: Vec<std::sync::Arc<Extent<'a>>> = self
+                        .states
+                        .extents
+                        .iter()
+                        .filter(|extent| extent_ptrs.contains(&std::sync::Arc::as_ptr(extent)))
+                        .cloned()
+                        .collect();
+                    self.states
+                        .extent_table(&extents)
+                        .into_iter()
+                        .filter_map(|(entity, entry)| {
+                            Some((entity.id(), Entry::of(entry.name.as_ref()?)))
+                        })
+                        .collect()
+                }
+                StateKey::Evaluation(evaluation) => self
+                    .states
+                    .table(evaluation)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(entity, entry)| {
+                        Some((entity.id(), Entry::of(entry.name.as_ref()?)))
+                    })
+                    .collect(),
+            };
+            let mut names = BTreeMap::new();
+            for (&id, entry) in &entries {
+                names
+                    .entry(entry.stripped.clone())
+                    .or_insert_with(BTreeSet::new)
+                    .insert(id);
+            }
+            NameIndex { entries, names }
         })
     }
 
@@ -411,8 +423,9 @@ impl<'a> Matcher<'a> {
 
     /// The entities `name` matches in the state by the rule of §5.7.
     pub(super) fn matched(&self, name: &TopoName) -> BTreeSet<&'a str> {
+        let name_index = self.name_index();
         let target = stripped(name);
-        let mut candidates = self.names.get(&target).cloned().unwrap_or_default();
+        let mut candidates = name_index.names.get(&target).cloned().unwrap_or_default();
         match name {
             TopoName::Bounded { faces, .. } => {
                 candidates.extend(self.bounded_candidates(faces));
@@ -425,7 +438,8 @@ impl<'a> Matcher<'a> {
         let mut kept = candidates.clone();
         for (place, wanted) in index_places(name) {
             let stated = |entity: &str| {
-                self.entries
+                name_index
+                    .entries
                     .get(entity)
                     .and_then(|entry| entry.places.get(&place))
             };
@@ -473,8 +487,8 @@ impl<'a> Matcher<'a> {
     fn incident(
         &self,
         faces: &BTreeSet<TopoName>,
-        adjacency: &HashMap<&'a str, BTreeSet<&'a str>, FastBuildHasher>,
-        reverse: &OnceCell<HashMap<&'a str, Vec<&'a str>>>,
+        adjacency: &HashMap<&'a str, Vec<&'a str>, FastBuildHasher>,
+        reverse: &OnceCell<HashMap<&'a str, Vec<&'a str>, FastBuildHasher>>,
     ) -> Vec<&'a str> {
         let mut sides: Vec<_> = faces.iter().map(|face| self.matched(face)).collect();
         sides.sort_by_key(BTreeSet::len);
@@ -482,10 +496,10 @@ impl<'a> Matcher<'a> {
             return Vec::new();
         };
         let reverse = reverse.get_or_init(|| {
-            let mut map = HashMap::new();
+            let mut map: HashMap<&'a str, Vec<&'a str>, FastBuildHasher> = HashMap::default();
             for (&entity, adjacent) in adjacency {
                 for &face in adjacent {
-                    map.entry(face).or_insert_with(Vec::new).push(entity);
+                    map.entry(face).or_default().push(entity);
                 }
             }
             map
@@ -499,8 +513,9 @@ impl<'a> Matcher<'a> {
         candidates
             .into_iter()
             .filter(|entity| {
+                let adjacent = &adjacency[entity];
                 rest.iter()
-                    .all(|side| !side.is_disjoint(&adjacency[entity]))
+                    .all(|side| adjacent.iter().any(|face| side.contains(face)))
             })
             .collect()
     }
@@ -690,9 +705,11 @@ impl<'a> std::ops::Deref for StatesRef<'a> {
     }
 }
 
+const MATCHER_CACHE_LIMIT: usize = 8;
+
 pub(in crate::validate) struct Matchers<'a> {
     states: StatesRef<'a>,
-    built: std::cell::RefCell<BTreeMap<StateKey<'a>, Option<Rc<Matcher<'a>>>>>,
+    built: std::cell::RefCell<Vec<(StateKey<'a>, Option<Rc<Matcher<'a>>>)>>,
 }
 
 impl<'a> Matchers<'a> {
@@ -700,14 +717,14 @@ impl<'a> Matchers<'a> {
     pub(in crate::validate) fn new(states: &'a States<'a>) -> Self {
         Self {
             states: StatesRef::Borrowed(states),
-            built: std::cell::RefCell::new(BTreeMap::new()),
+            built: std::cell::RefCell::new(Vec::with_capacity(MATCHER_CACHE_LIMIT)),
         }
     }
 
     pub(in crate::validate) fn shared(states: std::sync::Arc<States<'a>>) -> Self {
         Self {
             states: StatesRef::Owned(states),
-            built: std::cell::RefCell::new(BTreeMap::new()),
+            built: std::cell::RefCell::new(Vec::with_capacity(MATCHER_CACHE_LIMIT)),
         }
     }
 
@@ -722,11 +739,21 @@ impl<'a> Matchers<'a> {
             }
             Stored::Evaluation(evaluation) => StateKey::Evaluation(evaluation),
         };
-        if let Some(found) = self.built.borrow().get(&key) {
-            return found.clone();
+        {
+            let mut cache = self.built.borrow_mut();
+            if let Some(pos) = cache.iter().position(|(cached_key, _)| cached_key == &key) {
+                let entry = cache.remove(pos);
+                let found = entry.1.clone();
+                cache.push(entry);
+                return found;
+            }
         }
         let matcher = Matcher::new(self.states.clone(), state).map(Rc::new);
-        self.built.borrow_mut().insert(key, matcher.clone());
+        let mut cache = self.built.borrow_mut();
+        if cache.len() >= MATCHER_CACHE_LIMIT {
+            cache.remove(0);
+        }
+        cache.push((key, matcher.clone()));
         matcher
     }
 }

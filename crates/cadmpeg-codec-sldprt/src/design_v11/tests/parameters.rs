@@ -332,6 +332,7 @@ fn parameters_with_scalars_and_records(
         numbered: std::collections::HashSet::new(),
         shown: std::collections::HashSet::new(),
         loose: std::collections::HashSet::new(),
+        by_name: std::collections::HashMap::new(),
     };
     let mut decoded = decoded;
     for (feature, name, scalar) in named {
@@ -1015,10 +1016,7 @@ fn neutral_definition(
 
     let references = targets
         .iter()
-        .map(|target| ParameterRef {
-            target: RefTarget::Parameter((*target).clone()),
-            through: None,
-        })
+        .map(|target| ParameterRef::new(RefTarget::Parameter((*target).clone())))
         .collect::<Vec<_>>();
     cadmpeg_ir::design::parameter::ParameterDefinition::Expression(Expression::Neutral(Neutral(
         parse(text, &references, &[]).unwrap(),
@@ -1114,10 +1112,9 @@ fn a_reference_to_a_parameter_of_another_kind_states_its_tested_unit_blind_tree_
         ParameterDefinition::Expression(Expression::Source {
             dialect: ExpressionDialect::SolidWorks,
             tokens: vec![ExpressionToken::Text(text.to_owned())],
-            unplaced: vec![ParameterRef {
-                target: RefTarget::Parameter(listed(&parameters, names).id.clone()),
-                through: None,
-            }],
+            unplaced: vec![ParameterRef::new(RefTarget::Parameter(
+                listed(&parameters, names).id.clone(),
+            ))],
         })
     };
     let wall = listed(&parameters, "wall").id.clone();
@@ -1318,11 +1315,13 @@ fn scalars_one_number_apart_state_one_length_and_further_apart_none() {
 
 mod display_rounded;
 mod enriched;
+mod held_elsewhere;
 mod literal_cache;
 mod outside_timeline;
 mod pmi_bounds;
 mod sheet_metal_thickness;
 mod shown;
 mod text;
+mod textless;
 mod unclassed;
 mod unread;

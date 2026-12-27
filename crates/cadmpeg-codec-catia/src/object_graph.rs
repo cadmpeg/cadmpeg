@@ -10,8 +10,8 @@ use std::ops::Range;
 
 use crate::checked::Extents;
 use crate::layout::outer_alias_row as alias_row;
-use crate::native::feature_tree::CatiaFieldToken;
 use crate::wire::source_frame::blocks;
+use crate::wire::tokens::CatiaFieldToken;
 use crate::wire::tokens::{catalog_entry, entity_identity};
 use crate::{catalog, entity_table, value_block};
 
@@ -656,15 +656,13 @@ pub(crate) fn canonical_surface_tags<'a>(
     rows: impl Iterator<Item = (AliasLead, Option<&'a AliasGroupMembership>, u32)> + Clone,
 ) -> Vec<Option<u32>> {
     let key = |group: &AliasGroupMembership| (group.prototype, group.group_id);
-    let mut stored_by_group = HashMap::<(u32, u32), Option<u32>>::new();
-    for (lead, group, tag) in rows.clone() {
-        if let (AliasLead::SurfaceSupportStorage, Some(group)) = (lead, group) {
-            stored_by_group
-                .entry(key(group))
-                .and_modify(|stored| *stored = None)
-                .or_insert(Some(tag));
-        }
-    }
+    let stored_by_group =
+        cadmpeg_core::decode::unique_index(rows.clone().filter_map(|(lead, group, tag)| {
+            match (lead, group) {
+                (AliasLead::SurfaceSupportStorage, Some(group)) => Some((key(group), tag)),
+                _ => None,
+            }
+        }));
     rows.map(|(lead, group, tag)| match lead {
         AliasLead::SurfaceSupportStorage => Some(tag),
         AliasLead::NonSurfaceAlias => {
@@ -715,9 +713,7 @@ pub(crate) fn surface_alias_tag_map(
     );
     let mut tags = HashMap::<u32, Option<u32>>::new();
     for (row, canonical) in rows.iter().zip(canonical) {
-        tags.entry(row.tag())
-            .and_modify(|stored| *stored = None)
-            .or_insert(canonical);
+        cadmpeg_core::decode::insert_unique_with(&mut tags, row.tag(), || canonical);
     }
     tags
 }
@@ -1509,6 +1505,35 @@ pub(crate) fn classify(fields: &[PayloadField]) -> PayloadSubtype {
         PayloadSubtype::Empty
     } else {
         PayloadSubtype::Mixed
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ModelingGraphScope {
+    Unscoped,
+    Unresolved,
+    Scoped(String),
+}
+
+impl ModelingGraphScope {
+    pub(crate) fn contains(&self, graph: &str) -> bool {
+        match self {
+            Self::Unscoped => true,
+            Self::Unresolved => false,
+            Self::Scoped(part) => part == graph,
+        }
+    }
+
+    pub(crate) fn is_unscoped(&self) -> bool {
+        matches!(self, Self::Unscoped)
+    }
+
+    pub(crate) fn graph_count(&self, decoded: usize) -> usize {
+        match self {
+            Self::Unscoped => decoded,
+            Self::Unresolved => 0,
+            Self::Scoped(_) => 1,
+        }
     }
 }
 

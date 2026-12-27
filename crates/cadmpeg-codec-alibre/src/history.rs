@@ -14,37 +14,20 @@ use cadmpeg_ir::products::ProductDefinitionKind;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::constraint_check::Geometry;
-use crate::dimension_check;
+use crate::dimension_check::{self, DimensionAnnotation};
+use crate::frame::{Frame, Vec2, Vec3};
 use crate::loss::AlibreLossCode;
 use crate::part21::{Instance, Part21, Value};
-use crate::units::{display_units, DisplayUnits};
-
-pub(crate) const CM_TO_MM: f64 = 10.0;
+use crate::sketch::{
+    Constraint, Curve, PointRole, Primitive, Sketch, SketchAxis, SketchPoint, Support,
+};
+use crate::units::{display_units, DisplayUnits, ParameterKind, CM_TO_MM};
 
 const ARC_TOLERANCE: f64 = 1.0e-6;
 const SKETCH_DISTANCE_TOLERANCE_MM: f64 = 1.0e-6;
 
 fn bad(what: &str) -> CodecError {
     CodecError::malformed(format_args!("STEP_DATA feature model: {what}"))
-}
-
-pub(crate) type Vec2 = [f64; 2];
-pub(crate) type Vec3 = [f64; 3];
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Frame {
-    pub(crate) origin: Vec3,
-    pub(crate) x: Vec3,
-    pub(crate) y: Vec3,
-    pub(crate) z: Vec3,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ParameterKind {
-    Length,
-    Angle,
-    Real,
-    Integer(i64),
 }
 
 const LENGTH_CODE: i64 = 0;
@@ -59,93 +42,6 @@ pub(crate) struct Parameter {
     pub(crate) kind: ParameterKind,
     pub(crate) equation: Option<String>,
     pub(crate) value: f64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PointRole {
-    Start,
-    End,
-    Center,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Curve {
-    Point(Vec2),
-    Line {
-        start: Vec2,
-        end: Vec2,
-    },
-    Circle {
-        center: Vec2,
-        radius: f64,
-    },
-    /// A circular arc from `start` to `end`, counterclockwise about `center`.
-    Arc {
-        center: Vec2,
-        radius: f64,
-        start: Vec2,
-        end: Vec2,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Primitive {
-    pub(crate) record: u32,
-    pub(crate) curve: Curve,
-    /// The integer of the `BLOCKPRIMITIVE`, where it is also the position of
-    /// the primitive in its block, counted from 1. A lateral face record
-    /// names its sketch curve by this number (`alibre.md` §4.7).
-    pub(crate) number: Option<u32>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct SketchPoint {
-    pub(crate) record: u32,
-    pub(crate) position: Vec2,
-    pub(crate) owner: Option<(u32, PointRole)>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SketchAxis {
-    X,
-    Y,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Constraint {
-    Distance {
-        record: u32,
-        a: u32,
-        b: u32,
-        value: f64,
-    },
-    Coincident {
-        record: u32,
-        a: u32,
-        b: u32,
-    },
-    Parallel {
-        record: u32,
-        line: u32,
-        axis: SketchAxis,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Support {
-    Plane(usize),
-    Face(String),
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Sketch {
-    pub(crate) record: u32,
-    pub(crate) name: String,
-    pub(crate) frame: Frame,
-    pub(crate) support: Support,
-    pub(crate) primitives: Vec<Primitive>,
-    pub(crate) points: Vec<SketchPoint>,
-    pub(crate) constraints: Vec<Constraint>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -233,17 +129,6 @@ pub(crate) struct Feature {
     pub(crate) record: u32,
     pub(crate) name: String,
     pub(crate) operation: Operation,
-}
-
-#[derive(Debug)]
-pub(crate) struct DimensionAnnotation {
-    pub(crate) feature: usize,
-    pub(crate) parameter: usize,
-    pub(crate) plane: Frame,
-    pub(crate) points: [Vec2; 3],
-    pub(crate) direction: Option<Vec2>,
-    pub(crate) length: Option<f64>,
-    pub(crate) font: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -352,16 +237,6 @@ struct Reader<'a> {
     plane_at: BTreeMap<u32, usize>,
     axis_at: BTreeMap<u32, usize>,
     history: History,
-}
-
-impl Sketch {
-    fn point_index(source: &[SketchPoint]) -> BTreeMap<u32, &SketchPoint> {
-        let mut points = BTreeMap::new();
-        for point in source {
-            points.entry(point.record).or_insert(point);
-        }
-        points
-    }
 }
 
 fn point(part: &Part21, id: u32, dims: usize) -> Result<Vec<f64>, CodecError> {
@@ -1238,7 +1113,11 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
         .values()
         .filter(|instance| instance.name == "PARAMETERTABLE")
     {
-        for parameter in table.arg(0).and_then(Value::refs).unwrap_or_default() {
+        let parameters = table
+            .arg(0)
+            .and_then(Value::refs)
+            .ok_or_else(|| bad("a PARAMETERTABLE has no list of references"))?;
+        for parameter in parameters {
             reader.parameter(parameter)?;
         }
     }
@@ -1537,13 +1416,13 @@ impl<'a> Reader<'a> {
                 }
             }
             "FILLETOPERATION" => {
-                let list = |index: usize| {
-                    operation
-                        .arg(index)
-                        .and_then(Value::refs)
-                        .unwrap_or_default()
+                let list = |index: usize| match operation.arg(index) {
+                    None | Some(Value::Null) => Some(Vec::new()),
+                    Some(value) => value.refs(),
                 };
-                let (start, end) = (list(3), list(4));
+                let (Some(start), Some(end)) = (list(3), list(4)) else {
+                    return Err(bad("a fillet radius list holds a non-reference"));
+                };
                 let radii = match (
                     operation.arg(2).and_then(Value::as_ref),
                     &start[..],
@@ -1561,20 +1440,29 @@ impl<'a> Reader<'a> {
                         &name,
                     ),
                     Some((radius, end_radius)) => {
-                        let mut signatures = Vec::new();
-                        for edge in operation.arg(1).and_then(Value::refs).unwrap_or_default() {
+                        let edges = operation
+                            .arg(1)
+                            .and_then(Value::refs)
+                            .ok_or_else(|| bad("a fillet has no edge list"))?;
+                        let mut signatures = Vec::with_capacity(edges.len());
+                        for edge in edges {
                             let proxy = self.get(
                                 edge,
                                 "OPERATIONTARGETPROXY",
                                 "a fillet edge is not an OPERATIONTARGETPROXY",
                             )?;
-                            let target =
-                                self.get_any(reference(proxy, 1, "a proxy has no target")?)?;
-                            if target.name == "TOPOLOGYSIGNATURE" {
-                                signatures.extend(
-                                    target.arg(0).and_then(Value::as_str).map(str::to_owned),
-                                );
-                            }
+                            let target = self.get(
+                                reference(proxy, 1, "a proxy has no target")?,
+                                "TOPOLOGYSIGNATURE",
+                                "a fillet target is not a TOPOLOGYSIGNATURE",
+                            )?;
+                            signatures.push(
+                                target
+                                    .arg(0)
+                                    .and_then(Value::as_str)
+                                    .ok_or_else(|| bad("a fillet signature has no text"))?
+                                    .to_owned(),
+                            );
                         }
                         Operation::Fillet {
                             radius,
@@ -1596,8 +1484,12 @@ impl<'a> Reader<'a> {
                     .and_then(Value::as_ref)
                     .map(|id| self.parameter(id))
                     .transpose()?;
-                let mut edge_signatures = Vec::new();
-                for edge in operation.arg(1).and_then(Value::refs).unwrap_or_default() {
+                let edges = operation
+                    .arg(1)
+                    .and_then(Value::refs)
+                    .ok_or_else(|| bad("a chamfer has no edge list"))?;
+                let mut edge_signatures = Vec::with_capacity(edges.len());
+                for edge in edges {
                     let proxy = self.get(
                         edge,
                         "OPERATIONTARGETPROXY",
@@ -1785,8 +1677,17 @@ impl<'a> Reader<'a> {
     }
 
     fn dimension_annotations(&mut self, operation: &Instance, state: &str, profile: Option<usize>) {
-        let Some(dimensions) = operation.arg(0).and_then(Value::as_list) else {
-            return;
+        let dimensions = match operation.arg(0) {
+            None | Some(Value::Null) => return,
+            Some(Value::List(dimensions)) => dimensions,
+            Some(_) => {
+                self.history.losses.push(
+                    AlibreLossCode::HistoryDimensionAnnotationUnmapped.note(format!(
+                        "state {state}: dimension record unread: the operation dimension list is not a list"
+                    )),
+                );
+                return;
+            }
         };
         for dimension in dimensions {
             let result = dimension
@@ -2075,6 +1976,123 @@ ENDSEC;";
         assert_eq!(
             charged_as(&reader.history, AlibreLossCode::HistoryHoleShapeAssumed).len(),
             1
+        );
+    }
+
+    #[test]
+    fn fillet_and_chamfer_refuse_malformed_edge_and_radius_lists() {
+        for (name, body, expected) in [
+            (
+                "fillet_non_signature_target",
+                "#8=DESIGNSTATE('F',1,#9);
+#9=FILLETOPERATION((),(#10),#4,$,$,.F.,.F.);
+#10=OPERATIONTARGETPROXY($,#11,0,0,3,0);
+#11=OTHERENTITY('#0');",
+                "TOPOLOGYSIGNATURE",
+            ),
+            (
+                "fillet_missing_signature_text",
+                "#8=DESIGNSTATE('F',1,#9);
+#9=FILLETOPERATION((),(#10),#4,$,$,.F.,.F.);
+#10=OPERATIONTARGETPROXY($,#11,0,0,3,0);
+#11=TOPOLOGYSIGNATURE($);",
+                "no text",
+            ),
+            (
+                "fillet_missing_edge_list",
+                "#8=DESIGNSTATE('F',1,#9);
+#9=FILLETOPERATION((),$,#4,$,$,.F.,.F.);",
+                "no edge list",
+            ),
+            (
+                "fillet_non_list_radius_slot",
+                "#8=DESIGNSTATE('F',1,#9);
+#9=FILLETOPERATION((),(),#4,5,$,.F.,.F.);",
+                "radius list holds a non-reference",
+            ),
+            (
+                "fillet_non_ref_in_radius_list",
+                "#8=DESIGNSTATE('F',1,#9);
+#9=FILLETOPERATION((),(),#4,(5),$,.F.,.F.);",
+                "radius list holds a non-reference",
+            ),
+            (
+                "chamfer_missing_edge_list",
+                "#8=DESIGNSTATE('C',1,#9);
+#9=CHAMFERDDOPERATION((),$,#4,$,$,.F.,.F.,0);",
+                "no edge list",
+            ),
+        ] {
+            let text = format!(
+                "DATA;\n#4=DOUBLEPARAMETER('r','','',$,$,0,$,$,$,$,$,0.5);\n{body}\nENDSEC;"
+            );
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::service();
+            let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+            let part = crate::part21::parse(&ctx, text.as_bytes()).unwrap();
+            let mut reader = Reader {
+                part: &part,
+                parameter_at: BTreeMap::new(),
+                sketch_at: BTreeMap::new(),
+                plane_at: BTreeMap::new(),
+                axis_at: BTreeMap::new(),
+                history: History::default(),
+            };
+            let error = reader.state(8).unwrap_err();
+            assert!(
+                error.to_string().contains(expected),
+                "{name}: unexpected error {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn parameter_table_refuses_malformed_list() {
+        let text = b"HEADER;
+FILE_SCHEMA (('ALIBRE_SCHEMA'));
+ENDSEC;
+DATA;
+#1=DESIGNPARTSTATECONTEXT((),$);
+#2=PARAMETERTABLE((42));
+ENDSEC;";
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let part = crate::part21::parse(&ctx, text).unwrap();
+        let error = read(&part).unwrap_err();
+        assert!(
+            error.to_string().contains("PARAMETERTABLE"),
+            "unexpected error {error}"
+        );
+    }
+
+    #[test]
+    fn malformed_dimension_list_reports_loss_instead_of_dropping() {
+        let text = b"DATA;
+#1=EXTRUDESKETCHOPERATION(42,0,#2,#3,$,$,$,2,$,.F.);
+ENDSEC;";
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let part = crate::part21::parse(&ctx, text).unwrap();
+        let mut reader = Reader {
+            part: &part,
+            parameter_at: BTreeMap::new(),
+            sketch_at: BTreeMap::new(),
+            plane_at: BTreeMap::new(),
+            axis_at: BTreeMap::new(),
+            history: History::default(),
+        };
+        reader.dimension_annotations(part.get(1).unwrap(), "E1", None);
+        let notes = charged_as(
+            &reader.history,
+            AlibreLossCode::HistoryDimensionAnnotationUnmapped,
+        );
+        assert_eq!(notes.len(), 1);
+        assert!(
+            notes[0].message.contains("is not a list"),
+            "{}",
+            notes[0].message
         );
     }
 }

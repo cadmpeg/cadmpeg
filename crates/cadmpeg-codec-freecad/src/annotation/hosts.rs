@@ -8,7 +8,7 @@ use cadmpeg_core::graph::follow;
 
 use cadmpeg_ir::drawings::DrawingId;
 
-use crate::drawing::{role_of, LinkTargets, Role};
+use crate::drawing_roles::{role_of, LinkTargets, Role};
 use crate::native::{AnnotationRuntimeType, DrawingRecord, SemanticAnnotationRecord};
 
 #[derive(Debug, Clone)]

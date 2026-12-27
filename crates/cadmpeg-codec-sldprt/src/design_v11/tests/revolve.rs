@@ -2,6 +2,7 @@
 //! Revolves: the profile sketch, the axis picked as a line of that sketch, the
 //! angle, and the boolean.
 
+use crate::test_support::carchive::walk_of;
 use crate::test_support::design;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -197,7 +198,7 @@ fn part_in_order(dimensions: &str, lines: &[Line], turns: Vec<Turn>, sketch_firs
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let datums = crate::resolved_features::datums::Datums::default();
     let mut read = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(
+        nodes: crate::node_read::read(
             &native.feature_histories,
             &datums,
             &native.feature_input_lanes,
@@ -764,9 +765,9 @@ fn cylinder(key: &str, origin: [f64; 3], direction: [f64; 3]) -> cadmpeg_ir::geo
     } else {
         Vector3::new(0.0, 1.0, 0.0)
     };
-    cadmpeg_ir::geometry::Surface {
-        id: cadmpeg_ir::ids::SurfaceId::mint(format!("test:model:entity#{key}")).unwrap(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+    cadmpeg_ir::geometry::Surface::new(
+        cadmpeg_ir::ids::SurfaceId::mint(format!("test:model:entity#{key}")).unwrap(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                 Point3::new(origin[0], origin[1], origin[2]),
                 axis,
@@ -775,8 +776,7 @@ fn cylinder(key: &str, origin: [f64; 3], direction: [f64; 3]) -> cadmpeg_ir::geo
             )
             .unwrap(),
         )),
-        source_object: None,
-    }
+    )
 }
 
 #[test]
@@ -873,6 +873,81 @@ fn the_drawn_part_of_each_profile_curve_decides_the_side_of_a_surface_axis() {
             assert!(axis_unread(&revolve));
         }
     }
+}
+
+#[test]
+fn a_generated_surface_axis_is_refused_when_an_arc_bulges_across_it() {
+    use crate::design_read::sketches::{
+        SketchEntity, SketchGeometry, SketchGeometryDefinition as Geometry,
+    };
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::{Angle, Length};
+    let mut part = part(FULL, &rectangle(0.0), vec![derived(about_y())]);
+    // Replace the selected construction line marker with a non-construction
+    // slanted marker whose endpoints both lie on the positive side (u > 0), so
+    // profile_roster_construction_axis falls through to profile_generated_surface_axis.
+    let lane = &mut part.native.feature_input_lanes[0];
+    let profile_ref = lane.sketch_entities[0].feature_ref.clone().unwrap();
+    lane.sketch_entities.clear();
+    let base = lane.native_payload.len();
+    let mut payload = lane.native_payload.to_vec();
+    payload.resize(base + 300, 0);
+    for offset in [0, 100, 200] {
+        payload[base + offset..][..5].copy_from_slice(LEGACY_EXTENDED_SKETCH_MARKER);
+    }
+    payload[base + 217..][..4].copy_from_slice(&1_u32.to_le_bytes());
+    payload[base + 258..][..2].copy_from_slice(&1_u16.to_le_bytes());
+    payload[base + 260..][..4].copy_from_slice(&[1, 0, 0, 0]);
+    lane.native_payload = payload.into();
+    let mut marker = |id: &str, offset: usize, index: Option<u32>, xy: Option<(f64, f64)>, kind| {
+        let offset = u64::try_from(base + offset).unwrap();
+        let parent = lane.id.clone();
+        let mut marker = SketchInputEntity::new(id, parent, index.unwrap_or(3), offset, kind)
+            .with_test_identity(index, None);
+        marker.feature_ref = Some(profile_ref.clone());
+        marker.state_value = None;
+        marker.coordinates_m = xy.and_then(|(x, y)| FiniteVector::new([x / 1000.0, y / 1000.0]));
+        marker.links = None;
+        lane.sketch_entities.push(marker);
+    };
+    marker(
+        "first",
+        0,
+        Some(1),
+        Some((5.0, 0.0)),
+        SketchInputKind::Point,
+    );
+    marker(
+        "second",
+        100,
+        Some(2),
+        Some((10.0, 20.0)),
+        SketchInputKind::Point,
+    );
+    marker("edge", 200, None, None, SketchInputKind::LineOrCircle);
+    // Two coaxial generated cylinders establish a common generated surface axis
+    // along u = 0.
+    part.ir.geometry.surfaces = vec![
+        cylinder("cyl-a", [0.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        cylinder("cyl-b", [0.0, 10.0, 0.0], [0.0, 1.0, 0.0]),
+    ];
+    // Add a circular arc whose endpoints at 60 deg and 300 deg both lie at
+    // u = +0.5 > 0 while the arc bulges through 180 deg to u = -4.0 < 0.
+    let bulging_arc = SketchGeometry::try_from(Geometry::Arc {
+        center: Point2::new(-1.0, 10.0),
+        radius: Length::new(3.0).unwrap(),
+        start_angle: Angle::new(60.0_f64.to_radians()).unwrap(),
+        end_angle: Angle::new(300.0_f64.to_radians()).unwrap(),
+    })
+    .unwrap();
+    part.read.sketch_entities.push(SketchEntity::new(
+        SketchEntityId::mint(entity("bulging-arc")).unwrap(),
+        SketchId::mint(SKETCH).unwrap(),
+        bulging_arc,
+    ));
+    let revolve = partly_read(&part, "Revolve1", "the axis of a revolve");
+    assert!(axis_unread(&revolve));
 }
 
 #[test]
@@ -1243,8 +1318,8 @@ fn a_revolve_without_an_angle_ends_at_the_face_of_its_end() {
         let name = lane.names.iter().find(|name| name.value == "Revolve1");
         let at = usize::try_from(name.unwrap().offset).unwrap();
         let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
-        exact.insert_turn_ends(&lane.id, vec![(at, condition)]);
-        exact.insert_turn_faces(&lane.id, vec![(at, face.clone())]);
+        walk_of(&mut exact, &lane.id).turn_ends = vec![(at, condition)];
+        walk_of(&mut exact, &lane.id).turn_faces = vec![(at, face.clone())];
         let mut objects = part.objects();
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, typed) =

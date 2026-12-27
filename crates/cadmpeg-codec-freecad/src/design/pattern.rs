@@ -135,7 +135,7 @@ impl<'a> Index<'a> {
             let Some(owned) = properties.get(object.id().as_str()) else {
                 continue;
             };
-            if let Some(members) = super::body_membership_property(owned) {
+            if let Some(members) = crate::native::body_membership_property(owned) {
                 let mut seen = std::collections::HashSet::new();
                 let mut prior: Option<&FeatureId> = None;
                 for member in members
@@ -153,12 +153,12 @@ impl<'a> Index<'a> {
                     }
                 }
             }
-            let Some(transformations) = super::property(owned, "Transformations") else {
+            let Some(transformations) = crate::native::property(owned, "Transformations") else {
                 continue;
             };
-            let Some(originals) = super::property(owned, "Originals")
+            let Some(originals) = crate::native::property(owned, "Originals")
                 .filter(|p| !p.links().is_empty())
-                .or_else(|| super::property(owned, "BaseFeature"))
+                .or_else(|| crate::native::property(owned, "BaseFeature"))
             else {
                 continue;
             };
@@ -215,7 +215,7 @@ pub(super) fn read(
         _ => ReadSeeds::Features(required!(originals)),
     };
     let layout = if kind.ends_with("MultiTransform") {
-        let transformations = required!(super::property(properties, "Transformations"));
+        let transformations = required!(crate::native::property(properties, "Transformations"));
         if transformations.links().is_empty() {
             return Ok(None);
         }
@@ -249,7 +249,7 @@ fn base(
     properties: &[&PropertyRecord],
     sources: Sources<'_, '_>,
 ) -> Option<FeatureId> {
-    let Some(property) = super::property(properties, "BaseFeature") else {
+    let Some(property) = crate::native::property(properties, "BaseFeature") else {
         return implicit_predecessor(owner, sources).cloned();
     };
     let object = property
@@ -270,10 +270,10 @@ fn seeds(
         references,
         ..
     } = sources;
-    let originals = super::property(properties, "Originals")
+    let originals = crate::native::property(properties, "Originals")
         .filter(|property| !property.links().is_empty())
         .or_else(|| {
-            super::property(properties, "BaseFeature").filter(|property| {
+            crate::native::property(properties, "BaseFeature").filter(|property| {
                 property
                     .links()
                     .iter()
@@ -323,7 +323,7 @@ fn read_layout(
 ) -> Result<Option<ReadLayout>, CodecError> {
     let references = sources.references;
     if kind.ends_with("Mirrored") {
-        let reference = required!(super::property(properties, "MirrorPlane"));
+        let reference = required!(crate::native::property(properties, "MirrorPlane"));
         let selection = links.selection(reference);
         let (selection, plane) = match super::plane_reference(
             properties,
@@ -431,7 +431,7 @@ pub(super) fn read_legacy_draft_array(
     properties: &[&PropertyRecord],
     sources: Sources<'_, '_>,
 ) -> Result<Option<ReadPattern>, CodecError> {
-    let base_prop = required!(super::property(properties, "Base"));
+    let base_prop = required!(crate::native::property(properties, "Base"));
     let [Some(link)] = base_prop.links() else {
         return Ok(None);
     };
@@ -466,7 +466,7 @@ pub(super) fn read_legacy_draft_array(
                 if count <= 1 {
                     continue;
                 }
-                let vector = required!(super::property(properties, interval_prop)
+                let vector = required!(crate::native::property(properties, interval_prop)
                     .filter(|p| matches!(
                         p.type_name.as_str(),
                         "App::PropertyVector" | "App::PropertyVectorDistance"
@@ -524,7 +524,7 @@ pub(super) fn read_legacy_draft_array(
             {
                 return Ok(None);
             }
-            let axis_vec = required!(super::property(properties, "Axis")
+            let axis_vec = required!(crate::native::property(properties, "Axis")
                 .filter(|p| p.type_name == "App::PropertyVector")
                 .and_then(|p| p.sole_value("PropertyVector"))
                 .and_then(crate::facts::vector_value));
@@ -538,7 +538,7 @@ pub(super) fn read_legacy_draft_array(
                 y: ay,
                 z: az,
             }));
-            let center_vec = required!(super::property(properties, "Center")
+            let center_vec = required!(crate::native::property(properties, "Center")
                 .filter(|p| matches!(
                     p.type_name.as_str(),
                     "App::PropertyVector" | "App::PropertyVectorDistance" | "App::PropertyPosition"
@@ -593,7 +593,7 @@ fn reference(
     links: &Links<'_>,
     pick: ReadLinePick,
 ) -> ReadReference {
-    match super::property(properties, name) {
+    match crate::native::property(properties, name) {
         Some(property) if property.type_name == "App::PropertyVector" => ReadReference::Vector,
         property => ReadReference::Link(
             property.map(|property| axis_line::picked(links.selection(property), pick)),
@@ -663,7 +663,7 @@ pub(super) fn read_spacing(
     entries: &std::collections::HashMap<&str, &[u8]>,
 ) -> Result<Option<ReadSpacing>, CodecError> {
     let name = |base: &str| format!("{base}{suffix}");
-    let list = |name: &str| match super::property(properties, name) {
+    let list = |name: &str| match crate::native::property(properties, name) {
         Some(property) => super::numeric_list(ctx, property, entries),
         None => Ok(Some(Vec::new())),
     };

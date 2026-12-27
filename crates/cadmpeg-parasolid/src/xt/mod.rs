@@ -5,7 +5,7 @@
 //! loss vocabularies. This module names the material a host passes in
 //! ([`XtStream`]), the result a decode returns ([`XtDecode`]), the facts the
 //! shared layer reports ([`issue`]), and the identity scope the host supplies
-//! ([`identity::XtIdScope`]). Transmit-header readings live in [`stream`], record
+//! ([`identity::XtIdScope`]). Transmit-header readings live in [`crate::stream`], record
 //! boundaries in [`record`], layout value types in the `layout` submodule, the
 //! generated fixed-record profile in [`layout_profile`],
 //! fixed-record framing in the `framing` submodule, point, analytic, and NURBS
@@ -55,7 +55,6 @@ pub mod node_kind;
 pub mod policy;
 pub mod project;
 pub mod record;
-pub mod stream;
 pub mod topology;
 pub mod transfer;
 pub(crate) mod vec3_at;

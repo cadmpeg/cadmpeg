@@ -43,7 +43,6 @@ pub(crate) mod face_selections;
 pub(crate) mod feature_outputs;
 pub(crate) mod fragment_fallback;
 pub(crate) mod hem_gap_forms;
-mod historical_index;
 pub(crate) mod input_states;
 pub(crate) mod limit_face;
 pub(crate) mod owners;
@@ -65,7 +64,6 @@ pub(crate) mod binding;
 mod blend_spine;
 
 pub(crate) mod body_history_tail;
-mod body_index;
 pub(crate) mod body_producers;
 pub(crate) mod body_recipe_operands;
 pub(crate) mod brep_source;
@@ -96,10 +94,10 @@ pub(crate) mod fragment_edge;
 mod full_round_center;
 pub(crate) mod history_bodies;
 pub(crate) mod linked_states;
-mod loop_index;
 mod mirror_result;
 mod output_chain;
 mod own_edge;
+mod pick_tags;
 mod recipe_index;
 pub(crate) mod reference_edge;
 mod reference_face;
@@ -108,6 +106,7 @@ pub(crate) mod selection;
 pub(crate) mod sheet_metal;
 pub(crate) mod shell_walls;
 pub(crate) mod silhouette_cut;
+mod split_tool;
 pub(crate) mod stored_bodies;
 pub(crate) mod tied_members;
 mod topology_cache;
@@ -568,10 +567,8 @@ fn decode_state_children(
 }
 
 pub(crate) fn history_stream(history_id: &str) -> Option<String> {
-    let (stream, _) = history_id
-        .strip_prefix(cadmpeg_f3d_native::ids::SCHEME_PREFIX)?
-        .rsplit_once(":asm-history#")?;
-    cadmpeg_f3d_native::ids::decode_identity_key_component(stream)
+    let (stream, _) = history_id.rsplit_once(":asm-history#")?;
+    cadmpeg_f3d_native::ids::stream_entry_name(stream)
 }
 
 pub(crate) fn restore_state_children(
@@ -880,14 +877,6 @@ fn finalized_documents(histories: &[AsmHistory]) -> BTreeSet<String> {
         .filter(|(_, finalized)| *finalized)
         .map(|(document, _)| document.to_owned())
         .collect()
-}
-
-#[cfg(test)]
-pub(crate) fn materialize_record_table(
-    versions: &BTreeMap<i64, i64>,
-    archive: &HistoricalRecordArchive,
-) -> Option<Vec<cadmpeg_asm::sab::Record>> {
-    cadmpeg_asm::history::materialize_record_table(versions, |revision| archive.get(revision))
 }
 
 fn entity_change_kind(kind: EntityChange) -> AsmEntityChangeKind {

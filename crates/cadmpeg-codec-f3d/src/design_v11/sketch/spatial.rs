@@ -89,16 +89,10 @@ pub(super) fn restate(
                 false
             });
         out.spatial_entities.push(SketchEntity {
-            id: entity.id().clone(),
-            sketch: record.id.clone(),
-            definition,
-            roles: Vec::new(),
             construction: Some(construction),
-            centerline: None,
-            native: None,
             native_options: scope.incidence.point_options(entity.native_ref.as_deref()),
-            source_settings: NativeOptions::new(),
             native_ref: entity.native_ref.clone().and_then(native_record_id),
+            ..SketchEntity::new(entity.id().clone(), record.id.clone(), definition)
         });
     }
     derived.charge(&record.id.to_string(), losses);
@@ -179,21 +173,23 @@ pub(super) fn restate(
         );
     }
     out.spatial.push(SpatialSketch {
-        id: record.id.clone(),
-        owner: owner.clone(),
         name: record.name.clone(),
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
         native_ref: record.native_ref.clone().and_then(native_record_id),
+        ..SpatialSketch::new(
+            record.id.clone(),
+            owner.clone(),
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     });
 }
 
 fn curve(geometry: &Geometry) -> Result<SpatialCurve, &'static str> {
-    let bounded = |carrier, range| SpatialCurve::Bounded(BoundedCurve { carrier, range });
+    let bounded = |carrier, range| {
+        SpatialCurve::Bounded(BoundedCurve {
+            range,
+            ..BoundedCurve::new(carrier)
+        })
+    };
     let circle = |center: FinitePoint3,
                   normal: &UnitVector3,
                   reference: &UnitVector3,

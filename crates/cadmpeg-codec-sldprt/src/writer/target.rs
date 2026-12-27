@@ -3,17 +3,14 @@
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::{
-    edit_dropped_note,
-    edits::dropped_records,
-    target::{ResolvedWrite, WrittenRow},
-    EncodeInput, ExportBody, WritePath,
-};
+use cadmpeg_ir::codec::write::target::{ResolvedWrite, WrittenRow};
+use cadmpeg_ir::codec::write::{edit_dropped_note, EncodeInput, ExportBody, WritePath};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::native::NativeToken;
 use cadmpeg_ir::report::export::SynthesisCause;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::EntityKind;
+use cadmpeg_lower::edits::dropped_records;
 
 use crate::loss::SldprtLossCode;
 use crate::writer::SourceInput;
@@ -230,7 +227,7 @@ fn finish(
         ));
     }
     if let Written::Semantic {
-        coverage,
+        regenerated_brep,
         unwritten,
         losses: written_losses,
         lowering: written_lowering,
@@ -239,10 +236,7 @@ fn finish(
     {
         lowering.clone_from(written_lowering);
         losses.extend(written_losses.iter().cloned());
-        let regenerated_brep = coverage.pcurves
-            != cadmpeg_ir::codec::write::ArenaDisposition::Written
-            && !super::requires_native_partition(input.ir);
-        losses.extend(super::accounting::losses(input.ir, regenerated_brep));
+        losses.extend(super::accounting::losses(input.ir, *regenerated_brep));
         losses.extend(unwritten.notes());
     }
     if let Written::Stored { losses: stored } = written {
@@ -265,8 +259,10 @@ fn finish(
         let mut body = ExportBody::new(
             bytes,
             cadmpeg_ir::report::export::EntityCensus {
-                basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
                 counts: cageless.as_ref().unwrap_or(input.ir).census(),
+                ..cadmpeg_ir::report::export::EntityCensus::new(
+                    cadmpeg_ir::report::export::CensusBasis::IrArenas,
+                )
             },
             write_path,
             written.coverage(),

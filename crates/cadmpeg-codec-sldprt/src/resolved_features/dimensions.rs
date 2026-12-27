@@ -1,10 +1,11 @@
 //! Dimensioned sketch geometry and radial circle records.
 
-use super::grid::GridCoordinate;
+use super::grid::{native_cell, quantize, GridCoordinate, GridPoint, QUANTUM};
+use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::unique_index;
 
 use super::endpoints::{compact_indexed_curve_record_end, marker_profile_curve_role, minor_arc};
-use super::grid::quantize;
 use super::markers::{
     current_geometry_locus_arc_handle_point, inline_arc_coordinates, marker_native_code,
     sketch_marker_follows, sketch_marker_prefix_at,
@@ -16,25 +17,29 @@ use super::relation_geometry::{
     declared_slot_handle_dimension_center, direct_point_dimension_center, implicit_circle_marker,
     owned_relation_parameters, DeclaredEntityHandleOwner,
 };
-use super::relation_loci::{marker_transform_candidates_by_feature, same_dimension_length};
+use super::relation_loci::{
+    is_circular_at, marker_transform_candidates_by_feature, same_dimension_length,
+};
 use super::transforms::{
     dimensioned_circle_surface_transforms, dimensioned_circle_transform,
     marker_transforms_with_frame_fallback,
 };
 use super::typed_relations::marker_curve_endpoint_markers;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, MINUS_TWO_QUAD};
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::nodes::Node;
 use crate::design_read::sketches::{
     Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
 };
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
-    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
-    FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
+    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationInstance,
+    SketchInputEntity, SketchInputKind,
 };
 use cadmpeg_core::decode::id_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
 use std::cell::OnceCell;
@@ -42,7 +47,18 @@ use std::collections::{HashMap, HashSet};
 
 type LaneRecords = OnceCell<Vec<(usize, usize, bool)>>;
 
-const EPS_DIMENSIONS_PROJECT_RELATION_POINT_DIMENSIONED_CIRCLES_E8: f64 = 1.0e-8;
+/// Whether the sketch has a full circle of this center and this radius.
+fn draws_circle(entities: &[SketchEntity], sketch: &SketchId, center: Point2, radius: f64) -> bool {
+    let center = quantize(center, QUANTUM);
+    entities.iter().any(|entity| {
+        entity.sketch == *sketch
+            && matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Circle { .. }
+            )
+            && is_circular_at(entity, center, radius)
+    })
+}
 
 #[derive(Debug, Clone)]
 struct DimensionedArcNative {
@@ -164,7 +180,7 @@ fn fold_radial_construction_state<'a>(
         else {
             continue;
         };
-        if same_dimension_length((ru - cu).hypot(rv - cv) * 1000.0, radius) {
+        if same_dimension_length((ru - cu).hypot(rv - cv) * NATIVE_TO_IR, radius) {
             if state.is_some_and(|previous| previous != construction) {
                 return None;
             }
@@ -247,7 +263,7 @@ fn unique_native_radial_witness(
             else {
                 return false;
             };
-            let radius = (ru - cu).hypot(rv - cv) * 1000.0;
+            let radius = (ru - cu).hypot(rv - cv) * NATIVE_TO_IR;
             radius.is_finite() && same_dimension_length(radius, expected_radius)
         })
         .take(2)
@@ -330,7 +346,7 @@ fn dimensioned_arc_native_geometry(
         && start_radius.is_finite()
         && start_radius > 0.0
         && same_dimension_length(start_radius, end_radius)
-        && same_dimension_length(start_radius * 1000.0, expected_radius);
+        && same_dimension_length(start_radius * NATIVE_TO_IR, expected_radius);
     valid.then_some(DimensionedCurveNative::Arc(DimensionedArcNative {
         center,
         start,
@@ -453,6 +469,7 @@ fn dimensioned_relation_carrier<'a>(
     radius: f64,
 ) -> Option<DimensionedRelationCarrier<'a>> {
     indexed_relation_carrier(
+        lanes.first()?,
         lanes,
         &vec![LaneRecords::new(); lanes.len()],
         markers_by_id,
@@ -463,6 +480,7 @@ fn dimensioned_relation_carrier<'a>(
 }
 
 fn indexed_relation_carrier<'a>(
+    lane: &'a FeatureInputLane,
     lanes: &'a [FeatureInputLane],
     records: &[LaneRecords],
     markers_by_id: &HashMap<&str, &'a SketchInputEntity>,
@@ -586,13 +604,7 @@ fn indexed_relation_carrier<'a>(
                 (marker, None, None)
             }
             _ => {
-                let (marker, radius) = implicit_circle_marker(
-                    lanes,
-                    feature,
-                    operand.kind,
-                    operand.entity_index,
-                    radius,
-                )?;
+                let (marker, radius) = implicit_circle_marker(lane, feature, operand, radius)?;
                 (marker, Some(radius), None)
             }
         }
@@ -621,7 +633,7 @@ fn indexed_relation_carrier<'a>(
         .and_then(DimensionedCurveNative::arc)
         .is_some_and(|arc| {
             !same_dimension_length(
-                (arc.start[0] - arc.center[0]).hypot(arc.start[1] - arc.center[1]) * 1000.0,
+                (arc.start[0] - arc.center[0]).hypot(arc.start[1] - arc.center[1]) * NATIVE_TO_IR,
                 radius,
             )
         })
@@ -672,25 +684,14 @@ struct DimensionedArcGeometry {
 fn transformed_dimensioned_arc(
     transform: super::transforms::MarkerTransform,
     arc: &DimensionedArcNative,
-    native_to_ir: f64,
-    quantum: f64,
 ) -> Option<DimensionedArcGeometry> {
     let geometry = (|| {
-        let transform_point = |[u, v]: [f64; 2]| {
-            let point = transform.apply(quantize(
-                Point2::new(u * native_to_ir, v * native_to_ir),
-                quantum,
-            ))?;
-            Some(Point2::new(
-                cadmpeg_core::convert::f64_from_i64(point.0)? * quantum,
-                cadmpeg_core::convert::f64_from_i64(point.1)? * quantum,
-            ))
-        };
+        let transform_point = |stored: [f64; 2]| transform.place(native_cell(stored));
         let center = transform_point(arc.center)?;
         let start = transform_point(arc.start)?;
         let end = transform_point(arc.end)?;
         let radius = (start.u - center.u).hypot(start.v - center.v);
-        let (geometry, reversed) = minor_arc(start, end, center, quantum, same_dimension_length)?;
+        let (geometry, reversed) = minor_arc(start, end, center, QUANTUM, same_dimension_length)?;
         Some((geometry, radius, reversed))
     })();
     let (geometry, radius, reversed) = geometry?;
@@ -717,9 +718,6 @@ pub(crate) fn project_dimensioned_sketch_geometry(
     parameters: &[crate::design_read::parameters::Parameter],
     lanes: &[FeatureInputLane],
 ) -> Result<(), cadmpeg_core::CodecError> {
-    const NATIVE_TO_IR: f64 = 1000.0;
-    const QUANTUM: f64 = 1.0e-8;
-
     let mut sketches_by_feature = HashMap::<&str, _>::new();
     for node in nodes {
         let Some(sketch) = node.sketch() else {
@@ -752,7 +750,11 @@ pub(crate) fn project_dimensioned_sketch_geometry(
     let mut transforms = HashMap::<&str, _>::new();
     for (feature, sketch_id) in &sketches_by_feature {
         let mut circles = Vec::new();
-        for relation in lanes.iter().flat_map(|lane| &lane.relation_instances) {
+        let relations = lanes.iter().flat_map(|lane| {
+            let relations = lane.relation_instances.iter();
+            relations.map(move |relation| (lane, relation))
+        });
+        for (lane, relation) in relations {
             if relation.feature_ref != *feature
                 || relation.family != FeatureInputRelationFamily::CircleDiameter
             {
@@ -768,6 +770,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
                 continue;
             };
             let Some(carrier) = indexed_relation_carrier(
+                lane,
                 lanes,
                 &records,
                 &markers_by_id,
@@ -778,13 +781,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
                 continue;
             };
             circles.push((
-                quantize(
-                    Point2::new(
-                        carrier.center()[0] * NATIVE_TO_IR,
-                        carrier.center()[1] * NATIVE_TO_IR,
-                    ),
-                    QUANTUM,
-                ),
+                native_cell([carrier.center()[0], carrier.center()[1]]),
                 GridCoordinate::new(radius, QUANTUM),
             ));
         }
@@ -830,6 +827,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
                 continue;
             };
             let carrier = indexed_relation_carrier(
+                lane,
                 lanes,
                 &records,
                 &markers_by_id,
@@ -843,23 +841,9 @@ pub(crate) fn project_dimensioned_sketch_geometry(
             let Some(construction) = carrier.construction else {
                 continue;
             };
-            let native = quantize(
-                Point2::new(
-                    carrier.center()[0] * NATIVE_TO_IR,
-                    carrier.center()[1] * NATIVE_TO_IR,
-                ),
-                QUANTUM,
-            );
-            let Some(center) = transform.apply(native) else {
+            let Some(center) = transform.place(native_cell(carrier.center())) else {
                 continue;
             };
-            let (Some(center_u), Some(center_v)) = (
-                cadmpeg_core::convert::f64_from_i64(center.0),
-                cadmpeg_core::convert::f64_from_i64(center.1),
-            ) else {
-                continue;
-            };
-            let center = Point2::new(center_u * QUANTUM, center_v * QUANTUM);
             if entities.iter().any(|entity| {
                 entity.sketch == **sketch
                     && entity.geometry_ref.as_deref() == Some(relation.id.as_str())
@@ -870,49 +854,35 @@ pub(crate) fn project_dimensioned_sketch_geometry(
                 .curve()
                 .and_then(DimensionedCurveNative::arc)
                 .is_none()
-                && entities.iter().any(|entity| {
-                    entity.sketch == **sketch
-                        && match entity.geometry.definition() {
-                            SketchGeometryDefinition::Circle {
-                                center: existing,
-                                radius: existing_radius,
-                            } => {
-                                quantize(existing.get(), QUANTUM) == quantize(center, QUANTUM)
-                                    && same_dimension_length(existing_radius.get(), radius)
-                            }
-                            _ => false,
-                        }
-                })
+                && draws_circle(entities, sketch, center, radius)
             {
                 continue;
             }
-            let (geometry, endpoint_refs) = if let Some(arc) =
-                carrier.curve().and_then(DimensionedCurveNative::arc)
-            {
-                let Some(arc) = transformed_dimensioned_arc(*transform, arc, NATIVE_TO_IR, QUANTUM)
-                else {
-                    continue;
+            let (geometry, endpoint_refs) =
+                if let Some(arc) = carrier.curve().and_then(DimensionedCurveNative::arc) {
+                    let Some(arc) = transformed_dimensioned_arc(*transform, arc) else {
+                        continue;
+                    };
+                    if !same_dimension_length(arc.radius, radius) {
+                        continue;
+                    }
+                    (arc.geometry, arc.endpoint_refs)
+                } else {
+                    (
+                        match SketchGeometry::try_from(SketchGeometryDefinition::Circle {
+                            center,
+                            radius: cadmpeg_ir::scalar::Length::new(radius).ok_or_else(|| {
+                                cadmpeg_core::CodecError::Malformed(
+                                    "SolidWorks projected length must be finite".into(),
+                                )
+                            })?,
+                        }) {
+                            Ok(geometry) => geometry,
+                            Err(_) => continue,
+                        },
+                        Vec::new(),
+                    )
                 };
-                if !same_dimension_length(arc.radius, radius) {
-                    continue;
-                }
-                (arc.geometry, arc.endpoint_refs)
-            } else {
-                (
-                    match SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                        center,
-                        radius: cadmpeg_ir::scalar::Length::new(radius).ok_or_else(|| {
-                            cadmpeg_core::CodecError::Malformed(
-                                "SolidWorks projected length must be finite".into(),
-                            )
-                        })?,
-                    }) {
-                        Ok(geometry) => geometry,
-                        Err(_) => continue,
-                    },
-                    Vec::new(),
-                )
-            };
             let entity_text = format!(
                 "sldprt:model:sketch-entity#dimension:{lane_key}:{}",
                 relation.offset
@@ -993,14 +963,8 @@ pub(crate) fn project_relation_point_dimensioned_circles(
             let marker_id = if let Some(reference) = operand.entity_ref.as_deref() {
                 Some(reference)
             } else {
-                implicit_circle_marker(
-                    lanes,
-                    relation.feature_ref.as_str(),
-                    operand.kind,
-                    operand.entity_index,
-                    radius,
-                )
-                .map(|(marker, _)| marker.id())
+                implicit_circle_marker(lane, &relation.feature_ref, operand, radius)
+                    .map(|(marker, _)| marker.id())
             };
             let Some(marker_id) = marker_id else {
                 continue;
@@ -1014,7 +978,7 @@ pub(crate) fn project_relation_point_dimensioned_circles(
             ) {
                 continue;
             }
-            let mut centers = entities.iter().filter(|entity| {
+            let centers = entities.iter().filter(|entity| {
                 entity.sketch == **sketch
                     && entity.native_ref.as_deref() == Some(marker_id)
                     && matches!(
@@ -1022,7 +986,7 @@ pub(crate) fn project_relation_point_dimensioned_circles(
                         SketchGeometryDefinition::Point { .. }
                     )
             });
-            let (Some(center_entity), None) = (centers.next(), centers.next()) else {
+            let Some(center_entity) = sole(centers) else {
                 continue;
             };
             let SketchGeometryDefinition::Point { position: center } =
@@ -1065,19 +1029,7 @@ pub(crate) fn project_relation_point_dimensioned_circles(
             let Some(construction) = construction else {
                 continue;
             };
-            if entities.iter().any(|entity| {
-                entity.sketch == **sketch
-                    && matches!(entity.geometry.definition(), SketchGeometryDefinition::Circle { center: existing, radius: existing_radius }
-                        if quantize(
-                            existing.get(),
-                            EPS_DIMENSIONS_PROJECT_RELATION_POINT_DIMENSIONED_CIRCLES_E8
-                        )
-                        == quantize(
-                            center.get(),
-                            EPS_DIMENSIONS_PROJECT_RELATION_POINT_DIMENSIONED_CIRCLES_E8
-                        )
-                            && same_dimension_length(existing_radius.get(), radius))
-            }) {
+            if draws_circle(entities, sketch, center.get(), radius) {
                 continue;
             }
             let entity_id = format!(
@@ -1392,7 +1344,7 @@ fn marker_circle_carrier_reference(lane_key: &str, offset: usize) -> String {
 
 fn unique_marker_circle_center(
     transforms: &[super::transforms::MarkerTransform],
-    native: super::grid::GridPoint,
+    native: GridPoint,
     quantum: f64,
 ) -> Option<Point2> {
     let mut unique = None;
@@ -1405,7 +1357,7 @@ fn unique_marker_circle_center(
         }
         unique = Some(center);
     }
-    unique.and_then(|center| super::grid::GridPoint::from(center).point(quantum))
+    unique.and_then(|center| GridPoint::from(center).point(quantum))
 }
 
 fn marker_circle_one_to_one(
@@ -1421,7 +1373,7 @@ fn marker_circle_one_to_one(
     for (_, radius) in dimensions {
         let mut unique = None;
         for (index, (_, [ru, rv])) in markers.iter().enumerate() {
-            if !same_dimension_length((ru - cu).hypot(rv - cv) * 1000.0, *radius) {
+            if !same_dimension_length((ru - cu).hypot(rv - cv) * NATIVE_TO_IR, *radius) {
                 continue;
             }
             if unique.is_some() {
@@ -1602,9 +1554,6 @@ pub(crate) fn project_marker_dimensioned_circles(
     parameters: &[crate::design_read::parameters::Parameter],
     lanes: &[FeatureInputLane],
 ) -> Result<(), cadmpeg_core::CodecError> {
-    const NATIVE_TO_IR: f64 = 1000.0;
-    const QUANTUM: f64 = 1.0e-8;
-
     let transforms = marker_transform_candidates_by_feature(nodes, sketches, entities, lanes);
     let inputs = MarkerCircleInputs::new(parameters, lanes);
     let mut sketch_positions = HashMap::new();
@@ -1705,8 +1654,7 @@ pub(crate) fn project_marker_dimensioned_circles(
                     let carrier_radius = roster
                         .get(radial_index)
                         .map(|(_, [ru, rv])| (ru - cu).hypot(rv - cv) * NATIVE_TO_IR);
-                    let native_center =
-                        quantize(Point2::new(cu * NATIVE_TO_IR, cv * NATIVE_TO_IR), QUANTUM);
+                    let native_center = native_cell([cu, cv]);
                     if let Some(center) =
                         unique_marker_circle_center(feature_transforms, native_center, QUANTUM)
                     {
@@ -1839,7 +1787,7 @@ pub(crate) fn project_marker_dimensioned_circles(
                 else {
                     continue;
                 };
-                let native = quantize(Point2::new(cu * NATIVE_TO_IR, cv * NATIVE_TO_IR), QUANTUM);
+                let native = native_cell([cu, cv]);
                 let Some(center) = unique_marker_circle_center(feature_transforms, native, QUANTUM)
                 else {
                     continue;
@@ -1999,10 +1947,7 @@ pub(crate) fn project_marker_dimensioned_circles(
                     let Some(native_point) = record.3.point(QUANTUM) else {
                         continue;
                     };
-                    let native = quantize(
-                        Point2::new(native_point.u * NATIVE_TO_IR, native_point.v * NATIVE_TO_IR),
-                        QUANTUM,
-                    );
+                    let native = native_cell([native_point.u, native_point.v]);
                     let Some(center) =
                         unique_marker_circle_center(feature_transforms, native, QUANTUM)
                     else {
@@ -2099,7 +2044,7 @@ pub(crate) fn project_marker_dimensioned_circles(
         if !marker_circle_one_to_one(&radial, &radial_dimensions, [cu, cv]) {
             continue;
         }
-        let native_center = quantize(Point2::new(cu * NATIVE_TO_IR, cv * NATIVE_TO_IR), QUANTUM);
+        let native_center = native_cell([cu, cv]);
         let Some(center) = unique_marker_circle_center(feature_transforms, native_center, QUANTUM)
         else {
             continue;
@@ -2112,9 +2057,9 @@ pub(crate) fn project_marker_dimensioned_circles(
             else {
                 continue;
             };
-            if entities.iter().any(|entity| entity.sketch == *sketch_id && matches!(entity.geometry.definition(),
-                SketchGeometryDefinition::Circle { center: existing, radius: existing_radius }
-                    if quantize(existing.get(), QUANTUM) == quantize(center, QUANTUM) && same_dimension_length(existing_radius.get(), radius))) { continue; }
+            if draws_circle(entities, sketch_id, center, radius) {
+                continue;
+            }
             let id_text = format!(
                 "sldprt:model:sketch-entity#marker-circle:{feature_key}:{}",
                 parameter.ordinal

@@ -18,7 +18,8 @@ use super::dense::{RecordKind, RecordTableView, FLAG_HAS_BSPLINE_MARKER, FLAG_HA
 use super::geometry::{
     analytic_procedural_surface, procedural_surface_definition_is_exact_carrier,
 };
-use super::{Carriers, FastMap, FastSet};
+use super::Carriers;
+use crate::fast_hash::{FastMap, FastSet};
 use crate::nurbs;
 use crate::nurbs::proc_curve::{DecodedProceduralCurve, HelixDefinition};
 use crate::nurbs::proc_surface::DecodedProceduralSurface;
@@ -284,15 +285,12 @@ fn predecode_surface(
     let untyped = surf_kind == RecordKind::Spline && !has_procedural;
     let cache = if !exact_cacheless && !has_surface_geo {
         let (res, trace) = local.record_trace(|| {
-            if untyped {
-                nurbs::core::untyped_surface_cache_resolving_refs(
-                    local,
-                    &surf_rec.tokens,
-                    token_table,
-                )
+            let fit = if untyped {
+                nurbs::core::SurfaceCacheFit::OnCache
             } else {
-                nurbs::core::surface_cache_resolving_refs(local, &surf_rec.tokens, token_table)
-            }
+                nurbs::core::SurfaceCacheFit::OnConstruction
+            };
+            nurbs::core::surface_cache_resolving_refs(local, &surf_rec.tokens, token_table, fit)
         });
         if local.resource_refusal().is_some() {
             return None;

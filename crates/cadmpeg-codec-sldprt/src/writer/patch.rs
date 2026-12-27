@@ -13,11 +13,8 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::edits::{
-    dropped_edits, replay_expressions, unwritten_edits, DesignEdit,
-};
+use cadmpeg_ir::codec::write::value_unwritable;
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::edit::EditError;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
@@ -29,16 +26,21 @@ use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_lower::edits::{dropped_edits, replay_expressions, unwritten_edits, DesignEdit};
 
 use super::RetainedImage;
+use crate::design_read::configurations::Configuration;
 use crate::design_read::DesignRead;
 use crate::native::SldprtNative;
+use crate::resolved_features::assembly::configuration_lane_assignments;
 
 mod carriers;
 mod configurations;
 mod difference;
 mod reversal;
+mod sketch_write;
 mod sketches;
 mod text;
 
@@ -104,6 +106,12 @@ pub(crate) fn patch(
     }
     let held = native.is_some();
     let replayed = stored.clone();
+    let native = native.unwrap_or_default();
+    let lanes = configuration_lane_assignments(
+        source.configurations.iter().map(Configuration::slot),
+        &native.feature_input_lanes,
+    );
+    let scalars = carriers::stating_scalars(&native, &source);
     let mut patcher = Patcher {
         ctx,
         token,
@@ -111,13 +119,16 @@ pub(crate) fn patch(
         stored,
         image,
         source,
-        native: native.unwrap_or_default(),
+        native,
+        lanes,
+        scalars,
         written,
         replayed,
         edits: Vec::new(),
         refused: Vec::new(),
         renames: Vec::new(),
         values: HashSet::new(),
+        unresolved: Vec::new(),
         shaped: Vec::new(),
         losses: Vec::new(),
     };
@@ -210,12 +221,18 @@ pub(super) struct Patcher<'a> {
     image: &'a RetainedImage<'a>,
     source: DesignRead,
     native: SldprtNative,
+    /// The places of each configuration that has a stream of its own, and of
+    /// that stream.
+    lanes: Vec<(usize, usize)>,
+    scalars: carriers::StatingScalars,
     written: CadIr,
     replayed: CadIr,
     edits: Vec<Edit>,
     refused: Vec<DesignEdit>,
     renames: Vec<FeatureInputRename>,
     values: HashSet<ParameterId>,
+    /// The parameters whose stored number stays.
+    unresolved: Vec<String>,
     shaped: Vec<ShapingEdit>,
     losses: Vec<LossNote>,
 }
@@ -308,6 +325,7 @@ impl Patcher<'_> {
         let driven = changed
             .iter()
             .filter(|parameter| parameter.value.is_none())
+            .filter_map(|parameter| Some((*stored.get(&parameter.id)?, parameter)))
             .collect::<Vec<_>>();
         if !driven.is_empty() {
             self.write_driven(&driven)?;
@@ -431,6 +449,13 @@ impl Patcher<'_> {
         dropped.retain(|edit| !self.refused.iter().any(|refused| edit.is_part_of(refused)));
         dropped.append(&mut self.refused);
         self.losses.extend(dropped_edits("SLDPRT", &dropped));
+        self.losses.extend(value_unwritable(
+            "SLDPRT",
+            "writes the new values of these parameters into the stored history alone: the stored \
+             streams hold more than one number under the name of each, or none with its old \
+             value, and keep them",
+            std::mem::take(&mut self.unresolved),
+        ));
         let expected = if self.edits.is_empty() {
             None
         } else {

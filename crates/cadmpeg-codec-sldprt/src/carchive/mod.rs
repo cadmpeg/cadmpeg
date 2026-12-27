@@ -20,15 +20,16 @@ use std::sync::Arc;
 use crate::archive::{ClassIndexScan, ObjectStream};
 use cadmpeg_core::decode::{DecodeContext, View};
 
+pub(crate) type WalkedFields = BTreeMap<u32, usize>;
+
 #[cfg(test)]
 mod tests;
 
-pub(crate) mod declaration;
 mod layered_map;
 pub(crate) mod reader;
 pub(crate) mod references;
 pub(crate) mod rules;
-pub(crate) mod word;
+pub(crate) mod start_blocks;
 
 use layered_map::LayeredMap;
 
@@ -47,8 +48,9 @@ pub(crate) fn depth_refusal(ctx: &DecodeContext<'_>) -> cadmpeg_core::CodecError
     .into()
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) enum Status {
+    #[default]
     End,
     Stop(reader::Stop),
 }
@@ -64,7 +66,7 @@ pub(crate) struct NumberedObject {
     pub(crate) at: usize,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Walk {
     /// Where the stream names an object of an earlier stream in place of one of its own, and the
     /// map index of that object.
@@ -85,7 +87,7 @@ pub(crate) struct Walk {
     pub(crate) entities: Vec<(usize, Option<reader::WalkedEntity>)>,
     pub(crate) fillet_lists: Vec<reader::WalkedList>,
     pub(crate) edge_radii: Vec<reader::WalkedRadius>,
-    pub(crate) edge_refs: Vec<(usize, Vec<Vec<u32>>)>,
+    pub(crate) edge_refs: std::collections::HashMap<usize, Vec<Vec<u32>>>,
     pub(crate) end_specs: Vec<reader::WalkedEndSpec>,
     pub(crate) contexts: Vec<reader::WalkedContext>,
     pub(crate) threads: Vec<reader::WalkedThread>,
@@ -124,6 +126,8 @@ pub(crate) struct Walk {
     /// The references of points, in stream order.
     pub(crate) point_references: Vec<reader::WalkedPoint>,
     pub(crate) mirrors: Vec<reader::WalkedMirror>,
+    /// The fill patterns, in stream order.
+    pub(crate) fills: Vec<reader::WalkedFill>,
     pub(crate) starts: Vec<reader::WalkedStart>,
     pub(crate) start_types: Vec<(usize, u32)>,
     pub(crate) plane_face_refs: std::collections::HashMap<usize, Vec<usize>>,
@@ -137,7 +141,8 @@ pub(crate) struct Walk {
     pub(crate) made_bodies: Vec<(String, Vec<u32>)>,
     pub(crate) hole_targets: Vec<(u32, usize, usize)>,
     pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
-    pub(crate) block_flags: Vec<(u32, usize)>,
+    /// Where the suppression flag of each feature stands, by the number of the feature.
+    pub(crate) block_flags: WalkedFields,
     pub(crate) scale_tails: Vec<reader::ScaleTail>,
     pub(crate) macro_meshes: Vec<(u32, u32)>,
     pub(crate) layout_assumptions: Vec<String>,
@@ -467,7 +472,7 @@ fn finish(
         guides: r.guides,
         face_refs: r.face_refs,
         end_specs: r.end_specs,
-        edge_refs: r.edge_refs,
+        edge_refs: r.edge_refs.into_iter().collect(),
         entities: r.entity_reads,
         contexts: r.contexts,
         fillet_lists: r.fillet_lists,
@@ -498,6 +503,7 @@ fn finish(
         helices: r.helices,
         point_references: r.point_references,
         mirrors: r.mirrors,
+        fills: r.fills,
         starts: r.starts,
         start_types: r.start_types,
         plane_face_refs: r.plane_face_refs.into_map(),
@@ -516,7 +522,8 @@ fn finish(
         made_bodies,
         hole_targets: r.hole_targets,
         cabinet_tails: r.cabinet_tails,
-        block_flags: r.block_flags,
+        // The first field of a number counts.
+        block_flags: r.block_flags.into_iter().rev().collect(),
         scale_tails: r.scale_tails,
         macro_meshes: r.macro_meshes,
         layout_assumptions: r.layout_assumptions,
@@ -887,23 +894,6 @@ fn known_map(checkpoint: &reader::Checkpoint) -> BTreeMap<u32, String> {
         .iter()
         .map(|(&index, name)| (index, name.to_string()))
         .collect()
-}
-
-/// The version the walk reads a configuration with: the declared `swVersion`
-/// when it is a number, else the u32 at offset 22 of the `Config-N` stream
-/// when it lies in 9000..=40000, else `storage`, the version that the
-/// `_MO_VERSION_<n>` storage names give. `None` when the file states none of
-/// them: the walk does not substitute a grammar for an undeclared dialect.
-pub(crate) fn walk_version(
-    declared: Option<&str>,
-    config: &[u8],
-    storage: Option<&str>,
-) -> Option<u32> {
-    let decimal = |value: &str| value.trim().parse::<u32>().ok();
-    declared
-        .and_then(decimal)
-        .or_else(|| View::u32_le_at(config, 22).filter(|value| (9000..=40000).contains(value)))
-        .or_else(|| storage.and_then(decimal))
 }
 
 #[derive(Debug, Default)]

@@ -70,8 +70,13 @@
 //! resolver binds nothing. That is a loss inside a dialect, expressed through
 //! the ordinary loss vocabulary, not an admission state.
 
+use crate::container::declared_sw_version;
+use crate::container::parse_sw_version;
+use crate::container::stated_walk_version;
+use crate::container::storage_sw_versions;
 use crate::container::{ContainerScan, Section};
 use crate::loss::SldprtLossCode;
+use crate::sole::unanimous_by;
 use cadmpeg_core::dialect::{Admission, DialectId, DialectLayers, DialectMatch};
 use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
@@ -153,15 +158,8 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> Result<LayerClassific
             kernels.push((schema, cadmpeg_parasolid::Carrier::new(carrier)));
         }
     }
-    let declaration = crate::container::declared_sw_version(scan);
-    let storage = crate::container::storage_sw_version(scan);
-    let host = SldprtDialect::from_declaration(declaration.or_else(|| {
-        crate::container::solidworks_envelope(scan)
-            .is_none()
-            .then_some(storage)
-            .flatten()
-    }));
-    let mut layers = DialectLayers::of(host.matched(declaration, storage));
+    let (host, host_match) = SldprtDialect::classify_host(scan);
+    let mut layers = DialectLayers::of(host_match);
     let report = cadmpeg_parasolid::add_layers(
         &mut layers,
         kernels,
@@ -195,10 +193,10 @@ impl SldprtDialect {
     }
 
     pub(crate) fn from_declaration(sw_version: Option<&str>) -> Self {
-        match sw_version.and_then(|value| value.parse::<u32>().ok()) {
-            Some(1..12_000) => Self::SwVersionPre12000,
-            Some(12_000..) => Self::SwVersion12000Plus,
-            _ => Self::Unknown,
+        match sw_version.and_then(crate::container::parse_sw_version) {
+            Some(..12_000) => Self::SwVersionPre12000,
+            Some(_) => Self::SwVersion12000Plus,
+            None => Self::Unknown,
         }
     }
 
@@ -241,17 +239,19 @@ impl SldprtDialect {
         .with_declared(declared)
     }
 
+    fn classify_host(scan: &ContainerScan<'_>) -> (Self, DialectMatch) {
+        let declaration = crate::container::declared_sw_version(scan);
+        let storage = crate::dialect::storage_sw_version(scan);
+        let host =
+            Self::from_declaration(declaration.or_else(|| {
+                storage.filter(|_| crate::container::solidworks_envelope(scan).is_none())
+            }));
+        (host, host.matched(declaration, storage))
+    }
+
     #[cfg(test)]
     fn classify_scan(scan: &ContainerScan<'_>) -> DialectMatch {
-        let declaration = crate::container::declared_sw_version(scan);
-        let storage = crate::container::storage_sw_version(scan);
-        Self::from_declaration(declaration.or_else(|| {
-            crate::container::solidworks_envelope(scan)
-                .is_none()
-                .then_some(storage)
-                .flatten()
-        }))
-        .matched(declaration, storage)
+        Self::classify_host(scan).1
     }
 }
 
@@ -266,7 +266,7 @@ fn storage_disagreements(scan: &ContainerScan<'_>) -> Vec<LossNote> {
             }
         }
         if let Some(declaration) = crate::container::declared_sw_version(scan) {
-            if *version != declaration {
+            if *version != declaration.trim_ascii() {
                 losses.push(SldprtLossCode::SourceDialectUnverified.note(format!(
                     "storage name {name:?} declares {version}, which disagrees with swSolidWorks swVersion {declaration:?}; swVersion takes precedence")));
             }
@@ -347,6 +347,30 @@ fn host_loss(matched: &DialectMatch, unread_envelopes: &[String]) -> Option<Loss
             Some(SldprtLossCode::SourceDialectUnverified.note(message))
         }
     }
+}
+
+/// The version of the part: the `swVersion` declaration, else the version
+/// that the `_MO_VERSION_<n>` storage names give (`sldprt.md` §8.2). A
+/// declaration that is no version does not fall back to the storage names.
+pub(crate) fn part_version(scan: &ContainerScan<'_>) -> Option<u32> {
+    declared_sw_version(scan)
+        .or_else(|| storage_sw_version(scan))
+        .and_then(parse_sw_version)
+}
+
+/// The version that the archive walk reads the feature stream beside `config`
+/// with.
+pub(crate) fn walk_version(scan: &ContainerScan<'_>, config: &[u8]) -> Option<u32> {
+    stated_walk_version(declared_sw_version(scan), config, storage_sw_version(scan))
+}
+
+pub(crate) fn storage_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
+    let row = |version: &str| SldprtDialect::from_declaration(Some(version));
+    let versions = storage_sw_versions(scan)
+        .into_iter()
+        .map(|(_, version)| version);
+    unanimous_by(versions, |a, b| row(a) == row(b))
+        .filter(|version| row(version) != SldprtDialect::Unknown)
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The parameters that drive the relief and transition of a bend.
+//! The parameters that drive the retained lengths of a bend.
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -11,6 +11,7 @@ use crate::feature::sheet_metal::{operands, SheetMetalProperty};
 use crate::feature::{PmDcFeature, PmDcFeatureProperty};
 use crate::pmdc::PmDcReference;
 
+const RADIUS_SLOT: usize = 1;
 const RELIEF_SLOT: usize = 4;
 const TRANSITION_SLOT: usize = 7;
 
@@ -25,7 +26,14 @@ pub(super) fn bind<'a>(
     };
     let control =
         |slot: usize| operands::sheet(property(*record.properties.references().get(slot)?)?);
-    let mut bound = Vec::new();
+    let mut bound = vec![(
+        cadmpeg_ir::codec_name!("inventor:inside_radius"),
+        record
+            .properties
+            .references()
+            .get(RADIUS_SLOT)
+            .and_then(|radius| parameter(*radius)),
+    )];
     if let Some(SheetMetalProperty::Relief {
         width,
         depth,

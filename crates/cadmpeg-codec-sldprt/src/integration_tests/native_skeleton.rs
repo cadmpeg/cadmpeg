@@ -48,8 +48,11 @@ fn generated_part_object_streams_walk_to_their_end() {
     let scan = crate::test_support::container::scan(&bytes);
     let config = written_payload(&scan, "Contents/Config-0");
     let resolved = written_payload(&scan, "Contents/Config-0-ResolvedFeatures");
-    let version =
-        crate::carchive::walk_version(crate::container::declared_sw_version(&scan), config, None);
+    let version = crate::container::stated_walk_version(
+        crate::container::declared_sw_version(&scan),
+        config,
+        None,
+    );
     walk_to_the_end(config, resolved, version);
     for stream in [
         "swXmlContents/KeyWords",
@@ -570,20 +573,16 @@ fn a_design_record_without_a_native_form_is_charged() {
     use cadmpeg_ir::design::program::{ParameterProgram, ProgramBody};
     let mut ir = cube_with_extrusion();
     let scope = ir.design.scopes[0].definition.clone();
-    ir.design.programs.push(ParameterProgram {
-        id: ParameterProgramId::mint("synthetic:test:program#sizes").expect("an id"),
-        scope: scope.clone(),
-        owner: None,
-        stage: None,
-        name: None,
-        body: ProgramBody::Neutral(Vec::new()),
-    });
-    ir.design.publications.push(Publication {
-        id: PublicationId::mint("synthetic:test:publication#mount").expect("an id"),
+    ir.design.programs.push(ParameterProgram::new(
+        ParameterProgramId::mint("synthetic:test:program#sizes").expect("an id"),
+        scope.clone(),
+        ProgramBody::Neutral(Vec::new()),
+    ));
+    ir.design.publications.push(Publication::new(
+        PublicationId::mint("synthetic:test:publication#mount").expect("an id"),
         scope,
-        name: cadmpeg_core::nonblank_literal!("Mount"),
-        target: None,
-    });
+        cadmpeg_core::nonblank_literal!("Mount"),
+    ));
     let (_, losses) = write_with_losses(&ir);
     for arena in ["design.programs", "design.publications"] {
         assert_eq!(

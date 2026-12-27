@@ -9,7 +9,7 @@ use cadmpeg_asm::history::{
 };
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_core::parallelism::Schedule;
-use cadmpeg_ir::index::{FastBuildHasher, IdentityHasher};
+use cadmpeg_ir::identity_hash::{FastBuildHasher, IdentityHasher};
 use std::hash::Hasher;
 
 pub struct TailRecord {

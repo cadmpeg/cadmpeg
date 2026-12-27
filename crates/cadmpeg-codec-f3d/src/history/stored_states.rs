@@ -354,12 +354,11 @@ fn compared_since(
                 }
                 changed.clear();
                 for change in &states[index].changes {
-                    if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
-                        if !changed.insert(slot) {
-                            return Ok(false);
-                        }
-                        head.entry(slot).or_insert_with(|| versions.get(slot));
+                    let slot = change.slot();
+                    if !changed.insert(slot) {
+                        return Ok(false);
                     }
+                    head.entry(slot).or_insert_with(|| versions.get(slot));
                 }
             }
             Ok(false)
@@ -392,12 +391,11 @@ fn compared_since(
                 }
                 changed.clear();
                 for change in &states[index].changes {
-                    if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
-                        if !changed.insert(slot) {
-                            return Ok(false);
-                        }
-                        head.entry(slot).or_insert_with(|| versions.get(slot));
+                    let slot = change.slot();
+                    if !changed.insert(slot) {
+                        return Ok(false);
                     }
+                    head.entry(slot).or_insert_with(|| versions.get(slot));
                 }
             }
             Ok(false)
@@ -813,10 +811,7 @@ impl StateReader {
             engine::StateArchive::Legacy(_) => None,
         };
         let wanted_states: FastSet<i64> = wanted.iter().map(|want| want.state).collect();
-        let mut state_want_counts: FastMap<i64, usize> = FastMap::default();
-        for want in wanted {
-            *state_want_counts.entry(want.state).or_default() += 1;
-        }
+        let once_wanted = cadmpeg_core::decode::unique_keys(wanted.iter().map(|want| want.state));
         let mut revisions = FastSet::default();
         let mut rev_tree: Option<row_snapshot::SlotRevisionTree> = None;
         let mut before_revs: FastMap<i64, Option<i64>> = FastMap::default();
@@ -831,11 +826,10 @@ impl StateReader {
                 if let Some(later) = undone {
                     let prev_versions = walker.versions();
                     for change in &states[later].changes {
-                        if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
-                            before_revs
-                                .entry(slot)
-                                .or_insert_with(|| prev_versions.get(slot));
-                        }
+                        let slot = change.slot();
+                        before_revs
+                            .entry(slot)
+                            .or_insert_with(|| prev_versions.get(slot));
                     }
                 }
             }
@@ -860,7 +854,7 @@ impl StateReader {
                 && refusals.stopped.is_none()
                 && anchor.is_some()
                 && !revisions.contains(&state_id)
-                && state_want_counts.get(&state_id).copied().unwrap_or(0) == 1
+                && once_wanted.contains(&state_id)
                 && state_wants.len() == 1
             {
                 let only = state_wants[0];
@@ -1079,9 +1073,8 @@ impl StateReader {
                 if let Some(later) = undone.replace(index) {
                     ambiguous.undo(&states[later]);
                     for change in &states[later].changes {
-                        if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
-                            accumulated_delta_slots.push(slot);
-                        }
+                        let slot = change.slot();
+                        accumulated_delta_slots.push(slot);
                     }
                     if let Some(tree) = rev_tree.as_mut() {
                         tree.apply_undo(&states[later], versions, Some(ledger));
@@ -1435,12 +1428,7 @@ enum HotDecoded {
 impl StateDecoder<'_> {
     fn undo_state(&self, state: &DeltaStateView<'_>) {
         if let Some(slots) = self.pending_delta_slots.borrow_mut().as_mut() {
-            slots.extend(
-                state
-                    .changes
-                    .iter()
-                    .filter_map(|change| change.new_ref().or_else(|| change.old_ref())),
-            );
+            slots.extend(state.changes.iter().map(|change| change.slot()));
         }
     }
 
@@ -2172,7 +2160,7 @@ impl StateDecoder<'_> {
         ctx: &DecodeContext<'_>,
         versions: &SlotVersions,
     ) -> Result<Result<AsmBrep, String>, CodecError> {
-        let Some(table) = engine::materialize_table_for_fallback(versions, self.archive) else {
+        let Some(table) = self.archive.table(versions) else {
             return Ok(Err("its record table is incomplete".to_owned()));
         };
         let decoded = crate::brep::decode_state_as_model(
@@ -2390,21 +2378,19 @@ struct Ambiguous(BTreeMap<i64, i64>);
 
 impl Ambiguous {
     fn undo(&mut self, state: &DeltaStateView<'_>) {
-        let mut updated = BTreeSet::new();
-        let mut twice = BTreeSet::new();
-        for &change in &state.changes {
-            if let EntityChange::Update { new, .. } = change {
-                if !updated.insert(new) {
-                    twice.insert(new);
+        let updated =
+            cadmpeg_core::decode::unique_index(state.changes.iter().filter_map(|change| {
+                match *change {
+                    EntityChange::Update { new, .. } => Some((new, ())),
+                    _ => None,
                 }
-            }
-        }
+            }));
         for &change in &state.changes {
             let slot = match change {
                 EntityChange::Insert { new } | EntityChange::Update { new, .. } => new,
                 EntityChange::Delete { old } => old,
             };
-            if twice.contains(&slot) {
+            if updated.get(&slot) == Some(&None) {
                 self.0.insert(slot, state.state_id);
             } else {
                 self.0.remove(&slot);

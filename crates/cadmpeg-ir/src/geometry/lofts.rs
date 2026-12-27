@@ -12,11 +12,20 @@ use serde::{Deserialize, Serialize};
 use std::num::NonZeroI64;
 
 /// One scalar row in native loft subdata.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct LoftSubdataRow<R = f64> {
     /// Leading ordered scalar pair.
     pub parameters: [R; 2],
@@ -43,6 +52,7 @@ pub struct LoftSubdataRow<R = f64> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub enum LoftSubdata<R = f64> {
     /// Type 211 stores exactly one leading pair and no column pairs.
     Type211 {
@@ -64,6 +74,7 @@ pub enum LoftSubdata<R = f64> {
     bound(deserialize = "R: ::serde::de::DeserializeOwned")
 )]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct LoftSubdataTable<R = f64> {
     pub(super) type_code: i64,
     pub(super) rows: Vec<LoftSubdataRow<R>>,
@@ -202,7 +213,15 @@ impl<R> LoftSubdata<R> {
 /// carry is absent from the type, so the revision-gated `support_bounds` and
 /// the type-zero `secondary_pcurve` are unknown keys here rather than values a
 /// reader has to refuse.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "LoftProfileData"))]
 #[serde(deny_unknown_fields)]
@@ -211,6 +230,7 @@ impl<R> LoftSubdata<R> {
     feature = "schema",
     schemars(bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize")
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ClassicLoftProfileData<R = f64, V = Vector3> {
     /// Required support surface.
     pub surface: SurfaceId,
@@ -252,6 +272,7 @@ pub struct ClassicLoftProfileData<R = f64, V = Vector3> {
     feature = "schema",
     schemars(bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize")
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum LoftMemberForm<R = f64, V = Vector3> {
     /// Support-surface form. Legacy layouts can use type zero; revision-gated
     /// layouts select this form with a nonzero type code.
@@ -369,11 +390,20 @@ impl<R, V> LoftMemberForm<R, V> {
 }
 
 /// One referenced curve together with its optional native parameter bounds.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct LoftPathCurve<R = f64> {
     /// Referenced curve carrier.
     #[serde(rename = "curve")]
@@ -396,6 +426,7 @@ pub struct LoftPathCurve<R = f64> {
     schemars(bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize")
 )]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned"))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct LoftProfileMember<R = f64, V = Vector3> {
     /// Profile curve and its revision-gated parameter endpoints.
     pub profile: LoftPathCurve<R>,
@@ -404,11 +435,20 @@ pub struct LoftProfileMember<R = f64, V = Vector3> {
 }
 
 /// Native path data attached to one loft section entry.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct LoftPath<R = f64> {
     /// Primary path curve and its optional endpoints, absent for `null_curve`.
     #[serde(
@@ -424,7 +464,15 @@ pub struct LoftPath<R = f64> {
 }
 
 /// One parameterized entry in a native loft section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(
@@ -432,6 +480,7 @@ pub struct LoftPath<R = f64> {
     schemars(bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize")
 )]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned"))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct LoftSectionEntry<R = f64, V = Vector3> {
     /// Native section parameter.
     pub parameter: R,
@@ -447,6 +496,7 @@ pub struct LoftSectionEntry<R = f64, V = Vector3> {
 #[serde(deny_unknown_fields)]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct LoftRevisionForm<R = f64> {
     /// Positive serializer-revision integer following the subtype name.
     pub revision: PositiveI64,
@@ -463,7 +513,15 @@ pub struct LoftRevisionForm<R = f64> {
 }
 
 /// Ordered native loft section.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(
@@ -471,6 +529,7 @@ pub struct LoftRevisionForm<R = f64> {
     schemars(bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize")
 )]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned"))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct LoftSection<R = f64, V = Vector3> {
     /// Ordered entries in the section.
     pub entries: Vec<LoftSectionEntry<R, V>>,
@@ -488,6 +547,7 @@ pub struct LoftSection<R = f64, V = Vector3> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum LoftBridgeToken<R = f64> {
     /// Native boolean token.
     Boolean(bool),
@@ -510,6 +570,7 @@ pub enum LoftBridgeToken<R = f64> {
     schemars(bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize")
 )]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned"))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct CompoundLoftScaleMember<R = f64, V = Vector3> {
     /// Native member integer.
     pub type_code: i64,
@@ -520,7 +581,15 @@ pub struct CompoundLoftScaleMember<R = f64, V = Vector3> {
 }
 
 /// Complete `_readScaleClLoft` payload.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(
@@ -528,6 +597,7 @@ pub struct CompoundLoftScaleMember<R = f64, V = Vector3> {
     schemars(bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize")
 )]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned"))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct CompoundLoftScale<R = f64, V = Vector3> {
     /// Ordered scale members.
     pub members: Vec<CompoundLoftScaleMember<R, V>>,
@@ -550,6 +620,7 @@ pub struct CompoundLoftScale<R = f64, V = Vector3> {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CompoundLoftDirection<V = Vector3> {
     /// Inline direction vector. This form has no native selector.
     Vector {
@@ -593,6 +664,7 @@ impl<V> CompoundLoftDirection<V> {
     feature = "schema",
     schemars(bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize")
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CompoundLoftTail<R = f64, V = Vector3> {
     /// Native kind `6` tail.
     Six {
@@ -733,6 +805,7 @@ impl<const CAPACITY: usize, R, V> TryFrom<Vec<CompoundLoftScale<R, V>>>
     schemars(bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize")
 )]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned"))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct CompoundLoftConstruction<R = f64, V = Vector3> {
     /// Present scales, up to the five native slots.
     pub scales: CompoundLoftScales<5, R, V>,
@@ -754,6 +827,7 @@ pub struct CompoundLoftConstruction<R = f64, V = Vector3> {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ScaledCompoundLoftShape<R = f64> {
     /// A solved NURBS cache follows the singularity enum.
     Full {},
@@ -783,6 +857,7 @@ pub enum ScaledCompoundLoftShape<R = f64> {
     feature = "schema",
     schemars(bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize")
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ScaledCompoundLoftBranch<R = f64, V = Vector3> {
     /// Extended branch ending in a direction vector.
     ExtendedVector {
@@ -834,6 +909,7 @@ pub enum ScaledCompoundLoftBranch<R = f64, V = Vector3> {
     schemars(bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize")
 )]
 #[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned, V: ::serde::de::DeserializeOwned"))]
+#[derive(cadmpeg_derive::Identities)]
 pub struct ScaledCompoundLoftConstruction<R = f64, V = Vector3> {
     /// Native leading singularity enum.
     pub singularity: i64,

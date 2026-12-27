@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Borrowed replacement lookup over keys in byte order.
 
+use std::collections::HashMap;
+
 use cadmpeg_core::CodecError;
+
+use crate::identity_hash::FastBuildHasher;
 
 /// Borrowed replacements require unique keys in byte order.
 #[derive(Debug, Default)]
 pub struct TextReplacements<'ctx> {
-    values: Vec<(&'ctx str, &'ctx str)>,
+    values: HashMap<&'ctx str, &'ctx str, FastBuildHasher>,
 }
 
 impl<'ctx> TextReplacements<'ctx> {
@@ -14,26 +18,26 @@ impl<'ctx> TextReplacements<'ctx> {
     pub fn build<K: AsRef<str> + 'ctx>(
         replacements: impl ExactSizeIterator<Item = (&'ctx K, &'ctx String)>,
     ) -> Result<Self, CodecError> {
-        let mut values: Vec<(&'ctx str, &'ctx str)> = Vec::new();
+        let mut values =
+            HashMap::with_capacity_and_hasher(replacements.len(), FastBuildHasher::default());
+        let mut previous: Option<&'ctx str> = None;
         for (source, target) in replacements {
             let source = source.as_ref();
-            if let Some((previous, _)) = values.last() {
-                if *previous >= source {
+            if let Some(prev) = previous {
+                if prev >= source {
                     return Err(CodecError::malformed(
                         "text replacements must have unique keys in byte order",
                     ));
                 }
             }
-            values.push((source, target.as_str()));
+            previous = Some(source);
+            values.insert(source, target.as_str());
         }
         Ok(Self { values })
     }
 
     pub(super) fn get(&self, source: &str) -> Option<&'ctx str> {
-        self.values
-            .binary_search_by(|(candidate, _)| (*candidate).cmp(source))
-            .ok()
-            .map(|position| self.values[position].1)
+        self.values.get(source).copied()
     }
 }
 

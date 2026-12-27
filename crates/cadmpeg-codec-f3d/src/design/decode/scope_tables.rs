@@ -3,6 +3,7 @@
 //! (f3d.md §3.1): the persistent-id table, the linked-scope table, and the
 //! result owners that list sketches.
 
+use crate::design::decode::scopes::shared_frames::zero_run_end;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::container::ContainerRole;
@@ -24,7 +25,7 @@ const TIMELINE_CONTEXT_TYPE: &str = "C3423E04-7E85-4B44-8E31-A5FA9C100052";
 pub(super) const RESULT_COMPANION_TYPE: &str = "6CCF41D5-40BE-48ED-A834-18F3EAED6C57";
 /// The base type of the records that a scope owns. Its version 2 adds one
 /// byte to each of them.
-pub(super) const SCOPE_MEMBER_TYPE: &str = "A0A15D26-1F3B-4120-A3F1-9CDDA189AB74";
+pub(crate) const SCOPE_MEMBER_TYPE: &str = "A0A15D26-1F3B-4120-A3F1-9CDDA189AB74";
 pub(super) const SCOPE_MEMBER_BYTE: u8 = 1;
 
 const ZERO_RUN: usize = 10;
@@ -105,12 +106,8 @@ impl<'a> Fields<'a> {
     }
 
     pub(super) fn zeros(&mut self, len: usize) -> Option<()> {
-        let end = self.at.checked_add(len)?;
-        self.bytes
-            .get(self.at..end)?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then(|| self.at = end)
+        self.at = zero_run_end(self.bytes, self.at, len)?;
+        Some(())
     }
 
     pub(super) fn byte(&mut self) -> Option<u8> {
@@ -315,7 +312,7 @@ fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, Code
                     RESULT_OWNER_TYPE,
                 ]
                 .iter()
-                .any(|guid| row.type_guid.as_str().eq_ignore_ascii_case(guid))
+                .any(|guid| row.is_type(guid))
         })
         .collect::<Vec<_>>();
     if rows.is_empty() {
@@ -379,14 +376,7 @@ pub(crate) fn attach(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Metastream))
     {
-        let Some(prefix) = entry.name.strip_suffix("MetaStream.dat") else {
-            continue;
-        };
-        let Some(bulk) = scan
-            .entries
-            .iter()
-            .find(|candidate| candidate.name.strip_prefix(prefix) == Some("BulkStream.dat"))
-        else {
+        let Some(bulk) = scan.paired_bulk(&entry.name) else {
             continue;
         };
         let meta = scan.parsed_metastream(&entry.name)?;

@@ -11,15 +11,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::taken_names::TakenNames;
-use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
 use cadmpeg_ir::codec::write::{
     evaluation_missing, parameter_flattened, parameter_renamed, value_unwritable,
 };
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::Dimension as Value;
-use cadmpeg_ir::design::edit::state_view::CurrentResult;
-use cadmpeg_ir::design::edit::{ConfiguredFeature, EditError};
 use cadmpeg_ir::design::expr::{Expression, Node};
 use cadmpeg_ir::design::feature::{
     BesideOperation, Feature as DesignFeature, FeatureDefinition, FeatureOperation, FuzzyTolerance,
@@ -38,24 +35,31 @@ use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picks};
 use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::edit::ConfiguredFeature;
+use cadmpeg_ir::queries::state_view::CurrentResult;
+use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::ArenaRecord;
 use cadmpeg_ir::topology::BodyKind;
+use cadmpeg_lower::freeze::{self, Effect, Timeline};
+use cadmpeg_lower::lowering::lowering_report;
 
 use super::extrude::{Extrusion, DEPTH_NAME};
 use super::Feature;
 use crate::design_v11::profile_check;
 use crate::loss::SldprtLossCode;
-use crate::resolved_features::write_prepare::GENERATED_NAME;
+use crate::stored::IR_TO_NATIVE;
+use crate::writer::write_prepare::GENERATED_NAME;
 
 mod sketch;
 #[cfg(test)]
 mod tests;
 
-const METRES_PER_MILLIMETRE: f64 = 0.001;
-
 const NO_VALUE: &str = "a parameter it needs has no value";
+
+/// The number of the second of two dimensions of one name.
+const SECOND_NAME: u32 = 2;
 
 const DEFAULT_CONFIGURATION: &str = "Default";
 
@@ -64,13 +68,14 @@ pub(in crate::writer) struct Plan<'a> {
     pub(in crate::writer) configuration: String,
     pub(in crate::writer) stale: bool,
     rows: Vec<Row<'a>>,
+    names: TakenNames,
     losses: Losses<'a>,
 }
 
 struct Row<'a> {
     feature: &'a DesignFeature,
     name: Option<String>,
-    held: bool,
+    effect: Effect,
 }
 
 impl<'a> Plan<'a> {
@@ -144,6 +149,7 @@ impl<'a> Plan<'a> {
             configuration: configuration_name(ir),
             stale: false,
             rows: Vec::new(),
+            names: TakenNames::default(),
             losses,
         }
     }
@@ -186,7 +192,7 @@ impl<'a> Plan<'a> {
         if step.suppressed(ir).ok_or(NO_VALUE)? {
             return Err("it is suppressed".into());
         }
-        let id = super::ids::FIRST_USER
+        let id = super::nodes::FIRST_USER
             .checked_add(
                 u32::try_from(self.features.len())
                     .map_err(|_| "the feature count exceeds the identifier space")?,
@@ -200,8 +206,8 @@ impl<'a> Plan<'a> {
                     .iter()
                     .find(|candidate| &candidate.id == sketch && candidate.owner == feature.id)
                     .ok_or_else(|| format!("the design holds no sketch {sketch} of it"))?;
-                let written = sketch::sketch(ir, sketch, id)?;
-                self.sketch(ir, sketch, &written);
+                let mut written = sketch::sketch(ir, sketch, id)?;
+                self.sketch(ir, sketch, &mut written);
                 sketches.insert(
                     &sketch.id,
                     WrittenSketch {
@@ -211,7 +217,7 @@ impl<'a> Plan<'a> {
                         closed: written.closed,
                     },
                 );
-                let name = self.losses.name(&feature.id, feature.name.as_deref(), id);
+                let name = self.name(feature, id);
                 self.features.push(Feature::Sketch(super::sketch::Sketch {
                     name: name.clone(),
                     ..written.sketch
@@ -221,12 +227,12 @@ impl<'a> Plan<'a> {
             FeatureOperation::Extrude(extrude) => {
                 let (sketch, state) = extrudable(ir, steps, at, extrude, sketches)?;
                 let depth = depth(ir, extrude)?;
-                let name = self.losses.name(&feature.id, feature.name.as_deref(), id);
+                let name = self.name(feature, id);
                 let extrusion = Extrusion {
                     name: name.clone(),
                     feature_id: id,
                     sketch_id: sketch.feature_id,
-                    depth: depth.abs() * METRES_PER_MILLIMETRE,
+                    depth: depth.abs() * IR_TO_NATIVE,
                     reversed: against(ir, extrude, sketch.definition)?
                         ^ sketch.flipped
                         ^ (depth < 0.0),
@@ -249,10 +255,25 @@ impl<'a> Plan<'a> {
         Ok(name)
     }
 
-    fn sketch(&mut self, ir: &'a CadIr, sketch: &'a DesignSketch, written: &sketch::Written<'a>) {
+    fn name(&mut self, feature: &DesignFeature, object: u32) -> String {
+        let id = feature.id.as_str();
+        let stated = feature.name.as_deref().filter(|name| !name.is_empty());
+        self.losses
+            .name(&mut self.names, id, stated.unwrap_or(id), object)
+    }
+
+    fn sketch(
+        &mut self,
+        ir: &'a CadIr,
+        sketch: &'a DesignSketch,
+        written: &mut sketch::Written<'a>,
+    ) {
         let losses = &mut self.losses;
         losses.written.insert(sketch.id.as_str());
         losses.native_options(&sketch.id, !sketch.native_options.is_empty());
+        if written.attached {
+            losses.field(&sketch.id, "its attachment");
+        }
         for entity in ir
             .design
             .sketch_entities
@@ -276,8 +297,18 @@ impl<'a> Plan<'a> {
                 .push(format!("{} ({reason})", constraint.id));
             losses.written.insert(constraint.id.as_str());
         }
-        for (parameter, name) in &written.parameters {
-            losses.bind(ir, parameter, Some(name));
+        let mut names = TakenNames::default();
+        for (dimension, (constraint, parameter)) in written
+            .sketch
+            .dimensions
+            .iter_mut()
+            .zip(&written.dimensions)
+        {
+            let id = constraint.id.as_str();
+            dimension.name = losses.name(&mut names, id, &dimension.name, SECOND_NAME);
+            if let Some(parameter) = parameter {
+                losses.bind(ir, parameter, Some(&dimension.name));
+            }
         }
     }
 
@@ -323,22 +354,22 @@ impl<'a> Plan<'a> {
         ir: &CadIr,
         stored: Vec<NonBlankString>,
     ) -> Result<LoweringReport, CodecError> {
-        let frozen = self
+        let steps = self
             .rows
             .iter()
-            .filter(|row| row.held && row.name.is_none())
-            .map(|row| row.feature.id.clone())
+            .map(|row| freeze::Step {
+                feature: &row.feature.id,
+                effect: row.effect,
+            })
             .collect::<Vec<_>>();
-        let cut = frozen
-            .first()
-            .cloned()
+        let cut = ir
+            .root_scope()
             .filter(|_| !stored.is_empty())
-            .map(|trigger| FreezeCut {
-                targets: stored,
-                trigger,
-                frozen,
-                downstream: Vec::new(),
-            });
+            .and_then(|scope| {
+                let configuration = scope.active_configuration.as_ref();
+                Timeline::new(ir, &scope.definition, configuration, steps).at_end(None)
+            })
+            .map(|boundary| boundary.written_as(stored));
         let rows = self.rows.iter().map(|row| {
             let targets = row.name.as_deref().map(NonBlankString::new);
             (row.feature, targets.map(|name| name.into_iter().collect()))
@@ -416,10 +447,19 @@ impl<'a> Step<'a> {
     }
 
     fn row(&self, ir: &CadIr, name: Option<String>) -> Row<'a> {
+        let effect = if self.rolled_back {
+            Effect::RolledBack
+        } else if self.is_stateless(ir) {
+            Effect::Keeps
+        } else if name.is_some() {
+            Effect::Stated
+        } else {
+            Effect::Builds
+        };
         Row {
             feature: self.feature,
             name,
-            held: !self.rolled_back && !self.is_stateless(ir),
+            effect,
         }
     }
 
@@ -459,10 +499,7 @@ fn steps<'a>(
             ordered(root),
             Step {
                 feature,
-                state: states.remove(&feature.id).unwrap_or(ConfiguredFeature {
-                    suppressed: None,
-                    definition: None,
-                }),
+                state: states.remove(&feature.id).unwrap_or(ConfiguredFeature::new()),
                 unordered: main != Some(root.id())
                     || about.iter().any(|(container, _)| {
                         matches!(container, Container::Unordered { members, .. } if members.len() > 1)
@@ -669,7 +706,6 @@ struct Losses<'a> {
     flattened: BTreeSet<&'a str>,
     renamed: BTreeSet<String>,
     cut: Vec<String>,
-    names: TakenNames,
 }
 
 impl<'a> Losses<'a> {
@@ -683,14 +719,13 @@ impl<'a> Losses<'a> {
         }
     }
 
-    fn name(&mut self, id: &FeatureId, stated: Option<&str>, object: u32) -> String {
-        let stated = stated
-            .filter(|name| !name.is_empty())
-            .unwrap_or(id.as_str());
+    /// The name of the object of record `id`: `stated`, cut to its field,
+    /// and, where `names` holds it, with the first free number from `first`.
+    fn name(&mut self, names: &mut TakenNames, id: &str, stated: &str, first: u32) -> String {
         let fitted = GENERATED_NAME.fit(stated);
-        self.cut.extend(fitted.unwritable_entry(id.as_str()));
+        self.cut.extend(fitted.unwritable_entry(id));
         let name = fitted.text.to_owned();
-        if self.names.take(&name) {
+        if names.take(&name) {
             return name;
         }
         let numbered = |number: u64| {
@@ -706,10 +741,10 @@ impl<'a> Losses<'a> {
                     .map_or("", |(end, _)| &kept[..end]);
             }
         };
-        let unique = self.names.take_numbered(&mut u64::from(object), numbered);
+        let unique = names.take_numbered(&mut u64::from(first), numbered);
         self.field(
-            id,
-            &format!("its name, written as {unique}, unique in the tree"),
+            &id,
+            &format!("its name, written as {unique}, unique among its siblings"),
         );
         unique
     }
