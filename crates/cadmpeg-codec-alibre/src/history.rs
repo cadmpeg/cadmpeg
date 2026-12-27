@@ -2046,6 +2046,108 @@ ENDSEC;";
         }
     }
 
+    fn read_text(data: &str) -> History {
+        let text =
+            format!("HEADER;\nFILE_SCHEMA (('ALIBRE_SCHEMA'));\nENDSEC;\nDATA;\n{data}\nENDSEC;");
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let part = crate::part21::parse(&ctx, text.as_bytes()).unwrap();
+        read(&part).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_state_that_does_not_read_leaves_no_parameter_and_no_loss_of_its_own() {
+        let history = read_text(
+            "#1=DESIGNPARTSTATECONTEXT((#8),#8);
+#4=DOUBLEPARAMETER('r','','',$,$,99,$,$,$,$,$,0.5);
+#8=DESIGNSTATE('C',1,#9);
+#9=CHAMFERDDOPERATION((),$,#4,$,$,.F.,.F.,0);",
+        );
+        assert!(history.features.is_empty());
+        assert!(history.parameters.is_empty());
+        let codes: Vec<_> = history
+            .losses
+            .iter()
+            .map(|loss| loss.code.clone())
+            .collect();
+        assert_eq!(codes, [AlibreLossCode::HistoryStateUnread.kind()]);
+    }
+
+    #[test]
+    fn a_parameter_that_does_not_read_loses_itself_and_keeps_its_table() {
+        let history = read_text(
+            "#1=DESIGNPARTSTATECONTEXT((),$);
+#2=PARAMETERTABLE((#3,#4,#5));
+#3=DOUBLEPARAMETER('a','','',$,$,0,$,$,$,$,$,0.5);
+#4=DOUBLEPARAMETER('b','','',$,$,0,$,$,$,$,$,$);
+#5=DOUBLEPARAMETER('c','','',$,$,0,$,$,$,$,$,0.7);",
+        );
+        let names: Vec<_> = history
+            .parameters
+            .iter()
+            .map(|parameter| parameter.name.as_str())
+            .collect();
+        assert_eq!(names, ["a", "c"]);
+        let notes = charged_as(&history, AlibreLossCode::HistoryRecordUnread);
+        let [note] = notes.as_slice() else {
+            panic!("one loss: {:?}", history.losses);
+        };
+        assert!(note.message.contains("#4"), "{}", note.message);
+    }
+
+    #[test]
+    fn an_extrusion_reads_a_through_all_end_and_charges_its_assumed_direction() {
+        for (condition, reversed, assumed) in [
+            ("THROUGHALLENDCONDITION(0,0,.F.)", false, 1),
+            ("THROUGHALLENDCONDITION(0,0,.T.)", true, 1),
+            ("THROUGHALLENDCONDITION()", false, 1),
+            ("BLINDENDCONDITION(0,0,.T.,#4)", true, 0),
+        ] {
+            let text = format!(
+                "DATA;
+#1=DESIGNSTATE('E',1,#2);
+#2=EXTRUDESKETCHOPERATION((),1,#10,#3,$,$,$,2,$,.F.);
+#3={condition};
+#4=DOUBLEPARAMETER('d','','',$,$,0,$,$,$,$,$,0.5);
+ENDSEC;"
+            );
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::service();
+            let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+            let part = crate::part21::parse(&ctx, text.as_bytes()).unwrap();
+            let mut reader = Reader {
+                part: &part,
+                parameter_at: BTreeMap::new(),
+                sketch_at: BTreeMap::from([(10, 0)]),
+                plane_at: BTreeMap::new(),
+                axis_at: BTreeMap::new(),
+                history: History::default(),
+            };
+            let (_, _, feature) = reader.state(1).unwrap();
+            let end = if assumed == 1 {
+                End::ThroughAll
+            } else {
+                End::Blind(0)
+            };
+            assert_eq!(
+                feature.operation,
+                Operation::Extrude {
+                    cut: Some(true),
+                    sketch: 0,
+                    end,
+                    reversed,
+                },
+                "{condition}"
+            );
+            assert_eq!(
+                charged_as(&reader.history, AlibreLossCode::HistoryDirectionFlagAssumed).len(),
+                assumed,
+                "{condition}"
+            );
+        }
+    }
+
     #[test]
     fn parameter_table_refuses_malformed_list() {
         let text = b"HEADER;

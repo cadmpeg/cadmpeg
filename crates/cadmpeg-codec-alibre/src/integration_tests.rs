@@ -1017,6 +1017,18 @@ fn an_unterminated_stream_chain_is_charged_as_noncanonical() {
     assert!(result.report().geometry_transferred());
     assert!(loss_kinds(&result).contains(&AlibreLossCode::ContainerNoncanonical.kind()));
     assert!(!loss_kinds(&decode(BOX)).contains(&AlibreLossCode::ContainerNoncanonical.kind()));
+
+    let mut options = DecodeOptions::default();
+    options.strictness.pinned = true;
+    match AlibreCodec.decode(&mut Cursor::new(&patched), &options) {
+        Err(cadmpeg_ir::DecodeFailure::StrictRejected { rejection }) => {
+            assert_eq!(
+                rejection.loss().code,
+                AlibreLossCode::ContainerNoncanonical.kind()
+            );
+        }
+        other => panic!("a pinned decode refuses the deviation: {:?}", other.err()),
+    }
 }
 
 #[test]

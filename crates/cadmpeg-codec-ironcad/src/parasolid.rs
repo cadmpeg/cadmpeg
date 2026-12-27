@@ -434,3 +434,6 @@ pub(crate) fn identity_prefix(namespace: Option<&str>) -> String {
 pub(crate) fn rewrite_message(message: &str, prefix: &str) -> String {
     message.replace(BUILDER_FORMAT, prefix)
 }
+
+#[cfg(test)]
+mod tests;

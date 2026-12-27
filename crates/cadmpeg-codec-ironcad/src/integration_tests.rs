@@ -14,6 +14,7 @@ use crate::loss::IronCadLossCode;
 use crate::test_support::{corpus, scene_cfb};
 use crate::IronCadCodec;
 
+mod spare_streams;
 mod step_twins;
 
 const BOX: &str = "Box_50x40x25.ics";

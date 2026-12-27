@@ -229,6 +229,34 @@ fn emits_workspace_unreadable_when_expansion_exceeds_per_expand_allowance() {
 }
 
 #[test]
+fn a_workspace_that_expands_past_its_declared_size_and_the_allowance_is_charged() {
+    use cadmpeg_test_support::zip_fixture::{archive, RawEntry, DEFLATE};
+
+    // One stored DEFLATE block (RFC 1951 §3.2.4) of 4096 zero bytes.
+    let plain = [0_u8; 4096];
+    let mut stored = vec![0x01, 0x00, 0x10, 0xff, 0xef];
+    stored.extend_from_slice(&plain);
+    let mut workspace = RawEntry::compressed("workspace", DEFLATE, &stored, &plain);
+    workspace.uncompressed_size = 512;
+    let bytes = archive(&[workspace]);
+    let mut policy = DecodePolicy::default();
+    policy.limits.max_decompressed_bytes_per_expand = 512;
+    let options = DecodeOptions {
+        demand: DecodeDepth::Design.into(),
+        policy,
+        ..DecodeOptions::default()
+    };
+    let decoded = Shapr3dCodec
+        .decode(&mut Cursor::new(&bytes), &options)
+        .expect("the damaged workspace gives up itself");
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| Shapr3dLossCode::WorkspaceUnreadable.matches(loss)));
+}
+
+#[test]
 fn emits_workspace_scan_capped_when_btree_exceeds_depth_limit() {
     let page_size = 512_usize;
     let page_count = 35_u32;
