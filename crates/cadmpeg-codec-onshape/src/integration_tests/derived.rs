@@ -1193,6 +1193,14 @@ fn derived_fallback_name_does_not_bind_second_body_to_sole_part() {
     let bodydetails_zero = format!("{ref_studio}/bodydetails/0.json");
     let bodydetails_index = format!("{ref_studio}/bodydetails/index.json");
     let ref_features = format!("{ref_studio}/features.json");
+    let ref_step = format!("{ref_studio}/export.step");
+    let named_tool_step = {
+        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        for body in &mut ir.geometry.bodies {
+            body.name = Some("Tool".to_owned());
+        }
+        crate::test_support::encode_step(&ir)
+    };
     let bytes = {
         let base = fixture("derived");
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&base)).unwrap();
@@ -1217,6 +1225,8 @@ fn derived_fallback_name_does_not_bind_second_body_to_sole_part() {
                 val["features"] = json!([]);
                 val["rollbackIndex"] = json!(0);
                 buf = json::to_vec(&val).unwrap();
+            } else if name == ref_step {
+                buf = named_tool_step.clone();
             }
             out.start_file(name, opts).unwrap();
             out.write_all(&buf).unwrap();
