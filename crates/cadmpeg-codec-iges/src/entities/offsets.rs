@@ -660,7 +660,7 @@ pub(super) fn project(
                 let offset_direction = normal_direction.cross(direction);
                 let Some(source_start) =
                     finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        cadmpeg_ir::eval::decode::curve_point(ctx, &offset_source_geometry, start),
+                        cadmpeg_ir::eval::decode::curve_point(ctx, &*offset_source_geometry, start),
                     )?)?
                 else {
                     super::push_geometry_loss(
@@ -672,7 +672,7 @@ pub(super) fn project(
                     continue;
                 };
                 let Some(source_end) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                    cadmpeg_ir::eval::decode::curve_point(ctx, &offset_source_geometry, end),
+                    cadmpeg_ir::eval::decode::curve_point(ctx, &*offset_source_geometry, end),
                 )?)?
                 else {
                     super::push_geometry_loss(
@@ -907,7 +907,7 @@ pub(super) fn project(
                     let Some(base) = finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
                         cadmpeg_ir::eval::decode::curve_point(
                             ctx,
-                            &offset_source_geometry,
+                            &*offset_source_geometry,
                             source_parameter(independent),
                         ),
                     )?)?
