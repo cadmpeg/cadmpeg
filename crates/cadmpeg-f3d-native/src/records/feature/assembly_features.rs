@@ -1856,12 +1856,13 @@ pub struct DesignCopyPasteComponentOperation {
     pub copied_occurrence_guid: DesignOccurrenceKey,
     /// Source placement embedded by the scope.
     pub source_transform: SketchPlacementMatrix,
-    /// Byte offset of the source placement.
-    pub source_transform_offset: u64,
+    /// Byte offset of the source placement. Absent when a flag states the identity.
+    pub source_transform_offset: Option<u64>,
     /// Copied placement embedded by both scope and occurrence carrier.
     pub copied_transform: SketchPlacementMatrix,
-    /// Byte offset of the scope-local copied placement.
-    pub copied_transform_offset: u64,
+    /// Byte offset of the scope-local copied placement. Absent when a flag states
+    /// the identity.
+    pub copied_transform_offset: Option<u64>,
 }
 
 #[cfg(test)]
