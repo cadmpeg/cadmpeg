@@ -276,12 +276,8 @@ fn topology_export_reports_unwritten_arenas_and_geometry() {
     ir.model
         .physical_materials
         .push(cadmpeg_ir::physics::PhysicalMaterial {
-            id: material_id.clone(),
             name: Some("Material".to_owned()),
-            density: None,
-            static_friction: None,
-            dynamic_friction: None,
-            restitution: None,
+            ..cadmpeg_ir::physics::PhysicalMaterial::new(material_id.clone())
         });
     let pmi_id = cadmpeg_ir::ids::PmiId::mint("test:model:pmi#datum").unwrap();
     ir.model.pmi.push(cadmpeg_ir::pmi::PmiAnnotation::new(

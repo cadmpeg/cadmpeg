@@ -1,0 +1,47 @@
+{
+  "container_kind": "iso-10303-21-clear-text",
+  "entries": [
+    {
+      "attributes": {},
+      "kind": "none",
+      "name": "HEADER",
+      "role": "metadata",
+      "size": {
+        "kind": "unreported"
+      }
+    },
+    {
+      "attributes": {
+        "entity_count": "85",
+        "unknown_entities": ""
+      },
+      "kind": "none",
+      "name": "DATA[0]",
+      "role": "entity-records",
+      "size": {
+        "kind": "unreported"
+      }
+    }
+  ],
+  "identity": {
+    "dialects": {
+      "extra": [],
+      "primary": {
+        "admission": {
+          "kind": "admitted"
+        },
+        "declared": {
+          "file_schema_identifier": "AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }",
+          "implementation_level": "2;1",
+          "long_form_arcs": " 1 0 10303 442 4 1 4 "
+        },
+        "dialect": "step:ap242-e3"
+      }
+    },
+    "kind": "classified"
+  },
+  "losses": [],
+  "notes": [
+    "schema AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF { 1 0 10303 442 4 1 4 }; dialect step:ap242-e3"
+  ]
+}

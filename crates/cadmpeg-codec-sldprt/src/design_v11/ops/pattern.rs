@@ -22,7 +22,6 @@ use cadmpeg_ir::design::ops::shared::{
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{NativeOwner, OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::design::units::ValueKind;
-use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -32,12 +31,15 @@ use super::{datum, picks, Reader};
 use crate::carchive::reader::{
     PatternBodyCarrier, TablePatternData, TablePatternSkipped, WalkedEntity, WalkedFill,
 };
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::history::project::pattern::{pattern_form, NativePatternClass};
 use crate::records;
+use crate::records::classify;
 use crate::resolved_features::hops::{self, code};
 use crate::resolved_features::patterns::{PatternDirection, PatternOperands};
 use crate::resolved_features::walked_patterns::{walked_circular, EPS_FULL_TURN_RAD};
+use crate::sole::sole;
+use crate::stored::millimetres;
 
 mod copies;
 mod sketch;
@@ -77,9 +79,6 @@ const CIRCULAR_STEP: &str = "D2";
 const CIRCULAR_ARMS: [[&str; 2]; 2] = [["D1", CIRCULAR_STEP], ["D4", "D5"]];
 const CIRCULAR_TURNS: [&str; 2] = ["D3", "D6"];
 
-/// Metres to the millimetres of the model.
-const NATIVE_TO_IR: f64 = 1000.0;
-
 fn count(value: f64) -> Option<u32> {
     truncate_f64_to_u32(value).filter(|count| *count > 0 && f64::from(*count) == value)
 }
@@ -102,8 +101,8 @@ fn on_segment<K: ConstructionKind>(
         reference: Some(InputReference::Built(Box::new(AnyConstruction::Curve(
             line,
         )))),
-        value: None,
         reversed,
+        ..ConstructionInput::new()
     }];
     construction
 }
@@ -380,9 +379,8 @@ impl Reader<'_> {
             self.unread("the sense of a direction of a linear pattern");
         }
         PatternLayout::Linear(LinearLayout {
-            first,
             second,
-            seed_only: None,
+            ..LinearLayout::new(first)
         })
     }
 
@@ -475,12 +473,7 @@ impl Reader<'_> {
         };
         if let Some(angular) = self.circular_arms() {
             options.extend(self.arm_turns());
-            return PatternLayout::Circular(CircularLayout {
-                axis,
-                angular,
-                radial: None,
-                orientation: None,
-            });
+            return PatternLayout::Circular(CircularLayout::new(axis, angular));
         }
         let dimensions = self.dimensions();
         let held = |holds: &dyn Fn(&str) -> bool| {
@@ -542,12 +535,7 @@ impl Reader<'_> {
             self.unread("the spacing interpretation of a circular pattern");
             Spacing::Native(cadmpeg_core::nonblank_literal!("sldprt:circular_angle"))
         };
-        PatternLayout::Circular(CircularLayout {
-            axis,
-            angular: PatternRun::new(spacing, None),
-            radial: None,
-            orientation: None,
-        })
+        PatternLayout::Circular(CircularLayout::new(axis, PatternRun::new(spacing, None)))
     }
 
     fn circular_arms(&mut self) -> Option<PatternRun<Angle>> {
@@ -655,19 +643,18 @@ impl Reader<'_> {
     fn walked_mirror_plane(&self) -> Option<&records::Feature> {
         let (_, list) = self.context.read.seeds(self.record)?;
         let source = list.mirror_plane?;
-        let mut matching = self
-            .context
-            .read
-            .histories
-            .iter()
-            .filter(|history| history.id == self.record.parent)
-            .flat_map(|history| &history.features)
-            .filter(|record| {
-                record.source_value() == Some(source)
-                    && classify(record) == Some(FeatureClass::ReferencePlane)
-            });
-        let plane = matching.next()?;
-        matching.next().is_none().then_some(plane)
+        sole(
+            self.context
+                .read
+                .histories
+                .iter()
+                .filter(|history| history.id == self.record.parent)
+                .flat_map(|history| &history.features)
+                .filter(|record| {
+                    record.source_value() == Some(source)
+                        && classify(record) == Some(FeatureClass::ReferencePlane)
+                }),
+        )
     }
 
     fn mirror(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
@@ -714,26 +701,22 @@ impl Reader<'_> {
                 }
             }
         };
-        PatternLayout::Mirror(MirrorLayout {
-            plane,
-            stitch_tolerance: None,
-        })
+        PatternLayout::Mirror(MirrorLayout::new(plane))
     }
 
     fn walked_coordinate_system(&self, source: u32) -> Option<&records::Feature> {
-        let mut matching = self
-            .context
-            .read
-            .histories
-            .iter()
-            .filter(|history| history.id == self.record.parent)
-            .flat_map(|history| &history.features)
-            .filter(|record| {
-                record.source_value() == Some(source)
-                    && classify(record) == Some(FeatureClass::CoordinateSystem)
-            });
-        let csys = matching.next()?;
-        matching.next().is_none().then_some(csys)
+        sole(
+            self.context
+                .read
+                .histories
+                .iter()
+                .filter(|history| history.id == self.record.parent)
+                .flat_map(|history| &history.features)
+                .filter(|record| {
+                    record.source_value() == Some(source)
+                        && classify(record) == Some(FeatureClass::CoordinateSystem)
+                }),
+        )
     }
 
     fn read_table_pattern(
@@ -765,10 +748,7 @@ impl Reader<'_> {
         let points = table
             .points
             .iter()
-            .map(|&[x, y]| {
-                FinitePoint3::new(Point3::new(x * NATIVE_TO_IR, y * NATIVE_TO_IR, 0.0))
-                    .map(NativeOption::Point)
-            })
+            .map(|&[x, y]| millimetres([x, y, 0.0]).map(NativeOption::Point))
             .collect::<Option<Vec<_>>>()
             .filter(|rows| !rows.is_empty());
         let points_emitted =
@@ -823,9 +803,7 @@ impl Reader<'_> {
             self.table_pattern_unread("the coordinate system of a table-driven pattern");
         }
 
-        let [rx, ry, rz] = table.reference_point.map(|v| v * NATIVE_TO_IR);
-        let reference_point = FinitePoint3::new(Point3::new(rx, ry, rz));
-        match reference_point
+        match millimetres(table.reference_point)
             .and_then(|point| Some((option_name("table_pattern_reference_point")?, point)))
         {
             Some((key, point)) => {
@@ -1007,14 +985,15 @@ fn filled(mut reader: Reader<'_>, fill: &WalkedFill) -> FeatureOperation {
     );
     reader.out.fill_patterns.push(reader.feature.id.clone());
     FeatureOperation::Pattern(Box::new(Pattern {
-        seeds: PatternSeeds::Features {
-            features: seeds,
-            method: None,
-        },
-        layout: PatternLayout::Native(cadmpeg_core::nonblank_literal!("sldprt:fill_pattern")),
-        instances: PatternInstances::Implicit(Vec::new()),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Pattern::new(
+            PatternSeeds::Features {
+                features: seeds,
+                method: None,
+            },
+            PatternLayout::Native(cadmpeg_core::nonblank_literal!("sldprt:fill_pattern")),
+            PatternInstances::Implicit(Vec::new()),
+        )
     }))
 }
 
@@ -1082,10 +1061,7 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     FeatureOperation::Pattern(Box::new(Pattern {
-        seeds,
-        layout,
-        instances: PatternInstances::Implicit(instances),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Pattern::new(seeds, layout, PatternInstances::Implicit(instances))
     }))
 }

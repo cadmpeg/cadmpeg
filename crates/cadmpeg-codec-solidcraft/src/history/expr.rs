@@ -8,12 +8,13 @@
 //! degrees. A parameter's value is its own expression, evaluated in its
 //! unit; a reference cycle has no value.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{AddOp, BinaryOp, Constant, Function, MulOp, Node, UnaryOp};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::NonNegativeReal;
@@ -176,7 +177,7 @@ enum Token {
     Separator,
 }
 
-fn expression_text(text: &str) -> &str {
+pub(super) fn expression_text(text: &str) -> &str {
     let trimmed = text.trim_start();
     if let Some(formula) = trimmed.strip_prefix('=') {
         return formula;
@@ -275,7 +276,35 @@ pub(super) struct Parameter {
 #[derive(Debug, Default)]
 pub(super) struct Scope {
     parameters: BTreeMap<String, Parameter>,
+    feature: Cell<u64>,
     values: RefCell<BTreeMap<String, Known>>,
+    /// The parameters that the compound expressions of one feature need.
+    formulas: RefCell<BTreeMap<ParameterId, Formula>>,
+}
+
+/// A parameter that the document does not store: a compound expression of a
+/// feature, to which its dimensions bind.
+#[derive(Debug)]
+pub(super) struct Formula {
+    pub(super) text: String,
+    pub(super) kind: Kind,
+    pub(super) value: f64,
+    pub(super) node: Option<Node<ParameterRef>>,
+    /// Whether the dimensions that bind it are counts.
+    pub(super) count: bool,
+}
+
+impl Formula {
+    /// The name that no other parameter of the feature has.
+    pub(super) fn name(&self) -> String {
+        let kind = match (self.count, self.kind) {
+            (true, _) => "count",
+            (_, Kind::Unitless) => "number",
+            (_, Kind::Length) => "length",
+            (_, Kind::Angle) => "angle",
+        };
+        format!("{kind} {}", self.text)
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -311,7 +340,9 @@ impl Scope {
         }
         Self {
             parameters,
+            feature: Cell::default(),
             values: RefCell::default(),
+            formulas: RefCell::default(),
         }
     }
 
@@ -329,6 +360,39 @@ impl Scope {
             serde_json::Value::String(text) => self.eval(text, kind),
             _ => None,
         }
+    }
+
+    /// The value of `text` in `kind` and its formula. `None` where the value
+    /// is of another kind or is not finite.
+    pub(super) fn formula(&self, text: &str, kind: Kind) -> Option<Formula> {
+        let parsed = self.parse(text, 0, true)?.0;
+        let value = parsed.value.as_kind(kind);
+        ([Kind::Unitless, kind].contains(&parsed.value.kind) && value.is_finite()).then(|| {
+            Formula {
+                text: text.to_owned(),
+                kind,
+                value,
+                node: parsed.in_kind(kind),
+                count: false,
+            }
+        })
+    }
+
+    /// The parameter that holds `formula` for the feature that is read.
+    pub(super) fn mint(&self, formula: Formula) -> ParameterId {
+        let id = make::parameter_id(&format!("{}:{}", self.feature.get(), formula.name()));
+        self.formulas.borrow_mut().insert(id.clone(), formula);
+        id
+    }
+
+    /// Starts the feature `feature`.
+    pub(super) fn enter(&self, feature: u64) {
+        self.feature.set(feature);
+    }
+
+    /// The parameters that the feature that is read needs.
+    pub(super) fn take_formulas(&self) -> BTreeMap<ParameterId, Formula> {
+        self.formulas.take()
     }
 
     pub(super) fn knows(&self, name: &str) -> bool {
@@ -625,10 +689,9 @@ impl Parser<'_> {
                                 && parameter.matches(value.kind)
                                 && value.v.is_finite())
                             .then(|| {
-                                Box::new(Node::Reference(ParameterRef {
-                                    target: RefTarget::Parameter(make::parameter_id(&name)),
-                                    through: None,
-                                }))
+                                Box::new(Node::Reference(ParameterRef::new(RefTarget::Parameter(
+                                    make::parameter_id(&name),
+                                ))))
                             });
                             Some(Parsed { value, node })
                         }

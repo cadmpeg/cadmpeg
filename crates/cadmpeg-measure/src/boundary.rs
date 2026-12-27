@@ -24,8 +24,8 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::loop_order::LoopOrderError;
 use cadmpeg_ir::topology::{Coedge, Face, Loop, LoopBoundary, Sense};
 
+use crate::cached_values::Placement;
 use crate::canonical::curve::{CurveChart, CurveShape};
-use crate::canonical::placement::Placement;
 use crate::canonical::surface::Chart;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};

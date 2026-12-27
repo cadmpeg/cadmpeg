@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use crate::topology_transfer::occt_parabola_range;
+use crate::brep::topology_transfer::occt_parabola_range;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::analytic::unsigned::UnsignedChart;

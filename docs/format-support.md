@@ -88,6 +88,12 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | ZW3D `.z3`, `.z3prt`, and `.z3asm`                 | L0    |
 | Bentley MicroStation `.dgn`                        | L0    |
 | Plasticity `.plasticity`                           | L0    |
+| CATIA V4 `.model` and `.exp`                       | L0    |
+| Autodesk Alias `.wire`                             | L0    |
+| Ansys SpaceClaim and Discovery                     | L0    |
+| AutoCAD `.dxf`                                     | L0    |
+| Graphisoft ArchiCAD `.pln` and `.pla`              | L0    |
+| SolveSpace `.slvs`                                 | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -675,20 +681,21 @@ See [`formats/solidcraft.md`](formats/solidcraft.md), [`formats/solidcraft-cover
 | `step:ap242`                  | L9                     | none     |
 | `step:ap242-e1`               | detected               | emitted  |
 | `step:ap242-e2`               | L9                     | verified |
-| `step:ap242-e3`               | detected               | verified |
+| `step:ap242-e3`               | L3                     | verified |
+| `step:ap242-e4`               | detected               | none     |
 | `step:part28-xml`             | refused                | none     |
-| `step:ap242-bo-model-xml`     | refused                | none     |
-| `step:ap242-domain-model-xml` | refused                | none     |
+| `step:ap242-bo-model-xml`     | detected               | none     |
+| `step:ap242-domain-model-xml` | detected               | none     |
 | `step:part26-hdf5`            | refused                | none     |
 | `step:unknown`                | unclassified-recovered | none     |
 
 <!-- /generated: dialects step -->
 
-Full-document decode and verified round-trip across AP203, AP214, and AP242 establish L8. L4, L6, and L7 mates are inapplicable to these schemas. Part 28 XML, Part 26 HDF5, AP242 BO-Model XML, AP242 Domain Model XML, and AP242 construction-history entities lie outside the declared bands. Absence of an in-tree independent native-application acceptance matrix blocks L9.
+Full-document decode and verified round-trip across AP203, AP214, and AP242 establish L8. L4, L6, and L7 mates are inapplicable to these schemas. Part 28 XML, Part 26 HDF5, and AP242 construction-history entities lie outside the declared bands. AP242 BO-Model XML and Domain Model XML (`.stpx`, `.stpxZ`) decode read-only product structure, placements, and external part references. Absence of an in-tree independent native-application acceptance matrix blocks L9.
 
 ### Read profile
 
-- **Container and packages (Band-wide + extra):** Parses Part 21 headers, `DATA` sections, edition-3 `ANCHOR`/`REFERENCE`/`SIGNATURE` sections, GZIP streams (`.stpZ`), and ZIP packages (`.stpZ`, `.stpA`) whose root is `ISO-10303.p21`, the one file that `stpa.ini` names, or the only Part 21 member (subsidiary graph merging is outside scope). Every source byte is accounted for as structural, typed, or named opaque.
+- **Container and packages (Band-wide + extra):** Parses Part 21 headers, `DATA` sections, edition-3 `ANCHOR`/`REFERENCE`/`SIGNATURE` sections, AP242 BO-Model and Domain Model XML (`.stpx`), GZIP streams (`.stpZ`, `.stpxZ`), and ZIP packages (`.stpZ`, `.stpxZ`, `.stpA`) whose root is `ISO-10303.p21`, the one file that `stpa.ini` names, or the only Part 21 or `.stpx` member (subsidiary graph merging is outside scope). Every Part 21 source byte is accounted for as structural, typed, or named opaque.
 - **Geometry and topology (Band-wide / admitted set):** Transfers millimeter-normalized points, placements, analytic curves/surfaces, polylines, NURBS, trimmed/composite/surface curves, 2D pcurves, offsets, sweeps, revolutions, curve-bounded surfaces, manifold and faceted B-reps, sheet and wire models, seam/subedge structures, and singular loops.
 - **Tessellation, product, presentation, and PMI (Band-wide):** Transfers AP242 shared tessellation without duplicating exact solids; product definitions, occurrences, mapped items, external references, and parts whose shape is in a linked external file (the linked file is not read); layers, styles, colors, transparency, semantic and presentation PMI, validation properties, limits-and-fits, and core drawing structure (sheets, views, cameras, curves).
 
@@ -1167,6 +1174,171 @@ Content detection, chunked container framing, JSON manifest metadata, scene hier
 - **Write:** None.
 
 See [`formats/plasticity.md`](formats/plasticity.md) and [`formats/plasticity-open-items.md`](formats/plasticity-open-items.md).
+
+## CATIA V4 `.model` and `.exp`
+
+**Container and kernel:** 80-byte-framed binary model database opening with an EBCDIC `CP037` model-name record, an ASCII `CATIA   ` signature at offset `0x50`, and an EBCDIC model-ID and charset-tag record, followed by EBCDIC-space-padded framed chunks carrying the control block, the 8-byte-word-framed element data stream, and the index stream, terminated by `0xFFFF_FFFF` sentinel records.
+
+<!-- generated: dialects catiav4 -->
+
+**Ladder: L0.**
+
+| Dialect           | Read     | Write |
+| ----------------- | -------- | ----- |
+| `catiav4:model`   | detected | none  |
+| `catiav4:unknown` | refused  | none  |
+
+<!-- /generated: dialects catiav4 -->
+
+Content detection, 80-byte-framed chunk validation, EBCDIC header and control-block decoding, bounded element-record inventory with `*BASIC` and `DATAMARK` metadata extraction, and explicit pending losses establish L0. B-rep/wireframe geometry decoding, index-table decoding, and sequential `.exp` export container framing block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and headers:** Detects 80-byte-framed `.model` files carrying `CATIA   ` at offset `0x50`, zero padding bytes at `0x58..0x70`, and a valid `0x40`-padded Chunk 0 header at `0xF0`. Validates 80-byte record alignment, `0x40` header/tail padding, declared Chunk 0 8-byte word counts against actual data and index chunk sizes, and trailing `0xFFFF_FFFF` terminator records, reporting framing mismatches as `catiav4/container.noncanonical`.
+- **Element inventory and metadata:** Decodes EBCDIC `CP037` model name, model ID, and charset tag; extracts Chunk 0 capacity, scale factor, sheet size, and summary element counts; walks Chunk 1's `(element_id, word_len)` 8-byte-word records under `WorkBudget` and record caps to count `*CRV`, `*SUR`, `*FAC`, `*VOL`, `*PLN`, and named body elements; extracts `*BASIC` creator/timestamp/release strings, `DATAMARK` capability tags, and `TCX-` chunk trailer tags; and reports unreadable headers/records (`catiav4/header.unreadable`), work caps (`catiav4/body.scan-capped`), pending geometry (`catiav4/geometry.decode-pending`), and pending index tables (`catiav4/index.decode-pending`).
+- **Write:** None.
+
+See [`formats/catiav4.md`](formats/catiav4.md) and [`formats/catiav4-open-items.md`](formats/catiav4-open-items.md).
+
+## Autodesk Alias `.wire`
+
+**Container and kernel:** Binary model container carrying a 12-byte opaque prefix, an ASCII product banner (`Alias PowerAnimator` or `Alias Studio`) at offset `0x0C`, an ASCII version field starting at offset `0x24`/`0x25`, and unframed trailing body bytes.
+
+<!-- generated: dialects wire -->
+
+**Ladder: L0.**
+
+| Dialect                  | Read                   | Write |
+| ------------------------ | ---------------------- | ----- |
+| `wire:poweranimator-7`   | detected               | none  |
+| `wire:studio-8.5`        | detected               | none  |
+| `wire:poweranimator-9.0` | detected               | none  |
+| `wire:studio-9.0`        | detected               | none  |
+| `wire:unknown`           | unclassified-recovered | none  |
+
+<!-- /generated: dialects wire -->
+
+Content detection against the four published PRONOM signatures (`fmt/1916`, `fmt/1170`, `fmt/1171`, `fmt/1175`), residual detection for unclassified `Alias PowerAnimator` and `Alias Studio` banners, header region inspection, header metadata extraction, and explicit pending losses establish L0. Prefix byte-order semantics, post-v9.0 signatures, body chunk framing, compression, document metadata/previews, DAG hierarchy, and NURBS geometry decoding remain open and block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and headers:** Detects PRONOM `fmt/1916` (`Alias PowerAnimator` v7), `fmt/1170` (`Alias Studio` v8.5), `fmt/1171` (`Alias PowerAnimator` v9.0), and `fmt/1175` (`Alias Studio` v9.0) at offset `0x0C` as verified dialects, and classifies other `Alias PowerAnimator` or `Alias Studio` banners with `0x00`/`0x20` padding and ASCII digit/dot version prefixes as residual `wire:unknown` with `wire/source.dialect-unverified`. Reports non-NUL, non-space padding bytes as `wire/container.noncanonical`.
+- **Metadata and pending losses:** Records product banner, version text, PRONOM PUID when matched, opaque 12-byte prefix hex, header length, and trailing body byte count in `SourceMeta`, and emits explicit losses for the unverified leading prefix (`wire/header-prefix.decode-pending`), metadata and preview thumbnails (`wire/metadata.decode-pending`), and trailing body payloads (`wire/body.decode-pending`).
+- **Write:** None.
+
+See [`formats/wire.md`](formats/wire.md) and [`formats/wire-open-items.md`](formats/wire-open-items.md).
+
+## Ansys SpaceClaim and Discovery
+
+<!-- generated: dialects scdoc -->
+
+**Ladder: L0.**
+
+| Dialect           | Read     | Write |
+| ----------------- | -------- | ----- |
+| `scdoc:acis`      | detected | none  |
+| `scdoc:parasolid` | detected | none  |
+| `scdoc:dsco`      | detected | none  |
+| `scdoc:generic`   | detected | none  |
+| `scdoc:unknown`   | refused  | none  |
+
+<!-- /generated: dialects scdoc -->
+
+Content detection for OPC/ZIP packages carrying `SpaceClaim/document.xml` (`.scdoc`, `.scdocx`, `.dsco`), archive member classification, bounded XML metadata and entity-count extraction, embedded ACIS `.sab` and Parasolid `.x_b` header probing, `facets.bin` and PNG thumbnail probes, and explicit pending losses establish L0. Embedded ACIS/ASM and Parasolid B-rep geometry decoding, tessellation decoding, assembly placement resolution, named selections, and Discovery simulation payloads block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects ZIP/OPC packages carrying `SpaceClaim/document.xml` with root `<Document xmlns="urn:core">`, rejecting plain-text `.scdoc` manual pages and unrelated ZIP packages. Classifies archive roles including `AcisBinary`, `ParasolidStream`, `Document`, `Manifest`, `Properties`, `PreviewImage`, `ModelData`, `Auxiliary`, and `Metadata`.
+- **Metadata and stream probes:** Parses `docProps/app.xml`, OPC core properties (`.psmdcp`), `[Content_Types].xml` modeler declarations, `SpaceClaim/Schemas/package.xsd`, `SpaceClaim/versions.xml`, `SpaceClaim/Discovery/discoverycore.xml`, and `SpaceClaim/document.xml` (version, design name, units, part/body/face/edge/component/selection/layer/material/physics/drawing counts, and `EncryptedData` element presence) under bounded `DecodeContext::parse_xml` limits. Probes embedded `.sab` (`ACIS BinaryFile`), `.x_b` (`B3\0\0\0: TRANSMIT` and `SCH_*` token), `facets.bin`, and `docProps/thumbnail.png` headers, and emits explicit pending losses (`scdoc/body.decode-pending`, `scdoc/facets.decode-pending`, `scdoc/assembly.decode-pending`, `scdoc/selection.decode-pending`, `scdoc/simulation.decode-pending`) plus recovery/unreadable losses.
+- **Write:** None.
+
+See [`formats/scdoc.md`](formats/scdoc.md) and [`formats/scdoc-open-items.md`](formats/scdoc-open-items.md).
+
+## AutoCAD `.dxf`
+
+**Container and kernel:** Tagged `(group_code, value)` interchange stream in either line-oriented ASCII text or binary form (22-byte `AutoCAD Binary DXF\r\n\x1a\x00` sentinel with 1-byte pre-R13 or 2-byte LE R13+ group codes). Solid bodies reside in `3DSOLID`, `BODY`, `REGION`, and `SURFACE` entities using inline obfuscated SAT text (`AC1015` through `AC1024`) or `ACDSDATA` binary SAB chunks (`AC1027` and `AC1032`).
+
+<!-- generated: dialects dxf -->
+
+**Ladder: L0.**
+
+| Dialect           | Read     | Write |
+| ----------------- | -------- | ----- |
+| `dxf:ac1006`      | detected | none  |
+| `dxf:ac1009`      | detected | none  |
+| `dxf:ac1012`      | detected | none  |
+| `dxf:ac1014`      | detected | none  |
+| `dxf:ac1015`      | detected | none  |
+| `dxf:ac1018`      | detected | none  |
+| `dxf:ac1021`      | detected | none  |
+| `dxf:ac1024`      | detected | none  |
+| `dxf:ac1027`      | detected | none  |
+| `dxf:ac1032`      | detected | none  |
+| `dxf:unversioned` | detected | none  |
+| `dxf:unknown`     | refused  | none  |
+
+<!-- /generated: dialects dxf -->
+
+Content detection across ASCII DXF and both 1-byte and 2-byte binary DXF, `HEADER` metadata and unit extraction, section and entity inventory, inline ACIS SAT header decoding, `ACDSDATA` binary SAB inventory, and explicit pending losses establish L0. Entity geometry lowering and ACIS/ASM body decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Framing and encodings:** Detects ASCII DXF (optional UTF-8 BOM and `999` comments before `(0, "SECTION")`, `(2, section_name)`) and binary DXF (22-byte sentinel with 1-byte `0xFF`-escaped or 2-byte LE group codes), rejecting arbitrary text and non-DXF inputs.
+- **Metadata, inventory, and ACIS inspection:** Extracts `$ACADVER`, `$ACADMAINTVER`, `$DWGCODEPAGE`, `$INSUNITS` (with unit label), `$MEASUREMENT`, `$LUNITS`, `$HANDSEED`, `$EXTMIN`, and `$EXTMAX` into `SourceMeta` attributes. Inventories `CLASSES`, `TABLES`/`LAYER`, `BLOCKS`, `ENTITIES` (with type counts), `OBJECTS`, `THUMBNAILIMAGE`, and `ACDSDATA`. De-obfuscates inline ACIS SAT header lines and validates `ACDSDATA` `ASM_Data` binary SAB headers (`ACIS BinaryFile` / `ASM BinaryFile`), emitting `dxf/entities.decode-pending`, `dxf/acis.decode-pending`, `dxf/container.noncanonical`, `dxf/metadata.unreadable`, and `dxf/body.scan-capped`.
+- **Write:** None.
+
+See [`formats/dxf.md`](formats/dxf.md) and [`formats/dxf-open-items.md`](formats/dxf-open-items.md).
+
+## Graphisoft ArchiCAD `.pln` and `.pla`
+
+**Container and kernel:** Proprietary binary BIM project database. Modern ArchiCAD 17+ files (`.pln` and `.pla`, PRONOM `fmt/1913`) open with the 8-byte ASCII signature `ROF FDB ` followed by a 24-byte header and a 16-byte-aligned sequence of `BL` blocks and `QuickLZ` 1.5.0 level-1 compressed `ZBLK` super-blocks. Legacy ArchiCAD 6–9 files (PRONOM `fmt/1955`) open with `MM`, `mm`, or `WW` followed by an `ArchiCAD` header marker.
+
+<!-- generated: dialects pln -->
+
+**Ladder: L0.**
+
+| Dialect          | Read     | Write |
+| ---------------- | -------- | ----- |
+| `pln:rof-fdb-v2` | detected | none  |
+| `pln:legacy`     | detected | none  |
+| `pln:unknown`    | refused  | none  |
+
+<!-- /generated: dialects pln -->
+
+Content detection for modern `ROF FDB ` v2 and legacy `MM`/`mm`/`WW` `ArchiCAD` containers, full `BL`/`ZBLK` block-stream traversal, bounded `QuickLZ` 1.5.0 level-1 decompression, embedded PNG and preview-cache JPEG inventory, and explicit pending database losses establish L0. Semantic decoding of `BL` object records, stories, building materials, attributes, GDL library parts, and 3D geometry blocks L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and headers:** Detects structurally valid `ROF FDB ` v2 headers (verifying alignment granularity and opening `BL`/`ZBLK` framing) and legacy `MM`/`mm`/`WW` headers containing the `ArchiCAD` marker within the opening 64 bytes. Extracts root `0xFDE8` GUIDs and header word, walks all top-level `BL` blocks and `ZBLK` super-blocks, validates `ZBLK` trailing `pad_len` zero padding, and reports framing or truncation faults as `pln/container.noncanonical`.
+- **Compression and preview assets:** Decompresses single- and multi-chunk `QuickLZ` 1.5.0 level-1 `ZBLK` super-blocks and inner `BL` `QuickLZ` streams under `DecodeContext` expansion ceilings and `WorkBudget`, counts inner `BL` blocks and block-kind distributions, verifies embedded PNGs in `BL` kind `0x00C2` (dimensions and `IEND`), counts MIME-tagged JPEG entries in `BL` kind `0x0112`, and reports unreadable streams (`pln/compression.unreadable`), unreadable previews (`pln/preview.unreadable`), work caps (`pln/body.scan-capped`), pending `ROF FDB ` database decoding (`pln/database.decode-pending`), and pending legacy decoding (`pln/legacy.decode-pending`).
+- **Write:** None.
+
+See [`formats/pln.md`](formats/pln.md) and [`formats/pln-open-items.md`](formats/pln-open-items.md).
+
+## SolveSpace `.slvs`
+
+**Container and kernel:** Plain-text parametric CAD file opening with the three-byte prefix `B1 B2 B3` followed by `SolveSpaceREVa` and a line terminator (`LF` or `CRLF`). Records are line-oriented `Key=Value` blocks terminated by `AddGroup`, `AddParam`, `AddRequest`, `AddEntity`, `AddConstraint`, `AddStyle`, `AddSurface`, and `AddCurve`. Internal lengths are stored in millimeters.
+
+<!-- generated: dialects slvs -->
+
+**Ladder: L0.**
+
+| Dialect        | Read     | Write |
+| -------------- | -------- | ----- |
+| `slvs:rev-a`   | detected | none  |
+| `slvs:unknown` | refused  | none  |
+
+<!-- /generated: dialects slvs -->
+
+Header detection for `SolveSpaceREVa`, bounded framing of all eight record families (including multiline `Group.remap={...}` blocks), metadata and external link asset extraction, analytic line/circle/arc entity curve validation in millimeters, and explicit pending losses establish L0. Parametric history, constraint semantics, and cached NURBS surface/curve transfer block higher levels. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Header and framing:** Detects the exact `B1 B2 B3` + `SolveSpaceREVa` + `LF`/`CRLF` signature and rejects arbitrary text prefixes, UTF-8-reencoded prefixes, and unrecognized revisions. Parses `Group`, `Param`, `Request`, `Entity`, `Constraint`, `Style`, `Surface`, and `Curve` records under line, record, remap, and work-budget ceilings (`slvs/body.scan-capped`). Reports malformed fields, non-UTF-8 lines, duplicate entity handles, or unterminated blocks as `slvs/container.noncanonical` and unrecognized line prefixes or `Add*` commands as `slvs/record.unknown`.
+- **Metadata, links, and analytic curves:** Records revision, millimeter units, record counts, type-code breakdowns, suppressed/linked group counts, and cached surface/curve control and sample counts in `SourceMeta` attributes. Emits linked external `.slvs` paths as external `Asset` entries alongside a root `ProductDefinition` (`slvs/link.unresolved`). Validates non-construction line-segment (`11000`), circle (`13000`), and circular-arc (`14000`) entity curves using unit-quaternion normal frames and millimeter coordinates. Reports pending design-history (`slvs/design.decode-pending`), constraint (`slvs/constraints.decode-pending`), cached surface (`slvs/surface.decode-pending`), cached/entity curve (`slvs/curve.decode-pending`), and style (`slvs/style.decode-pending`) transfer.
+- **Write:** None.
+
+See [`formats/slvs.md`](formats/slvs.md) and [`formats/slvs-open-items.md`](formats/slvs-open-items.md).
 
 ## Maintaining these profiles
 

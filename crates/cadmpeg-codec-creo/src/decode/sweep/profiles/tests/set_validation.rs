@@ -220,7 +220,7 @@ fn swept_profile_set_validation_matches_all_pairs_validation() {
                 all_pairs_ordered(ctx, profiles.clone()),
                 "{profiles:?}"
             );
-            assert!(refusal.take_records().is_empty());
+            assert_eq!(refusal.take_records().is_empty(), swept.is_some());
             accepted += usize::from(swept.is_some());
         }
         assert!(accepted > 50, "{accepted} sets accepted");

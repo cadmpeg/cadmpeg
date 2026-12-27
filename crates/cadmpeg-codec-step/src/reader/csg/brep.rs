@@ -101,11 +101,7 @@ impl SolidBuilder {
         let point = PointId::from(ids::csg(kind!("point"), key.clone()));
         let vertex = VertexId::from(ids::csg(kind!("vertex"), key));
         self.points.push(Point::new(point.clone(), finite, None));
-        self.vertices.push(Vertex {
-            id: vertex,
-            point,
-            tolerance: None,
-        });
+        self.vertices.push(Vertex::new(vertex, point));
         self.positions.push(position);
         Ok(self.positions.len() - 1)
     }
@@ -117,25 +113,19 @@ impl SolidBuilder {
     fn curve(&mut self, geometry: SolvedCurveGeometry) -> CurveId {
         let key = self.key();
         let curve = CurveId::from(ids::csg(kind!("curve"), key));
-        self.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(geometry),
-            source_object: None,
-        });
+        self.curves
+            .push(Curve::new(curve.clone(), CurveGeometry::Solved(geometry)));
         curve
     }
 
     fn edge(&mut self, carrier: EdgeCarrier, start: usize, end: usize) -> usize {
         let key = self.key();
         self.edges.push(Edge {
-            id: EdgeId::from(ids::csg(kind!("edge"), key)),
-            carrier,
             ends: Some(EdgeEnds::new(
                 self.vertices[start].id.clone(),
                 self.vertices[end].id.clone(),
             )),
-            tolerance: None,
+            ..Edge::new(EdgeId::from(ids::csg(kind!("edge"), key)), carrier)
         });
         self.edges.len() - 1
     }
@@ -216,11 +206,10 @@ impl SolidBuilder {
         let key = self.key();
         let surface = SurfaceId::from(ids::csg(kind!("surface"), key.clone()));
         let face = FaceId::from(ids::csg(kind!("face"), key));
-        self.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
+        self.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(geometry),
+        ));
         let mut loop_ids = Vec::new();
         for (ring, poles) in rings {
             let loop_key = self.key();
@@ -229,23 +218,19 @@ impl SolidBuilder {
             for (edge, coedge_sense) in ring {
                 let coedge_key = self.key();
                 let coedge = CoedgeId::from(ids::csg(kind!("coedge"), coedge_key));
-                self.coedges.push(Coedge {
-                    id: coedge.clone(),
-                    owner_loop: loop_id.clone(),
-                    edge: self.edges[edge].id.clone(),
-                    radial_next: coedge.clone(),
-                    sense: coedge_sense,
-                    pcurves: Vec::new(),
-                    use_curve: None,
-                });
+                self.coedges.push(Coedge::new(
+                    coedge.clone(),
+                    loop_id.clone(),
+                    self.edges[edge].id.clone(),
+                    coedge.clone(),
+                    coedge_sense,
+                ));
                 coedges.push(coedge);
             }
             let vertex_uses = poles
                 .into_iter()
-                .map(|(after, vertex)| AnchoredVertexUse {
-                    vertex: self.vertices[vertex].id.clone(),
-                    after: coedges[after].clone(),
-                    pcurves: Vec::new(),
+                .map(|(after, vertex)| {
+                    AnchoredVertexUse::new(self.vertices[vertex].id.clone(), coedges[after].clone())
                 })
                 .collect();
             let ring = LoopRing::new(coedges, vertex_uses).map_err(|error| error.to_string())?;
@@ -262,16 +247,8 @@ impl SolidBuilder {
             None => FaceLoops::unspecified(Vec::new()),
         };
         let shell = self.shell_id();
-        self.faces.push(Face {
-            id: face,
-            shell,
-            surface,
-            sense,
-            loops,
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        self.faces
+            .push(Face::new(face, shell, surface, sense, loops));
         Ok(())
     }
 
@@ -337,13 +314,8 @@ impl SolidBuilder {
             .map_err(failed)?;
         draft
             .insert(Body {
-                id: body.clone(),
-                kind: BodyKind::Solid,
-                transform: None,
                 name,
-                color: None,
-                visible: None,
-                unstated: None,
+                ..Body::new(body.clone(), BodyKind::Solid)
             })
             .map_err(failed)?;
         Ok(BuiltSolid {

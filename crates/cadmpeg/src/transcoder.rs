@@ -257,26 +257,24 @@ impl StrictnessFlags {
     #[must_use]
     pub(crate) fn decode(self) -> Strictness {
         Strictness {
-            pinned: self.no_salvage,
             floor: matches!(
                 self.reject_lossy,
                 Some(LossyScope::Decode | LossyScope::Any)
             )
             .then(|| self.lossy_floor.into()),
-            codes: std::collections::BTreeSet::new(),
+            ..Strictness::new(self.no_salvage)
         }
     }
 
     #[must_use]
     pub(crate) fn write(self) -> Strictness {
         let mut strictness = Strictness {
-            pinned: false,
             floor: matches!(
                 self.reject_lossy,
                 Some(LossyScope::Export | LossyScope::Any)
             )
             .then(|| self.lossy_floor.into()),
-            codes: std::collections::BTreeSet::new(),
+            ..Strictness::new(false)
         };
         if self.reject_errors {
             strictness = strictness.with_code("export:record.invalid");

@@ -21,6 +21,7 @@ use crate::layout::captured_position_v4_identity_locator as v4_identity;
 use crate::layout::captured_position_v4_path_wrapper as v4_wrapper;
 use crate::metastream::next_indexed_record_offset;
 use crate::metastream::IndexedRecordOffsets;
+use cadmpeg_core::error::readable;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPathLink;
@@ -226,11 +227,8 @@ pub(super) fn exact_position_operand_path(
     let Some(start) = envelope_search_start(scope) else {
         return Ok(None);
     };
-    unique_envelope(
-        records,
-        target.value,
-        start,
-        |at| match exact_assembly_operand_path_envelope(
+    unique_envelope(records, target.value, start, |at| {
+        Ok(readable(exact_assembly_operand_path_envelope(
             bytes,
             scope,
             types,
@@ -238,12 +236,10 @@ pub(super) fn exact_position_operand_path(
             target.offset,
             at,
             |retained| ctx.retain_bytes(retained, "retain F3D Position locator path"),
-        ) {
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-            Err(_) => Ok(None),
-            Ok(path) => Ok(path.filter(DesignAssemblyOperandPath::admitted_by_type)),
-        },
-    )
+        ))?
+        .flatten()
+        .filter(DesignAssemblyOperandPath::admitted_by_type))
+    })
 }
 
 pub(super) fn version_four_wide_prefix_loss(

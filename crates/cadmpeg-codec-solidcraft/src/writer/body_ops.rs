@@ -9,15 +9,16 @@ use cadmpeg_ir::design::ops::body::{Combine, DeleteBodies, Retention};
 use cadmpeg_ir::design::ops::shared::{
     InstanceOrientation, LinearRun, PatternLayout, PatternRun, RunSides, Spacing, ToolDisposition,
 };
-use cadmpeg_ir::design::options::{BooleanOp, PathRef, SymmetricMeasure};
+use cadmpeg_ir::design::options::{PathRef, SymmetricMeasure, Targets};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::scalar::{Angle, Length};
 use serde_json::Value;
 
-use super::expr::{parts_copies, pitch_total, rounded_turn, turn_degrees};
+use super::expr::{parts_copies, pitch_total, turn_degrees};
 use super::lower::Lineage;
 use super::planes::{fixed, has_native_options};
+use crate::history::{boolean_name, rounded_turn, COUNT_EXTENT, RUN_FIELDS};
 
 fn refuse(reason: &str) -> CodecError {
     CodecError::NotImplemented(format!("SolidCraft body operation {reason}"))
@@ -52,6 +53,20 @@ pub(super) fn bodies<O: MemberOrder>(
                 .ok_or_else(|| refuse("picks a body that no written feature leaves"))
         })
         .collect()
+}
+
+/// The bodies that `targets` names. `None` where the source names none, so
+/// that `SolidCraft` finds them itself.
+pub(super) fn targets(
+    lineage: &Lineage,
+    targets: Option<&Targets>,
+) -> Result<Option<Vec<String>>, CodecError> {
+    match targets {
+        None => Ok(None),
+        Some(targets) if *targets == Targets::unread(Anchor::Input) => Ok(None),
+        Some(Targets::Selected(selection)) => bodies(lineage, selection).map(Some),
+        Some(Targets::All) => Err(refuse("targets every body")),
+    }
 }
 
 struct LoweredSeeds {
@@ -140,14 +155,14 @@ fn is_centred<Q>(
     }
 }
 
-/// The curves of the sketch that hold the pattern path, and its feature.
-fn path_curves(
+/// The curves of the sketch that hold `path`, and its feature.
+pub(super) fn path_curves(
     ir: &CadIr,
     lineage: &Lineage,
     path: &PathRef,
 ) -> Result<(u64, Vec<String>), CodecError> {
     let Picks::Named(picks) = &path.picks else {
-        return Err(refuse("has a pattern path that was not read"));
+        return Err(refuse("has a path that was not read"));
     };
     let (_, entities, id) = super::extrude::picked_sketch(ir, lineage, path).map_err(refuse)?;
     let curves = picks.as_slice().iter().map(|pick| match &pick.target {
@@ -156,11 +171,9 @@ fn path_curves(
                 .0
                 .get(entity)
                 .and_then(|entry| entry.curve_id.clone());
-            curve.ok_or_else(|| refuse("has a pattern path on a curve that is not written"))
+            curve.ok_or_else(|| refuse("has a path on a curve that is not written"))
         }
-        _ => Err(refuse(
-            "has a pattern path that is no chain of whole curves",
-        )),
+        _ => Err(refuse("has a path that is no chain of whole curves")),
     });
     Ok((id, curves.collect::<Result<_, _>>()?))
 }
@@ -240,10 +253,8 @@ pub(super) fn pattern(
             ) =>
         {
             let mut output = json!({"type":"rectangular"});
-            for (index, linear) in std::iter::once(&layout.first)
-                .chain(layout.second.as_ref())
-                .enumerate()
-            {
+            let runs = std::iter::once(&layout.first).chain(layout.second.as_ref());
+            for (index, (linear, fields)) in runs.zip(&RUN_FIELDS).enumerate() {
                 if has_native_options(&linear.direction) {
                     return Err(refuse("has a pattern direction with unsupported options"));
                 }
@@ -257,23 +268,20 @@ pub(super) fn pattern(
                     .resolved
                     .ok_or_else(|| refuse("has an unresolved pattern direction"))?;
                 let dir = cadmpeg_ir::math::Vector3::from(direction);
-                let n = index + 1;
-                output[format!("dir{n}")] = json!([dir.x, dir.y, dir.z]);
+                output[fields.direction] = json!([dir.x, dir.y, dir.z]);
                 if centred {
-                    output[["alignment", "alignment2"][index]] = json!("center");
+                    output[fields.alignment] = json!("center");
                 }
                 match &linear.run.spacing {
                     Spacing::Pitch { count: c, pitch } => {
-                        output[format!("count{n}")] = json!(count(c.as_ref())?);
-                        output[format!("spacing{n}")] =
-                            json!(step(copies(c.as_ref()), pitch.as_ref())?);
+                        output[fields.count] = json!(count(c.as_ref())?);
+                        output[fields.spacing] = json!(step(copies(c.as_ref()), pitch.as_ref())?);
                     }
                     Spacing::Span { count: c, span } => {
-                        output[format!("count{n}")] = json!(count(c.as_ref())?);
-                        output[format!("spacing{n}")] = json!("0 mm");
-                        output[format!("distance{n}")] = json!("count_extent");
-                        output[format!("extent{n}")] =
-                            json!(step(copies(c.as_ref()), span.as_ref())?);
+                        output[fields.count] = json!(count(c.as_ref())?);
+                        output[fields.spacing] = json!("0 mm");
+                        output[fields.distance] = json!(COUNT_EXTENT);
+                        output[fields.extent] = json!(step(copies(c.as_ref()), span.as_ref())?);
                     }
                     _ => {
                         return Err(refuse(
@@ -454,12 +462,11 @@ pub(super) fn combine(
         return Err(refuse("combines into more than one target"));
     };
     let tools = bodies(lineage, &combine.tools)?;
-    let operation = match combine.op {
-        Some(BooleanOp::Join) => "join",
-        Some(BooleanOp::Cut) => "cut",
-        Some(BooleanOp::Intersect) => "intersect",
-        _ => return Err(refuse("has an unsupported boolean")),
-    };
+    let operation = combine
+        .op
+        .as_ref()
+        .and_then(boolean_name)
+        .ok_or_else(|| refuse("has an unsupported boolean"))?;
     let keep_tools = match combine.tools_after {
         Some(ToolDisposition::Kept) => true,
         Some(ToolDisposition::Consumed) => false,
@@ -654,16 +661,13 @@ mod tests {
 
     fn deletion() -> DeleteBodies {
         DeleteBodies {
-            bodies: Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(
+            retain: Some(Retention::DeleteSelected),
+            ..DeleteBodies::new(Selection::new(
+                Anchor::Input,
+                Picks::Named(
                     Members::new(vec![Picked::new(PickTarget::Native { within: None })]).unwrap(),
                 ),
-                native: None,
-            },
-            retain: Some(Retention::DeleteSelected),
-            native_options: std::collections::BTreeMap::new(),
-            source_settings: std::collections::BTreeMap::new(),
+            ))
         }
     }
 
@@ -761,36 +765,30 @@ mod tests {
         };
         let feature = design::feature_id("Pattern");
         let mut write = |second| {
-            let value = Pattern {
-                seeds: PatternSeeds::Bodies {
+            let value = Pattern::new(
+                PatternSeeds::Bodies {
                     bodies: design::picked(PickTarget::FeatureResult(seed.clone())),
                     join: Some(false),
                 },
-                layout: PatternLayout::Linear(LinearLayout {
-                    first: axis(
+                PatternLayout::Linear(LinearLayout {
+                    second: Some(second),
+                    ..LinearLayout::new(axis(
                         Some(UnitVector3::X_AXIS),
                         2,
                         Dimension::Literal(Length::new(5.0).unwrap()),
-                    ),
-                    second: Some(second),
-                    seed_only: None,
+                    ))
                 }),
-                instances: PatternInstances::Implicit(vec![]),
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
-            };
+                PatternInstances::Implicit(vec![]),
+            );
             pattern(&ir, &mut lineage, &value, 2, &feature, "Pattern", true)
         };
         let mut placeholder = axis(None, 1, Dimension::Literal(Length::ZERO));
         placeholder.direction.inputs.push(ConstructionInput {
-            role: None,
-            reference: Some(InputReference::Picks(Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            })),
-            value: None,
-            reversed: None,
+            reference: Some(InputReference::Picks(Selection::new(
+                Anchor::Input,
+                Picks::Unread,
+            ))),
+            ..ConstructionInput::new()
         });
         assert!(write(placeholder).unwrap()["pattern"].get("dir2").is_none());
         assert!(write(axis(None, 1, pitch.clone())).is_err());
@@ -824,27 +822,26 @@ mod tests {
         };
         let feature = design::feature_id("Pattern");
         let mut write = |spacing, orientation| {
-            let value = Pattern {
-                seeds: PatternSeeds::Bodies {
+            let value = Pattern::new(
+                PatternSeeds::Bodies {
                     bodies: design::picked(PickTarget::FeatureResult(seed.clone())),
                     join: Some(false),
                 },
-                layout: PatternLayout::Circular(CircularLayout {
-                    axis: Construction::new(
-                        Vec::new(),
-                        Some(AxisValue {
-                            origin: FinitePoint3::ZERO,
-                            direction: UnitVector3::Z_AXIS,
-                        }),
-                    ),
-                    angular: PatternRun::new(spacing, None),
-                    radial: None,
+                PatternLayout::Circular(CircularLayout {
                     orientation,
+                    ..CircularLayout::new(
+                        Construction::new(
+                            Vec::new(),
+                            Some(AxisValue {
+                                origin: FinitePoint3::ZERO,
+                                direction: UnitVector3::Z_AXIS,
+                            }),
+                        ),
+                        PatternRun::new(spacing, None),
+                    )
                 }),
-                instances: PatternInstances::Implicit(vec![]),
-                native_options: std::collections::BTreeMap::new(),
-                source_settings: std::collections::BTreeMap::new(),
-            };
+                PatternInstances::Implicit(vec![]),
+            );
             pattern(&ir, &mut lineage, &value, 2, &feature, "Pattern", true)
                 .map(|record| record["pattern"]["angle"].clone())
         };
@@ -889,24 +886,24 @@ mod tests {
         let box_id = design::feature_id("Box1");
         let move_id = design::feature_id("CopyMove");
         let transform = TransformBodies {
-            bodies: design::picked(PickTarget::FeatureResult(box_id.clone())),
             mode: Some(TransformMode::Copy {
                 count: Some(Dimension::Literal(1)),
                 divisions: None,
             }),
-            transformation: Transformation {
-                steps: vec![TransformStep::Components {
-                    frame: None,
-                    delta: [
-                        Some(Dimension::Literal(Length::new(10.0).unwrap())),
-                        Some(Dimension::Literal(Length::ZERO)),
-                        Some(Dimension::Literal(Length::ZERO)),
-                    ],
-                }],
-                resolved: None,
-            },
-            native_options: std::collections::BTreeMap::new(),
-            source_settings: std::collections::BTreeMap::new(),
+            ..TransformBodies::new(
+                design::picked(PickTarget::FeatureResult(box_id.clone())),
+                Transformation {
+                    steps: vec![TransformStep::Components {
+                        frame: None,
+                        delta: [
+                            Some(Dimension::Literal(Length::new(10.0).unwrap())),
+                            Some(Dimension::Literal(Length::ZERO)),
+                            Some(Dimension::Literal(Length::ZERO)),
+                        ],
+                    }],
+                    ..Transformation::new()
+                },
+            )
         };
         let mut lineage = Lineage {
             active_bodies: vec!["Body1".into(), "Body2".into()],

@@ -102,23 +102,19 @@ impl CadIr {
                     rolled_back: entry.rolled_back,
                 }));
         }
-        let evaluations = design
-            .evaluations
-            .iter()
-            .map(|record| {
-                (
-                    record.id.clone(),
-                    Evaluation {
-                        scope: record.scope.clone(),
-                        of: record.of.clone(),
-                        base: record
-                            .content
-                            .as_ref()
-                            .map_or(StateBase::Empty, |content| content.base.clone()),
-                    },
-                )
-            })
-            .collect();
+        let mut evaluations = BTreeMap::new();
+        for record in &design.evaluations {
+            evaluations
+                .entry(record.id.clone())
+                .or_insert_with(|| Evaluation {
+                    scope: record.scope.clone(),
+                    of: record.of.clone(),
+                    base: record
+                        .content
+                        .as_ref()
+                        .map_or(StateBase::Empty, |content| content.base.clone()),
+                });
+        }
         Ok(DesignDependencies {
             history,
             graph,

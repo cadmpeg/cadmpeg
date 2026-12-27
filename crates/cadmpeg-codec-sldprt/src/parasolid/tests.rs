@@ -9,8 +9,8 @@ use crate::test_support::parasolid::parasolid_with_body;
 use crate::test_support::parasolid::triangle_body;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
+use cadmpeg_parasolid::stream::DescriptionKind;
 use cadmpeg_parasolid::test_support::parasolid::world_point;
-use cadmpeg_parasolid::xt::stream::DescriptionKind;
 use flate2::{write::ZlibEncoder, Compression};
 
 fn zlib_member(bytes: &[u8]) -> Vec<u8> {

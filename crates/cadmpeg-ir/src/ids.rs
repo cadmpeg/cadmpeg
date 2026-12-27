@@ -1227,9 +1227,7 @@ impl IdentityKeyTail {
         Self::percent_encode_slow(value)
     }
 
-    /// Whether [`Self::percent_encode`] escapes `character`.
-    #[must_use]
-    pub fn escapes(character: char) -> bool {
+    fn escapes(character: char) -> bool {
         matches!(character, ':' | '#' | '%' | '@') || character.is_whitespace()
     }
 

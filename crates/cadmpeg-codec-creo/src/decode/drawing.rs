@@ -112,11 +112,11 @@ pub(super) fn transfer_drawing(
         )?;
         ir.model.drawings.push(sheet_record);
         set_sheets.push(SetSheet {
-            sheet: sheet_id,
             number: sheet
                 .page_number
                 .filter(|&page| page > 0)
                 .and_then(|page| NonBlankString::new(page.to_string())),
+            ..SetSheet::new(sheet_id)
         });
     }
 

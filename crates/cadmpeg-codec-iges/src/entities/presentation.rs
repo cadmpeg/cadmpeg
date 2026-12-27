@@ -6,10 +6,14 @@ use super::properties::{attached_properties, attached_property, PropertyRead, Pr
 use super::{mirror_flag_valid, push_attributed_loss, vertical_text_flag_valid};
 use cadmpeg_ir::unknown::part::Cause;
 
-use crate::directory::{DirectoryEntry, Hierarchy, Subordinate, UseFlag};
+use crate::directory::{
+    negated_sequence, negated_target, negated_text_font, DirectoryEntry, Hierarchy, Subordinate,
+    UseFlag,
+};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, TokenValue, TrailingPointerAnalysis};
+use crate::profile::{color_definition_type, line_font_definition_type};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
@@ -60,27 +64,24 @@ fn push_presentation_loss(
     super::give_up(losses, entry, cause, presentation_note(entry, reason));
 }
 
+/// The decoded Definition Levels property whose sequence a level field states as
+/// its negative.
+fn definition_levels<'a>(
+    level: i64,
+    entries: &BTreeMap<u32, &'a DirectoryEntry>,
+    decoded: &BTreeSet<u32>,
+) -> Option<&'a DirectoryEntry> {
+    negated_target(level, entries).filter(|target| {
+        target.entity_type == 406 && target.form == 1 && decoded.contains(&target.sequence)
+    })
+}
+
 fn push_retained_presentation_loss(
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
     entry: &DirectoryEntry,
     reason: &str,
 ) {
     losses.push(presentation_note(entry, reason));
-}
-
-fn text_font_definition_pointer_valid(
-    value: i64,
-    entries: &BTreeMap<u32, &DirectoryEntry>,
-) -> bool {
-    value
-        .checked_neg()
-        .and_then(|value| u32::try_from(value).ok())
-        .is_some_and(|sequence| {
-            sequence % 2 == 1
-                && entries
-                    .get(&sequence)
-                    .is_some_and(|entry| entry.entity_type == 310 && entry.form == 0)
-        })
 }
 
 pub(super) fn general_note_font_valid_for_global_table(
@@ -106,7 +107,7 @@ pub(super) fn general_note_font_valid_for_global_table(
             )
         }
     };
-    standard || text_font_definition_pointer_valid(value, entries)
+    standard || negated_text_font(value, entries)
 }
 
 pub(super) fn new_general_note_font_valid(value: i64) -> bool {
@@ -117,8 +118,7 @@ pub(super) fn new_general_note_charset_valid(
     value: i64,
     entries: &BTreeMap<u32, &DirectoryEntry>,
 ) -> bool {
-    matches!(value, 1 | 1001 | 1002 | 1003 | 2001 | 3001)
-        || text_font_definition_pointer_valid(value, entries)
+    matches!(value, 1 | 1001 | 1002 | 1003 | 2001 | 3001) || negated_text_font(value, entries)
 }
 
 fn line_font_definition_directory_valid(entry: &DirectoryEntry, global_table: GlobalTable) -> bool {
@@ -200,15 +200,9 @@ fn text_font_definition(
     let supersedes = match record.value(3) {
         None | Some(TokenValue::Omitted) => None,
         Some(TokenValue::Integer(value)) if *value >= 0 => None,
-        Some(TokenValue::Integer(value)) => value
-            .checked_neg()
-            .and_then(|value| u32::try_from(value).ok())
-            .filter(|sequence| sequence % 2 == 1)
-            .filter(|sequence| {
-                entries
-                    .get(sequence)
-                    .is_some_and(|target| target.entity_type == 310 && target.form == 0)
-            }),
+        Some(TokenValue::Integer(value)) => {
+            negated_sequence(*value).filter(|_| negated_text_font(*value, entries))
+        }
         Some(TokenValue::Real(_) | TokenValue::String(_) | TokenValue::Unreadable(_)) => {
             return None
         }
@@ -375,7 +369,7 @@ pub(super) fn project(
 
     for entry in directory
         .iter()
-        .filter(|entry| entry.entity_type == 304 && matches!(entry.form, 1 | 2))
+        .filter(|entry| line_font_definition_type(entry.entity_type, entry.form))
     {
         let Some(record) = records.get(&entry.sequence).copied() else {
             push_retained_presentation_loss(&mut losses, entry, "Parameter Data record is missing");
@@ -390,15 +384,12 @@ pub(super) fn project(
             continue;
         }
         let valid = if entry.form == 1 {
-            let template = record
-                .integer(2)
-                .and_then(|value| u32::try_from(value).ok());
+            let template = super::pointer(record, 2);
             matches!(record.integer(1), Some(0 | 1))
                 && template.is_some_and(|sequence| {
-                    sequence % 2 == 1
-                        && entries
-                            .get(&sequence)
-                            .is_some_and(|target| target.entity_type == 308 && target.form == 0)
+                    entries
+                        .get(&sequence)
+                        .is_some_and(|target| target.entity_type == 308 && target.form == 0)
                 })
                 && record
                     .number(3)
@@ -438,7 +429,7 @@ pub(super) fn project(
 
     for entry in directory
         .iter()
-        .filter(|entry| entry.entity_type == 314 && entry.form == 0)
+        .filter(|entry| color_definition_type(entry.entity_type, entry.form))
     {
         let Some(record) = records.get(&entry.sequence).copied() else {
             push_presentation_loss(
@@ -548,12 +539,11 @@ pub(super) fn project(
         match value.cmp(&0) {
             std::cmp::Ordering::Greater => standard_color(value),
             std::cmp::Ordering::Less => {
-                let sequence = u32::try_from(value.checked_neg()?).ok()?;
-                let entry = entries.get(&sequence)?;
-                if entry.entity_type != 314 || entry.form != 0 {
+                let entry = negated_target(value, &entries)?;
+                if !color_definition_type(entry.entity_type, entry.form) {
                     return None;
                 }
-                defined.get(&sequence).copied()
+                defined.get(&entry.sequence).copied()
             }
             std::cmp::Ordering::Equal => None,
         }
@@ -565,10 +555,7 @@ pub(super) fn project(
         let id = if value > 0 {
             crate::ids::appearance_standard(&crate::ids::Stem::number(value))
         } else {
-            let Some(sequence) = value
-                .checked_neg()
-                .and_then(|value| u32::try_from(value).ok())
-            else {
+            let Some(sequence) = negated_sequence(value) else {
                 return Ok(None);
             };
             crate::ids::appearance_color(&crate::ids::Stem::directory(sequence))
@@ -597,13 +584,7 @@ pub(super) fn project(
             .filter(|level| *level < 0)
             .map(|level| (entry, level))
     }) {
-        let sequence = level.unsigned_abs();
-        if u32::try_from(sequence).ok().is_none_or(|sequence| {
-            !decoded.contains(&sequence)
-                || entries
-                    .get(&sequence)
-                    .is_none_or(|target| target.entity_type != 406 || target.form != 1)
-        }) {
+        if definition_levels(level, &entries, &decoded).is_none() {
             push_retained_presentation_loss(
                 &mut losses,
                 entry,
