@@ -1105,8 +1105,11 @@ fn point_surface_distance(
 
 #[cfg(test)]
 mod tests {
-    use super::{plane_plane_intersection, CurveSpan};
-    use cadmpeg_ir::geometry::analytic::PlaneSurface;
+    use super::{fit_from_pcurve, march_surface_intersection, plane_plane_intersection, CurveSpan};
+    use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+    use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
 
     /// Planes a few arc seconds apart still have an exact line, here far from
@@ -1129,5 +1132,153 @@ mod tests {
             assert!(pole.get().distance(at(y)) < 1.0e-6);
         }
         assert!(plane_plane_intersection(&plane(0.0), &plane(0.0), span).is_none());
+    }
+
+    fn cylinder(axis: Vector3, radius: f64) -> SurfaceGeometry {
+        let reference = Vector3::new(axis.y, axis.z, axis.x);
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(Point3::new(0.0, 0.0, 0.0), axis, reference, radius).unwrap(),
+        ))
+    }
+
+    /// The point at `angle` on the smaller of two crossing cylinders, on the
+    /// branch that lies on the larger one.
+    fn crossing(angle: f64, [small, large]: [f64; 2]) -> Point3 {
+        let (sin, cos) = angle.sin_cos();
+        let y = small * sin;
+        Point3::new(small * cos, y, (large * large - y * y).sqrt())
+    }
+
+    /// The largest distance of `curve` from the two crossing cylinders at the
+    /// given fractions of each span, span by span.
+    fn span_errors(
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        curve: &NurbsCurve,
+        [small, large]: [f64; 2],
+        fractions: &[f64],
+    ) -> Vec<f64> {
+        let mut knots = curve.knots().to_vec();
+        knots.dedup();
+        let solved = SolvedCurveGeometry::Nurbs(curve.clone());
+        knots
+            .windows(2)
+            .map(|span| {
+                fractions.iter().fold(0.0_f64, |worst, fraction| {
+                    let at = span[0] + (span[1] - span[0]) * fraction;
+                    let p = cadmpeg_ir::eval::decode::curve_point_solved(ctx, &solved, at)
+                        .unwrap()
+                        .get();
+                    worst
+                        .max((p.x.hypot(p.y) - small).abs())
+                        .max((p.y.hypot(p.z) - large).abs())
+                })
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_marched_curve_leaves_its_supports_at_the_far_end_no_more_than_at_the_near_end() {
+        let radii = [10.0, 10.5];
+        let supports = [
+            cylinder(Vector3::new(0.0, 0.0, 1.0), radii[0]),
+            cylinder(Vector3::new(1.0, 0.0, 0.0), radii[1]),
+        ];
+        let span = CurveSpan {
+            domain: [0.0, 1.0],
+            p_lo: crossing(0.2, radii),
+            p_hi: crossing(1.4, radii),
+            tol: 1.0e-3,
+        };
+        crate::test_support::with_service_context(&[], |ctx| {
+            let (curve, _) = march_surface_intersection(ctx, [&supports[0], &supports[1]], span)
+                .unwrap()
+                .expect("the march reaches the far end");
+            let errors = span_errors(ctx, &curve, radii, &[0.25, 1.0 / 3.0, 0.5, 0.75]);
+            let [.., before_last, last] = errors.as_slice() else {
+                panic!("more than one span")
+            };
+            assert!(
+                *last <= 4.0 * before_last,
+                "the last span bows by {last}, the one before by {before_last}"
+            );
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn the_residual_of_a_marched_curve_holds_between_the_middles_of_its_spans() {
+        let radii = [10.0, 10.05];
+        let supports = [
+            cylinder(Vector3::new(0.0, 0.0, 1.0), radii[0]),
+            cylinder(Vector3::new(1.0, 0.0, 0.0), radii[1]),
+        ];
+        crate::test_support::with_service_context(&[], |ctx| {
+            for [from, to] in [[0.2, 1.4], [1.0, 1.56], [0.1, 1.3]] {
+                let span = CurveSpan {
+                    domain: [0.0, 1.0],
+                    p_lo: crossing(from, radii),
+                    p_hi: crossing(to, radii),
+                    tol: 1.0e-3,
+                };
+                let (curve, residual) =
+                    march_surface_intersection(ctx, [&supports[0], &supports[1]], span)
+                        .unwrap()
+                        .expect("the march reaches the far end");
+                let worst = span_errors(ctx, &curve, radii, &[0.25, 0.5, 0.75])
+                    .into_iter()
+                    .fold(0.0_f64, f64::max);
+                assert!(
+                    worst <= residual * (1.0 + 1.0e-6) + 1.0e-12,
+                    "[{from}, {to}]: the curve leaves its supports by {worst}, not {residual}"
+                );
+            }
+        })
+        .unwrap();
+    }
+
+    /// The direction of the tangent that the intersection gives depends on the
+    /// order of the two supports; the fitted curve must not.
+    #[test]
+    fn a_pcurve_fit_does_not_depend_on_the_order_of_the_supports() {
+        let radii = [10.0, 14.0];
+        let supports = [
+            cylinder(Vector3::new(0.0, 0.0, 1.0), radii[0]),
+            cylinder(Vector3::new(1.0, 0.0, 0.0), radii[1]),
+        ];
+        let angles: Vec<f64> = (0..=16).map(|i| 0.2 + 0.05 * f64::from(i)).collect();
+        // The reference of the first cylinder is +y: its angle runs from there.
+        let points = angles
+            .iter()
+            .map(|&angle| {
+                let p = crossing(angle, radii);
+                let u = (-p.x).atan2(p.y);
+                cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, p.z)).unwrap()
+            })
+            .collect::<Vec<_>>();
+        let mut knots = vec![angles[0]];
+        knots.extend(&angles);
+        knots.push(angles[16]);
+        let pcurve = PcurveNurbs::new(1, knots, PcurveNurbsPoles::Polynomial { points }, false)
+            .expect("a polyline pcurve");
+        let span = CurveSpan {
+            domain: [angles[0], angles[16]],
+            p_lo: crossing(angles[0], radii),
+            p_hi: crossing(angles[16], radii),
+            tol: 1.0e-2,
+        };
+        crate::test_support::with_service_context(&[], |ctx| {
+            let residual = |pair: [&SurfaceGeometry; 2]| {
+                fit_from_pcurve(ctx, &supports[0], &pcurve, false, Some(pair), span)
+                    .unwrap()
+                    .expect("the pcurve gives a fit")
+                    .1
+            };
+            let [one, other] = [
+                residual([&supports[0], &supports[1]]),
+                residual([&supports[1], &supports[0]]),
+            ];
+            assert!(one.max(other) < 1.0e-3, "residuals {one} and {other}");
+        })
+        .unwrap();
     }
 }

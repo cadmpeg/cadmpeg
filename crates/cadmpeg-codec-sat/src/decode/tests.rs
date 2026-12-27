@@ -554,6 +554,28 @@ fn sat_encodings_admit_declared_and_actual_entities_once() {
     }
 }
 
+/// The entity count of a header is a statement of the file: the session charges
+/// the records that the decode builds.
+#[test]
+fn a_false_entity_count_in_a_header_does_not_refuse_the_stream() {
+    const FALSE_COUNT: u32 = 0x7fff_ffff;
+    let text = String::from_utf8(text_sphere_stream(1.0)).expect("ASCII sphere stream");
+    let mut streams = vec![text
+        .replacen(" 0 2 2 ", &format!(" 0 2 {FALSE_COUNT} "), 1)
+        .into_bytes()];
+    for (kind, count_at) in [(BinaryFixtureKind::Asm, 39), (BinaryFixtureKind::Acis, 23)] {
+        let mut bytes = binary_sphere_stream(kind);
+        assert_eq!(bytes[count_at..count_at + 4], 2_u32.to_le_bytes());
+        bytes[count_at..count_at + 4].copy_from_slice(&FALSE_COUNT.to_le_bytes());
+        streams.push(bytes);
+    }
+    for bytes in streams {
+        let decoded = decode_bytes(&bytes);
+        assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+        assert_eq!(sphere_radius(&decoded), 250.0);
+    }
+}
+
 #[test]
 fn sat_container_only_stops_before_entity_decode_for_all_encodings() {
     let mut options = cadmpeg_ir::codec::DecodeOptions {
