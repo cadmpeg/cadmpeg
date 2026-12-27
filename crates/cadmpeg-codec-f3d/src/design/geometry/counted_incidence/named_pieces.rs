@@ -26,6 +26,8 @@ use std::f64::consts::TAU;
 pub(in crate::design) enum Flags {
     WithLoop,
     LinesAgainst,
+    /// As `WithLoop`, for each of several entries that name one edge.
+    EachWithLoop,
 }
 
 pub(in crate::design) struct RegionLoops {
@@ -456,6 +458,53 @@ fn pieces_among(
     CurvePieces::of(curve, &cuts, tolerance)
 }
 
+/// The entries of `ring`, where a curve that the ring lists with all of its
+/// pieces has all the pieces that the other curves of the ring cut it into. A
+/// curve that left the ring can have cut it into others. `None` when a curve is
+/// not read.
+pub(in crate::design) fn members_of_whole_curves(
+    ring: &[(SketchEntityUse, [u32; 2])],
+    entities: &[SketchEntity],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+) -> Option<CountedMembers> {
+    if !ring
+        .len()
+        .checked_mul(ring.len())
+        .is_some_and(|count| work.arrangement.charge_by(count))
+    {
+        work.arrangement_skipped.set(true);
+        return None;
+    }
+    let curves = ring_curves(ring, entities, work)?;
+    let mut members = CountedMembers::new();
+    for (index, (curve, _)) in curves.iter().enumerate() {
+        let entries = ring
+            .iter()
+            .filter(|(use_, _)| &use_.entity == curve.id())
+            .cloned()
+            .collect::<Vec<_>>();
+        let (first, [_, count]) = entries.first()?.clone();
+        let mut ordinals = entries
+            .iter()
+            .map(|(_, [ordinal, _])| *ordinal)
+            .collect::<Vec<_>>();
+        ordinals.sort_unstable();
+        let whole = ordinals.into_iter().eq(1..=count)
+            && entries
+                .iter()
+                .all(|(use_, [_, other])| *other == count && use_.reversed == first.reversed);
+        if whole {
+            let partition = pieces_among(&curves, index, false, tolerance)?;
+            let pieces = u32::try_from(partition.ranges.len()).ok()?;
+            members.extend((1..=pieces).map(|ordinal| (first.clone(), [ordinal, pieces])));
+        } else {
+            members.extend(entries);
+        }
+    }
+    Some(members)
+}
+
 /// The pieces of the curve `index` of `curves`, and the direction in which an
 /// entry of `ring` names each one. `None` when the curve has another number of
 /// pieces than its entries count.
@@ -711,8 +760,11 @@ fn directed_loops(
                     edge.turn();
                 }
             }
+            if flags == Flags::EachWithLoop && walk.iter().any(|edge| edge.entries[1]) {
+                return None;
+            }
             for edge in walk.iter().filter(|edge| !edge.entries[0]) {
-                if flags == Flags::WithLoop
+                if flags != Flags::LinesAgainst
                     || !matches!(edge.segment()?, PlanarSegment::Line { .. })
                 {
                     return None;

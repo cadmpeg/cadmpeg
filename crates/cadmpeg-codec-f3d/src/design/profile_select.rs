@@ -2234,6 +2234,28 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
+        if stays_native(profile) {
+            let histories =
+                histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+            let (selected, assumptions) = resolution.profile_work.reading(|| {
+                absent_curves::beside_held_pieces(
+                    scope,
+                    curve_resolution,
+                    resolution.scoped(histories),
+                )
+            });
+            let selected =
+                selected?.map(|(selected, absent)| (ProfileRef::Planar(selected), absent));
+            if let Some((selected, absent)) = selected.filter(|(selected, _)| !unstated(selected)) {
+                resolution.profile_work.assume(assumptions);
+                *profile = selected;
+                *inferred = true;
+                losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(
+                    format!("Feature {feature_id} takes its profile from its stored rings without the curves {absent:?}, which its Sketch does not hold; the listed pieces of the other curves close each ring, and each of these curves is assumed to have run along them (DR-4294).{contradiction}")
+                ));
+            }
+        }
+
         if let Some(whole) = divide_loop_regions(profile, sketches, &resolution, fast)? {
             let own = own_ring_profile(
                 scope,
