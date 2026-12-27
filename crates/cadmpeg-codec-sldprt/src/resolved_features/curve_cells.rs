@@ -108,7 +108,7 @@ impl ArcTail {
 
 /// The identity word at `at`; `0` and `0xffffffff` are none.
 pub(super) fn identity(payload: &[u8], at: usize) -> Option<u32> {
-    View::u32_le_at(payload, at).filter(|identity| !matches!(identity, 0 | u32::MAX))
+    View::u32_le_at(payload, at).filter(|identity| !matches!(*identity, 0 | u32::MAX))
 }
 
 /// Whether the record repeats its identity word at `at` in the next word.

@@ -59,6 +59,7 @@ use cadmpeg_ir::design::ids::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(super) const RELATION_PARAMETER_ID_PROPERTY: &str = "sldprt_relation_id";
@@ -1439,12 +1440,14 @@ pub(crate) fn project_relation_solved_point_geometry(
     nodes: &[Node],
     parameters: &[Parameter],
     lanes: &[FeatureInputLane],
+    losses: &mut Vec<LossNote>,
 ) -> Result<(), cadmpeg_core::CodecError> {
     let placement = MarkerPlacement::new(nodes, sketches, entities, lanes);
     let values = RelationValues::new(None, nodes, parameters, lanes);
     let loci_by_marker = profile_loci_by_marker(ctx, nodes, sketches, entities, lanes)?;
 
     for lane in lanes {
+        let mut solved_points = HashMap::new();
         for relation in &lane.relation_instances {
             let feature = relation.feature_ref.as_str();
             let Some(family) = PointPointDistanceFamily::of(relation.family) else {
@@ -1468,7 +1471,12 @@ pub(crate) fn project_relation_solved_point_geometry(
                 (!refs.any(|drawn| drawn == geometry_ref)).then_some(geometry_ref)
             };
             if relation_uses_solver_points(relation) {
-                let coordinates_by_index = inferred_point_coordinates_by_index(ctx, lane, feature)?;
+                let coordinates_by_index = match solved_points.entry(feature) {
+                    Entry::Occupied(solved) => solved.into_mut(),
+                    Entry::Vacant(unsolved) => unsolved.insert(
+                        inferred_point_coordinates_by_index(ctx, lane, feature, losses)?,
+                    ),
+                };
                 let mut places = Vec::new();
                 let complete = relation
                     .operands
@@ -3075,6 +3083,7 @@ mod relation_geometry_tests {
             std::slice::from_ref(&feature),
             std::slice::from_ref(&parameter),
             std::slice::from_ref(&lane),
+            &mut Vec::new(),
         )
         .unwrap();
 

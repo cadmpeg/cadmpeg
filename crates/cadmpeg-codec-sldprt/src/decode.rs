@@ -3338,6 +3338,7 @@ fn build_ir(
             &read.nodes,
             &read.parameters,
             sketch_lanes,
+            &mut pmi_losses,
         )?;
         let crate::resolved_features::profiles::Finalized {
             unbound_readings,

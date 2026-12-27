@@ -1063,7 +1063,10 @@ pub(super) fn coordinate_roster_curve_endpoint_markers_at<'a>(
                         } else {
                             index
                         };
-                        coordinates.get(index).copied().filter(is_placed_locus)
+                        coordinates
+                            .get(index)
+                            .copied()
+                            .filter(|marker| is_placed_locus(marker))
                     };
                     let (Some(first), Some(second)) =
                         (endpoint(endpoint_offset), endpoint(endpoint_offset + 2))
@@ -1198,7 +1201,7 @@ fn compact_complete_marker_roster_endpoints<'a>(
         let [first, second] = pair?;
         [first, second]
             .iter()
-            .all(is_placed_locus)
+            .all(|marker| is_placed_locus(marker))
             .then_some([first, second])
     }));
     let Some(endpoints) = candidates else {
@@ -1518,7 +1521,7 @@ fn same_index_radius_relation_curve_endpoint_markers<'a>(
             markers_by_id
                 .get(link.entity_ref.as_str())
                 .copied()
-                .filter(is_placed_point)
+                .filter(|marker| is_placed_point(marker))
         });
         let [Some(first), Some(second)] = pair else {
             return None;
@@ -1698,11 +1701,16 @@ pub(super) fn inferred_point_coordinates_by_index(
         match point_distance_component_has_solution(ctx, component, &domains, &neighbors)? {
             Some(true) => result.extend(solved),
             Some(false) => {}
-            None => losses.push(SldprtLossCode::SketchPointSolverWorkCapped.note(format!(
-                "feature {feature}: the search for the points that its distances place reached \
-                 {POINT_SOLVER_STEPS} steps; {} points stay without coordinates",
-                solved.len()
-            ))),
+            None => {
+                let note = SldprtLossCode::SketchPointSolverWorkCapped.note(format!(
+                    "feature {feature}: the search for the points that its distances place reached \
+                     {POINT_SOLVER_STEPS} steps; {} points stay without coordinates",
+                    solved.len()
+                ));
+                if !losses.contains(&note) {
+                    losses.push(note);
+                }
+            }
         }
     }
     Ok(result)

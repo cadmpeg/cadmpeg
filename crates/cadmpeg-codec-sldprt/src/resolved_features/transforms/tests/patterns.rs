@@ -312,6 +312,7 @@ fn reused_point_handle_gets_one_solved_locus_per_dimension_relation() {
         std::slice::from_ref(&feature),
         &parameters,
         std::slice::from_ref(&lane),
+        &mut Vec::new(),
     )
     .unwrap();
 
