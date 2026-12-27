@@ -17,15 +17,15 @@ use fillet::HistoricalBinding;
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RecipeOperandFrame {
-    pub(crate) chain: RecordFrameChain,
-    pub(crate) recipe_index_delta: u32,
-    pub(crate) recipe_record_byte_offset: u64,
-    pub(crate) next_byte_offset: u64,
+pub(super) struct RecipeOperandFrame {
+    chain: RecordFrameChain,
+    recipe_index_delta: u32,
+    recipe_record_byte_offset: u64,
+    next_byte_offset: u64,
 }
 
 impl RecipeOperandFrame {
-    pub(crate) fn try_new(
+    pub(super) fn try_new(
         record_index: u32,
         byte_offset: u64,
         recipe_index_delta: u32,
@@ -41,27 +41,27 @@ impl RecipeOperandFrame {
         })
     }
 
-    pub(crate) fn record_index(&self) -> u32 {
+    pub(super) fn record_index(&self) -> u32 {
         self.chain.index(0)
     }
 
-    pub(crate) fn byte_offset(&self) -> u64 {
+    pub(super) fn byte_offset(&self) -> u64 {
         self.chain.offset(0)
     }
 
-    pub(crate) fn recipe_record_index(&self) -> u32 {
+    pub(super) fn recipe_record_index(&self) -> u32 {
         self.chain.index(self.recipe_index_delta)
     }
 
-    pub(crate) fn recipe_record_byte_offset(&self) -> u64 {
+    pub(super) fn recipe_record_byte_offset(&self) -> u64 {
         self.recipe_record_byte_offset
     }
 
-    pub(crate) fn recipe_prefix_offset(&self) -> u64 {
+    pub(super) fn recipe_prefix_offset(&self) -> u64 {
         self.recipe_record_byte_offset + 11
     }
 
-    pub(crate) fn next_byte_offset(&self) -> u64 {
+    pub(super) fn next_byte_offset(&self) -> u64 {
         self.next_byte_offset
     }
 }
