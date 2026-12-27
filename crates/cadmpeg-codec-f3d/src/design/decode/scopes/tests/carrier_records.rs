@@ -2,7 +2,7 @@
 //! Records of a real save whose own references are spelled or repeated in
 //! another way: a point-direction carrier and an occurrence paste.
 
-use super::super::{occurrence_transfer, silhouette_split};
+use super::super::{occurrence_transfer, parameter_scope, silhouette_split};
 use crate::design::decode::meta::stream_types_by_entity;
 use crate::design::test_support::indexed_record_offsets_for_test;
 use crate::test_support::native_fixture::{decode_full, f3d_native};
@@ -273,4 +273,38 @@ fn a_cut_paste_reads_a_removal_that_its_item_tail_ends() {
         (intended, read(&trailed, &moved(&scope, paired, 3))),
         (Some(source_owner.component), (None, None))
     );
+}
+
+#[test]
+fn a_class_tag_inside_another_record_is_no_unread_feature() {
+    const UNREGISTERED: u32 = 0x00fe_dcba;
+    let (mut bytes, native) = save(include_bytes!(
+        "../../../../../../../corpus/f3d/stitch_closed_box.f3d"
+    ));
+    let stitch = scope_of_kind(&native, "SurfaceStitch");
+    let types = stream_types_by_entity(&native.design_types, DESIGN);
+    let start = usize::try_from(stitch.byte_offset()).unwrap();
+    let tag = bytes[start..start + 7].to_vec();
+    for _ in 0..2 {
+        bytes.extend(&tag);
+        bytes.extend(UNREGISTERED.to_le_bytes());
+        bytes.extend([0; 21]);
+    }
+    let records = indexed_record_offsets_for_test(&bytes);
+    let headers = parameter_scope::parameter_scope_candidate_headers(&bytes, &records).unwrap();
+    assert!(headers.iter().any(|header| {
+        header.record_index == UNREGISTERED && header.class_tag == stitch.class_tag
+    }));
+    let unread = |scopes: &[DesignParameterScope]| {
+        parameter_scope::records_without_scope(&bytes, &records, &headers, &types, scopes, DESIGN)
+            .len()
+    };
+    let scopes = &native.design_parameter_scopes;
+    assert_eq!(unread(scopes), 0);
+    let without_stitch = scopes
+        .iter()
+        .filter(|scope| scope.record_index != stitch.record_index)
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(unread(&without_stitch), 1);
 }

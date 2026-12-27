@@ -107,7 +107,6 @@ use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
 use cadmpeg_f3d_native::ids;
 use cadmpeg_f3d_native::ids::native_stream;
-use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::scope_layout::{
     fixed_tail_previous_history_offset, parameter_scope_tail_length_is_valid, sole,
     typed_scope_previous_history_offset, OptionalTailReference, OrdinaryRigidGroupTail,
@@ -513,7 +512,7 @@ fn read_streams(
                 bytes,
                 &records,
                 &headers,
-                &class_types,
+                &stream_types,
                 &out[stream_scope_start..],
                 &entry.name,
             ));
@@ -527,13 +526,15 @@ fn read_streams(
     })
 }
 
-/// One loss for each feature type with records that have no admitted scope. A
-/// rigid-group frame that is kept as undecoded is reported there.
-fn records_without_scope(
+/// One loss for each feature type with records that have no admitted scope. The
+/// type table of the stream gives the type, because tables inside other records
+/// store class tags in the form of a record header. A rigid-group frame that is
+/// kept as undecoded is reported there.
+pub(super) fn records_without_scope(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     headers: &[RecordFrame],
-    class_types: &HashMap<u32, &SegmentType>,
+    types: &crate::design::decode::meta::StreamTypes<'_>,
     scopes: &[DesignParameterScope],
     stream: &str,
 ) -> Vec<LossNote> {
@@ -543,10 +544,7 @@ fn records_without_scope(
         .collect::<HashSet<_>>();
     let mut unread = BTreeMap::<_, BTreeSet<u32>>::new();
     for header in headers {
-        let Some(guid) = class_types
-            .get(&header.class_tag.code())
-            .map(|row| row.type_guid.as_str())
-        else {
+        let Some((guid, _)) = types.get(u64::from(header.record_index)) else {
             continue;
         };
         let family = match family::from_type_guid(guid) {
