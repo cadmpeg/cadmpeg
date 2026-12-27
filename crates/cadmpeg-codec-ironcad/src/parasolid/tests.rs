@@ -5,6 +5,7 @@ use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_parasolid::test_support::xt_nodes::XtNodes;
 
 use super::{transmit, TransmitGeometry};
+use crate::loss::IronCadLossCode;
 
 /// A sheet body of one face on a spindle torus of major radius 3 mm and minor
 /// radius 5 mm, whose one boundary vertex lies at `point`, in metres.
@@ -43,5 +44,35 @@ fn outer_and_inner_spindle_faces_select_their_sheet() {
             construction.definition(),
             ProceduralSurfaceDefinition::DegenerateTorus { select_outer } if *select_outer == outer
         ));
+    }
+}
+
+#[test]
+fn a_boundary_off_both_spindle_sheets_is_assumed_or_unresolved() {
+    for (point, sheets, code) in [
+        (
+            [0.0081, 0.0, 0.0],
+            1,
+            IronCadLossCode::SurfaceTorusSheetAssumed,
+        ),
+        (
+            [0.005, 0.0, 0.0],
+            0,
+            IronCadLossCode::SurfaceTorusSheetUnresolved,
+        ),
+    ] {
+        let decoded = spindle_face(point);
+        assert_eq!(decoded.geometry.procedural_surfaces.len(), sheets);
+        let kind = code.note("").code;
+        assert_eq!(
+            decoded
+                .losses
+                .iter()
+                .filter(|loss| loss.code == kind)
+                .count(),
+            1,
+            "{:?}",
+            decoded.losses
+        );
     }
 }
