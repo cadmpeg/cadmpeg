@@ -8056,7 +8056,7 @@ fn sole_chain<P: Copy + Into<[f64; N]>, const N: usize>(
         .chunks_exact(2)
         .map(|ends| [ends[0], ends[1]])
         .collect();
-    sole(chains(&ends)).filter(|chain| !matches!(chain, Chain::Branched(_)))
+    sole(chains(&ends).into_iter()).filter(|chain| !matches!(chain, Chain::Branched(_)))
 }
 
 fn section_owner(

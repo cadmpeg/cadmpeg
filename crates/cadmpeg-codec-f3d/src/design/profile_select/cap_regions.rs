@@ -36,13 +36,12 @@ pub(super) mod spatial;
 
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::SketchProfileBoundaryUse;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use std::f64::consts::TAU;
 
-use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::planar::circle;
 use cadmpeg_ir::math::planar::segment::{on_circle, point_chord_distance, PlanarSegment};
@@ -58,8 +57,9 @@ use crate::design::geometry::{
 };
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::{sole_owners, KeyedRows, Several};
+use cadmpeg_f3d_native::history_records::states::unique_history_state;
 use cadmpeg_f3d_native::history_records::{
-    AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
+    AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis,
     AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalEdgeSample,
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalTopology,
     AsmHistoricalTransition, AsmHistory,

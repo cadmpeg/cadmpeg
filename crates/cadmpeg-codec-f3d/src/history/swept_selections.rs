@@ -65,20 +65,20 @@ enum StagedProfile {
     Regions { sketch: SketchId, count: usize },
 }
 
-pub(crate) fn read(
-    (extrusions, targets): (&[Extrusion<'_>], &Targets),
-    revolutions: &[Revolution<'_>],
-    sources: &Sources<'_>,
+pub(crate) fn read<'a>(
+    (extrusions, targets): (&'a [Extrusion<'a>], &Targets),
+    revolutions: &'a [Revolution<'a>],
+    sources: &'a Sources<'a>,
 ) -> Selected {
     let mut selected = Selected::default();
     let mut sketches = FastMap::default();
     for sketch in sources.sketches {
         sketches.entry(&sketch.id).or_insert(sketch);
     }
-    let mut pending = Vec::<PendingRegion<'_>>::new();
+    let mut pending = Vec::<PendingRegion<'a>>::new();
     let total = extrusions.len() + revolutions.len();
     let mut staged = Vec::with_capacity(total);
-    let mut stage = |profile: &ProfileRef| match profile.planar() {
+    let mut stage = |profile: &'a ProfileRef| match profile.planar() {
         Some(planar) => profile_staged(planar, sources, &sketches, &mut pending),
         None => spatial_profile_curves(profile, sources.spatial_sketches).map(StagedProfile::Ready),
     };

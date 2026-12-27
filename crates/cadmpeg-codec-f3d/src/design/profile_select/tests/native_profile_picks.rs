@@ -4,7 +4,7 @@
 
 use super::super::{
     bind_face_source_profiles, bind_loft_and_revolve_sketch_selections, BoundSketchSelections,
-    SketchProfileResolution,
+    EntitySelectionPathResolution, SketchProfileResolution,
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};

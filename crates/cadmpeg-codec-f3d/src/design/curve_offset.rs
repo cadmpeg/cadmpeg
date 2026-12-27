@@ -9,7 +9,7 @@ use cadmpeg_ir::design::sketch_measure::Shape;
 use cadmpeg_ir::eval::sketch_offset::EndFrames;
 use cadmpeg_ir::math::planar::segment::angle_in_sweep;
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use std::collections::HashSet;
 use std::f64::consts::FRAC_PI_2;
 

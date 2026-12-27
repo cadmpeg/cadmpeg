@@ -13,8 +13,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f64::consts::TAU;
 
 use super::{
-    bind_one_extrude_profile_selection_indexed, sole_member_curve, ExtrudeBindInputs,
-    ExtrudeProfileResolution, SketchCurveSelectionResolution,
+    bind_one_extrude_profile_selection_indexed, sole_member_curve, EntitySelectionPathResolution,
+    ExtrudeBindInputs, ExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::placement_vector;

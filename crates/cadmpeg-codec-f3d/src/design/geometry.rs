@@ -729,14 +729,15 @@ impl ProfileGeometryWork {
             return hit;
         }
         let built = compute().into();
-        Arc::clone(
+        let samples = Arc::clone(
             shared
                 .refined_samples
                 .write()
                 .unwrap_or_else(PoisonError::into_inner)
                 .entry(key)
                 .or_insert(built),
-        )
+        );
+        samples
     }
 
     fn arrangement_faces(
