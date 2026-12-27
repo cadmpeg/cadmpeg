@@ -12,7 +12,7 @@ use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{
-    Anchor, DefinitionRef, Members, PickContext, PickTarget, Picked, Picks, Selection, Witness,
+    Anchor, Members, PickContext, PickTarget, Picked, Picks, Selection, Witness,
 };
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::document::Model;
@@ -167,6 +167,9 @@ fn collect_occurrence_paths(
                 .filter(|(owner_stream, _)| *owner_stream == stream)
                 .map(|(_, index)| index)
         });
+        if !owners.complete {
+            continue;
+        }
         let mut chain = vec![target];
         chain.extend(owners.records);
         chain.reverse();
@@ -327,14 +330,23 @@ pub(super) fn project_feature(
         }
     };
 
+    let (pick_owner, context_owner) = relationship_context(
+        feature.component.as_ref(),
+        owner,
+        &relationship.operands,
+        stream,
+        places,
+        inputs,
+    );
     let mut build_connector = |lane: usize| {
         connector(
             &constraint.sides[lane],
             &relationship.operands[lane],
             &ConnectorSite {
                 stream,
+                pick_owner,
+                context_owner,
                 owner,
-                component: feature.component.as_ref(),
                 feature_id: &feature.id,
                 places,
                 inputs,
@@ -385,8 +397,9 @@ pub(super) fn project_feature(
 
 struct ConnectorSite<'a> {
     stream: &'a str,
+    pick_owner: &'a ProductDefinitionId,
+    context_owner: Option<&'a ProductDefinitionId>,
     owner: &'a ProductDefinitionId,
-    component: Option<&'a ProductDefinitionId>,
     feature_id: &'a FeatureId,
     places: &'a Places<'a>,
     inputs: &'a GeometricInputs<'a>,
@@ -401,14 +414,7 @@ fn connector(
     let context = if operand.occurrence_path.is_empty() {
         None
     } else {
-        match resolve_context(
-            operand,
-            site.stream,
-            site.owner,
-            site.component,
-            site.places,
-            site.inputs,
-        ) {
+        match resolve_context(operand, site) {
             Some(ctx) => Some(ctx),
             None => {
                 losses.push(F3dLossCode::AssemblyOperandDescentUnresolved.note(format!(
@@ -445,33 +451,49 @@ fn connector(
     )))
 }
 
-fn resolve_context(
-    operand: &DesignGeometricOperand,
+fn relationship_context<'a>(
+    component: Option<&'a ProductDefinitionId>,
+    owner: &'a ProductDefinitionId,
+    operands: &[DesignGeometricOperand; 2],
     stream: &str,
-    owner: &ProductDefinitionId,
-    component: Option<&ProductDefinitionId>,
     places: &Places<'_>,
     inputs: &GeometricInputs<'_>,
-) -> Option<PickContext> {
-    let occurrence = inputs
-        .occurrences
-        .get(&(stream.to_owned(), operand.occurrence_path.clone()))?
-        .as_ref()?;
-    match component.filter(|comp| *comp != owner) {
-        Some(comp) => {
-            if let Some(path) = places.path(occurrence, comp) {
-                Some(PickContext::Occurrence(path))
-            } else {
-                let target = places.path(occurrence, owner)?;
-                Some(PickContext::InContext {
-                    assembly: DefinitionRef::new(owner.clone()),
-                    own: places.placement(comp, owner).ok().flatten(),
-                    target: Some(target),
-                })
-            }
+) -> (&'a ProductDefinitionId, Option<&'a ProductDefinitionId>) {
+    let Some(comp) = component.filter(|comp| *comp != owner) else {
+        return (owner, None);
+    };
+    let all_local = operands.iter().all(|operand| {
+        if operand.occurrence_path.is_empty() {
+            return true;
         }
-        None => places.path(occurrence, owner).map(PickContext::Occurrence),
+        let Some(occurrence) = inputs
+            .occurrences
+            .get(&(stream.to_owned(), operand.occurrence_path.clone()))
+            .and_then(Option::as_ref)
+        else {
+            return true;
+        };
+        places.path(occurrence, comp).is_some()
+    });
+    if all_local {
+        (comp, None)
+    } else {
+        (owner, Some(comp))
     }
+}
+
+fn resolve_context(
+    operand: &DesignGeometricOperand,
+    site: &ConnectorSite<'_>,
+) -> Option<PickContext> {
+    let occurrence = site
+        .inputs
+        .occurrences
+        .get(&(site.stream.to_owned(), operand.occurrence_path.clone()))?
+        .as_ref()?;
+    let path = site.places.path(occurrence, site.pick_owner)?;
+    site.places
+        .pick_context(site.pick_owner, site.context_owner, Some(path))
 }
 
 fn populate_multi_constraint_options(

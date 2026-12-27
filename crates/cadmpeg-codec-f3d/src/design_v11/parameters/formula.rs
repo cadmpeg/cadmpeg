@@ -53,14 +53,11 @@ impl<'a> Vocabulary<'a> {
 
     pub(crate) fn insert(&mut self, name: &'a str, parameter: &'a DesignParameter) {
         self.records.insert(&parameter.id, parameter);
-        self.names
-            .entry((&parameter.scope, stream(parameter), name))
-            .and_modify(|id| {
-                if *id != Some(&parameter.id) {
-                    *id = None;
-                }
-            })
-            .or_insert(Some(&parameter.id));
+        cadmpeg_core::collections::insert_consistent(
+            &mut self.names,
+            (&parameter.scope, stream(parameter), name),
+            &parameter.id,
+        );
     }
 
     pub(crate) fn resolve(

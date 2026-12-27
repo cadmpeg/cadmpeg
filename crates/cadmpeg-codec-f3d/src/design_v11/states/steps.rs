@@ -531,7 +531,7 @@ impl Sink for Stepper<'_, '_> {
     }
 
     fn head_snapshot(&mut self, snapshot: InitialHeadSnapshot) {
-        self.differs = !snapshot_ids(&snapshot.rows)
+        self.differs = !super::sorted_topology_ids(&snapshot.rows)
             .into_iter()
             .eq(self.current.ids_in(self.space));
         let (versions, sparse) = Versions::new_sparse_snapshot(&snapshot.rows, self.current);
@@ -997,17 +997,15 @@ impl<'c, 'r> Stepper<'c, 'r> {
     }
 }
 
-fn snapshot_ids(snapshot: &RowSnapshot) -> Vec<&str> {
-    let mut found = Vec::new();
-    macro_rules! collect {
-        ($($field:ident $arm:ident),*) => {
-            $(found.extend(snapshot.arenas.$field.values().map(|r| r.record_identity()));)*
-        };
+impl<'a> super::TopologyIdView<'a> for &'a RowSnapshot {
+    fn for_each_id(self, mut f: impl FnMut(&'a str)) {
+        macro_rules! run {
+            ($($field:ident $arm:ident),*) => {
+                $(for record in self.arenas.$field.values() { f(record.record_identity()); })*
+            };
+        }
+        topology_arenas!(run);
     }
-    topology_arenas!(collect);
-    found.sort_unstable();
-    found.dedup();
-    found
 }
 
 fn apply_named_delta_compact(

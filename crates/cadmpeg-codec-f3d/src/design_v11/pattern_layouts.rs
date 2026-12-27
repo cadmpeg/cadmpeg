@@ -89,6 +89,99 @@ pub(super) fn seeds(source: &mut Source<'_>) -> PatternSeeds {
 }
 
 /// The scopes that the members of `group` name by a compact identity.
+pub(super) struct PatternProjection<'a, K, P, C> {
+    pub(super) is_component_pattern: bool,
+    pub(super) missing_component_sides: bool,
+    pub(super) missing_geometry_sides: bool,
+    pub(super) compute_option: Option<u32>,
+    pub(super) suppressed: Option<&'a [u32]>,
+    pub(super) component_run: Option<&'a DesignComponentPatternRun>,
+    pub(super) key_to_index: K,
+    pub(super) component_index: P,
+    pub(super) seed_conflict: Option<C>,
+    pub(super) symmetric_assumption: Option<&'static str>,
+}
+
+fn check_suppressed_in_run(
+    run: Option<&DesignComponentPatternRun>,
+    suppressed: Option<&[u32]>,
+    source: &mut Source<'_>,
+) {
+    let held = |key: &u32| run.is_some_and(|run| run.instances.iter().any(|i| i.key == *key));
+    if suppressed.is_some_and(|keys| keys.iter().any(held)) {
+        source.unstated("a suppressed instance");
+    }
+}
+
+pub(super) fn project_pattern_operation<K, P, C>(
+    layout: PatternLayout,
+    payload: PatternProjection<'_, K, P, C>,
+    source: &mut Source<'_>,
+) -> FeatureOperation
+where
+    K: Fn(u32) -> Option<InstanceIndex>,
+    P: Fn(u32) -> Option<InstanceIndex>,
+    C: FnOnce(u32) -> Option<String>,
+{
+    let mut native_options = NativeOptions::new();
+    if payload.is_component_pattern {
+        if let Some(option) = payload.compute_option {
+            insert_compute_option(&mut native_options, option);
+        } else if payload.missing_component_sides {
+            source.unstated("the sides of the runs");
+        }
+        check_suppressed_in_run(payload.component_run, payload.suppressed, source);
+        let instances = super::place::instances(payload.component_index, source);
+        return super::place::pattern(layout, instances, native_options, source);
+    }
+    let mut seeds = seeds(source);
+    let mut instances = Vec::new();
+    let mut source_settings = NativeOptions::new();
+    if let Some(check) = payload.seed_conflict {
+        if let Some(message) = check(seed_kind(&seeds)) {
+            source.assume(F3dLossCode::FeaturePatternPayloadSeedUnconfirmed, message);
+        }
+    }
+    if let Some(option) = payload.compute_option {
+        state_compute_option(
+            option,
+            &mut seeds,
+            [&mut native_options, &mut source_settings],
+            source,
+        );
+    }
+    if let Some(keys) = payload.suppressed {
+        for &key in keys {
+            match (payload.key_to_index)(key) {
+                Some(index) => instances.push(InstanceOverride {
+                    index,
+                    change: InstanceChange::Skipped,
+                }),
+                None => source.unstated("a suppressed instance"),
+            }
+        }
+        if let Some(message) = payload
+            .symmetric_assumption
+            .filter(|_| !instances.is_empty())
+        {
+            source.assume(F3dLossCode::FeatureCircularPatternControlsAssumed, message);
+        }
+    }
+    if payload.missing_geometry_sides {
+        source.unstated("the sides of the runs");
+    }
+    let mut operation = pattern(seeds, layout, instances, native_options);
+    if let FeatureOperation::Pattern(pattern) = &mut operation {
+        pattern.source_settings = source_settings;
+    }
+    operation
+}
+
+fn compact_seed_identity(member: u32, source: &Source<'_>) -> Option<i64> {
+    let operand = source.read.entity(source.scope, member)?;
+    i64::try_from(operand.compact_identity()?).ok()
+}
+
 fn named_seeds<'a>(
     group: &DesignConstructionOperandGroup,
     source: &Source<'a>,
@@ -97,8 +190,8 @@ fn named_seeds<'a>(
         .members()
         .iter()
         .filter_map(|member| {
-            let operand = source.read.entity(source.scope, member.value)?;
-            seed_scope(u32::try_from(operand.compact_identity()?).ok()?, source)
+            let identity = compact_seed_identity(member.value, source)?;
+            seed_scope(u32::try_from(identity).ok()?, source)
                 .filter(|seed| seed.history_state_id().is_some())
         })
         .collect()
@@ -237,47 +330,50 @@ pub(super) fn circular(
     if let Some(run) = source.scope.component_pattern.as_ref() {
         return Some(circular_components(stored, run, source));
     }
-    let mut instances = Vec::new();
-    let mut native_options = NativeOptions::new();
-    let mut source_settings = NativeOptions::new();
-    let (seeds, layout) = match stored {
-        Some(stored) => {
-            let mut seeds = seeds(source);
-            let conflicts = stored
-                .seed_kind
-                .map(|stored| seed_kind_conflicts(stored, Some(seed_kind(&seeds))))
-                .filter(|conflicts| !conflicts.is_empty());
-            if let Some(conflicts) = conflicts {
-                source.assume(
-                    F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
-                    format_args!(
-                        "the seeds are those of the operand groups, and the pattern payload {}",
-                        conflicts.join(", and ")
-                    ),
-                );
-            }
-            if let Some(option) = stored.compute_option {
-                state_compute_option(
-                    option.value,
-                    &mut seeds,
-                    [&mut native_options, &mut source_settings],
-                    source,
-                );
-            }
-            (seeds, circle(stored, &[], &mut instances, source))
-        }
-        None => (read_seeds(source)?, unread_circle(source)),
+    let Some(stored) = stored else {
+        let seeds = read_seeds(source)?;
+        let layout = unread_circle(source);
+        return Some(pattern(
+            seeds,
+            PatternLayout::Circular(layout),
+            Vec::new(),
+            NativeOptions::new(),
+        ));
     };
-    let mut operation = pattern(
-        seeds,
-        PatternLayout::Circular(layout),
-        instances,
-        native_options,
-    );
-    if let FeatureOperation::Pattern(pattern) = &mut operation {
-        pattern.source_settings = source_settings;
-    }
-    Some(operation)
+    let layout = PatternLayout::Circular(circle(stored, &[], source));
+    let symmetric_assumption = stored
+        .symmetric
+        .as_ref()
+        .is_some_and(|s| s.value)
+        .then_some(
+            "the keys of the suppressed instances are assumed to alternate between the two sides of the seed (DR-925)",
+        );
+    Some(project_pattern_operation(
+        layout,
+        PatternProjection {
+            is_component_pattern: false,
+            missing_component_sides: false,
+            missing_geometry_sides: false,
+            compute_option: stored.compute_option.map(|option| option.value),
+            suppressed: stored.suppressed.as_ref().map(|s| s.value.as_slice()),
+            component_run: None,
+            key_to_index: |key| keyed_step(stored, key),
+            component_index: |_| None,
+            seed_conflict: stored.seed_kind.map(|kind| {
+                move |resolved_kind: u32| {
+                    let conflicts = seed_kind_conflicts(kind, Some(resolved_kind));
+                    (!conflicts.is_empty()).then(|| {
+                        format!(
+                            "the seeds are those of the operand groups, and the pattern payload {}",
+                            conflicts.join(", and ")
+                        )
+                    })
+                }
+            }),
+            symmetric_assumption,
+        },
+        source,
+    ))
 }
 
 fn unread_circle(source: &mut Source<'_>) -> CircularLayout {
@@ -300,22 +396,26 @@ fn circular_components(
     run: &DesignComponentPatternRun,
     source: &mut Source<'_>,
 ) -> FeatureOperation {
-    let mut skipped = Vec::new();
     let instances =
         super::place::instances(|position| keyed_step(stored?, run.key(position)?), source);
     let layout = match stored {
-        Some(stored) => circle(stored, &instances, &mut skipped, source),
+        Some(stored) => circle(stored, &instances, source),
         None => unread_circle(source),
     };
-    let held = |key: &u32| run.instances.iter().any(|instance| instance.key == *key);
-    let suppressed = stored.and_then(|stored| stored.suppressed.as_ref());
-    if suppressed.is_some_and(|keys| keys.value.iter().any(held)) {
-        source.unstated("a suppressed instance");
-    }
+    let suppressed = stored
+        .and_then(|stored| stored.suppressed.as_ref())
+        .map(|s| s.value.as_slice());
+    check_suppressed_in_run(Some(run), suppressed, source);
+    let has_skipped = stored.is_some_and(|stored| {
+        stored
+            .suppressed
+            .as_ref()
+            .is_some_and(|s| s.value.iter().any(|&key| keyed_step(stored, key).is_some()))
+    });
     let symmetric = stored
         .and_then(|stored| stored.symmetric.as_ref())
         .is_some_and(|symmetric| symmetric.value);
-    if symmetric && skipped.is_empty() && !instances.is_empty() {
+    if symmetric && !has_skipped && !instances.is_empty() {
         source.assume(
             F3dLossCode::FeatureCircularPatternControlsAssumed,
             "the keys of the instances are assumed to alternate between the two sides of the seed (DR-925)",
@@ -637,7 +737,6 @@ fn keyed_step(stored: &DesignCircularPatternConstruction, key: u32) -> Option<In
 fn circle(
     stored: &DesignCircularPatternConstruction,
     occurrences: &[ComponentInstance],
-    instances: &mut Vec<InstanceOverride>,
     source: &mut Source<'_>,
 ) -> CircularLayout {
     let angle = stored.angle.abs().get();
@@ -685,23 +784,6 @@ fn circle(
             None
         }
     };
-    if let Some(suppressed) = &stored.suppressed {
-        for key in &suppressed.value {
-            match keyed_step(stored, *key) {
-                Some(index) => instances.push(InstanceOverride {
-                    index,
-                    change: InstanceChange::Skipped,
-                }),
-                None => source.unstated("a suppressed instance"),
-            }
-        }
-        if symmetric == Some(true) && !instances.is_empty() {
-            source.assume(
-                F3dLossCode::FeatureCircularPatternControlsAssumed,
-                "the keys of the suppressed instances are assumed to alternate between the two sides of the seed (DR-925)",
-            );
-        }
-    }
     let sense = |direction: UnitVector3| {
         if reversed {
             direction.negated()
@@ -888,13 +970,7 @@ fn seed_scope<'a>(identity: u32, source: &Source<'a>) -> Option<&'a DesignParame
     let seed = source.read.scope(source.scope, identity)?;
     let holder = crate::record_ids::neutral_feature_id(source.scope);
     let feature = crate::record_ids::neutral_feature_id(seed);
-    (feature != holder
-        && source
-            .read
-            .order
-            .as_ref()
-            .is_none_or(|order| order.precedes(&feature, &holder)))
-    .then_some(seed)
+    (feature != holder && source.read.precedes_if_ordered(&feature, &holder)).then_some(seed)
 }
 
 /// The frame that the plane selection of the mirror stores, in the component of
@@ -1272,10 +1348,7 @@ pub(super) fn path(
     let identities = seeds
         .members()
         .iter()
-        .map(|member| {
-            let operand = source.read.entity(source.scope, member.value)?;
-            i64::try_from(operand.compact_identity()?).ok()
-        })
+        .map(|member| compact_seed_identity(member.value, source))
         .collect::<Option<Vec<_>>>()
         .filter(|_| seeds.role() == DesignOperandRole::BODIES_A);
     let mut seeds = match identities {

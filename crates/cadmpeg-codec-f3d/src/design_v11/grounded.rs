@@ -200,7 +200,7 @@ fn pins(ir: &mut CadIr, records: &Records, losses: &mut Vec<LossNote>) -> Pins {
                 if target.linked && !released {
                     linked.push(feature_id.clone());
                 } else if !released {
-                    let nested = places.owners.get(&target.occurrence).copied() != scope;
+                    let nested = places.owner(&target.occurrence) != scope;
                     pins.fixed
                         .entry(target.occurrence)
                         .or_default()
