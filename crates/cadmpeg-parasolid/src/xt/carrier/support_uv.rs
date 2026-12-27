@@ -43,7 +43,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::eval::{analytic_surface_parameters, finite_or_refusal};
 use cadmpeg_ir::geometry::{
-    pcurve::{Pcurve, PcurveGeometry},
+    pcurve::{Pcurve, PcurveGeometry, PcurveNurbs},
     periods::unwrap_lane,
     procedural_curves::ProceduralCurveDefinition,
     procedural_surfaces::ProceduralSurfaceDefinition,
@@ -210,10 +210,16 @@ impl CompletionLedger {
             .insert((procedural.clone(), side));
     }
 
-    pub(super) fn chart_completed(&self, procedural: &ProceduralCurveId, side: usize) -> bool {
+    pub(crate) fn chart_completed(&self, procedural: &ProceduralCurveId, side: usize) -> bool {
         self.chart_completed
             .borrow()
             .contains(&(procedural.clone(), side))
+    }
+
+    fn forget_chart_completed(&self, procedural: &ProceduralCurveId, side: usize) {
+        self.chart_completed
+            .borrow_mut()
+            .remove(&(procedural.clone(), side));
     }
 
     pub(super) fn note_transferred(&self, procedural: &ProceduralCurveId, side: usize) {
@@ -1120,6 +1126,15 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
     let mut lane_geometry_exhausted = false;
     let mut first_wave = true;
     let mut deferred = false;
+    let stored_lanes = loose_lanes(ir, (pending, raises), geometry_budget, workers)?;
+    let stored_lanes = if support_uv_budget_exhausted(support_budget) {
+        Vec::new()
+    } else {
+        stored_lanes
+    };
+    edit_support_lanes(ir, stored_lanes.iter().cloned(), |context, side, _| {
+        context.set_unmapped_pcurve(side, None);
+    });
     loop {
         let before = pending_support_lanes_requiring_completion(ir, pending);
         if before == 0 || support_uv_budget_exhausted(support_budget) {
@@ -1169,7 +1184,217 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
         }
         first_wave = false;
     }
+    restore_lanes_without_a_better_one(
+        ir,
+        (pending, raises),
+        stored_lanes,
+        geometry_budget,
+        workers,
+    )?;
     Ok(lane_geometry_exhausted)
+}
+
+type StatedLane = (ProceduralCurveId, usize, PcurveGeometry);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChartCheck {
+    Reproduced,
+    Missed,
+    /// The work budget ended before the check did.
+    Open,
+}
+
+/// A lane on a blend whose spine adds a tolerance to that of the chart.
+struct SpineLane<'a> {
+    procedural_id: &'a ProceduralCurveId,
+    side: usize,
+    surface: &'a cadmpeg_ir::geometry::Surface,
+    pcurve: &'a PcurveGeometry,
+    rows: &'a PcurveNurbs,
+    points: Vec<Point3>,
+    fit_tolerance: f64,
+    widened_tolerance: f64,
+}
+
+/// The lanes of `ir` that reproduce their chart only within the tolerance that
+/// the blend spine below their surface adds. Such a lane, and one that the
+/// budget leaves open, raises the tolerance of its curve.
+fn loose_lanes(
+    ir: &CadIr,
+    (pending, raises): (&[PendingExt11SupportUv], &CompletionLedger),
+    geometry_budget: &GeometryWorkBudget<'_>,
+    workers: usize,
+) -> Result<Vec<StatedLane>, cadmpeg_core::CodecError> {
+    let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let checked = checked_spine_lanes(&index, pending, |_| true, geometry_budget, workers)?;
+    if checked
+        .iter()
+        .all(|(_, check)| *check == ChartCheck::Reproduced)
+    {
+        return Ok(Vec::new());
+    }
+    let cache_backed_constructions = cache_backed_constructions(ir);
+    let mut loose = Vec::new();
+    for (lane, check) in checked {
+        if check == ChartCheck::Reproduced {
+            continue;
+        }
+        if cache_backed_constructions.contains(lane.procedural_id) {
+            if let Ok(widened) =
+                cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(lane.widened_tolerance)
+            {
+                raises.require(lane.procedural_id, widened);
+            }
+        }
+        if check == ChartCheck::Missed {
+            loose.push((lane.procedural_id.clone(), lane.side, lane.pcurve.clone()));
+        }
+    }
+    Ok(loose)
+}
+
+/// Puts the lanes `stored` back where the completion found no lane that is
+/// shown to reproduce the chart.
+fn restore_lanes_without_a_better_one(
+    ir: &mut CadIr,
+    (pending, raises): (&[PendingExt11SupportUv], &CompletionLedger),
+    mut stored: Vec<StatedLane>,
+    geometry_budget: &GeometryWorkBudget<'_>,
+    workers: usize,
+) -> Result<(), cadmpeg_core::CodecError> {
+    if stored.is_empty() {
+        return Ok(());
+    }
+    if !geometry_budget.exhausted() {
+        let sides: BTreeSet<(&ProceduralCurveId, usize)> =
+            stored.iter().map(|(id, side, _)| (id, *side)).collect();
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let better: BTreeSet<(ProceduralCurveId, usize)> = checked_spine_lanes(
+            &index,
+            pending,
+            |lane| sides.contains(&lane),
+            geometry_budget,
+            workers,
+        )?
+        .into_iter()
+        .filter(|(_, check)| *check == ChartCheck::Reproduced)
+        .map(|(lane, _)| (lane.procedural_id.clone(), lane.side))
+        .collect();
+        stored.retain(|(id, side, _)| !better.contains(&(id.clone(), *side)));
+    }
+    for (procedural_id, side, _) in &stored {
+        raises.forget_chart_completed(procedural_id, *side);
+    }
+    edit_support_lanes(ir, stored, |context, side, lane| {
+        context.set_unmapped_pcurve(side, Some(lane));
+    });
+    Ok(())
+}
+
+/// The lanes on spine blends that `selected` names, each with its check
+/// against the chart within the chart's own tolerance.
+fn checked_spine_lanes<'a>(
+    index: &'a cadmpeg_ir::index::ModelIndex<'_>,
+    pending: &'a [PendingExt11SupportUv],
+    selected: impl Fn((&ProceduralCurveId, usize)) -> bool,
+    geometry_budget: &GeometryWorkBudget<'_>,
+    workers: usize,
+) -> Result<Vec<(SpineLane<'a>, ChartCheck)>, cadmpeg_core::CodecError> {
+    let mut lanes = Vec::new();
+    for (procedural_id, samples, fit_tolerance, _) in pending {
+        let fit_tolerance = fit_tolerance.max(LINEAR_RESOLUTION_MM);
+        let Some(ProceduralCurveDefinition::Intersection { context, .. }) = index
+            .procedural_curves(procedural_id.as_str(), cadmpeg_ir::index::StandardIndex)
+            .map(cadmpeg_ir::geometry::ProceduralCurve::definition)
+        else {
+            continue;
+        };
+        for (side, support) in context.sides().iter().enumerate() {
+            let (Some(surface), Some(pcurve)) = (&support.surface, &support.pcurve) else {
+                continue;
+            };
+            let PcurveGeometry::Nurbs { nurbs: rows } = &pcurve.geometry else {
+                continue;
+            };
+            if rows.control_points().len() != samples.len() || !selected((procedural_id, side)) {
+                continue;
+            }
+            let widened_tolerance =
+                blend_spine_cache_fit_tolerance_with_index(index, surface, fit_tolerance);
+            if widened_tolerance <= fit_tolerance {
+                continue;
+            }
+            let Some(surface) = index.surfaces(surface.as_str(), cadmpeg_ir::index::StandardIndex)
+            else {
+                continue;
+            };
+            lanes.push(SpineLane {
+                procedural_id,
+                side,
+                surface,
+                pcurve: &pcurve.geometry,
+                rows,
+                points: samples.points(),
+                fit_tolerance,
+                widened_tolerance,
+            });
+        }
+    }
+    let checks = evaluate_in_order(
+        (&lanes, if lanes.len() >= 4 { workers } else { 1 }),
+        geometry_budget,
+        |lane| [Some(&lane.surface.id), None],
+        |lane, budget| {
+            let reproduced = lane_lies_on_chart(
+                index,
+                (&lane.surface.id, &lane.surface.geometry),
+                &lane.points,
+                lane.rows
+                    .control_points()
+                    .iter()
+                    .map(|point| Some(point.get())),
+                lane.fit_tolerance,
+                budget,
+            )?;
+            Ok(match reproduced {
+                true => ChartCheck::Reproduced,
+                false if budget.exhausted() => ChartCheck::Open,
+                false => ChartCheck::Missed,
+            })
+        },
+    )?;
+    Ok(lanes.into_iter().zip(checks).collect())
+}
+
+fn edit_support_lanes(
+    ir: &mut CadIr,
+    lanes: impl IntoIterator<Item = StatedLane>,
+    edit: impl Fn(
+        &mut cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
+        usize,
+        PcurveGeometry,
+    ),
+) {
+    let mut by_construction = BTreeMap::<ProceduralCurveId, Vec<(usize, PcurveGeometry)>>::new();
+    for (procedural_id, side, lane) in lanes {
+        by_construction
+            .entry(procedural_id)
+            .or_default()
+            .push((side, lane));
+    }
+    if by_construction.is_empty() {
+        return;
+    }
+    for procedural in &mut ir.geometry.procedural_curves {
+        let Some(lanes) = by_construction.remove(&procedural.id) else {
+            continue;
+        };
+        if let Some(context) = procedural.intersection_context_mut() {
+            for (side, lane) in lanes {
+                edit(context, side, lane);
+            }
+        }
+    }
 }
 
 /// Invalidate support lanes that disagree with their surface and retain
@@ -2787,25 +3012,27 @@ fn attempt_support_uv_lane(
         }
         _ => Vec::new(),
     };
+    let stored_lane = |tolerance: f64| {
+        validated_serialized_values_lane_with_budget(
+            model_index,
+            surface_id,
+            points,
+            tolerance,
+            serialized.values[side].as_ref(),
+            (serialized_geometry_budget, support_budget),
+        )
+        .map(|values| {
+            values.map(|uv| SolvedLane {
+                uv,
+                certified: true,
+                off_edge_boundaries: Vec::new(),
+            })
+        })
+    };
     let mut solve_lane = |solve_tolerances: &[f64]| -> Result<
         Result<SolvedLane, LaneAttemptStop>,
         cadmpeg_core::CodecError,
     > {
-        if let Some(values) = validated_serialized_values_lane_with_budget(
-            model_index,
-            surface_id,
-            points,
-            effective_fit_tolerance,
-            serialized.values[side].as_ref(),
-            (serialized_geometry_budget, support_budget),
-        )? {
-            below_last_tolerance.set(true);
-            return Ok(Ok(SolvedLane {
-                uv: values,
-                certified: true,
-                off_edge_boundaries: Vec::new(),
-            }));
-        }
         let mut uv = Vec::new();
         let mut all_parameters_certified = true;
         let mut off_edge_boundaries = Vec::new();
@@ -3112,26 +3339,50 @@ fn attempt_support_uv_lane(
             off_edge_boundaries,
         }))
     };
-    let uv = match solve_lane(&solve_tolerances)? {
+    let uv = if let Some(lane) = stored_lane(*fit_tolerance)? {
         Ok(lane)
-            if solve_tolerances.len() > 1
-                && below_last_tolerance.get()
-                && !lane_reaches_edge_vertices(
-                    model_index,
-                    ir,
-                    (owner, surface_id, &surface.geometry),
-                    &lane.uv,
-                    effective_fit_tolerance,
-                    wave.edges_by_curve(),
-                    geometry_budget,
-                )? =>
-        {
-            match solve_lane(&[effective_fit_tolerance])? {
-                Ok(effective_lane) => Ok(effective_lane),
-                Err(_) => Ok(lane),
+    } else {
+        let solved = match solve_lane(&solve_tolerances)? {
+            Ok(lane)
+                if solve_tolerances.len() > 1
+                    && below_last_tolerance.get()
+                    && !lane_reaches_edge_vertices(
+                        model_index,
+                        ir,
+                        (owner, surface_id, &surface.geometry),
+                        &lane.uv,
+                        effective_fit_tolerance,
+                        wave.edges_by_curve(),
+                        geometry_budget,
+                    )? =>
+            {
+                match solve_lane(&[effective_fit_tolerance])? {
+                    Ok(effective_lane) => Ok(effective_lane),
+                    Err(_) => Ok(lane),
+                }
             }
+            lane => lane,
+        };
+        let stored = if solve_tolerances.len() > 1 {
+            stored_lane(effective_fit_tolerance)?
+        } else {
+            None
+        };
+        match (solved, stored) {
+            (Ok(lane), Some(stored)) => {
+                let on_chart = lane_lies_on_chart(
+                    model_index,
+                    (surface_id, &surface.geometry),
+                    points,
+                    lane.uv.iter().copied().map(Some),
+                    *fit_tolerance,
+                    geometry_budget,
+                )?;
+                Ok(if on_chart { lane } else { stored })
+            }
+            (Err(_), Some(stored)) => Ok(stored),
+            (solved, None) => solved,
         }
-        lane => lane,
     };
     let solution = match uv {
         Ok(lane) => solved_lane_solution(

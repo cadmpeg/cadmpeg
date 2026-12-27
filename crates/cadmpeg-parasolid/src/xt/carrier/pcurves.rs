@@ -8,8 +8,8 @@ use super::blend::{
     blend_surface_parameters_for_fit_with_grid_and_budget,
     blend_surface_point_inner_with_index_and_budget, closest_spine_parameter_with_index_and_budget,
     decoded_surface_point_inner_with_budget, decoded_surface_point_with_geometry_and_budget,
-    direct_or_model_surface_point, spine_contact_pcurve_with_index, BlendContactSeedCache,
-    BlendParameterGrid, BoundaryInverseTarget, CircularBlendDefinition,
+    direct_or_model_surface_point, section_parameter_flipped, spine_contact_pcurve_with_index,
+    BlendContactSeedCache, BlendParameterGrid, BoundaryInverseTarget, CircularBlendDefinition,
 };
 use super::geometry_work::projections::Projections;
 #[cfg(any(test, feature = "test-support"))]
@@ -1630,16 +1630,14 @@ pub(crate) fn raise_cache_tolerances_for_completed_lanes_with_workers(
 // resource-cap: MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK = 4
 pub(crate) const MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK: usize = 1 << 22;
 
-fn check_cache_raise_lane(
+fn intersection_curve_ends(
     index: &cadmpeg_ir::index::ModelIndex<'_>,
     owner: &CurveId,
     context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
-    serialized: f64,
     lane_budget: &GeometryWorkBudget<'_>,
-) -> Result<(bool, bool), cadmpeg_core::CodecError> {
-    let range = context.parameter_range().endpoints();
-    let mut curve_ends = [None, None];
-    for (end, parameter) in curve_ends.iter_mut().zip(range) {
+) -> Result<[Option<Point3>; 2], cadmpeg_core::decode::ResourceLimit> {
+    let mut ends = [None, None];
+    for (end, parameter) in ends.iter_mut().zip(context.parameter_range().endpoints()) {
         *end = finite_or_refusal(
             cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(lane_budget.ctx)
                 .within_work_slice(lane_budget, |admission| {
@@ -1648,6 +1646,122 @@ fn check_cache_raise_lane(
         )?
         .map(cadmpeg_ir::units::FinitePoint3::get);
     }
+    Ok(ends)
+}
+
+/// Moves each derived lane that names the wrong rail of its blend to the other
+/// rail. A lane derived before the section order of the blend could be read
+/// takes an assumed order, and the order that is read later can differ. Only a
+/// lane that raises the tolerance of its curve is measured: it moves when the
+/// other rail is nearer to the ends of the curve. A lane in `stated` comes from
+/// the source and stays. A moved lane joins `stated`: its rail is measured, and
+/// a later change of the support order does not touch it.
+///
+/// The rails are those of the section order that the supports and the spine
+/// give, also where the construction still lists its supports the other way.
+pub(crate) fn move_lanes_to_their_rail(
+    ir: &mut CadIr,
+    (procedural_start, stated): (usize, &mut BTreeSet<(usize, usize)>),
+    ledger: &CompletionLedger,
+    geometry_budget: &GeometryWorkBudget<'_>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let raised = ledger.raised();
+    if raised.is_empty() {
+        return Ok(());
+    }
+    let geometry_budget = geometry_budget.isolated_slice(geometry_budget.remaining());
+    let mut moved = Vec::new();
+    {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let owners = ir.geometry.procedural_curve_owners();
+        for (position, procedural) in ir
+            .geometry
+            .procedural_curves
+            .iter()
+            .enumerate()
+            .skip(procedural_start)
+        {
+            if !raised.contains_key(&procedural.id) {
+                continue;
+            }
+            let (ProceduralCurveDefinition::Intersection { context, .. }, Some(owner)) =
+                (procedural.definition(), owners.get(procedural.id.as_str()))
+            else {
+                continue;
+            };
+            let tolerance = procedural
+                .cache_fit_tolerance()
+                .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get)
+                .max(LINEAR_RESOLUTION_MM);
+            for (side, support) in context.sides().iter().enumerate() {
+                let (Some(surface), Some(lane)) = (&support.surface, &support.pcurve) else {
+                    continue;
+                };
+                if stated.contains(&(position, side))
+                    || pcurve_holds_null_parameter(&lane.geometry)
+                    || blend_surface_definition_with_index(&index, surface).is_none()
+                {
+                    continue;
+                }
+                let work = geometry_budget.charging_slice(MAX_CACHE_RAISE_CHECK_LANE_GEOMETRY_WORK);
+                let [Some(start), Some(end)] =
+                    intersection_curve_ends(&index, owner, context, &work)?
+                else {
+                    continue;
+                };
+                let miss = |lane: &PcurveGeometry| {
+                    let Some(range) = pcurve_parameter_range(lane) else {
+                        return Ok(None);
+                    };
+                    let mut farthest = 0.0_f64;
+                    for (parameter, end) in range.into_iter().zip([start, end]) {
+                        let Some(uv) = finite_or_refusal(cadmpeg_ir::eval::decode::pcurve_uv(
+                            work.ctx, lane, parameter,
+                        ))?
+                        else {
+                            return Ok(None);
+                        };
+                        let Some(point) = blend_surface_point_inner_with_index_and_budget(
+                            &index, surface, uv.u, uv.v, 0, &work,
+                        )?
+                        else {
+                            return Ok(None);
+                        };
+                        farthest = farthest.max(Point3::distance(point, end));
+                    }
+                    Ok::<_, cadmpeg_core::decode::ResourceLimit>(Some(farthest))
+                };
+                let Some(here) = miss(&lane.geometry)?.filter(|here| *here > tolerance) else {
+                    continue;
+                };
+                let Some(other) = section_parameter_flipped(&lane.geometry) else {
+                    continue;
+                };
+                if miss(&other)?.is_some_and(|there| there < here) {
+                    moved.push((position, side, other));
+                }
+            }
+        }
+    }
+    for (position, side, lane) in moved {
+        stated.insert((position, side));
+        ir.geometry.procedural_curves[position].edit_definition(|definition| {
+            if let ProceduralCurveDefinition::Intersection { context, .. } = definition {
+                context.set_unmapped_pcurve(side, Some(lane));
+            }
+        });
+    }
+    Ok(())
+}
+
+fn check_cache_raise_lane(
+    index: &cadmpeg_ir::index::ModelIndex<'_>,
+    owner: &CurveId,
+    context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
+    serialized: f64,
+    lane_budget: &GeometryWorkBudget<'_>,
+) -> Result<(bool, bool), cadmpeg_core::CodecError> {
+    let curve_ends = intersection_curve_ends(index, owner, context, lane_budget)?;
     let mut reaches = true;
     for support in context.sides() {
         let (Some(surface), Some(pcurve)) = (&support.surface, &support.pcurve) else {
