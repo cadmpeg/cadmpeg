@@ -2063,6 +2063,7 @@ fn type_subtype_tabled(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Optio
         "rot_spl_sur" | "rotsur" => legacy_subtypes::rotsur_tail(cur, out),
         "net_spl_sur" | "netsur" => legacy_subtypes::netsur_tail(cur, out),
         "sweep_spl_sur" | "sweepsur" => legacy_subtypes::sweepsur_tail(cur, out),
+        "skin_spl_sur" | "skinsur" => legacy_subtypes::skinsur_tail(cur, out),
         "pipe_spl_sur" | "pipesur" => legacy_subtypes::pipesur_tail(cur, out),
         _ => None,
     };

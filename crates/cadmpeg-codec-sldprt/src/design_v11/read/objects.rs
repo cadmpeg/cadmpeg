@@ -207,7 +207,7 @@ impl<'a> Objects<'a> {
             hole_targets,
             body_moves: move_body_translations(histories, lanes),
             combines: combine_selections(histories, lanes).0,
-            drafts: draft_operands_of(histories, lanes)?,
+            drafts: draft_operands_of(histories, lanes),
             face_moves: move_face_directions(histories, lanes, part_version),
             hole_positions,
             hole_profiles,
@@ -215,13 +215,12 @@ impl<'a> Objects<'a> {
             helix_fits: crate::resolved_features::helix::fitted(ctx, histories, lanes)?,
             patterns: pattern_operands(nodes, histories, lanes, part_version)?,
             end_specs: extrusion_end_specs(
-                ctx,
                 histories,
                 lanes,
                 &crate::resolved_features::extrusion_start::WalkedStartTags::of(
                     witnessed.exact_profiles,
                 ),
-            )?,
+            ),
             operations,
             lane_operations,
             assumed_operations,
@@ -268,6 +267,11 @@ impl<'a> Objects<'a> {
         for (record, base) in &base.profiles {
             self.profiles.entry(record).or_insert(base);
         }
+        for (record, base) in &base.sweeps {
+            let own = self.sweeps.entry(record.clone());
+            own.and_modify(|own| own.inherit(base))
+                .or_insert_with(|| base.clone());
+        }
         for (record, base) in &base.revolutions.inputs {
             let own = self.revolutions.inputs.entry(record.clone());
             own.and_modify(|own| own.inherit(base))
@@ -284,6 +288,7 @@ impl<'a> Objects<'a> {
             .clone_from(&other.assumed_operations);
         self.profiles.clone_from(&other.profiles);
         self.combines.clone_from(&other.combines);
+        self.sweeps.clone_from(&other.sweeps);
         let inputs = &mut self.revolutions.inputs;
         inputs.clone_from(&other.revolutions.inputs);
     }

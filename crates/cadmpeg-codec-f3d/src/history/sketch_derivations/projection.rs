@@ -8,6 +8,7 @@
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::design::face_resolve::placement_origin;
+use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
 use cadmpeg_f3d_native::history_records::AsmHistoricalTopology;
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 use cadmpeg_f3d_native::records::sketch_geometry::SketchCurveGeometry;
@@ -88,23 +89,9 @@ enum Projection {
 
 impl Projection {
     fn of(topology: &AsmHistoricalTopology, edge: i64, axes: &SketchAxes) -> Option<Self> {
-        let ends = sole(topology.edge_vertices.iter().filter(|row| row.edge == edge))?;
-        let position = |vertex: i64| {
-            let bound = sole(
-                topology
-                    .vertex_points
-                    .iter()
-                    .filter(|row| row.entity == vertex),
-            )?;
-            let held = sole(
-                topology
-                    .point_positions
-                    .iter()
-                    .filter(|row| row.point == bound.carrier),
-            )?;
-            Some(axes.point(held.position))
-        };
-        let (start, end) = (position(ends.start_vertex)?, position(ends.end_vertex)?);
+        let [start, end] = VertexPositions::new(topology)
+            .edge_ends(edge)?
+            .map(|end| axes.point(end));
         let sample = sole(topology.edge_samples.iter().filter(|row| row.edge == edge))?;
         let interior = axes.point(sample.interior);
         let curve = sole(topology.edge_curves.iter().filter(|row| row.entity == edge))?.carrier?;

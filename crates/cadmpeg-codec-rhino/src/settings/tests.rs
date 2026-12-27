@@ -33,7 +33,8 @@ fn parse_test_extensions(
     archive: ArchiveVersion,
     parent_id: Option<Uuid>,
 ) -> Result<Vec<settings::LayerPerViewportSettings>, crate::chunks::FramingError> {
-    settings::parse_layer_extensions(payload, descriptor, archive, parent_id)
+    let mut warnings = Diagnostics::new();
+    settings::parse_layer_extensions(payload, descriptor, archive, parent_id, &mut warnings)
 }
 
 const TABLE_FRAMING: usize = 8;
@@ -553,6 +554,120 @@ fn scaled_coordinate_refuses_nonfinite_inputs_and_overflowing_products() {
     assert_eq!(
         super::scaled_point([1.0, f64::MAX, f64::NAN], huge),
         Err(Unscaled::NonFinite)
+    );
+}
+
+#[test]
+fn layer_extensions_checks_nested_anonymous_checksums() {
+    let archive = ArchiveVersion::V5;
+    let mut entry_body = 1_i32.to_le_bytes().to_vec();
+    entry_body.extend(2_i32.to_le_bytes());
+    entry_body.extend(0_u32.to_le_bytes());
+    let mut entry = crc_chunk(archive, 0x4000_8000, &entry_body);
+    let mut outer_body = 1_i32.to_le_bytes().to_vec();
+    outer_body.extend(0_i32.to_le_bytes());
+    outer_body.extend(1_i32.to_le_bytes());
+    let entry_start = outer_body.len();
+    outer_body.extend(&entry);
+    let entry_end = outer_body.len();
+    let valid = crate::test_support::test_dump::crc_chunk_excluding(
+        archive,
+        0x4000_8000,
+        &outer_body,
+        std::slice::from_ref(&(entry_start..entry_end)),
+    );
+    let make_descriptor = |len: usize| ClassUserdata {
+        range: 0..len,
+        version: (2, 2),
+        class_uuid: settings::LAYER_EXTENSIONS,
+        item_uuid: settings::LAYER_EXTENSIONS,
+        copy_count: 1,
+        transform_range: 0..0,
+        application_uuid: None,
+        save_context: None,
+        payload_range: 0..len,
+    };
+    let mut warnings = Diagnostics::new();
+    settings::parse_layer_extensions(
+        &valid,
+        &make_descriptor(valid.len()),
+        archive,
+        None,
+        &mut warnings,
+    )
+    .expect("valid layer extensions");
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let entry_crc = entry.len() - 1;
+    entry[entry_crc] ^= 1;
+    let mut bad_entry_body = 1_i32.to_le_bytes().to_vec();
+    bad_entry_body.extend(0_i32.to_le_bytes());
+    bad_entry_body.extend(1_i32.to_le_bytes());
+    bad_entry_body.extend(&entry);
+    let bad_entry = crate::test_support::test_dump::crc_chunk_excluding(
+        archive,
+        0x4000_8000,
+        &bad_entry_body,
+        std::slice::from_ref(&(entry_start..entry_end)),
+    );
+    let mut warnings = Diagnostics::new();
+    settings::parse_layer_extensions(
+        &bad_entry,
+        &make_descriptor(bad_entry.len()),
+        archive,
+        None,
+        &mut warnings,
+    )
+    .expect("bad entry CRC still parses");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+            .count(),
+        1
+    );
+
+    let mut bad_outer = valid;
+    let last = bad_outer.len() - 1;
+    bad_outer[last] ^= 1;
+    let mut warnings = Diagnostics::new();
+    settings::parse_layer_extensions(
+        &bad_outer,
+        &make_descriptor(bad_outer.len()),
+        archive,
+        None,
+        &mut warnings,
+    )
+    .expect("bad outer CRC still parses");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn anonymous_settings_payload_checksum_mismatch_warns() {
+    let archive = ArchiveVersion::V5;
+    let mut body = 1_i32.to_le_bytes().to_vec();
+    body.extend(0_i32.to_le_bytes());
+    body.extend(0_i32.to_le_bytes());
+    body.extend(0_i32.to_le_bytes());
+    let mut bytes = crc_chunk(archive, 0x4000_8000, &body);
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    let mut reader = BoundedReader::new(&bytes, 0, bytes.len()).expect("reader");
+    let mut warnings = Diagnostics::new();
+    settings::parse_subd_display_parameters(&bytes, &mut reader, archive, &mut warnings)
+        .expect("bad CRC still parses");
+    assert_eq!(
+        warnings
+            .iter()
+            .filter(|w| w.code == Some(crate::loss::RhinoLossCode::IntegrityFailure))
+            .count(),
+        1
     );
 }
 

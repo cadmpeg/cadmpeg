@@ -550,7 +550,7 @@ pub(in crate::design_v11) fn states(
         }
         if let Some(feature) = joined.tip.take() {
             evaluation.of = Evaluated::State(Position::After(Member::Feature(feature)));
-        } else if let Evaluated::State(Position::After(Member::Feature(feature))) = &evaluation.of {
+        } else if let Some(feature) = evaluation.of.state().and_then(Position::feature) {
             joined.states.retain(|_, earlier| {
                 if earlier == feature {
                     joined.unread.feature(

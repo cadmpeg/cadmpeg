@@ -14,7 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use cadmpeg_core::decode::{index_from_u32, u64_from_index, ByteRange, DecodeContext, View};
 use cadmpeg_core::{CodecError, ContainerEntry};
 
-const MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+/// The first eight bytes of a compound file.
+pub const MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const FREE_SECTOR: u32 = 0xffff_ffff;
 const END_OF_CHAIN: u32 = 0xffff_fffe;
 const FAT_SECTOR: u32 = 0xffff_fffd;

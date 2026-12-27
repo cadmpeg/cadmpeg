@@ -167,7 +167,6 @@ pub(crate) fn project(
                     None => None,
                 });
             }
-            confirm_whole_part(part, &mut verified, &result);
             let swept: HashMap<u32, (usize, usize)> = part
                 .shapes
                 .iter()
@@ -184,6 +183,7 @@ pub(crate) fn project(
                     verified[at] = verify(ctx, part, [at, source], (record, records), &result)?;
                 }
             }
+            confirm_whole_part(part, &mut verified, &result);
             histories.push(PartHistory {
                 part,
                 bodies,
@@ -215,10 +215,9 @@ fn confirm_whole_part(
     let Some(first) = verified.first_mut() else {
         return;
     };
-    let removes = part
-        .shapes
-        .first()
-        .and_then(swept)
+    let removes = first
+        .as_ref()
+        .and_then(|first| swept(&part.shapes[first.source]))
         .is_some_and(|swept| swept.removes);
     let complete = first
         .as_ref()
@@ -448,22 +447,10 @@ fn state(
                         )));
                     }
                     for mut attribute in stated {
-                        attribute.target.state = Some(StateRef {
-                            configuration: None,
-                            of: of.clone(),
-                        });
+                        attribute.target.state = Some(StateRef::new(of.clone()));
                         ir.model.attributes.push(attribute);
                     }
                     ir.design.evaluations.push(Evaluation {
-                        id: EvaluationId::mint(format!(
-                            "ironcad:design:evaluation#{}",
-                            key(part, shape).as_str()
-                        ))
-                        .map_err(CodecError::malformed)?,
-                        scope: part.definition.clone(),
-                        configuration: None,
-                        of,
-                        status: EvaluationStatus::Current,
                         content: Some(StateContent {
                             base: StateBase::Empty,
                             delta: StateDelta {
@@ -471,7 +458,16 @@ fn state(
                                 ..StateDelta::default()
                             },
                         }),
-                        native_ref: None,
+                        ..Evaluation::new(
+                            EvaluationId::mint(format!(
+                                "ironcad:design:evaluation#{}",
+                                key(part, shape).as_str()
+                            ))
+                            .map_err(CodecError::malformed)?,
+                            part.definition.clone(),
+                            of,
+                            EvaluationStatus::Current,
+                        )
                     });
                 }
                 if !repeats {
@@ -491,11 +487,11 @@ fn state(
     let mut scope = DesignScope {
         roots: vec![container.clone()],
         current: vec![CurrentState {
-            at: Position::After(Member::Container(container.clone())),
             bodies,
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(
+                Position::After(Member::Container(container.clone())),
+                EvaluationStatus::Current,
+            )
         }],
         ..DesignScope::new(part.definition.clone())
     };
@@ -527,20 +523,8 @@ const fn in_a_state(entity: &AttributeTarget) -> bool {
 
 fn feature(id: FeatureId, name: Option<&str>, operation: FeatureOperation) -> Feature {
     Feature {
-        id,
         name: name.filter(|name| !name.is_empty()).map(str::to_owned),
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        unstated: None,
-        native_ref: None,
+        ..Feature::new(id, FeatureDefinition::new(operation))
     }
 }
 
@@ -600,28 +584,27 @@ fn sketch(
         &cadmpeg_ir::identity_namespace!("ironcad", "design", "sketch"),
         key(part, shape),
     );
-    let frame = placement
+    let mut frame = placement
         .compose(swept.profile.frame)
         .map_err(CodecError::malformed)?;
+    let mirrored = !frame.is_proper_rigid();
+    if mirrored {
+        let mut rows = frame.affine_rows();
+        for row in &mut rows {
+            row[0] = -row[0];
+        }
+        frame = Transform::affine(rows).ok_or_else(|| unstated("profile frame"))?;
+    }
     let frame = FrameValue::from_transform(&frame).ok_or_else(|| unstated("profile frame"))?;
-    ir.design.sketches.push(Sketch {
-        loops: Vec::new(),
-        id: id.clone(),
-        owner: owner.clone(),
-        name: None,
-        plane: SketchPlane::Placed(Box::new(Construction {
+    ir.design.sketches.push(Sketch::new(
+        id.clone(),
+        owner.clone(),
+        SketchPlane::Placed(Box::new(Construction {
             resolved: Some(frame),
             ..Construction::default()
         })),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    });
+        SketchSolve::new(EvaluationStatus::Current),
+    ));
     ir.design
         .features
         .push(feature(owner, None, FeatureOperation::Sketch(id.clone())));
@@ -634,7 +617,7 @@ fn sketch(
                 construction,
             } => entities.push((
                 PlanarCurve::Circle {
-                    center: point(*center)?,
+                    center: point(maybe_mirror(*center, mirrored))?,
                     radius: positive(*radius)?,
                 },
                 *construction,
@@ -643,15 +626,18 @@ fn sketch(
                 points: [through, to],
             } => entities.push((
                 PlanarCurve::InfiniteLine {
-                    through: point(*through)?,
-                    direction: direction(*through, *to)
-                        .ok_or_else(|| unstated("construction line direction"))?,
+                    through: point(maybe_mirror(*through, mirrored))?,
+                    direction: direction(
+                        maybe_mirror(*through, mirrored),
+                        maybe_mirror(*to, mirrored),
+                    )
+                    .ok_or_else(|| unstated("construction line direction"))?,
                 },
                 true,
             )),
             Curve::Chain(chain) => {
                 for segment in &chain.segments {
-                    entities.push((segment_curve(segment)?, !chain.is_closed()));
+                    entities.push((segment_curve(segment, mirrored)?, !chain.is_closed()));
                 }
             }
         }
@@ -659,19 +645,15 @@ fn sketch(
     ctx.charge_entities(u64_from_index(entities.len()), "IronCAD profile curves")?;
     for (at, (curve, construction)) in entities.into_iter().enumerate() {
         ir.design.sketch_entities.push(SketchEntity::<Planar> {
-            id: SketchEntityId::compose(
-                &cadmpeg_ir::identity_namespace!("ironcad", "design", "sketch-entity"),
-                key(part, shape).dash(u64_from_index(at)),
-            ),
-            sketch: id.clone(),
-            definition: EntityDefinition::Free(curve),
-            roles: Vec::new(),
             construction: Some(construction),
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
+            ..SketchEntity::<Planar>::new(
+                SketchEntityId::compose(
+                    &cadmpeg_ir::identity_namespace!("ironcad", "design", "sketch-entity"),
+                    key(part, shape).dash(u64_from_index(at)),
+                ),
+                id.clone(),
+                EntityDefinition::Free(curve),
+            )
         });
     }
     Ok(id)
@@ -691,17 +673,31 @@ fn positive(value: f64) -> Result<PositiveLength, CodecError> {
     PositiveLength::new(value).ok_or_else(|| unstated("positive radius"))
 }
 
-fn segment_curve(segment: &Segment) -> Result<PlanarCurve, CodecError> {
+fn maybe_mirror([u, v]: [f64; 2], mirrored: bool) -> [f64; 2] {
+    if mirrored {
+        [-u, v]
+    } else {
+        [u, v]
+    }
+}
+
+fn segment_curve(segment: &Segment, mirrored: bool) -> Result<PlanarCurve, CodecError> {
     let Some(arc) = segment.arc() else {
         return Ok(PlanarCurve::Line {
-            start: point(segment.start)?,
-            end: point(segment.end)?,
+            start: point(maybe_mirror(segment.start, mirrored))?,
+            end: point(maybe_mirror(segment.end, mirrored))?,
         });
     };
-    let [start, end] = arc.counterclockwise().map(Angle::new);
+    let [start, end] = arc.counterclockwise();
+    let [start, end] = if mirrored {
+        [std::f64::consts::PI - end, std::f64::consts::PI - start]
+    } else {
+        [start, end]
+    };
+    let [start, end] = [start, end].map(Angle::new);
     let angle = |angle: Option<Angle>| angle.ok_or_else(|| unstated("finite arc angle"));
     Ok(PlanarCurve::Arc {
-        center: point(arc.center)?,
+        center: point(maybe_mirror(arc.center, mirrored))?,
         radius: positive(arc.radius)?,
         start: angle(start)?,
         end: angle(end)?,
@@ -721,6 +717,7 @@ fn operation(
     let output = SolidOutput {
         body: Some(BodyForm::Solid),
         boolean: Some(boolean),
+        ..SolidOutput::new()
     };
     Ok(match swept.extent {
         Extent::Length { behind, ahead } => {
@@ -733,33 +730,25 @@ fn operation(
                 let amount = Length::new(amount).ok_or_else(|| unstated("finite length"))?;
                 Ok::<_, CodecError>(Limit::Amount(Dimension::Literal(amount)))
             };
-            let draft = (swept.draft != 0.0)
-                .then(|| {
-                    let angle =
-                        Angle::new(swept.draft).ok_or_else(|| unstated("finite draft angle"))?;
-                    Ok::<_, CodecError>(ExtrudeDraft {
-                        end: Some(Dimension::Literal(angle)),
-                        start: None,
-                        neutral: Some(DraftNeutral::Origin),
-                        holes: None,
-                    })
-                })
-                .transpose()?;
+            let span = Span::between(limit(behind)?, limit(ahead)?);
+            let angle = Angle::new(swept.draft).ok_or_else(|| unstated("finite draft angle"))?;
+            let draft = ExtrudeDraft::for_span(
+                Some(&span),
+                Some(Dimension::Literal(angle)),
+                None,
+                false,
+                Some(DraftNeutral::Origin),
+                None,
+            );
             FeatureOperation::Extrude(Box::new(Extrude {
-                profile,
                 loops,
                 direction: Some(ExtrudeDirection::ProfileNormal {
                     reversed: Some(Dimension::Literal(false)),
                 }),
                 origin: Some(ExtrudeOrigin::ProfilePlane),
-                span: Some(Span::between(limit(behind)?, limit(ahead)?)),
+                span: Some(span),
                 draft,
-                fit: None,
-                outside: None,
-                sheet_cut: None,
-                output,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..Extrude::new(profile, output)
             }))
         }
         Extent::Turn(turn) => {
@@ -773,19 +762,21 @@ fn operation(
             let (origin, direction): (FinitePoint3, UnitVector3) = origin
                 .zip(direction)
                 .ok_or_else(|| unstated("axis of revolution"))?;
+            let mirrored = !frame.is_proper_rigid();
+            let direction = if mirrored {
+                direction.negated()
+            } else {
+                direction
+            };
             let turn = Angle::new(turn).ok_or_else(|| unstated("finite angle"))?;
             FeatureOperation::Revolve(Box::new(Revolve {
-                profile,
                 loops,
                 axis: Some(Construction::<kinds::Axis> {
                     resolved: Some(AxisValue { origin, direction }),
                     ..Construction::default()
                 }),
                 span: Some(Span::one_side(Limit::Amount(Dimension::Literal(turn)))),
-                fit: None,
-                output,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..Revolve::new(profile, output)
             }))
         }
     })

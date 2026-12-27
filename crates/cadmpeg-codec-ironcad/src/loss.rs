@@ -16,6 +16,8 @@ pub(crate) enum IronCadLossCode {
     KernelUnrecognized,
     KernelPrologueUnreadable,
     KernelDialectUnverified,
+    HeaderMetadataUnresolved,
+    HeaderToleranceUnresolved,
     DialectLayerCollision,
     ParasolidBodyPartial,
     ParasolidAttributeUnresolved,
@@ -31,6 +33,7 @@ pub(crate) enum IronCadLossCode {
     PcurveUndecoded,
     UseCurveIntervalInvalid,
     HelixAxisAssumed,
+    GeometrySupportChartUnresolved,
     PlacementBoundByOrder,
     PlacementBoundByIdentity,
     PlacementUnbound,
@@ -69,6 +72,14 @@ impl IronCadLossCode {
             Self::KernelDialectUnverified => (
                 "source.kernel-dialect-unverified",
                 LossTaxonomy::SourceDialectUnverified,
+            ),
+            Self::HeaderMetadataUnresolved => (
+                "header.metadata-unresolved",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::HeaderToleranceUnresolved => (
+                "header.tolerance-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
             ),
             Self::DialectLayerCollision => (
                 "source.dialect-layer-collision",
@@ -123,6 +134,10 @@ impl IronCadLossCode {
             Self::HelixAxisAssumed => (
                 "geometry.helix-axis-assumed",
                 LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::GeometrySupportChartUnresolved => (
+                "geometry.support-chart-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
             ),
             Self::PlacementBoundByOrder => {
                 ("placement.bound-by-order", LossTaxonomy::DecodeDiagnostic)

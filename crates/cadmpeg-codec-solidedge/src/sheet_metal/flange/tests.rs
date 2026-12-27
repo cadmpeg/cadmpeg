@@ -593,3 +593,26 @@ fn multi_edge_proxy_rejects_offset_width_with_flange_field_unread() {
     );
     assert!(codes(&result).contains(&"sheet-metal.flange-field-unread".to_owned()));
 }
+
+#[test]
+fn a_flange_with_a_sharp_bend_states_the_radius_zero() {
+    let result = decode_with_rule(FlangeSpec {
+        radius: 0.0,
+        radius_bound: false,
+        ..FlangeSpec::default()
+    });
+    let radius = radius_millimetres(flange(&result, 0).bend.radius.as_ref());
+    assert!(radius.abs() <= EPS_VALUE);
+    assert_eq!(bend_value_losses(&result), 0);
+}
+
+#[test]
+fn an_edge_object_with_a_lost_record_gives_no_offset_width() {
+    let result = decode(&[FlangeSpec {
+        extent: 138.0,
+        lost_edge_records: 1,
+        ..FlangeSpec::default()
+    }]);
+    assert!(flange(&result, 0).width.is_none());
+    assert!(codes(&result).contains(&"sheet-metal.flange-field-unread".to_owned()));
+}
