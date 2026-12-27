@@ -205,15 +205,10 @@ fn mirrored(orientation: Option<MirrorOrientation>, result: Transform) -> CadIr 
         Some(result),
     ));
     let seed = Picked {
-        target: PickTarget::Component,
         context: Some(PickContext::Occurrence(OccurrencePath(vec![
             PathStep::new(StepRef::Occurrence(id("occurrence", "seed"))),
         ]))),
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Component)
     };
     ir.design.features[0].definition.operation =
         FeatureOperation::MirrorComponents(Box::new(MirrorComponents {

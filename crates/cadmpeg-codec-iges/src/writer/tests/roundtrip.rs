@@ -85,11 +85,11 @@ type SweptKind = fn(&ProceduralSurfaceDefinition) -> Option<Swept>;
 
 fn extrusion(definition: &ProceduralSurfaceDefinition) -> Option<Swept> {
     match definition {
-        ProceduralSurfaceDefinition::Extrusion(payload) => Some(Swept(
-            payload
-                .parameter_interval()
-                .map(cadmpeg_ir::units::FiniteVector::get),
-        )),
+        ProceduralSurfaceDefinition::Extrusion(payload) => {
+            Some(Swept(payload.parameter_interval().map(
+                cadmpeg_ir::topology::IncreasingParameterInterval::endpoints,
+            )))
+        }
         _ => None,
     }
 }
@@ -407,7 +407,7 @@ fn semantic_writer_round_trips_a_normalized_line_directrix() {
         let Some(parameter_interval) = &definition_payload_0.parameter_interval() else {
             panic!("expected an extrusion definition");
         };
-        assert_eq!(parameter_interval.get(), [0.0, 1.0]);
+        assert_eq!(parameter_interval.endpoints(), [0.0, 1.0]);
         let round_surface = round_trip
             .ir()
             .geometry

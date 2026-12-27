@@ -166,10 +166,6 @@ pub(super) fn picks_full() -> Vec<Picked> {
     vec![
         picked(1),
         Picked {
-            target: PickTarget::Datum {
-                feature: feature(2),
-                part: Some(DatumPart::Principal(PrincipalEntity::XyPlane)),
-            },
             context: Some(PickContext::Occurrence(occurrence_path())),
             native: Some(native_name()),
             domain: Some(PickDomain::EdgeInterval {
@@ -178,7 +174,10 @@ pub(super) fn picks_full() -> Vec<Picked> {
             }),
             witness: witnesses().into_iter().next(),
             resolved: Some(vec![EntityRef::Face(id("face", 2))]),
-            resolution: None,
+            ..Picked::new(PickTarget::Datum {
+                feature: feature(2),
+                part: Some(DatumPart::Principal(PrincipalEntity::XyPlane)),
+            })
         },
     ]
 }

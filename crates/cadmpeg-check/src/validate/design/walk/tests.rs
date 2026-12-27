@@ -85,24 +85,16 @@ fn opt_map(keys: &[&str], region: Option<(&str, &str)>) -> NativeOptions {
 }
 
 fn region_pick(sketch: &str, ent: &str) -> Picked {
-    Picked {
-        target: PickTarget::SketchRegion {
-            sketch: id(sketch),
-            region: SketchRegion {
-                outer: vec![BoundaryUse {
-                    fragment: Some(Fragment::of(0, 1)),
-                    ..BoundaryUse::whole(id(ent))
-                }],
-                ..SketchRegion::new()
-            },
+    Picked::new(PickTarget::SketchRegion {
+        sketch: id(sketch),
+        region: SketchRegion {
+            outer: vec![BoundaryUse {
+                fragment: Some(Fragment::of(0, 1)),
+                ..BoundaryUse::whole(id(ent))
+            }],
+            ..SketchRegion::new()
         },
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    }
+    })
 }
 
 fn measure_region(sketch: &str, ent: &str) -> Measure {

@@ -733,11 +733,10 @@ fn commit_one_part(
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut fidelity =
         cadmpeg_ir::SourceFidelity::new(cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]));
-    let [loss] = <[_; 1]>::try_from(
-        super::commit_given_up(ctx, data, &mut ir, &mut fidelity, vec![part])
-            .expect("commit the part"),
-    )
-    .expect("one charge");
+    let mut losses = Vec::new();
+    super::commit_given_up(ctx, data, &mut ir, &mut fidelity, vec![part], &mut losses)
+        .expect("commit the part");
+    let [loss] = <[_; 1]>::try_from(losses).expect("one charge");
     (loss, fidelity)
 }
 
@@ -812,8 +811,15 @@ fn a_record_of_another_stream_does_not_cover_a_given_up_record() {
             cadmpeg_ir::RetainedSourceRecord::whole(other, vec![0_u8; 64]),
         )
         .expect("retain the other stream");
-    super::commit_given_up(&ctx, &data, &mut ir, &mut fidelity, vec![part])
-        .expect("commit the part");
+    super::commit_given_up(
+        &ctx,
+        &data,
+        &mut ir,
+        &mut fidelity,
+        vec![part],
+        &mut Vec::new(),
+    )
+    .expect("commit the part");
     assert_eq!(
         fidelity
             .retained_record(&stub)

@@ -188,16 +188,7 @@ fn symmetric_extrude_feature(
     let profile: ProfileRef = Selection {
         at: Anchor::Input,
         picks: Picks::Named(
-            Members::try_from(vec![Picked {
-                target: PickTarget::Sketch(sketch_id(sk_id)),
-                context: None,
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            }])
-            .unwrap(),
+            Members::try_from(vec![Picked::new(PickTarget::Sketch(sketch_id(sk_id)))]).unwrap(),
         ),
         native: None,
     };

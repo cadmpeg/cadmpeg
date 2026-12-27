@@ -29,21 +29,13 @@ fn ruled(ir: &CadIr, rule: &str) -> usize {
 }
 
 fn selection<O: cadmpeg_ir::design::selection::MemberOrder>(index: u32) -> Selection<O> {
-    let pick = Picked {
-        target: PickTarget::Entity(TopoName::Generated {
-            kind: NameKind::Body,
-            feature: cadmpeg_ir::test_support::design::feature("extrude"),
-            role: None,
-            generator: None,
-            index: Some(index),
-        }),
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    };
+    let pick = Picked::new(PickTarget::Entity(TopoName::Generated {
+        kind: NameKind::Body,
+        feature: cadmpeg_ir::test_support::design::feature("extrude"),
+        role: None,
+        generator: None,
+        index: Some(index),
+    }));
     Selection::new(
         Anchor::Current,
         Picks::Named(Members::new(vec![pick]).unwrap()),
@@ -356,13 +348,10 @@ fn a_suppression_bound_to_a_parameter_is_not_judged() {
 
 fn delete_extrude(retain: Retention, resolved: Option<Vec<EntityRef>>) -> FeatureOperation {
     let pick = Picked {
-        target: PickTarget::FeatureResult(cadmpeg_ir::test_support::design::feature("extrude")),
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
         resolved,
-        resolution: None,
+        ..Picked::new(PickTarget::FeatureResult(
+            cadmpeg_ir::test_support::design::feature("extrude"),
+        ))
     };
     FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
         retain: Some(retain),

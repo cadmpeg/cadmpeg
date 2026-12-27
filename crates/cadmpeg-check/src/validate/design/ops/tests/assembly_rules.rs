@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
     add_occurrence, assert_no_finding, combine, entity, feature, hole, in_context, joint, named,
-    own_occurrences, participant, pick, unread, unsolved_construction, with,
+    own_occurrences, participant, unread, unsolved_construction, with,
 };
 use crate::validate::design::fixture::assert_finding;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
@@ -22,7 +22,7 @@ use cadmpeg_ir::design::ops::shared::{Coupling, JointConnector, JointKind};
 use cadmpeg_ir::design::options::BooleanOp;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
-use cadmpeg_ir::design::selection::PickTarget;
+use cadmpeg_ir::design::selection::{PickTarget, Picked};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::test_support::design::id;
@@ -253,8 +253,8 @@ fn coupling_joints_pick_joint_features() {
         joint(JointKind::Coupling {
             coupling: Coupling::Screw { pitch: None },
             joints: Some(named(vec![
-                pick(PickTarget::Feature(feature("fillet"))),
-                pick(PickTarget::Feature(feature("other"))),
+                Picked::new(PickTarget::Feature(feature("fillet"))),
+                Picked::new(PickTarget::Feature(feature("other"))),
             ])),
         })
     };
@@ -282,8 +282,8 @@ fn a_coupling_native_joint_pick_counts_toward_no_two() {
     };
     assert_finding(
         &coupling(vec![
-            pick(PickTarget::Feature(feature("fillet"))),
-            pick(PickTarget::Native { within: None }),
+            Picked::new(PickTarget::Feature(feature("fillet"))),
+            Picked::new(PickTarget::Native { within: None }),
         ]),
         "design.coupling-joints-picks-other-two-other",
     );

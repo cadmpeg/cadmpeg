@@ -75,10 +75,6 @@ fn feature(key: &str) -> FeatureId {
     cadmpeg_ir::test_support::design::feature(key)
 }
 
-fn pick(target: PickTarget) -> Picked {
-    Picked::new(target)
-}
-
 fn named<O: MemberOrder>(picks: Vec<Picked>) -> Selection<O> {
     Selection::new(Anchor::Input, Picks::Named(Members::new(picks).unwrap()))
 }
@@ -88,7 +84,7 @@ fn unread<O: MemberOrder>() -> Selection<O> {
 }
 
 fn entity(kind: NameKind, index: u32) -> Picked {
-    pick(PickTarget::Entity(TopoName::Generated {
+    Picked::new(PickTarget::Entity(TopoName::Generated {
         kind,
         feature: feature("base"),
         role: None,
@@ -102,7 +98,7 @@ fn sketch_id(key: &str) -> SketchId {
 }
 
 fn sketch_pick() -> Picked {
-    pick(PickTarget::Sketch(sketch_id("profile")))
+    Picked::new(PickTarget::Sketch(sketch_id("profile")))
 }
 
 fn length(value: f64) -> Length {
@@ -186,7 +182,7 @@ fn a_merged_name_has_a_kind_only_where_its_members_share_one() {
                 _ => panic!("unexpected branch"),
             })
             .collect();
-        pick(PickTarget::Entity(TopoName::Merged {
+        Picked::new(PickTarget::Entity(TopoName::Merged {
             feature: None,
             from,
         }))
@@ -521,7 +517,7 @@ fn pattern_of(
 ) -> FeatureOperation {
     FeatureOperation::Pattern(Box::new(Pattern::new(
         PatternSeeds::Features {
-            features: named(vec![pick(PickTarget::FeatureResult(feature(seed)))]),
+            features: named(vec![Picked::new(PickTarget::FeatureResult(feature(seed)))]),
             method: None,
         },
         layout,
@@ -565,7 +561,9 @@ fn a_pattern_layout_and_its_indices_fit_its_runs() {
         )),
         "design.composite-layout-fewer-two-stages",
     );
-    let follow = PatternLayout::Follow(named(vec![pick(PickTarget::Feature(feature("extrude")))]));
+    let follow = PatternLayout::Follow(named(vec![Picked::new(PickTarget::Feature(feature(
+        "extrude",
+    )))]));
     assert_finding(
         &with(pattern(follow, Vec::new())),
         "design.patternlayout-follow-reaches-pattern-itself",
@@ -881,7 +879,7 @@ fn a_motion_joint_limits_the_freedoms_it_leaves() {
 #[test]
 fn component_instances_hold_one_occurrence_per_seed() {
     let component = || {
-        let mut component = pick(PickTarget::Component);
+        let mut component = Picked::new(PickTarget::Component);
         component.context = Some(PickContext::Occurrence(
             cadmpeg_ir::design::selection::OccurrencePath(Vec::new()),
         ));
@@ -1114,7 +1112,7 @@ fn a_profile_region_has_boundaries_of_curves() {
         ..cadmpeg_ir::design::selection::SketchRegion::new()
     };
     let mut picking = extrude();
-    picking.profile = named(vec![pick(PickTarget::SketchRegion {
+    picking.profile = named(vec![Picked::new(PickTarget::SketchRegion {
         sketch: sketch_id("profile"),
         region,
     })]);
@@ -1218,7 +1216,7 @@ fn sketched_with_circle() -> CadIr {
 }
 
 fn sketch_entity_pick(key: &str) -> Picked {
-    pick(PickTarget::SketchEntity(id("sketch-entity", key)))
+    Picked::new(PickTarget::SketchEntity(id("sketch-entity", key)))
 }
 
 #[test]
@@ -1322,7 +1320,7 @@ fn hole_points_pick_points_or_sketches() {
         DatumElement::Plane(unsolved_construction()),
     )));
     ir.design.features.push(plane);
-    ir.design.features[1].definition.operation = at(pick(PickTarget::Datum {
+    ir.design.features[1].definition.operation = at(Picked::new(PickTarget::Datum {
         feature: feature("plane"),
         part: None,
     }));
@@ -1415,7 +1413,7 @@ fn a_by_tools_split_states_targets_exactly_where_its_definition_states_no_assemb
 }
 
 fn participant(key: &str) -> Picked {
-    let mut component = pick(PickTarget::Component);
+    let mut component = Picked::new(PickTarget::Component);
     component.context = Some(PickContext::Occurrence(OccurrencePath(vec![
         PathStep::new(StepRef::Occurrence(id("occurrence", key))),
     ])));
@@ -1461,13 +1459,13 @@ fn with_participants(entries: Vec<(Option<ContextEffect>, SetSelection)>) -> Cad
 fn every_assembly_participant_pick_carries_an_occurrence_context() {
     let message = "design.assembly-participant-pick-carries-no-occurrence";
     assert_finding(
-        &in_context(cut(), named(vec![pick(PickTarget::Component)])),
+        &in_context(cut(), named(vec![Picked::new(PickTarget::Component)])),
         message,
     );
     let cached = rule_selection(
         vec![affected(Vec::new(), None)],
         Vec::new(),
-        Some(vec![pick(PickTarget::Component)]),
+        Some(vec![Picked::new(PickTarget::Component)]),
     );
     assert_finding(&in_context(cut(), cached), message);
     assert_no_finding(&in_context(cut(), named(vec![participant("a")])), message);

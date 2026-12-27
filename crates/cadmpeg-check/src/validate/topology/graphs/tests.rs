@@ -94,7 +94,6 @@ fn disconnected_shells(ir: &cadmpeg_ir::CadIr) -> Vec<String> {
     super::check_shell_connectivity(
         &cadmpeg_ir::index::ModelIndex::new_model_only(ir),
         &mut findings,
-        None,
     );
     findings
         .into_iter()
@@ -502,7 +501,7 @@ fn dense_graph_checks_match_expected_findings_above_parallel_threshold() {
     check_wire_topology(&ir, &mut wire, None);
     let index = cadmpeg_ir::index::ModelIndex::build(&ir);
     let mut shells = Vec::new();
-    check_shell_connectivity(&index, &mut shells, None);
+    check_shell_connectivity(&index, &mut shells);
     let mut solid_uses = Vec::new();
     check_solid_edge_uses(&index, &mut solid_uses, None);
     assert_eq!(recip.len(), pair_count * 2);

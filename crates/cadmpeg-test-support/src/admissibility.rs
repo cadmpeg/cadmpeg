@@ -124,7 +124,7 @@ mod tests {
                 .findings
                 .iter()
                 .filter(|finding| finding.severity >= cadmpeg_ir::report::Severity::Error)
-                .all(|finding| !cadmpeg_check::validate::admit::RHINO_DRAFT.admits(finding)),
+                .all(|finding| !cadmpeg_check::validate::admit::ANNOTATED_DRAFT.admits(finding)),
             "{report:?}"
         );
     }

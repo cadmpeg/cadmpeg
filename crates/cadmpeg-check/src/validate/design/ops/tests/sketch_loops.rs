@@ -102,7 +102,7 @@ fn extruding_region(loops: Vec<SketchLoop>, target: PickTarget) -> CadIr {
     ir.design.sketch_constraints.clear();
     ir.design.sketches[0].loops = loops;
     let mut picking = extrude();
-    picking.profile = named(vec![pick(target)]);
+    picking.profile = named(vec![Picked::new(target)]);
     ir.design.features[1].definition.operation = FeatureOperation::Extrude(Box::new(picking));
     ir
 }

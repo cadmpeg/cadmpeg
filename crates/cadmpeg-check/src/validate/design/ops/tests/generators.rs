@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::test_support::design::id;
 
 use super::super::super::fixture::{assert_finding, design_findings};
-use super::{entity, extrude, feature, linear, named, pattern_of, pick, profile_sketch, with};
+use super::{entity, extrude, feature, linear, named, pattern_of, profile_sketch, with};
 use cadmpeg_ir::design::construction::Construction;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
@@ -15,7 +15,7 @@ use cadmpeg_ir::design::names::{InstanceIndex, NameKind};
 use cadmpeg_ir::design::ops::body::{PatternInstances, TemplateInput, TemplateInstance};
 use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane};
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::design::selection::PickTarget;
+use cadmpeg_ir::design::selection::{PickTarget, Picked};
 
 #[test]
 fn pattern_members_belong_to_its_container_and_to_one_generator() {
@@ -74,7 +74,7 @@ fn a_template_input_pick_names_an_input_of_its_instance() {
     let mut ir = with(FeatureOperation::TemplateInstance(Box::new(instance)));
     let input = |input| {
         let mut picking = extrude();
-        picking.profile = named(vec![pick(PickTarget::TemplateInput {
+        picking.profile = named(vec![Picked::new(PickTarget::TemplateInput {
             instance: feature("extrude"),
             input,
         })]);
@@ -91,7 +91,7 @@ fn a_template_input_pick_names_an_input_of_its_instance() {
         SketchPlane::Placed(Box::new(Construction {
             inputs: vec![cadmpeg_ir::design::construction::ConstructionInput {
                 reference: Some(cadmpeg_ir::design::construction::InputReference::Picks(
-                    named(vec![pick(PickTarget::TemplateInput {
+                    named(vec![Picked::new(PickTarget::TemplateInput {
                         instance: feature("extrude"),
                         input,
                     })]),

@@ -15,6 +15,7 @@ pub mod array;
 /// The least value of a function of one parameter.
 #[doc(hidden)]
 pub mod minimum;
+pub(crate) mod natural_cubic;
 /// Whole periods of angles and closed parameters.
 #[doc(hidden)]
 pub mod period;
