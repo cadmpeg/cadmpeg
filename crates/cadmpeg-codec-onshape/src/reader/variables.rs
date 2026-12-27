@@ -656,8 +656,7 @@ fn parse_table(response: &Value) -> Result<ParsedTable, String> {
     } else {
         return Err("the variable table response has no variables array".into());
     };
-    let mut names = BTreeSet::new();
-    let mut ambiguous = BTreeSet::new();
+    let mut names = BTreeMap::new();
     let mut entries = Vec::new();
     let mut unread = Vec::new();
     for (index, row) in rows_list.into_iter().enumerate() {
@@ -674,8 +673,8 @@ fn parse_table(response: &Value) -> Result<ParsedTable, String> {
             });
             continue;
         };
-        if !names.insert(name) {
-            ambiguous.insert(name.to_owned());
+        cadmpeg_core::decode::insert_unique(&mut names, name, ());
+        if names[name].is_none() {
             continue;
         }
         match parse_entry(name.to_owned(), index, row) {
@@ -689,7 +688,11 @@ fn parse_table(response: &Value) -> Result<ParsedTable, String> {
     }
     Ok(ParsedTable {
         entries,
-        ambiguous,
+        ambiguous: names
+            .into_iter()
+            .filter(|(_, once)| once.is_none())
+            .map(|(name, _)| name.to_owned())
+            .collect(),
         unread,
     })
 }

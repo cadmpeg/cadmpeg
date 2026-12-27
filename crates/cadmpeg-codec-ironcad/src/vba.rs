@@ -20,6 +20,7 @@ const VERSION_HEADER: &str = "apc/The VBA Project/_VBA_Project/VBA/_VBA_PROJECT"
 const PROJECT: &str = "apc/The VBA Project/_VBA_Project/PROJECT";
 const MODULE_NAMES: &str = "apc/The VBA Project/_VBA_Project/PROJECTwm";
 const HOST_DATA: &str = "apc/The VBA Project/VBA Project Data";
+const HOST_ITEMS: &str = "apc/The VBA Project/Host Project Items";
 
 /// The host streams that hold only `u32` records, with the value that each
 /// record has in a project without a signature or a control.
@@ -66,6 +67,7 @@ const MODULE_SOURCE: &str = "Attribute VB_Name = \"ThisDocument\"\r\n\
     Attribute VB_Customizable = True\r\n";
 
 const HOST_CLASS: &str = "{3DE03008-922D-11CF-AC2E-00A024581E5C}";
+const DOCUMENT_BASE_CLASS: &str = "{3DE05005-922D-11CF-AC2E-00A024581E5C}";
 
 /// The decompressed size of one MS-OVBA chunk.
 const CHUNK: usize = 4096;
@@ -80,6 +82,7 @@ pub(crate) fn reads(path: &str) -> bool {
         PROJECT,
         MODULE_NAMES,
         HOST_DATA,
+        HOST_ITEMS,
     ]
     .into_iter()
     .chain(SWITCHES.map(|(name, _)| name))
@@ -150,6 +153,9 @@ pub(crate) fn project(
             "stream `{HOST_DATA}`: the value of record 0x01cc is not read"
         )));
     }
+    container::spare_stream(ctx, snapshot, HOST_ITEMS, losses, |stream| {
+        Ok(host_items(stream))
+    })?;
     Ok(())
 }
 
@@ -469,6 +475,49 @@ fn document_path(ctx: &DecodeContext<'_>, stream: View<'_>) -> Result<String, St
     records.u32(0x01cc)?;
     records.end()?;
     Ok(path)
+}
+
+/// Validates `Host Project Items` for a project whose only host item is the
+/// document module `ThisDocument`. Each record after `0x01f4` carries a 10-byte
+/// prefix `(u16 tag, u32 1, u32 cookie)` whose cookie word is 16-byte aligned.
+fn host_items(stream: View<'_>) -> Result<(), String> {
+    let mut records = Records(stream);
+    records.fixed(0x01f4, &1_u32.to_le_bytes())?;
+    let module = utf16(DOCUMENT_MODULE);
+    let base = utf16(DOCUMENT_BASE_CLASS);
+    let host = utf16(HOST_CLASS);
+    let expected: [(u16, u16, &[u8]); 7] = [
+        (0x7b16, 0x0208, &module),
+        (0x7b2a, 0x021c, &1_u32.to_le_bytes()),
+        (0x7b35, 0x021e, &base),
+        (0x7b37, 0x0220, &host),
+        (0x7b39, 0x0222, &3_u16.to_le_bytes()),
+        (0x7b3b, 0x0224, &0_u16.to_le_bytes()),
+        (0x7b3d, 0x0226, &0_u32.to_le_bytes()),
+    ];
+    for (tag, id, value) in expected {
+        let short = || format!("prefix before record {id:#06x} is absent or truncated");
+        let stored_tag = records.0.u16_le().ok_or_else(short)?;
+        let count = records.0.u32_le().ok_or_else(short)?;
+        let cookie = records.0.u32_le().ok_or_else(short)?;
+        if stored_tag != tag {
+            return Err(format!(
+                "prefix tag {stored_tag:#06x} stands where {tag:#06x} belongs"
+            ));
+        }
+        if count != 1 {
+            return Err(format!(
+                "prefix count {count} before record {id:#06x} is not 1"
+            ));
+        }
+        if !cookie.is_multiple_of(16) {
+            return Err(format!(
+                "prefix cookie {cookie:#x} before record {id:#06x} is not 16-byte aligned"
+            ));
+        }
+        records.fixed(id, value)?;
+    }
+    records.end()
 }
 
 fn utf16_record(ctx: &DecodeContext<'_>, bytes: &[u8], units: u32) -> Result<String, String> {

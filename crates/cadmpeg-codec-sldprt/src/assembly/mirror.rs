@@ -21,14 +21,14 @@ use cadmpeg_ir::design::ops::assembly::{
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, Picked, Selection};
 use cadmpeg_ir::ids::OccurrenceId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::UnitVector3;
 
-use super::METRES_TO_MILLIMETRES;
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
+use crate::stored::millimetres;
 
 pub(super) const KEYWORD_TYPE: &str = "MirrorComponent";
 
@@ -176,15 +176,8 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
     if View::f64_le_at(bytes, scale)?.to_bits() != 1.0_f64.to_bits() {
         return None;
     }
-    let orthonormal = (0..3).all(|i| {
-        (0..3).all(|j| {
-            near(
-                dot(columns[i], columns[j]),
-                if i == j { 1.0 } else { 0.0 },
-                EPS_PLANE_FRAME,
-            )
-        })
-    });
+    let orthonormal =
+        Transform::from_columns(columns.map(Vector3::from))?.rigid_deviation() <= EPS_PLANE_FRAME;
     let offset = [0, 1, 2].map(|i| point[i] - translation[i]);
     if !orthonormal
         || !near(dot(columns[2], normal).abs(), 1.0, EPS_PLANE_FRAME)
@@ -193,18 +186,15 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
         return None;
     }
     let unit = |v: [f64; 3]| UnitVector3::normalized(Vector3::new(v[0], v[1], v[2]));
-    let [x, y, z] = point.map(|value| value * METRES_TO_MILLIMETRES);
     Some(PlaneValue {
-        origin: FinitePoint3::new(Point3::new(x, y, z))?,
+        origin: millimetres(point)?,
         normal: unit(normal)?,
         x_axis: unit(columns[0])?,
     })
 }
 
 fn only_plane(bytes: &[u8]) -> Option<PlaneValue> {
-    let mut planes = (0..bytes.len()).filter_map(|at| plane_at(bytes, at));
-    let plane = planes.next()?;
-    planes.next().is_none().then_some(plane)
+    sole((0..bytes.len()).filter_map(|at| plane_at(bytes, at)))
 }
 
 fn record(bytes: &[u8]) -> Option<Record> {
@@ -318,14 +308,14 @@ fn operands(
     };
     let picked = Picked::component(std::iter::once(seed.occurrence.clone()).collect());
     Ok(MirrorComponents {
-        seeds: Selection::one(Anchor::Current, picked),
-        plane: Construction::new(Vec::new(), Some(plane)),
         results: vec![MirrorResult {
-            occurrence: result.occurrence.clone(),
             orientation,
+            ..MirrorResult::new(result.occurrence.clone())
         }],
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..MirrorComponents::new(
+            Selection::one(Anchor::Current, picked),
+            Construction::new(Vec::new(), Some(plane)),
+        )
     })
 }
 
@@ -368,19 +358,9 @@ pub(super) fn project(
             Some(ProjectedMirror {
                 feature: Feature {
                     unstated,
-                    id,
                     name: (!mirror.name.is_empty()).then(|| mirror.name.clone()),
                     suppressed: Some(Dimension::Literal(mirror.suppressed)),
-                    definition: FeatureDefinition {
-                        operation,
-                        assembly: None,
-                        refine: None,
-                        fuzzy_tolerance: None,
-                    },
-                    placement: None,
-                    component: None,
-                    driven_by: None,
-                    native_ref: None,
+                    ..Feature::new(id, FeatureDefinition::new(operation))
                 },
                 untyped,
             })

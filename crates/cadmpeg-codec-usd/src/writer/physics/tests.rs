@@ -38,3 +38,17 @@ fn a_half_turn_keeps_a_unit_quaternion() {
     assert!(x.abs() <= COMPONENT_TOLERANCE && y.abs() <= COMPONENT_TOLERANCE);
     assert!((z.abs() - 1.0).abs() <= COMPONENT_TOLERANCE);
 }
+
+#[test]
+fn a_frame_that_is_no_rotation_has_no_quaternion() {
+    let frame = |shear: f64| {
+        Transform::affine([
+            [1.0, shear, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ])
+        .unwrap()
+    };
+    assert!(quaternion(&frame(0.5)).is_none());
+    assert!(quaternion(&frame(1e-7)).is_some());
+}

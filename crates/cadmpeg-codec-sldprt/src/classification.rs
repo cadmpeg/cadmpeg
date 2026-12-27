@@ -2,8 +2,7 @@
 //! Structural classification of native feature-history objects.
 #![deny(clippy::disallowed_methods)]
 
-use crate::records::Feature;
-use crate::records::{FeatureInputClassRole, FeatureInputRelationFamily};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PrincipalPlane {
@@ -442,70 +441,6 @@ pub(crate) fn native_object_class(name: &str) -> NativeClassKind {
     }
 }
 
-pub(crate) fn classify(feature: &Feature) -> Option<FeatureClass> {
-    let evidence = [
-        classify_input_class(feature.input_class.as_deref()),
-        classify_xml_element(&feature.xml_tag),
-        classify_type_token(&feature.kind),
-    ];
-    let mut classes = evidence.into_iter().flatten();
-    let first = classes.next()?;
-    classes.all(|class| class == first).then_some(first)
-}
-
-pub(crate) fn principal_plane(feature: &Feature) -> Option<PrincipalPlane> {
-    if native_object_class(feature.input_class.as_deref()?) != NativeClassKind::ReferencePlane
-        || !feature.parameters.is_empty()
-        || !feature.properties.is_empty()
-    {
-        return None;
-    }
-    match feature.source_value()? {
-        2 => Some(PrincipalPlane::Front),
-        3 => Some(PrincipalPlane::Top),
-        4 => Some(PrincipalPlane::Right),
-        _ => None,
-    }
-}
-
-pub(crate) fn principal_plane_with_siblings(
-    feature: &Feature,
-    siblings: &[Feature],
-) -> Option<PrincipalPlane> {
-    let is_builtin_plane = |candidate: &Feature| {
-        classify(candidate) == Some(FeatureClass::ReferencePlane)
-            && candidate.parameters.is_empty()
-            && candidate.properties.is_empty()
-    };
-    let complete_triplet = |start: u32| {
-        (start..start + 3).all(|source| {
-            siblings.iter().any(|candidate| {
-                candidate.source_value() == Some(source) && is_builtin_plane(candidate)
-            })
-        })
-    };
-    let start = if complete_triplet(2) {
-        2
-    } else if complete_triplet(3) {
-        return None;
-    } else {
-        return principal_plane(feature);
-    };
-    if !is_builtin_plane(feature) {
-        return None;
-    }
-    match feature.source_value()?.checked_sub(start)? {
-        0 => Some(PrincipalPlane::Front),
-        1 => Some(PrincipalPlane::Top),
-        2 => Some(PrincipalPlane::Right),
-        _ => None,
-    }
-}
-
-fn classify_input_class(class: Option<&str>) -> Option<FeatureClass> {
-    native_object_class(class?).feature()
-}
-
 pub(crate) fn classify_xml_element(tag: &str) -> Option<FeatureClass> {
     Some(match tag {
         "Sketch" => FeatureClass::Sketch,
@@ -587,25 +522,58 @@ pub(crate) fn classify_type_token(kind: &str) -> Option<FeatureClass> {
     })
 }
 
-pub(crate) fn makes_curve(record: &Feature) -> bool {
-    record.input_class.as_deref() == Some("moRefCurve_c")
-        || matches!(
-            classify(record),
-            Some(
-                FeatureClass::Helix
-                    | FeatureClass::ProjectedCurve
-                    | FeatureClass::CompositeCurve
-                    | FeatureClass::EquationCurve
-            )
-        )
+/// Design-intent role declared by a feature-input class.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FeatureInputClassRole {
+    /// Modeling operation or construction feature.
+    Feature,
+    /// Sketch container.
+    Sketch,
+    /// Sketch geometry handle.
+    SketchEntity,
+    /// Geometric sketch relation.
+    SketchConstraint,
+    /// Driving or driven dimension.
+    Dimension,
+    /// Scalar feature parameter.
+    Parameter,
+    /// Reference to another model object.
+    Reference,
+    /// Supporting serialization object.
+    Auxiliary,
+    /// Class with no typed role.
+    #[default]
+    Native,
+}
+
+/// Native sketch-relation family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum FeatureInputRelationFamily {
+    /// Diameter of one circular sketch entity.
+    CircleDiameter,
+    /// Distance between two line loci.
+    LineLineDistance,
+    /// Distance between two point loci.
+    PointPointDistance,
+    /// Distance between a point locus and a line locus.
+    PointLineDistance,
+    /// Horizontal distance between two point loci.
+    PointPointHorizontalDistance,
+    /// Vertical distance between two point loci.
+    PointPointVerticalDistance,
+    /// Angle between two entity loci.
+    Angle,
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{classify, principal_plane_with_siblings, FeatureClass};
+    use super::FeatureClass;
     use crate::classification::PrincipalPlane;
     use crate::records::Feature;
     use crate::records::FeatureSource;
+    use crate::records::{classify, principal_plane_with_siblings};
     use crate::test_support::history::bare_feature;
 
     fn feature(xml_tag: &str, name: &str, kind: &str, input_class: Option<&str>) -> Feature {

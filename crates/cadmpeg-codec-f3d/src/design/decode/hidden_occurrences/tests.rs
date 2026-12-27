@@ -44,10 +44,30 @@ fn set(values: &[u32]) -> BTreeSet<u32> {
 fn earlier_occurrences_of_a_path_are_its_ancestors() {
     let mut bytes = Vec::new();
     hidden_record(&mut bytes, 11, &[40, 30, 40, 30]);
-    let decoded = decode_stream(&bytes, STREAM, &set(&[11]), &set(&[30, 40]));
+    let (decoded, unread) = decode_stream(&bytes, STREAM, &set(&[11]), &set(&[30, 40]), &set(&[]));
+    assert!(unread.is_empty());
     assert_eq!(decoded.len(), 1);
     assert_eq!(decoded[0].target, 30);
     assert_eq!(decoded[0].ancestors, vec![40]);
+}
+
+#[test]
+fn a_path_with_an_unknown_member_hides_nothing_and_is_reported() {
+    let mut bytes = Vec::new();
+    hidden_record(&mut bytes, 11, &[20, 50]);
+    hidden_record(&mut bytes, 12, &[20, 21]);
+    hidden_record(&mut bytes, 13, &[50]);
+    let named = |entity: u32| format!("{STREAM}:design-hidden-occurrence#{entity}");
+    let (decoded, unread) = decode_stream(
+        &bytes,
+        STREAM,
+        &set(&[11, 12, 13, 14]),
+        &set(&[50]),
+        &set(&[]),
+    );
+    assert_eq!(decoded.len(), 1);
+    assert_eq!((decoded[0].record_index, decoded[0].target), (13, 50));
+    assert_eq!(unread, [named(11), named(12), named(14)]);
 }
 
 fn hidden(target: u32, ancestors: &[u32]) -> DesignHiddenOccurrence {
@@ -159,7 +179,7 @@ fn a_path_into_the_linked_design_hides_a_part_there_not_the_linked_occurrence() 
     let mut bytes = Vec::new();
     contained_hidden_record(&mut bytes, 11, [IDENTITY, IDENTITY], &[50]);
     filler_record(&mut bytes, 12);
-    let decoded = decode_stream(&bytes, STREAM, &set(&[11]), &set(&[50]));
+    let (decoded, _) = decode_stream(&bytes, STREAM, &set(&[11]), &set(&[50]), &set(&[]));
     assert_eq!(
         decoded,
         vec![DesignHiddenOccurrence {
@@ -194,7 +214,7 @@ fn a_path_into_the_linked_design_hides_a_part_there_not_the_linked_occurrence() 
 fn an_unbound_root_carrier_retains_its_hidden_path_as_native_data() {
     let mut bytes = Vec::new();
     hidden_record(&mut bytes, 11, &[20, 50, 20, 50]);
-    let decoded = decode_stream(&bytes, STREAM, &set(&[11]), &set(&[50]));
+    let (decoded, _) = decode_stream(&bytes, STREAM, &set(&[11]), &set(&[50]), &set(&[20]));
     assert_eq!(decoded.len(), 1);
     assert_eq!(decoded[0].target, 50);
     assert!(decoded[0].ancestors.is_empty());

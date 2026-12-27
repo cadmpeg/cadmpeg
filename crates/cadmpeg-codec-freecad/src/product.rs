@@ -2,6 +2,7 @@
 //! Product containers and link occurrences recovered from the application graph.
 
 use crate::loss::FreecadLossCode;
+use crate::native::document_definition_id;
 use crate::native::frame::FiniteFrame;
 use crate::native::joint::JointRecord;
 use crate::placement::{own_placement_matrix, placement_components};
@@ -785,7 +786,7 @@ impl<'a> Components<'a> {
             .collect::<HashSet<_>>();
         let datum_objects = objects
             .iter()
-            .filter(|object| crate::design::is_datum_object(&object.type_name))
+            .filter(|object| crate::type_names::is_datum_object(&object.type_name))
             .map(|object| object.id().as_str())
             .collect::<HashSet<_>>();
         let link_objects = objects
@@ -1536,15 +1537,6 @@ fn project(
     })
 }
 
-pub(crate) fn document_definition_id() -> Result<ProductDefinitionId, CodecError> {
-    ProductDefinitionId::mint(crate::native::model_id(
-        "product_definition",
-        "document",
-        "root",
-    ))
-    .map_err(CodecError::malformed)
-}
-
 fn external_definition(
     externals: &mut BTreeMap<String, ProductDefinition>,
     document: ExternalDocument,
@@ -1926,7 +1918,7 @@ impl<'a> ParentMap<'a> {
                         continue;
                     }
                     _ if object.type_name == "PartDesign::Body" => {
-                        match crate::design::body_membership_property(owned) {
+                        match crate::native::body_membership_property(owned) {
                             Some(group) => (
                                 Some(group),
                                 group
@@ -2128,16 +2120,6 @@ pub(crate) fn external_document_reference(
     } else {
         ExternalDocument::document_id(value)
     }
-}
-
-pub(crate) fn multiply(left: [[f64; 4]; 4], right: [[f64; 4]; 4]) -> [[f64; 4]; 4] {
-    std::array::from_fn(|row| {
-        std::array::from_fn(|column| {
-            (0..4)
-                .map(|index| left[row][index] * right[index][column])
-                .sum()
-        })
-    })
 }
 
 fn parse_placement_list(

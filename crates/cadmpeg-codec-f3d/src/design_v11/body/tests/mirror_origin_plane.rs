@@ -18,8 +18,10 @@ fn a_mirror_plane_that_is_no_origin_of_its_own_component_is_an_assumption() {
             panic!("mirror scope")
         };
         *slot = Some(DesignMirrorConstruction {
-            count_record_index: 11,
-            count_offset: 0,
+            count_record_index: Some(Located {
+                value: 11,
+                offset: 0,
+            }),
             stitch_tolerance: None,
             seed_group_record_index: 20,
             plane_group_record_index: 30,

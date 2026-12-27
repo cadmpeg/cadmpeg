@@ -2428,18 +2428,19 @@ Each type below is given by the JSON Schema of its wire form, generated from the
 
 ```json
 {
-  "description": "ASM intersection record: the boolean that follows the discontinuity arrays.\n\nAn intersection states it only where the source did. A stated `false`\nstays `false`.",
+  "description": "The field that an ASM intersection record states beside its support context.\n\nAn intersection states it only where the source did. A stated `false`\nstays `false`.",
   "type": "object",
   "properties": {
     "discontinuity_flag": {
-      "description": "Native boolean following the discontinuity arrays.",
+      "description": "Native boolean following the discontinuity arrays, in the layout whose\nsupport context precedes the solved cache.",
       "type": "boolean"
+    },
+    "cache_first": {
+      "description": "Serializer fields of the layout whose solved cache precedes the support\ncontext, with the solved-cache tolerance.",
+      "$ref": "#/$defs/CacheFirstCurveForm"
     }
   },
-  "additionalProperties": false,
-  "required": [
-    "discontinuity_flag"
-  ]
+  "additionalProperties": false
 }
 ```
 
@@ -5415,7 +5416,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "$ref": "#/$defs/IntcurveSupportContext"
         },
         "asm": {
-          "description": "ASM intersection record, absent when the source states none.",
+          "description": "ASM record fields, absent when the source states none. A cache-first\nform excludes `cache`.",
           "$ref": "#/$defs/IntersectionAsm"
         },
         "cache": {
@@ -8130,7 +8131,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "$ref": "#/$defs/CurveId"
     },
     "slice_range": {
-      "description": "Optional native slice-curve parameter endpoints.",
+      "description": "Optional parameter endpoints of the slice curve.",
       "type": "array",
       "items": {
         "type": [
@@ -8538,7 +8539,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "$ref": "#/$defs/CurveId"
     },
     "parameter_range": {
-      "description": "Optional native parameter endpoints.",
+      "description": "Optional endpoints in the parameter of `curve`. On a line, they are\ndistances in millimetres from its origin.",
       "type": "array",
       "items": {
         "type": [
@@ -11444,7 +11445,7 @@ Each type below is given by the JSON Schema of its wire form, generated from the
       "$ref": "#/$defs/CurveId"
     },
     "slice_range": {
-      "description": "Optional native slice-curve parameter endpoints.",
+      "description": "Optional parameter endpoints of the slice curve.",
       "type": "array",
       "items": {
         "type": [

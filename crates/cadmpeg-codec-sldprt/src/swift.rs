@@ -33,7 +33,7 @@ use cadmpeg_ir::units::FiniteVector;
 use crate::container::ContainerScan;
 use crate::framed_string::{text_at, text_range};
 use crate::records::FeatureHistory;
-use crate::sole::unanimous_by;
+use crate::sole::{sole, unanimous_by};
 
 const EPS_SWIFT_RENDERED_NOMINAL_E7: f64 = 1.0e-7;
 const EPS_SWIFT_RENDERED_NOMINAL_E6: f64 = 1.0e-6;
@@ -243,8 +243,7 @@ impl TopologyIdentityIndex {
         if let Some(target) = self.sequence_targets.get(&suffix) {
             return target.as_ref();
         }
-        let targets = self.entries.get(&suffix)?;
-        (targets.len() == 1).then(|| targets.first()).flatten()
+        sole(self.entries.get(&suffix)?)
     }
 }
 
@@ -527,8 +526,7 @@ pub(crate) fn annotations(
         &root,
         &mut projected,
         face_identities,
-        crate::container::declared_sw_version(scan)
-            .and_then(|version| version.trim().parse::<u32>().ok()),
+        crate::dialect::part_version(scan),
         losses,
     )?;
     let without_datums = projected
@@ -1382,10 +1380,7 @@ fn tolerance_zones(class: &str, entity: &Entity) -> Vec<ToleranceZone> {
     if class != "GdtPosition" || entity.integers.get("ZoneType") != Some(&2) {
         return Vec::new();
     }
-    vec![ToleranceZone {
-        form: ToleranceZoneForm::Spherical,
-        projections: Vec::new(),
-    }]
+    vec![ToleranceZone::new(ToleranceZoneForm::Spherical)]
 }
 
 fn project_tolerance(
@@ -2429,14 +2424,14 @@ fn unique_direct_feature<'a>(
     feature_index: &FeatureIndex<'a>,
     class: &str,
 ) -> Option<&'a Entity> {
-    let mut candidates = annotation
-        .features
-        .references
-        .iter()
-        .filter_map(|reference| feature_index.get(reference.id.as_str()).copied())
-        .filter(|feature| short_class(&feature.class) == class);
-    let feature = candidates.next()?;
-    candidates.next().is_none().then_some(feature)
+    sole(
+        annotation
+            .features
+            .references
+            .iter()
+            .filter_map(|reference| feature_index.get(reference.id.as_str()).copied())
+            .filter(|feature| short_class(&feature.class) == class),
+    )
 }
 
 fn direct_feature_context<'a>(
@@ -3137,8 +3132,6 @@ fn datum_references(
                 return Ok(None);
             };
             result.push(DatumReference {
-                datum: id.clone(),
-                precedence,
                 modifiers: integer_word(datum.entity.integers.get("Modifier").copied(), |word| {
                     match word {
                         MaterialWord::Maximum => DatumModifier::MaximumMaterialRequirement,
@@ -3146,6 +3139,7 @@ fn datum_references(
                         MaterialWord::Native(name) => DatumModifier::Native(name),
                     }
                 }),
+                ..DatumReference::new(id.clone(), precedence)
             });
         }
     }
@@ -3153,9 +3147,7 @@ fn datum_references(
 }
 
 fn unique_related<'a>(entity: &'a Entity, name: &str) -> Option<&'a RelatedObject> {
-    let mut matches = entity.related.iter().filter(|object| object.name == name);
-    let object = matches.next()?;
-    matches.next().is_none().then_some(object)
+    sole(entity.related.iter().filter(|object| object.name == name))
 }
 
 fn feature_index(root: &Entity) -> FeatureIndex<'_> {

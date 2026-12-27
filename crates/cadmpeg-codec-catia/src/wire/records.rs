@@ -18,9 +18,10 @@ type NativePcurveLanes = (
     Vec<FiniteVector<2>>,
 );
 
-use std::{borrow::Borrow, ops::Range};
+use std::borrow::{Borrow, Cow};
+use std::ops::Range;
 
-use cadmpeg_core::decode::{View, WorkBudget};
+use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -166,9 +167,11 @@ fn parse_consolidated_pcurve(
         });
     }
 
-    let Ok(sites) = OrderedPcurveSites::try_from(sites) else {
+    let sites = OrderedPcurveSites::try_from(sites).ok()?;
+    let knots = [sites.first()?.knot.get(), sites.last()?.knot.get()];
+    if !crate::math::range_in_knots([range.lower(), range.upper()], knots) {
         return None;
-    };
+    }
     Some(ConsolidatedPcurve {
         pos,
         support_id,
@@ -744,7 +747,6 @@ impl ConsolidatedRecord {
                     extents.iter().map(SourceExtent::range),
                     payload_start..payload_end,
                 )
-                .map(std::borrow::Cow::Owned)
             }
         }
     }
@@ -828,11 +830,123 @@ impl SourceExtent {
     }
 }
 
-pub(crate) fn physical_offset(source: &[SourceExtent], logical: usize) -> Option<usize> {
-    let extents = source.iter().map(SourceExtent::range);
-    image_ranges(extents, logical..logical.checked_add(1)?)
-        .next()
-        .map(|range| range.start)
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct LogicalExtents {
+    pub(crate) ranges: Vec<Range<usize>>,
+    starts: Vec<usize>,
+    length: usize,
+}
+
+impl LogicalExtents {
+    pub(crate) fn of_source(source: &[SourceExtent]) -> Result<Self, CodecError> {
+        Self::from_ranges(source.iter().map(SourceExtent::range).collect())
+            .ok_or_else(|| CodecError::malformed("CATIA logical source length overflow"))
+    }
+
+    pub(crate) fn from_ranges(ranges: Vec<Range<usize>>) -> Option<Self> {
+        let mut starts = Vec::with_capacity(ranges.len());
+        let mut length = 0usize;
+        for range in &ranges {
+            starts.push(length);
+            length = length.checked_add(range.len())?;
+        }
+        Some(Self {
+            ranges,
+            starts,
+            length,
+        })
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.length
+    }
+
+    pub(crate) fn contiguous_range(&self) -> Option<Range<usize>> {
+        let first = self.ranges.first()?;
+        let mut end = first.end;
+        for range in &self.ranges[1..] {
+            if range.start != end {
+                return None;
+            }
+            end = range.end;
+        }
+        Some(first.start..end)
+    }
+
+    pub(crate) fn extent_at(&self, position: usize) -> usize {
+        self.starts
+            .get(1..)
+            .map_or(0, |later| later.partition_point(|&start| start <= position))
+    }
+
+    pub(crate) fn physical(&self, logical: usize) -> Option<usize> {
+        let index = self.extent_at(logical);
+        let range = self.ranges.get(index)?;
+        let offset = range.start.checked_add(logical - self.starts[index])?;
+        (offset < range.end).then_some(offset)
+    }
+
+    pub(crate) fn logical(&self, physical: usize) -> Option<usize> {
+        let (index, range) = self
+            .ranges
+            .iter()
+            .enumerate()
+            .find(|(_, range)| range.contains(&physical))?;
+        self.starts[index].checked_add(physical - range.start)
+    }
+
+    pub(crate) fn read_all<'a>(&self, data: &'a [u8]) -> Option<Cow<'a, [u8]>> {
+        if let Some(slice) = self.borrowed(data) {
+            return Some(Cow::Borrowed(slice));
+        }
+        let mut bytes = Vec::new();
+        self.append_to(&mut bytes, data)?;
+        Some(Cow::Owned(bytes))
+    }
+
+    pub(crate) fn append_to(&self, bytes: &mut Vec<u8>, data: &[u8]) -> Option<()> {
+        append_ranges(bytes, data, self.ranges.iter().cloned())
+    }
+
+    /// The bytes of the stream, borrowed where they are one range of `data`.
+    pub(crate) fn read<'a>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        data: &'a [u8],
+        operation: &'static str,
+    ) -> Result<Cow<'a, [u8]>, CodecError> {
+        if let Some(slice) = self.borrowed(data) {
+            return Ok(Cow::Borrowed(slice));
+        }
+        let mut bytes = ctx.alloc_filled(self.length, 0, operation)?;
+        bytes.clear();
+        self.append_to(&mut bytes, data)
+            .ok_or_else(|| CodecError::malformed("CATIA stream extent is outside the image"))?;
+        Ok(Cow::Owned(bytes))
+    }
+
+    /// [`Self::read`] of bytes that the session keeps: it charges a copy
+    /// before it makes one.
+    pub(crate) fn read_retained<'a>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        data: &'a [u8],
+        operation: &'static str,
+    ) -> Result<Cow<'a, [u8]>, CodecError> {
+        if self.borrowed(data).is_none() {
+            ctx.retain_bytes(u64_from_index(self.length), operation)?;
+        }
+        self.read(ctx, data, operation)
+    }
+
+    /// The stream as one range of `data`, where it is one.
+    pub(crate) fn borrowed<'a>(&self, data: &'a [u8]) -> Option<&'a [u8]> {
+        if self.ranges.is_empty() {
+            Some(&[])
+        } else {
+            data.get(self.contiguous_range()?)
+        }
+    }
 }
 
 pub(crate) fn image_ranges(
@@ -857,20 +971,37 @@ pub(crate) fn image_ranges(
         .filter(|piece| !piece.is_empty())
 }
 
+fn append_ranges(
+    bytes: &mut Vec<u8>,
+    data: &[u8],
+    ranges: impl IntoIterator<Item = Range<usize>>,
+) -> Option<()> {
+    for range in ranges {
+        bytes.extend_from_slice(data.get(range)?);
+    }
+    Some(())
+}
+
+/// The bytes of `range` of the stream that `extents` hold, borrowed where one
+/// extent holds them.
 pub(crate) fn stream_bytes(
     data: &[u8],
     extents: impl IntoIterator<Item = Range<usize>>,
     range: Range<usize>,
-) -> Option<Vec<u8>> {
+) -> Option<Cow<'_, [u8]>> {
     let length = range.end.checked_sub(range.start)?;
+    let mut pieces = image_ranges(extents, range);
+    let first = data.get(pieces.next().unwrap_or_default())?;
+    if first.len() == length {
+        return Some(Cow::Borrowed(first));
+    }
     if length > data.len() {
         return None;
     }
     let mut bytes = Vec::with_capacity(length);
-    for piece in image_ranges(extents, range) {
-        bytes.extend_from_slice(data.get(piece)?);
-    }
-    (bytes.len() == length).then_some(bytes)
+    bytes.extend_from_slice(first);
+    append_ranges(&mut bytes, data, pieces)?;
+    (bytes.len() == length).then_some(Cow::Owned(bytes))
 }
 
 #[must_use]
@@ -984,7 +1115,7 @@ fn holds_identity(token: WidthCodedToken) -> bool {
 }
 
 fn journal_budget(source: &LogicalSource<'_>) -> WorkBudget {
-    WorkBudget::new(source.length)
+    WorkBudget::new(source.extents.len())
 }
 
 fn scan_source_records(
@@ -995,11 +1126,12 @@ fn scan_source_records(
     let mut run_end = None;
     let mut extent = 0usize;
     let mut position = 0usize;
-    while position < source.length {
-        while source.starts[extent] + source.ranges[extent].len() <= position {
+    while position < source.extents.len() {
+        while source.extents.starts[extent] + source.extents.ranges[extent].len() <= position {
             extent += 1;
         }
-        let physical = source.ranges[extent].start + (position - source.starts[extent]);
+        let physical =
+            source.extents.ranges[extent].start + (position - source.extents.starts[extent]);
         let continuing_run = run_end == Some(position);
         if !consolidated_frame_lead(source.data[physical], continuing_run) {
             position += 1;
@@ -1043,61 +1175,25 @@ fn run_frame_admitted(record: &ConsolidatedRecord) -> bool {
 
 struct LogicalSource<'a> {
     data: &'a [u8],
-    ranges: Vec<Range<usize>>,
-    starts: Vec<usize>,
-    length: usize,
+    extents: LogicalExtents,
 }
 
 impl<'a> LogicalSource<'a> {
     fn new(data: &'a [u8], ranges: Vec<Range<usize>>) -> Option<Self> {
-        let mut starts = Vec::with_capacity(ranges.len());
-        let mut length = 0usize;
-        for range in &ranges {
-            starts.push(length);
-            length = length.checked_add(range.len())?;
-        }
         Some(Self {
             data,
-            ranges,
-            starts,
-            length,
+            extents: LogicalExtents::from_ranges(ranges)?,
         })
     }
 
-    fn extent_at(&self, position: usize) -> usize {
-        self.starts
-            .get(1..)
-            .map_or(0, |later| later.partition_point(|&start| start <= position))
-    }
-
-    fn window(
-        &self,
-        position: usize,
-        extent: usize,
-        length: usize,
-    ) -> Option<std::borrow::Cow<'a, [u8]>> {
-        let range = self.ranges.get(extent)?;
-        let physical = range
-            .start
-            .checked_add(position.checked_sub(self.starts[extent])?)?;
-        let first = self
-            .data
-            .get(physical..physical.checked_add(length)?.min(range.end))?;
-        if first.len() == length || extent + 1 == self.ranges.len() {
-            return Some(std::borrow::Cow::Borrowed(first));
-        }
-        let mut bytes = first.to_vec();
-        for range in &self.ranges[extent + 1..] {
-            let missing = length - bytes.len();
-            if missing == 0 {
-                break;
-            }
-            bytes.extend_from_slice(
-                self.data
-                    .get(range.start..range.end.min(range.start + missing))?,
-            );
-        }
-        Some(std::borrow::Cow::Owned(bytes))
+    fn window(&self, position: usize, extent: usize, length: usize) -> Option<Cow<'a, [u8]>> {
+        let extent_start = *self.extents.starts.get(extent)?;
+        let start = position.checked_sub(extent_start)?;
+        let end = start
+            .checked_add(length)?
+            .min(self.extents.len() - extent_start);
+        let extents = self.extents.ranges.get(extent..)?.iter().cloned();
+        stream_bytes(self.data, extents, start..end)
     }
 
     fn frame(
@@ -1113,12 +1209,12 @@ impl<'a> LogicalSource<'a> {
         let source_end = position
             .checked_add(header.payload_at)?
             .checked_add(header.payload_len)?;
-        if source_end > self.length {
+        if source_end > self.extents.len() {
             return None;
         }
-        let range = &self.ranges[extent];
-        let physical = range.start + (position - self.starts[extent]);
-        let placement = if source_end <= self.starts[extent] + range.len() {
+        let range = &self.extents.ranges[extent];
+        let physical = range.start + (position - self.extents.starts[extent]);
+        let placement = if source_end <= self.extents.starts[extent] + range.len() {
             ConsolidatedPlacement::Contiguous {
                 range: physical..physical + (source_end - position),
                 payload: physical + header.payload_at..physical + (source_end - position),
@@ -1151,12 +1247,12 @@ fn stated_journal(
     budget: &WorkBudget,
     admits: fn(WidthCodedToken) -> bool,
 ) -> Option<StatedJournal> {
-    if source.length < 5 {
+    if source.extents.len() < 5 {
         return None;
     }
     let head = source.window(0, 0, JOURNAL_PREFACE_WINDOW)?;
     let mut view = View::over_retained(&head);
-    if view.u8()? != 1 || usize::try_from(view.u32_le()?).ok()? != source.length - 5 {
+    if view.u8()? != 1 || usize::try_from(view.u32_le()?).ok()? != source.extents.len() - 5 {
         return None;
     }
     for _ in 0..2 {
@@ -1180,7 +1276,7 @@ fn stated_journal(
             .ok()?;
             let start = at + journal_preface::LEN;
             let end = start.checked_add(length)?;
-            if length == 0 || end > source.length {
+            if length == 0 || end > source.extents.len() {
                 return None;
             }
             let frames = closed_journal_frames(source, start..end, budget, admits)?;
@@ -1201,7 +1297,7 @@ fn closed_journal_frames(
         if !budget.charge() {
             return None;
         }
-        let record = source.frame(position, source.extent_at(position), true)?;
+        let record = source.frame(position, source.extents.extent_at(position), true)?;
         if !admits(record.token()) {
             return None;
         }
@@ -1975,5 +2071,49 @@ mod width_token_admission_tests {
         assert_eq!(journal.absolute_address(0), Some(1));
         assert_eq!(journal.absolute_address(1), Some(2));
         assert_eq!(journal.absolute_address(2), Some(3));
+    }
+
+    #[test]
+    fn logical_extents_maps_offsets_windows_and_retains_before_copy() {
+        let data = b"0123456789abcdef";
+        let fragmented = super::LogicalExtents::from_ranges(vec![1..4, 8..11]).expect("bounded");
+        assert_eq!(fragmented.len(), 6);
+        assert_eq!(fragmented.contiguous_range(), None);
+        assert_eq!(fragmented.physical(0), Some(1));
+        assert_eq!(fragmented.physical(2), Some(3));
+        assert_eq!(fragmented.physical(3), Some(8));
+        assert_eq!(fragmented.physical(6), None);
+        assert_eq!(fragmented.logical(3), Some(2));
+        assert_eq!(fragmented.logical(8), Some(3));
+        assert_eq!(fragmented.logical(5), None);
+        assert_eq!(
+            super::image_ranges(fragmented.ranges.iter().cloned(), 2..5).collect::<Vec<_>>(),
+            vec![3..4, 8..10]
+        );
+        assert_eq!(
+            super::stream_bytes(data, fragmented.ranges.iter().cloned(), 2..5).as_deref(),
+            Some(b"389".as_slice())
+        );
+        assert_eq!(
+            fragmented.read_all(data).as_deref(),
+            Some(b"12389a".as_slice())
+        );
+
+        let refused = crate::test_support::with_retained_limit(5, |ctx| {
+            fragmented.read_retained(ctx, data, "catia_logical_stream_bytes")
+        });
+        assert!(matches!(
+            refused,
+            Err(cadmpeg_core::CodecError::ResourceLimit(limit))
+                if limit.operation == "catia_logical_stream_bytes"
+        ));
+
+        let adjacent = super::LogicalExtents::from_ranges(vec![1..4, 4..7]).expect("adjacent");
+        assert_eq!(adjacent.contiguous_range(), Some(1..7));
+        let borrowed = crate::test_support::with_retained_limit(0, |ctx| {
+            adjacent.read_retained(ctx, data, "catia_logical_stream_bytes")
+        })
+        .expect("contiguous multi-extent borrows");
+        assert!(matches!(borrowed, std::borrow::Cow::Borrowed(b"123456")));
     }
 }

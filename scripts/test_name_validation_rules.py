@@ -52,6 +52,16 @@ fn f() {
 '''
         self.assertEqual(self.run_check(source, "--check"), (0, "", ""))
 
+    def test_the_constructor_of_a_finding_states_a_rule(self) -> None:
+        source = '''fn f(check: Check) {
+    push(Finding::new(check, ir::rule_name!("codec/lib.records"), Severity::Error, text));
+    [rule_name!("codec/lib.records")]
+}
+'''
+        self.assertEqual(self.run_check(source, "--check"), (0, "", ""))
+        other = 'fn f() { push(Other::new(check, rule_name!("codec/lib.records"), text)); }'
+        self.assertEqual(self.run_check(other, "--check")[0], 1)
+
     def test_admission_lists_core_rules(self) -> None:
         source = 'fn f() { record(Check::WireTopology, rule!("wire.present", "message")); }'
         status, output, errors = self.run_check(source, "--admission")

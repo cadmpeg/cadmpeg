@@ -181,7 +181,7 @@ fn list_facts(
     heads: impl IntoIterator<Item = (usize, u32, u32)>,
     facts: &AttributeFacts,
 ) -> Vec<AttributeUnresolved> {
-    use cadmpeg_ir::index::FastBuildHasher;
+    use cadmpeg_ir::identity_hash::FastBuildHasher;
     use std::collections::HashSet;
     let mut by_xmt: HashMap<u32, Option<&AttributeInstance>, FastBuildHasher> =
         HashMap::with_capacity_and_hasher(facts.instances.len(), FastBuildHasher::default());
@@ -313,10 +313,8 @@ pub fn attach_attributes(
                         Some(ATTRIBUTE_ANNOTATION_TAG),
                     );
                     ir.model.attributes.push(SourceAttribute {
-                        id,
-                        target: target.clone().into(),
-                        name: row.name.clone(),
                         values: row.values.iter().cloned().map(Some).collect(),
+                        ..SourceAttribute::new(id, target.clone().into(), row.name.clone())
                     });
                 }
             }

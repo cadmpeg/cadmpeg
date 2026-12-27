@@ -13,11 +13,11 @@ use std::hash::BuildHasher;
 use std::sync::Arc;
 
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_ir::design::edit::state_view::{GlobalRowHandle, ResolvedStateView, TopologyArena};
 use cadmpeg_ir::design::evaluation::StateDelta;
 use cadmpeg_ir::design::refs::RecordRef;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, ProceduralCurveId, ProceduralSurfaceId};
+use cadmpeg_ir::queries::state_view::{GlobalRowHandle, ResolvedStateView, TopologyArena};
 use cadmpeg_ir::schema::ArenaRecord;
 use cadmpeg_ir::topology_arenas;
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -1055,7 +1055,7 @@ struct ArenaIdEntry {
 struct ArenaIdIndex {
     slots: Vec<usize>,
     entries: Vec<ArenaIdEntry>,
-    hasher: cadmpeg_ir::index::FastBuildHasher,
+    hasher: cadmpeg_ir::identity_hash::FastBuildHasher,
 }
 
 impl ArenaIdIndex {
@@ -1071,7 +1071,7 @@ impl ArenaIdIndex {
         let mut slots: Vec<usize> = (0..cap).map(|_| 0_usize).collect();
         let mut entries = Vec::with_capacity(arena.len());
         let mask = cap - 1;
-        let hasher = cadmpeg_ir::index::FastBuildHasher::default();
+        let hasher = cadmpeg_ir::identity_hash::FastBuildHasher::default();
         for (at, record) in arena.iter().enumerate() {
             let id = record.record_identity();
             let hash = hasher.hash_one(id.as_bytes());
@@ -1899,21 +1899,14 @@ fn owners_of_compact<'t, P: ArenaRecord + Clone, R: ArenaRecord + Clone>(
     if procedurals.is_empty() {
         return Ok(Vec::new());
     }
-    let stated = {
-        let mut owners = FastMap::<&str, bool>::default();
-        for edit in held {
-            let record = edit.resolve(global_held);
-            if let Some(c) = construction(record) {
-                owners
-                    .entry(c)
-                    .and_modify(|unique| *unique = false)
-                    .or_insert(true);
-            }
-        }
-        owners
-    };
+    let mut stated = FastMap::<&str, Option<()>>::default();
+    cadmpeg_core::decode::extend_unique(
+        &mut stated,
+        held.iter()
+            .filter_map(|edit| Some((construction(edit.resolve(global_held))?, ()))),
+    );
     if procedurals.iter().all(|procedural| {
-        stated.get(procedural.resolve(global_procedurals).record_identity()) == Some(&true)
+        stated.get(procedural.resolve(global_procedurals).record_identity()) == Some(&Some(()))
     }) {
         return Ok(Vec::new());
     }
@@ -1930,7 +1923,7 @@ fn owners_of_compact<'t, P: ArenaRecord + Clone, R: ArenaRecord + Clone>(
     let mut out = Vec::new();
     for procedural in procedurals {
         let id = procedural.resolve(global_procedurals).record_identity();
-        if stated.get(id).copied().unwrap_or(false) {
+        if stated.get(id) == Some(&Some(())) {
             continue;
         }
         let Some((key, owner)) = owners.get(id).copied().flatten() else {

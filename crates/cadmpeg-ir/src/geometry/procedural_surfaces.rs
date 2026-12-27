@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ExactSpline<R = f64> {
     /// Pre-revision record. Its U and V ranges are the construction's
     /// `parameter_ranges`.
@@ -64,6 +65,7 @@ pub enum ExactSpline<R = f64> {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ProceduralSurfaceDefinition {
     /// Exact native NURBS surface with retained parameter fields.
     Exact(super::surface_payloads::ExactSurfacePayload),
@@ -596,6 +598,7 @@ pub(super) fn set_variable_blend_cache(
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum TaperSurfaceKind<R = f64, V = Vector3> {
     /// Standard taper without a subtype-specific tail.
     Standard {},

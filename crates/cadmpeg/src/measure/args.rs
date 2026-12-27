@@ -59,12 +59,12 @@ fn radius_bound(text: &str) -> Result<Option<cadmpeg_ir::scalar::NonNegativeLeng
     if text.is_empty() {
         return Ok(None);
     }
-    let value: f64 = text
-        .parse()
-        .map_err(|_| format!("{text:?} is not a number"))?;
-    cadmpeg_ir::scalar::NonNegativeLength::new(value)
-        .map(Some)
-        .ok_or_else(|| format!("{text:?} is not a finite non-negative length"))
+    crate::parse_f64(
+        text,
+        cadmpeg_ir::scalar::NonNegativeLength::new,
+        "a finite non-negative length",
+    )
+    .map(Some)
 }
 
 fn parse_radius(text: &str) -> Result<RadiusArg, String> {

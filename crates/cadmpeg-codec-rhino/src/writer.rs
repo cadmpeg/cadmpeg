@@ -30,12 +30,13 @@ use cadmpeg_ir::disjoint_set;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::index::ModelIndex;
-use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
+use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::tessellation::MeshProperty;
 use cadmpeg_ir::topology::reversal::reverse_uses;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
+use cadmpeg_ir::topology::shell_volume::ShellVolume;
 use cadmpeg_ir::topology::{Loop, LoopBoundaryRole, PcurveUse};
 use cadmpeg_lower::edge_ranges::{edges_with_directed_uses, unstated_edge_ranges, EdgeRangePlan};
 use sha2::{Digest, Sha256};
@@ -75,7 +76,21 @@ const TCODE_OBJECT_TABLE: u32 = 0x1000_0013;
 const TCODE_HISTORY_RECORD_TABLE: u32 = 0x1000_0026;
 const TCODE_ENDOFTABLE: u32 = 0xffff_ffff;
 const TCODE_PROPERTIES_OPENNURBS_VERSION: u32 = 0xa000_0026;
-const OPENNURBS_WRITER_VERSION: i64 = 0xa000_0026;
+
+/// `OpenNURBS` writer version stamped into written archives and class-userdata
+/// headers.
+///
+/// Archive 50 uses the legacy `YYYYMMDDn` form with `n = 5`; archives 60, 70,
+/// and 80 use `ON_VersionNumberConstruct(major, minor, year, month, day, 0)`.
+/// Each value is above every layout-selecting reader threshold for its band.
+const fn opennurbs_writer_version(version: RhinoArchiveVersion) -> i64 {
+    match version {
+        RhinoArchiveVersion::V5 => 202_401_015,
+        RhinoArchiveVersion::V6 => 2_348_836_140, // (6, 0, 2017-08-24, 0)
+        RhinoArchiveVersion::V7 => 2_386_853_780, // (7, 17, 2022-04-01, 0)
+        RhinoArchiveVersion::V8 => 2_415_954_340, // (8, 0, 2024-01-01, 0)
+    }
+}
 const TCODE_UNITS_AND_TOLERANCES: u32 = 0x2000_8031;
 const TCODE_LAYER_RECORD: u32 = 0x2000_8050;
 const TCODE_OBJECT_RECORD: u32 = 0x2000_8070;
@@ -208,7 +223,7 @@ fn write_archive_prefix(
         TCODE_PROPERTIES_TABLE,
         &[short_chunk(
             TCODE_PROPERTIES_OPENNURBS_VERSION,
-            OPENNURBS_WRITER_VERSION,
+            opennurbs_writer_version(version),
         )],
     )?)?;
     output.write_all(&table(
@@ -689,17 +704,10 @@ fn widen_to_edge_ends(
     Ok(())
 }
 
-fn brep_pieces(
-    ctx: &DecodeContext<'_>,
-    compounds: &convert::CompoundIndex<'_>,
-    scope: &BrepScope,
-    ranged: &CadIr,
-    refused: &BTreeMap<String, String>,
-) -> Result<(Vec<BrepScope>, convert::ScopeFindings), CodecError> {
+fn brep_pieces(scope: &BrepScope, converted: &mut convert::ConvertedScope) -> Vec<BrepScope> {
     use cadmpeg_ir::topology::BodyKind;
 
-    let convert::ConvertedScope { mut ir, findings } =
-        convert::convert_scope(ctx, compounds, ranged, refused)?;
+    let convert::ConvertedScope { ir, findings } = converted;
     if !findings.dropped.is_empty() || !findings.unjoined.is_empty() {
         for body in &mut ir.geometry.bodies {
             if body.kind == BodyKind::Solid {
@@ -707,6 +715,7 @@ fn brep_pieces(
             }
         }
     }
+    let ir = &*ir;
     let geometry = &ir.geometry;
     let (Some(body), Some(region), Some(shell)) = (
         geometry.bodies.first(),
@@ -722,9 +731,9 @@ fn brep_pieces(
             curves: BTreeSet::new(),
             pcurves: BTreeSet::new(),
         };
-        return Ok((vec![piece], findings));
+        return vec![piece];
     };
-    let index = TopologyIndex::new(&ir);
+    let index = TopologyIndex::new(ir);
     let components = disjoint_set::groups(&connected_faces(
         &geometry.faces,
         &geometry.loops,
@@ -733,7 +742,7 @@ fn brep_pieces(
         Join::Edge,
     ));
     let single = components.len() == 1;
-    let pieces = components
+    components
         .into_iter()
         .map(|component| {
             let faces: Vec<_> = component
@@ -745,10 +754,9 @@ fn brep_pieces(
             } else {
                 faces[0].id.as_str().to_owned()
             };
-            brep_scope(&ir, &index, identity, body, region, &shell.id, &faces)
+            brep_scope(ir, &index, identity, body, region, &shell.id, &faces)
         })
-        .collect();
-    Ok((pieces, findings))
+        .collect()
 }
 
 fn faces_on_ranged_edges(source: &CadIr, ranged: &CadIr) -> BTreeSet<String> {
@@ -869,56 +877,74 @@ fn scope_write(
     face_styles: &HashMap<String, materials::FaceStyle>,
 ) -> Result<ScopeWrite, CodecError> {
     let (first, first_ranges) = range_edges(ctx, model, &scope.ir, &BTreeSet::new())?;
-    let ranging = faces_on_ranged_edges(&scope.ir, &first);
+    let mut trims = model::TrimChecks::new(faces_on_ranged_edges(&scope.ir, &first));
     let first_ranged = ranged_edges(&first);
     let mut refused = BTreeMap::<String, String>::new();
+    let mut converted = convert::convert_scope(ctx, compounds, &first, &refused)?;
+    let mut source: Cow<'_, CadIr> = Cow::Borrowed(&*first);
+    let mut ranges = first_ranges.clone();
     loop {
-        let replanned;
-        let (ranged, ranges) = if refused.is_empty() {
-            (&*first, first_ranges.clone())
-        } else {
-            let held = edges_only_of(&scope.ir, &refused.keys().cloned().collect());
-            let (ranged, ranges) = range_edges(ctx, model, &scope.ir, &held)?;
-            let kept = ranged_edges(&ranged);
-            if first_ranged
-                .iter()
-                .all(|edge| held.contains(edge) || kept.contains(edge))
-            {
-                replanned = ranged;
-                (&*replanned, ranges)
-            } else {
-                (&*first, first_ranges.clone())
-            }
-        };
-        let (pieces, findings) = brep_pieces(ctx, compounds, scope, ranged, &refused)?;
-        let pieces = pieces
+        let pieces = brep_pieces(scope, &mut converted)
             .into_iter()
             .map(|piece| {
-                match brep_record(ctx, &piece, archive_version, &ranging, style, face_styles) {
+                match brep_record(ctx, &piece, archive_version, &trims, style, face_styles) {
                     Err(error @ CodecError::ResourceLimit(_)) => Err(error),
                     record => Ok((piece, record)),
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let before = refused.len();
+        let mut missed = BTreeMap::<String, String>::new();
         for (_, record) in &pieces {
             let Ok((_, _, misses, _)) = record else {
                 continue;
             };
             for miss in misses {
-                refused
-                    .entry(miss.face.clone())
-                    .or_insert_with(|| miss.reason.clone());
+                if !refused.contains_key(&miss.face) {
+                    missed
+                        .entry(miss.face.clone())
+                        .or_insert_with(|| miss.reason.clone());
+                }
             }
         }
-        if refused.len() == before {
+        if missed.is_empty() {
             return Ok(ScopeWrite {
                 pieces,
-                findings,
+                findings: converted.findings,
                 ranges,
             });
         }
+        refused.extend(missed.clone());
+        let held = edges_only_of(&scope.ir, &refused.keys().cloned().collect());
+        let (replanned, plan) = range_edges(ctx, model, &scope.ir, &held)?;
+        let kept = ranged_edges(&replanned);
+        let (next, plan) = if first_ranged
+            .iter()
+            .all(|edge| held.contains(edge) || kept.contains(edge))
+        {
+            (replanned, plan)
+        } else {
+            (Cow::Borrowed(&*first), first_ranges.clone())
+        };
+        ranges = plan;
+        if same_but_edges(&source, &next, &held) {
+            converted.refuse(&missed);
+        } else {
+            converted = convert::convert_scope(ctx, compounds, &next, &refused)?;
+            trims.forget();
+            source = next;
+        }
     }
+}
+
+/// Whether two rangings of one scope differ at most in the edges `held`.
+fn same_but_edges(left: &CadIr, right: &CadIr, held: &BTreeSet<String>) -> bool {
+    let (left, right) = (&left.geometry, &right.geometry);
+    left.vertices == right.vertices
+        && left
+            .edges
+            .iter()
+            .zip(&right.edges)
+            .all(|(left, right)| left == right || held.contains(left.id.as_str()))
 }
 
 fn ranged_edges(ir: &CadIr) -> BTreeSet<String> {
@@ -957,7 +983,7 @@ fn brep_record(
     ctx: &DecodeContext<'_>,
     scope: &BrepScope,
     archive_version: RhinoArchiveVersion,
-    measured: &BTreeSet<String>,
+    trims: &model::TrimChecks,
     style: materials::ObjectStyle,
     face_styles: &HashMap<String, materials::FaceStyle>,
 ) -> Result<BrepRecord, CodecError> {
@@ -972,8 +998,7 @@ fn brep_record(
         }
         None => &scope.ir,
     };
-    let mut model =
-        WritableModel::try_new(ctx, ir, measured, archive_version.uses_face_array_v2())?;
+    let mut model = WritableModel::try_new(ctx, ir, trims, archive_version.uses_face_array_v2())?;
     model.losses.extend(dropped_tolerances);
     let bbox = product::BBox::from_points(model.vertices.iter().map(|vertex| vertex.point));
     let payload = brep_payload(ctx, &model, archive_version, face_styles)?;
@@ -2524,40 +2549,33 @@ fn planar_solid_orientation(model: &WritableModel<'_>) -> i32 {
     }
     let local = |point: cadmpeg_ir::math::Point3| {
         let delta = point.vector_from(reference);
-        cadmpeg_ir::math::Vector3::new(delta.x / scale, delta.y / scale, delta.z / scale)
+        cadmpeg_ir::math::Point3::new(delta.x / scale, delta.y / scale, delta.z / scale)
     };
-    let mut correction = 0.0;
-    let mut volume6 = 0.0;
-    for loop_ in &model.loops {
-        let sign = if model.faces[loop_.face].source.sense == cadmpeg_ir::topology::Sense::Reversed
-        {
-            -1.0
-        } else {
-            1.0
-        };
-        let ring = loop_
-            .coedges
+    let mut volume = ShellVolume::default();
+    for face in &model.faces {
+        let rings = face
+            .loops
             .iter()
-            .map(|coedge| model.vertices[model.endpoints(*coedge).0].point)
+            .map(|loop_| {
+                let mut ring = model.loops[*loop_]
+                    .coedges
+                    .iter()
+                    .map(|coedge| local(model.vertices[model.endpoints(*coedge).0].point))
+                    .collect::<Vec<_>>();
+                if face.source.sense == cadmpeg_ir::topology::Sense::Reversed {
+                    ring.reverse();
+                }
+                ring
+            })
             .collect::<Vec<_>>();
-        if let Some(origin) = ring.first() {
-            for triangle in ring[1..].windows(2) {
-                let a = local(triangle[0]);
-                let b = local(triangle[1]);
-                let term = sign * local(*origin).dot(a.cross(b));
-                let adjusted = term - correction;
-                let total = volume6 + adjusted;
-                correction = (total - volume6) - adjusted;
-                volume6 = total;
-            }
+        if volume.add_face(&rings, None).is_none() {
+            return 0;
         }
     }
-    if volume6 > 0.0 {
-        1
-    } else if volume6 < 0.0 {
-        2
-    } else {
-        0
+    match volume.signed() {
+        Some(signed) if signed > 0.0 => 1,
+        Some(_) => 2,
+        None => 0,
     }
 }
 
@@ -2775,20 +2793,21 @@ fn singular_trim_iso(surface: WritableFaceSurface<'_>, pcurve: &WritablePcurve<'
         return 0;
     };
     let points = &pcurve.domain_extent_points;
-    let on = |lane: fn(&cadmpeg_ir::math::Point2) -> f64, bound: f64| {
+    let on = |lane: fn(&cadmpeg_ir::math::Point2) -> f64, domain: [f64; 2], side: usize| {
+        let slack = EPS_WRITE_DEGENERATE * (domain[1] - domain[0]);
         points
             .iter()
-            .all(|point| (lane(point) - bound).abs() <= EPS_WRITE_DEGENERATE)
+            .all(|point| (lane(point) - domain[side]).abs() <= slack)
     };
     let u_of = |point: &cadmpeg_ir::math::Point2| point.u;
     let v_of = |point: &cadmpeg_ir::math::Point2| point.v;
-    if on(u_of, u[0]) {
+    if on(u_of, u, 0) {
         3
-    } else if on(v_of, v[0]) {
+    } else if on(v_of, v, 0) {
         4
-    } else if on(u_of, u[1]) {
+    } else if on(u_of, u, 1) {
         5
-    } else if on(v_of, v[1]) {
+    } else if on(v_of, v, 1) {
         6
     } else {
         0
@@ -3023,13 +3042,13 @@ fn check_mesh(mesh: &cadmpeg_ir::tessellation::Tessellation) -> Result<MeshAdmis
             | MeshProperty::CornerNormals
             | MeshProperty::TriangleGroups
             | MeshProperty::TextureAssignments
-            | MeshProperty::TextureCoordinates => omitted.push(property.name().to_owned()),
+            | MeshProperty::TextureCoordinates
+            | MeshProperty::ChordalDeflection => omitted.push(property.name().to_owned()),
             MeshProperty::Channels => omitted.append(&mut unheld_channels),
             MeshProperty::Colors if vertex_colors.is_empty() => {
                 omitted.push(property.name().to_owned());
             }
-            MeshProperty::Colors | MeshProperty::ChordalDeflection | MeshProperty::SourceObject => {
-            }
+            MeshProperty::Colors | MeshProperty::SourceObject => {}
         }
     }
     Ok(MeshAdmission {
@@ -3160,18 +3179,16 @@ fn check_frame(
     frame: cadmpeg_ir::units::OrthonormalFrame3,
     family: &str,
 ) -> Result<(), CodecError> {
-    let normal = frame.axis().as_raw();
-    let x = frame.reference().as_raw();
-    let dot = normal.x * x.x + normal.y * x.y + normal.z * x.z;
-    if (normal.norm() - 1.0).abs() > EPS_WRITE_DEGENERATE
-        || (x.norm() - 1.0).abs() > EPS_WRITE_DEGENERATE
-        || dot.abs() > EPS_WRITE_DEGENERATE
+    let [normal, x] = [*frame.axis().as_raw(), *frame.reference().as_raw()];
+    if [normal.norm() - 1.0, x.norm() - 1.0, normal.dot(x)]
+        .iter()
+        .all(|deviation| deviation.abs() <= EPS_WRITE_DEGENERATE)
     {
-        return Err(CodecError::NotImplemented(format!(
-            "{family} {id} frame is not orthonormal to Rhino's tighter bound {EPS_WRITE_DEGENERATE}"
-        )));
+        return Ok(());
     }
-    Ok(())
+    Err(CodecError::NotImplemented(format!(
+        "{family} {id} frame is not orthonormal to Rhino's tighter bound {EPS_WRITE_DEGENERATE}"
+    )))
 }
 
 /// Admits a NURBS surface the Rhino archive can state, returning its pole

@@ -5,7 +5,7 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind};
+use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::refs::Member;
 use serde_json::Value;
 
@@ -547,6 +547,31 @@ fn unknown_collection_form_is_read_as_form_3_with_a_loss() {
     assert_eq!(count(&result, "assembly.old-list-assumed"), 1);
 }
 
+#[test]
+fn a_relation_entry_can_store_a_flag_or_a_name() {
+    let mut list = relation_list_body(&[]);
+    list[8] = 3;
+    list.push(0b001);
+    list.extend_from_slice(&30_u32.to_le_bytes());
+    list.extend_from_slice(&31_u32.to_le_bytes());
+    list.extend_from_slice(b"\x0cR1\0");
+    list.extend_from_slice(&32_u32.to_le_bytes());
+    list.push(0);
+    let relation = |id| RelationSpec::Ground {
+        id,
+        reference: FIRST,
+        rotation: IDENTITY,
+        translation: [0.0; 3],
+    };
+    let relations = [relation(30), relation(31), relation(32)];
+    let result = decode_list(&occurrences(), Some(list), &relations);
+    let objects: Vec<_> = records(&result)
+        .iter()
+        .map(|record| record["object"].as_u64())
+        .collect();
+    assert_eq!(objects, [Some(30), Some(31), Some(32)]);
+}
+
 fn axis_pick_bytes(high_word: u16, tag: u8, point: [f64; 3], direction: [f64; 3]) -> Vec<u8> {
     use crate::layout::assembly_axis_pick as axis;
     let mut bytes = [0_u8; axis::LEN];
@@ -763,19 +788,36 @@ fn fixed_offset_planar_relations_emit_typed_coincident_joints_and_refuse_free_or
     assert!((length.get() + 6.0).abs() <= EPS_VALUE);
     assert_eq!(count(&aligned_neg, "assembly.relation-not-typed"), 0);
 
-    // Free-offset flag bit 0x4 stays native.
+    // Free-offset flag bit 0x4 emits a Parallel joint with matching alignment.
     let free_off = decode_with_picks(
         &occurrences(),
         &[30, 31],
         &[
             ground_first(),
-            planar(0x3006, 0.006),
+            planar(0x3006, 0.002),
             pick(PICKS[0], [0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
             pick(PICKS[1], [0.004, 0.0, 0.0], [1.0, 0.0, 0.0]),
         ],
     );
-    assert!(joints(&free_off).is_empty());
-    assert_eq!(count(&free_off, "assembly.relation-not-typed"), 1);
+    let found_free = joints(&free_off);
+    assert_eq!(found_free.len(), 1);
+    assert_eq!(found_free[0].kind, JointKind::Parallel);
+    assert_eq!(found_free[0].alignment, Some(Alignment::Opposed));
+    assert_eq!(count(&free_off, "assembly.relation-not-typed"), 0);
+
+    // Free-offset flag with mismatched normal sense fails verification and stays native.
+    let free_bad_sense = decode_with_picks(
+        &occurrences(),
+        &[30, 31],
+        &[
+            ground_first(),
+            planar(0x3004, 0.006),
+            pick(PICKS[0], [0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+            pick(PICKS[1], [0.004, 0.0, 0.0], [1.0, 0.0, 0.0]),
+        ],
+    );
+    assert!(joints(&free_bad_sense).is_empty());
+    assert_eq!(count(&free_bad_sense, "assembly.relation-not-typed"), 1);
 
     // Wrong stored offset fails verification and stays native.
     let wrong_off = decode_with_picks(

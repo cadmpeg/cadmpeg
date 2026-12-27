@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The check of the written part.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::serde_erase::to_json_value;
 use cadmpeg_core::CodecError;
@@ -89,6 +89,7 @@ impl Expected {
         let (mut stored, places) = canonical(stored);
         let (mut replayed, _) = canonical(replayed);
         let mut derived = rederived(edits, &places);
+        derived.extend(reshaped_constraints(&stored, &replayed, edits, &places));
         let resized = resized(&stored, &replayed);
         derived.extend(
             resized
@@ -192,14 +193,61 @@ fn rederived(edits: &[Edit], places: &HashMap<String, usize>) -> Vec<(String, St
             Edit::Parameter(_)
             | Edit::ConfigurationValue(..)
             | Edit::EntityGeometry(_)
-            | Edit::SpatialEntityGeometry(_) => derived.extend([
-                ("design.parameters[".to_owned(), ".display".to_owned()),
-                ("design.sketch_constraints[".to_owned(), String::new()),
-            ]),
+            | Edit::SpatialEntityGeometry(_) => {
+                derived.push(("design.parameters[".to_owned(), ".display".to_owned()));
+            }
             Edit::FeatureName(_) | Edit::ConfigurationName(_) | Edit::ActiveConfiguration(_) => {}
         }
     }
     derived
+}
+
+/// The constraints of each sketch that an edit moves: the sketch of an edited
+/// entity, and each sketch with a constraint that names a changed parameter.
+fn reshaped_constraints(
+    stored: &Value,
+    replayed: &Value,
+    edits: &[Edit],
+    places: &HashMap<String, usize>,
+) -> Vec<(String, String)> {
+    let records = |arena: &str| stored[arena].as_array().into_iter().flatten().enumerate();
+    let mut changed = records("parameters")
+        .filter(|(at, before)| replayed["parameters"][*at].get("value") != before.get("value"))
+        .map(|(at, _)| format!("parameters#{at}"))
+        .collect::<HashSet<_>>();
+    let mut sketches = HashSet::new();
+    for edit in edits {
+        let (arena, id) = match edit {
+            Edit::Parameter(id) | Edit::ConfigurationValue(_, id) => ("parameters", id.as_str()),
+            Edit::EntityGeometry(id) => ("sketch_entities", id.as_str()),
+            Edit::SpatialEntityGeometry(id) => ("spatial_sketch_entities", id.as_str()),
+            _ => continue,
+        };
+        let Some(&at) = places.get(id) else { continue };
+        if arena == "parameters" {
+            changed.insert(format!("parameters#{at}"));
+        } else if let Some(sketch) = stored[arena][at]["sketch"].as_str() {
+            sketches.insert(sketch);
+        }
+    }
+    let named = records("sketch_constraints").filter(|(_, record)| names_one(record, &changed));
+    sketches.extend(named.filter_map(|(_, record)| record["sketch"].as_str()));
+    records("sketch_constraints")
+        .filter(|(_, record)| (record["sketch"].as_str()).is_some_and(|id| sketches.contains(id)))
+        .map(|(at, _)| {
+            let record = format!("design.sketch_constraints[sketch_constraints#{at}]");
+            (record, String::new())
+        })
+        .collect()
+}
+
+fn names_one(value: &Value, names: &HashSet<String>) -> bool {
+    match value {
+        Value::String(text) => names.contains(text),
+        Value::Array(values) => values.iter().any(|value| names_one(value, names)),
+        Value::Object(fields) => fields.values().any(|value| names_one(value, names)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    }
 }
 
 fn held_by_solid(stored: &Value, place: &str) -> Vec<(String, String)> {

@@ -16,13 +16,13 @@ use crate::report::Severity;
 
 #[cfg(test)]
 pub(super) fn check_products(ir: &CadIr, findings: &mut Vec<Finding>) {
-    let records = crate::validate::design::records::DesignRecords::new(ir);
+    let records = crate::queries::design::DesignRecords::new(ir);
     check_products_with(ir, &records, findings);
 }
 
 pub(super) fn check_products_with(
     ir: &CadIr,
-    records: &crate::validate::design::records::DesignRecords<'_>,
+    records: &crate::queries::design::DesignRecords<'_>,
     findings: &mut Vec<Finding>,
 ) {
     let definitions = BorrowedIdentities::build(|add| {

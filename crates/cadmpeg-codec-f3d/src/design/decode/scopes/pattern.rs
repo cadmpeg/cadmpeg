@@ -7,6 +7,7 @@ use cadmpeg_core::decode::u64_from_index;
 use super::shared_frames::exact_fixed_scalar;
 use super::shared_frames::marked_record_reference;
 use super::shared_frames::rigid_transform_at;
+use super::shared_frames::zeros_in;
 use crate::design::decode::operands::entity_selections::{
     parse_compact_three_record_entity_selection_frame, parse_entity_selection_frame,
 };
@@ -568,13 +569,21 @@ fn exact_pattern_direction_frame(
 
 /// Spelling of a pattern payload.
 #[derive(Clone, Copy)]
-struct PayloadForm {
+pub(super) struct PayloadForm {
     older: bool,
     /// Each reference is a 51-byte typed local reference.
-    typed: bool,
+    pub(super) typed: bool,
 }
 
 impl PayloadForm {
+    /// The form of a path-pattern payload.
+    pub(super) fn path(typed: bool) -> Self {
+        Self {
+            older: false,
+            typed,
+        }
+    }
+
     const ALL: [Self; 3] = [
         Self {
             older: false,
@@ -590,7 +599,7 @@ impl PayloadForm {
         },
     ];
 
-    fn reference_len(self) -> usize {
+    pub(super) fn reference_len(self) -> usize {
         if self.typed {
             cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
         } else {
@@ -598,11 +607,11 @@ impl PayloadForm {
         }
     }
 
-    fn reference(self, bytes: &[u8], at: usize) -> Option<u32> {
+    pub(super) fn reference(self, bytes: &[u8], at: usize) -> Option<u32> {
         cadmpeg_f3d_native::bytes::local_reference_target(bytes, at, self.typed)
     }
 
-    fn widened(self, offset: usize, references: &[usize]) -> usize {
+    pub(super) fn widened(self, offset: usize, references: &[usize]) -> usize {
         let before = references.iter().filter(|at| **at < offset).count();
         offset + before * (self.reference_len() - PLAIN_REFERENCE_LEN)
     }
@@ -638,7 +647,7 @@ impl PayloadForm {
         }
     }
 
-    fn suffix(self, offset: usize) -> usize {
+    pub(super) fn suffix(self, offset: usize) -> usize {
         use crate::layout::rectangular_pattern_payload_suffix as suffix;
         self.widened(
             offset,
@@ -681,11 +690,10 @@ fn distribution_block(
         })
     };
     let compute_option = word(block::COMPUTE_OPTION)?;
-    let holds = bytes
-        .get(at + block::ZERO_RUN + shift..field(block::COMPUTE_OPTION))?
-        .iter()
-        .all(|byte| *byte == 0)
-        && compute_option.value <= LAST_COMPUTE_OPTION
+    let holds = zeros_in(
+        bytes,
+        at + block::ZERO_RUN + shift..field(block::COMPUTE_OPTION),
+    ) && compute_option.value <= LAST_COMPUTE_OPTION
         && (form.older || View::u32_le_at(bytes, at + block::SENTINEL) == Some(u32::MAX));
     if !holds {
         return None;
@@ -750,13 +758,25 @@ fn payload_suffix(
     {
         return None;
     }
-    Some(Located {
-        value: (end - keys_len..end)
-            .step_by(4)
-            .map(|at| View::u32_le_at(bytes, at))
-            .collect::<Option<Vec<_>>>()?,
-        offset: u64::try_from(count_at).ok()?,
-    })
+    suppressed_keys(bytes, count_at).map(|(keys, _)| keys)
+}
+
+/// The counted instance keys at `count_at` that end a pattern payload, and the
+/// end of the last one.
+pub(super) fn suppressed_keys(bytes: &[u8], count_at: usize) -> Option<(Located<Vec<u32>>, usize)> {
+    let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
+    let first = count_at.checked_add(4)?;
+    let end = first.checked_add(count.checked_mul(4)?)?;
+    let keys = bytes.get(first..end)?;
+    Some((
+        Located {
+            value: (0..count)
+                .map(|ordinal| View::u32_le_at(keys, ordinal * 4))
+                .collect::<Option<Vec<_>>>()?,
+            offset: u64::try_from(count_at).ok()?,
+        },
+        end,
+    ))
 }
 
 /// A rectangular-pattern payload with the offsets of its record, its end, and
@@ -780,11 +800,7 @@ fn payload_prefix_links(
     use crate::layout::rectangular_pattern_payload_prefix as prefix;
 
     let at = |offset| start + form.prefix(offset);
-    let zero = |from: usize, to: usize| {
-        bytes
-            .get(from..to)
-            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
-    };
+    let zero = |from, to| zeros_in(bytes, from..to);
     let tail_holds = if form.older {
         zero(at(prefix::ZERO_TAIL), at(prefix::V_DIRECTION))
     } else {
@@ -917,8 +933,7 @@ fn instance_references_omit_only_the_seed(
         let &[start] = records.offsets(record_index) else {
             return None;
         };
-        let zeros = bytes.get(start + instance::ZERO_RUN..start + instance::KEY)?;
-        if zeros.iter().any(|byte| *byte != 0)
+        if !zeros_in(bytes, start + instance::ZERO_RUN..start + instance::KEY)
             || marked_record_reference(bytes, start + instance::PAYLOAD) != Some(payload)
             || next_indexed_record_offset(bytes, start + instance::ZERO_RUN)
                 != Some(start + instance::LEN)
@@ -1265,8 +1280,7 @@ fn exact_rigid_transform_candidates(
         let offset = start + hit;
         let zero_lanes_valid = (0..3).all(|lane| {
             let at = offset + 96 + lane * 8;
-            bytes[at..at + 7].iter().all(|byte| *byte == 0)
-                && (bytes[at + 7] == 0 || bytes[at + 7] == 0x80)
+            zeros_in(bytes, at..at + 7) && (bytes[at + 7] == 0 || bytes[at + 7] == 0x80)
         });
         if !zero_lanes_valid {
             continue;

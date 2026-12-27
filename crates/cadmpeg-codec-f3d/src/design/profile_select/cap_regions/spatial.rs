@@ -55,8 +55,9 @@ pub(in crate::design::profile_select) fn profiles_lie_apart(
     selected: &[u32],
     tolerance: f64,
 ) -> bool {
-    profile_caps(sketch, entities, selected, tolerance)
-        .is_some_and(|(_, caps)| loops_lie_apart(caps.into_iter().map(|cap| cap.pieces).collect()))
+    profile_caps(sketch, entities, selected, tolerance).is_some_and(|(_, caps)| {
+        loops_lie_apart(caps.into_iter().map(|cap| cap.pieces).collect(), tolerance)
+    })
 }
 
 /// The plane of the `selected` profiles of `sketch` and their boundaries on

@@ -1,6 +1,6 @@
 //! Relation definition and profile locus resolution.
 
-use super::grid::{quantize, GridPoint};
+use super::grid::{native_cell, quantize, GridPoint, QUANTUM};
 use super::markers::marker_is_geometry_locus;
 use super::measure;
 use super::relation_geometry::{
@@ -12,42 +12,42 @@ use super::roster::{
     known_operands, merge_coincident, only_operands, LineAt, PointAt, SketchRelationEntities,
 };
 use super::transforms::{
-    compatible_marker_transform_candidates, marker_entities, marker_transforms_with_frame_fallback,
-    sketch_entity_locus_points, sort_marker_entity_ids, MarkerEntityFilter, MarkerTransform,
-    ProfileAxis,
+    compatible_marker_transform_candidates, is_compact_sketch, is_compact_sketch_entity,
+    marker_entities, marker_transforms_with_frame_fallback, sketch_entity_locus_points,
+    sort_marker_entity_ids, MarkerEntityFilter, MarkerTransform, ProfileAxis,
 };
 use super::typed_relations::{
     line_endpoint_markers, relation_link_identifies_owner, relation_link_is_geometric_operand,
     relation_owner_markers, sketch_entity_contains_point,
 };
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::nodes::Node;
 use crate::design_read::parameters::{DimensionDisplay, Parameter};
 use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
-    FeatureInputLane, FeatureInputOperandKind, FeatureInputRelationFamily,
-    FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
+    FeatureInputLane, FeatureInputOperandKind, FeatureInputRelationInstance, SketchInputEntity,
+    SketchInputKind,
 };
-use crate::sole::{only_match, only_pair, sole};
+use crate::sole::{only_match, only_pair, sole, unanimous};
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::{index_from_u64, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::sketch_measure::{Straight, Tolerance};
 use cadmpeg_ir::design::stated_relation::{CurvePoint, Place, SketchLocus};
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{HashMap, HashSet};
 
 const RELATION_DIMENSION_RELATIVE_TOLERANCE: f64 = 1.0e-9;
-const RELATION_GEOMETRY_QUANTUM_MM: f64 = 1.0e-8;
-const RELATION_GEOMETRY_ABSOLUTE_TOLERANCE_MM: f64 = 2.0 * RELATION_GEOMETRY_QUANTUM_MM;
+const RELATION_GEOMETRY_ABSOLUTE_TOLERANCE_MM: f64 = 2.0 * QUANTUM;
 const EPS_RELATION_LOCI_SAME_DIMENSION_ANGLE_E9: f64 = 1e-9;
-const EPS_RELATION_LOCI_MARKER_CENTER_DIMENSIONED_ENTITY_E8: f64 = 1e-8;
 const EPS_RELATION_LOCI_SAME_DIMENSION_LENGTH_E9: f64 = 1e-9;
 
-fn same_relation_dimension_length(left: f64, right: f64) -> bool {
+pub(super) fn same_relation_dimension_length(left: f64, right: f64) -> bool {
     (left - right).abs() <= DimensionRounding.length(left.abs().max(right.abs()))
 }
 
@@ -55,7 +55,7 @@ pub(super) fn linked_single_arc_entity(
     ctx: &DecodeContext<'_>,
     marker: &SketchInputEntity,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
 ) -> Result<Option<SketchEntityId>, CodecError> {
     let mut has_link = false;
     for link in marker.links() {
@@ -89,7 +89,7 @@ pub(super) fn linked_single_ellipse_entity(
     ctx: &DecodeContext<'_>,
     marker: &SketchInputEntity,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
     sketch_entities: &[SketchEntity],
 ) -> Result<Option<SketchEntityId>, CodecError> {
     let Some(entities) = linked_single_entities(ctx, marker, markers_by_id, loci_by_marker)? else {
@@ -113,7 +113,7 @@ pub(super) fn linked_single_ellipse_entity(
 pub(super) fn linked_midpoint_operands(
     marker: &SketchInputEntity,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
 ) -> Option<(SketchLocus, SketchEntityId)> {
     let mut links = marker
         .links()
@@ -144,7 +144,7 @@ pub(super) fn linked_midpoint_operands(
 pub(super) fn relation_operand_loci(
     relation: &SketchInputEntity,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
 ) -> Option<Vec<SketchLocus>> {
     let owners = relation_owner_markers(relation, markers_by_id);
     let mut loci = Vec::new();
@@ -155,7 +155,7 @@ pub(super) fn relation_operand_loci(
         .map(|link| link.entity_ref.as_str())
         .chain(owners.iter().map(|owner| owner.id()))
     {
-        let locus = marker_point_locus(marker, markers_by_id, loci_by_marker)?;
+        let locus = loci_by_marker.point(marker)?;
         if loci.contains(&locus) {
             continue;
         }
@@ -168,7 +168,7 @@ pub(super) fn linked_single_entities(
     ctx: &DecodeContext<'_>,
     marker: &SketchInputEntity,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
 ) -> Result<Option<Vec<SketchEntityId>>, CodecError> {
     let mut result: Vec<SketchEntityId> = Vec::new();
     for link in marker.links() {
@@ -238,7 +238,7 @@ pub(super) fn typed_relation_definition(
     sketch: &SketchId,
     sketch_entities: &[SketchEntity],
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
 ) -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
     typed_relation_definition_with_profile_axis(
         ctx,
@@ -260,7 +260,7 @@ pub(super) fn typed_relation_definition_with_profile_axis(
     parameter: Option<&Parameter>,
     profile: SketchRelationEntities<'_>,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
     profile_axis: Option<ProfileAxis>,
 ) -> Result<Option<SketchConstraintDefinitionInput>, CodecError> {
     use FeatureInputRelationFamily::{
@@ -297,7 +297,7 @@ struct DimensionRecord<'a, 'c> {
     relation: &'a FeatureInputRelationInstance,
     profile: SketchRelationEntities<'a>,
     markers_by_id: &'a HashMap<&'a str, &'a SketchInputEntity>,
-    loci_by_marker: &'a HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &'a MarkerLoci,
 }
 
 impl<'a> DimensionRecord<'a, '_> {
@@ -322,9 +322,8 @@ impl<'a> DimensionRecord<'a, '_> {
             None => (second.u - first.u).hypot(second.v - first.v),
         };
         let fits = |first, second| same_relation_dimension_length(measure(first, second), expected);
-        let fits_exactly = |first, second| same_dimension_length(measure(first, second), expected);
         if relation_uses_dynamic_operands(self.relation) {
-            let pair = self.dynamic_points(&known, fits, fits_exactly)?;
+            let pair = self.dynamic_points(&known, fits)?;
             return Ok(pair.map(|pair| point_dimension(pair, axis, parameter)));
         }
         let owner = match (&known, axis) {
@@ -356,7 +355,7 @@ impl<'a> DimensionRecord<'a, '_> {
             let pair = (first != second).then(|| [first, second].map(SketchLocus::from));
             return Ok(pair.map(|pair| point_dimension(pair, axis, parameter)));
         }
-        let pair = only_operands(points, || self.profile.points(), fits_exactly);
+        let pair = only_operands(points, || self.profile.points(), fits);
         Ok(pair.map(|pair| point_dimension(pair.map(SketchLocus::from), axis, parameter)))
     }
 
@@ -364,8 +363,9 @@ impl<'a> DimensionRecord<'a, '_> {
         let projected = self.relation.operands.iter().all(|operand| {
             operand.kind == FeatureInputOperandKind::Native(NativeOperandTag::TAG_BC7C)
         });
-        let along =
-            |axis: ProfileAxis| same_dimension_length(axis.separation(first, second), expected);
+        let along = |axis: ProfileAxis| {
+            same_relation_dimension_length(axis.separation(first, second), expected)
+        };
         match (projected, along(ProfileAxis::U), along(ProfileAxis::V)) {
             (true, true, false) => Some(ProfileAxis::U),
             (true, false, true) => Some(ProfileAxis::V),
@@ -377,7 +377,6 @@ impl<'a> DimensionRecord<'a, '_> {
         &self,
         known: &[Option<SketchLocus>; 2],
         fits: impl Fn(Point2, Point2) -> bool,
-        fits_exactly: impl Fn(Point2, Point2) -> bool,
     ) -> Result<Option<[SketchLocus; 2]>, CodecError> {
         let points = known_operands(known, |locus| self.profile.point(locus.place()));
         if let Some([Some((first, at)), Some((second, to))]) = points {
@@ -397,7 +396,7 @@ impl<'a> DimensionRecord<'a, '_> {
         if self.names_an_entity() {
             return Ok(None);
         }
-        if let Some(pair) = only_pair(&self.direct_points(), fits) {
+        if let Some(pair) = only_pair(&self.direct_points(), &fits) {
             return Ok(Some(pair.map(SketchLocus::from)));
         }
         for marker in [self.marker(0), self.marker(1)].into_iter().flatten() {
@@ -413,7 +412,7 @@ impl<'a> DimensionRecord<'a, '_> {
                 return Ok(None);
             }
         }
-        let pair = only_pair(&self.profile.points(), fits_exactly);
+        let pair = only_pair(&self.profile.points(), fits);
         Ok(pair.map(|pair| pair.map(SketchLocus::from)))
     }
 
@@ -426,7 +425,6 @@ impl<'a> DimensionRecord<'a, '_> {
         };
         let distance = |point: Point2, line: Straight| line.distance(measure::planar(point));
         let fits = |point, line| same_relation_dimension_length(distance(point, line), expected);
-        let fits_exactly = |point, line| same_dimension_length(distance(point, line), expected);
         let (point, line) = (self.point(0)?, self.curve(1)?);
         let both = point.is_some() && line.is_some();
         let definition = |pair: [Place<'_, SketchEntityId>; 2]| {
@@ -434,9 +432,7 @@ impl<'a> DimensionRecord<'a, '_> {
         };
         if !relation_uses_dynamic_operands(self.relation) {
             let (points, lines) = self.point_and_line(point.as_ref(), line.as_ref());
-            let pair = only_match(&points, &lines, |point, line| {
-                both || fits_exactly(point, line)
-            });
+            let pair = only_match(&points, &lines, |point, line| both || fits(point, line));
             return Ok(pair.map(definition));
         }
         let points = match &point {
@@ -456,7 +452,7 @@ impl<'a> DimensionRecord<'a, '_> {
                 point.as_ref().filter(|_| explicit(0)),
                 line.as_ref().filter(|_| explicit(1)),
             );
-            if let Some(pair) = only_match(&points, &lines, fits_exactly) {
+            if let Some(pair) = only_match(&points, &lines, fits) {
                 return Ok(Some(definition(pair)));
             }
         }
@@ -497,21 +493,15 @@ impl<'a> DimensionRecord<'a, '_> {
             measure::line_distance(first, second)
                 .is_some_and(|measured| same_relation_dimension_length(measured, expected))
         };
-        let fits_exactly = |first: Straight, second: Straight| {
-            measure::line_distance(first, second)
-                .is_some_and(|measured| same_dimension_length(measured, expected))
-        };
         let definition =
             |pair: [Place<'_, SketchEntityId>; 2]| SketchConstraintDefinitionInput::Distance {
                 entities: pair.iter().map(|(id, _)| (*id).clone()).collect(),
                 parameter: parameter.id.clone(),
             };
         let other_line = |line| match self.relation.operands.as_slice() {
-            [first, second] if first.entity_index != second.entity_index => only_operands(
-                [Some(line), None],
-                || self.profile.lines(None),
-                fits_exactly,
-            ),
+            [first, second] if first.entity_index != second.entity_index => {
+                only_operands([Some(line), None], || self.profile.lines(None), fits)
+            }
             _ => None,
         };
         if !relation_uses_dynamic_operands(self.relation) {
@@ -530,17 +520,13 @@ impl<'a> DimensionRecord<'a, '_> {
                         relation_line_point_marker(self.relation, unknown, self.markers_by_id)
                             .filter(|_| lines.iter().any(Option::is_some));
                     let on = marker.and_then(|marker| {
-                        let locus = marker_point_locus(
-                            marker.id(),
-                            self.markers_by_id,
-                            self.loci_by_marker,
-                        )?;
+                        let locus = self.loci_by_marker.point(marker.id())?;
                         profile_locus_point(&locus, self.profile.sketch_entities)
                     });
                     if marker.is_some() && on.is_none() {
                         return Ok(None);
                     }
-                    only_operands(lines, || self.profile.lines(on), fits_exactly)
+                    only_operands(lines, || self.profile.lines(on), fits)
                 }
             };
             return Ok(pair.map(definition));
@@ -557,7 +543,7 @@ impl<'a> DimensionRecord<'a, '_> {
             .and_then(|lines| only_operands(lines, || self.profile.lines(None), fits))
             .or_else(|| {
                 (!self.names_an_entity())
-                    .then(|| only_pair(&self.profile.lines(None), fits_exactly))
+                    .then(|| only_pair(&self.profile.lines(None), fits))
                     .flatten()
             })
             .or_else(|| match lines? {
@@ -585,24 +571,22 @@ impl<'a> DimensionRecord<'a, '_> {
         };
         let known = [self.curve(0)?, self.curve(1)?];
         let lines = known_operands(&known, |id| self.profile.line(id));
+        let fits = |first, second| at_angle(first, second, expected);
         if !relation_uses_dynamic_operands(self.relation) {
             let pair = match lines {
                 Some([Some((first, _)), Some((second, _))]) => {
                     (first != second).then_some([first, second])
                 }
                 lines => lines.and_then(|lines| {
-                    only_operands(
-                        lines,
-                        || self.profile.lines(None),
-                        |first, second| same_dimension_angle(first.angle(second), expected),
-                    )
+                    let search = |fits: &dyn Fn(Straight, Straight) -> bool| {
+                        only_operands(lines, || self.profile.lines(None), fits)
+                    };
+                    search(&|first, second| at_directed_angle(first, second, expected))
+                        .or_else(|| search(&fits))
                 }),
             };
             return Ok(pair.map(definition));
         }
-        let fits = |first: Straight, second: Straight| {
-            same_undirected_angle(first.angle(second), expected)
-        };
         let [first, second] = [self.line_candidates(0)?, self.line_candidates(1)?];
         let pair = only_match(&self.lines(&first), &self.lines(&second), fits)
             .or_else(|| only_operands(lines?, || self.profile.lines(None), fits));
@@ -762,11 +746,7 @@ impl<'a> DimensionRecord<'a, '_> {
                 entities,
             );
         }
-        Ok(marker_point_locus(
-            marker,
-            self.markers_by_id,
-            self.loci_by_marker,
-        ))
+        Ok(self.loci_by_marker.point(marker))
     }
 
     fn curve(&self, index: usize) -> Result<Option<SketchEntityId>, CodecError> {
@@ -1043,7 +1023,6 @@ pub(super) fn doubled_profile_distance_loci(
     sketch_entities: &[SketchEntity],
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
 ) -> Option<(SketchLocus, SketchLocus)> {
-    const NATIVE_TO_IR: f64 = 1000.0;
     let expected = parameter.length()?;
     let line_marker_id = relation_operand_marker(relation, operands.0, sketch, markers_by_id)?;
     let center_marker_id = relation_operand_marker(relation, operands.1, sketch, markers_by_id)?;
@@ -1121,7 +1100,7 @@ fn dynamic_marker_point_candidates(
     marker: &str,
     sketch: &SketchId,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
     sketch_entities: &[SketchEntity],
 ) -> Result<Vec<SketchLocus>, CodecError> {
     let mut marker_ids = HashSet::new();
@@ -1142,7 +1121,7 @@ fn dynamic_marker_point_candidates(
         });
     }
     let mut candidates = Vec::new();
-    if let Some(locus) = marker_point_locus(marker, markers_by_id, loci_by_marker) {
+    if let Some(locus) = loci_by_marker.point(marker) {
         if let Some(entity) = find_profile_entity(sketch_entities, locus.entity()) {
             if entity.sketch == *sketch && profile_locus_point(&locus, sketch_entities).is_some() {
                 candidates.push(locus);
@@ -1186,7 +1165,7 @@ fn dynamic_marker_point_locus(
     marker: &str,
     sketch: &SketchId,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
     sketch_entities: &[SketchEntity],
 ) -> Result<Option<SketchLocus>, CodecError> {
     match dynamic_marker_center_candidates(
@@ -1197,12 +1176,8 @@ fn dynamic_marker_point_locus(
         loci_by_marker,
         sketch_entities,
     )? {
-        Some(candidates) if !candidates.is_empty() => Ok(if candidates.len() == 1 {
-            candidates.into_iter().next()
-        } else {
-            None
-        }),
-        Some(_) | None => Ok(marker_point_locus(marker, markers_by_id, loci_by_marker)),
+        Some(candidates) if !candidates.is_empty() => Ok(sole(candidates)),
+        Some(_) | None => Ok(loci_by_marker.point(marker)),
     }
 }
 
@@ -1211,7 +1186,7 @@ fn dynamic_marker_center_candidates(
     marker: &str,
     sketch: &SketchId,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
     sketch_entities: &[SketchEntity],
 ) -> Result<Option<Vec<SketchLocus>>, CodecError> {
     let mut marker_ids = HashSet::new();
@@ -1226,7 +1201,7 @@ fn dynamic_marker_center_candidates(
             continue;
         }
         has_arc_marker = true;
-        let Some(locus) = marker_point_locus(marker_id, markers_by_id, loci_by_marker) else {
+        let Some(locus) = loci_by_marker.point(marker_id) else {
             continue;
         };
         let Some(entity) = find_profile_entity(sketch_entities, locus.entity()) else {
@@ -1252,7 +1227,7 @@ fn dynamic_marker_line_candidates(
     ctx: &DecodeContext<'_>,
     marker: &str,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
     sketch_entities: &[SketchEntity],
 ) -> Result<Vec<SketchEntityId>, CodecError> {
     let mut marker_ids = HashSet::new();
@@ -1318,12 +1293,13 @@ pub(super) fn same_dimension_angle(left: f64, right: f64) -> bool {
         <= EPS_RELATION_LOCI_SAME_DIMENSION_ANGLE_E9 * left.abs().max(right.abs()).max(1.0)
 }
 
-pub(super) fn same_undirected_angle(left: f64, right: f64) -> bool {
-    let fold = |angle: f64| {
-        let angle = angle.rem_euclid(std::f64::consts::PI);
-        angle.min(std::f64::consts::PI - angle)
-    };
-    same_dimension_angle(fold(left), fold(right))
+pub(super) fn at_angle(first: Straight, second: Straight, stated: f64) -> bool {
+    first.at_angle(second, stated, &DimensionRounding).holds()
+}
+
+pub(super) fn at_directed_angle(first: Straight, second: Straight, stated: f64) -> bool {
+    let within = DimensionRounding.angle(first.spread() + second.spread());
+    (first.angle(second) - stated).abs() <= within
 }
 
 pub(super) fn profile_locus_point(
@@ -1342,7 +1318,7 @@ fn canonicalize_physical_loci(
     if loci.len() < 2 {
         return;
     }
-    let mut first_point = None;
+    let mut first_point = None::<GridPoint>;
     let mut coincident = true;
     let mut minimum = 0;
     for (index, locus) in loci.iter().enumerate() {
@@ -1354,7 +1330,7 @@ fn canonicalize_physical_loci(
         };
         let point = quantize(point, quantum);
         if let Some(first) = first_point {
-            coincident &= point == first;
+            coincident &= first.touches(point);
         } else {
             first_point = Some(point);
         }
@@ -1375,7 +1351,7 @@ pub(super) fn relation_operand_marker<'a>(
     markers_by_id: &HashMap<&str, &'a SketchInputEntity>,
 ) -> Option<&'a str> {
     let operand = relation.operands.get(index)?;
-    if sketch.as_str().contains("sketch#compact:") && operand.kind == FeatureInputOperandKind::D6 {
+    if is_compact_sketch(sketch) && operand.kind == FeatureInputOperandKind::D6 {
         let mut coordinate_handles = collect_handle_markers(
             markers_by_id.values().copied(),
             &relation.feature_ref,
@@ -1549,6 +1525,13 @@ fn relation_line_point_marker<'a>(
     selected
 }
 
+/// Whether a circle or an arc has this center and this radius.
+pub(super) fn is_circular_at(entity: &SketchEntity, center: GridPoint, radius: f64) -> bool {
+    circular(entity).is_some_and(|(at, own)| {
+        center.touches(quantize(at, QUANTUM)) && same_dimension_length(own, radius)
+    })
+}
+
 fn marker_center_dimensioned_entity(
     marker_id: &str,
     sketch: &SketchId,
@@ -1560,18 +1543,16 @@ fn marker_center_dimensioned_entity(
         sketch,
         sketch_entities,
     };
-    let cell = |point| quantize(point, EPS_RELATION_LOCI_MARKER_CENTER_DIMENSIONED_ENTITY_E8);
     let marked = profile
         .entities()
         .filter(|entity| entity.native_ref.as_deref() == Some(marker_id));
-    let center = cell(sole(
-        marked.filter_map(|entity| measure::position(entity, None)),
-    )?);
-    let dimensioned = sole(profile.entities().filter(|entity| {
-        circular(entity).is_some_and(|(at, radius)| {
-            cell(at) == center && same_dimension_length(radius, expected)
-        })
-    }))?;
+    let center = sole(marked.filter_map(|entity| measure::position(entity, None)))?;
+    let center = quantize(center, QUANTUM);
+    let dimensioned = sole(
+        profile
+            .entities()
+            .filter(|entity| is_circular_at(entity, center, expected)),
+    )?;
     Some(dimensioned.id().clone())
 }
 
@@ -1626,32 +1607,10 @@ pub(super) fn profile_axis_for_relation(
     first.filter(|_| !disagreement)
 }
 
-fn qualified_point_loci<'a>(
-    marker_id: &str,
-    loci_by_marker: &'a HashMap<String, Vec<SketchLocus>>,
-) -> Option<&'a [SketchLocus]> {
-    loci_by_marker
-        .get(&format!("{marker_id}:qualified-point"))
-        .map(Vec::as_slice)
-}
-
-pub(super) fn marker_point_locus(
-    marker_id: &str,
-    markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
-) -> Option<SketchLocus> {
-    if let Some(loci) = qualified_point_loci(marker_id, loci_by_marker) {
-        if let Some(locus) = unique_locus(loci) {
-            return Some(locus);
-        }
-    }
-    resolved_marker_locus(marker_id, markers_by_id, loci_by_marker)
-}
-
 fn qualified_or_linked_point_locus(
     marker_id: &str,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
     sketch_entities: &[SketchEntity],
 ) -> Option<SketchLocus> {
     let marker = markers_by_id.get(marker_id)?;
@@ -1673,9 +1632,7 @@ fn qualified_or_linked_point_locus(
             ) {
                 continue;
             }
-            let Some(locus) =
-                resolved_marker_locus(&link.entity_ref, markers_by_id, loci_by_marker)
-            else {
+            let Some(locus) = loci_by_marker.linked_point(&link.entity_ref) else {
                 continue;
             };
             let Some(entity) = find_profile_entity(sketch_entities, locus.entity()) else {
@@ -1696,10 +1653,10 @@ fn qualified_or_linked_point_locus(
             return selected;
         }
     }
-    if let Some(loci) = qualified_point_loci(marker_id, loci_by_marker) {
+    if let Some(loci) = loci_by_marker.qualified(marker_id) {
         return unique_locus(loci);
     }
-    let locus = marker_point_locus(marker_id, markers_by_id, loci_by_marker)?;
+    let locus = loci_by_marker.linked_point(marker_id)?;
     let entity = find_profile_entity(sketch_entities, locus.entity())?;
     matches!(
         entity.geometry.definition(),
@@ -1708,13 +1665,44 @@ fn qualified_or_linked_point_locus(
     .then_some(locus)
 }
 
-fn resolved_marker_locus(
-    marker_id: &str,
-    markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
-) -> Option<SketchLocus> {
-    let locus = linked_locus(marker_id, markers_by_id, loci_by_marker)?;
-    Some(locus.clone())
+#[derive(Default)]
+pub(super) struct MarkerLoci {
+    own: HashMap<String, Vec<SketchLocus>>,
+    linked: HashMap<String, SketchLocus>,
+}
+
+impl MarkerLoci {
+    pub(super) fn new(
+        own: HashMap<String, Vec<SketchLocus>>,
+        markers_by_id: &HashMap<&str, &SketchInputEntity>,
+    ) -> Self {
+        let linked = linked_loci(markers_by_id, &own);
+        Self { own, linked }
+    }
+
+    fn qualified(&self, marker_id: &str) -> Option<&[SketchLocus]> {
+        let loci = self.own.get(&format!("{marker_id}:qualified-point"))?;
+        Some(loci)
+    }
+
+    pub(super) fn point(&self, marker_id: &str) -> Option<SketchLocus> {
+        self.qualified(marker_id)
+            .and_then(unique_locus)
+            .or_else(|| self.linked_point(marker_id))
+    }
+
+    fn linked_point(&self, marker_id: &str) -> Option<SketchLocus> {
+        let own = self.own.get(marker_id).and_then(|loci| unique_locus(loci));
+        own.or_else(|| self.linked.get(marker_id).cloned())
+    }
+}
+
+impl std::ops::Deref for MarkerLoci {
+    type Target = HashMap<String, Vec<SketchLocus>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.own
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1742,11 +1730,12 @@ struct LinkedMarker<'a, 'loci> {
     loci: LinkedLoci<'loci>,
 }
 
-fn linked_locus<'a, 'loci>(
-    marker_id: &'a str,
+/// The locus that the links of each marker without a sole locus of its own
+/// reach.
+fn linked_loci<'a>(
     markers_by_id: &HashMap<&str, &'a SketchInputEntity>,
-    loci_by_marker: &'loci HashMap<String, Vec<SketchLocus>>,
-) -> Option<&'loci SketchLocus> {
+    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+) -> HashMap<String, SketchLocus> {
     let own = |marker_id: &str| match loci_by_marker.get(marker_id).map(Vec::as_slice) {
         Some([locus]) => Some(locus),
         _ => None,
@@ -1772,59 +1761,59 @@ fn linked_locus<'a, 'loci>(
             loci: LinkedLoci::None,
         }
     };
-    if let Some(locus) = own(marker_id) {
-        return Some(locus);
-    }
-    let mut places = HashMap::from([(marker_id, 0)]);
-    let mut settled = HashMap::new();
-    let mut unsettled = vec![marker_id];
-    let mut path = vec![enter(marker_id, 0)];
-    while let Some(marker) = path.last_mut() {
-        if let Some(linked) = marker.links.next() {
-            let known = own(linked)
-                .map(LinkedLoci::One)
-                .or_else(|| settled.get(linked).copied());
-            if let Some(loci) = known {
-                marker.loci.admit(loci);
-            } else if let Some(&place) = places.get(linked) {
-                marker.lowest = marker.lowest.min(place);
-            } else {
-                let place = places.len();
-                places.insert(linked, place);
-                unsettled.push(linked);
-                path.push(enter(linked, place));
-            }
+    let mut settled = HashMap::<&str, LinkedLoci<'_>>::new();
+    let mut places = HashMap::new();
+    let mut unsettled = Vec::new();
+    let mut path = Vec::new();
+    for marker in markers_by_id.values() {
+        if own(marker.id()).is_some() || settled.contains_key(marker.id()) {
             continue;
         }
-        let Some(done) = path.pop() else {
-            break;
-        };
-        let mut loci = done.loci;
-        if done.lowest == done.place {
-            if matches!(loci, LinkedLoci::Differ) {
-                loci = LinkedLoci::None;
+        places.clear();
+        places.insert(marker.id(), 0);
+        unsettled.push(marker.id());
+        path.push(enter(marker.id(), 0));
+        while let Some(marker) = path.last_mut() {
+            if let Some(linked) = marker.links.next() {
+                let known = own(linked)
+                    .map(LinkedLoci::One)
+                    .or_else(|| settled.get(linked).copied());
+                if let Some(loci) = known {
+                    marker.loci.admit(loci);
+                } else if let Some(&place) = places.get(linked) {
+                    marker.lowest = marker.lowest.min(place);
+                } else {
+                    let place = places.len();
+                    places.insert(linked, place);
+                    unsettled.push(linked);
+                    path.push(enter(linked, place));
+                }
+                continue;
             }
-            while let Some(member) = unsettled.pop() {
-                settled.insert(member, loci);
-                if member == done.marker_id {
-                    break;
+            let Some(done) = path.pop() else {
+                break;
+            };
+            if done.lowest == done.place {
+                while let Some(member) = unsettled.pop() {
+                    settled.insert(member, done.loci);
+                    if member == done.marker_id {
+                        break;
+                    }
                 }
             }
-        }
-        match path.last_mut() {
-            Some(parent) => {
+            if let Some(parent) = path.last_mut() {
                 parent.lowest = parent.lowest.min(done.lowest);
-                parent.loci.admit(loci);
-            }
-            None => {
-                return match loci {
-                    LinkedLoci::One(locus) => Some(locus),
-                    LinkedLoci::None | LinkedLoci::Differ => None,
-                }
+                parent.loci.admit(done.loci);
             }
         }
     }
-    None
+    settled
+        .into_iter()
+        .filter_map(|(marker, loci)| match loci {
+            LinkedLoci::One(locus) => Some((marker.to_owned(), locus.clone())),
+            LinkedLoci::None | LinkedLoci::Differ => None,
+        })
+        .collect()
 }
 
 fn unique_locus(loci: &[SketchLocus]) -> Option<SketchLocus> {
@@ -1838,7 +1827,7 @@ fn single_marker_entity(
     ctx: &DecodeContext<'_>,
     marker_id: &str,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
 ) -> Result<Option<SketchEntityId>, CodecError> {
     let entities = marker_entities(
         ctx,
@@ -1858,7 +1847,7 @@ fn single_marker_circular_entity(
     ctx: &DecodeContext<'_>,
     marker_id: &str,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
     sketch_entities: &[SketchEntity],
 ) -> Result<Option<SketchEntityId>, CodecError> {
     let mut identities = marker_entities(
@@ -1895,7 +1884,7 @@ pub(super) fn single_marker_line_entity(
     ctx: &DecodeContext<'_>,
     marker_id: &str,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
     sketch_entities: &[SketchEntity],
 ) -> Result<Option<SketchEntityId>, CodecError> {
     let mut entities = marker_entities(
@@ -1944,14 +1933,10 @@ pub(super) fn single_marker_line_entity(
     if other {
         return fallback();
     }
-    let Some(first_locus) =
-        marker_point_locus(&first_link.entity_ref, markers_by_id, loci_by_marker)
-    else {
+    let Some(first_locus) = loci_by_marker.point(&first_link.entity_ref) else {
         return fallback();
     };
-    let Some(second_locus) =
-        marker_point_locus(&second_link.entity_ref, markers_by_id, loci_by_marker)
-    else {
+    let Some(second_locus) = loci_by_marker.point(&second_link.entity_ref) else {
         return fallback();
     };
     let Some(first_entity) = find_profile_entity(sketch_entities, first_locus.entity()) else {
@@ -1982,7 +1967,7 @@ pub(super) fn single_marker_line_entity(
 fn unique_line_containing_marker_point(
     marker_id: &str,
     markers_by_id: &HashMap<&str, &SketchInputEntity>,
-    loci_by_marker: &HashMap<String, Vec<SketchLocus>>,
+    loci_by_marker: &MarkerLoci,
     sketch_entities: &[SketchEntity],
 ) -> Option<SketchEntityId> {
     let marker = markers_by_id.get(marker_id)?;
@@ -1992,7 +1977,7 @@ fn unique_line_containing_marker_point(
     ) {
         return None;
     }
-    let locus = marker_point_locus(marker_id, markers_by_id, loci_by_marker)?;
+    let locus = loci_by_marker.point(marker_id)?;
     let point = profile_locus_point(&locus, sketch_entities)?;
     let entity = find_profile_entity(sketch_entities, locus.entity())?;
     unique_profile_line_through_points(&entity.sketch, sketch_entities, &[point])
@@ -2038,10 +2023,7 @@ pub(super) fn profile_loci_by_marker(
     sketches: &[crate::design_read::sketches::Sketch],
     sketch_entities: &[SketchEntity],
     lanes: &[FeatureInputLane],
-) -> Result<HashMap<String, Vec<SketchLocus>>, CodecError> {
-    const NATIVE_TO_IR: f64 = 1000.0;
-    const QUANTUM: f64 = 1e-8;
-
+) -> Result<MarkerLoci, CodecError> {
     let qualified_point_markers = lanes
         .iter()
         .flat_map(|lane| &lane.relation_instances)
@@ -2137,7 +2119,7 @@ pub(super) fn profile_loci_by_marker(
         if !markers_by_id.contains_key(marker.as_str()) {
             continue;
         }
-        let role = if entity.id().as_str().contains("sketch-entity#compact:")
+        let role = if is_compact_sketch_entity(entity.id())
             && matches!(
                 *entity.geometry.definition(),
                 SketchGeometryDefinition::Line { .. }
@@ -2237,7 +2219,7 @@ pub(super) fn profile_loci_by_marker(
                 if result.contains_key(&result_key) {
                     continue;
                 }
-                if qualified_point && sketch.as_str().contains("sketch#compact:") {
+                if qualified_point && is_compact_sketch(sketch) {
                     continue;
                 }
                 let Some([u, v]) = marker
@@ -2249,7 +2231,7 @@ pub(super) fn profile_loci_by_marker(
                 let primary_geometry_locus = usize::try_from(marker.offset())
                     .ok()
                     .is_some_and(|offset| marker_is_geometry_locus(&lane.native_payload, offset));
-                let point = quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM);
+                let point = native_cell([u, v]);
                 let translated_points = transforms
                     .iter()
                     .filter_map(|transform| transform.apply(point))
@@ -2316,13 +2298,8 @@ pub(super) fn profile_loci_by_marker(
                         marker_loci.push(translated_loci);
                     }
                 }
-                let Some(first) = marker_loci.first() else {
-                    continue;
-                };
-                if marker_loci.iter().all(|candidate| candidate == first) {
-                    if let Some(loci) = marker_loci.into_iter().next() {
-                        result.insert(result_key, loci);
-                    }
+                if let Some(loci) = unanimous(marker_loci) {
+                    result.insert(result_key, loci);
                 }
             }
         }
@@ -2348,14 +2325,8 @@ pub(super) fn profile_loci_by_marker(
         ) else {
             continue;
         };
-        let first_native = quantize(
-            Point2::new(first[0] * NATIVE_TO_IR, first[1] * NATIVE_TO_IR),
-            QUANTUM,
-        );
-        let second_native = quantize(
-            Point2::new(second[0] * NATIVE_TO_IR, second[1] * NATIVE_TO_IR),
-            QUANTUM,
-        );
+        let first_native = native_cell([first[0], first[1]]);
+        let second_native = native_cell([second[0], second[1]]);
         let candidates = transforms
             .get(feature)
             .map(Vec::as_slice)
@@ -2461,7 +2432,7 @@ pub(super) fn profile_loci_by_marker(
             result.insert(key, loci);
         }
     }
-    Ok(result)
+    Ok(MarkerLoci::new(result, &markers_by_id))
 }
 
 pub(super) fn unique_linked_endpoint_locus(
@@ -2525,15 +2496,13 @@ pub(super) fn unique_linked_endpoint_locus(
     let Some(first) = groups.first() else {
         return Ok(None);
     };
-    let mut shared = first
-        .keys()
-        .filter(|point| groups[1..].iter().all(|group| group.contains_key(point)));
-    let Some(point) = shared.next() else {
+    let Some(point) = sole(
+        first
+            .keys()
+            .filter(|point| groups[1..].iter().all(|group| group.contains_key(point))),
+    ) else {
         return Ok(None);
     };
-    if shared.next().is_some() {
-        return Ok(None);
-    }
     let selected = groups
         .iter()
         .filter_map(|group| group.get(point))
@@ -2581,9 +2550,6 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
     sketch_entities: &[SketchEntity],
     lanes: &[FeatureInputLane],
 ) -> HashMap<&'a str, Vec<MarkerTransform>> {
-    const NATIVE_TO_IR: f64 = 1000.0;
-    const QUANTUM: f64 = RELATION_GEOMETRY_QUANTUM_MM;
-
     let mut entities_by_sketch =
         HashMap::<&SketchId, Vec<&SketchEntity>, FastBuildHasher>::default();
     let mut entities_by_native =
@@ -2610,6 +2576,10 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
         };
         let native_ref = node.native_ref.as_str();
         sketches_by_feature.insert(native_ref, sketch);
+    }
+    let mut sketch_records = HashMap::new();
+    for sketch in sketches {
+        sketch_records.entry(&sketch.id).or_insert(sketch);
     }
     let mut result = HashMap::<&str, Vec<MarkerTransform>>::new();
     for lane in lanes {
@@ -2644,7 +2614,7 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
                 else {
                     continue;
                 };
-                let native = quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM);
+                let native = native_cell([u, v]);
                 for entity in entities_by_native
                     .get(&(*sketch, marker.id()))
                     .into_iter()
@@ -2725,8 +2695,7 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
                     {
                         continue;
                     }
-                    let marker_point =
-                        quantize(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR), QUANTUM);
+                    let marker_point = native_cell([u, v]);
                     if let Some(primary_loci) = &primary_loci {
                         for (geometry, quantized) in primary_loci {
                             if marker_accepts_locus(marker.kind(), geometry) {
@@ -2767,17 +2736,24 @@ pub(super) fn marker_transform_candidates_by_feature<'a>(
                     }
                 }
             };
-            let candidates =
-                if let Some(sketch) = sketches.iter().find(|candidate| candidate.id == **sketch) {
-                    marker_transforms_with_frame_fallback(candidates, sketch, QUANTUM)
-                } else {
-                    candidates
-                };
-            if !candidates.is_empty() {
-                result.insert(*canonical_feature, candidates);
+            let fit = result.entry(*canonical_feature).or_default();
+            let source = sketch_records
+                .get(sketch)
+                .and_then(|record| record.native_ref.as_deref());
+            if !candidates.is_empty() && (fit.is_empty() || source == Some(lane.id.as_str())) {
+                *fit = candidates;
             }
         }
     }
+    result.retain(|feature, fit| {
+        let record = sketches_by_feature
+            .get(feature)
+            .and_then(|sketch| sketch_records.get(sketch));
+        if let Some(record) = record {
+            *fit = marker_transforms_with_frame_fallback(std::mem::take(fit), record, QUANTUM);
+        }
+        !fit.is_empty()
+    });
     result
 }
 

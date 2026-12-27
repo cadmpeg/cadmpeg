@@ -284,10 +284,9 @@ fn the_patch_writes_a_parameter_reference_and_relocates_the_next_record() {
             .clone()
     };
     let (width, depth) = (id("Width"), id("RegisteredDepth"));
-    let reference = Expression::Neutral(Neutral(Node::Reference(ParameterRef {
-        target: RefTarget::Parameter(depth.clone()),
-        through: None,
-    })));
+    let reference = Expression::Neutral(Neutral(Node::Reference(ParameterRef::new(
+        RefTarget::Parameter(depth.clone()),
+    ))));
     let parameter = ir
         .design
         .parameters

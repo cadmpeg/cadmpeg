@@ -75,7 +75,7 @@ pub struct SlotId(i64);
 impl SlotId {
     pub(super) const ZERO: Self = Self(0);
 
-    pub(super) fn new(slot: i64) -> Option<Self> {
+    pub(in crate::history) fn new(slot: i64) -> Option<Self> {
         (slot >= 0).then_some(Self(slot))
     }
 

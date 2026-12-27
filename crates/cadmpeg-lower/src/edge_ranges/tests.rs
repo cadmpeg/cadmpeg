@@ -32,24 +32,18 @@ fn unranged(curve: SolvedCurveGeometry, vertices: &[Point3]) -> CadIr {
             FinitePoint3::new(*position).expect("finite"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex(key),
-            point,
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(vertex(key), point));
     }
     let curve_id = CurveId::mint("test:model:curve#c").expect("id");
-    ir.geometry.curves.push(Curve {
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(curve),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(curve_id.clone(), CurveGeometry::Solved(curve)));
     ir.geometry.edges.push(Edge {
-        id: EdgeId::mint("test:model:edge#e").expect("id"),
-        carrier: EdgeCarrier::Curve(curve_id),
         ends: Some(EdgeEnds::new(vertex(0), vertex(vertices.len() - 1))),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:model:edge#e").expect("id"),
+            EdgeCarrier::Curve(curve_id),
+        )
     });
     ir
 }
@@ -64,12 +58,9 @@ fn unranged_on_trim(
     let subset =
         SubsetCurveConstruction::try_new(source_id.clone(), range, sense, None).expect("a trim");
     let mut ir = unranged(subset.local_cache(&source).expect("a cache"), vertices);
-    ir.geometry.curves.push(Curve {
-        id: source_id,
-        geometry: CurveGeometry::Solved(source),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(source_id, CurveGeometry::Solved(source)));
     let curve = ir.geometry.curves[0].id.clone();
     let construction = ProceduralCurveId::mint("test:model:construction#c").expect("id");
     ir.geometry

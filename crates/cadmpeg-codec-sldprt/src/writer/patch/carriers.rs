@@ -9,7 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
 use cadmpeg_ir::design::feature::Feature;
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
@@ -18,16 +18,18 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 use super::text::{stored_scale, Text};
 use super::{Patcher, Unwritable};
-use crate::design_read::configurations::Configuration;
+use crate::design_read::DesignRead;
 use crate::design_v11::parameters::typed_cache;
 use crate::equation;
-use crate::history::configuration::configuration_lane_assignments;
 use crate::history::literals::format_parameter_value;
 use crate::history::parameters::eval::exact_integer_f64;
 use crate::history::parameters::{evaluate_parameters, rewrite_parameter_expression};
 use crate::native::SldprtNative;
-use crate::records::FeatureInputScalarRole;
+use crate::records::{FeatureInputLane, FeatureInputScalarRole};
+use crate::resolved_features::relation_geometry::is_reference_relation_parameter;
+use crate::resolved_features::scalars::{stating, FeatureObjects};
 use crate::resolved_features::suppression;
+use crate::stored::NATIVE_TO_IR;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureInputRename {
@@ -37,6 +39,59 @@ pub(crate) struct FeatureInputRename {
 }
 
 const SAME_VALUE: f64 = 1.0e-9;
+/// The size in SI units below which two numbers differ by rounding alone.
+const SAME_VALUE_FLOOR: f64 = 1.0e-3;
+
+/// For each stream, the places of the scalars that state each parameter.
+pub(super) type StatingScalars = Vec<HashMap<ParameterId, Vec<usize>>>;
+
+/// The stored scalar of an edited parameter.
+enum StoredScalar {
+    None,
+    /// Scalars of its name, and no single one with its value.
+    Unresolved,
+    At(usize, usize),
+}
+
+pub(super) fn stating_scalars(native: &SldprtNative, read: &DesignRead) -> StatingScalars {
+    let nodes = read
+        .nodes
+        .iter()
+        .rev()
+        .map(|node| (&node.id, node.native_ref.as_str()))
+        .collect::<HashMap<_, _>>();
+    let of_lane = |lane: &FeatureInputLane| {
+        let names = lane
+            .names
+            .iter()
+            .map(|name| (name.id.as_str(), name.value.as_str()))
+            .collect::<HashMap<_, _>>();
+        let objects = FeatureObjects::new(&native.feature_histories, lane);
+        let mut named = HashMap::<_, Vec<_>>::new();
+        for (at, scalar) in lane.scalars.iter().enumerate() {
+            let feature = scalar.feature_ref.as_deref().or_else(|| {
+                let (_, feature) = objects
+                    .before(usize::try_from(scalar.offset).ok()?)
+                    .last()?;
+                Some(feature.id.as_str())
+            });
+            if let (Some(feature), Some(&name)) = (feature, names.get(scalar.name.as_str())) {
+                named.entry((feature, name)).or_default().push(at);
+            }
+        }
+        read.parameters
+            .iter()
+            .filter(|parameter| !is_reference_relation_parameter(&parameter.properties))
+            .filter_map(|parameter| {
+                let feature = *nodes.get(parameter.owner.as_ref()?)?;
+                let named = named.get(&(feature, parameter.name.as_str()))?.clone();
+                let stating = stating(named, |&at| lane.scalars[at].role);
+                (!stating.is_empty()).then(|| (parameter.id.clone(), stating))
+            })
+            .collect()
+    };
+    native.feature_input_lanes.iter().map(of_lane).collect()
+}
 
 type RecordPlace = (usize, usize);
 
@@ -100,59 +155,45 @@ impl Patcher<'_> {
             .map(String::as_str)
     }
 
-    fn scalar(&self, parameter: &DesignParameter) -> Option<(usize, usize)> {
-        let Some(id) = parameter
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-        else {
-            return self.unbound_scalar(parameter);
-        };
-        self.native
-            .feature_input_lanes
-            .iter()
-            .enumerate()
-            .find_map(|(lane, records)| {
+    fn scalar(&self, parameter: &DesignParameter) -> StoredScalar {
+        let streams = &self.native.feature_input_lanes;
+        if let Some(id) = &parameter.native_ref {
+            let bound = streams.iter().enumerate().find_map(|(lane, records)| {
                 let at = records.scalars.iter().position(|scalar| {
-                    scalar.id == id && scalar.role != FeatureInputScalarRole::Display
+                    scalar.id == id.as_str() && scalar.role != FeatureInputScalarRole::Display
                 })?;
-                Some((lane, at))
-            })
-    }
-
-    fn unbound_scalar(&self, parameter: &DesignParameter) -> Option<(usize, usize)> {
-        let ((history, at), name) = self.parameter_record(parameter)?;
-        let record = &self.native.feature_histories[history].features[at].id;
-        let value = history_value(parameter.kind.as_ref(), parameter.value.as_ref()?)?;
-        let number = scalar_number(&value)?;
-        let mut candidates = Vec::new();
-        for (lane, records) in self.native.feature_input_lanes.iter().enumerate() {
-            let names = records
-                .names
-                .iter()
-                .filter(|n| n.value == name)
-                .map(|n| n.id.as_str())
-                .collect::<HashSet<_>>();
-            for (at, scalar) in records.scalars.iter().enumerate() {
-                let named = names.contains(scalar.name.as_str());
-                let same = scalar
-                    .value
-                    .is_some_and(|value| (value.get() - number).abs() <= SAME_VALUE * number.abs());
-                if scalar.feature_ref.as_deref() == Some(record.as_str()) && named && same {
-                    candidates.push((scalar.role, (lane, at)));
-                }
-            }
+                Some(StoredScalar::At(lane, at))
+            });
+            return bound.unwrap_or(StoredScalar::None);
         }
-        let role = [
-            FeatureInputScalarRole::Driving,
-            FeatureInputScalarRole::Native,
-        ]
-        .into_iter()
-        .find(|role| candidates.iter().any(|(stated, _)| stated == role))?;
-        candidates.retain(|(stated, _)| *stated == role);
-        match candidates.as_slice() {
-            [(_, place)] => Some(*place),
-            _ => None,
+        let of_lane = |(lane, scalars): (usize, &HashMap<_, Vec<usize>>)| {
+            let places = scalars.get(&parameter.id).into_iter().flatten();
+            places.map(|&at| (lane, at)).collect::<Vec<_>>()
+        };
+        let stating = self.scalars.iter().enumerate().flat_map(of_lane);
+        let stating = stating.collect::<Vec<_>>();
+        let configurations = &self.source.configurations;
+        let mut lanes = self.lanes.iter();
+        let active = lanes.find(|(configuration, _)| configurations[*configuration].active);
+        let is_active = |place: &(usize, usize)| active.is_none_or(|(_, lane)| *lane == place.0);
+        let number = parameter.value.as_ref();
+        let number = number
+            .and_then(|value| history_value(parameter.kind.as_ref(), value))
+            .and_then(|value| scalar_number(&value));
+        let mut same = stating.clone();
+        same.retain(|&(lane, at)| {
+            let stored = streams[lane].scalars[at].value.map(FiniteReal::get);
+            stored.zip(number).is_some_and(|(stored, number)| {
+                (stored - number).abs() <= SAME_VALUE * number.abs().max(SAME_VALUE_FLOOR)
+            })
+        });
+        if stating.iter().any(is_active) {
+            same.retain(is_active);
+        }
+        match same.as_slice() {
+            [(lane, at)] => StoredScalar::At(*lane, *at),
+            _ if stating.iter().any(is_active) => StoredScalar::Unresolved,
+            _ => StoredScalar::None,
         }
     }
 
@@ -172,7 +213,8 @@ impl Patcher<'_> {
             let text = self.expression_text(parameter, expression, stored)?;
             return Ok(Some(text));
         }
-        if self.scalar(parameter).is_none() && !self.pmi_record(parameter) {
+        let stored = matches!(self.scalar(parameter), StoredScalar::At(..));
+        if !stored && !self.pmi_record(parameter) {
             return Err("no stored record states the parameter".into());
         }
         match self.expression_text(parameter, expression, "")? {
@@ -235,19 +277,28 @@ impl Patcher<'_> {
                 *stated = format_parameter_value(value);
             }
         }
-        if let (Some((lane, at)), Some(number)) = (self.scalar(parameter), scalar_number(value)) {
-            write_scalar(&mut self.native, lane, at, number)?;
+        match (self.scalar(parameter), scalar_number(value)) {
+            (StoredScalar::None, _) => Ok(()),
+            (StoredScalar::At(lane, at), Some(number)) => {
+                write_scalar(&mut self.native, lane, at, number)
+            }
+            (StoredScalar::At(..), None) | (StoredScalar::Unresolved, _) => {
+                self.unresolved.push(parameter.id.as_str().to_owned());
+                Ok(())
+            }
         }
-        Ok(())
     }
 
-    pub(super) fn write_driven(&mut self, driven: &[&DesignParameter]) -> Result<(), CodecError> {
+    pub(super) fn write_driven(
+        &mut self,
+        driven: &[(&DesignParameter, &DesignParameter)],
+    ) -> Result<(), CodecError> {
         evaluate_parameters(
             self.ctx,
             &self.native.feature_histories,
             &mut self.source.parameters,
         )?;
-        for parameter in driven {
+        for (before, parameter) in driven {
             let value = self
                 .source
                 .parameters
@@ -259,7 +310,7 @@ impl Patcher<'_> {
                     kind.is_none_or(|kind| has_kind(kind, value))
                 });
             if let Some(value) = value {
-                self.write_value(parameter, &value)?;
+                self.write_value(before, &value)?;
             }
         }
         Ok(())
@@ -276,9 +327,8 @@ impl Patcher<'_> {
             .ok_or("a stored history record has a name")?;
         let record = &self.native.feature_histories[history].features[at];
         let old = record.name.clone();
-        if let Some(rename) = feature_input_rename(&self.native, record, &name)? {
-            self.renames.push(rename);
-        }
+        let renames = feature_input_renames(&self.native, record, &name)?;
+        self.renames.extend(renames);
         name.as_str()
             .clone_into(&mut self.native.feature_histories[history].features[at].name);
         self.rename_references(&feature.id, &old, name.as_str());
@@ -391,26 +441,24 @@ impl Patcher<'_> {
         let record = &self.native.feature_histories[history].features[at];
         let tree = record.suppressed;
         let object = record.source_value();
-        let lanes = configuration_lane_assignments(
-            self.source.configurations.iter().map(Configuration::slot),
-            &self.native.feature_input_lanes,
-        )
-        .into_iter()
-        .map(|(configuration, lane)| {
-            let field = object.and_then(|object| {
-                let lane = &self.native.feature_input_lanes[lane];
-                suppression::fields(lane, self.source.flag_fields.get(&lane.id))
-                    .get(&object)
-                    .copied()
-                    .flatten()
-            });
-            (
-                self.source.configurations[configuration].active,
-                lane,
-                field,
-            )
-        })
-        .collect::<Vec<_>>();
+        let lanes = self
+            .lanes
+            .iter()
+            .map(|&(configuration, lane)| {
+                let field = object.and_then(|object| {
+                    let lane = &self.native.feature_input_lanes[lane];
+                    suppression::fields(lane, self.source.flag_fields.get(&lane.id))
+                        .get(&object)
+                        .copied()
+                        .flatten()
+                });
+                (
+                    self.source.configurations[configuration].active,
+                    lane,
+                    field,
+                )
+            })
+            .collect::<Vec<_>>();
         let lane_carried = !tree
             && lanes
                 .iter()
@@ -494,7 +542,7 @@ pub(super) fn write_scalar(
 
 pub(super) fn scalar_number(value: &HistoryValue) -> Option<f64> {
     match value {
-        HistoryValue::Length(length) => Some(length.get() / 1000.0),
+        HistoryValue::Length(length) => Some(length.get() / NATIVE_TO_IR),
         HistoryValue::Angle(angle) => Some(angle.get()),
         HistoryValue::Real(number) => Some(number.get()),
         HistoryValue::Integer(integer) => exact_integer_f64(*integer),
@@ -530,13 +578,14 @@ pub(super) fn history_value(
     })
 }
 
-fn feature_input_rename(
+/// The rename of the object name of the record in each stream that holds it.
+fn feature_input_renames(
     native: &SldprtNative,
     record: &crate::records::Feature,
     name: &NonBlankString,
-) -> Result<Option<FeatureInputRename>, Unwritable> {
+) -> Result<Vec<FeatureInputRename>, Unwritable> {
     let Some(input_class) = &record.input_class else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let mut matches = Vec::<(usize, usize)>::new();
     for (lane_index, lane) in native.feature_input_lanes.iter().enumerate() {
@@ -571,16 +620,19 @@ fn feature_input_rename(
             })
             .collect();
     }
-    let [(lane, name_index)] = matches.as_slice() else {
+    if matches.is_empty() || matches.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err(format!(
             "the serialized object name {:?} is not uniquely linked",
             record.name
         )
         .into());
-    };
-    Ok(Some(FeatureInputRename {
-        lane: native.feature_input_lanes[*lane].id.clone(),
-        name_index: *name_index,
-        value: name.clone(),
-    }))
+    }
+    let renames = matches
+        .into_iter()
+        .map(|(lane, name_index)| FeatureInputRename {
+            lane: native.feature_input_lanes[lane].id.clone(),
+            name_index,
+            value: name.clone(),
+        });
+    Ok(renames.collect())
 }

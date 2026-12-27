@@ -11,8 +11,8 @@ use cadmpeg_core::convert::f64_from_index;
 /// stored rows, which can hold a pole of weight zero that a neutral spline
 /// refuses.
 pub struct SpanBasis {
-    first: usize,
-    values: decode::SupportValues<f64>,
+    pub(super) first: usize,
+    pub(super) values: decode::SupportValues<f64>,
 }
 
 impl SpanBasis {

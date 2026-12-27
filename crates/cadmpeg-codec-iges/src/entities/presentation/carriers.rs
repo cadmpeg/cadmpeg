@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::{AppearanceId, IdentityKey, LayerId};
-use cadmpeg_ir::presentation::carriers::{CarrierRef, UsedCarriers, WireCarriers};
 use cadmpeg_ir::presentation::{PresentationItem, PresentationLayer};
+use cadmpeg_ir::queries::carrier_display::{CarrierRef, UsedCarriers, WireCarriers};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
@@ -131,16 +131,15 @@ pub(super) fn state(
     for (level, items) in levels {
         ctx.charge_entities(1, "iges_geometry_presentation")?;
         ir.model.presentation_layers.push(PresentationLayer {
-            id: LayerId::from(cadmpeg_ir::ids::Identity::compose(
-                &cadmpeg_ir::identity_namespace!("iges", "model", "layer"),
-                IdentityKey::encode_key_text(&level.to_string()),
-            )),
-            name: level.to_string(),
-            parent: None,
             description: descriptions.remove(&level),
-            visible: None,
             items: items.into_iter().map(Into::into).collect(),
-            native_ref: None,
+            ..PresentationLayer::new(
+                LayerId::from(cadmpeg_ir::ids::Identity::compose(
+                    &cadmpeg_ir::identity_namespace!("iges", "model", "layer"),
+                    IdentityKey::encode_key_text(&level.to_string()),
+                )),
+                level.to_string(),
+            )
         });
     }
     Ok(())
@@ -323,15 +322,8 @@ fn entry_levels(entry: &DirectoryEntry, sources: &Sources<'_>) -> Vec<i64> {
     match entry.level {
         Some(level) if level >= 0 => vec![level],
         Some(level) => {
-            let Some(property) = u32::try_from(level.unsigned_abs())
-                .ok()
-                .filter(|sequence| {
-                    sources.decoded.contains(sequence)
-                        && sources.entries.get(sequence).is_some_and(|property| {
-                            property.entity_type == 406 && property.form == 1
-                        })
-                })
-                .and_then(|sequence| sources.records.get(&sequence))
+            let Some(property) = super::definition_levels(level, sources.entries, sources.decoded)
+                .and_then(|property| sources.records.get(&property.sequence))
             else {
                 return Vec::new();
             };

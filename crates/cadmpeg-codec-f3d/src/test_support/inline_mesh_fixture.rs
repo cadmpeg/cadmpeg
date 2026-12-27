@@ -112,6 +112,14 @@ fn timeline(tag: &str, item: u64) -> Vec<u8> {
 }
 
 pub(crate) fn f3d_with_inline_mesh(count: u32, named: Option<u32>) -> Vec<u8> {
+    f3d_with_inline_mesh_versions(count, named, [1, 9])
+}
+
+pub(crate) fn f3d_with_inline_mesh_versions(
+    count: u32,
+    named: Option<u32>,
+    [scope_version, mesh_version]: [u32; 2],
+) -> Vec<u8> {
     let (mut bulk, mut records) = generated_design_bulkstream();
     let mut types = generated_design_types(GeneratedDesignMetastreamVariant::Base);
     let mut append = |row, record: u32, frame: &dyn Fn(&[u8; 3]) -> Vec<u8>| {
@@ -127,7 +135,7 @@ pub(crate) fn f3d_with_inline_mesh(count: u32, named: Option<u32>) -> Vec<u8> {
         (
             "6050B41C-C7D0-49DF-B5B9-DEC19A6682D2",
             "2FCB0587-233E-449B-9724-9AAE5AA23647",
-            1,
+            scope_version,
             "Fusion",
             &[1400],
         ),
@@ -138,7 +146,7 @@ pub(crate) fn f3d_with_inline_mesh(count: u32, named: Option<u32>) -> Vec<u8> {
         (
             "A8D4060F-FDFA-4149-B877-5D651339221E",
             "CB844AB6-240D-4FC9-9C9F-3679DC896D6F",
-            9,
+            mesh_version,
             "Fusion",
             &[1410],
         ),

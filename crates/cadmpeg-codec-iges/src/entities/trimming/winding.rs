@@ -5,9 +5,9 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::eval::foot::{surface_foot, FootAxis, FootJet, FootSearch};
+use cadmpeg_ir::eval::foot::{nearest_starts, surface_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::geometry::nurbs::bezier::value;
-use cadmpeg_ir::geometry::nurbs::SurfaceParameterAxis;
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -30,6 +30,8 @@ const PROCEDURAL_SEED_GRID: u32 = 5;
 const PROCEDURAL_FOOT_STEPS: usize = 24;
 
 const PROCEDURAL_FOOT_TRIALS: usize = 8;
+
+const PROCEDURAL_FOOT_STARTS: usize = 4;
 
 const PARAMETER_RING_CLOSURE_FRACTION: f64 = 1.0e-2;
 
@@ -347,18 +349,10 @@ fn turn_of(points: &[[f64; 2]], axis: usize, length: f64) -> Option<Turn> {
     })
 }
 
-fn corner_parameters(geometry: &SolvedCurveGeometry) -> Option<Vec<f64>> {
-    match geometry {
-        SolvedCurveGeometry::Nurbs(nurbs) if nurbs.degree() == 1 => Some(nurbs.knots().to_vec()),
-        SolvedCurveGeometry::Transformed(placed) => corner_parameters(placed.basis()),
-        _ => None,
-    }
-}
-
-fn nurbs_knots(geometry: &SolvedCurveGeometry) -> Option<&[f64]> {
-    match geometry {
-        SolvedCurveGeometry::Nurbs(nurbs) => Some(nurbs.knots()),
-        SolvedCurveGeometry::Transformed(placed) => nurbs_knots(placed.basis()),
+/// The spline under every placement of `geometry`.
+fn underlying_nurbs(geometry: &SolvedCurveGeometry) -> Option<&NurbsCurve> {
+    match geometry.unplaced() {
+        SolvedCurveGeometry::Nurbs(nurbs) => Some(nurbs),
         _ => None,
     }
 }
@@ -368,7 +362,11 @@ fn curved_model_parameters(geometry: &CurveGeometry, range: [f64; 2]) -> Vec<f64
     const MAX_CURVED_SAMPLES: usize = 512;
     const TARGET_CURVED_SAMPLES: usize = 256;
 
-    let Some(knots) = geometry.solved().and_then(nurbs_knots) else {
+    let Some(knots) = geometry
+        .solved()
+        .and_then(underlying_nurbs)
+        .map(NurbsCurve::knots)
+    else {
         return sample_parameters_with(range, CURVED_MODEL_BOUNDARY_SAMPLES).collect();
     };
     let mut breaks = vec![range[0]];
@@ -422,7 +420,12 @@ fn model_curve_points(
     let parameters = if subdivide_lines {
         curved_model_parameters(geometry, range)
     } else {
-        match geometry.solved().and_then(corner_parameters) {
+        let corners = geometry
+            .solved()
+            .and_then(underlying_nurbs)
+            .filter(|nurbs| nurbs.degree() == 1)
+            .map(|nurbs| nurbs.knots().to_vec());
+        match corners {
             Some(corners) => std::iter::once(range[0])
                 .chain(
                     corners
@@ -798,7 +801,7 @@ fn solved_closed_axes(
     resolution: f64,
     ctx: &DecodeContext<'_>,
 ) -> Result<[Option<f64>; 2], CodecError> {
-    let SolvedSurfaceGeometry::Nurbs(nurbs) = support else {
+    let SolvedSurfaceGeometry::Nurbs(nurbs) = support.unplaced() else {
         return Ok(support.parameter_periods());
     };
     let mut lengths = [None, None];
@@ -1154,11 +1157,13 @@ fn invert_model_points_on_surface(
             let solve_from = |target: Point3,
                               seed: [FiniteReal; 2]|
              -> Result<Option<[FiniteReal; 2]>, CodecError> {
-                let foot = surface_foot::<CodecError>(&search, target, seed, |[u, v]| {
-                    Ok(finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                        evaluator.partials(EvaluationAdmission::Decode(ctx), u.get(), v.get()),
-                    )?)?
-                    .map(FootJet::from))
+                let foot = surface_foot(&search, target, seed, |[u, v], _| {
+                    Ok::<_, CodecError>(
+                        finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
+                            evaluator.partials(EvaluationAdmission::Decode(ctx), u.get(), v.get()),
+                        )?)?
+                        .map(FootJet::from),
+                    )
                 })?;
                 Ok(foot
                     .filter(|foot| foot.distance <= fit_tolerance)
@@ -1172,12 +1177,12 @@ fn invert_model_points_on_surface(
                     None => None,
                 };
                 if found.is_none() {
-                    let best_seed = grid
-                        .iter()
-                        .min_by(|a, b| a.1.distance(point).total_cmp(&b.1.distance(point)))
-                        .map(|(uv, _)| *uv);
-                    if let Some(seed) = best_seed {
-                        found = solve_from(point, seed)?;
+                    let starts = grid.iter().map(|(uv, place)| (place.distance(point), *uv));
+                    for start in nearest_starts(starts, PROCEDURAL_FOOT_STARTS) {
+                        found = solve_from(point, start)?;
+                        if found.is_some() {
+                            break;
+                        }
                     }
                 }
                 let Some(parameters) = found else {
