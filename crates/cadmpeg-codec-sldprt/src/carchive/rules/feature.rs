@@ -8109,23 +8109,6 @@ pub(crate) fn next_object_tag(r: &Reader<'_>, from: usize) -> Res<Option<usize>>
     next_object_within(r, from, BEND_VIEW_REACH)
 }
 
-const MARKED_REFERENCES: &[&str] = &[
-    "moFaceRef_c",
-    "moEdgeRef_c",
-    "moLoopRef_c",
-    "moSilhEdgeRef_c",
-    "moSilhVertexRef_c",
-];
-
-const COMPONENT_BODIES: &[&str] = &[
-    "moCompSketchEntHandle_c",
-    "moCompFace_c",
-    "moCompEdge_c",
-    "moCompVertex_c",
-    "moRefPlane_c",
-    "moAtom_c",
-];
-
 pub(crate) fn next_object_within(r: &Reader<'_>, from: usize, reach: usize) -> Res<Option<usize>> {
     let mut j = from;
     while j < from + reach && j + 4 < r.len() {
