@@ -78,35 +78,10 @@ pub mod surface_payloads;
 // resource-cap: MAX_GEOMETRY_NESTING = 1
 pub const MAX_GEOMETRY_NESTING: usize = 256;
 
-/// One affine placement of an inline basis carrier, with its wire form.
+/// The constructor, accessors and wire admission of a placement of an inline
+/// basis carrier.
 macro_rules! placed_carrier {
-    (
-        $(#[$placed_meta:meta])*
-        $placed:ident($basis:ty, $transform:ty);
-        $(#[$wire_meta:meta])*
-        $wire:ident {
-            $(#[$basis_meta:meta])*
-            basis,
-            $(#[$transform_meta:meta])*
-            transform,
-        }
-    ) => {
-        $(#[$placed_meta])*
-        pub struct $placed {
-            basis: Box<$basis>,
-            transform: $transform,
-            #[serde(skip)]
-            depth: usize,
-        }
-
-        $(#[$wire_meta])*
-        struct $wire {
-            $(#[$basis_meta])*
-            basis: Box<$basis>,
-            $(#[$transform_meta])*
-            transform: $transform,
-        }
-
+    ($placed:ident($basis:ty, $transform:ty) from $wire:ident) => {
         impl $placed {
             /// Place a basis, refusing a chain past
             /// [`MAX_GEOMETRY_NESTING`](crate::geometry::MAX_GEOMETRY_NESTING).
@@ -383,27 +358,33 @@ fn released_carrier<S>(
     }
 }
 
-placed_carrier! {
-    /// Exact affine placement of an inline basis surface.
-    ///
-    /// `try_new` is the only constructor and refuses a chain deeper than
-    /// [`MAX_GEOMETRY_NESTING`], so no [`SolvedSurfaceGeometry`] value nests past
-    /// the bound however it was built or read.
-    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
-    #[cfg_attr(feature = "schema", derive(JsonSchema))]
-    #[serde(try_from = "PlacedSurfaceWire")]
-    #[derive(cadmpeg_derive::Identities)]
-    PlacedSurface(SolvedSurfaceGeometry, Transform);
-    #[derive(Deserialize)]
-    #[cfg_attr(feature = "schema", derive(JsonSchema))]
-    #[serde(deny_unknown_fields)]
-    PlacedSurfaceWire {
-        /// Unplaced basis geometry with unchanged parameterization.
-        basis,
-        /// Affine map from basis coordinates to model coordinates.
-        transform,
-    }
+/// Exact affine placement of an inline basis surface.
+///
+/// `try_new` is the only constructor and refuses a chain deeper than
+/// [`MAX_GEOMETRY_NESTING`], so no [`SolvedSurfaceGeometry`] value nests past
+/// the bound however it was built or read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(try_from = "PlacedSurfaceWire")]
+#[derive(cadmpeg_derive::Identities)]
+pub struct PlacedSurface {
+    basis: Box<SolvedSurfaceGeometry>,
+    transform: Transform,
+    #[serde(skip)]
+    depth: usize,
 }
+
+#[derive(Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+struct PlacedSurfaceWire {
+    /// Unplaced basis geometry with unchanged parameterization.
+    basis: Box<SolvedSurfaceGeometry>,
+    /// Affine map from basis coordinates to model coordinates.
+    transform: Transform,
+}
+
+placed_carrier!(PlacedSurface(SolvedSurfaceGeometry, Transform) from PlacedSurfaceWire);
 
 impl PlacedSurface {
     /// Replace the transform. The basis chain, and so the depth, is unchanged.
@@ -648,27 +629,33 @@ impl SolvedCurveGeometry {
     }
 }
 
-placed_carrier! {
-    /// Exact affine placement of an inline basis curve.
-    ///
-    /// `try_new` is the only constructor and refuses a chain deeper than
-    /// [`MAX_GEOMETRY_NESTING`], so no [`SolvedCurveGeometry`] value nests past the
-    /// bound however it was built or read.
-    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
-    #[cfg_attr(feature = "schema", derive(JsonSchema))]
-    #[serde(try_from = "PlacedCurveWire")]
-    #[derive(cadmpeg_derive::Identities)]
-    PlacedCurve(SolvedCurveGeometry, Transform);
-    #[derive(Deserialize)]
-    #[cfg_attr(feature = "schema", derive(JsonSchema))]
-    #[serde(deny_unknown_fields)]
-    PlacedCurveWire {
-        /// Unplaced basis geometry with unchanged parameterization.
-        basis,
-        /// Affine map from basis coordinates to model coordinates.
-        transform,
-    }
+/// Exact affine placement of an inline basis curve.
+///
+/// `try_new` is the only constructor and refuses a chain deeper than
+/// [`MAX_GEOMETRY_NESTING`], so no [`SolvedCurveGeometry`] value nests past the
+/// bound however it was built or read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(try_from = "PlacedCurveWire")]
+#[derive(cadmpeg_derive::Identities)]
+pub struct PlacedCurve {
+    basis: Box<SolvedCurveGeometry>,
+    transform: Transform,
+    #[serde(skip)]
+    depth: usize,
 }
+
+#[derive(Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+struct PlacedCurveWire {
+    /// Unplaced basis geometry with unchanged parameterization.
+    basis: Box<SolvedCurveGeometry>,
+    /// Affine map from basis coordinates to model coordinates.
+    transform: Transform,
+}
+
+placed_carrier!(PlacedCurve(SolvedCurveGeometry, Transform) from PlacedCurveWire);
 
 impl PlacedCurve {
     /// Replace the transform. The basis chain, and so the depth, is unchanged.

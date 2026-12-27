@@ -2217,27 +2217,33 @@ impl<'de> Deserialize<'de> for PcurveNurbs {
     }
 }
 
-placed_carrier! {
-    /// Affine replica of a parent pcurve in the same parameter space.
-    ///
-    /// `try_new` is the only constructor and refuses a chain deeper than
-    /// [`MAX_GEOMETRY_NESTING`](super::MAX_GEOMETRY_NESTING), so no [`PcurveGeometry`] value nests past the
-    /// bound however it was built or read.
-    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
-    #[cfg_attr(feature = "schema", derive(JsonSchema))]
-    #[serde(try_from = "PlacedPcurveWire")]
-    #[derive(cadmpeg_derive::OneZero)]
-    PlacedPcurve(PcurveGeometry, Transform2);
-    #[derive(Deserialize)]
-    #[cfg_attr(feature = "schema", derive(JsonSchema))]
-    #[serde(deny_unknown_fields)]
-    PlacedPcurveWire {
-        /// Exact parent pcurve and its parameterization.
-        basis,
-        /// Two-dimensional affine map from parent coordinates to replica coordinates.
-        transform,
-    }
+/// Affine replica of a parent pcurve in the same parameter space.
+///
+/// `try_new` is the only constructor and refuses a chain deeper than
+/// [`MAX_GEOMETRY_NESTING`](super::MAX_GEOMETRY_NESTING), so no [`PcurveGeometry`] value nests past the
+/// bound however it was built or read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(try_from = "PlacedPcurveWire")]
+#[derive(cadmpeg_derive::OneZero)]
+pub struct PlacedPcurve {
+    basis: Box<PcurveGeometry>,
+    transform: Transform2,
+    #[serde(skip)]
+    depth: usize,
 }
+
+#[derive(Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+struct PlacedPcurveWire {
+    /// Exact parent pcurve and its parameterization.
+    basis: Box<PcurveGeometry>,
+    /// Two-dimensional affine map from parent coordinates to replica coordinates.
+    transform: Transform2,
+}
+
+placed_carrier!(PlacedPcurve(PcurveGeometry, Transform2) from PlacedPcurveWire);
 
 /// Refusal while staging or scaling chart coordinates.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
