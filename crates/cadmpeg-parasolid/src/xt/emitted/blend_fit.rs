@@ -4414,4 +4414,82 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn exact_track_rejects_piece_exceeding_spine_cache_limit_at_max_depth() {
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        // A sharp degree-1 ridge surface whose contact point jumps across x = 3.0
+        // (irrational position inside the [0, 10] spine interval) so binary
+        // subdivision hits MAX_SPINE_CACHE_DEPTH with error far above 1e-5 mm.
+        let ridge = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                    1,
+                    vec![0.0, 0.0, 3.0, 10.0, 10.0],
+                    false,
+                ),
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
+                    1,
+                    vec![0.0, 0.0, 1.0, 1.0],
+                    false,
+                ),
+                cadmpeg_ir::geometry::nurbs::NurbsSurfaceLanes::new(
+                    vec![
+                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 10.0, 0.0)],
+                        vec![Point3::new(3.0, 0.0, 0.0), Point3::new(3.0, 10.0, 0.0)],
+                        vec![Point3::new(10.0, 0.0, 5.0), Point3::new(10.0, 10.0, 5.0)],
+                    ],
+                    None,
+                ),
+                false,
+            )
+            .unwrap(),
+        ));
+        let floor = floor_plane();
+        let spine = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+            cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 10.0, 10.0],
+                vec![Point3::new(0.0, 2.0, 2.0), Point3::new(10.0, 2.0, 2.0)],
+                None,
+                false,
+            )
+            .unwrap(),
+        ));
+        let solved_spines = super::SolvedSpines::default();
+        let geometry = super::BlendGeometry::new(
+            &ctx,
+            &spine,
+            [vec![Side::Surface(&ridge)], vec![Side::Surface(&floor)]],
+            2.0,
+            &solved_spines,
+        )
+        .unwrap();
+        let spine_cache = geometry.exact_spine([0, 0]).expect("exact spine");
+        let track = geometry.exact_track([0, 0], 0);
+        if let Some(track) = track {
+            let mut max_err = 0.0_f64;
+            for run in &track.runs {
+                for pair in run.nodes.windows(2) {
+                    let mid = pair[0].0.midpoint(pair[1].0);
+                    let (Some(approx), Some(center)) = (
+                        super::hermite_spine_point(pair, mid),
+                        spine_cache.point(mid),
+                    ) else {
+                        continue;
+                    };
+                    if let Some((exact, _)) = geometry.side_normal(&geometry.sides[0][0], center) {
+                        max_err = max_err.max(approx.distance(exact));
+                    }
+                }
+            }
+            assert!(
+                max_err <= super::SPINE_CACHE_LIMIT_MM,
+                "exact_track accepted piece with error {max_err} mm > SPINE_CACHE_LIMIT_MM ({})",
+                super::SPINE_CACHE_LIMIT_MM
+            );
+        }
+    }
 }

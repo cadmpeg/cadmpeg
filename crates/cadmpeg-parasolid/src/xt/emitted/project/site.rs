@@ -4985,4 +4985,274 @@ mod tests {
         assert_eq!(face_limit.operation, "face-2");
         assert!(face_calls.lock().unwrap().contains(&0));
     }
+
+    #[test]
+    fn blend_cache_issue_honors_edge_tolerance_above_1e4_mm() {
+        use cadmpeg_ir::geometry::analytic::{CylinderSurface, LineCurve, PlaneSurface};
+        use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
+        use cadmpeg_ir::geometry::legacy_cache::CacheContract;
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
+        use cadmpeg_ir::geometry::{
+            Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
+            Surface, SurfaceGeometry,
+        };
+        use cadmpeg_ir::ids::{
+            CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProceduralSurfaceId, ShellId,
+            SurfaceId, VertexId,
+        };
+        use cadmpeg_ir::math::{Point3, Vector3};
+        use cadmpeg_ir::topology::{
+            Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
+            Point, Sense, Vertex,
+        };
+        use cadmpeg_ir::units::FinitePoint3;
+
+        let floor_id = SurfaceId::mint("test:tol:floor").unwrap();
+        let wall_id = SurfaceId::mint("test:tol:wall").unwrap();
+        let blend_id = SurfaceId::mint("test:tol:blend").unwrap();
+        let spine_id = CurveId::mint("test:tol:spine").unwrap();
+        let construction_id = ProceduralSurfaceId::mint("test:tol:blend-c").unwrap();
+        let face_id = FaceId::mint("test:tol:face").unwrap();
+        let shell_id = ShellId::mint("test:tol:shell").unwrap();
+        let loop_id = LoopId::mint("test:tol:loop").unwrap();
+        let mut brep = ProjectedBrep::default();
+        brep.surfaces.push(Surface::new(
+            floor_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(
+                    Point3::new(0.0, 0.0, 0.0),
+                    Vector3::new(0.0, 0.0, 1.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                )
+                .unwrap(),
+            )),
+        ));
+        brep.surfaces.push(Surface::new(
+            wall_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+                CylinderSurface::try_new(
+                    Point3::new(0.0, 0.0, 10.0),
+                    Vector3::new(1.0, 0.0, 0.0),
+                    Vector3::new(0.0, 1.0, 0.0),
+                    5.0,
+                )
+                .unwrap(),
+            )),
+        ));
+        brep.surfaces.push(Surface::new(
+            blend_id.clone(),
+            SurfaceGeometry::Procedural {
+                construction: construction_id.clone(),
+                cache: None,
+            },
+        ));
+        let blend = BlendSurfacePayload::try_new(
+            [&floor_id, &wall_id].map(|surface| {
+                Some(BlendSupport {
+                    surface: surface.clone(),
+                    reversed: false,
+                })
+            }),
+            Some(spine_id.clone()),
+            BlendRadiusLaw::Constant {
+                signed_radius: cadmpeg_ir::scalar::Length::new(5.0).unwrap(),
+            },
+            BlendCrossSection::Circular,
+            CacheContract::from_form(None),
+        )
+        .unwrap();
+        brep.procedural_surfaces.push(ProceduralSurface::new(
+            construction_id,
+            ProceduralSurfaceDefinition::Blend(blend),
+            None,
+        ));
+        // Ball of radius 5 resting on z=0 plane and cylinder radius 5 centered at (x,0,10):
+        // centre y = sqrt((5+5)^2 - (10-5)^2) = sqrt(75), z = 5.
+        let cy = 75.0_f64.sqrt();
+        brep.curves.push(Curve::new(
+            spine_id,
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                LineCurve::try_new(Point3::new(0.0, cy, 5.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
+            )),
+        ));
+        let corners = [
+            Point3::new(-2.0, cy, 2.0e-4),
+            Point3::new(2.0, cy, 2.0e-4),
+            Point3::new(2.0, cy / 2.0, 2.5),
+            Point3::new(-2.0, cy / 2.0, 2.5),
+        ];
+        let mut coedge_ids = Vec::new();
+        for (i, pos) in corners.iter().enumerate() {
+            let pid = PointId::mint(format!("test:tol:p#{i}")).unwrap();
+            let vid = VertexId::mint(format!("test:tol:v#{i}")).unwrap();
+            brep.points.push(Point::new(
+                pid.clone(),
+                FinitePoint3::new(*pos).unwrap(),
+                None,
+            ));
+            brep.vertices.push(Vertex::new(vid, pid));
+        }
+        for i in 0..4 {
+            let cid = CurveId::mint(format!("test:tol:c#{i}")).unwrap();
+            let eid = EdgeId::mint(format!("test:tol:e#{i}")).unwrap();
+            let coid = CoedgeId::mint(format!("test:tol:co#{i}")).unwrap();
+            let v0 = brep.vertices[i].id.clone();
+            let v1 = brep.vertices[(i + 1) % 4].id.clone();
+            let dir = (corners[(i + 1) % 4] - corners[i]).unit().unwrap();
+            brep.curves.push(Curve::new(
+                cid.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(
+                    LineCurve::try_new(corners[i], dir).unwrap(),
+                )),
+            ));
+            brep.edges.push(Edge {
+                ends: Some(EdgeEnds::new(v0, v1)),
+                tolerance: Some(cadmpeg_ir::scalar::PositiveLength::try_new(5.0e-4).unwrap()),
+                ..Edge::new(eid.clone(), EdgeCarrier::unbounded(Some(cid)))
+            });
+            brep.coedges.push(Coedge::new(
+                coid.clone(),
+                loop_id.clone(),
+                eid,
+                CoedgeId::mint(format!("test:tol:co#{}", (i + 1) % 4)).unwrap(),
+                Sense::Forward,
+            ));
+            coedge_ids.push(coid);
+        }
+        brep.loops.push(Loop {
+            id: loop_id.clone(),
+            face: face_id.clone(),
+            boundary: LoopBoundary::Ring(LoopRing::new(coedge_ids, Vec::new()).unwrap()),
+        });
+        brep.faces.push(Face::new(
+            face_id,
+            shell_id,
+            blend_id,
+            Sense::Forward,
+            FaceLoops::unspecified(vec![loop_id]),
+        ));
+        let arena = DecodeArena::new();
+        let (ctx, _) =
+            DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
+        let caches =
+            complete_blend_surface_caches(&ctx, None, &mut brep, &StoredSpineCharts::new())
+                .unwrap();
+        assert!(
+            !caches
+                .issues
+                .iter()
+                .any(|issue| matches!(issue, BlendCacheIssue::Approximate { .. })),
+            "expected no Approximate issue for 2e-4 mm miss within 5e-4 mm edge tolerance, got {:?}",
+            caches.issues
+        );
+    }
+
+    #[test]
+    fn rolling_side_cache_key_distinguishes_uncached_offset_distances() {
+        use cadmpeg_ir::geometry::analytic::PlaneSurface;
+        use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
+        use cadmpeg_ir::geometry::legacy_cache::CacheContract;
+        use cadmpeg_ir::geometry::procedural_surfaces::{
+            OffsetSurfaceDefinition, ProceduralSurfaceDefinition,
+        };
+        use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
+        use cadmpeg_ir::geometry::{
+            ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+        };
+        use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
+        use cadmpeg_ir::math::{Point3, Vector3};
+
+        let make_key = |offset_distance: f64| {
+            let base_id = SurfaceId::mint("test:off:base").unwrap();
+            let offset_id = SurfaceId::mint("test:off:offset").unwrap();
+            let offset_proc = ProceduralSurfaceId::mint("test:off:offset-c").unwrap();
+            let floor_id = SurfaceId::mint("test:off:floor").unwrap();
+            let outer_id = SurfaceId::mint("test:off:outer").unwrap();
+            let outer_proc = ProceduralSurfaceId::mint("test:off:outer-c").unwrap();
+            let surfaces = vec![
+                Surface::new(
+                    base_id.clone(),
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                        PlaneSurface::try_new(
+                            Point3::new(0.0, 0.0, 0.0),
+                            Vector3::new(0.0, 1.0, 0.0),
+                            Vector3::new(1.0, 0.0, 0.0),
+                        )
+                        .unwrap(),
+                    )),
+                ),
+                Surface::new(
+                    offset_id.clone(),
+                    SurfaceGeometry::Procedural {
+                        construction: offset_proc.clone(),
+                        cache: None,
+                    },
+                ),
+                Surface::new(
+                    floor_id.clone(),
+                    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                        PlaneSurface::try_new(
+                            Point3::new(0.0, 0.0, 0.0),
+                            Vector3::new(0.0, 0.0, 1.0),
+                            Vector3::new(1.0, 0.0, 0.0),
+                        )
+                        .unwrap(),
+                    )),
+                ),
+                Surface::new(
+                    outer_id.clone(),
+                    SurfaceGeometry::Procedural {
+                        construction: outer_proc.clone(),
+                        cache: None,
+                    },
+                ),
+            ];
+            let procedural_surfaces = vec![
+                ProceduralSurface::new(
+                    offset_proc,
+                    ProceduralSurfaceDefinition::Offset(OffsetSurfaceDefinition::new(
+                        base_id,
+                        cadmpeg_ir::scalar::Length::new(offset_distance).unwrap(),
+                    )),
+                    None,
+                ),
+                ProceduralSurface::new(
+                    outer_proc.clone(),
+                    ProceduralSurfaceDefinition::Blend(
+                        BlendSurfacePayload::try_new(
+                            [&offset_id, &floor_id].map(|surface| {
+                                Some(BlendSupport {
+                                    surface: surface.clone(),
+                                    reversed: false,
+                                })
+                            }),
+                            None,
+                            BlendRadiusLaw::Constant {
+                                signed_radius: cadmpeg_ir::scalar::Length::new(2.0).unwrap(),
+                            },
+                            BlendCrossSection::Circular,
+                            CacheContract::from_form(None),
+                        )
+                        .unwrap(),
+                    ),
+                    None,
+                ),
+            ];
+            let curves = Vec::new();
+            let index = super::RollingIndex::new(&surfaces, &procedural_surfaces, &curves);
+            let mut key = CompactInputKey::default();
+            let surface_edges = HashMap::default();
+            let face_edges = HashSet::default();
+            index
+                .face_rolling_side_inputs(&mut key, &outer_id, 1, true, &surface_edges, &face_edges)
+                .expect("rolling side key");
+            key
+        };
+        assert_ne!(
+            make_key(1.0),
+            make_key(2.0),
+            "uncached offset distance must affect face_rolling_side_inputs cache key"
+        );
+    }
 }
