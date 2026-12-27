@@ -403,6 +403,20 @@ impl Read<'_> {
         exact.mirror_plane(&lane.id, &record.name)
     }
 
+    /// The references that place the plane object that the mirror `record` names.
+    pub(in crate::design_v11) fn mirror_plane_references(
+        &self,
+        record: &records::Feature,
+    ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
+        let crate::carchive::reader::WalkedEntity::Datum(number) = self.mirror_plane(record)?
+        else {
+            return None;
+        };
+        let exact = self.objects.witnessed.exact_profiles;
+        let lane = self.lane(|lane| exact.mirror_plane(&lane.id, &record.name).is_some())?;
+        exact.numbered_plane(&lane.id, *number)
+    }
+
     pub(in crate::design_v11) fn flat_face(&self, record: &records::Feature) -> Option<&Vec<u32>> {
         let exact = self.objects.witnessed.exact_profiles;
         let lane = self.lane(|lane| exact.flat_face(&lane.id, &record.name).is_some())?;
@@ -521,6 +535,17 @@ impl Read<'_> {
             exact.entities_in(&lane.id, span)
         })?;
         faces.iter().all(|face| face.names_face()).then_some(faces)
+    }
+
+    /// The faces that the object of the deform or freeform `record` names. It
+    /// names curves and points too.
+    pub(in crate::design_v11) fn deformed_faces(
+        &self,
+        record: &records::Feature,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let (lane, span) = self.object_span(record)?;
+        let exact = self.objects.witnessed.exact_profiles;
+        exact.faces_among(&lane.id, &span)
     }
 
     /// The faces that the object of the face deletion `record` names. The edges

@@ -101,10 +101,11 @@ use crate::xt::project::{
     annotate_node, bound_trim_range_solved, canonical_pcurve_trim_range, classify_body_kinds,
     copy_endpoint_witnesses, curve_tag, decoded_tolerance, emit_topology,
     extend_endpoint_witnesses, extend_linear_pcurve_domains, finalize_point_topology,
-    ordered_curve_candidates, ordered_point_candidates, ordered_surface_candidates,
-    resolve_offsets, retain_live_unknown_links, retain_unresolved_topology_carriers, surface_tag,
-    unknown_stream_record, ChainCutLoops, DerivedBodyKind, OffsetEmitter, TopologyBudgets,
-    TopologyLosses, TopologyProjection, TopologyStream, UnresolvedTopologyStream, XtProjectionHost,
+    move_trims_into_pcurve_domains, ordered_curve_candidates, ordered_point_candidates,
+    ordered_surface_candidates, resolve_offsets, retain_live_unknown_links,
+    retain_unresolved_topology_carriers, surface_tag, unknown_stream_record, ChainCutLoops,
+    DerivedBodyKind, OffsetEmitter, TopologyBudgets, TopologyLosses, TopologyProjection,
+    TopologyStream, UnresolvedTopologyStream, XtProjectionHost,
 };
 use crate::xt::record::FixedLayout;
 use crate::xt::topology::{
@@ -1083,7 +1084,7 @@ fn decode_stream(
         &mut carriers.bindings(),
         SupportPass::Final,
     );
-    settle_stream_carriers(state, pass, &mut carriers, &mut intersection_index)?;
+    settle_stream_carriers(ctx, state, pass, &mut carriers, &mut intersection_index)?;
     let stated_lanes =
         crate::xt::carrier::blend::CompletedRailOrders::stated_lanes(&state.ir, procedural_start);
     // An EDGE runs against a type-59 BLEND_BOUND curve whose common-header
@@ -3185,6 +3186,7 @@ fn emit_meshes(
 }
 
 fn settle_stream_carriers(
+    ctx: &DecodeContext<'_>,
     state: &mut DecodeState,
     pass: &StreamPass<'_, '_>,
     carriers: &mut StreamCarriers,
@@ -3210,6 +3212,7 @@ fn settle_stream_carriers(
         surfaces_by_xmt,
         curves_by_xmt,
         pcurves_by_xmt,
+        pcurve_supports_by_xmt,
         trim_ranges,
         pending_blend_supports,
         chart_fit_tolerances,
@@ -3228,6 +3231,14 @@ fn settle_stream_carriers(
             count: invalid_pcurves.len(),
         });
     }
+    move_trims_into_pcurve_domains(
+        ctx,
+        ir,
+        view,
+        pcurves_by_xmt,
+        pcurve_supports_by_xmt,
+        trim_ranges,
+    )?;
     let extended_pcurves = extend_linear_pcurve_domains(ir, pcurves_by_xmt, trim_ranges)?;
     if extended_pcurves > 0 {
         native_facts.push(XtLoss::PcurveDomainExtended {
@@ -3374,6 +3385,8 @@ fn project_stream_topology(
             reversed_curves,
             pcurves: pcurves_by_xmt,
             pcurve_supports: pcurve_supports_by_xmt,
+            trimmed_curves: &view.trimmed_curves,
+            surface_curves: &view.surface_curves,
             trim_ranges,
             chart_fit_tolerances,
             source_stream,
@@ -3597,6 +3610,23 @@ fn complete_stream_lanes(
         native_facts.push(XtLoss::EdgeIntervalDropped {
             stream: si,
             count: topology_projection.dropped_edge_intervals,
+        });
+    }
+    if let Some((count, gap)) = topology_projection.ring_start_conflicts {
+        native_facts.push(XtLoss::RingEdgeStartConflict {
+            stream: si,
+            count,
+            gap,
+        });
+    }
+    let dropped_pcurve_intervals = topology_projection
+        .dropped_pcurve_intervals
+        .checked_add(deferred_fins.dropped_intervals)
+        .ok_or_else(|| CodecError::malformed("XT dropped pcurve interval count overflows"))?;
+    if dropped_pcurve_intervals > 0 {
+        native_facts.push(XtLoss::PcurveIntervalDropped {
+            stream: si,
+            count: dropped_pcurve_intervals,
         });
     }
     if let Some(body) = topology_projection.derived_body {

@@ -174,6 +174,25 @@ fn a_spline_whose_interior_fit_point_lies_off_the_curve_conflicts() {
     assert!(spline_conflict(&payload, record).contains("passes off a fit point"));
 }
 
+/// `docs/formats/sldprt.md` §2.3 gives the words that can stand before the knots of a spline.
+#[test]
+fn a_spline_reads_with_each_word_that_the_layout_admits_before_its_knots() {
+    let (mut payload, _, record) = spline_sample(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0], 0);
+    let ends = [(-1000.0_f64).to_le_bytes(); 2].concat();
+    let ends = memchr::memmem::find(&payload, &ends).unwrap();
+    let word = ends + 16 + 8;
+    assert_eq!(payload[word..word + 4], 9_u32.to_le_bytes());
+    for admitted in [9_u32, 13, 15] {
+        payload[word..word + 4].copy_from_slice(&admitted.to_le_bytes());
+        let spline = read(&payload, record, &millimetres);
+        assert!(matches!(spline, Some(Ok(_))), "{admitted}");
+    }
+    for other in [0_u32, 11] {
+        payload[word..word + 4].copy_from_slice(&other.to_le_bytes());
+        assert!(spline_conflict(&payload, record).contains("9, 13 or 15"));
+    }
+}
+
 fn head_word(payload: &mut [u8], at: usize, word: u16) {
     payload[at + head::SCHEMA..at + head::SCHEMA + 2].copy_from_slice(&word.to_le_bytes());
 }
@@ -597,4 +616,30 @@ fn an_ellipse_record_names_its_center_and_the_ends_of_its_axes() {
     let (payload, _, record) = ellipse_sample(1, [0.01, 0.003]);
     let off = read(&payload, record, &millimetres);
     assert_eq!(off, Some(Err(ChordConflict::Ellipse)));
+}
+
+/// A line handle counts the projected lines too. The arcs after the lines are no part of the run.
+#[test]
+fn the_line_records_of_a_sketch_include_the_projected_ones() {
+    let mut payload = vec![0; 7];
+    header(&mut payload, 3);
+    let points = [
+        point(&mut payload, 0.0, 0.0),
+        point(&mut payload, 0.01, 0.0),
+        point(&mut payload, 0.0, 0.01),
+    ];
+    header(&mut payload, 3);
+    let first = curve(&mut payload, 1, 2, 0, None);
+    payload.extend([0; 14]);
+    let projected = point(&mut payload, 0.0, 0.0);
+    payload[projected + 35..projected + 37].copy_from_slice(&[0x41, 0x9d]);
+    let last = curve(&mut payload, 0, 2, 0, None);
+    let arc = curve(&mut payload, 1, 2, 1, Some(0));
+    let lines = Some(vec![first, projected, last]);
+    assert_eq!(line_records(&payload, points[0]), lines);
+    assert_eq!(line_records(&payload, arc), lines);
+    assert_eq!(line_records(&payload, 3), None);
+    // The count takes in the arc, so the run is not one of lines.
+    payload[first - 14..first - 10].copy_from_slice(&4_u32.to_le_bytes());
+    assert_eq!(line_records(&payload, points[0]), None);
 }
