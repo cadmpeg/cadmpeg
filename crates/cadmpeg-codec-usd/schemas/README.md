@@ -12,7 +12,7 @@ Five codeless schema libraries state CAD design data in OpenUSD. They are protot
 | [`cadmpegMate`](cadmpegMate/schema.usda) | Component data, and mates on UsdPhysics joints |
 | [`cadmpegPmi`](cadmpegPmi/schema.usda) | Dimensions, datums, geometric tolerances, and notes |
 
-[The proposal](../../../docs/usd/design-intent-proposal.md) gives the design and its reasons. [The coverage table](../../../docs/usd/coverage.md) gives the USD form of each CADIR arena and SolidCraft record.
+[The proposal](../../../docs/usd/design-intent-proposal.md) gives the design and its reasons. [The coverage table](../../../docs/usd/coverage.md) gives the USD form of each CADIR arena and SolidCraft record, and [its section 10](../../../docs/usd/coverage.md#10-codec-status) gives the schemas that the cadmpeg codec reads and writes.
 
 ## Check
 

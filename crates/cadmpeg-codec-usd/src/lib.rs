@@ -18,6 +18,7 @@ mod asset_path;
 mod brep;
 mod color;
 mod decode;
+mod design;
 mod detect;
 mod dialect;
 mod ids;

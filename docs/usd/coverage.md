@@ -2,7 +2,7 @@
 
 # USD coverage of CADIR and SolidCraft
 
-This document gives the target OpenUSD form of each CADIR arena and SolidCraft record. The [proposal](design-intent-proposal.md) defines the forms. `docs/formats/usd.md` gives the forms that the codec reads and writes.
+This document gives the target OpenUSD form of each CADIR arena and SolidCraft record. The [proposal](design-intent-proposal.md) defines the forms. [The format specification](../formats/usd.md) gives the forms that the codec reads and writes. Section 10 gives the differences between the target and the codec.
 
 Forms:
 
@@ -121,3 +121,22 @@ The legacy switches of a SolidCraft feature change its geometry on a rebuild. Th
 3. An override inside an instance removes the instancing of that occurrence.
 4. A variant holds the resolved values of a configuration. A rule that depends on a value is a record, and OpenUSD does not apply it.
 5. A record keeps each value and reference, and no OpenUSD tool checks its structure.
+
+## 10. Codec status
+
+The codec reads and writes these forms:
+
+- the geometry, scene, material, and physics forms of USD;
+- `CadmpegBrepExactCarrierAPI` and `CadmpegBrepMeshAPI`;
+- `CadmpegDesign`, `CadmpegParameter`, `CadmpegHistory`, `CadmpegFeature` with its operand schemas, `CadmpegSketch`, and `CadmpegTopologyNames`.
+
+It holds these arenas in a different form from the target:
+
+| Arena | Form of the codec |
+| --- | --- |
+| `configurations`, `arrangements` | `CadmpegRecord`, and no variant sets |
+| `pmi`, `attributes`, `presentation_layers` | `CadmpegRecord` |
+| Selections and occurrence state | The record encoding on the prim that has them |
+| Joints with no UsdPhysics joint | The record encoding on a `CadmpegFeature` |
+
+It does not read or write `CadmpegSelectionAPI`, `CadmpegBrepElementAPI`, `CadmpegBrepConstructionAPI`, `CadmpegComponentAPI`, `CadmpegConfigurationAPI`, `CadmpegMateAPI`, `CadmpegState`, or the `cadmpegPmi` and `cadmpegSource` libraries. The decoder charges `usd/prim.api-schema-not-transferred` for their API schemas. The encoder charges `usd/export.design-not-written` for stored states and for each record that it does not write whole.

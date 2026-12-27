@@ -62,6 +62,7 @@ use crate::stage::{Prim, Stage};
 use crate::text::syntax::{Layer, MetaValue, Value};
 
 mod brep;
+mod design;
 mod physics;
 mod physx;
 
@@ -147,9 +148,11 @@ enum Role {
     BasisCurves,
     NurbsCurves,
     NurbsPatch,
-    /// A `BrepArray` prim (spec §17).
-    BrepArray,
+    /// A B-rep prim (spec §17).
+    Brep,
     Intrinsic,
+    /// A prim of the design schemas (spec §19).
+    Design,
     Skipped,
     Consumed,
 }
@@ -172,11 +175,12 @@ fn role(type_name: Option<&str>) -> Role {
         Some("BasisCurves") => Role::BasisCurves,
         Some("NurbsCurves") => Role::NurbsCurves,
         Some("NurbsPatch") => Role::NurbsPatch,
-        Some(crate::brep::solid::PRIM_TYPE) => Role::BrepArray,
+        name if crate::brep::solid::is_brep_type(name) => Role::Brep,
         Some(
             "Cube" | "Sphere" | "Cylinder" | "Cone" | "Capsule" | "Plane" | "Cylinder_1"
             | "Capsule_1",
         ) => Role::Intrinsic,
+        name if design::is_design_type(name) => Role::Design,
         Some("Material" | "Shader" | "NodeGraph" | "GeomSubset") => Role::Consumed,
         Some(_) => Role::Skipped,
     }
@@ -188,6 +192,7 @@ struct Tallies {
     unread_properties: BTreeMap<String, usize>,
     intrinsic: BTreeMap<String, usize>,
     brep_elements: BTreeMap<String, usize>,
+    brep_carriers: BTreeMap<String, usize>,
     brep_subsets: BTreeMap<String, usize>,
     unstated_boundaries: Vec<String>,
     xform: Vec<String>,
@@ -241,6 +246,7 @@ const API_SCHEMAS_READ: &[&str] = &[
     crate::brep::solid::EDGE_CURVE_API,
     crate::brep::solid::SURFACE_API,
     crate::brep::solid::TRIM_CURVE_API,
+    crate::brep::solid::MESH_API,
 ];
 
 const DRIVE_API_PREFIX: &str = "PhysicsDriveAPI:";
@@ -287,7 +293,13 @@ struct Builder<'s, 'l, 'c, 'a> {
     pending_physx: Vec<physx::PendingSettings>,
     admitted: u64,
     transferred: bool,
-    joints_beyond_depth: bool,
+    design_beyond_depth: bool,
+    /// The path of the first prim of each definition key.
+    first_paths: BTreeMap<String, String>,
+    joint_paths: BTreeMap<String, cadmpeg_ir::design::ids::FeatureId>,
+    elements: BTreeMap<String, design::Elements>,
+    /// The mesh record of each prim that is the fallback of a B-rep.
+    fallback_ids: BTreeMap<String, String>,
 }
 
 pub(crate) fn build<'a>(
@@ -325,7 +337,11 @@ pub(crate) fn build<'a>(
         pending_physx: Vec::new(),
         admitted,
         transferred: false,
-        joints_beyond_depth: false,
+        design_beyond_depth: false,
+        first_paths: BTreeMap::new(),
+        joint_paths: BTreeMap::new(),
+        elements: BTreeMap::new(),
+        fallback_ids: BTreeMap::new(),
     };
     for prim in &stage.prims {
         let preview = crate::schema::shading::states_preview(prim);
@@ -397,12 +413,23 @@ pub(crate) fn build<'a>(
                 .insert(format!("{}: material {material}", prim.path));
         }
     }
+    if stage.roots.iter().any(|root| {
+        stage
+            .prims
+            .get(*root)
+            .is_some_and(|root| design::is_design_type(root.type_name()))
+    }) {
+        builder.owned.entry(None).or_default();
+    }
     builder.own_occurrences()?;
     let pending = std::mem::take(&mut builder.pending_joints);
     builder.joints(pending)?;
     builder.finish_physx()?;
+    if builder.reads_design() {
+        builder.design()?;
+    }
     let transferred = builder.transferred;
-    let joints_beyond_depth = builder.joints_beyond_depth;
+    let design_beyond_depth = builder.design_beyond_depth;
     let issues = std::mem::take(&mut builder.issues);
     let tallies = std::mem::take(&mut builder.tallies);
     builder.ir.finalize();
@@ -436,7 +463,7 @@ pub(crate) fn build<'a>(
     }
     body.losses.extend(composition_losses(&stage));
     body.losses.extend(tally_losses(&tallies, &issues, metrics));
-    if joints_beyond_depth {
+    if design_beyond_depth {
         body.source_holds(ArenaClass::Design);
     }
     Ok(transferred)
@@ -480,13 +507,21 @@ impl Builder<'_, '_, '_, '_> {
 
     fn definition_key(&mut self, prim: &Prim<'_>) -> String {
         let (key, relative) = match (&prim.in_instance, &prim.instance_key) {
+            _ if prim
+                .nested
+                .as_ref()
+                .is_some_and(|(_, relative)| !relative.is_empty() || places_only(prim)) =>
+            {
+                let (key, relative) = prim.nested.clone().unwrap_or_default();
+                (key, (!relative.is_empty()).then_some(relative))
+            }
             (Some((root, relative)), _) => (
                 self.stage
                     .prims
                     .get(*root)
                     .and_then(|root| root.instance_key.clone())
                     .unwrap_or_default(),
-                Some(relative.as_str()),
+                Some(relative.clone()),
             ),
             (None, Some(key)) if places_only(prim) => (key.clone(), None),
             _ => return prim.path.clone(),
@@ -532,6 +567,14 @@ impl Builder<'_, '_, '_, '_> {
                 return Ok(false);
             }
             Role::Consumed => return Ok(false),
+            Role::Design => {
+                self.design_beyond_depth |= !self.reads_design();
+                return Ok(false);
+            }
+            Role::Group if design::holds_only_design(stage, prim) => {
+                self.design_beyond_depth |= !self.reads_design();
+                return Ok(false);
+            }
             Role::Mesh | Role::NurbsPatch if brep::is_fallback(stage, prim, &mut self.issues) => {
                 return Ok(false);
             }
@@ -592,6 +635,8 @@ impl Builder<'_, '_, '_, '_> {
         for schema in crate::schema::physx::applied(prim) {
             if !API_SCHEMAS_READ.contains(&schema)
                 && !schema.starts_with(DRIVE_API_PREFIX)
+                && (!schema.starts_with(crate::brep::solid::exact::API_PREFIX)
+                    || !crate::brep::solid::is_brep_type(prim.type_name()))
                 && crate::schema::physx::holder(crate::schema::physx::split(schema).0).is_none()
             {
                 *self
@@ -621,6 +666,8 @@ impl Builder<'_, '_, '_, '_> {
         .then_some(false);
         let first = self.definitions.insert(definition.clone());
         if first {
+            self.first_paths
+                .insert(definition.clone(), prim.path.clone());
             self.definition(prim, role, &definition)?;
         }
         let folded = self.folded.contains_key(&prim.path);
@@ -721,11 +768,9 @@ impl Builder<'_, '_, '_, '_> {
 
     fn definition(&mut self, prim: &Prim<'_>, role: Role, key: &str) -> Result<(), CodecError> {
         let kind = match role {
-            Role::Mesh
-            | Role::BasisCurves
-            | Role::NurbsCurves
-            | Role::NurbsPatch
-            | Role::BrepArray => ProductDefinitionKind::Object,
+            Role::Mesh | Role::BasisCurves | Role::NurbsCurves | Role::NurbsPatch | Role::Brep => {
+                ProductDefinitionKind::Object
+            }
             _ => match prim.metadata_text("kind") {
                 Some("component" | "assembly" | "subcomponent") => ProductDefinitionKind::Part,
                 _ => ProductDefinitionKind::Group,
@@ -760,7 +805,7 @@ impl Builder<'_, '_, '_, '_> {
                     None => Vec::new(),
                 }
             }
-            (Role::BrepArray, _) => self.brep_array(prim, &[], key, false)?,
+            (Role::Brep, _) => self.brep_array(prim, &[], key, false)?,
             _ => self.single_body(prim, role, key)?.into_iter().collect(),
         };
         if matches!(
@@ -836,7 +881,7 @@ impl Builder<'_, '_, '_, '_> {
                     None
                 }
             },
-            Role::Group | Role::Skipped | Role::Consumed | Role::BrepArray => None,
+            Role::Group | Role::Skipped | Role::Consumed | Role::Brep | Role::Design => None,
         })
     }
 
@@ -1710,7 +1755,7 @@ fn group_property_read(prim: &Prim<'_>, name: &str) -> bool {
 fn places_only(prim: &Prim<'_>) -> bool {
     prim.sites
         .iter()
-        .filter(|site| site.origin == crate::stage::Origin::Local && site.specifier.is_some())
+        .filter(|site| prim.is_placed_by(site))
         .flat_map(|site| site.body.properties.iter())
         .all(|property| {
             let name = property.name();
@@ -1951,7 +1996,7 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         UsdLossCode::BrepSubsetNotTransferred,
         !tallies.brep_subsets.is_empty(),
         format!(
-            "geometry subsets of BrepArray prims that bind no material to faces or B-reps \
+            "geometry subsets of B-rep prims that bind no material to faces or B-reps \
              were not transferred: {}",
             counted(&tallies.brep_subsets)
         ),
@@ -1960,15 +2005,24 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         UsdLossCode::BrepElementNotTransferred,
         !tallies.brep_elements.is_empty(),
         format!(
-            "wire edges and point shells of BrepArray prims were not transferred: {}",
+            "wire edges and point shells of B-rep prims were not transferred: {}",
             counted(&tallies.brep_elements)
+        ),
+    );
+    push(
+        UsdLossCode::BrepCarrierNotTransferred,
+        !tallies.brep_carriers.is_empty(),
+        format!(
+            "exact carriers of B-rep prims are unread or do not agree with their NURBS \
+             form, and the NURBS form was kept: {}",
+            counted(&tallies.brep_carriers)
         ),
     );
     push(
         UsdLossCode::TopologyFaceBoundaryUnstated,
         !tallies.unstated_boundaries.is_empty(),
         format!(
-            "faces of BrepArray prims do not state their boundary in full and are stated \
+            "faces of B-rep prims do not state their boundary in full and are stated \
              partial: {}",
             joined(tallies.unstated_boundaries.iter().cloned())
         ),

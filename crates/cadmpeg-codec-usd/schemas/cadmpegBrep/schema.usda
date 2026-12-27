@@ -140,6 +140,26 @@ class "CadmpegBrepElementAPI" (
     )
 }
 
+class "CadmpegBrepMeshAPI" (
+    inherits = </APISchemaBase>
+    customData = {
+        string className = "BrepMeshAPI"
+        token apiSchemaType = "singleApply"
+    }
+    doc = """
+    Applied to a Mesh that a writer made from a PrelimBrep, so that a
+    reader does not read one shape two times. This API retires when
+    UsdSolid defines the relation.
+    """
+)
+{
+    rel cadmpeg:brepMesh:source (
+        doc = """
+        The PrelimBrep prim.
+        """
+    )
+}
+
 class "CadmpegBrepExactCarrierAPI" (
     inherits = </APISchemaBase>
     customData = {

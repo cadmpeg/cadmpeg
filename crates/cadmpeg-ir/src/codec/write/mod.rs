@@ -61,6 +61,9 @@ pub mod partial;
 pub use partial::{
     leave_out, without_faces_and_bodies, without_partial_topology, LeftOut, NamedOutside,
 };
+mod released;
+#[doc(hidden)]
+pub use released::{record_ids, release_records, state_record_ids, ReleasedRecords};
 mod scene;
 pub mod target;
 

@@ -503,13 +503,13 @@ fn rounded_coordinates_are_reported() {
 }
 
 #[test]
-fn a_solid_with_no_tessellation_is_written_as_a_brep_array_and_a_mesh() {
+fn a_solid_with_no_tessellation_is_written_as_a_brep_and_a_mesh() {
     let ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let (text, report) = encode(&ir);
-    assert!(text.contains("def BrepArray \"Brep\""), "{text}");
+    assert!(text.contains("def PrelimBrep \"Brep\""), "{text}");
     assert!(text.contains("def Mesh"), "{text}");
     assert!(
-        text.contains("customData = { string brepArray = \"Brep\" }"),
+        text.contains("rel cadmpeg:brepMesh:source = </unit_cube/Brep>"),
         "{text}"
     );
     assert!(!has_loss(&report, UsdLossCode::ExportTopologyTessellated));

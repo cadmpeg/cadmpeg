@@ -48,6 +48,7 @@ fn code_strings_are_pinned() {
             "appearance.texture-value-approximated",
             "appearance.texture-unlocated",
             "brep.element-not-transferred",
+            "brep.exact-carrier-not-transferred",
             "brep.subset-not-transferred",
             "topology.face-boundary-unstated",
             "physics.joint-property-not-transferred",

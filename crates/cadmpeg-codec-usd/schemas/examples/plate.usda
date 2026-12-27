@@ -174,8 +174,11 @@ def Xform "Plate" (
         uniform vector3d[] cadmpeg:brepExactCarrier:planes:refDirection = [(1, 0, 0), (1, 0, 0)]
     }
 
-    def Mesh "Mesh"
+    def Mesh "Mesh" (
+        prepend apiSchemas = ["CadmpegBrepMeshAPI"]
+    )
     {
+        rel cadmpeg:brepMesh:source = </Plate/Body>
         uniform token subdivisionScheme = "none"
         int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
         int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 1, 2, 6, 5, 2, 3, 7, 6, 3, 0, 4, 7]
@@ -197,7 +200,7 @@ def Xform "Plate" (
                 uniform string cadmpeg:parameter:displayUnit = "mm"
                 uniform token cadmpeg:parameter:definition = "expression"
                 uniform token cadmpeg:expression:value:language = "cadmpeg"
-                uniform string cadmpeg:expression:value:text = "40 mm"
+                uniform string cadmpeg:expression:value:text = "40[mm]"
             }
 
             def CadmpegParameter "Width" (
@@ -249,13 +252,15 @@ def Xform "Plate" (
                 </Plate/Design/Parameters/Width>
             ]
             uniform int[] cadmpeg:sketch:constraintParameters = [-1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 1]
+            custom rel cadmpeg:op:_references = </Plate/Design/Profile>
+            custom uniform int64 cadmpeg:op:owner:_ref = 0
         }
 
         def CadmpegFeature "Profile"
         {
             uniform token cadmpeg:feature:operation = "sketch"
-            rel cadmpeg:feature:references = </Plate/Design/Outline>
-            custom uniform int cadmpeg:op:sketch:_ref = 0
+            custom rel cadmpeg:op:_references = </Plate/Design/Outline>
+            custom uniform int64 cadmpeg:op:operation:_ref = 0
         }
 
         def CadmpegFeature "Extrude" (
@@ -271,7 +276,6 @@ def Xform "Plate" (
             uniform token cadmpeg:feature:operation = "extrude"
             rel cadmpeg:feature:outputs = </Plate/Body>
             uniform token cadmpeg:extrude:directionType = "profileNormal"
-            uniform vector3d cadmpeg:extrude:direction = (0, 0, 1)
             uniform token cadmpeg:result:bodyType = "solid"
             uniform token cadmpeg:result:boolean = "newBody"
             uniform token cadmpeg:limit:start:type = "atOrigin"
@@ -284,7 +288,12 @@ def Xform "Plate" (
             uniform int[] cadmpeg:selection:profile:pickTargets = [0]
             uniform token[] cadmpeg:selection:profile:pickTypes = ["sketch"]
             uniform int[] cadmpeg:selection:profile:pickElements = [-1]
-            custom uniform bool cadmpeg:op:fit = false
+            custom rel cadmpeg:op:_references = </Plate/Design/Outline>
+            custom uniform string cadmpeg:op:operation:profile:at:kind = "input"
+            custom uniform string cadmpeg:op:operation:profile:picks:kind = "named"
+            custom uniform int64 cadmpeg:op:operation:profile:picks:value:_count = 1
+            custom uniform string cadmpeg:op:operation:profile:picks:value:_0:target:kind = "sketch"
+            custom uniform int64 cadmpeg:op:operation:profile:picks:value:_0:target:value:_ref = 0
         }
 
         def CadmpegFeature "Round" (
@@ -310,6 +319,27 @@ def Xform "Plate" (
             uniform int[] cadmpeg:selection:set0:pickNameNodes = [6]
             uniform point3d[] cadmpeg:selection:set0:witnessPoints = [(20, 0, 5)]
             uniform vector3d[] cadmpeg:selection:set0:witnessDirections = [(1, 0, 0)]
+            custom rel cadmpeg:op:_references = [</Plate/Design/Extrude>, </Plate/Design/Outline>]
+            custom uniform int64 cadmpeg:op:operation:sets:_count = 1
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:at:kind = "input"
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:kind = "named"
+            custom uniform int64 cadmpeg:op:operation:sets:_0:edges:picks:value:_count = 1
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:kind = "entity"
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:kind = "bounded"
+            custom uniform int64 cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:ends:_count = 0
+            custom uniform int64 cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_count = 2
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_0:kind = "generated"
+            custom uniform int64 cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_0:value:feature:_ref = 0
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_0:value:kind = "face"
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_0:value:role:kind = "end"
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_1:kind = "generated"
+            custom uniform int64 cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_1:value:feature:_ref = 0
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_1:value:generator:kind = "sketch_entity"
+            custom uniform int64 cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_1:value:generator:value:_ref = 1
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_1:value:generator:value:_element = "entity"
+            custom uniform int64 cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_1:value:generator:value:_index = 0
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_1:value:kind = "face"
+            custom uniform string cadmpeg:op:operation:sets:_0:edges:picks:value:_0:target:value:value:faces:_1:value:role:kind = "side"
         }
 
         def CadmpegTopologyNames "Names"

@@ -19,10 +19,11 @@
 //! of another name keeps its name on its own prim under the placement. Appearances become materials with a
 //! `UsdPreviewSurface` shader and a `MaterialX` surface shader in a `Looks`
 //! scope under the one root prim, or at the layer root. The scene options
-//! can leave out the `BrepArray` prims and the `MaterialX` shaders.
+//! can leave out the `PrelimBrep` prims and the `MaterialX` shaders.
 
 mod brep;
 mod brep_array;
+mod design;
 mod physics;
 mod physx;
 mod records;
@@ -109,14 +110,14 @@ const COVERAGE: ArenaDispositions = {
         assets: Written,
         product_definitions: Written,
         occurrences: Written,
-        drawings: Omitted,
+        drawings: Reported,
         tessellations: Reported,
         point_clouds: Omitted,
         appearances: Reported,
         appearance_bindings: Reported,
-        attributes: Omitted,
-        pmi: Omitted,
-        presentation_layers: Omitted,
+        attributes: Reported,
+        pmi: Reported,
+        presentation_layers: Reported,
         physical_materials: Written,
         mass_properties: Written,
         rigid_bodies: Written,
@@ -124,57 +125,14 @@ const COVERAGE: ArenaDispositions = {
         articulations: Written,
         physics_scenes: Written,
         solver_settings: Written,
-        declared_measures: Omitted,
+        declared_measures: Reported,
         design: cadmpeg_ir::codec::write::DesignArenaDispositions {
-            scopes: Reported,
-            containers: Reported,
-            features: Reported,
-            ..cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted)
+            evaluations: Omitted,
+            ..cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Reported)
         },
-        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
+        process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Reported),
     }
 };
-
-fn design_losses(ir: &CadIr) -> Option<LossNote> {
-    let features = ir
-        .design
-        .features
-        .iter()
-        .filter(|feature| {
-            !matches!(
-                feature.definition.operation,
-                cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
-            )
-        })
-        .count();
-    let scopes = ir
-        .design
-        .scopes
-        .iter()
-        .filter(|scope| {
-            scope.active_configuration.is_some()
-                || !scope.active_arrangements.is_empty()
-                || !scope.occurrences.is_empty()
-        })
-        .count();
-    let parts: Vec<String> = [
-        (features > 0).then(|| format!("{features} design feature(s) other than joints")),
-        (scopes > 0).then(|| {
-            format!(
-                "the configuration, arrangement, and occurrence state of {scopes} design scope(s)"
-            )
-        }),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
-    (!parts.is_empty()).then(|| {
-        UsdLossCode::ExportDesignNotWritten.note(format!(
-            "{} have no UsdPhysics or PhysX form and were not written",
-            parts.join(" and ")
-        ))
-    })
-}
 
 pub(crate) type Member = (String, Vec<u8>);
 
@@ -673,6 +631,12 @@ struct Writer<'ir, 'spool> {
     turn: Option<f64>,
     exact_brep: bool,
     pub(super) materialx: bool,
+    ctx: &'ir DecodeContext<'ir>,
+    /// Whether the document has records that the design schemas hold.
+    tracks: bool,
+    scene: design::Scene,
+    design: Option<design::Layer>,
+    left_out: design::LeftOut,
 }
 
 #[derive(Clone, Copy)]
@@ -921,6 +885,11 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             turn,
             exact_brep: scene.exact_brep,
             materialx: scene.materialx,
+            ctx,
+            tracks: design::holds_records(ir),
+            scene: design::Scene::default(),
+            design: None,
+            left_out: design::LeftOut::default(),
         })
     }
 
@@ -1048,6 +1017,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         let initial = self.header(first.as_deref(), kilograms);
         self.out.begin_layer(&initial.text);
         if allow_live_stream
+            && !self.tracks
             && first.is_some()
             && !self.out.holds_arrays()
             && !self.physics.has_placeholders()
@@ -1056,11 +1026,17 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 self.stream = Some(text::StreamState::new(spool, initial.text.len()));
             }
         }
+        if root_prim.is_none() {
+            if let Some(definition) = root_definition {
+                self.scene.hold_stage(definition.id.as_str());
+            }
+        }
+        let mut late = None;
         let default_prim = match roots.as_slice() {
             [root] if single_root => {
                 let name = text::identifier(root.name.as_deref().unwrap_or(ROOT));
                 self.physics.set_parent(&format!("/{name}"));
-                self.occurrence(root, &mut names, Some(&name), &[]);
+                late = self.root_occurrence(root, &mut names, &name, workers);
                 Some(name)
             }
             _ => {
@@ -1068,7 +1044,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     self.looks(None);
                 }
                 for occurrence in roots {
-                    self.occurrence(occurrence, &mut names, None, &[]);
+                    self.occurrence(occurrence, &mut names, &[]);
                 }
                 if root_prim.is_none() {
                     if let Some(definition) = root_definition {
@@ -1097,8 +1073,18 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 names.first().map(str::to_owned)
             }
         };
-        if !self.shared.is_empty() {
-            self.prototypes_with_workers(workers);
+        match late {
+            Some(prototypes) => {
+                self.out.append(prototypes);
+                self.design_prims("");
+            }
+            None => {
+                if !self.shared.is_empty() {
+                    self.prototypes_with_workers(workers);
+                }
+                self.design_layer(None, &names);
+                self.design_prims("");
+            }
         }
         self.positions.clear();
         self.body_tessellations.clear();
@@ -1255,6 +1241,12 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         for appearance in &self.ir.model.appearances {
             let name = names.unique(appearance.name.as_deref().unwrap_or("Material"));
             let path = format!("{scope}/{name}");
+            self.scene.hold(
+                appearance.id.as_str(),
+                &path,
+                crate::design::APPEARANCE,
+                None,
+            );
             self.materials
                 .insert(appearance.id.to_string(), path.clone());
             self.material(appearance, &name, &path);
@@ -1445,13 +1437,37 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         self.pending = queue;
     }
 
+    fn root_occurrence(
+        &mut self,
+        root: &Occurrence,
+        names: &mut Names,
+        name: &str,
+        workers: usize,
+    ) -> Option<text::Finished> {
+        self.occurrence_prim(root, names, Some((name, workers)), &[])
+    }
+
     fn occurrence(
         &mut self,
         occurrence: &Occurrence,
         names: &mut Names,
-        root: Option<&str>,
         ancestors: &[&Occurrence],
     ) {
+        self.occurrence_prim(occurrence, names, None, ancestors);
+    }
+
+    /// Writes the prim of `occurrence`. `root` is the name of the one root
+    /// prim and the number of workers. Returns the text of the prototypes,
+    /// where the root prim has the design prims, which name them.
+    fn occurrence_prim(
+        &mut self,
+        occurrence: &Occurrence,
+        names: &mut Names,
+        root: Option<(&str, usize)>,
+        ancestors: &[&Occurrence],
+    ) -> Option<text::Finished> {
+        let workers = root.map_or(1, |(_, workers)| workers);
+        let root = root.map(|(name, _)| name);
         let (mut effective, expand, path) = Self::effective(occurrence, ancestors);
         let definition = self.definitions.get(&occurrence.prototype).copied();
         if self.presence.absence(&path).is_some() {
@@ -1469,6 +1485,24 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             None => names.unique(occurrence.name.as_deref().unwrap_or("Occurrence")),
         };
         self.stack.push(name.clone());
+        if self.tracks && active {
+            let path = format!("{}/{name}", self.out.path());
+            self.scene.hold(
+                occurrence.id.as_str(),
+                &path,
+                crate::design::OCCURRENCE,
+                None,
+            );
+            self.scene.hold(
+                occurrence.prototype.as_str(),
+                &path,
+                crate::design::DEFINITION,
+                None,
+            );
+            if let Some(prototype) = self.shared.get(&occurrence.prototype).filter(|_| !expand) {
+                self.scene.place(prototype, &path);
+            }
+        }
         if active && !self.ambiguous_occurrences.contains(&occurrence.id) {
             self.paths
                 .insert(occurrence.id.clone(), format!("/{}", self.stack.join("/")));
@@ -1578,7 +1612,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     self.bodies(&bodies, names, &placement, Some(&name));
                     self.stack.pop();
                     self.occurrence_active.pop();
-                    return;
+                    return None;
                 }
                 Some(SingleChild::Mesh)
                     if meshes.first().is_some_and(|mesh| {
@@ -1591,7 +1625,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                     self.mesh(mesh, &name, None, &placement, None, Some(instance));
                     self.stack.pop();
                     self.occurrence_active.pop();
-                    return;
+                    return None;
                 }
                 _ => {}
             }
@@ -1640,15 +1674,36 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             self.primitive_prims(&primitives, &mut child_names);
         }
         for child in children {
-            self.occurrence(child, &mut child_names, None, &path);
+            self.occurrence(child, &mut child_names, &path);
         }
-        if root.is_some() {
+        let mut prototypes = None;
+        if let Some(root) = root {
             self.joints(&mut child_names);
+            if self.tracks {
+                prototypes = Some(self.prototypes_apart(workers));
+                self.design_layer(Some((root, &occurrence.prototype)), &child_names);
+                self.design_prims(&format!("/{root}"));
+            }
         }
         self.out.close();
         self.drain_stream();
         self.stack.pop();
         self.occurrence_active.pop();
+        prototypes
+    }
+
+    /// The text of the prototypes, for the end of the layer.
+    fn prototypes_apart(&mut self, workers: usize) -> text::Finished {
+        let apart = if self.out.holds_arrays() {
+            Emitter::holding()
+        } else {
+            Emitter::default()
+        };
+        let out = std::mem::replace(&mut self.out, apart);
+        if !self.shared.is_empty() {
+            self.prototypes_with_workers(workers);
+        }
+        std::mem::replace(&mut self.out, out).finish()
     }
 
     fn is_leaf(&self, occurrence: &Occurrence) -> bool {
@@ -1943,6 +1998,11 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             },
             str::to_owned,
         );
+        if self.tracks && !prims.is_empty() {
+            let path = format!("{}/{name}", self.out.path());
+            self.scene
+                .hold(body.id.as_str(), &path, crate::design::BODY, None);
+        }
         let count =
             |shape: fn(&Geometry<'_>) -> bool| prims.iter().filter(|prim| shape(prim)).count();
         let meshes = count(|prim| matches!(prim, Geometry::Mesh(_) | Geometry::Meshed(..)));
@@ -1997,9 +2057,13 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
             let fallback = !matches!(prim, Geometry::Wires(_));
             if let Some(brep) = brep.as_ref().filter(|_| fallback) {
                 placement.metadata.push(format!(
-                    "customData = {{ string {} = {} }}",
-                    crate::brep::solid::FALLBACK_KEY,
-                    quoted(brep)
+                    "prepend apiSchemas = [{}]",
+                    quoted(crate::brep::solid::MESH_API)
+                ));
+                placement.properties.push(format!(
+                    "rel {} = <{}/{brep}>",
+                    crate::brep::solid::MESH_SOURCE,
+                    self.out.path()
                 ));
             }
             let child = children.unique(base);
@@ -2374,6 +2438,11 @@ impl<'ir> Writer<'ir, '_> {
             .binding_path(tessellation_id)
             .or_else(|| body.and_then(|body| self.binding_path(&body.id)));
         self.geometry_head("Mesh", name, placement, binding.as_deref());
+        if self.tracks {
+            let path = self.out.path();
+            self.scene
+                .hold(tessellation_id.as_str(), &path, crate::design::MESH, None);
+        }
         let (faces, properties) = derived.unwrap_or_default();
         if let Some(properties) = properties {
             self.out.append(*properties);
@@ -2575,6 +2644,11 @@ impl<'ir> Writer<'ir, '_> {
             .face_binding_path(&face.id)
             .or_else(|| self.binding_path(&body.id));
         self.geometry_head("NurbsPatch", name, placement, binding.as_deref());
+        if self.tracks {
+            let path = self.out.path();
+            self.scene
+                .hold(face.id.as_str(), &path, crate::design::FACE, None);
+        }
         let grid = nurbs.control_grid();
         let mut points = Vec::new();
         let mut bounds = None;
@@ -2917,7 +2991,7 @@ impl<'ir> Writer<'ir, '_> {
                 let primitives = self.physics.primitives(None, Some(id));
                 self.primitive_prims(&primitives, &mut names);
                 for occurrence in prototype.occurrences {
-                    self.occurrence(occurrence, &mut names, None, &[]);
+                    self.occurrence(occurrence, &mut names, &[]);
                 }
                 self.stack.pop();
                 self.stack.pop();
@@ -3146,9 +3220,7 @@ impl<'ir> Writer<'ir, '_> {
                 unwritten.joint_drives
             )));
         }
-        if let Some(note) = design_losses(self.ir) {
-            losses.push(note);
-        }
+        losses.extend(self.left_out.notes());
         let excluded = self
             .ir
             .model
@@ -3201,14 +3273,14 @@ impl<'ir> Writer<'ir, '_> {
         }
         if !unwritten.breps.is_empty() {
             losses.push(UsdLossCode::ExportBrepNotWritten.note(format!(
-                "{} bodies have no BrepArray prim: {}",
+                "{} bodies have no PrelimBrep prim: {}",
                 unwritten.breps.len(),
                 unwritten.breps.join("; ")
             )));
         }
         if !unwritten.untrimmed_breps.is_empty() {
             losses.push(UsdLossCode::ExportBrepUntrimmed.note(format!(
-                "the BrepArray prims of {} bodies have no trim curves, because a pcurve has no \
+                "the PrelimBrep prims of {} bodies have no trim curves, because a pcurve has no \
                  exact image on its NURBS surface: {}",
                 unwritten.untrimmed_breps.len(),
                 unwritten.untrimmed_breps.join(", ")
@@ -3216,7 +3288,7 @@ impl<'ir> Writer<'ir, '_> {
         }
         if !unwritten.pole_breps.is_empty() {
             losses.push(UsdLossCode::ExportBrepPoleNotWritten.note(format!(
-                "the BrepArray prims of {} bodies leave out the poles of their edge loops \
+                "the PrelimBrep prims of {} bodies leave out the poles of their edge loops \
                  that have no trim curve: {}",
                 unwritten.pole_breps.len(),
                 unwritten.pole_breps.join(", ")

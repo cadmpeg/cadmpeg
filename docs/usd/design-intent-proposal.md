@@ -126,10 +126,15 @@ An operand that has no schema property is a typed property below `cadmpeg:op:`. 
 | Null | `P:_null = true` |
 | Array of one scalar type | `P` as the array type |
 | Other array | `P:_count`, then `P:_0`, `P:_1`, and so on |
-| Map | `P:_keys` as `string[]`, then the values as `P:_0`, `P:_1`, and so on |
-| Reference to a record | `P:_ref`, an index into the `references` relationship |
+| Structure of real coordinates | `P:_xyz`, `P:_xyzw`, `P:_xy`, or `P:_uv`, as a tuple; an array of them, as an array of tuples |
+| Map with text keys | `P:_keys` as `string[]`, then the values as `P:_0`, `P:_1`, and so on |
+| Map with references as keys | `P:_keyRefs`, `P:_keyElements`, and `P:_keyIndices`, then the values |
+| Reference to a prim | `P:_ref`, an index into the `cadmpeg:op:_references` relationship |
+| Reference to a part of a prim | also `P:_element` and `P:_index`, for example `"face"` and `4` |
 | Value that a parameter drives | `P` as `double`, with a connection |
-| Bytes | an asset in `CadmpegSourceAssetAPI` |
+| Bytes | an asset in `CadmpegSourceAssetAPI`; a short value, such as a digest, as text |
+
+The operands of a feature are below `cadmpeg:op:operation:`. Section 19.2 of [the format specification](../formats/usd.md) gives the full rules.
 
 A fact has one form. An operand that a schema property holds does not occur again below `cadmpeg:op:`.
 
@@ -137,7 +142,9 @@ A generic application can show, search, and edit these properties, and a namespa
 
 ## 6. Units
 
-Lengths are in the linear unit of the layer. Angles are in degrees. The exact carriers of a B-rep use radians, as `UsdSolid` does.
+Lengths in schema properties are in the linear unit of the layer. Angles are in degrees. The exact carriers of a B-rep use radians, as `UsdSolid` does.
+
+The record encoding does not know which of its numbers are lengths. Numbers below `cadmpeg:op:` are in millimetres and radians. This is one more reason to move a shared operand to a schema property.
 
 `metersPerUnit` does not scale values when a layer refers to another layer. A writer uses one linear unit for all layers of a design.
 

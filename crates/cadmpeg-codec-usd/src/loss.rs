@@ -61,6 +61,7 @@ pub(crate) enum UsdLossCode {
     TextureValueApproximated,
     TextureUnlocated,
     BrepElementNotTransferred,
+    BrepCarrierNotTransferred,
     BrepSubsetNotTransferred,
     TopologyFaceBoundaryUnstated,
     JointPropertyNotTransferred,
@@ -277,6 +278,11 @@ impl UsdLossCode {
                 "brep.element-not-transferred",
                 Info,
                 T::TopologyNotTransferred,
+            ),
+            Self::BrepCarrierNotTransferred => (
+                "brep.exact-carrier-not-transferred",
+                Info,
+                T::AttributesNotTransferred,
             ),
             Self::BrepSubsetNotTransferred => (
                 "brep.subset-not-transferred",

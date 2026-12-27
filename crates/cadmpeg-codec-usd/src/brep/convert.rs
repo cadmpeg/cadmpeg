@@ -48,6 +48,11 @@ const PROJECTION_STEPS: usize = 24;
 const SURFACE_STEP: f64 = 1e-7;
 const PROJECTION_TRIALS: usize = 16;
 const PROJECTION_NEAR: f64 = 1e-8;
+/// Largest distance from a line of the points of a straight pcurve, relative
+/// to their parameters.
+const STRAIGHT: f64 = 1e-13;
+/// Largest rounding of a computed point, relative to its coordinates.
+const POINT_ROUNDING: f64 = 8.0 * f64::EPSILON;
 
 type V3 = [f64; 3];
 
@@ -1144,6 +1149,29 @@ fn deviation(offset: V3, along: V3) -> f64 {
 
 struct NoImage;
 
+/// The line between the ends of `nodes`, when `image` is linear at each node
+/// and between the nodes, apart from rounding.
+fn straight(
+    nodes: &[TraceNode],
+    image: &dyn Fn(f64) -> Option<[f64; 2]>,
+) -> Option<NurbsCurveRecord<2>> {
+    let (first, last) = (nodes.first()?, nodes.last()?);
+    let (a, b) = ([first.uv.u, first.uv.v], [last.uv.u, last.uv.v]);
+    let on_line = |t: f64| {
+        let part = (t - first.t) / (last.t - first.t);
+        image(t).is_some_and(|point| {
+            (0..2).all(|axis| {
+                let at = a[axis] + (b[axis] - a[axis]) * part;
+                (point[axis] - at).abs() <= STRAIGHT * at.abs().max(1.0)
+            })
+        })
+    };
+    let between = |pair: &[TraceNode]| pair[0].t + (pair[1].t - pair[0].t) * ON_EDGE_OFFSET;
+    (nodes.iter().all(|node| on_line(node.t))
+        && nodes.windows(2).all(|pair| on_line(between(pair))))
+    .then(|| line(a, b, first.t, last.t))
+}
+
 fn traced(
     image: &dyn Fn(f64) -> Option<[f64; 2]>,
     start: f64,
@@ -1184,6 +1212,9 @@ fn traced(
             node(t, width).ok()
         })
         .collect::<Option<Vec<_>>>()?;
+    if let Some(straight) = straight(&nodes, &|t| image_at(t).ok()) {
+        return Some(straight);
+    }
     let traced = trace(
         &nodes,
         TraceLimits {
@@ -1309,7 +1340,15 @@ fn inverse(surface: &AnalyticSurface, point: V3, guide: [f64; 2]) -> Option<[f64
     let u = if on_axis(surface, point) {
         guide[0]
     } else {
-        branch((side * dy).portable_atan2(side * dx), guide[0])
+        let angle = branch((side * dy).portable_atan2(side * dx), guide[0]);
+        // Near the axis, the rounding of the point is a large angle.
+        let size = [point, origin].into_iter().flatten();
+        let size = size.fold(0.0_f64, |size, value| size.max(value.abs()));
+        if (angle - guide[0]).abs() * radial <= POINT_ROUNDING * size {
+            guide[0]
+        } else {
+            angle
+        }
     };
     Some(match surface.kind {
         SurfaceKind::Cylinder | SurfaceKind::Cone => [u, dz],
@@ -1930,6 +1969,9 @@ pub(crate) fn derive_pcurves(brep: &mut Brep) {
                 let Some(curve) = brep.nurbs_curves.get(curve) else {
                     return;
                 };
+                if oriented.pcurve.is_some() {
+                    continue;
+                }
                 let forward = oriented.orientation == edge.same_sense;
                 let traced = derived_guide(
                     surface,

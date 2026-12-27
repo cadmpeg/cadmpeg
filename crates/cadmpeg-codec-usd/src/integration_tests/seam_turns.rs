@@ -176,6 +176,8 @@ impl IrBuilder {
     }
 }
 
+/// The NURBS form of `ir` as read back, after a check that the exact form is
+/// valid and has the same measures.
 fn round_trip_and_check(ir: &CadIr) -> CadIr {
     let plan = UsdCodec
         .plan(EncodeInput::new(ir, None).with_target(TargetRequest::Explicit("usda-1.0")))
@@ -200,9 +202,19 @@ fn round_trip_and_check(ir: &CadIr) -> CadIr {
         .unwrap()
         .ir()
         .clone();
-    let check = cadmpeg_check::validate::validate_neutral(&read).expect("validate read-back");
-    assert!(check.is_ok(), "findings: {:#?}", check.findings);
-    read
+    let nurbs = crate::test_support::nurbs_round_trip(ir);
+    for form in [&read, &nurbs] {
+        let check = cadmpeg_check::validate::validate_neutral(form).expect("validate read-back");
+        assert!(check.is_ok(), "findings: {:#?}", check.findings);
+    }
+    let (exact, volume) = measure_area_volume(&read);
+    let (area, nurbs_volume) = measure_area_volume(&nurbs);
+    assert_close(exact, area, "area of the exact form");
+    assert_eq!(volume.is_some(), nurbs_volume.is_some());
+    if let Some((volume, nurbs_volume)) = volume.zip(nurbs_volume) {
+        assert_close(volume, nurbs_volume, "volume of the exact form");
+    }
+    nurbs
 }
 
 fn measure_area_volume(ir: &CadIr) -> (f64, Option<f64>) {
@@ -513,7 +525,7 @@ fn a_body_whose_pcurve_turns_too_often_keeps_its_faces() {
     ] {
         assert_eq!(named(code), count, "{code}: {:?}", report.losses);
     }
-    assert!(text.contains("def BrepArray"), "{text}");
+    assert!(text.contains("def PrelimBrep"), "{text}");
 }
 
 #[test]

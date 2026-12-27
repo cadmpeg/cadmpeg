@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The neutral topology and carriers of B-rep records: the B-reps of a
-//! `BrepArray` prim (spec §17) and of the intrinsic primitives (spec §11.5).
+//! B-rep prim (spec §17) and of the intrinsic primitives (spec §11.5).
 //!
 //! Lengths are scaled to millimetres and angles to radians. Each analytic
 //! carrier keeps its record parameterization, so a parameter maps to the
@@ -807,20 +807,30 @@ pub(super) fn is_fallback(
     prim: &crate::stage::Prim<'_>,
     issues: &mut crate::schema::Issues,
 ) -> bool {
-    let Some(name) = prim.custom_data_text(crate::brep::solid::FALLBACK_KEY) else {
-        return false;
-    };
-    let Some((parent, _)) = prim.path.rsplit_once('/') else {
-        return false;
-    };
-    let sibling = format!("{}/{name}", if parent.is_empty() { "" } else { parent });
-    stage.find(&sibling).is_some_and(|sibling| {
-        sibling.type_name() == Some(crate::brep::solid::PRIM_TYPE)
-            && decoded(sibling, issues).is_ok_and(|decoded| !decoded.breps.is_empty())
-    })
+    shown_brep(prim)
+        .and_then(|path| stage.find(&path))
+        .is_some_and(|source| {
+            crate::brep::solid::is_brep_type(source.type_name())
+                && decoded(source, issues).is_ok_and(|decoded| !decoded.breps.is_empty())
+        })
 }
 
-/// The `BrepArray` child of a group prim whose other children are all its
+/// The path of the B-rep prim that `prim` is a fallback of (spec §17.5,
+/// §17.6).
+fn shown_brep(prim: &crate::stage::Prim<'_>) -> Option<String> {
+    if let Some(path) = prim
+        .relationship_targets(crate::brep::solid::MESH_SOURCE)
+        .into_iter()
+        .next()
+    {
+        return Some(path);
+    }
+    let name = prim.custom_data_text(crate::brep::solid::FALLBACK_KEY)?;
+    let (parent, _) = prim.path.rsplit_once('/')?;
+    Some(format!("{parent}/{name}"))
+}
+
+/// The B-rep child of a group prim whose other children are all its
 /// fallbacks (spec §17.5), when its B-reps decode.
 pub(super) fn folded(
     stage: &crate::stage::Stage<'_>,
@@ -833,16 +843,16 @@ pub(super) fn folded(
     let mut source = None;
     for child in &prim.children {
         let child_prim = stage.prims.get(*child)?;
-        if child_prim.type_name() == Some(crate::brep::solid::PRIM_TYPE) && source.is_none() {
+        if crate::brep::solid::is_brep_type(child_prim.type_name()) && source.is_none() {
             source = Some(*child);
         }
     }
     let source = source?;
-    let name = &stage.prims.get(source)?.name;
+    let path = &stage.prims.get(source)?.path;
     let all_fallbacks = prim.children.iter().all(|child| {
         *child == source
             || stage.prims.get(*child).is_some_and(|child| {
-                child.custom_data_text(crate::brep::solid::FALLBACK_KEY) == Some(name.as_str())
+                shown_brep(child).as_ref() == Some(path)
                     || crate::schema::physics::is_primitive_collider(child, issues)
             })
     });
@@ -898,6 +908,13 @@ impl super::Builder<'_, '_, '_, '_> {
                 .entry(prim.path.clone())
                 .or_default() += decoded.untransferred;
         }
+        if decoded.carriers > 0 {
+            *self
+                .tallies
+                .brep_carriers
+                .entry(prim.path.clone())
+                .or_default() += decoded.carriers;
+        }
         let mut bodies = Vec::new();
         let mut keys: BTreeMap<usize, String> = BTreeMap::new();
         for (ordinal, records) in decoded.breps.iter().enumerate() {
@@ -906,6 +923,13 @@ impl super::Builder<'_, '_, '_, '_> {
                 Ok(body) => {
                     if folded {
                         self.body_material(prim, &body_key, &body)?;
+                    }
+                    if self.reads_design() {
+                        let elements = self.elements.entry(prim.path.clone()).or_default();
+                        if let Some(places) = decoded.places.get(ordinal) {
+                            elements.add(&body_key, places);
+                        }
+                        elements.body.get_or_insert_with(|| body.to_string());
                     }
                     bodies.push(body);
                     keys.insert(ordinal, body_key);
@@ -924,7 +948,7 @@ impl super::Builder<'_, '_, '_, '_> {
                 }
             }
         }
-        self.brep_subsets(prim, key, &decoded.faces, &keys, folded)?;
+        self.brep_subsets(prim, key, &decoded.places, &keys, folded)?;
         if let Some(body) = bodies.first() {
             for (ordinal, fallback) in fallbacks.iter().enumerate() {
                 let Some(fallback) = self.stage.prims.get(*fallback) else {
@@ -942,22 +966,22 @@ impl super::Builder<'_, '_, '_, '_> {
         Ok(bodies)
     }
 
-    /// Binds the materials of the face and B-rep subsets of the `BrepArray`
-    /// prim `prim` (spec §17.4). `faces` gives the array face of each record
+    /// Binds the materials of the face and B-rep subsets of the B-rep
+    /// prim `prim` (spec §17.4). `places` gives the array face of each record
     /// face of each B-rep, and `keys` the body key of each imported B-rep.
     fn brep_subsets(
         &mut self,
         prim: &crate::stage::Prim<'_>,
         key: &str,
-        faces: &[Vec<usize>],
+        places: &[crate::brep::solid::Places],
         keys: &BTreeMap<usize, String>,
         folded: bool,
     ) -> Result<(), cadmpeg_core::CodecError> {
         let by_face = std::cell::LazyCell::new(|| {
             let mut lookup = std::collections::HashMap::new();
-            for (brep, list) in faces.iter().enumerate() {
+            for (brep, places) in places.iter().enumerate() {
                 if let Some(key) = keys.get(&brep) {
-                    for (record, &face) in list.iter().enumerate() {
+                    for (record, &face) in places.faces.iter().enumerate() {
                         lookup.entry(face).or_insert((key, record));
                     }
                 }
@@ -1062,6 +1086,7 @@ impl super::Builder<'_, '_, '_, '_> {
             format!("{key}/{}", prim.name)
         };
         let id = crate::ids::tessellation(&tessellation_key);
+        self.fallback_ids.insert(prim.path.clone(), id.to_string());
         let binding = crate::ids::appearance_binding(&format!("{tessellation_key}#fallback"));
         self.unconsumed_primvars(prim, super::Role::Mesh);
         let since = self.issues.malformed.len();

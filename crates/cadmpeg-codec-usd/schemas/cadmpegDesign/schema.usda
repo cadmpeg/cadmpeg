@@ -30,12 +30,19 @@ class CadmpegDesign "CadmpegDesign" (
     }
     doc = """
     The design history of one component. It is a child of the prim that
-    defines the component. Its histories, parameters, sketches, features,
-    and names are its descendants. Unauthored properties are not stated by
-    the source.
+    defines the component, or names a prim that places the component. Its
+    histories, parameters, sketches, features, and names are its
+    descendants. Unauthored properties are not stated by the source.
     """
 )
 {
+    rel cadmpeg:design:component (
+        doc = """
+        A prim that places the component, where that is not the parent
+        prim. All instances of the component have the design.
+        """
+    )
+
     rel cadmpeg:design:histories (
         doc = """
         Root CadmpegHistory prims, in order.
@@ -368,12 +375,6 @@ class CadmpegFeature "CadmpegFeature" (
     rel cadmpeg:feature:outputs (
         doc = """
         Current bodies or joints that the feature produces.
-        """
-    )
-
-    rel cadmpeg:feature:references (
-        doc = """
-        Prims that the additional operands name by index.
         """
     )
 
@@ -1480,10 +1481,9 @@ class CadmpegSketch "CadmpegSketch" (
 
     uniform point3d[] cadmpeg:sketch:entityPoints (
         doc = """
-        Points of all entities. A line has its ends. A circle has its
-        center. An arc has its center, start, and end, and goes
-        counterclockwise about the sketch normal. An ellipse has its
-        center and the end of its first axis. A nurbs has its poles.
+        Points of all entities. A line has its ends. An infinite line
+        has one point. A circle, an arc, and an ellipse have the
+        center. A nurbs has its poles.
         """
     )
 
@@ -1495,10 +1495,14 @@ class CadmpegSketch "CadmpegSketch" (
 
     uniform double[] cadmpeg:sketch:entityScalars (
         doc = """
-        Scalars of all entities. A circle and an arc have the radius.
-        An ellipse has its second radius, and an elliptical arc adds
-        its start and end angles in degrees. A nurbs has its order,
-        the number of its knots, the knots, and the weights.
+        Scalars of all entities. An infinite line has its direction,
+        as two numbers. A circle has the radius. An arc has the radius
+        and the start and end angles in degrees, counterclockwise
+        about the sketch normal. An ellipse has the direction of its
+        first axis, as two numbers, and its two radii, and an
+        elliptical arc adds its start and end angles in degrees. A
+        nurbs has its order, its knots, and, where it is rational, the
+        weight of each pole.
         """
     )
 
@@ -1509,15 +1513,70 @@ class CadmpegSketch "CadmpegSketch" (
         """
     )
 
-    uniform int[] cadmpeg:sketch:constructionEntities (
+    uniform token[] cadmpeg:sketch:entityUses (
+        allowedTokens = [
+            "unstated", "model", "construction"
+        ]
         doc = """
-        Identities of construction entities.
+        Use of each entity.
         """
     )
 
     uniform int[] cadmpeg:sketch:centerlineEntities (
         doc = """
         Identities of centerlines.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:roleEntities (
+        doc = """
+        Entities that are a part of another entity, for example the
+        point at the center of a circle. The next three arrays are
+        parallel to this one.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:roleOwners (
+        doc = """
+        Identity of the other entity.
+        """
+    )
+
+    uniform token[] cadmpeg:sketch:roleTypes (
+        allowedTokens = [
+            "start", "end", "center", "apex", "focus",
+            "majorAxis", "minorAxis", "fit", "pole", "knot",
+            "handle", "anchor"
+        ]
+        doc = """
+        Part of the other entity.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:roleIndices (
+        doc = """
+        Index of a fit point, pole, knot, handle, or focus. -1 is not
+        applicable.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:loopCounts (
+        doc = """
+        Number of entity uses of each boundary loop of the sketch
+        profile.
+        """
+    )
+
+    uniform int[] cadmpeg:sketch:loopEntities (
+        doc = """
+        Entity identities of all loops, in loop order.
+        """
+    )
+
+    uniform bool[] cadmpeg:sketch:loopReversed (
+        doc = """
+        Whether each loop use goes against the direction of its
+        entity.
         """
     )
 
@@ -1860,12 +1919,6 @@ class CadmpegRecord "CadmpegRecord" (
     uniform token cadmpeg:record:recordType (
         doc = """
         Type of the record, by its CADIR name in camel case.
-        """
-    )
-
-    rel cadmpeg:record:references (
-        doc = """
-        Prims that the additional operands name by index.
         """
     )
 }
