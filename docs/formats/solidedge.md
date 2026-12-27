@@ -1324,14 +1324,15 @@ normal. For concentric circles or arcs, the signed offset is the source radius
 minus the result radius.
 
 A `CLSID_JDim` profile member stores its dimension kind byte at offset 8, its
-linear orientation flags at offset 11, and its radial-difference flag at offset
-12:
+linear orientation flags at offset 11, its radial-difference flag at offset 12,
+and its diameter form at offset 15:
 
 | Offset | Field |
 | ---: | --- |
 | 8 | `u8` dimension kind |
 | 11 | `u8` linear orientation flags (bits `0x05`: `0x00` horizontal, `0x04` vertical, `0x01` aligned; bit `0x80`: radial difference) |
 | 12 | `u8` radial-difference flag (`1` for concentric radial difference) |
+| 15 | `u8` diameter form (bit `0x01` set: the header value is the radius; clear: the diameter) |
 
 | Value | Dimension kind |
 | ---: | --- |
@@ -1351,11 +1352,10 @@ Its operand count `n` is a `u32` at header offset `b` (`144`, `140`, `136`,
 
 Sixteen bytes separate the last operand entry from the stored `f64` value at
 `b + 20 + 38 * n`, in metres for linear, radius and diameter dimensions, and in
-radians for angular dimensions. For diameter kinds `4` and `5`, that field can
-hold either the radius or the diameter; the trailing `f64` immediately before
+radians for angular dimensions. For diameter kinds `4` and `5`, bit `0x01` of
+offset 15 tells whether that field holds the radius or the diameter; the trailing `f64` immediately before
 the `0x01 0x00 <kind> <flags>` marker holds the diameter in metres when
-present. Without a trailing value, the header value states the diameter of the
-circle that has it as its radius or as its diameter. Driving and driven status remain open (DR-1099).
+present, and it equals the diameter that the header states. Driving and driven status remain open (DR-1099).
 
 For linear dimensions of kind `1` between two keypoints, when byte 12 is `0`
 and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal
@@ -5265,10 +5265,7 @@ starting with a `u32` word in `0..=3`. When both header and tail carry a
 value, the §7.1 header value is authoritative, except for kinds `4` and `5`.
 Their trailing value is the diameter, and their header value is the radius or
 the diameter (§5.5). Without a trailing value, the variable has the diameter
-that the sketch dimension of the same object states, where the header value
-agrees with its circle. Without such a dimension, the decoder takes the header
-value as the diameter and charges `parameters.diameter-assumed` (DR-4524). No
-field that tells a radius from a diameter there is known.
+that the header value and the diameter form state.
 
 ### 17.3 Relation formulas
 

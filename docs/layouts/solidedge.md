@@ -705,7 +705,7 @@ Parsed by:
 
 ## `sketch_dim_header`
 
-Spec §5.5 · layout: byte offsets · size: 13 B
+Spec §5.5 · layout: byte offsets · size: 16 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/sketches/relations/dimensions.rs`
@@ -715,11 +715,13 @@ Parsed by:
 | 8 | 1 | `kind` | `u8` | little | spec | \| 8 \| `u8` dimension kind \| |
 | 11 | 1 | `orientation` | `u8` | little | spec | \| 11 \| `u8` linear orientation flags |
 | 12 | 1 | `radial_flag` | `u8` | little | spec | \| 12 \| `u8` radial-difference flag |
+| 15 | 1 | `diameter_form` | `u8` | little | spec | \| 15 \| `u8` diameter form |
 
 Unstated regions:
 
 - `0..8` (8 B): The object frame (§3.1).
 - `9..11` (2 B): Header bytes between the kind byte and the linear orientation flags.
+- `13..15` (2 B): Header bytes between the radial-difference flag and the diameter form.
 
 Cross-checked against code:
 

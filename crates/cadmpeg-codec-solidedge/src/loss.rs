@@ -59,7 +59,6 @@ pub(crate) enum SolidEdgeLossCode {
     ParameterValueUnread,
     ParameterExpressionUnread,
     ParameterLinkMismatch,
-    ParameterDiameterAssumed,
     FeatureStorageUnread,
     FeatureChainAssumed,
     FeatureLegacyOperandsAssumed,
@@ -419,10 +418,6 @@ impl SolidEdgeLossCode {
             Self::ParameterLinkMismatch => {
                 ("parameters.link-mismatch", LossTaxonomy::DecodeDiagnostic)
             }
-            Self::ParameterDiameterAssumed => (
-                "parameters.diameter-assumed",
-                LossTaxonomy::DecodeDiagnostic,
-            ),
             Self::AssemblyCopyHeaderUnread => (
                 "assembly.copy-header-unread",
                 LossTaxonomy::MetadataNotTransferred,
@@ -1113,7 +1108,6 @@ mod tests {
             SolidEdgeLossCode::ParameterValueUnread,
             SolidEdgeLossCode::ParameterExpressionUnread,
             SolidEdgeLossCode::ParameterLinkMismatch,
-            SolidEdgeLossCode::ParameterDiameterAssumed,
             SolidEdgeLossCode::SketchRelationDisagrees,
             SolidEdgeLossCode::FeatureLoftCutoutAssumed,
             SolidEdgeLossCode::FeatureLoftProxySectionAssumed,

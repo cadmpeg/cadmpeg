@@ -15,7 +15,7 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use super::origin_proxy;
 use super::{constraint_id, MemberOutcome, PointKind, RelationCtx};
 use crate::counted_span;
-use crate::dimension::{diameter as diameter_of, Diameter};
+use crate::dimension::diameter as diameter_of;
 use crate::layout::{sketch_dim_header, sketch_dim_operand};
 use crate::proxy::PROXY_CLASS;
 use crate::psm::Object;
@@ -431,12 +431,8 @@ fn project_radial(
     let id = id.clone();
     let (measure, target_mm) = if diameter {
         let tail = crate::dimension::parse_jdim_tail(rctx.ctx, object.bytes).map(|(tail, _)| tail);
-        let circle = 2.0 * radius / MM_PER_M;
-        let Some(Diameter::Stated(stated)) = diameter_of(Some(dim.value), tail, Some(circle))
-        else {
-            return Ok(MemberOutcome::Disagrees(
-                "stored diameter disagrees with circle radius",
-            ));
+        let Some(stated) = diameter_of(object.bytes, Some(dim.value), tail) else {
+            return Ok(MemberOutcome::Unread("unexpected record length"));
         };
         let diam_mm = stated * MM_PER_M;
         if (diam_mm - 2.0 * radius).abs() > EPS_DIM_MM {

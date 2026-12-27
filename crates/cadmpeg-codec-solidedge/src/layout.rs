@@ -575,7 +575,7 @@ pub(crate) mod offset_cns_2d_entry {
 
 /// Byte offsets for the `sketch_dim_header` record.
 ///
-/// Spec §5.5. Record length 13 B.
+/// Spec §5.5. Record length 16 B.
 pub(crate) mod sketch_dim_header {
     /// Offset of `kind` (`u8`). Spec §5.5.
     pub(crate) const KIND: usize = 8;
@@ -583,6 +583,8 @@ pub(crate) mod sketch_dim_header {
     pub(crate) const ORIENTATION: usize = 11;
     /// Offset of `radial_flag` (`u8`). Spec §5.5.
     pub(crate) const RADIAL_FLAG: usize = 12;
+    /// Offset of `diameter_form` (`u8`). Spec §5.5.
+    pub(crate) const DIAMETER_FORM: usize = 15;
 }
 
 /// Byte offsets for the `sketch_dim_operand` record.

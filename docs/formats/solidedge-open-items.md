@@ -775,9 +775,8 @@ Extend the neutral IR if projected model-edge keypoints must be stated.
 
 **Question.** Which field encodes the angular sector of a sketch `CLSID_JDim`
 dimension of kind `3`, what does dimension kind `9` measure, what do linear
-orientation bits `0x05` equal to `0x05` in byte 11 mean, which field tells the
-radius from the diameter in the header value of kinds `4` and `5`, and how
-should hole diameters and concentric radial differences be represented in the neutral IR?
+orientation bits `0x05` equal to `0x05` in byte 11 mean, and how should hole
+diameters and concentric radial differences be represented in the neutral IR?
 
 **Known.** Section 5.5 defines the operand list, axis flags and value offsets
 for kinds `1`, `2`, `3`, `4` and `5`. Kind `3` stores the displayed angle in
@@ -790,10 +789,7 @@ unread. Concentric radial-difference dimensions (offset 12 equal to `1` or bit
 `0x80` of offset 11 set) measure `|r1 - r2|`, which has no unambiguous neutral
 IR representation and stays unread. Kind `9` stores half the trailing value
 (consistent with a doubled distance across a revolution axis) but lacks
-sufficient designs to settle. The header value of kinds `4` and `5` can be the
-radius or the diameter; the decoder reads the trailing value, then the circle
-of the dimension, and without both it assumes the diameter
-(`parameters.diameter-assumed`). Driving and driven state stay open in DR-1099. A
+sufficient designs to settle. Driving and driven state stay open in DR-1099. A
 named `Name Manager object` entry links to a profile `CLSID_JDim` by its object
 identifier, and the decoder binds matching sketch dimension constraints to
 those parameters.

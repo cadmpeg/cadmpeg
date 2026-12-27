@@ -7,7 +7,7 @@ use crate::counted_span;
 use crate::layout::{
     dimension, dimension_compact, dimension_legacy_289, dimension_legacy_325, dimension_older_358,
     dimension_older_402, dimension_older_410, dimension_older_423, dimension_older_434,
-    dimension_older_450,
+    dimension_older_450, sketch_dim_header,
 };
 
 struct Form {
@@ -111,33 +111,21 @@ pub(crate) fn value(bytes: &[u8]) -> Option<f64> {
     })
 }
 
-const EPS_DIAMETER_M: f64 = 1e-6;
+const DIAMETER_HEADER_IS_RADIUS: u8 = 0x01;
 
-/// The diameter of a diameter dimension (§5.5), in metres.
-pub(crate) enum Diameter {
-    Stated(f64),
-    /// The header value of a dimension with no trailing value and no circle of
-    /// that radius or diameter.
-    Assumed(f64),
-}
-
-/// The diameter that the trailing value states, else the diameter of `circle`
-/// where the header value is its radius or its diameter, else the header value.
-pub(crate) fn diameter(
-    header: Option<f64>,
-    tail: Option<f64>,
-    circle: Option<f64>,
-) -> Option<Diameter> {
-    if let Some(tail) = tail {
-        return Some(Diameter::Stated(tail));
+/// The diameter, in metres, of a diameter dimension with the header value and
+/// the trailing value of `bytes` (§5.5).
+pub(crate) fn diameter(bytes: &[u8], header: Option<f64>, tail: Option<f64>) -> Option<f64> {
+    if tail.is_some() {
+        return tail;
     }
-    let header = header?;
-    let read = circle.and_then(|circle| {
-        [2.0 * header, header]
-            .into_iter()
-            .find(|diameter| (diameter - circle).abs() <= EPS_DIAMETER_M)
-    });
-    Some(read.map_or(Diameter::Assumed(header), Diameter::Stated))
+    let form = bytes.get(sketch_dim_header::DIAMETER_FORM)?;
+    let scale = if form & DIAMETER_HEADER_IS_RADIUS == 0 {
+        1.0
+    } else {
+        2.0
+    };
+    header.map(|header| scale * header)
 }
 
 const JDIM_MARKER: [u8; 2] = [0x01, 0x00];

@@ -17,7 +17,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{CanonicalText, Expression, ExpressionDialect, Neutral, Node};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
-use cadmpeg_ir::design::ops::sketch::{Planar, RadialMeasure, SketchConstraint, SketchRelation};
+use cadmpeg_ir::design::ops::sketch::{Planar, SketchConstraint, SketchRelation};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
@@ -29,7 +29,7 @@ use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::dimension::{diameter, parse_jdim_tail, Diameter};
+use crate::dimension::{diameter, parse_jdim_tail};
 use crate::feature_list::feature_id;
 use crate::layout::{
     assoc_relation_header, assoc_relation_port, double_value_object, jdim_kind_header,
@@ -161,8 +161,7 @@ pub(crate) fn project(
     let (formulas, external_links) = collect_formulas(ctx, cluster, types, losses);
     let existing_features = features_in_scope(ir, definition);
     let scope_sketches = sketch_profiles_in_scope(ir, &existing_features);
-    let diameters = sketch_diameters(ir, &scope_sketches);
-    let kept = filter_entries(ctx, cluster, types, entries, &diameters, losses);
+    let kept = filter_entries(ctx, cluster, types, entries, losses);
     if kept.is_empty() {
         if !formulas.is_empty() || !external_links.is_empty() {
             link_sketch_dimensions(
@@ -309,7 +308,6 @@ fn filter_entries(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     entries: Vec<NameEntry>,
-    diameters: &BTreeMap<u32, f64>,
     losses: &mut Vec<LossNote>,
 ) -> Vec<KeptEntry> {
     let mut seen_names = BTreeSet::new();
@@ -400,17 +398,7 @@ fn filter_entries(
         let read = if is_double {
             read_double_value(object.bytes)
         } else {
-            let circle = diameters.get(&entry.object_id);
-            read_dimension_value(ctx, object.bytes, circle).map(|(read, assumed)| {
-                if assumed {
-                    losses.push(SolidEdgeLossCode::ParameterDiameterAssumed.note(format!(
-                        "the diameter dimension {:#x} has no trailing value and no sketch circle; \
-                         its header value is assumed to be the diameter and not the radius",
-                        entry.object_id
-                    )));
-                }
-                read
-            })
+            read_dimension_value(ctx, object.bytes)
         };
         if read.is_none() {
             losses.push(SolidEdgeLossCode::ParameterValueUnread.note(format!(
@@ -450,24 +438,15 @@ fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
     })
 }
 
-/// The value of a `CLSID_JDim` object, where `circle` is the diameter in
-/// millimetres that its sketch dimension states, and whether that value is an
-/// assumed diameter.
-fn read_dimension_value(
-    ctx: &DecodeContext<'_>,
-    bytes: &[u8],
-    circle: Option<&f64>,
-) -> Option<(ReadValue, bool)> {
+/// The value of a `CLSID_JDim` object.
+fn read_dimension_value(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Option<ReadValue> {
     let kind_byte = *bytes.get(jdim_kind_header::KIND)?;
     let primary = crate::dimension::value(bytes);
     let tail = parse_jdim_tail(ctx, bytes);
     let trailing = tail.as_ref().map(|(value, _)| *value);
-    let (raw, assumed) = match kind_byte {
-        4 | 5 => match diameter(primary, trailing, circle.map(|circle| circle / MM_PER_M))? {
-            Diameter::Stated(value) => (value, false),
-            Diameter::Assumed(value) => (value, true),
-        },
-        _ => (primary.or(trailing)?, false),
+    let raw = match kind_byte {
+        4 | 5 => diameter(bytes, primary, trailing)?,
+        _ => primary.or(trailing)?,
     };
     if !raw.is_finite() {
         return None;
@@ -478,12 +457,11 @@ fn read_dimension_value(
         3 | 7 => (Some(ValueKind::Quantity(Quantity::ANGLE)), raw),
         _ => (None, raw),
     };
-    let read = ReadValue {
+    Some(ReadValue {
         kind,
         value,
         comment,
-    };
-    Some((read, assumed))
+    })
 }
 
 fn parse_name_manager(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameEntry>, String> {
@@ -893,27 +871,6 @@ fn constraint_member(
     let (profile, member) = (profile.parse::<u32>().ok()?, member.parse::<u32>().ok()?);
     (profiles.contains(&profile) && constraint.id == constraint_id(profile, member))
         .then_some(member)
-}
-
-fn sketch_diameters(
-    ir: &CadIr,
-    scope_sketches: &BTreeMap<SketchId, BTreeSet<u32>>,
-) -> BTreeMap<u32, f64> {
-    ir.design
-        .sketch_constraints
-        .iter()
-        .filter_map(|constraint| {
-            let SketchRelation::Radial {
-                measure: RadialMeasure::Diameter,
-                value: Dimension::Literal(value),
-                ..
-            } = &constraint.relation
-            else {
-                return None;
-            };
-            Some((constraint_member(constraint, scope_sketches)?, value.get()))
-        })
-        .collect()
 }
 
 fn link_sketch_dimensions(

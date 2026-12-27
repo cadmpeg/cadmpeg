@@ -612,14 +612,21 @@ fn a_point_relation_that_the_saved_points_miss_disagrees() {
     }
 }
 
-/// §5.5: without a trailing value the header holds the radius or the diameter.
+/// §5.5: bit `0x01` of byte 15 tells whether the header value is the radius.
 #[test]
 fn a_diameter_header_can_hold_the_radius_or_the_diameter_of_the_circle() {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ops::sketch::RadialMeasure;
-    for (kind, header) in [(4, 0.005), (4, 0.010), (5, 0.005), (5, 0.010)] {
+    for (kind, form, header) in [
+        (4, 0x01, 0.005),
+        (4, 0x11, 0.005),
+        (4, 0x10, 0.010),
+        (5, 0x01, 0.005),
+        (5, 0x00, 0.010),
+    ] {
         let circle = vec![(200, "CLSID_JCircle2d", circle_body(0.0, 0.0, 0.005))];
-        let body = dim_body(kind, 140, &[(200, 0)], header, 439);
+        let mut body = dim_body(kind, 140, &[(200, 0)], header, 439);
+        body[15 - 8] = form;
         let (relations, disagrees) = relations_of(circle, "CLSID_JDim", body);
         let [SketchRelation::Radial {
             measure: RadialMeasure::Diameter,
