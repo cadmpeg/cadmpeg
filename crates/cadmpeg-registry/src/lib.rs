@@ -26,6 +26,7 @@ mod views;
 #[cfg(test)]
 mod integration_tests;
 
+pub use cadmpeg_mesh::Faceted;
 pub use catalog::{
     AmbiguousDetection, DetectionOutcome, InputCatalog, InputDescriptor, ResolveSourceError,
     ResolvedSource, Selection,

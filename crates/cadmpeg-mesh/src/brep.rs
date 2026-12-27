@@ -57,12 +57,19 @@
 //!     the body a sheet.
 //!
 //! Faces whose triangles are not planar (curved surfaces) come out as many
-//! small planar faces; no attempt is made to recover analytic surfaces.
+//! small planar faces. With [`MeshBrepOptions::recognize_curved`], a patch of
+//! such faces whose vertices lie on a cylinder, cone, sphere or torus becomes
+//! one face, or two where it closes around its axis. Its edges are lines, arcs
+//! and splines that lie on both of their faces, or that are near them and
+//! state the distance as their tolerance. A patch with an edge that has no
+//! such curve, or with edges that cross, stays planar.
 //!
 //! Ids are `<namespace>:<kind>#<scope>:<n>`, with [`MeshInput::namespace`],
 //! `scope` the encoded [`MeshInput::scope`], and `<n>` a deterministic counter. Distinct bodies of
 //! one model need distinct scopes. Entities are appended to the arenas in
 //! creation order; the caller runs [`CadIr::finalize`] afterwards.
+
+pub(crate) use shape::perpendicular;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -72,6 +79,9 @@ use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::unknown::part::Cause;
 
 mod adjacency;
+mod clash;
+mod curved;
+mod edges;
 mod emit;
 mod geom;
 mod loops;
@@ -80,17 +90,16 @@ mod nesting;
 mod regions;
 mod repair;
 mod runs;
+mod shape;
 mod simplify;
 #[cfg(test)]
 mod tests;
 mod weld;
 
 /// The weld distance of the default options.
-
 pub const WELD_TOLERANCE_MM: f64 = 0.001;
 
 /// The weld distance of the second try on a mesh that does not close.
-
 pub const FINE_WELD_TOLERANCE_MM: f64 = 1.0e-6;
 
 /// Most triangles of one mesh.
@@ -103,6 +112,11 @@ const MAX_COORDINATE_MM: f64 = 1.0e9;
 /// Most points of one mesh.
 // resource-cap: MAX_POSITIONS = 2
 pub const MAX_POSITIONS: usize = 15_000_000;
+
+/// Most triangles of a mesh whose curved faces are searched. A larger one is
+/// often a scan and keeps its plane faces.
+// resource-cap: MAX_RECOGNIZED_TRIANGLES = 4
+pub(crate) const MAX_RECOGNIZED_TRIANGLES: usize = 200_000;
 
 const PLANE_DISTANCE_TOLERANCE_MM: f64 = 0.001;
 
@@ -254,6 +268,9 @@ pub struct MeshBrepOptions {
     pub weld_tolerance_mm: f64,
     /// Whether each solid and each open component is a body of its own.
     pub separate_bodies: bool,
+    /// Whether triangles on a cylinder, cone, sphere or torus become one face
+    /// on that surface. Triangles with groups stay planes.
+    pub recognize_curved: bool,
 }
 
 impl Default for MeshBrepOptions {
@@ -261,6 +278,7 @@ impl Default for MeshBrepOptions {
         Self {
             weld_tolerance_mm: WELD_TOLERANCE_MM,
             separate_bodies: false,
+            recognize_curved: false,
         }
     }
 }
@@ -274,6 +292,8 @@ pub struct MeshBrepSummary {
     pub further_bodies: Vec<BodyId>,
     /// Faces added.
     pub faces: usize,
+    /// Faces that are not planes.
+    pub curved_faces: usize,
     /// Edges added.
     pub edges: usize,
     /// Vertices added.
@@ -600,19 +620,62 @@ fn finish_mesh(
         regions.split_into_triangles(&mesh, &ambiguous)?;
         loops = loops::trace(&mesh, &adjacency.twin, &regions)?;
     }
-    let on_boundary = simplify::boundary_vertices(&mesh, &loops)?;
-    let kept = simplify::select_kept(&mesh, &adjacency.twin, &loops, &on_boundary)?;
-    let mut run_set = match runs::build(&mesh, &adjacency.twin, &loops, &kept)? {
-        Some(run_set) => run_set,
-        None => runs::build(&mesh, &adjacency.twin, &loops, &on_boundary)?
-            .ok_or(MeshBrepError::Internal("inconsistent boundary pairing"))?,
+    let mut merged = None;
+    let mut pinned = Vec::new();
+    if options.recognize_curved
+        && mesh.groups.is_empty()
+        && mesh.tris.len() <= MAX_RECOGNIZED_TRIANGLES
+    {
+        let mut curved = curved::Curved::new(&mesh, &adjacency.twin, &regions)?;
+        pinned = curved.apply(&mut regions)?;
+        merged = Some(curved);
+    }
+    let mut run_set = loop {
+        if merged.is_some() {
+            regions.separate(&adjacency.twin)?;
+            loops = loops::trace(&mesh, &adjacency.twin, &regions)?;
+        }
+        let on_boundary = simplify::boundary_vertices(&mesh, &loops)?;
+        let kept = simplify::select_kept(
+            &mesh,
+            &adjacency.twin,
+            &loops,
+            &on_boundary,
+            &regions,
+            &pinned,
+        )?;
+        let mut run_set = match runs::build(&mesh, &adjacency.twin, &loops, &kept, &regions)? {
+            Some(run_set) => run_set,
+            None => runs::build(&mesh, &adjacency.twin, &loops, &on_boundary, &regions)?
+                .ok_or(MeshBrepError::Internal("inconsistent boundary pairing"))?,
+        };
+        let mut refused = run_set.fit_curves(&mesh, &adjacency.twin, &regions)?;
+        if refused.is_empty() && merged.is_some() {
+            refused = clash::clashing(&run_set, &mesh, &regions, &adjacency.twin)?;
+        }
+        let Some(curved) = merged.as_ref().filter(|_| !refused.is_empty()) else {
+            break run_set;
+        };
+        curved.undo(&mut regions, &refused);
     };
     let collapsed_faces = run_set.collapse_digons()?;
     let mut component_of_region = vec![geom::NONE; regions.list.len()];
     for (t, &region) in regions.region_of.iter().enumerate() {
         *component_of_region.slot_mut(to_usize(region)?)? = *current.component_of.slot(t)?;
     }
-    let flat = run_set.flat_closed_shells(&component_of_region, current.components.len())?;
+    let mut flat = run_set.flat_closed_shells(&component_of_region, current.components.len())?;
+    let mut curved_faces = 0;
+    for ((region, rings), &component) in regions
+        .list
+        .iter()
+        .zip(&run_set.rings)
+        .zip(&component_of_region)
+    {
+        if region.shape.is_some() && !rings.is_empty() {
+            curved_faces += 1;
+            *flat.slot_mut(to_usize(component)?)? = false;
+        }
+    }
     let bounds_solid: Vec<bool> = current
         .components
         .iter()
@@ -654,6 +717,7 @@ fn finish_mesh(
         body: emitted.body,
         further_bodies: emitted.further_bodies,
         faces: emitted.faces,
+        curved_faces,
         edges: emitted.edges,
         vertices: emitted.vertices,
         shells: emitted.shells,

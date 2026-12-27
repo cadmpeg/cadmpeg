@@ -2,7 +2,10 @@
 //! CADIR entity construction.
 
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
+use cadmpeg_ir::geometry::analytic::{
+    CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface, SphereSurface, TorusSurface,
+};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
 use cadmpeg_ir::geometry::{
     derive_reference_direction, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
     Surface, SurfaceGeometry,
@@ -11,20 +14,29 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, IdentityNamespace, LoopId, PointId,
     RegionId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::math::array::{norm, sub};
+use cadmpeg_ir::math::array::{add, norm, scale, sub};
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint3;
 
+use super::curved::FIT_TOLERANCE_MM;
+use super::edges::EdgeCurve;
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::loops::Loops;
 use super::mesh::Mesh;
 use super::regions::Regions;
 use super::runs::RunSet;
+use super::shape::{perpendicular, Shape};
 use super::MeshBrepError;
+
+/// The linear tolerance of a document that states none.
+const STANDARD_LINEAR_MM: f64 = 1.0e-6;
+/// A stated tolerance is this much greater than the measured distance.
+const ROUNDING: f64 = 1.01;
 
 /// The identity namespaces of the entities of one mesh.
 struct Names {
@@ -144,6 +156,114 @@ fn point(v: V3) -> Point3 {
     Point3::new(v[0], v[1], v[2])
 }
 
+fn surface(shape: &Shape, frame: Option<(V3, V3)>) -> Result<SolvedSurfaceGeometry, MeshBrepError> {
+    let reference = |axis| frame.map_or_else(|| perpendicular(axis), |(_, reference)| reference);
+    Ok(match *shape {
+        Shape::Plane { origin, normal } => {
+            let normal = vector(normal);
+            SolvedSurfaceGeometry::Plane(
+                PlaneSurface::try_new(point(origin), normal, derive_reference_direction(normal))
+                    .map_err(model_error)?,
+            )
+        }
+        Shape::Cylinder {
+            origin,
+            axis,
+            radius,
+        } => SolvedSurfaceGeometry::Cylinder(
+            CylinderSurface::try_new(point(origin), vector(axis), vector(reference(axis)), radius)
+                .map_err(model_error)?,
+        ),
+        Shape::Cone {
+            apex,
+            axis,
+            half_angle,
+        } => SolvedSurfaceGeometry::Cone(
+            ConeSurface::try_new(
+                point(apex),
+                vector(axis),
+                vector(reference(axis)),
+                0.0,
+                1.0,
+                half_angle,
+            )
+            .map_err(model_error)?,
+        ),
+        Shape::Sphere { center, radius } => {
+            let (axis, reference) = frame.unwrap_or(([0.0, 0.0, 1.0], [1.0, 0.0, 0.0]));
+            SolvedSurfaceGeometry::Sphere(
+                SphereSurface::try_new(point(center), vector(axis), vector(reference), radius)
+                    .map_err(model_error)?,
+            )
+        }
+        Shape::Torus {
+            center,
+            axis,
+            major,
+            minor,
+        } => SolvedSurfaceGeometry::Torus(
+            TorusSurface::try_new(
+                point(center),
+                vector(axis),
+                vector(reference(axis)),
+                major,
+                minor,
+            )
+            .map_err(model_error)?,
+        ),
+    })
+}
+
+/// How far the geometry lies from the surfaces of the faces around it.
+struct Offsets {
+    vertices: Vec<f64>,
+    runs: Vec<f64>,
+}
+
+impl Offsets {
+    fn of(mesh: &Mesh, regions: &Regions, run_set: &RunSet) -> Result<Self, MeshBrepError> {
+        let mut offsets = Self {
+            vertices: vec![0.0; mesh.pos.len()],
+            runs: vec![0.0; run_set.runs.len()],
+        };
+        for (region, rings) in run_set.rings.iter().enumerate() {
+            if rings.is_empty() {
+                continue;
+            }
+            let carrier = regions.list.slot(region)?.carrier();
+            for &index in rings.iter().flatten() {
+                let index = to_usize(index)?;
+                let run = run_set.runs.slot(index)?;
+                let (start, end) = (to_usize(run.start)?, to_usize(run.end)?);
+                let (from, to) = (*mesh.pos.slot(start)?, *mesh.pos.slot(end)?);
+                let middle = scale(add(from, to), 0.5);
+                let [at_start, at_end, at_middle] =
+                    [from, to, middle].map(|point| carrier.distance(point).abs());
+                for (vertex, distance) in [(start, at_start), (end, at_end)] {
+                    let slot = offsets.vertices.slot_mut(vertex)?;
+                    *slot = slot.max(distance);
+                }
+                // Both runs of an edge hold the greater distance.
+                let along = at_start.max(at_end).max(at_middle);
+                for side in [index, to_usize(run.partner)?] {
+                    let slot = offsets.runs.slot_mut(side)?;
+                    *slot = slot.max(along);
+                }
+            }
+        }
+        Ok(offsets)
+    }
+}
+
+/// The tolerance to state for geometry this far from its surfaces, or `None`
+/// where the tolerance of the document covers it.
+fn stated(distance: f64) -> Option<PositiveLength> {
+    let with_rounding = distance * ROUNDING;
+    (with_rounding > STANDARD_LINEAR_MM)
+        .then(|| PositiveLength::new(with_rounding))
+        .flatten()
+}
+
 pub(super) fn emit_into(
     geometry: &mut Topology,
     mesh: &Mesh,
@@ -173,6 +293,7 @@ fn emit_inner(
     let names = Names::new(naming.namespace)?;
     let scope = naming.scope;
     let key = |index: usize| scope.clone().colon(index);
+    let offsets = Offsets::of(mesh, regions, run_set)?;
 
     let mut used = vec![false; mesh.pos.len()];
     let mut live_run_count = 0_usize;
@@ -203,9 +324,10 @@ fn emit_inner(
         geometry
             .points
             .push(Point::new(point_id.clone(), position, None));
-        geometry
-            .vertices
-            .push(Vertex::new(vertex_id.clone(), point_id));
+        geometry.vertices.push(Vertex {
+            tolerance: stated(*offsets.vertices.slot(index)?),
+            ..Vertex::new(vertex_id.clone(), point_id)
+        });
         *vertex_ids.slot_mut(index)? = Some(vertex_id);
     }
     drop(used);
@@ -226,7 +348,41 @@ fn emit_inner(
         let delta = sub(to, from);
         let length = norm(delta);
         let unit = [delta[0] / length, delta[1] / length, delta[2] / length];
-        let line = LineCurve::try_new(point(from), vector(unit)).map_err(model_error)?;
+        let (curve, range) = match &run.curve {
+            EdgeCurve::Line => (
+                SolvedCurveGeometry::Line(
+                    LineCurve::try_new(point(from), vector(unit)).map_err(model_error)?,
+                ),
+                [0.0, length],
+            ),
+            EdgeCurve::Arc {
+                center,
+                axis,
+                start,
+                radius,
+                sweep,
+            } => (
+                SolvedCurveGeometry::Circle(
+                    CircleCurve::try_new(point(*center), vector(*axis), vector(*start), *radius)
+                        .map_err(model_error)?,
+                ),
+                [0.0, *sweep],
+            ),
+            EdgeCurve::Spline { knots, poles } => (
+                SolvedCurveGeometry::Nurbs(
+                    NurbsCurve::new(
+                        3,
+                        knots.clone(),
+                        NurbsPoles3::Polynomial {
+                            points: poles.iter().copied().map(point).collect(),
+                        },
+                        false,
+                    )
+                    .map_err(model_error)?,
+                ),
+                [0.0, knots.last().copied().unwrap_or(0.0)],
+            ),
+        };
         let edge_index = edge_ids.len();
         let edge_key = key(edge_index);
         let curve_id = CurveId::compose(&names.curve, edge_key.clone());
@@ -241,15 +397,19 @@ fn emit_inner(
             .as_ref()
             .ok_or(MeshBrepError::Internal("missing end vertex"))?
             .clone();
-        geometry.curves.push(Curve::new(
-            curve_id.clone(),
-            CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
-        ));
+        geometry
+            .curves
+            .push(Curve::new(curve_id.clone(), CurveGeometry::Solved(curve)));
         geometry.edges.push(Edge {
             ends: Some(EdgeEnds::new(start_id, end_id)),
+            tolerance: match (run.tolerance, &run.curve) {
+                (Some(tolerance), _) => PositiveLength::new(tolerance.max(FIT_TOLERANCE_MM)),
+                (None, EdgeCurve::Line) => stated(*offsets.runs.slot(index)?),
+                (None, _) => PositiveLength::new(FIT_TOLERANCE_MM),
+            },
             ..Edge::new(
                 edge_id.clone(),
-                EdgeCarrier::new(Some(curve_id), Some([0.0, length])).map_err(model_error)?,
+                EdgeCarrier::new(Some(curve_id), Some(range)).map_err(model_error)?,
             )
         });
         let edge_u32 = to_u32(edge_index)?;
@@ -318,16 +478,9 @@ fn emit_inner(
         let region_rings = run_set.rings.slot(region_index)?;
         let region_loops = loops.regions.slot(region_index)?;
         let surface_id = SurfaceId::compose(&names.surface, key(face_index));
-        let frame_normal = vector(region.normal);
-        let plane = PlaneSurface::try_new(
-            point(region.origin),
-            frame_normal,
-            derive_reference_direction(frame_normal),
-        )
-        .map_err(model_error)?;
         geometry.surfaces.push(Surface::new(
             surface_id.clone(),
-            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+            SurfaceGeometry::Solved(surface(&region.carrier(), region.frame)?),
         ));
         let face_id = FaceId::compose(&names.face, key(face_index));
         let mut loop_ids = Vec::with_capacity(region_rings.len());
@@ -375,7 +528,7 @@ fn emit_inner(
             });
             loop_ids.push(loop_id);
         }
-        let loops_of_face = match region_loops.outer {
+        let loops_of_face = match region_loops.outer.filter(|_| region.shape.is_none()) {
             Some(outer) => {
                 let outer_id = loop_ids.slot(outer)?.clone();
                 let inner = loop_ids
@@ -392,7 +545,16 @@ fn emit_inner(
         let shell_id = shell_ids.slot(shell_index)?.clone();
         geometry.faces.push(Face {
             color: naming.color,
-            ..Face::new(face_id, shell_id, surface_id, Sense::Forward, loops_of_face)
+            ..Face::new(
+                face_id,
+                shell_id,
+                surface_id,
+                match region.shape {
+                    Some((_, side)) if side < 0.0 => Sense::Reversed,
+                    _ => Sense::Forward,
+                },
+                loops_of_face,
+            )
         });
     }
     drop(coedge_ids);

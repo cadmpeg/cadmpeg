@@ -9,7 +9,7 @@ use cadmpeg_ir::math::Point3;
 use crate::{Mesh, Namespaces, ReadFile};
 
 pub(crate) const DIALECT: DialectId = cadmpeg_core::dialect_id!("off:ascii");
-const NAMESPACES: Namespaces = Namespaces {
+pub(crate) const NAMESPACES: Namespaces = Namespaces {
     definition: cadmpeg_ir::identity_namespace!("off", "model", "product-definition"),
     mesh: cadmpeg_ir::identity_namespace!("off", "model", "mesh"),
 };
@@ -55,7 +55,9 @@ pub(crate) fn document(mesh: Mesh) -> CadIr {
 }
 
 pub(crate) fn faceted(ir: &CadIr) -> CadIr {
-    within(|ctx| crate::faceted(ctx, ir.clone())).expect("facet mesh")
+    within(|ctx| crate::faceted(ctx, ir.clone(), crate::FacetOptions::default()))
+        .expect("facet mesh")
+        .ir
 }
 
 pub(crate) fn shown(ir: &CadIr) -> Vec<Mesh> {

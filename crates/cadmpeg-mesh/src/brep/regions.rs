@@ -8,11 +8,31 @@ use cadmpeg_ir::math::array::{dot, sub};
 
 use super::geom::{to_u32, to_usize, Slot, NONE, V3};
 use super::mesh::Mesh;
+use super::shape::Shape;
 use super::{MeshBrepError, PLANE_DISTANCE_TOLERANCE_MM};
 
 pub(super) struct Region {
     pub(super) origin: V3,
     pub(super) normal: V3,
+    /// The curved surface, and 1 where the face looks along its natural normal
+    /// or -1 where it looks against it. `None` is a plane.
+    pub(super) shape: Option<(Shape, f64)>,
+    /// The axis and the reference direction of a curved surface. Its seam and,
+    /// where possible, its poles are away from the face.
+    pub(super) frame: Option<(V3, V3)>,
+}
+
+impl Region {
+    /// The carrier of the face.
+    pub(super) fn carrier(&self) -> Shape {
+        self.shape.map_or(
+            Shape::Plane {
+                origin: self.origin,
+                normal: self.normal,
+            },
+            |(shape, _)| shape,
+        )
+    }
 }
 
 pub(super) struct Regions {
@@ -25,16 +45,25 @@ struct Grower<'a> {
     twin: &'a [u32],
     mark: Vec<u32>,
     stamp: u32,
+    /// Farthest distance of a vertex from the plane of its region.
+    tolerance: f64,
+    /// Whether a triangle may tilt as far as the tolerance lets it.
+    loose: bool,
 }
 
 impl Grower<'_> {
     fn fits(&self, t: usize, origin: V3, normal: V3) -> Result<bool, MeshBrepError> {
-        if dot(normal, *self.mesh.normal.slot(t)?) < *self.mesh.min_cos.slot(t)? {
+        let least = if self.loose {
+            0.0
+        } else {
+            *self.mesh.min_cos.slot(t)?
+        };
+        if dot(normal, *self.mesh.normal.slot(t)?) < least {
             return Ok(false);
         }
         for &vertex in self.mesh.tris.slot(t)? {
             let offset = dot(normal, sub(*self.mesh.pos.slot(to_usize(vertex)?)?, origin));
-            if offset.abs() > PLANE_DISTANCE_TOLERANCE_MM {
+            if offset.abs() > self.tolerance {
                 return Ok(false);
             }
         }
@@ -89,6 +118,65 @@ impl Grower<'_> {
 }
 
 impl Regions {
+    /// Gives each connected part of a plane region a region of its own.
+    pub(super) fn separate(&mut self, twin: &[u32]) -> Result<(), MeshBrepError> {
+        let mut seen = vec![false; self.region_of.len()];
+        let mut met = vec![false; self.list.len()];
+        for start in 0..seen.len() {
+            let region = *self.region_of.slot(start)?;
+            if *seen.slot(start)? || self.curved(region) {
+                continue;
+            }
+            let again = std::mem::replace(met.slot_mut(to_usize(region)?)?, true);
+            let index = if again {
+                let whole = self.list.slot(to_usize(region)?)?;
+                let part = Region {
+                    origin: whole.origin,
+                    normal: whole.normal,
+                    shape: None,
+                    frame: None,
+                };
+                self.list.push(part);
+                met.push(true);
+                to_u32(self.list.len() - 1)?
+            } else {
+                region
+            };
+            *seen.slot_mut(start)? = true;
+            let mut pending = vec![start];
+            while let Some(t) = pending.pop() {
+                for k in 0..3 {
+                    let other = *twin.slot(3 * t + k)?;
+                    if other == NONE {
+                        continue;
+                    }
+                    let next = to_usize(other)? / 3;
+                    if !*seen.slot(next)? && *self.region_of.slot(next)? == region {
+                        *seen.slot_mut(next)? = true;
+                        pending.push(next);
+                    }
+                }
+                *self.region_of.slot_mut(t)? = index;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether region `index` is a curved face.
+    pub(super) fn curved(&self, index: u32) -> bool {
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| self.list.get(index))
+            .is_some_and(|region| region.shape.is_some())
+    }
+
+    /// Whether a curved face is on a side of the half-edge `he`.
+    pub(super) fn beside_curved(&self, he: usize, twin: &[u32]) -> Result<bool, MeshBrepError> {
+        let other = *twin.slot(he)?;
+        Ok(self.curved(*self.region_of.slot(he / 3)?)
+            || (other != NONE && self.curved(*self.region_of.slot(to_usize(other)? / 3)?)))
+    }
+
     pub(super) fn split_into_triangles(
         &mut self,
         mesh: &Mesh,
@@ -116,6 +204,8 @@ impl Regions {
                 let plane = Region {
                     origin: centroid(mesh, t)?,
                     normal: *mesh.normal.slot(t)?,
+                    shape: None,
+                    frame: None,
                 };
                 if position == 0 {
                     *self.list.slot_mut(region)? = plane;
@@ -142,13 +232,35 @@ fn centroid(mesh: &Mesh, t: usize) -> Result<V3, MeshBrepError> {
 const MAX_SEED_REGROWS: usize = 8;
 
 pub(super) fn build(mesh: &Mesh, twin: &[u32]) -> Result<Regions, MeshBrepError> {
-    let count = mesh.tris.len();
-    let mut grower = Grower {
+    grown(Grower {
         mesh,
         twin,
-        mark: (0..count).map(|_| 0).collect(),
+        mark: (0..mesh.tris.len()).map(|_| 0).collect(),
         stamp: 0,
-    };
+        tolerance: PLANE_DISTANCE_TOLERANCE_MM,
+        loose: false,
+    })
+}
+
+/// Regions with every vertex within `tolerance` of their planes.
+pub(super) fn build_within(
+    mesh: &Mesh,
+    twin: &[u32],
+    tolerance: f64,
+) -> Result<Regions, MeshBrepError> {
+    grown(Grower {
+        mesh,
+        twin,
+        mark: (0..mesh.tris.len()).map(|_| 0).collect(),
+        stamp: 0,
+        tolerance,
+        loose: true,
+    })
+}
+
+fn grown(mut grower: Grower<'_>) -> Result<Regions, MeshBrepError> {
+    let mesh = grower.mesh;
+    let count = mesh.tris.len();
     let mut regions = Regions {
         list: Vec::new(),
         region_of: (0..count).map(|_| NONE).collect(),
@@ -162,6 +274,8 @@ pub(super) fn build(mesh: &Mesh, twin: &[u32]) -> Result<Regions, MeshBrepError>
                 regions.list.push(Region {
                     origin: centroid(mesh, seed)?,
                     normal: *mesh.normal.slot(seed)?,
+                    shape: None,
+                    frame: None,
                 });
                 break;
             }
@@ -208,6 +322,8 @@ fn grow_region(
     regions.list.push(Region {
         origin: centroid(mesh, reference)?,
         normal: *mesh.normal.slot(reference)?,
+        shape: None,
+        frame: None,
     });
     Ok(())
 }
