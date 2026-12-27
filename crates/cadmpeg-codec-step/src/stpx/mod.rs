@@ -213,6 +213,7 @@ pub(crate) fn inspect(
             }
             notes.insert(0, format!("root {}", zip.root_name));
             losses.extend(archive::recovery::losses(&zip.archive));
+            losses.extend(archive::excluded_root_losses(zip));
             return Ok(ContainerSummary::classified(
                 DialectLayers::of(matched),
                 ContainerKind::Zip,
@@ -717,6 +718,10 @@ pub(crate) fn decode(
             .body
             .losses
             .extend(archive::recovery::losses(&zip.archive));
+        decoded
+            .body
+            .losses
+            .extend(archive::excluded_root_losses(zip));
         archive::recovery::retain(ctx, &zip.archive, root, &mut decoded)?;
     }
 
