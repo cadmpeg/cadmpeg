@@ -17,10 +17,10 @@ use cadmpeg_ir::units::UnitVector3;
 use super::operand::{ReadLinePick, ReadSelection};
 use super::sketch_curve::SketchCurve;
 use super::{DesignReferenceGraph, PropertyRecord};
-use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::brep::ShapePayloadMeta;
 use crate::native::ObjectRecord;
 use crate::product::ParentMap;
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 const LINE_CARRIERS: [&str; 7] = [
     "Axis",

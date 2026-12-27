@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::test_support::with_default_context;
+fn with_default_context(test: impl FnOnce(&cadmpeg_core::decode::DecodeContext<'_>)) {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    test(&ctx);
+}
 use cadmpeg_core::decode::WorkBudget;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::transform::Transform;
 
 use super::{identities, LocationIdentity, LocationIdentityError, MAX_LOCATION_WORK};
-use crate::brep::{LocationFactor, TextLocation};
+use crate::{LocationFactor, TextLocation};
 
 fn location(factors: &[(usize, i64)]) -> TextLocation {
     TextLocation {
