@@ -2409,15 +2409,7 @@ impl Topology {
         self.regions
             .push(Region::new(region, body.clone(), vec![shell]));
         let index = self.bodies.len();
-        self.bodies.push(Body {
-            id: body,
-            kind,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        self.bodies.push(Body::new(body, kind));
         &mut self.bodies[index]
     }
 

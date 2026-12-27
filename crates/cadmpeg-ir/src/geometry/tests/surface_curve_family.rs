@@ -65,8 +65,8 @@ fn a_blend_surface_curve_tail_refuses_the_parametric_second_flag() {
         tail: Some(SurfaceCurveCacheFirst {
             form: tail(),
             flags: ParametricSurfaceCurveFlags {
-                flag: true,
                 second_flag: Some(false),
+                ..ParametricSurfaceCurveFlags::new(true)
             },
         }),
     };

@@ -189,7 +189,10 @@ impl RevolvedForm {
             NurbsPoleGrid::Rational { rows },
             normal_reversed,
         )?;
-        Ok(RevolvedPatch { surface, profile })
+        Ok(RevolvedPatch {
+            profile,
+            ..RevolvedPatch::new(surface)
+        })
     }
 }
 

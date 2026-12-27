@@ -2299,23 +2299,19 @@ mod tests {
                     .unwrap(),
                 )
             };
-            ir.geometry.curves.push(Curve {
-                id: curve.clone(),
-                source_object: None,
-                parameter_range: None,
-                geometry: CurveGeometry::Solved(geometry),
-            });
+            ir.geometry
+                .curves
+                .push(Curve::new(curve.clone(), CurveGeometry::Solved(geometry)));
             let base = crate::ids::SurfaceId::mint(format!("test:sweep:base#{side}")).unwrap();
             let construction =
                 ProceduralSurfaceId::mint(format!("test:sweep:construction#{side}")).unwrap();
-            ir.geometry.surfaces.push(Surface {
-                id: base.clone(),
-                source_object: None,
-                geometry: SurfaceGeometry::Procedural {
+            ir.geometry.surfaces.push(Surface::new(
+                base.clone(),
+                SurfaceGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
                 },
-            });
+            ));
             ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
                 construction,
                 Definition::LinearSweep(
@@ -2330,14 +2326,13 @@ mod tests {
             }
             let construction =
                 ProceduralSurfaceId::mint(format!("test:sweep:offset#{side}")).unwrap();
-            ir.geometry.surfaces.push(Surface {
-                id: ids[side].clone(),
-                source_object: None,
-                geometry: SurfaceGeometry::Procedural {
+            ir.geometry.surfaces.push(Surface::new(
+                ids[side].clone(),
+                SurfaceGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
                 },
-            });
+            ));
             ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
                 construction,
                 Definition::Offset(OffsetSurfaceConstruction::neutral(
@@ -2368,12 +2363,10 @@ mod tests {
             false,
         )
         .unwrap();
-        ir.geometry.curves.push(Curve {
-            id: spine.clone(),
-            source_object: None,
-            parameter_range: None,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart)),
-        });
+        ir.geometry.curves.push(Curve::new(
+            spine.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart)),
+        ));
         let payload = BlendSurfacePayload::try_new(
             ids.clone().map(|surface| {
                 Some(BlendSupport {
@@ -2648,14 +2641,12 @@ mod tests {
             false,
         )
         .unwrap();
-        ir.geometry.curves.push(crate::geometry::Curve {
-            id: spine.clone(),
-            geometry: crate::geometry::CurveGeometry::Solved(
-                crate::geometry::SolvedCurveGeometry::Nurbs(chart),
-            ),
-            parameter_range: None,
-            source_object: None,
-        });
+        ir.geometry.curves.push(crate::geometry::Curve::new(
+            spine.clone(),
+            crate::geometry::CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Nurbs(
+                chart,
+            )),
+        ));
         let index = crate::index::ModelIndex::new_model_only(&ir);
         let seeds = SpineSeeds::from_spine(EvaluationAdmission::Standard, &index, &spine).unwrap();
         let parameter = |x: f64| {
@@ -2831,12 +2822,9 @@ mod tests {
 
         fn add_curve(ir: &mut crate::CadIr, name: &str, geometry: SolvedCurveGeometry) -> CurveId {
             let id = CurveId::mint(format!("test:blend:{name}#0")).unwrap();
-            ir.geometry.curves.push(Curve {
-                id: id.clone(),
-                source_object: None,
-                parameter_range: None,
-                geometry: CurveGeometry::Solved(geometry),
-            });
+            ir.geometry
+                .curves
+                .push(Curve::new(id.clone(), CurveGeometry::Solved(geometry)));
             id
         }
         fn add_surface(
@@ -2845,11 +2833,9 @@ mod tests {
             solved: SolvedSurfaceGeometry,
         ) -> SurfaceId {
             let id = SurfaceId::mint(format!("test:blend:{name}#0")).unwrap();
-            ir.geometry.surfaces.push(Surface {
-                id: id.clone(),
-                source_object: None,
-                geometry: SurfaceGeometry::Solved(solved),
-            });
+            ir.geometry
+                .surfaces
+                .push(Surface::new(id.clone(), SurfaceGeometry::Solved(solved)));
             id
         }
         fn add_blend(
@@ -2862,14 +2848,13 @@ mod tests {
             let id = SurfaceId::mint(format!("test:blend:{name}#0")).unwrap();
             let construction =
                 ProceduralSurfaceId::mint(format!("test:blend:{name}-construction#0")).unwrap();
-            ir.geometry.surfaces.push(Surface {
-                id: id.clone(),
-                source_object: None,
-                geometry: SurfaceGeometry::Procedural {
+            ir.geometry.surfaces.push(Surface::new(
+                id.clone(),
+                SurfaceGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
                 },
-            });
+            ));
             let payload = BlendSurfacePayload::try_new(
                 supports.map(|support| {
                     support.map(|surface| BlendSupport {
@@ -3879,25 +3864,22 @@ mod tests {
 
         let mut ir = CadIr::empty();
         let directrix = CurveId::mint("test:ir:curve#directrix").unwrap();
-        ir.geometry.curves.push(Curve {
-            id: directrix.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            directrix.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
                     .unwrap(),
             )),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         let sweep_id = SurfaceId::mint("test:ir:surface#sweep").unwrap();
         let sweep_proc = ProceduralSurfaceId::mint("test:ir:proc#sweep").unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: sweep_id.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            sweep_id.clone(),
+            SurfaceGeometry::Procedural {
                 construction: sweep_proc.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             sweep_proc,
             ProceduralSurfaceDefinition::LinearSweep(
@@ -3908,14 +3890,13 @@ mod tests {
         ));
         let inner_id = SurfaceId::mint("test:ir:surface#offset-1").unwrap();
         let inner_proc = ProceduralSurfaceId::mint("test:ir:proc#offset-1").unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: inner_id.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            inner_id.clone(),
+            SurfaceGeometry::Procedural {
                 construction: inner_proc.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             inner_proc,
             ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
@@ -3926,14 +3907,13 @@ mod tests {
         ));
         let outer_id = SurfaceId::mint("test:ir:surface#offset-2").unwrap();
         let outer_proc = ProceduralSurfaceId::mint("test:ir:proc#offset-2").unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: outer_id.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        ir.geometry.surfaces.push(Surface::new(
+            outer_id.clone(),
+            SurfaceGeometry::Procedural {
                 construction: outer_proc.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
             outer_proc,
             ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(

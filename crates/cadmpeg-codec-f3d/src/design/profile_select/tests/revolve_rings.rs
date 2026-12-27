@@ -2,7 +2,8 @@
 //! Revolves whose profile only the stored rings state.
 
 use super::super::{
-    bind_loft_and_revolve_sketch_selections, ProfileGeometryWork, SketchProfileResolution,
+    bind_loft_and_revolve_sketch_selections, EntitySelectionPathResolution, ProfileGeometryWork,
+    SketchProfileResolution,
 };
 use super::coincident_losses::{line, profile_group, sketch_of, OWNER, STREAM};
 use super::loop_selection;
@@ -80,7 +81,10 @@ fn bind(
     }];
     let resolution = SketchProfileResolution {
         entities: &entities,
-        profile_curves: if counted { &[] } else { &selections },
+        paths: EntitySelectionPathResolution {
+            profile_curves: if counted { &[] } else { &selections },
+            ..super::planar_resolution(&[], &placements, &curves, &sketches, &sketch_entities).paths
+        },
         ..super::planar_resolution(&[], &placements, &curves, &sketches, &sketch_entities)
     };
     let bound = with_scan(&archive, |scan| {
@@ -95,7 +99,11 @@ fn bind(
         )
         .unwrap()
     });
-    let pieces = match &revolutions[0].profile {
+    let pieces = match revolutions[0]
+        .profile
+        .as_ref()
+        .and_then(|profile| profile.planar())
+    {
         Some(PlanarProfileRef::SketchRegions { regions, .. }) => match regions.as_slice() {
             [SketchProfileRegion::Trimmed {
                 outer_boundary,

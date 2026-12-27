@@ -432,17 +432,15 @@ impl ModelEvaluationPass {
             ),
         ] {
             if count > 0 {
-                findings.push(crate::report::check::Finding {
-                    rule: crate::rule_name!("eval.model-carrier-evaluations-reached-local-work"),
-                    check: crate::report::check::Check::GeometricConsistency,
-                    severity: crate::report::Severity::Warning,
-                    message: format!(
+                findings.push(crate::report::check::Finding::new(
+                    crate::report::check::Check::GeometricConsistency,
+                    crate::rule_name!("eval.model-carrier-evaluations-reached-local-work"),
+                    crate::report::Severity::Warning,
+                    format!(
                         "{count} model carrier evaluations reached the local work cap {cap} \
                          ({limit} steps); their geometric consistency checks were skipped"
                     ),
-                    entity: None,
-                    related: Vec::new(),
-                });
+                ));
             }
         }
     }
@@ -548,21 +546,19 @@ mod tests {
         let mut ir = crate::CadIr::empty();
         let curve = crate::ids::CurveId::mint("test:model:curve#line").unwrap();
         let surface = crate::ids::SurfaceId::mint("test:model:surface#plane").unwrap();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 crate::geometry::analytic::LineCurve::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(1.0, 0.0, 0.0),
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ));
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 crate::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -570,8 +566,7 @@ mod tests {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
         let index = crate::index::ModelIndex::build(&ir);
         for route in 0..4 {
             let mut policy = DecodePolicy::service();
@@ -627,12 +622,10 @@ mod tests {
         use crate::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
         let mut ir = crate::CadIr::empty();
         let id = crate::ids::CurveId::mint("test:model:curve#cycle").unwrap();
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        ));
         ir.geometry
             .add_procedural_curve(
                 &id,

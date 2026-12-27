@@ -103,11 +103,9 @@ fn push_surface_curve(
             IntcurveSupportSide {
                 surface: Some(surface),
                 pcurve: Some(SupportPcurve::new(pcurve, None)),
+                ..IntcurveSupportSide::new()
             },
-            IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
+            IntcurveSupportSide::new(),
         ],
         [0.0, 1.0],
         [Vec::new(), Vec::new(), Vec::new()],
@@ -123,15 +121,13 @@ fn push_surface_curve(
             fit_tolerance: None,
         },
     ));
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Procedural {
             construction,
             cache: None,
         },
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     curve
 }
 
@@ -161,11 +157,10 @@ fn a_cornered_curve_on_a_spline_surface_is_fitted_with_a_pole_on_the_corner() {
     )
     .unwrap();
     let surface = SurfaceId::mint("test:approximation:surface#cornered").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(spline)),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(spline)),
+    ));
     let corner = (0.4, 0.5);
     let uv = [
         (0.1, 0.1),
@@ -244,11 +239,10 @@ fn a_constant_parameter_curve_across_a_spline_surface_becomes_the_exact_isocurve
     )
     .unwrap();
     let surface = SurfaceId::mint("test:approximation:surface#spline").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(spline)),
-        source_object: None,
-    });
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(spline)),
+    ));
     let pcurve = nurbs_pcurve(1, vec![0.0, 0.0, 1.0, 1.0], &[(1.0, 1.0), (0.0, 1.0)]);
     let curve = push_surface_curve(&mut ir, "isocurve", surface, pcurve);
 
@@ -284,24 +278,21 @@ fn a_constant_parameter_curve_across_a_linear_sweep_becomes_the_moved_directrix(
         Point3::new(3.0, 0.0, 0.0),
     ];
     let directrix = CurveId::mint("test:approximation:curve#directrix").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: directrix.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        directrix.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(2, knots.clone(), poles.to_vec(), None, false).unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     let surface = SurfaceId::mint("test:approximation:surface#sweep").unwrap();
     let sweep = ProceduralSurfaceId::mint("test:approximation:construction#sweep").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Procedural {
             construction: sweep.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         sweep,
         ProceduralSurfaceDefinition::LinearSweep(
@@ -432,9 +423,8 @@ fn a_trim_must_reach_both_vertices_of_its_edge() {
             .find(|coedge| coedge.edge == edge)
             .unwrap();
         coedge.pcurves = vec![PcurveUse {
-            pcurve,
-            isoparametric: None,
             parameter_range: Some(DirectedParameterRange::new(range).unwrap()),
+            ..PcurveUse::new(pcurve)
         }];
         let owner = coedge.owner_loop.clone();
         let index = ModelIndex::new_model_only(&ir);
@@ -571,11 +561,9 @@ fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
     .unwrap();
     let mut add = |name: &str, geometry: SolvedSurfaceGeometry| {
         let id = SurfaceId::mint(name).unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(Surface::new(id.clone(), SurfaceGeometry::Solved(geometry)));
         id
     };
     let cylinder = add(
@@ -602,7 +590,7 @@ fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
         ProceduralCurveId::mint("test:approximation:construction#cylinder-on-spline").unwrap();
     let side = |surface| IntcurveSupportSide {
         surface: Some(surface),
-        pcurve: None,
+        ..IntcurveSupportSide::new()
     };
     let context = IntcurveSupportContext::try_new(
         [side(cylinder), side(spline)],
@@ -618,15 +606,13 @@ fn cylinder_on_spline_intersection(linear: f64) -> (crate::CadIr, CurveId) {
             cache: None,
         },
     ));
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Procedural {
             construction,
             cache: Some(SolvedCurveGeometry::Nurbs(chart)),
         },
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     (ir, curve)
 }
 
@@ -690,12 +676,7 @@ fn an_offset_refuses_a_source_corner_at_the_end_of_its_range() {
         )
         .unwrap();
         let mut ir = crate::examples::unit_cube().unwrap();
-        let curve = |id: &CurveId, geometry| Curve {
-            id: id.clone(),
-            geometry,
-            parameter_range: None,
-            source_object: None,
-        };
+        let curve = |id: &CurveId, geometry| Curve::new(id.clone(), geometry);
         ir.geometry.curves.push(curve(
             &source,
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(corner)),
@@ -763,12 +744,7 @@ fn a_spatial_offset_of_a_spline_is_fitted_over_the_domain_of_the_spline() {
             },
         ),
     ] {
-        ir.geometry.curves.push(Curve {
-            id: id.clone(),
-            geometry,
-            parameter_range: None,
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(id.clone(), geometry));
     }
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         construction,

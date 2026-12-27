@@ -642,10 +642,8 @@ pub(super) fn nurbs_surface_foot_jet(
     )?;
     let partials = order.partials()?;
     Ok(super::SurfaceFootJet {
-        point: partials.point,
-        du: partials.du,
-        dv: partials.dv,
         second,
+        ..super::SurfaceFootJet::new(partials.point, partials.du, partials.dv)
     })
 }
 

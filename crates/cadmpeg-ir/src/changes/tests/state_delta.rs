@@ -76,11 +76,11 @@ fn a_delta_holds_the_carrier_of_each_procedural_record_it_holds() {
     use crate::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
     use crate::ids::{CurveId, ProceduralCurveId};
 
-    let carrier = |key: u32| Curve {
-        id: CurveId::mint(format!("test:model:curve#{key}")).expect("curve id"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        parameter_range: None,
-        source_object: None,
+    let carrier = |key: u32| {
+        Curve::new(
+            CurveId::mint(format!("test:model:curve#{key}")).expect("curve id"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        )
     };
     let mut base = crate::document::Topology {
         curves: vec![carrier(1), carrier(2)],

@@ -783,16 +783,8 @@ fn a_subset_whose_support_parameter_overflows_reports_the_support_evaluation() {
     );
     let mut ir = crate::CadIr::empty();
     ir.geometry.surfaces = vec![
-        crate::geometry::Surface {
-            id: base_id.clone(),
-            geometry: SurfaceGeometry::Solved(plane.clone()),
-            source_object: None,
-        },
-        crate::geometry::Surface {
-            id: subset_id.clone(),
-            geometry: SurfaceGeometry::Solved(plane),
-            source_object: None,
-        },
+        crate::geometry::Surface::new(base_id.clone(), SurfaceGeometry::Solved(plane.clone())),
+        crate::geometry::Surface::new(subset_id.clone(), SurfaceGeometry::Solved(plane)),
     ];
     ir.geometry
         .add_procedural_surface(&subset_id, procedural_surface! {
