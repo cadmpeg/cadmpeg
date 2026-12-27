@@ -67,7 +67,13 @@ const THICKEN_CLASS: &str = "moThicken_c";
 /// The class of the list of the surfaces that a thicken thickens.
 const LIST_CLASS: &str = "suObList";
 /// The classes whose objects are read up to their ends.
-pub(super) const CLOSED_CLASSES: &[&str] = &[KNIT_CLASS, DELETION_CLASS, OFFSET_CLASS, THICKEN_CLASS, FACE_MOVE_CLASS];
+pub(super) const CLOSED_CLASSES: &[&str] = &[
+    KNIT_CLASS,
+    DELETION_CLASS,
+    OFFSET_CLASS,
+    THICKEN_CLASS,
+    FACE_MOVE_CLASS,
+];
 /// The class of the arrays after the words of a face deletion.
 const ARRAY_CLASS: &str = "su_CDWordArray";
 /// The words of a knit before its three f64.

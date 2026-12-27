@@ -2,25 +2,15 @@
 //! The faces and the motion that a face move (`moMoveFace_c`) holds.
 
 use super::reader::{Reader, Trace, WalkedEntity};
+use crate::layout::{face_move_frame_tail as frame_tail, face_move_lead as move_lead};
 
 pub(super) const FACE_MOVE_CLASS: &str = "moMoveFace_c";
 const FACE_CLASS: &str = "moCompFace_c";
 const RECORD_CLASS: &str = "moPMarkRecord_c";
 
-/// The bytes from the motion word to the first face: the motion, u16 `0`, the
-/// reversal flag, u32 `1` and the u16 count of faces.
-const LEAD: usize = 16;
 /// The motion words.
 const OFFSET: u32 = 0;
 const TRANSLATION: u32 = 1;
-
-/// The bytes that close the frame of a move: `03 02` and twelve zero bytes.
-const FRAME_END: [u8; 14] = [3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-/// The bytes from the rotation of the frame to that end.
-const FRAME_BYTES: usize = 186;
-/// Where the translation stands after the start of the rotation: nine f64 and
-/// a u32.
-const TRANSLATION_AT: usize = 76;
 
 /// How a face move moves its faces.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -88,13 +78,14 @@ fn face_move(reader: &Reader<'_>, nested: &[Trace], end: usize) -> Option<FaceMo
 /// The motion word, the reversal flag and the count of faces before the face
 /// at `at`.
 fn lead(reader: &Reader<'_>, at: usize) -> Option<(u32, u32, usize)> {
-    let from = at.checked_sub(LEAD)?;
-    let motion = reader.pu32(from).ok()?;
-    let gap = reader.pu16(from + 4).ok()?;
-    let reversed = reader.pu32(from + 6).ok()?;
-    let one = reader.pu32(from + 10).ok()?;
-    let count = reader.pu16(from + 14).ok()?;
-    let fits = gap == 0 && reversed <= 1 && one == 1 && count > 0;
+    let from = at.checked_sub(move_lead::LEN)?;
+    let motion = reader.pu32(from + move_lead::MOTION).ok()?;
+    let gap = reader.pu16(from + move_lead::ZERO).ok()?;
+    let reversed = reader.pu32(from + move_lead::REVERSED).ok()?;
+    let one = reader.pu32(from + move_lead::ONE).ok()?;
+    let count = reader.pu16(from + move_lead::FACE_COUNT).ok()?;
+    let fits =
+        gap == move_lead::ZERO_VALUE && reversed <= 1 && one == move_lead::ONE_VALUE && count > 0;
     fits.then_some((motion, reversed, usize::from(count)))
 }
 
@@ -103,16 +94,16 @@ fn lead(reader: &Reader<'_>, at: usize) -> Option<(u32, u32, usize)> {
 fn translation(reader: &Reader<'_>, from: usize, end: usize) -> Option<[f64; 3]> {
     let bytes = reader.slice(from, end.checked_sub(from)?);
     let last = bytes
-        .windows(FRAME_END.len())
-        .rposition(|window| window == FRAME_END)?;
-    let rotation = (from + last).checked_sub(FRAME_BYTES)?;
+        .windows(frame_tail::END_VALUE.len())
+        .rposition(|window| window == frame_tail::END_VALUE)?;
+    let rotation = (from + last).checked_sub(frame_tail::END)?;
     for (index, row) in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
         .concat()
         .into_iter()
         .enumerate()
     {
         if reader
-            .pf64(rotation + 8 * index)
+            .pf64(rotation + frame_tail::ROTATION + 8 * index)
             .ok()?
             .total_cmp(&row)
             .is_ne()
@@ -122,7 +113,9 @@ fn translation(reader: &Reader<'_>, from: usize, end: usize) -> Option<[f64; 3]>
     }
     let mut delta = [0.0; 3];
     for (index, value) in delta.iter_mut().enumerate() {
-        let read = reader.pf64(rotation + TRANSLATION_AT + 8 * index).ok()?;
+        let read = reader
+            .pf64(rotation + frame_tail::TRANSLATION + 8 * index)
+            .ok()?;
         *value = Some(read).filter(|value| value.is_finite())?;
     }
     delta.iter().any(|value| value.abs() > 0.0).then_some(delta)
@@ -130,7 +123,7 @@ fn translation(reader: &Reader<'_>, from: usize, end: usize) -> Option<[f64; 3]>
 
 #[cfg(test)]
 mod tests {
-    use super::{moves, FaceMotion, FACE_CLASS, FACE_MOVE_CLASS, FRAME_END, RECORD_CLASS};
+    use super::{frame_tail, moves, FaceMotion, FACE_CLASS, FACE_MOVE_CLASS, RECORD_CLASS};
     use crate::carchive::reader::Trace;
     use crate::test_support::carchive::read_with;
 
@@ -155,7 +148,7 @@ mod tests {
         bytes.extend([0; 4]);
         bytes.extend(delta.iter().flat_map(|value| value.to_le_bytes()));
         bytes.extend([5; 86]);
-        bytes.extend(FRAME_END);
+        bytes.extend(frame_tail::END_VALUE);
         read_with(&bytes, None, |reader| {
             let object = |class: &str, at: usize| Trace {
                 class: class.into(),

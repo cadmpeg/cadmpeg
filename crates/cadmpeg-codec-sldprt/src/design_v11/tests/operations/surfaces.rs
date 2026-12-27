@@ -8,6 +8,7 @@ use cadmpeg_ir::design::ops::dressup::OffsetResult;
 use cadmpeg_ir::design::ops::surface::Knit;
 use cadmpeg_ir::design::options::Solidify;
 use cadmpeg_ir::design::selection::{Members, PickDomain, Picks};
+use cadmpeg_ir::scalar::UnitVector3;
 
 use super::super::{objects, part_with_history, timeline_feature, typed_timeline_with};
 use crate::carchive::face_moves::{FaceMotion, FaceMove};
@@ -55,16 +56,24 @@ fn surface_after(
     (boxes, pieces): (&[([f64; 3], u32)], u16),
     check: impl FnOnce(&Operation, &dyn Fn(SldprtLossCode) -> bool, &str),
 ) {
-    surface_with(class, lists, words, (boxes, pieces), None, check);
+    surface_with(
+        [before, class],
+        lists,
+        words,
+        (boxes, pieces),
+        (None, None),
+        check,
+    );
 }
 
-/// [`surface`] for an object that also moves faces by `motion`.
+/// [`surface_after`] for an object that also moves faces by `motion`, and whose line blocks state the
+/// direction `along`.
 fn surface_with(
-    class: &str,
+    [before, class]: [&str; 2],
     lists: Vec<Vec<WalkedEntity>>,
     words: Option<SurfaceWords>,
     (boxes, pieces): (&[([f64; 3], u32)], u16),
-    motion: Option<FaceMotion>,
+    (motion, along): (Option<FaceMotion>, Option<UnitVector3>),
     check: impl FnOnce(&Operation, &dyn Fn(SldprtLossCode) -> bool, &str),
 ) {
     let ir = part_with_history(
@@ -116,6 +125,10 @@ fn surface_with(
     walk_of(&mut exact, &lane.id).surfaces = surfaces;
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
+    let mut records = native.feature_histories[0].features.iter();
+    let record = records.find(|record| record.name == "Last").unwrap();
+    let along = along.map(|along| (record.id.clone(), along));
+    objects.face_moves.extend(along);
     let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
     let feature = timeline_feature(&timeline, "Last");
     let unread = typed.operations.iter();
@@ -432,11 +445,11 @@ fn a_face_move_offsets_or_translates_its_faces() {
     for reversed in [false, true] {
         let motion = Some(FaceMotion::Offset { reversed });
         surface_with(
-            "moMoveFace_c",
+            ["moExtruRefSurface_c", "moMoveFace_c"],
             Vec::new(),
             None,
             (&[], 0),
-            motion,
+            (motion, None),
             |operation, noted, unread| {
                 let Operation::Offset(offset) = operation else {
                     panic!("expected offset")
@@ -456,11 +469,11 @@ fn a_face_move_offsets_or_translates_its_faces() {
             delta_m: [x, 0.0, 0.0],
         });
         surface_with(
-            "moMoveFace_c",
+            ["moExtruRefSurface_c", "moMoveFace_c"],
             Vec::new(),
             None,
             (&[], 0),
-            motion,
+            (motion, None),
             |operation, _, unread| {
                 let Operation::MoveFaces(moved) = operation else {
                     panic!("expected a face move")
@@ -475,6 +488,34 @@ fn a_face_move_offsets_or_translates_its_faces() {
                 assert_eq!(matches!(along, Some(Dimension::Negated(_))), bound);
                 assert_eq!(matches!(along, Some(Dimension::Literal(_))), !bound);
                 assert_eq!(unread.contains("a dimension that no operand holds"), !bound);
+            },
+        );
+    }
+}
+
+#[test]
+fn the_line_blocks_of_a_face_move_state_its_motion_before_the_motion_word() {
+    for reversed in [false, true] {
+        let motion = Some(FaceMotion::Offset { reversed });
+        surface_with(
+            ["moExtruRefSurface_c", "moMoveFace_c"],
+            Vec::new(),
+            None,
+            (&[], 0),
+            (motion, Some(UnitVector3::X_AXIS)),
+            |operation, noted, _| {
+                let Operation::MoveFaces(moved) = operation else {
+                    panic!("expected a face move")
+                };
+                let [TransformStep::Translate {
+                    direction,
+                    distance: Some(Dimension::Parameter(_)),
+                }] = moved.transformation.steps.as_slice()
+                else {
+                    panic!("expected a translation by the dimension")
+                };
+                assert_eq!(direction.resolved, Some(UnitVector3::X_AXIS));
+                assert!(!noted(SldprtLossCode::DesignOffsetSideAssumed));
             },
         );
     }

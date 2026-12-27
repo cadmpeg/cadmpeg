@@ -659,7 +659,9 @@ pub(super) fn move_faces(mut reader: Reader<'_>) -> FeatureOperation {
         None => reader.stored_faces("the moved faces"),
     };
     let motion = walked.and_then(|walked| walked.motion);
-    if let (Some(FaceMotion::Offset { reversed }), true) = (motion, distance) {
+    // The line blocks of the object state the motion before its motion word.
+    let offset = distance && direction.is_none();
+    if let (Some(FaceMotion::Offset { reversed }), true) = (motion, offset) {
         return offset_faces(reader, faces, reversed);
     }
     let step = match direction {
