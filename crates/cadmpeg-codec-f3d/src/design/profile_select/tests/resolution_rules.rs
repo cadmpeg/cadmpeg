@@ -1589,10 +1589,36 @@ fn vertical_edge_touching_a_separate_circle_does_not_select_it() {
                 },
             ]);
         };
-    push_edge(&mut topology, 1, 10, [(2.0, 0.0, 0.0), (2.0, 0.0, 5.0)]);
-    push_edge(&mut topology, 2, 20, [(2.0, 0.0, 0.0), (2.0, 0.0, 5.0)]);
-    let history = history_with_topologies(&[topology, AsmHistoricalTopology::default()]);
-    assert_eq!(walk_selection(&sketch, &[circle], &history, 1, 0), None);
+    push_edge(
+        &mut topology,
+        1,
+        10,
+        [(2.0, 0.0, 0.0), (2.0, 0.0, 0.5 * EPS)],
+    );
+    push_edge(
+        &mut topology,
+        2,
+        20,
+        [(2.0, 0.0, 0.0), (2.0, 0.0, 0.5 * EPS)],
+    );
+    topology.surfaces.push(50);
+    topology.face_surfaces.extend([
+        AsmHistoricalCarrierBinding {
+            entity: 1,
+            carrier: 50,
+        },
+        AsmHistoricalCarrierBinding {
+            entity: 2,
+            carrier: 50,
+        },
+    ]);
+    let deleted = history_with_topologies(&[topology.clone(), AsmHistoricalTopology::default()]);
+    assert_eq!(
+        walk_selection(&sketch, &[circle.clone()], &deleted, 1, 0),
+        None
+    );
+    let inserted = history_with_topologies(&[AsmHistoricalTopology::default(), topology]);
+    assert_eq!(walk_selection(&sketch, &[circle], &inserted, 1, 0), None);
 }
 
 type RectSide<'a> = (i64, &'a [(f64, f64, f64)]);
