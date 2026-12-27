@@ -180,9 +180,9 @@ impl KernelHeader {
 }
 
 pub(crate) struct HeaderRegion<'a> {
-    strings: [Option<&'a [u8]>; 3],
+    pub(crate) strings: [Option<&'a [u8]>; 3],
     pub(crate) doubles: [Option<f64>; 3],
-    end: usize,
+    pub(crate) end: usize,
 }
 
 impl HeaderRegion<'_> {
