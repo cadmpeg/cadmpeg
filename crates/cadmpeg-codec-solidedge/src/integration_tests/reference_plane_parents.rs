@@ -843,6 +843,20 @@ fn name_relative_offsets_keep_the_specified_tolerance_and_normal_flip() {
 }
 
 #[test]
+fn an_offset_without_a_typed_key_point_slot_follows_its_parent() {
+    let operands = [(40, 10), (68, 1), (152, 11), (180, 12)];
+    let mut body = test_support::driven_plane_body([0.0, 0.0, 0.01], Z, X, &operands);
+    let key_point = 398 + slots::KEY_POINT - 8;
+    body[key_point - 8..key_point].fill(0);
+    let mut parts = measured(11.0, 0.01, 2.0);
+    parts.push((20, PlanePart::RawPlane(body)));
+    let decoded = decode_plane(&parts, 20);
+    assert_eq!(decoded.plane.inputs.len(), 1);
+    assert!((distance(&decoded.plane.inputs[0]) - 10.0).abs() < EPS_VALUE);
+    assert!(!decoded.charges(SolidEdgeLossCode::FeaturePlaneConstructionAssumed));
+}
+
+#[test]
 fn named_constructions_keep_fixed_layout_native_values() {
     use cadmpeg_ir::design::names::CodecName;
     use cadmpeg_ir::design::options::NativeOption;

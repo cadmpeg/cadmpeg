@@ -92,7 +92,7 @@ pub(super) fn inputs(
     };
     let kind = reader.double(slots::KIND, "construction type")?;
     if is(kind, PARALLEL)
-        && reader.slot(slots::KEY_POINT)? == 0
+        && !matches!(reader.slot(slots::KEY_POINT), Ok(id) if id != 0)
         && reader.slot(slots::MEASURE)? != 0
         && reader.slot(slots::SECOND_PARENT)? == 0
         && reader.slot(slots::EDGE)? == 0
