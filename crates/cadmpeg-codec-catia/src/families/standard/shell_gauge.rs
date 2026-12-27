@@ -1066,6 +1066,60 @@ mod tests {
     }
 
     #[test]
+    fn a_boundary_that_touches_itself_at_a_vertex_keeps_its_runs() {
+        let arc = CircleCurve::try_new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        )
+        .expect("circle");
+        let points = [
+            Point3::new(1.0, 0.0, 0.0),
+            Point3::new(-1.0, 0.0, 0.0),
+            Point3::new(0.6, 0.8, 0.0),
+            Point3::new(-0.6, 0.8, 0.0),
+            Point3::new(1.5, -0.1, 0.0),
+            Point3::new(1.5, 0.1, 0.0),
+        ];
+        for (triangles, sense) in [
+            (vec![[0, 2, 3], [0, 3, 1], [0, 4, 5]], Sense::Forward),
+            (vec![[0, 3, 2], [0, 1, 3], [0, 5, 4]], Sense::Reversed),
+        ] {
+            let mut ir = patch(
+                unit_plane(),
+                &points,
+                &[&[(0, 1, Some(arc)), (1, 0, None)]],
+                triangles,
+            );
+            orient(&mut ir);
+            assert_eq!(coedge_senses(&ir), vec![sense; 2]);
+        }
+    }
+
+    #[test]
+    fn a_display_vertex_is_a_corner_within_the_rounding_of_its_coordinates() {
+        let mut ir = patch(
+            unit_plane(),
+            &[
+                Point3::new(100_000.0, 0.0, 0.0),
+                Point3::new(100_002.0, 0.0, 0.0),
+                Point3::new(100_001.0, 1.0, 0.0),
+            ],
+            &[&TRIANGLE],
+            vec![[0, 2, 1]],
+        );
+        for point in &mut ir.geometry.points {
+            let at = point.position().get();
+            point.set_position(
+                FinitePoint3::new(Point3::new(at.x + 0.003, at.y, at.z)).expect("finite"),
+            );
+        }
+        orient(&mut ir);
+        assert_eq!(coedge_senses(&ir), vec![Sense::Reversed; 3]);
+    }
+
+    #[test]
     fn a_triangle_within_the_display_tolerance_leaves_the_sense() {
         for (height, sense) in [
             (0.5 * DISPLAY_VERTEX_TOLERANCE_MM, Sense::Forward),

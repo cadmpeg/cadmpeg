@@ -1706,6 +1706,16 @@ mod tests {
     }
 
     #[test]
+    fn a_numeric_pair_has_finite_values() {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut payload = vec![0x91, 0x84, 0xe8, 0xe4, 0x07, 0x37, 0x83, 0x81, 0xe8, 0xe6];
+            payload.extend_from_slice(&value.to_le_bytes());
+            payload.extend_from_slice(&[0xfe, 0xfe]);
+            assert_eq!(parse_numeric_pair(&payload), None, "{value}");
+        }
+    }
+
+    #[test]
     fn marker_bytes_in_opaque_regions_do_not_create_numeric_pairs() {
         let opaque = [
             0x73, 0x83, 0xe8, 0xe0, 0x0a, 0x37, 0xd1, 0x51, 0x81, 0x4e, 0x29, 0x42, 0x27, 0x59,

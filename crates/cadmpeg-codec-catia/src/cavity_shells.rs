@@ -179,6 +179,25 @@ mod tests {
     }
 
     #[test]
+    fn a_void_that_touches_the_box_of_its_exterior_within_the_rounding_joins_it() {
+        let shapes = [
+            ShellShape::Box {
+                min: [0.0; 3],
+                max: [20.0; 3],
+                cavity: false,
+            },
+            ShellShape::Box {
+                min: [4.0, 4.0, 4.0],
+                max: [9.0, 9.0, 20.000_001],
+                cavity: true,
+            },
+        ];
+        let mut ir = component_regions(&shapes);
+        attach_loop_mesh(&mut ir);
+        assert_eq!(nested(&mut ir), [[0, 1]]);
+    }
+
+    #[test]
     fn a_shell_without_an_exterior_or_triangles_keeps_its_region() {
         let apart = [cube(0.0, 2.0, false), cube(5.0, 6.0, true)];
         let mut ir = component_regions(&apart);

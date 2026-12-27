@@ -567,4 +567,36 @@ mod tests {
             }
         });
     }
+
+    #[test]
+    fn an_offset_carrier_finds_a_point_on_a_tight_bend() {
+        let half = std::f64::consts::FRAC_1_SQRT_2;
+        let ring = [(10.0, 0.0, 1.0), (10.0, 10.0, half), (0.0, 10.0, 1.0)];
+        let support = NurbsSurface::new(
+            NurbsSurfaceAxis::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsPoleGrid::from_lanes(
+                ring.iter()
+                    .map(|&(x, y, _)| vec![Point3::new(x, y, 0.0), Point3::new(x, y, 5.0)])
+                    .collect(),
+                Some(ring.iter().map(|&(_, _, weight)| vec![weight; 2]).collect()),
+            )
+            .expect("poles"),
+            false,
+        )
+        .expect("surface");
+        for (distance, radius) in [(-9.0, 1.0), (30.0, 40.0)] {
+            let carrier = FaceCarrier(Shape::Offset {
+                support: Sampled::new(&support),
+                distance,
+            });
+            crate::test_support::with_service_context(|ctx| {
+                for angle in [0.2_f64, 0.55, 1.0, 1.3] {
+                    let point = Point3::new(radius * angle.cos(), radius * angle.sin(), 2.0);
+                    let held = carrier.holds(ctx, point, 1.0e-6, &mut None);
+                    assert!(held.expect("search"), "radius {radius}, angle {angle}");
+                }
+            });
+        }
+    }
 }

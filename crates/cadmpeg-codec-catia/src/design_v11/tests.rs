@@ -864,6 +864,90 @@ fn a_hybrid_body_that_lists_a_solid_feature_is_a_body() {
 }
 
 #[test]
+fn a_set_that_lists_one_feature_of_a_solid_is_a_body() {
+    for (class, body) in [
+        ("RectPattern", true),
+        ("MultiPad", true),
+        ("CATSmd_Wall", true),
+        ("Mirror", true),
+        ("GSMLoft", false),
+        ("GSMPlane", false),
+    ] {
+        let result = decode(
+            outer_container_catpart(&named_stream(&[
+                NamedEntity::new(2, "MechanicalPart")
+                    .named("Part1")
+                    .list("_FtrList", &[4, 3, 6])
+                    .one("CurrentFeature", 3)
+                    .one("MainTool", 3)
+                    .list("_ReferencePlanes", &[4]),
+                NamedEntity::new(3, "HybridBody")
+                    .flags(0x08)
+                    .list("_FtrList", &[5]),
+                NamedEntity::new(4, "GSMPlane").named("zx-plane"),
+                NamedEntity::new(5, "Pad").flags(0x08),
+                NamedEntity::new(6, "HybridBody")
+                    .flags(0x08)
+                    .list("_FtrList", &[7]),
+                NamedEntity::new(7, class).flags(0x08),
+            ]))
+            .0,
+            &DecodeOptions::default(),
+        );
+        assert_eq!(
+            matches!(
+                container(result.ir(), "catia:outer:container", 6),
+                Container::Ordered { .. }
+            ),
+            body,
+            "{class}"
+        );
+        assert_eq!(
+            has_loss(&result, CatiaLossCode::DesignSetKindUnread, ""),
+            !body,
+            "{class}"
+        );
+        assert_eq!(design_findings(&result), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn an_ordered_set_in_a_body_keeps_its_place_between_the_features() {
+    let result = decode(
+        outer_container_catpart(&named_stream(&[
+            NamedEntity::new(2, "MechanicalPart")
+                .named("Part1")
+                .list("_FtrList", &[4, 3])
+                .one("CurrentFeature", 3)
+                .one("MainTool", 3)
+                .list("_ReferencePlanes", &[4]),
+            NamedEntity::new(3, "HybridBody")
+                .flags(0x08)
+                .list("_FtrList", &[5, 6, 8]),
+            NamedEntity::new(4, "GSMPlane").named("zx-plane"),
+            NamedEntity::new(5, "Pad").flags(0x08),
+            NamedEntity::new(6, "HybridBody")
+                .flags(0x08)
+                .list("_FtrList", &[7]),
+            NamedEntity::new(7, "GSMPlane").flags(0x08),
+            NamedEntity::new(8, "Pad").flags(0x08),
+        ]))
+        .0,
+        &DecodeOptions::default(),
+    );
+    let ir = result.ir();
+    let Container::Ordered { members, .. } = container(ir, "catia:outer:container", 3) else {
+        panic!("the body is ordered");
+    };
+    assert_eq!(
+        members.iter().map(member).collect::<Vec<_>>(),
+        [("feature", 5), ("container", 6), ("feature", 8)]
+    );
+    assert_eq!(design_findings(&result), Vec::<String>::new());
+    assert_design_survives_cadir(ir);
+}
+
+#[test]
 fn a_set_no_list_holds_is_a_root_after_the_listed_sets() {
     let mut records = part();
     let mut unlisted = vec![FTR_LIST, 0x82, 0x81, 0x8a];
@@ -1097,6 +1181,13 @@ fn a_boolean_absorbs_the_body_its_fields_select() {
         Anchor::Pinned(Position::After(Member::Container(tool.id().clone())))
     );
     assert_eq!(body_results(&combine.tools.picks), [9]);
+    crate::test_support::with_service_context(|ctx| {
+        let dependencies = ir.design_dependencies().expect("dependencies");
+        let pinned = super::names::pinned_positions(ctx, ir).expect("pinned states");
+        let after = Position::After(Member::Feature(feature.id.clone()));
+        let held = super::names::held(&dependencies, &pinned, [&after]);
+        assert!(held.iter().any(|id| entity(id.as_str()) == 10));
+    });
     assert!(!has_loss(&result, CatiaLossCode::DesignSetsUnlisted, ""));
     assert_eq!(design_findings(&result), Vec::<String>::new());
     assert_design_survives_cadir(ir);
@@ -1809,7 +1900,23 @@ fn a_geometry_decode_states_no_design_record() {
     let ir = result.ir();
     assert!(ir.design.scopes.is_empty());
     assert!(ir.design.parameters.is_empty());
+    assert!(ir.native.is_empty(), "{:?}", ir.native);
     assert_root_owns_every_body(ir);
+}
+
+#[test]
+fn an_entity_table_without_one_reading_is_charged() {
+    let mut records = part();
+    records[0].1 = vec![0x11, 0xea, 1, 0, 0, 0];
+    let result = decode(
+        outer_container_catpart(&stream(&records)).0,
+        &DecodeOptions::default(),
+    );
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.message.contains("entity table")));
 }
 
 mod constraint_tests;

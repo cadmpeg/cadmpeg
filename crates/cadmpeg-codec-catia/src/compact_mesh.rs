@@ -1127,6 +1127,22 @@ mod tests {
     }
 
     #[test]
+    fn a_leading_keep_slot_is_a_vertex_of_the_mesh_at_the_origin() {
+        use cadmpeg_ir::math::Point3;
+        let mut bytes = prefix(9, 0x00);
+        bytes.push(0x01);
+        bytes.extend_from_slice(&6u32.to_le_bytes());
+        bytes.extend_from_slice(&f32s(&[10.0, 0.0, 0.0, 0.0, 10.0, 5.0]));
+        bytes.extend_from_slice(&face_51([0, 1, 2]));
+        let [node] = &super::find_nodes(&bytes).nodes[..] else {
+            panic!("one node");
+        };
+        let at = |x: f64| Point3::new(x, 0.0, 0.0);
+        assert!(super::holds_stored_vertices(&[at(0.0), at(10.0)], node));
+        assert!(!super::holds_stored_vertices(&[at(0.0), at(5.0)], node));
+    }
+
+    #[test]
     fn a_mesh_just_outside_the_binary32_rounding_slack_is_omitted() {
         let ulp = f32::EPSILON * 8.0;
         let mut inside = prefix_with_sag(9, 0x01, 0.0);

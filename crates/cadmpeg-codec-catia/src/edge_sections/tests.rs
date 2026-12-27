@@ -995,6 +995,46 @@ fn the_walks_along_the_display_edges_have_a_bound() {
 }
 
 #[test]
+fn a_walk_goes_on_past_a_vertex_where_the_outline_touches_itself() {
+    let path = [0.0, 1.0, 2.0].map(|x| Point3::new(10.0 * x, 0.0, 0.0));
+    let sides = [plane(ORIGIN, Z, X), plane(ORIGIN, Y, X)];
+    let mut ir = edge_between(sides, &path, true);
+    let mesh = &ir.model.tessellations[0];
+    let mut positions = mesh
+        .vertices()
+        .into_iter()
+        .map(FinitePoint3::get)
+        .collect::<Vec<_>>();
+    let mut triangles = mesh.triangles();
+    let mut groups = mesh.triangle_groups().to_vec();
+    for (side, group) in groups.iter_mut().enumerate() {
+        let first = u32::try_from(positions.len()).expect("few points");
+        let height = 5.0 + f64::from(first);
+        positions.extend([9.0, 11.0].map(|x| Point3::new(x, -height, height)));
+        group
+            .triangles
+            .push(u32::try_from(triangles.len()).expect("few triangles"));
+        triangles.push(match side {
+            0 => [1, first, first + 1],
+            _ => [1, first + 1, first],
+        });
+    }
+    let display = TessellationMesh::from_list_lanes(positions, triangles, None).expect("mesh");
+    ir.model.tessellations[0] = Tessellation::new(
+        TessellationId::mint("catia:test:tessellation#1").expect("id"),
+        display,
+        Vec::new(),
+    )
+    .expect("tessellation")
+    .with_triangle_groups(groups)
+    .expect("groups");
+    assert_eq!(
+        hub_trace(&ir, &Outlines::new(&ir), path),
+        Some(vec![path[1]])
+    );
+}
+
+#[test]
 fn a_lifted_pcurve_uses_its_coedge_hint_on_a_self_near_nurbs_surface() {
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
@@ -1503,8 +1543,7 @@ fn edge_with_more_than_sixteen_surfaces_still_resolves_early_pair_without_cap_no
 }
 
 #[test]
-fn support_descend_wraps_periodic_seam_and_picks_better_corner_edge() {
-    // Part 1: skew corner where clamping V gives smaller residual than clamping U.
+fn a_foot_past_a_corner_goes_along_the_nearer_edge() {
     let skew = NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
@@ -1540,8 +1579,9 @@ fn support_descend_wraps_periodic_seam_and_picks_better_corner_edge() {
             foot.uv
         );
     });
+}
 
-    // Part 2: periodic NURBS seam wrapping.
+fn closed_cylinder(periodic: bool) -> NurbsSurface {
     let q = FRAC_PI_2;
     let w = std::f64::consts::FRAC_1_SQRT_2;
     let ring = [
@@ -1555,7 +1595,7 @@ fn support_descend_wraps_periodic_seam_and_picks_better_corner_edge() {
         (1.0, -1.0, w),
         (1.0, 0.0, 1.0),
     ];
-    let periodic = NurbsSurface::from_lanes(
+    NurbsSurface::from_lanes(
         NurbsSurfaceAxis::new(
             2,
             vec![
@@ -1572,7 +1612,7 @@ fn support_descend_wraps_periodic_seam_and_picks_better_corner_edge() {
                 TAU,
                 TAU,
             ],
-            true,
+            periodic,
         ),
         NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
         NurbsSurfaceLanes::new(
@@ -1583,38 +1623,43 @@ fn support_descend_wraps_periodic_seam_and_picks_better_corner_edge() {
         ),
         false,
     )
-    .expect("periodic cylinder");
-    let mut periodic_ir = CadIr::empty();
-    periodic_ir.geometry.surfaces.push(Surface::new(
-        SurfaceId::mint("catia:test:surface#periodic").expect("surface"),
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(periodic)),
-    ));
-    let periodic_index = ModelIndex::new_model_only(&periodic_ir);
-    let periodic_support =
-        Support::new(&periodic_index, &periodic_ir.geometry.surfaces[0]).expect("periodic support");
-    crate::test_support::with_service_context(|ctx| {
-        let seed = periodic_support
-            .foot_at(ctx, Point2::new(0.02, 0.5))
-            .expect("work")
-            .expect("seed");
-        let target = periodic_support
-            .point(ctx, Point2::new(TAU - 0.02, 0.5))
-            .expect("work")
-            .expect("target");
-        let foot = periodic_support
-            .foot(ctx, target, Some(seed))
-            .expect("work")
-            .expect("foot");
-        assert!(
-            foot.point.distance(target) < 1.0e-6,
-            "foot={:?} target={target:?} uv={:?}",
-            foot.point,
-            foot.uv
-        );
-        assert!(
-            foot.uv.u > std::f64::consts::PI,
-            "expected wrapped u near TAU - 0.02, got {}",
-            foot.uv.u
-        );
-    });
+    .expect("closed cylinder")
+}
+
+#[test]
+fn a_foot_crosses_the_seam_of_a_closed_spline() {
+    for (periodic, seed_u, target_u) in [
+        (true, 0.02, TAU - 0.02),
+        (false, 0.02, TAU - 0.02),
+        (false, TAU - 0.02, 0.02),
+    ] {
+        let mut ir = CadIr::empty();
+        ir.geometry.surfaces.push(Surface::new(
+            SurfaceId::mint("catia:test:surface#closed").expect("surface"),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(closed_cylinder(periodic))),
+        ));
+        let index = ModelIndex::new_model_only(&ir);
+        let support = Support::new(&index, &ir.geometry.surfaces[0]).expect("support");
+        crate::test_support::with_service_context(|ctx| {
+            let seed = support
+                .foot_at(ctx, Point2::new(seed_u, 0.5))
+                .expect("work")
+                .expect("seed");
+            let target = support
+                .point(ctx, Point2::new(target_u, 0.5))
+                .expect("work")
+                .expect("target");
+            let foot = support
+                .foot(ctx, target, Some(seed))
+                .expect("work")
+                .expect("foot");
+            assert!(
+                foot.point.distance(target) < 1.0e-6,
+                "periodic {periodic}, from {seed_u}: {:?} at {:?}",
+                foot.point,
+                foot.uv
+            );
+            assert!((foot.uv.u - target_u).abs() < 1.0e-6, "{:?}", foot.uv);
+        });
+    }
 }
