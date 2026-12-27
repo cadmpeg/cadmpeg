@@ -354,12 +354,11 @@ fn compared_since(
                 }
                 changed.clear();
                 for change in &states[index].changes {
-                    if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
-                        if !changed.insert(slot) {
-                            return Ok(false);
-                        }
-                        head.entry(slot).or_insert_with(|| versions.get(slot));
+                    let slot = change.slot();
+                    if !changed.insert(slot) {
+                        return Ok(false);
                     }
+                    head.entry(slot).or_insert_with(|| versions.get(slot));
                 }
             }
             Ok(false)
@@ -392,12 +391,11 @@ fn compared_since(
                 }
                 changed.clear();
                 for change in &states[index].changes {
-                    if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
-                        if !changed.insert(slot) {
-                            return Ok(false);
-                        }
-                        head.entry(slot).or_insert_with(|| versions.get(slot));
+                    let slot = change.slot();
+                    if !changed.insert(slot) {
+                        return Ok(false);
                     }
+                    head.entry(slot).or_insert_with(|| versions.get(slot));
                 }
             }
             Ok(false)
@@ -831,11 +829,10 @@ impl StateReader {
                 if let Some(later) = undone {
                     let prev_versions = walker.versions();
                     for change in &states[later].changes {
-                        if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
-                            before_revs
-                                .entry(slot)
-                                .or_insert_with(|| prev_versions.get(slot));
-                        }
+                        let slot = change.slot();
+                        before_revs
+                            .entry(slot)
+                            .or_insert_with(|| prev_versions.get(slot));
                     }
                 }
             }
@@ -1079,9 +1076,8 @@ impl StateReader {
                 if let Some(later) = undone.replace(index) {
                     ambiguous.undo(&states[later]);
                     for change in &states[later].changes {
-                        if let Some(slot) = change.new_ref().or_else(|| change.old_ref()) {
-                            accumulated_delta_slots.push(slot);
-                        }
+                        let slot = change.slot();
+                        accumulated_delta_slots.push(slot);
                     }
                     if let Some(tree) = rev_tree.as_mut() {
                         tree.apply_undo(&states[later], versions, Some(ledger));
@@ -1435,12 +1431,7 @@ enum HotDecoded {
 impl StateDecoder<'_> {
     fn undo_state(&self, state: &DeltaStateView<'_>) {
         if let Some(slots) = self.pending_delta_slots.borrow_mut().as_mut() {
-            slots.extend(
-                state
-                    .changes
-                    .iter()
-                    .filter_map(|change| change.new_ref().or_else(|| change.old_ref())),
-            );
+            slots.extend(state.changes.iter().map(|change| change.slot()));
         }
     }
 

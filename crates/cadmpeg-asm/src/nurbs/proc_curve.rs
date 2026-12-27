@@ -1634,8 +1634,6 @@ pub(crate) fn surface_offset_fields(toks: &[Token]) -> Option<SurfaceOffsetField
     stored_surface_offset(toks).map(|(_, fields)| fields)
 }
 
-const ZERO_DRAFT_FACTOR: FiniteReal = FiniteReal::ZERO;
-
 pub(crate) struct SilhouetteFields {
     pub(crate) light_direction: usize,
     pub(crate) draft_factor: Option<usize>,
@@ -1652,7 +1650,7 @@ pub(crate) fn embedded_silhouette(
         (
             "taper_silh_int_cur",
             SilhouetteKind::Taper {
-                draft_factor: ZERO_DRAFT_FACTOR,
+                draft_factor: FiniteReal::ZERO,
             },
         ),
     ];

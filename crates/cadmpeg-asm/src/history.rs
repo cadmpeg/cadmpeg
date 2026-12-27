@@ -211,6 +211,15 @@ impl EntityChange {
             Self::Insert { new } | Self::Update { new, .. } => Some(new),
         }
     }
+
+    /// The entity slot that the change is about.
+    pub fn slot(self) -> i64 {
+        match self {
+            Self::Insert { new: slot }
+            | Self::Update { new: slot, .. }
+            | Self::Delete { old: slot } => slot,
+        }
+    }
 }
 
 fn is_history_boundary_record(record: &StateRecordView<'_>) -> bool {
@@ -1007,7 +1016,7 @@ fn place_revisions<'c>(
     }
     for change in changes {
         if let Some(old) = change.old_ref() {
-            place(old, SlotId::new(change.new_ref().unwrap_or(old))?)?;
+            place(old, SlotId::new(change.slot())?)?;
         }
     }
     Some(())
