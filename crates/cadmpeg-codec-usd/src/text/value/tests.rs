@@ -63,19 +63,19 @@ fn booleans_admit_numbers_and_the_four_words() {
 
 #[test]
 fn reals_round_to_their_declared_precision() {
-    assert_eq!(round_to(0.1, Component::Double), 0.1);
-    assert_eq!(round_to(0.1, Component::Float), f64::from(0.1_f32));
-    assert_eq!(round_to(1e40, Component::Float), f64::INFINITY);
-    assert_eq!(round_to(-1e40, Component::Float), f64::NEG_INFINITY);
-    assert_eq!(round_to(1.0 / 3.0, Component::Half), 0.333_251_953_125);
-    assert_eq!(round_to(65_504.0, Component::Half), 65_504.0);
-    assert_eq!(round_to(65_520.0, Component::Half), f64::INFINITY);
-    assert_eq!(round_to(70_000.0, Component::Half), f64::INFINITY);
+    assert_eq!(round_to(0.1, Component::F64), 0.1);
+    assert_eq!(round_to(0.1, Component::F32), f64::from(0.1_f32));
+    assert_eq!(round_to(1e40, Component::F32), f64::INFINITY);
+    assert_eq!(round_to(-1e40, Component::F32), f64::NEG_INFINITY);
+    assert_eq!(round_to(1.0 / 3.0, Component::F16), 0.333_251_953_125);
+    assert_eq!(round_to(65_504.0, Component::F16), 65_504.0);
+    assert_eq!(round_to(65_520.0, Component::F16), f64::INFINITY);
+    assert_eq!(round_to(70_000.0, Component::F16), f64::INFINITY);
     assert_eq!(
-        round_to(5.960_464_477_539_063e-8, Component::Half),
+        round_to(5.960_464_477_539_063e-8, Component::F16),
         5.960_464_477_539_063e-8
     );
-    assert_eq!(round_to(2.0e-8, Component::Half), 0.0);
+    assert_eq!(round_to(2.0e-8, Component::F16), 0.0);
 }
 
 #[test]
