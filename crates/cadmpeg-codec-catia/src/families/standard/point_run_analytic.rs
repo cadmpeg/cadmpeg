@@ -739,15 +739,7 @@ pub(super) fn emit(solids: &[ClosedSolid]) -> Result<Option<PointRunModel>, Code
         ir.geometry
             .regions
             .push(Region::new(region_id, body_id.clone(), vec![shell_id]));
-        ir.geometry.bodies.push(Body {
-            id: body_id,
-            kind: BodyKind::Solid,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        ir.geometry.bodies.push(Body::new(body_id, BodyKind::Solid));
     }
     ir.finalize();
     Ok(Some(PointRunModel {
@@ -775,11 +767,10 @@ fn emit_boundary(
         ir.geometry
             .points
             .push(Point::new(point_id.clone(), position, None));
-        ir.geometry.vertices.push(Vertex {
-            id: point_run_id::<VertexId>("vertex", index)?,
-            point: point_id,
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(Vertex::new(
+            point_run_id::<VertexId>("vertex", index)?,
+            point_id,
+        ));
     }
     for (index, (curve, (start, end))) in solid.curves.iter().zip(&solid.ends).enumerate() {
         let index = before.edges + index;
@@ -787,23 +778,19 @@ fn emit_boundary(
         let Some((geometry, range)) = curve_geometry(curve) else {
             return Ok(None);
         };
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id.clone(),
-            geometry: CurveGeometry::Solved(geometry),
-            source_object: None,
-        });
+        ir.geometry.curves.push(Curve::new(
+            curve_id.clone(),
+            CurveGeometry::Solved(geometry),
+        ));
         let Ok(carrier) = EdgeCarrier::new(Some(curve_id), Some(range)) else {
             return Ok(None);
         };
         ir.geometry.edges.push(Edge {
-            id: point_run_id::<EdgeId>("edge", index)?,
-            carrier,
             ends: Some(EdgeEnds::new(
                 point_run_id::<VertexId>("vertex", before.vertices + start)?,
                 point_run_id::<VertexId>("vertex", before.vertices + end)?,
             )),
-            tolerance: None,
+            ..Edge::new(point_run_id::<EdgeId>("edge", index)?, carrier)
         });
     }
     Ok(Some(()))
@@ -852,11 +839,9 @@ fn emit_faces(
     for (ordinal, face) in solid.faces.iter().enumerate() {
         let face_index = before.faces + ordinal;
         let surface_id = point_run_id::<SurfaceId>("surface", face_index)?;
-        ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: face.geometry.clone(),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(Surface::new(surface_id.clone(), face.geometry.clone()));
         let face_id = point_run_id::<FaceId>("face", face_index)?;
         let mut boundaries = Vec::with_capacity(face.loops.len());
         let polygons = ring_polygons(&face.geometry, &face.loops, &solid.rows);
@@ -873,19 +858,17 @@ fn emit_faces(
                 return Ok(None);
             };
             for ((edge, forward), coedge_id) in ring.iter().zip(coedge_ids) {
-                ir.geometry.coedges.push(Coedge {
-                    id: coedge_id.clone(),
-                    owner_loop: loop_id.clone(),
-                    edge: point_run_id::<EdgeId>("edge", before.edges + edge)?,
-                    radial_next: coedge_id,
-                    sense: if *forward {
+                ir.geometry.coedges.push(Coedge::new(
+                    coedge_id.clone(),
+                    loop_id.clone(),
+                    point_run_id::<EdgeId>("edge", before.edges + edge)?,
+                    coedge_id,
+                    if *forward {
                         Sense::Forward
                     } else {
                         Sense::Reversed
                     },
-                    pcurves: Vec::new(),
-                    use_curve: None,
-                });
+                ));
             }
             ir.geometry.loops.push(Loop {
                 id: loop_id.clone(),
@@ -899,20 +882,17 @@ fn emit_faces(
             Some(start) => face_families.record_mesh_bound(face_id.clone(), start, ordinal)?,
             None => face_families.record_point_run(face_id.clone(), face_index)?,
         }
-        ir.geometry.faces.push(Face {
-            id: face_id,
-            shell: shell_id.clone(),
-            surface: surface_id,
-            sense: if face.forward {
+        ir.geometry.faces.push(Face::new(
+            face_id,
+            shell_id.clone(),
+            surface_id,
+            if face.forward {
                 Sense::Forward
             } else {
                 Sense::Reversed
             },
             loops,
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ));
     }
     radial_rings::link(&mut ir.geometry.coedges[first_coedge..]);
     Ok(Some(()))

@@ -19,9 +19,9 @@ fn polygonal_sheet(transform: Option<Transform>) -> CadIr {
     let mut ir = CadIr::empty();
     let geometry = &mut ir.geometry;
     let id = |kind: &str| format!("test:model:{kind}#sheet");
-    geometry.surfaces.push(Surface {
-        id: SurfaceId::try_from(id("surface")).expect("identity grammar"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(
+    geometry.surfaces.push(Surface::new(
+        SurfaceId::try_from(id("surface")).expect("identity grammar"),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(
             PolygonalSurface::new(
                 vec![
                     Point3::new(0.0, 0.0, 0.0),
@@ -34,18 +34,14 @@ fn polygonal_sheet(transform: Option<Transform>) -> CadIr {
             )
             .expect("a polygonal surface"),
         )),
-        source_object: None,
-    });
-    geometry.faces.push(Face {
-        id: FaceId::try_from(id("face")).expect("identity grammar"),
-        shell: ShellId::try_from(id("shell")).expect("identity grammar"),
-        surface: SurfaceId::try_from(id("surface")).expect("identity grammar"),
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ));
+    geometry.faces.push(Face::new(
+        FaceId::try_from(id("face")).expect("identity grammar"),
+        ShellId::try_from(id("shell")).expect("identity grammar"),
+        SurfaceId::try_from(id("surface")).expect("identity grammar"),
+        Sense::Forward,
+        FaceLoops::unspecified(Vec::new()),
+    ));
     geometry.shells.push(Shell::new(
         ShellId::try_from(id("shell")).expect("identity grammar"),
         RegionId::try_from(id("region")).expect("identity grammar"),
@@ -56,13 +52,11 @@ fn polygonal_sheet(transform: Option<Transform>) -> CadIr {
         vec![ShellId::try_from(id("shell")).expect("identity grammar")],
     ));
     geometry.bodies.push(Body {
-        id: BodyId::try_from(id("body")).expect("identity grammar"),
-        kind: BodyKind::Sheet,
         transform,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(
+            BodyId::try_from(id("body")).expect("identity grammar"),
+            BodyKind::Sheet,
+        )
     });
     ir.finalize();
     ir
@@ -249,9 +243,9 @@ fn a_placed_procedural_cache_is_restated() {
     let construction: cadmpeg_ir::ids::ProceduralSurfaceId = "test:model:construction#placed"
         .try_into()
         .expect("identity grammar");
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::try_from("test:model:surface#placed").expect("identity grammar"),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        SurfaceId::try_from("test:model:surface#placed").expect("identity grammar"),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: Some(SolvedSurfaceGeometry::Transformed(
                 cadmpeg_ir::geometry::PlacedSurface::try_new(
@@ -261,8 +255,7 @@ fn a_placed_procedural_cache_is_restated() {
                 .expect("a placed surface"),
             )),
         },
-        source_object: None,
-    });
+    ));
     let resolved = super::resolve_placed_surfaces(&ir);
     let SurfaceGeometry::Procedural {
         construction: kept,

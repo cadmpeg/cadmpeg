@@ -392,7 +392,8 @@ pub struct RollingBallSupportSurface<S = SurfaceId, R = f64> {
 pub struct RollingBallSupportCurve<C = CurveId, R = f64> {
     /// Side curve or embedded geometry.
     pub curve: C,
-    /// Optional native parameter endpoints.
+    /// Optional endpoints in the parameter of `curve`. On a line, they are
+    /// distances in millimetres from its origin.
     pub parameter_range: [Option<R>; 2],
 }
 
@@ -610,7 +611,7 @@ pub struct RollingBallConstruction<R = f64, V = Vector3, P = Point3> {
     pub sides: [RollingBallSide<SurfaceId, CurveId, PcurveGeometry, R, P>; 2],
     /// Stored slice or center curve.
     pub slice: CurveId,
-    /// Optional native slice-curve parameter endpoints.
+    /// Optional parameter endpoints of the slice curve.
     pub slice_range: [Option<R>; 2],
     /// Two signed support offsets in document length units.
     pub offsets: [R; 2],

@@ -284,6 +284,35 @@ fn a_primitive_keeps_the_bodies_that_it_changes() {
     assert_eq!(records[3]["targets"], json!(["Body1"]));
 }
 
+/// `SolidCraft` chooses the bodies of a cut that states no `targets`, so only a
+/// source that states none may be written so.
+#[test]
+fn a_cut_whose_target_bodies_did_not_read_is_refused() {
+    let cut = |targets: Option<Value>| {
+        let mut cut = block(4, "cut");
+        if let Some(targets) = targets {
+            cut["targets"] = targets;
+        }
+        let mut features = plate();
+        features.extend([block(3, "new_body"), cut]);
+        read(features)
+    };
+    let unstated = write(&cut(None)).unwrap().0;
+    assert_eq!(unstated["features"][3].get("targets"), None);
+    refusal(write(&cut(Some(json!(["Renamed"])))));
+    let mut current = cut(None);
+    let FeatureOperation::Primitive(primitive) =
+        &mut design_feature(&mut current, "Block4").definition.operation
+    else {
+        panic!("a primitive")
+    };
+    let Some(Boolean::Apply { targets, .. }) = &mut primitive.output.boolean else {
+        panic!("a cut")
+    };
+    *targets = Some(Targets::unread(Anchor::Current));
+    refusal(write(&current));
+}
+
 #[test]
 fn a_full_sphere_is_written_in_every_orientation() {
     let mut ir = read(vec![
@@ -329,23 +358,23 @@ fn a_new_body_takes_its_name_from_the_feature_that_made_it() {
                 generator: None,
                 index: Some(0),
             }),
-            native: None,
+            ..NameEntry::new()
         }),
     );
     delta.records.bodies = vec![unproduced.clone(), made.clone()];
     ir.design.evaluations.push(Evaluation {
-        id: "synthetic:test:evaluation#extrude".try_into().unwrap(),
-        scope: ir.design.scopes[0].definition.clone(),
-        configuration: None,
-        of: Evaluated::State(Position::After(Member::Feature(design::feature_id(
-            "Extrude",
-        )))),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta,
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            "synthetic:test:evaluation#extrude".try_into().unwrap(),
+            ir.design.scopes[0].definition.clone(),
+            Evaluated::State(Position::After(Member::Feature(design::feature_id(
+                "Extrude",
+            )))),
+            EvaluationStatus::Current,
+        )
     });
     let delete = |id| {
         let mut ir = ir.clone();
@@ -357,10 +386,8 @@ fn a_new_body_takes_its_name_from_the_feature_that_made_it() {
             &mut ir,
             "Remove",
             FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-                bodies,
                 retain: Some(Retention::DeleteSelected),
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
+                ..DeleteBodies::new(bodies)
             })),
         );
         document(&ir, Encoding::Json, None)
@@ -388,13 +415,6 @@ fn a_suppressed_import_takes_no_body_name() {
     );
     design::feature(&mut ir, "Import").suppressed = Some(Dimension::Literal(true));
     ir.design.evaluations.push(Evaluation {
-        id: "synthetic:test:evaluation#import".try_into().unwrap(),
-        scope: ir.design.scopes[0].definition.clone(),
-        configuration: None,
-        of: Evaluated::State(Position::After(Member::Feature(design::feature_id(
-            "Import",
-        )))),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -402,7 +422,14 @@ fn a_suppressed_import_takes_no_body_name() {
                 ..Default::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            "synthetic:test:evaluation#import".try_into().unwrap(),
+            ir.design.scopes[0].definition.clone(),
+            Evaluated::State(Position::After(Member::Feature(design::feature_id(
+                "Import",
+            )))),
+            EvaluationStatus::Current,
+        )
     });
     let pad = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
     design::push_sketch(
@@ -640,7 +667,7 @@ fn a_look_is_written_on_its_body_and_on_its_named_face() {
                 generator: None,
                 index: None,
             }),
-            native: None,
+            ..NameEntry::new()
         },
     );
     ir.design.names = NameTable::from(names);

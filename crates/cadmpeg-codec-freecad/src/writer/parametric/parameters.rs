@@ -524,10 +524,7 @@ mod tests {
 
     fn reference(target: ParameterId) -> ParameterDefinition {
         ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Reference(
-            ParameterRef {
-                target: RefTarget::Parameter(target),
-                through: None,
-            },
+            ParameterRef::new(RefTarget::Parameter(target)),
         ))))
     }
 

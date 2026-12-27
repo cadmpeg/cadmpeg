@@ -2,8 +2,6 @@
 //! The losses of a STEP write count each design record, and a CADIR JSON
 //! rewrite keeps them.
 
-use std::collections::BTreeSet;
-
 use cadmpeg_ir::design::configuration::{DesignConfiguration, Overrides, Publication};
 use cadmpeg_ir::design::ids::{ConfigurationId, ParameterProgramId, PublicationId};
 use cadmpeg_ir::design::program::{ParameterProgram, ProgramBody};
@@ -58,17 +56,12 @@ fn configuration(
     scope: cadmpeg_ir::ids::ProductDefinitionId,
 ) -> DesignConfiguration {
     DesignConfiguration {
-        id: ConfigurationId::mint(format!("test:model:configuration#{name}")).unwrap(),
-        scope,
-        name: None,
         position: Some(position),
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        unstated: None,
-        native_ref: None,
+        ..DesignConfiguration::new(
+            ConfigurationId::mint(format!("test:model:configuration#{name}")).unwrap(),
+            scope,
+            Overrides::default(),
+        )
     }
 }
 
@@ -84,20 +77,16 @@ fn each_design_record_is_counted_also_through_cadir_json() {
     ir.design
         .configurations
         .push(configuration("two", 1, definition.clone()));
-    ir.design.programs.push(ParameterProgram {
-        id: ParameterProgramId::mint("test:model:program#sizes").unwrap(),
-        scope: definition.clone(),
-        owner: None,
-        stage: None,
-        name: None,
-        body: ProgramBody::Neutral(Vec::new()),
-    });
-    ir.design.publications.push(Publication {
-        id: PublicationId::mint("test:model:publication#mount").unwrap(),
-        scope: definition,
-        name: cadmpeg_core::nonblank_literal!("Mount"),
-        target: None,
-    });
+    ir.design.programs.push(ParameterProgram::new(
+        ParameterProgramId::mint("test:model:program#sizes").unwrap(),
+        definition.clone(),
+        ProgramBody::Neutral(Vec::new()),
+    ));
+    ir.design.publications.push(Publication::new(
+        PublicationId::mint("test:model:publication#mount").unwrap(),
+        definition,
+        cadmpeg_core::nonblank_literal!("Mount"),
+    ));
 
     let (direct, losses) = written_with_messages(&ir);
     let joint = losses

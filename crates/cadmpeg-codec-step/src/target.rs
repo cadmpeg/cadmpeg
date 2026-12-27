@@ -13,6 +13,7 @@ use cadmpeg_ir::codec::{CodecBackend, FormatId};
 use cadmpeg_ir::native::NativeToken;
 
 use crate::dialect::StepSchema;
+use crate::export::spline_pieces::uses_on_pieces;
 use crate::export::{
     write_step_outcome_overlay, write_step_outcome_overlay_sink, EdgeRecoveryOverlay,
 };
@@ -43,6 +44,7 @@ pub(crate) fn plan(
     let schema = schema.unwrap_or(StepSchema::DEFAULT);
     let mut bytes = Vec::new();
     let (placed, placement_losses) = placed_bodies(context, input.ir, schema)?;
+    let placed = uses_on_pieces(context, placed)?;
     let recovered = recover_tolerant_edges_overlay(&placed, context)?;
     let sampled = recovered.sampled;
     let (outcome, spooled_digest) = if let Some(spool) = input.spool {
@@ -785,9 +787,8 @@ mod tests {
                 metadata: PcurveMetadata::default(),
             });
             ir.geometry.coedges[coedge_idx].pcurves.push(PcurveUse {
-                pcurve: pcurve_id,
-                isoparametric: None,
                 parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+                ..PcurveUse::new(pcurve_id)
             });
             ir.geometry.edges[0].tolerance = cadmpeg_ir::scalar::PositiveLength::new(1.0e-5);
             if mode == 0 {
@@ -812,11 +813,9 @@ mod tests {
                                 pcurve_geom,
                                 Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
                             )),
+                            ..IntcurveSupportSide::new()
                         },
-                        IntcurveSupportSide {
-                            surface: None,
-                            pcurve: None,
-                        },
+                        IntcurveSupportSide::new(),
                     ],
                     [0.0, 1.0],
                 )
@@ -922,9 +921,8 @@ mod tests {
             ir.geometry.edges[edge_idx].tolerance = cadmpeg_ir::scalar::PositiveLength::new(1e-5);
             if let Some(coedge) = ir.geometry.coedges.iter_mut().find(|c| c.edge == *edge_id) {
                 coedge.pcurves.push(PcurveUse {
-                    pcurve: pcurve_id.clone(),
-                    isoparametric: None,
                     parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+                    ..PcurveUse::new(pcurve_id.clone())
                 });
             }
         }

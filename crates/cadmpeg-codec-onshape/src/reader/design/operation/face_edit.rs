@@ -7,7 +7,6 @@ use super::{
 };
 use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep, Transformation};
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
-use std::collections::BTreeMap;
 
 pub(super) fn move_face(
     source: &Source<'_>,
@@ -81,14 +80,10 @@ pub(super) fn move_face(
     } else {
         source.usage.account(&["axis", "angle", "offsetDistance"]);
         TransformStep::Translate {
-            direction: Construction {
-                resolved: axis_construction(&axis)?.resolved.map(|a| a.direction),
-                inputs: Vec::new(),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved_in: BTreeMap::new(),
-            },
+            direction: Construction::new(
+                Vec::new(),
+                axis_construction(&axis)?.resolved.map(|a| a.direction),
+            ),
             distance: Some(signed(
                 source,
                 "translationDistance",

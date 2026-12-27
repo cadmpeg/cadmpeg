@@ -884,15 +884,10 @@ fn body_mesh_is_written_for_faced_and_faceless_bodies() {
     faceless_ir
         .geometry
         .bodies
-        .push(cadmpeg_ir::topology::Body {
-            id: body_id.clone(),
-            kind: cadmpeg_ir::topology::BodyKind::General,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-            unstated: None,
-        });
+        .push(cadmpeg_ir::topology::Body::new(
+            body_id.clone(),
+            cadmpeg_ir::topology::BodyKind::General,
+        ));
     faceless_ir.model.tessellations[0].of = Meshed::Body {
         body: body_id,
         faces: Vec::new(),

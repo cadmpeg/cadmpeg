@@ -296,9 +296,9 @@ pub(crate) fn decode(
         given_up: Vec::new(),
     };
     for entry in &scan.entries {
-        let Some(prefix_name) = entry.name.strip_suffix("MetaStream.dat") else {
+        if !cadmpeg_f3d_native::ids::is_meta_stream(&entry.name) {
             continue;
-        };
+        }
         let Some(meta_view) = scan.entry_view(&entry.name) else {
             continue;
         };
@@ -310,8 +310,10 @@ pub(crate) fn decode(
             continue;
         }
         let meta = scan.parsed_metastream(&entry.name)?;
-        let bulk_name = format!("{prefix_name}BulkStream.dat");
-        let Some(root) = scan.entry_view(&bulk_name) else {
+        let Some((bulk_name, root)) = scan
+            .paired_bulk(&entry.name)
+            .and_then(|bulk| Some((&bulk.name, scan.entry_view(&bulk.name)?)))
+        else {
             continue;
         };
         let frames = primary_record_frames(&meta, root.remaining())?;
@@ -371,7 +373,7 @@ pub(crate) fn decode(
                     (|| -> Result<DesignBodyReferenceTail, CodecError> {
                         DesignBodyReferenceTail::try_from(DesignBodyReferenceTailWire {
                             id: super::text::design_record_id(
-                                &bulk_name,
+                                bulk_name,
                                 ":design-body-reference-tail#",
                                 u64_from_index(frame.start),
                             ),
@@ -390,7 +392,7 @@ pub(crate) fn decode(
                     &mut result.given_up,
                     cadmpeg_ir::unknown::part::Cause::Unreadable,
                     crate::design::decode::record::RecordFrame::new(
-                        &bulk_name,
+                        bulk_name,
                         frame.start,
                         frame.end,
                     ),
@@ -412,3 +414,6 @@ pub(crate) fn decode(
     }
     Ok(result)
 }
+
+#[cfg(test)]
+mod tests;

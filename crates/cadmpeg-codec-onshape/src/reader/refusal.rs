@@ -8,9 +8,6 @@ pub(crate) enum Control {
     Draft,
     SecondDirection,
     SecondDirectionDraft,
-    SweepBoolean,
-    SweepProfile,
-    SweepScale,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,11 +15,12 @@ pub(crate) enum Cause {
     Control(Control),
     Parameters,
     Parameter(String),
+    /// A row that the operation needs is not stored, so its default is unknown.
+    Absent,
     Profile,
     BodyFaceProfile,
     Axis,
     State,
-    SweepOperands,
     BooleanBodies,
     PathBudget,
     NegativeAngle,

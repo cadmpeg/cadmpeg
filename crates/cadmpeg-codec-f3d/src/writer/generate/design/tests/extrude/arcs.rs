@@ -436,11 +436,10 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
                     FinitePoint3::new(at(*corner, z)).expect("a finite point"),
                     None,
                 ));
-                ir.geometry.vertices.push(Vertex {
-                    id: id(VertexId::mint, "vertex", &key),
-                    point: id(PointId::mint, "point", &key),
-                    tolerance: None,
-                });
+                ir.geometry.vertices.push(Vertex::new(
+                    id(VertexId::mint, "vertex", &key),
+                    id(PointId::mint, "point", &key),
+                ));
             }
             let key = name(&format!("v{i}"));
             edges.push((
@@ -599,40 +598,35 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
     }
     let geometry = &mut ir.geometry;
     for (key, solved) in surfaces {
-        geometry.surfaces.push(Surface {
-            id: id(SurfaceId::mint, "surface", &key),
-            geometry: SurfaceGeometry::Solved(solved),
-            source_object: None,
-        });
+        geometry.surfaces.push(Surface::new(
+            id(SurfaceId::mint, "surface", &key),
+            SurfaceGeometry::Solved(solved),
+        ));
     }
     for (key, curve, range, [start, end]) in edges {
-        geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id(CurveId::mint, "curve", &key),
-            geometry: ModelCurve::Solved(curve),
-            source_object: None,
-        });
+        geometry.curves.push(Curve::new(
+            id(CurveId::mint, "curve", &key),
+            ModelCurve::Solved(curve),
+        ));
         geometry.edges.push(Edge {
-            id: id(EdgeId::mint, "edge", &key),
-            carrier: EdgeCarrier::new(Some(id(CurveId::mint, "curve", &key)), range)
-                .expect("a carrier"),
             ends: Some(EdgeEnds::new(
                 id(VertexId::mint, "vertex", &start),
                 id(VertexId::mint, "vertex", &end),
             )),
-            tolerance: None,
+            ..Edge::new(
+                id(EdgeId::mint, "edge", &key),
+                EdgeCarrier::new(Some(id(CurveId::mint, "curve", &key)), range).expect("a carrier"),
+            )
         });
     }
     for (coedge, owner, edge, sense, partner) in coedges {
-        geometry.coedges.push(Coedge {
-            id: id(CoedgeId::mint, "coedge", &coedge),
-            owner_loop: id(LoopId::mint, "loop", &owner),
-            edge: id(EdgeId::mint, "edge", &edge),
-            radial_next: id(CoedgeId::mint, "coedge", &partner),
+        geometry.coedges.push(Coedge::new(
+            id(CoedgeId::mint, "coedge", &coedge),
+            id(LoopId::mint, "loop", &owner),
+            id(EdgeId::mint, "edge", &edge),
+            id(CoedgeId::mint, "coedge", &partner),
             sense,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+        ));
     }
     for (owner, face, ring) in rings {
         geometry.loops.push(Loop {
@@ -670,14 +664,14 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
     }
     for (face, sense, loops) in faces {
         geometry.faces.push(Face {
-            id: id(FaceId::mint, "face", &face),
-            shell: shell.clone(),
-            surface: id(SurfaceId::mint, "surface", &face),
-            sense,
-            loops,
-            name: Some(face),
-            color: None,
-            tolerance: None,
+            name: Some(face.clone()),
+            ..Face::new(
+                id(FaceId::mint, "face", &face),
+                shell.clone(),
+                id(SurfaceId::mint, "surface", &face),
+                sense,
+                loops,
+            )
         });
     }
     geometry.shells.push(Shell::new(
@@ -690,13 +684,8 @@ pub(super) fn prism(loops: &[Vec<([f64; 2], Side)>], [bottom, top]: [f64; 2]) ->
         vec![shell],
     ));
     geometry.bodies.push(Body {
-        id: id(BodyId::mint, "body", "prism"),
-        kind: BodyKind::Solid,
-        transform: None,
         name: Some("prism".into()),
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(id(BodyId::mint, "body", "prism"), BodyKind::Solid)
     });
     ir.finalize();
     ir

@@ -15,7 +15,7 @@ use crate::design::refs::{Evaluated, RecordRef};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{PathStep, StepRef};
 use crate::products::{InstanceBodies, ProductDefinition, Storage};
-use crate::queries::entities::{remove, upsert};
+use crate::queries::entities::upsert;
 use crate::topology::{Body, BodyKind, Region};
 use crate::transform::Transform;
 
@@ -106,12 +106,12 @@ fn composed(ir: &CadIr, id: &EvaluationId) -> State {
         }
     }
     for delta in deltas.into_iter().rev() {
-        let removed = delta
+        let removed: BTreeSet<_> = delta
             .removed
             .iter()
             .map(|record| record.id().to_owned())
             .collect();
-        remove(&mut state.records, &removed);
+        state.records.retain_records(&|id| !removed.contains(id));
         upsert(&mut state.records, delta.records.clone());
         state = State {
             records: state.records,

@@ -9,7 +9,10 @@ use crate::test_support::test_container::standard_catpart;
 
 #[test]
 fn an_outer_stream_that_holds_the_nested_container_is_not_a_record_source() {
-    let mut scan = crate::test_support::scan_service(standard_catpart());
+    let mut scan = crate::test_support::with_service_context(|ctx| {
+        crate::container::scan_bytes(ctx, standard_catpart())
+    })
+    .expect("scan the container");
     let nested_sources = consolidated_record_sources(&scan);
     let nested_streams = |scan: &ContainerScan<'_>| {
         crate::test_support::with_service_context(|ctx| {
@@ -44,7 +47,10 @@ fn an_outer_stream_that_holds_the_nested_container_is_not_a_record_source() {
 
 #[test]
 fn overlapping_logical_record_streams_are_charged_for_what_exceeds_the_file() {
-    let mut scan = crate::test_support::scan_service(standard_catpart());
+    let mut scan = crate::test_support::with_service_context(|ctx| {
+        crate::container::scan_bytes(ctx, standard_catpart())
+    })
+    .expect("scan the container");
     let length = u32::try_from(scan.data.len()).expect("fixture value fits u32");
     let half = length / 2;
     let mut read = |descriptors, limit| {

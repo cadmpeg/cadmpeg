@@ -6,18 +6,19 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::deltas::replay::{MainLineError, MarkLine};
 use cadmpeg_parasolid::records::DeltasRecords;
 
+use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::carchive::reader::MarkOwner;
-use crate::container::{
-    contains_ascii_case_insensitive, section_payload, section_stem, ContainerScan,
-};
+use crate::container::{section_payload, section_stem, ContainerScan};
 use crate::layout::pmark_record_head as head;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureInputLane;
+use crate::sole::sole;
 
 #[cfg(test)]
 mod tests;
@@ -209,10 +210,8 @@ pub(crate) fn stored_marks<'a>(
         else {
             continue;
         };
-        let frame = match DeltasRecords::read(&deltas.payload) {
-            Ok(frame) => frame,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => continue,
+        let Some(frame) = readable(DeltasRecords::read(&deltas.payload))? else {
+            continue;
         };
         let chain = mark_chain(&frame);
         let marks = match (&chain, name) {
@@ -418,14 +417,12 @@ fn token_naming_marks(stream: &[u8], count: Option<u32>, chain: &MarkChain) -> O
     }
     named.retain(|_, named| 2 * named.heads_on_main > named.heads);
     let most = named.values().map(|named| named.marks.len()).max()?;
-    let mut leaders = named
-        .iter()
-        .filter(|(_, named)| named.marks.len() == most)
-        .map(|(index, _)| *index);
-    match (leaders.next(), leaders.next()) {
-        (Some(index), None) => Some(index),
-        _ => None,
-    }
+    sole(
+        named
+            .iter()
+            .filter(|(_, named)| named.marks.len() == most)
+            .map(|(index, _)| *index),
+    )
 }
 
 #[derive(Default)]
