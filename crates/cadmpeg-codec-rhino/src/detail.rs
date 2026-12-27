@@ -7,7 +7,7 @@ use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::scalar::NonNegativeReal;
 
 use crate::chunks::{ArchiveVersion, BoundedReader};
-use crate::curves::GeometryError;
+use crate::geometry_error::GeometryError;
 use crate::settings::MillimeterScale;
 use crate::wire::{anonymous_record, Uuid};
 
@@ -125,7 +125,7 @@ mod tests {
         )
         .expect_err(expectation);
         assert!(
-            matches!(error, crate::curves::GeometryError::Malformed(crate::chunks::FramingError::Structural { offset: actual, message }) if actual == offset && message == "detail page-to-model ratio is invalid")
+            matches!(error, crate::geometry_error::GeometryError::Malformed(crate::chunks::FramingError::Structural { offset: actual, message }) if actual == offset && message == "detail page-to-model ratio is invalid")
         );
     }
 

@@ -15,10 +15,10 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use super::origin_proxy;
 use super::{constraint_id, MemberOutcome, PointKind, RelationCtx};
 use crate::counted_span;
-use crate::extents::MM_PER_M;
 use crate::layout::{sketch_dim_header, sketch_dim_operand};
 use crate::proxy::PROXY_CLASS;
 use crate::psm::Object;
+use crate::units::MM_PER_M;
 
 const DIM_CLASS: &str = "CLSID_JDim";
 
@@ -422,7 +422,7 @@ fn project_radial(
     let id = id.clone();
     let (measure, target_mm) = if diameter {
         let diam_mm =
-            if let Some((tail, _)) = crate::variables::parse_jdim_tail(rctx.ctx, object.bytes) {
+            if let Some((tail, _)) = crate::dimension::parse_jdim_tail(rctx.ctx, object.bytes) {
                 if !tail.is_finite() || tail <= 0.0 {
                     return Ok(MemberOutcome::Unread("invalid dimension value"));
                 }

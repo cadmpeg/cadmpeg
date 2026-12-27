@@ -20,7 +20,7 @@ use crate::chunks::{
     chunk_at, finish_anonymous_chunk, warn_unread_bytes, ArchiveVersion, BoundedReader,
     FramingError,
 };
-use crate::objects::ClassUserdata;
+use crate::class_wrapper::ClassUserdata;
 use crate::settings::MillimeterScale;
 
 /// The cage under `placement`. A symmetry whose plane is not a symmetry plane
@@ -81,20 +81,13 @@ fn placed_symmetry(symmetry: &SubdSymmetry, placement: Transform) -> Option<Subd
 /// unit normal, or nothing where the normal has no direction.
 fn plane_frame(equation: [f64; 4], scale: MillimeterScale) -> Option<SubdPlaneFrame> {
     let [x, y, z, offset] = equation;
-    let normal = Vector3::new(x, y, z);
-    let unit = normal.unit()?;
-    let distance = crate::wire::scaled_coordinate(-offset / normal.norm(), scale)
+    let (unit, length) =
+        cadmpeg_ir::units::UnitVector3::normalized_with_length(Vector3::new(x, y, z))?;
+    let distance = crate::settings::scaled_coordinate(-offset / length.get(), scale)
         .ok()?
         .get();
-    let across = [
-        Vector3::new(1.0, 0.0, 0.0),
-        Vector3::new(0.0, 1.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-    ]
-    .into_iter()
-    .min_by(|a, b| unit.dot(*a).abs().total_cmp(&unit.dot(*b).abs()))?;
-    let first = unit.cross(across).unit()?;
-    let second = unit.cross(first).unit()?;
+    let [first, second] = unit.derived_basis().map(Vector3::from);
+    let unit = Vector3::from(unit);
     SubdPlaneFrame::new(
         Point3::new(unit.x * distance, unit.y * distance, unit.z * distance),
         first,
@@ -1359,19 +1352,19 @@ fn materialize(
         let point = vertex.point.get();
         vertices.push(SubdVertex::from_parts(
             FinitePoint3::from_coordinates(
-                crate::wire::scaled_coordinate(point.x, scale).map_err(|unscaled| {
+                crate::settings::scaled_coordinate(point.x, scale).map_err(|unscaled| {
                     unscaled.charge(malformed(
                         vertex.base.source_offset,
                         "scaled SubD vertex is invalid",
                     ))
                 })?,
-                crate::wire::scaled_coordinate(point.y, scale).map_err(|unscaled| {
+                crate::settings::scaled_coordinate(point.y, scale).map_err(|unscaled| {
                     unscaled.charge(malformed(
                         vertex.base.source_offset,
                         "scaled SubD vertex is invalid",
                     ))
                 })?,
-                crate::wire::scaled_coordinate(point.z, scale).map_err(|unscaled| {
+                crate::settings::scaled_coordinate(point.z, scale).map_err(|unscaled| {
                     unscaled.charge(malformed(
                         vertex.base.source_offset,
                         "scaled SubD vertex is invalid",

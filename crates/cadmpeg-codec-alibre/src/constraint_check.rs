@@ -4,7 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::history::{Constraint, Curve, PointRole, Primitive, SketchAxis, SketchPoint, Vec2};
+use crate::frame::Vec2;
+use crate::sketch::{Constraint, Curve, PointRole, Primitive, SketchAxis, SketchPoint};
 
 const HOLDS_WITHIN_MM: f64 = 1e-5;
 

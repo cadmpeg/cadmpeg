@@ -157,7 +157,7 @@ fn assert_untyped(out: &AsmBrep, form_has_no_cache: bool) {
             cache
                 .cache_fit_tolerance()
                 .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
-            Some(0.125 * crate::nurbs::reader::LEN_TO_MM)
+            Some(0.125 * crate::units::LEN_TO_MM)
         );
         assert_eq!(out.procedural_surfaces.len(), 1);
         assert_eq!(

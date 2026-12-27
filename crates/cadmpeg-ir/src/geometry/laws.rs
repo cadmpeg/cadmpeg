@@ -88,7 +88,15 @@ pub(super) const LAW_FORMULA_NOT_FINITE: &str = "law formula constants must be f
 pub(super) const LAW_EXPRESSION_DEPTH_LIMIT: usize = 64;
 
 /// Complete recursive construction stored by a native law spline surface.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+    cadmpeg_derive::New,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 #[serde(bound(

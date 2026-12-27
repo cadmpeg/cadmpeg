@@ -20,23 +20,22 @@ use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::Tolerances;
 use serde::{Deserialize, Serialize};
 
-use crate::assembly::constraints::MM_PER_CM;
 use crate::loss::InventorLossCode;
 use crate::pmdc::{
     content_header, inventor_id, PmDcContentHeader, PmDcPairedReferenceList, PmDcReference,
 };
 use crate::reader::Cursor;
-use crate::record_identity::{push_identity, push_record, Located, RecordPayload};
-use crate::record_issue::{RecordIssue, RecordIssueFamily};
-use crate::rse::{RseInventory, SegmentKind, SegmentMetaState};
+use crate::record_identity::{Located, RecordPayload};
+use crate::record_issue::RecordIssue;
+use crate::units::MM_PER_CM;
 
 pub(crate) mod scope;
 
-use scope::{BrepSegmentName, BrepSegmentRole, ParameterScope, ParameterScopes};
+use scope::{BrepSegmentName, ParameterScope, ParameterScopes};
 
-const EXPRESSION_FUNCTION_TYPE: [u8; 16] = expression_id(0xf8a7_7a03);
-const EXPRESSION_VALUE_TYPE: [u8; 16] = expression_id(0xf8a7_7a04);
-const EXPRESSION_REFERENCE_TYPE: [u8; 16] = expression_id(0xf8a7_7a05);
+pub(crate) const EXPRESSION_FUNCTION_TYPE: [u8; 16] = expression_id(0xf8a7_7a03);
+pub(crate) const EXPRESSION_VALUE_TYPE: [u8; 16] = expression_id(0xf8a7_7a04);
+pub(crate) const EXPRESSION_REFERENCE_TYPE: [u8; 16] = expression_id(0xf8a7_7a05);
 const EXPRESSION_ADD_TYPE: [u8; 16] = expression_id(0xf8a7_7a06);
 const EXPRESSION_SUBTRACT_TYPE: [u8; 16] = expression_id(0xf8a7_7a07);
 const EXPRESSION_MULTIPLY_TYPE: [u8; 16] = expression_id(0xf8a7_7a08);
@@ -45,7 +44,7 @@ const EXPRESSION_MODULO_TYPE: [u8; 16] = expression_id(0xf8a7_7a0a);
 const EXPRESSION_POWER_TYPE: [u8; 16] = expression_id(0xf8a7_7a0b);
 const EXPRESSION_NEGATE_TYPE: [u8; 16] = expression_id(0xf8a7_7a0c);
 const EXPRESSION_PARENTHESES_TYPE: [u8; 16] = expression_id(0xf8a7_7a0d);
-const UNIT_TYPE: [u8; 16] = expression_id(0xf8a7_79fd);
+pub(crate) const UNIT_TYPE: [u8; 16] = expression_id(0xf8a7_79fd);
 
 /// Builds an expression or unit type identifier from the `time_low` field of
 /// its GUID.
@@ -188,22 +187,7 @@ pub(crate) struct DesignInventory {
     pub(crate) brep_segments: Vec<BrepSegmentName>,
     pub(crate) issues: Vec<RecordIssue>,
     pub(crate) opaque_base_units: HashMap<(String, u32), [u8; 16]>,
-    pub(crate) assembly: AssemblyDesignRecords,
     pub(crate) display_units: DocumentDisplayUnits,
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct AssemblyDesignRecords {
-    pub(crate) labels: Vec<crate::feature::PmDcFeatureLabel>,
-    pub(crate) work_planes: Vec<crate::feature::PmDcWorkPlane>,
-    pub(crate) work_axes: Vec<crate::feature::PmDcFeatureProperty>,
-    pub(crate) work_points: Vec<crate::feature::PmDcFeatureProperty>,
-    pub(crate) roots: Vec<crate::record_identity::RecordIdentity>,
-    pub(crate) end_markers: Vec<crate::record_identity::RecordIdentity>,
-    pub(crate) tables: Vec<scope::PmDcParameterTable>,
-    pub(crate) face_placements: Vec<crate::sketch::FacePlacement>,
-    pub(crate) feature_items: Vec<Located<crate::assembly::features::FeatureItemPayload>>,
-    pub(crate) feature_item_records: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -453,318 +437,6 @@ pub(crate) enum PmDcUnitDimension {
     Dimensionless,
 }
 
-pub(crate) fn inventory(
-    ctx: &DecodeContext<'_>,
-    document: &RseInventory<'_>,
-) -> Result<DesignInventory, CodecError> {
-    let mut inventory = DesignInventory {
-        parameters: Vec::new(),
-        expressions: Vec::new(),
-        units: Vec::new(),
-        parameter_tables: Vec::new(),
-        model_roots: Vec::new(),
-        brep_segments: Vec::new(),
-        issues: Vec::new(),
-        opaque_base_units: std::collections::HashMap::default(),
-        assembly: AssemblyDesignRecords::default(),
-        display_units: DocumentDisplayUnits::default(),
-    };
-    for segment in &document.segments {
-        let role = match segment.kind {
-            SegmentKind::PmBRep => BrepSegmentRole::Document,
-            SegmentKind::MbBRep => BrepSegmentRole::FlatPattern,
-            _ => continue,
-        };
-        let SegmentMetaState::Parsed(meta) = &segment.meta else {
-            continue;
-        };
-        inventory.brep_segments.push(BrepSegmentName {
-            display_name: meta.display_name.clone(),
-            role,
-        });
-    }
-    for segment in &document.segments {
-        if !matches!(segment.kind, SegmentKind::PmDc | SegmentKind::AmDc) {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
-        for record in &table.records {
-            let result = if record.type_id == PARAMETER_FULL_TYPE {
-                parse_parameter(ctx, record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.parameters,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc parameter record",
-                    )
-                })
-            } else if let Some(operation) = binary_operation(record.type_id) {
-                parse_binary_expression(record.payload, version, operation).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.expressions,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc expression record",
-                    )
-                })
-            } else if record.type_id == EXPRESSION_FUNCTION_TYPE {
-                parse_function_expression(record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.expressions,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc expression record",
-                    )
-                })
-            } else if let Some(operation) = unary_operation(record.type_id) {
-                parse_unary_expression(record.payload, version, operation).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.expressions,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc expression record",
-                    )
-                })
-            } else if record.type_id == scope::PARAMETER_TABLE_TYPE
-                && segment.kind == SegmentKind::PmDc
-            {
-                scope::parse_parameter_table(ctx, record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.parameter_tables,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc parameter table record",
-                    )
-                })
-            } else if record.type_id == scope::MODEL_ROOT_TYPE && segment.kind == SegmentKind::PmDc
-            {
-                scope::parse_model_root(ctx, record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.model_roots,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc model root record",
-                    )
-                })
-            } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == crate::feature::FEATURE_LABEL_TYPE
-            {
-                crate::feature::parse_label(ctx, record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.assembly.labels,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor AmDc feature label record",
-                    )
-                })
-            } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == crate::feature::WORK_PLANE_TYPE
-            {
-                crate::feature::parse_work_plane(record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.assembly.work_planes,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor AmDc work plane record",
-                    )
-                })
-            } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == crate::feature::WORK_AXIS_TYPE
-            {
-                crate::feature::parse_work_axis(ctx, record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.assembly.work_axes,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor AmDc work axis record",
-                    )
-                })
-            } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == crate::feature::WORK_POINT_TYPE
-            {
-                crate::feature::parse_work_point(ctx, record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.assembly.work_points,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor AmDc work point record",
-                    )
-                })
-            } else if segment.kind == SegmentKind::AmDc && record.type_id == ASSEMBLY_ROOT_TYPE {
-                push_identity(
-                    ctx,
-                    &mut inventory.assembly.roots,
-                    record.type_id,
-                    segment.pair.token.key(),
-                    record.ordinal,
-                    "admit Inventor AmDc browser root record",
-                )
-            } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == ASSEMBLY_END_MARKER_TYPE
-            {
-                push_identity(
-                    ctx,
-                    &mut inventory.assembly.end_markers,
-                    record.type_id,
-                    segment.pair.token.key(),
-                    record.ordinal,
-                    "admit Inventor AmDc end marker record",
-                )
-            } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == ASSEMBLY_FEATURE_ITEM_TYPE
-            {
-                inventory.assembly.feature_item_records += 1;
-                crate::assembly::features::parse_feature_item(record.payload, version).and_then(
-                    |value| {
-                        push_record(
-                            ctx,
-                            &mut inventory.assembly.feature_items,
-                            value,
-                            record.type_id,
-                            segment.pair.token.key(),
-                            record.ordinal,
-                            "admit Inventor AmDc feature item record",
-                        )
-                    },
-                )
-            } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == scope::PARAMETER_TABLE_TYPE
-            {
-                scope::parse_parameter_table(ctx, record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.assembly.tables,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor AmDc parameter table node record",
-                    )
-                })
-            } else if segment.kind == SegmentKind::AmDc
-                && record.type_id == crate::sketch::FACE_PLACEMENT_TYPE
-            {
-                crate::sketch::parse_face_placement(record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.assembly.face_placements,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor AmDc face placement record",
-                    )
-                })
-            } else if record.type_id == EXPRESSION_VALUE_TYPE {
-                parse_value_expression(record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.expressions,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc expression record",
-                    )
-                })
-            } else if record.type_id == EXPRESSION_REFERENCE_TYPE {
-                parse_reference_expression(record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.expressions,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc expression record",
-                    )
-                })
-            } else if record.type_id == UNIT_TYPE {
-                parse_unit_definition(record.payload, version).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.units,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc unit record",
-                    )
-                })
-            } else if let Some((dimension, scale)) = base_unit(record.type_id) {
-                parse_base_unit(record.payload, version, dimension, scale).and_then(|value| {
-                    push_record(
-                        ctx,
-                        &mut inventory.units,
-                        value,
-                        record.type_id,
-                        segment.pair.token.key(),
-                        record.ordinal,
-                        "admit Inventor PmDc unit record",
-                    )
-                })
-            } else {
-                if has_unscaled_base_unit_layout(record.payload) {
-                    inventory.opaque_base_units.insert(
-                        (segment.pair.token.key().to_string(), record.ordinal),
-                        record.type_id,
-                    );
-                }
-                continue;
-            };
-            if let Err(error) = result {
-                RecordIssue::admit(
-                    ctx,
-                    &mut inventory.issues,
-                    RecordIssueFamily::Design {
-                        type_id: crate::record_identity::RecordTypeId::from_bytes(record.type_id),
-                    },
-                    segment.pair.token.key(),
-                    record.ordinal,
-                    "admit Inventor PmDc design issue",
-                    error,
-                )?;
-            }
-        }
-    }
-    Ok(inventory)
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ParameterValue {
     Length(Length),
@@ -838,17 +510,17 @@ pub(crate) fn bounded_expression_loss(bounded: usize) -> Option<LossNote> {
     })
 }
 
-pub(crate) fn parameter_scopes(inventory: &DesignInventory) -> Result<ParameterScopes, CodecError> {
+pub(crate) fn parameter_scopes(
+    inventory: &DesignInventory,
+    assembly_roots: &[crate::record_identity::RecordIdentity],
+    assembly_tables: &[scope::PmDcParameterTable],
+) -> Result<ParameterScopes, CodecError> {
     let mut scopes = scope::resolve_scopes(
         &inventory.model_roots,
         &inventory.parameter_tables,
         &inventory.brep_segments,
     )?;
-    scope::resolve_assembly_scopes(
-        &inventory.assembly.roots,
-        &inventory.assembly.tables,
-        &mut scopes,
-    );
+    scope::resolve_assembly_scopes(assembly_roots, assembly_tables, &mut scopes);
     Ok(scopes)
 }
 
@@ -1062,7 +734,7 @@ fn opaque_literal_formula(
     opaque.get(&(token.to_owned(), base_ordinal)).copied()
 }
 
-fn has_unscaled_base_unit_layout(source: View<'_>) -> bool {
+pub(crate) fn has_unscaled_base_unit_layout(source: View<'_>) -> bool {
     let mut cursor = Cursor::new(source);
     let parsed = (|| {
         cursor.u32("base-unit header value")?;
@@ -1655,7 +1327,7 @@ fn admit_cached_expression_depth(
     admit_cached_expression_depth(ctx, remaining - 1)
 }
 
-fn parse_parameter(
+pub(crate) fn parse_parameter(
     ctx: &DecodeContext<'_>,
     source: View<'_>,
     version: u8,
@@ -1710,7 +1382,7 @@ fn parse_expression(
     })
 }
 
-fn parse_value_expression(
+pub(crate) fn parse_value_expression(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcExpressionPayload, CodecError> {
@@ -1730,7 +1402,7 @@ fn parse_value_expression(
     })
 }
 
-fn parse_reference_expression(
+pub(crate) fn parse_reference_expression(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcExpressionPayload, CodecError> {
@@ -1745,7 +1417,7 @@ fn parse_reference_expression(
     )
 }
 
-fn parse_unary_expression(
+pub(crate) fn parse_unary_expression(
     source: View<'_>,
     version: u8,
     operation: PmDcUnaryOperation,
@@ -1756,7 +1428,7 @@ fn parse_unary_expression(
     })
 }
 
-fn parse_function_expression(
+pub(crate) fn parse_function_expression(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcExpressionPayload, CodecError> {
@@ -1779,7 +1451,7 @@ const fn formula_function(function: u32) -> Option<Function> {
     }
 }
 
-fn parse_binary_expression(
+pub(crate) fn parse_binary_expression(
     source: View<'_>,
     version: u8,
     operation: PmDcBinaryOperation,
@@ -1795,7 +1467,10 @@ fn parse_binary_expression(
     })
 }
 
-fn parse_unit_definition(source: View<'_>, version: u8) -> Result<PmDcUnitPayload, CodecError> {
+pub(crate) fn parse_unit_definition(
+    source: View<'_>,
+    version: u8,
+) -> Result<PmDcUnitPayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header_value = cursor.u32("unit header value")?;
     let header_id = cursor.u16("unit header id")?;
@@ -1817,7 +1492,7 @@ fn parse_unit_definition(source: View<'_>, version: u8) -> Result<PmDcUnitPayloa
     })
 }
 
-fn parse_base_unit(
+pub(crate) fn parse_base_unit(
     source: View<'_>,
     version: u8,
     dimension: PmDcUnitDimension,
@@ -1855,12 +1530,12 @@ fn parse_base_unit(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum BaseUnitScale {
+pub(crate) enum BaseUnitScale {
     TypeId(&'static str, f64),
     Magnitude,
 }
 
-fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUnitScale)> {
+pub(crate) fn base_unit(type_id: [u8; 16]) -> Option<(PmDcUnitDimension, BaseUnitScale)> {
     match type_id {
         MILLIMETRE_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::TypeId("mm", 0.1))),
         METRE_TYPE => Some((PmDcUnitDimension::Length, BaseUnitScale::Magnitude)),
@@ -1902,7 +1577,7 @@ const fn unary_prefix(operation: PmDcUnaryOperation) -> &'static str {
     }
 }
 
-fn unary_operation(type_id: [u8; 16]) -> Option<PmDcUnaryOperation> {
+pub(crate) fn unary_operation(type_id: [u8; 16]) -> Option<PmDcUnaryOperation> {
     match type_id {
         EXPRESSION_NEGATE_TYPE => Some(PmDcUnaryOperation::Negate),
         EXPRESSION_PARENTHESES_TYPE => Some(PmDcUnaryOperation::Parentheses),
@@ -1910,7 +1585,7 @@ fn unary_operation(type_id: [u8; 16]) -> Option<PmDcUnaryOperation> {
     }
 }
 
-fn binary_operation(type_id: [u8; 16]) -> Option<PmDcBinaryOperation> {
+pub(crate) fn binary_operation(type_id: [u8; 16]) -> Option<PmDcBinaryOperation> {
     match type_id {
         EXPRESSION_ADD_TYPE => Some(PmDcBinaryOperation::Add),
         EXPRESSION_SUBTRACT_TYPE => Some(PmDcBinaryOperation::Subtract),
@@ -2061,19 +1736,14 @@ mod tests {
     use super::ParameterValue;
     use super::Tolerances;
     use super::{
-        bounded_expression_loss, inventory, metre_unit, project_parameters,
-        ratio_parameter_records, scope, DesignInventory, DocumentDisplayUnits, ExpressionRenderer,
-        ExpressionShape, PmDcBinaryOperation, PmDcExpressionKind, PmDcExpressionPayload,
-        PmDcParameterPayload, PmDcUnaryOperation, PmDcUnitDimension, PmDcUnitKind, PmDcUnitPayload,
-        ReadParameter, EXPRESSION_REFERENCE_TYPE, MAX_EXPRESSION_TEXT_BYTES,
+        bounded_expression_loss, metre_unit, project_parameters, DesignInventory,
+        DocumentDisplayUnits, ExpressionRenderer, ExpressionShape, PmDcBinaryOperation,
+        PmDcExpressionKind, PmDcExpressionPayload, PmDcParameterPayload, PmDcUnaryOperation,
+        PmDcUnitDimension, PmDcUnitKind, PmDcUnitPayload, ReadParameter, MAX_EXPRESSION_TEXT_BYTES,
     };
     use crate::loss::InventorLossCode;
     use crate::pmdc::{PmDcContentHeader, PmDcPairedReferenceList, PmDcReference};
     use crate::record_identity::Located;
-    use crate::rse::SegmentKind;
-    use crate::test_support::test_fixtures::assert_issue_refused_before_push;
-    use crate::test_support::test_fixtures::with_first_record;
-    use crate::test_support::test_fixtures::{primary_envelope_fixture_with, EnvelopeDeclarations};
     use cadmpeg_core::decode::DecodeContext;
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
     use cadmpeg_core::serde_erase::json;
@@ -2087,90 +1757,6 @@ mod tests {
 
     fn real(value: f64) -> FiniteReal {
         FiniteReal::new(value).expect("finite test scalar")
-    }
-
-    fn inventory_with_record(
-        type_id: [u8; 16],
-        payload: &[u8],
-        policy: DecodePolicy,
-    ) -> Result<DesignInventory, CodecError> {
-        inventory_with_record_in_segment(
-            SegmentKind::PmDc,
-            type_id,
-            payload,
-            policy,
-            EnvelopeDeclarations::default(),
-        )
-    }
-
-    fn inventory_with_record_in_segment(
-        kind: SegmentKind,
-        type_id: [u8; 16],
-        payload: &[u8],
-        policy: DecodePolicy,
-        declarations: EnvelopeDeclarations,
-    ) -> Result<DesignInventory, CodecError> {
-        with_first_record(
-            &primary_envelope_fixture_with(declarations),
-            type_id,
-            payload,
-            policy,
-            |segment| segment.kind = kind,
-            inventory,
-        )
-    }
-
-    #[test]
-    fn amdc_segment_reads_its_table_nodes_and_no_model_root() {
-        let records = ratio_parameter_records();
-        let table = &records[5];
-        assert_eq!(table.0, scope::PARAMETER_TABLE_TYPE);
-        let root = &records[4];
-        assert_eq!(root.0, scope::MODEL_ROOT_TYPE);
-        let amdc = inventory_with_record_in_segment(
-            SegmentKind::AmDc,
-            table.0,
-            &table.1,
-            DecodePolicy::service(),
-            EnvelopeDeclarations::default(),
-        )
-        .expect("assembly segment reads its table node");
-        assert_eq!(amdc.assembly.tables.len(), 1);
-        assert!(amdc.parameter_tables.is_empty());
-        assert!(amdc.model_roots.is_empty());
-        assert!(amdc.issues.is_empty());
-        let amdc = inventory_with_record_in_segment(
-            SegmentKind::AmDc,
-            root.0,
-            &root.1,
-            DecodePolicy::service(),
-            EnvelopeDeclarations::default(),
-        )
-        .expect("assembly segment skips the model-root record");
-        assert!(amdc.assembly.tables.is_empty());
-        assert!(amdc.assembly.roots.is_empty());
-        assert!(amdc.parameter_tables.is_empty());
-        assert!(amdc.model_roots.is_empty());
-        assert!(amdc.issues.is_empty());
-        let pmdc = inventory_with_record_in_segment(
-            SegmentKind::PmDc,
-            table.0,
-            &table.1,
-            DecodePolicy::service(),
-            EnvelopeDeclarations::default(),
-        )
-        .expect("part segment reads the record");
-        assert!(!pmdc.parameter_tables.is_empty());
-        assert!(pmdc.assembly.tables.is_empty());
-        assert!(pmdc.issues.is_empty());
-    }
-
-    #[test]
-    fn pmdc_design_issue_refuses_entity_limit_before_push() {
-        assert_issue_refused_before_push("admit Inventor PmDc design issue", |policy| {
-            inventory_with_record(EXPRESSION_REFERENCE_TYPE, &[], policy)
-                .map(|found| found.issues.len())
-        });
     }
 
     #[test]
@@ -2410,7 +1996,6 @@ mod tests {
             brep_segments: Vec::new(),
             issues: Vec::new(),
             opaque_base_units: std::collections::HashMap::default(),
-            assembly: crate::design::AssemblyDesignRecords::default(),
             display_units: DocumentDisplayUnits::default(),
         };
         let scopes = document_scopes(&[("width", 3), ("height", 5)]);
@@ -2541,7 +2126,6 @@ mod tests {
             brep_segments: Vec::new(),
             issues: Vec::new(),
             opaque_base_units: std::collections::HashMap::default(),
-            assembly: crate::design::AssemblyDesignRecords::default(),
             display_units: DocumentDisplayUnits::default(),
         }
     }
@@ -3050,7 +2634,6 @@ mod tests {
             brep_segments: Vec::new(),
             issues: Vec::new(),
             opaque_base_units: std::collections::HashMap::default(),
-            assembly: crate::design::AssemblyDesignRecords::default(),
             display_units: DocumentDisplayUnits::default(),
         }
     }

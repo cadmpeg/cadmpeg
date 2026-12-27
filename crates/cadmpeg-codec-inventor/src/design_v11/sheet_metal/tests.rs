@@ -78,7 +78,7 @@ fn sheet_metal_style_states_literal_thickness_radius_and_k() {
     let rule = &rules[0];
     assert_eq!(
         rule.id.as_str(),
-        crate::feature::history_feature_id(&style.identity)
+        crate::record_identity::history_feature_id(&style.identity)
             .expect("identity")
             .as_str()
     );

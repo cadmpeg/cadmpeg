@@ -18,8 +18,8 @@ use super::super::feature_history::dimensions::feature_dimension_table_complete;
 use super::super::feature_history::round::unique_surface_parameter_record;
 use super::super::sketch::equations_coordinate::approximately_equal;
 use super::super::sweep::planes::unique_available_positional_cylinder_frame_records;
-use super::super::uniqueness::exactly_one;
 use super::patches::{envelope_scale, PatchRanges};
+use crate::uniqueness::exactly_one;
 
 const EPS_RADIUS_AGREEMENT: f64 = 1.0e-9;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;

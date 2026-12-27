@@ -50,6 +50,8 @@ const CACHE_FORMAT: &str = "solidcraft-model-cache/10";
 pub(crate) struct Outcome<'a> {
     pub(crate) bodies: usize,
     pub(crate) losses: Vec<LossNote>,
+    /// The losses of the `appearances` section, where the bodies were read.
+    pub(crate) looks: Option<Vec<LossNote>>,
     /// The classes of the cache content that no neutral record states.
     pub(crate) unread: BTreeSet<ArenaClass>,
     pub(crate) outputs: BTreeMap<u64, Vec<BodyId>>,
@@ -354,9 +356,7 @@ pub(crate) fn decode<'a>(
         }
     }
     let mut look_annotations = AnnotationBuilder::new();
-    outcome
-        .losses
-        .extend(looks.finish(ctx, ir, &mut look_annotations)?);
+    outcome.looks = Some(looks.finish(ctx, ir, &mut look_annotations)?);
     annotations.append(look_annotations.build())?;
     if !undecoded.is_empty() {
         outcome.unread.insert(ArenaClass::Model);

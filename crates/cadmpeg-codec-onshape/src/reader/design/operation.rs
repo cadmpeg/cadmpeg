@@ -960,25 +960,23 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
             "secondDirectionDraftPullDirection",
         ]);
     }
-    let start_draft = if symmetric && matches!(span, Span::Between { .. }) {
-        end_draft.clone()
-    } else {
-        second_draft
-            .then(|| {
-                draft_angle(
-                    "secondDirectionDraftAngle",
-                    "AgainstDraftAngle",
-                    source.flag("secondDirectionDraftPullDirection")?,
-                )
-            })
-            .transpose()?
-    };
-    let draft = (start_draft.is_some() || end_draft.is_some()).then_some(ExtrudeDraft {
-        end: end_draft,
-        start: start_draft,
-        neutral: Some(DraftNeutral::Origin),
-        holes: None,
-    });
+    let start_draft = second_draft
+        .then(|| {
+            draft_angle(
+                "secondDirectionDraftAngle",
+                "AgainstDraftAngle",
+                source.flag("secondDirectionDraftPullDirection")?,
+            )
+        })
+        .transpose()?;
+    let draft = ExtrudeDraft::for_span(
+        Some(&span),
+        end_draft,
+        start_draft,
+        symmetric,
+        Some(DraftNeutral::Origin),
+        None,
+    );
     Ok(FeatureOperation::Extrude(Box::new(Extrude {
         profile,
         loops: None,

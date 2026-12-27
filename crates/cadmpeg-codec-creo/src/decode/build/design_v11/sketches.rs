@@ -52,8 +52,8 @@ use crate::decode::sketch_ids::{
     feature_definition_has_sketch_design, model_sketch_id, section_owner_feature_id,
     sketch_feature_id,
 };
-use crate::decode::uniqueness::exactly_one;
 use crate::loss::CreoLossCode;
+use crate::uniqueness::exactly_one;
 
 const SKETCH_POINT: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "model", "sketch_point");

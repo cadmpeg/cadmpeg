@@ -30,6 +30,22 @@ fn section(
     sizes: &[(RadiusForm, &str, Option<WalkedEntity>)],
     others: &str,
 ) -> (FilletSection, bool) {
+    let edge = Some(WalkedEntity::Edge(vec![side(1), side(2)]));
+    let lists = [vec![edge], vec![], vec![], vec![], vec![None]];
+    let (set, assumed) = set(class, sizes, others, lists.to_vec());
+    let FilletSet::Edges { section, .. } = set else {
+        panic!("a set of edges")
+    };
+    (section, assumed)
+}
+
+/// The one set of [`section`] for an object that holds `lists`.
+fn set(
+    class: &str,
+    sizes: &[(RadiusForm, &str, Option<WalkedEntity>)],
+    others: &str,
+    lists: Vec<Vec<Option<WalkedEntity>>>,
+) -> (FilletSet, bool) {
     let keywords = format!(
         r#"<Keywords Name="Part"><Feature Name="Boss" id="42"/><Feature Name="Rib" id="43"/><Feature Name="Fillet1" id="44"><Dimension Name="D1">10mm</Dimension><Dimension Name="D2">15mm</Dimension>{others}</Feature></Keywords>"#
     );
@@ -53,8 +69,7 @@ fn section(
         edge: edge.clone(),
     });
     exact.insert_edge_radii(&lane.id, radii.collect());
-    let edge = Some(WalkedEntity::Edge(vec![side(1), side(2)]));
-    let lists = [vec![edge], vec![], vec![], vec![], vec![None]].into_iter();
+    let lists = lists.into_iter();
     let lists = lists.map(|members| WalkedList { at, members });
     exact.insert_fillet_lists(&lane.id, lists.collect());
     let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
@@ -64,12 +79,12 @@ fn section(
     let Operation::Fillet(fillet) = &feature.definition.operation else {
         panic!("expected a fillet")
     };
-    let [FilletSet::Edges { section, .. }] = &fillet.sets[..] else {
-        panic!("one set of edges")
+    let [set] = &fillet.sets[..] else {
+        panic!("one set")
     };
     let code = SldprtLossCode::DesignFilletDistanceSideAssumed.kind();
     let assumed = typed.operations.iter().any(|note| note.code == code);
-    (section.clone(), assumed)
+    (set.clone(), assumed)
 }
 
 #[test]
@@ -205,4 +220,19 @@ fn an_end_of_an_edge_is_a_vertex_of_the_later_feature() {
     ] {
         assert_eq!(makers(sizes), later);
     }
+}
+
+#[test]
+fn a_face_fillet_of_two_lengths_has_a_distance_on_each_side() {
+    let face = |local| Some(WalkedEntity::Face(side(local)));
+    let lists = vec![vec![face(1)], vec![face(2)], vec![]];
+    let (set, assumed) = set("Fillet_c", &[], "", lists);
+    assert!(assumed);
+    let FilletSet::Faces { section, .. } = set else {
+        panic!("a face fillet")
+    };
+    let Some(FilletSize::Offsets { first, second }) = section.size else {
+        panic!("two distances")
+    };
+    assert!(first.is_some() && second.is_some() && first != second);
 }

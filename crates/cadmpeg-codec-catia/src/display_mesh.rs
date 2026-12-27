@@ -19,15 +19,18 @@ use cadmpeg_ir::topology::owners::BodyOwners;
 
 use crate::face_family::{FaceFamilies, FaceFamily, FaceGroup};
 use crate::families::standard::fbb::{parse_edge_tables, parse_trim_chain, parse_vertex_table};
-use crate::families::standard::point_run::{self, parse_count, Plane};
-use crate::families::standard::topology::{EdgeRow, TrimRecord};
-use crate::families::standard::trim_packet::{handle_width, read_handle};
+use crate::families::standard::point_run;
+use crate::families::standard::point_run::Plane;
+use crate::families::standard::topology::EdgeRow;
 use crate::grouped_mesh::{grouped_mesh, GroupedMesh, MeshPacket};
 use crate::layout::fbb_face_row;
 use crate::loss::CatiaLossCode;
+use crate::trim_packet::TrimRecord;
+use crate::trim_packet::{handle_width, read_handle};
 use crate::visualization_table::{
     coordinate, CoordinateTables, VisualizationTable, VisualizationTables,
 };
+use crate::wire::bytes::parse_count;
 
 struct FaceRun {
     face_start: usize,

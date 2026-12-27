@@ -49,7 +49,7 @@ pub(crate) fn decode(
     let mut design_bodies = Vec::new();
     let mut stored_resolutions = std::collections::BTreeMap::new();
     let root = container::DocStreams::root(&snapshot);
-    let drawing = crate::drawing::is_drawing(ctx, &root)?;
+    let drawing = crate::container::is_drawing(ctx, &root)?;
     if !ctx.container_only() && drawing {
         crate::drawing::project(ctx, &root, &mut ir, &mut body.losses)?;
         ir.state_root_definition(ctx, root_definition(), ExternalDocument::default())?;

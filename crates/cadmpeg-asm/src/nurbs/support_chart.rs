@@ -8,9 +8,9 @@
 //! the neutral chart of [`cadmpeg_ir::geometry::SurfaceGeometry`].
 
 use crate::analytic::cone_axis_reversed;
-use crate::nurbs::reader::LEN_TO_MM;
 use crate::nurbs::toks::Cur;
 use crate::sab::Token;
+use crate::units::LEN_TO_MM;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
 

@@ -3,7 +3,7 @@
 
 use super::generator::{chart_paths, shared_generator, CylinderPatch};
 use crate::container::ContainerScan;
-use crate::decode::source_carriers::{SourceUnitCarriers, SurfaceRecord};
+use crate::decode::source_carriers::{CarrierRecord, SourceUnitCarriers};
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::{
     document::CadIr,
@@ -64,7 +64,7 @@ pub(in crate::decode) fn transfer_active_boundary_planes(
             annotations,
             id,
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(geometry)),
-            SurfaceRecord {
+            CarrierRecord {
                 section: "ActDatums",
                 offset: plane.row.offset,
                 tag: "active_boundary_plane_chart",
@@ -120,7 +120,7 @@ fn boundary_frame(
     {
         return None;
     }
-    crate::decode::uniqueness::exactly_one(
+    crate::uniqueness::exactly_one(
         scan.planes
             .datum_cylinders
             .iter()
@@ -292,7 +292,7 @@ pub(in crate::decode) fn generator_carrier(
     row: &crate::curve::CurveTopologyRow,
     points: [[f64; 3]; 2],
 ) -> Option<Result<cadmpeg_ir::geometry::CurveGeometry, &'static str>> {
-    let record = crate::decode::uniqueness::exactly_one(
+    let record = crate::uniqueness::exactly_one(
         scan.curves
             .parameters
             .iter()
@@ -333,18 +333,10 @@ pub(in crate::decode) fn native_solid_contains_feature(
         .into_iter()
         .filter(|row| row.feature_id == feature_id)
         .any(|row| {
-            let Some(face) =
-                crate::decode::uniqueness::exactly_one(ir.geometry.faces.iter().filter(|face| {
-                    crate::identity::matches_numbered_identity(
-                        face.id.as_str(),
-                        "creo:visibgeom:face#",
-                        row.id,
-                    )
-                }))
-            else {
+            let Some(face) = crate::decode::source_carriers::visible_face(ir, row.id) else {
                 return false;
             };
-            let Some(shell) = crate::decode::uniqueness::exactly_one(
+            let Some(shell) = crate::uniqueness::exactly_one(
                 ir.geometry
                     .shells
                     .iter()
@@ -352,7 +344,7 @@ pub(in crate::decode) fn native_solid_contains_feature(
             ) else {
                 return false;
             };
-            let Some(region) = crate::decode::uniqueness::exactly_one(
+            let Some(region) = crate::uniqueness::exactly_one(
                 ir.geometry
                     .regions
                     .iter()
@@ -360,7 +352,7 @@ pub(in crate::decode) fn native_solid_contains_feature(
             ) else {
                 return false;
             };
-            let Some(body) = crate::decode::uniqueness::exactly_one(
+            let Some(body) = crate::uniqueness::exactly_one(
                 ir.geometry
                     .bodies
                     .iter()
