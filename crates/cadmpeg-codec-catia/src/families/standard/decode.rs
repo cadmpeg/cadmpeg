@@ -123,6 +123,7 @@ const ANALYTIC_CURVE_ENDPOINT_TOLERANCE: f64 = 2e-3;
 const SUPPORT_AGREEMENT_TOLERANCE: f64 = EPS_STANDARD_DECODE_COARSE_GEOMETRY;
 const STANDARD_FACE_BOUNDS_TOLERANCE: f64 = 2e-3;
 const PLANE_AXIS_PARALLEL_MIN_COSINE: f64 = 0.999;
+const PLANE_OFFSET_AGREEMENT_MM: f64 = 0.05;
 const NURBS_SURFACE_MEMBERSHIP_TOLERANCE: f64 = 2e-3;
 
 const STANDARD_FILE_LOSSES: [CatiaLossCode; 4] = [
@@ -1871,17 +1872,15 @@ fn try_decode_standard_populations<'a>(
         )? {
             decoded.push(output);
         } else {
-            refusal.push_solver(
-                CatiaLossCode::TopologyFbbRowsWithheld,
+            refusal.extend([CatiaLossCode::TopologyFbbRowsWithheld.note(
                 "A damaged standard population was withheld while other decoded populations were retained.",
-            );
+            )]);
         }
     }
-    if decoded.is_empty() {
-        return Ok(None);
-    }
     let mut outputs_iter = decoded.into_iter();
-    let mut merged = outputs_iter.next()?;
+    let Some(mut merged) = outputs_iter.next() else {
+        return Ok(None);
+    };
     let outputs: Vec<_> = outputs_iter.collect();
     let attached_topology_count = std::iter::once(&merged)
         .chain(outputs.iter())
@@ -1961,10 +1960,9 @@ fn try_decode_standard_populations<'a>(
             })
             .map_err(CodecError::from);
         if readable(rewritten)?.is_none() {
-            refusal.push_solver(
-                CatiaLossCode::TopologyFbbRowsWithheld,
+            refusal.extend([CatiaLossCode::TopologyFbbRowsWithheld.note(
                 "A standard population failed to merge and was withheld while other decoded populations were retained.",
-            );
+            )]);
             continue;
         }
         if let Err(error) = merge_standard_population_annotations(
@@ -2399,27 +2397,26 @@ fn try_decode_standard_population<'a>(
                 Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(ref approx))),
             ) = (journal_plane, &approx_plane)
             {
-                let chosen_is_approx = matches!(
-                    &selected,
-                    Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(p))) if p == approx
-                );
-                if chosen_is_approx {
-                    let axis_dot = jp.frame().axis().as_raw().dot(*approx.frame().axis().as_raw());
-                    let offset = jp
-                        .origin()
-                        .get()
-                        .vector_from(approx.origin().get())
-                        .dot(*approx.frame().axis().as_raw())
-                        .abs();
-                    refusal.push_solver(
-                        CatiaLossCode::GeometryUnresolvedCarriers,
-                        format!(
-                            "Journal plane for face carrier {:x} disagreed with the trim plane (|axis dot|={:.6}, offset={:.6} mm); kept the trim plane.",
-                            prefix.target,
-                            axis_dot.abs(),
-                            offset,
-                        ),
-                    );
+                let axis_dot = jp
+                    .frame()
+                    .axis()
+                    .as_raw()
+                    .dot(*approx.frame().axis().as_raw());
+                let offset = jp
+                    .origin()
+                    .get()
+                    .vector_from(approx.origin().get())
+                    .dot(*approx.frame().axis().as_raw())
+                    .abs();
+                if axis_dot.abs() < PLANE_AXIS_PARALLEL_MIN_COSINE
+                    || offset > PLANE_OFFSET_AGREEMENT_MM
+                {
+                    refusal.extend([CatiaLossCode::GeometryUnresolvedCarriers.note(format!(
+                        "Journal plane for face carrier {:x} disagreed with the trim plane (|axis dot|={:.6}, offset={:.6} mm); kept the trim plane.",
+                        prefix.target,
+                        axis_dot.abs(),
+                        offset,
+                    ))]);
                 }
             }
             selected
@@ -4430,7 +4427,6 @@ fn select_journal_or_trim_plane(
     else {
         return Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(*jp)));
     };
-    const PLANE_OFFSET_AGREEMENT_MM: f64 = 0.05;
     let jp_axis = *jp.frame().axis().as_raw();
     let approx_axis = *approx.frame().axis().as_raw();
     let axis_dot = jp_axis.dot(approx_axis);

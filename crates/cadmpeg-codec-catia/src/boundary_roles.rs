@@ -427,6 +427,7 @@ fn unwrap_angles(raw: &[f64]) -> (Vec<f64>, f64) {
 
 #[cfg(test)]
 mod tests {
+    use super::{outer_boundary, OuterBoundary};
     use crate::test_support::test_geometry;
     use cadmpeg_ir::geometry::SurfaceGeometry;
     use cadmpeg_ir::ids::LoopId;
