@@ -4,7 +4,8 @@
 use cadmpeg_ir::math::Point3;
 
 use super::super::write_transmit_stream;
-use super::{tooth_len, MESH};
+use super::tooth_len;
+use crate::records::node_type::MESH;
 use crate::records::PrimaryRecords;
 use crate::test_support::mesh::{mesh_body, profile, tetrahedron};
 use crate::xt::carrier::mesh;
