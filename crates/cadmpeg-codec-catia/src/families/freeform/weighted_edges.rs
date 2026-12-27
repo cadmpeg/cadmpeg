@@ -23,7 +23,9 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::{ParameterInterval, PcurveUse, Sense};
 use cadmpeg_ir::AnnotationBuilder;
 
-use super::{ConsolidatedCarrierChart, FamilyEntityAdmission};
+use super::ConsolidatedCarrierChart;
+use crate::admission::FamilyEntityAdmission;
+use crate::analytic::ChartMap;
 use crate::families::b2::records::{
     b2_cone_geometry, b2_cones_from_records, b2_cylinders_from_records, b2_edge_nodes_from_records,
     b2_sphere_geometry, b2_spheres_from_records, b2_tori_from_records, b2_torus_geometry,
@@ -365,7 +367,7 @@ fn resolve_support_surface_and_chart<'a>(
     support_ref: Option<AllocationReference>,
     face_surface: Option<(&'a cadmpeg_ir::ids::SurfaceId, &'a SolvedSurfaceGeometry)>,
     refusal: &mut crate::nurbs::LaneRefusals,
-) -> Option<(SolvedSurfaceGeometry, ConsolidatedCarrierChart<'a>, bool)> {
+) -> Option<(SolvedSurfaceGeometry, ConsolidatedCarrierChart, bool)> {
     if let Some(sref) = support_ref {
         if let Some(raw_support) = env.journal.resolve_reference(rep_index, sref) {
             let support_rec = env
@@ -452,9 +454,10 @@ fn resolve_support_surface_and_chart<'a>(
                         {
                             return Some((
                                 SolvedSurfaceGeometry::Cylinder(cyl),
-                                ConsolidatedCarrierChart::Cylinder {
-                                    radius: cyl.radius().get(),
-                                },
+                                ConsolidatedCarrierChart::Scaled(ChartMap::arc_lengths(
+                                    1.0,
+                                    [cyl.radius().get(), 1.0],
+                                )),
                                 false,
                             ));
                         }
@@ -463,7 +466,11 @@ fn resolve_support_surface_and_chart<'a>(
                 (ConsolidatedFamily::B, 0x29) => {
                     if let Some(cone) = env.cones.get(&support_rec.byte_offset()) {
                         if let SurfaceGeometry::Solved(solved) = b2_cone_geometry(cone) {
-                            return Some((solved, ConsolidatedCarrierChart::Cone { cone }, false));
+                            return Some((
+                                solved,
+                                ConsolidatedCarrierChart::Scaled(cone.chart()),
+                                false,
+                            ));
                         }
                     }
                 }
@@ -472,7 +479,7 @@ fn resolve_support_surface_and_chart<'a>(
                         if let SurfaceGeometry::Solved(solved) = b2_sphere_geometry(sphere) {
                             return Some((
                                 solved,
-                                ConsolidatedCarrierChart::Sphere { sphere },
+                                ConsolidatedCarrierChart::Scaled(sphere.chart()),
                                 false,
                             ));
                         }
@@ -483,7 +490,7 @@ fn resolve_support_surface_and_chart<'a>(
                         if let SurfaceGeometry::Solved(solved) = b2_torus_geometry(torus) {
                             return Some((
                                 solved,
-                                ConsolidatedCarrierChart::Torus { torus },
+                                ConsolidatedCarrierChart::Scaled(torus.chart()),
                                 false,
                             ));
                         }

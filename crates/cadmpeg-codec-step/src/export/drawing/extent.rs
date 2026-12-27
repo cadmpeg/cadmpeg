@@ -187,19 +187,22 @@ fn of_body(b: &Builder<'_>, id: &str, refusal: &mut Option<ResourceLimit>) -> Op
     let body = b.bodies.get(id).copied()?;
     let mut bounds = Bounds::EMPTY;
     let mut edges = HashSet::new();
-    for region in b.children.complete_body_regions(&body.id)? {
-        for shell in b.children.complete_shells(region)? {
-            let shell = b.shells.get(shell.as_str()).copied()?;
-            if shell.subds().next().is_some() {
-                return None;
-            }
-            edges.extend(shell.wire_edges().map(EdgeId::as_str));
-            for vertex in shell.free_vertices() {
-                vertex_bounds(b, vertex.as_str(), &mut bounds)?;
-            }
-            for face in b.children.complete_shell_faces(&shell.id)? {
-                face_bounds(b, face, &mut edges, &mut bounds)?;
-            }
+    for shell in b
+        .children
+        .complete_body_shells(&body.id)?
+        .into_iter()
+        .flatten()
+    {
+        let shell = b.shells.get(shell.as_str()).copied()?;
+        if shell.subds().next().is_some() {
+            return None;
+        }
+        edges.extend(shell.wire_edges().map(EdgeId::as_str));
+        for vertex in shell.free_vertices() {
+            vertex_bounds(b, vertex.as_str(), &mut bounds)?;
+        }
+        for face in b.children.stated_shell_faces(&shell.id) {
+            face_bounds(b, face, &mut edges, &mut bounds)?;
         }
     }
     for edge in edges {
@@ -222,7 +225,7 @@ fn face_bounds<'a>(
     edges: &mut HashSet<&'a str>,
     bounds: &mut Bounds,
 ) -> Option<()> {
-    let mut uses = HashMap::<&str, usize>::new();
+    let mut uses = HashMap::<&str, Option<()>>::new();
     for id in face.loops.stated() {
         let boundary = b.loops.get(id.as_str()).copied()?;
         for vertex in boundary.vertices() {
@@ -230,10 +233,10 @@ fn face_bounds<'a>(
         }
         for coedge in boundary.coedges() {
             let edge = b.coedges.get(coedge.as_str()).copied()?.edge.as_str();
-            *uses.entry(edge).or_default() += 1;
+            cadmpeg_core::decode::insert_unique(&mut uses, edge, ());
         }
     }
-    let covered = uses.iter().all(|(edge, uses)| {
+    let covered = uses.iter().all(|(edge, single)| {
         let curve = b.edges.get(edge).and_then(|edge| edge.curve());
         let curve = curve.and_then(|curve| b.curves.get(curve.as_str()));
         let pole = curve.is_none_or(|curve| {
@@ -242,7 +245,7 @@ fn face_bounds<'a>(
                 Some(SolvedCurveGeometry::Degenerate(_))
             )
         });
-        pole || *uses > 1
+        pole || single.is_none()
     });
     edges.extend(uses.into_keys());
     let surface = b.surfaces.get(face.surface.as_str())?;

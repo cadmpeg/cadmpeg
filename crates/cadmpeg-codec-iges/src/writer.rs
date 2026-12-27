@@ -69,7 +69,8 @@ use std::fmt::Write as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use records::{
-    by_id, edge_allowance, required, use_allowance, vertex_allowance, ModelRecords, TopologyIndex,
+    edge_allowance, in_id_order, required, use_allowance, vertex_allowance, ModelRecords,
+    TopologyIndex,
 };
 
 const EPS_WRITE_POSITION: f64 = 1.0e-8;
@@ -1002,7 +1003,7 @@ fn written_part(
         let mut consumed_points = std::collections::BTreeSet::new();
         let mut consumed_curves = BTreeSet::<String>::new();
         let unbounded = unbounded_analytic_surfaces(ir);
-        for surface in by_id(&ir.geometry.surfaces) {
+        for surface in in_id_order(&ir.geometry.surfaces) {
             if unbounded.contains(surface.id.as_str()) {
                 continue;
             }
@@ -1027,7 +1028,7 @@ fn written_part(
                 .filter(|surface| ownership.surface_status(surface).is_some()),
             &mut consumed_curves,
         )?;
-        for edge in by_id(&ir.geometry.edges) {
+        for edge in in_id_order(&ir.geometry.edges) {
             write_free_record(
                 &mut entities,
                 &mut losses,
@@ -1225,7 +1226,7 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
         .filter(|body| body.kind == BodyKind::Wire)
     {
         named(body.id.as_str(), || {
-            let regions = complete_regions(ir, &body.id)?;
+            let regions = complete_regions(index, &body.id)?;
             if regions.is_empty() {
                 return Err(CodecError::malformed(format_args!(
                     "IGES wire body {} has no region",
@@ -1237,7 +1238,7 @@ fn reject_owned_wire_topology(index: &TopologyIndex<'_>) -> Result<(), Unwritten
             let mut edge_ids = BTreeSet::new();
             let mut vertex_owners = BTreeMap::new();
             for region in regions {
-                let region_shells = complete_shells(ir, region)?;
+                let region_shells = complete_shells(index, region)?;
                 if region_shells.is_empty() {
                     return Err(CodecError::malformed(format_args!(
                         "IGES wire region {} has no shell",
@@ -1533,19 +1534,23 @@ fn require_complete<T>(
     })
 }
 
-fn complete_shells<'r>(ir: &CadIr, region: &'r Region) -> Result<&'r [ShellId], CodecError> {
+fn complete_shells<'ir>(
+    index: &TopologyIndex<'ir>,
+    region: &'ir Region,
+) -> Result<&'ir [ShellId], CodecError> {
     require_complete(
-        ir.geometry.complete_shells(region),
+        index.model.child_lists().complete_shells(region),
         format_args!("region {}", region.id),
         "every shell or face",
     )
 }
 
-fn complete_regions<'r>(ir: &'r CadIr, body: &BodyId) -> Result<Vec<&'r Region>, CodecError> {
+fn complete_regions<'a, 'ir>(
+    index: &'a TopologyIndex<'ir>,
+    body: &BodyId,
+) -> Result<&'a [&'ir Region], CodecError> {
     require_complete(
-        ir.geometry
-            .complete_body_regions(body)
-            .map(Iterator::collect),
+        index.model.child_lists().complete_body_regions(body),
         format_args!("body {body}"),
         "every region",
     )
@@ -1608,13 +1613,8 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     }) {
         return true;
     }
-    let mut edge_use_counts = BTreeMap::new();
-    for coedge in &ir.geometry.coedges {
-        *edge_use_counts
-            .entry(coedge.edge.as_str())
-            .or_insert(0_usize) += 1;
-    }
-    if edge_use_counts.values().any(|count| *count > 1) {
+    let used_edges = ir.geometry.coedges.iter().map(|coedge| &coedge.edge);
+    if !cadmpeg_core::decode::repeated_keys(used_edges).is_empty() {
         return true;
     }
     if ir.geometry.bodies.iter().any(|body| {
@@ -1627,11 +1627,8 @@ fn has_brep_topology(ir: &CadIr) -> bool {
     }) {
         return true;
     }
-    let mut shell_face_counts = BTreeMap::new();
-    for face in &ir.geometry.faces {
-        *shell_face_counts.entry(&face.shell).or_insert(0_usize) += 1;
-    }
-    shell_face_counts.values().any(|count| *count > 1)
+    let face_shells = ir.geometry.faces.iter().map(|face| &face.shell);
+    !cadmpeg_core::decode::repeated_keys(face_shells).is_empty()
 }
 
 const NAMED_CARRIERS: usize = 3;
@@ -2078,7 +2075,7 @@ fn validate_brep_topology<'a>(
                 ))
                 .into());
             }
-            let regions = complete_regions(ir, &body.id)?;
+            let regions = complete_regions(index, &body.id)?;
             let [region] = regions[..] else {
                 return Err(CodecError::NotImplemented(format!(
                     "IGES B-rep writer requires one region per body ({})",
@@ -2086,7 +2083,7 @@ fn validate_brep_topology<'a>(
                 ))
                 .into());
             };
-            let region_shells = complete_shells(ir, region)?;
+            let region_shells = complete_shells(index, region)?;
             if region_shells.is_empty() {
                 return Err(CodecError::malformed(format_args!(
                     "IGES region {} is not a nonempty region of body {}",
@@ -2259,16 +2256,12 @@ fn validate_brep_topology<'a>(
         .iter()
         .filter(|region| supported_body_ids.contains(&region.body))
         .count();
-    let supported_shell_count = ir
-        .geometry
-        .shells
-        .iter()
-        .filter(|shell| {
-            ir.geometry.regions.iter().any(|region| {
-                supported_body_ids.contains(&region.body)
-                    && region.stated_shells().any(|listed| listed == &shell.id)
-            })
-        })
+    let listed_shells = (ir.geometry.regions.iter())
+        .filter(|region| supported_body_ids.contains(&region.body))
+        .flat_map(Region::stated_shells)
+        .collect::<std::collections::BTreeSet<_>>();
+    let supported_shell_count = (ir.geometry.shells.iter())
+        .filter(|shell| listed_shells.contains(&shell.id))
         .count();
     if owned_regions.len() != supported_region_count
         || owned_shells.len() != supported_shell_count
@@ -2335,7 +2328,7 @@ fn append_surfaces(
 ) -> Result<BTreeMap<String, usize>, Unwritten> {
     let mut indices = BTreeMap::new();
     let unbounded = unbounded_analytic_surfaces(ir);
-    for surface in by_id(&ir.geometry.surfaces) {
+    for surface in in_id_order(&ir.geometry.surfaces) {
         let id = surface.id.as_str();
         if unbounded.contains(id) {
             continue;
@@ -2405,7 +2398,7 @@ impl FreeRecordPlan<'_, '_> {
         consumed: &BTreeSet<String>,
         losses: &mut Vec<LossNote>,
     ) {
-        for point in by_id(&self.ir.geometry.points) {
+        for point in in_id_order(&self.ir.geometry.points) {
             if consumed.contains(point.id.as_str()) {
                 continue;
             }
@@ -2596,7 +2589,7 @@ fn brep_entities(
                 .ok_or_else(|| {
                     CodecError::malformed(format_args!("IGES body {body_id} has no region"))
                 })?;
-            let shells = complete_shells(ir, region)?
+            let shells = complete_shells(index, region)?
                 .iter()
                 .map(|shell_id| {
                     required(
@@ -2960,7 +2953,7 @@ fn brep_entities(
             }
             if body.kind == BodyKind::Solid {
                 let (exterior_shell, void_shells) =
-                    solid_shell_roles(region, complete_shells(ir, region)?)?;
+                    solid_shell_roles(region, complete_shells(index, region)?)?;
                 let mut parameters = format!(
                     "{},1,{}",
                     reference_marker(shell_indices[exterior_shell.as_str()]),
@@ -3438,7 +3431,7 @@ fn topology_entities(
     let mut entities = Vec::new();
     let surface_indices = append_surfaces(ctx, &mut entities, ir, version, &ownership, losses)?;
 
-    let faces = by_id(&ir.geometry.faces);
+    let faces = in_id_order(&ir.geometry.faces);
     let mut boundaries = Vec::new();
     let mut unclassified = BTreeSet::new();
     let model = std::cell::OnceCell::new();
@@ -3521,7 +3514,7 @@ fn topology_entities(
     let mut edge_indices = BTreeMap::new();
     let mut consumed_curves = std::collections::BTreeSet::new();
     let mut consumed_points = std::collections::BTreeSet::new();
-    for edge in by_id(&ir.geometry.edges) {
+    for edge in in_id_order(&ir.geometry.edges) {
         if !topology_edge_ids.contains(edge.id.as_str()) {
             continue;
         }
@@ -3865,15 +3858,15 @@ fn validate_trimmed_sheet_topology<'a>(
             continue;
         }
         named(body.id.as_str(), || {
-            let regions = complete_regions(ir, &body.id)?;
-            let ([region], BodyKind::Sheet) = (&regions[..], body.kind) else {
+            let regions = complete_regions(index, &body.id)?;
+            let ([region], BodyKind::Sheet) = (regions, body.kind) else {
                 return Err(CodecError::NotImplemented(format!(
                     "IGES semantic writer only encodes single-face sheet body {}",
                     body.id
                 ))
                 .into());
             };
-            let [shell_id] = complete_shells(ir, region)? else {
+            let [shell_id] = complete_shells(index, region)? else {
                 return Err(CodecError::malformed(format_args!(
                     "IGES region {} is not owned by body {} with one shell",
                     region.id, body.id

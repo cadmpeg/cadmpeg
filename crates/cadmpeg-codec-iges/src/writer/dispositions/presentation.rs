@@ -18,7 +18,7 @@ use cadmpeg_ir::CadIr;
 
 use super::appearances::{AppearanceDrops, BINDING_COLOR};
 use crate::loss::IgesLossCode;
-use crate::writer::records::first_by_id;
+use crate::writer::records::by_id;
 use crate::writer::Synthesis;
 
 /// One loss for each written body whose name a Type 406 Form 15 cannot
@@ -32,8 +32,8 @@ pub(in crate::writer) fn losses(
     synthesis: &Synthesis,
     appearances: &AppearanceDrops,
 ) -> Vec<LossNote> {
-    let bodies = first_by_id(&ir.geometry.bodies);
-    let faces = first_by_id(&ir.geometry.faces);
+    let bodies = by_id(&ir.geometry.bodies);
+    let faces = by_id(&ir.geometry.faces);
     let mut written = BTreeSet::new();
     let mut face_colors = BTreeSet::new();
     let mut recolored = BTreeMap::<&str, BTreeSet<&str>>::new();

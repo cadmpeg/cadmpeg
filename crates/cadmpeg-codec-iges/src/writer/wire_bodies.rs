@@ -20,7 +20,7 @@ use cadmpeg_ir::topology::{
 use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
-use super::records::{edge_allowance, first_by_id, TopologyIndex};
+use super::records::{by_id, edge_allowance, TopologyIndex};
 use super::{
     complete_regions, complete_shells, curve_reference_span, degrade, edge_carrier, edge_span,
     finite_or_refusal, flatten_curve, is_decoder_free_geometry_body, ownership, point_position,
@@ -166,7 +166,7 @@ fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote
         before.procedural_curves.iter().map(|row| row.id.as_str()),
         after.procedural_curves.iter().map(|row| row.id.as_str()),
     );
-    let by_id = first_by_id(&before.curves);
+    let curves_by_id = by_id(&before.curves);
     let mut on_edges = BTreeSet::new();
     let mut pending = before
         .edges
@@ -175,7 +175,7 @@ fn removed_constructions(before: &Topology, after: &Topology) -> Option<LossNote
         .cloned()
         .collect::<Vec<_>>();
     while let Some(id) = pending.pop() {
-        if let Some(curve) = by_id.get(id.as_str()) {
+        if let Some(curve) = curves_by_id.get(id.as_str()) {
             if on_edges.insert(id) {
                 pending.extend(listed(curve));
             }
@@ -229,12 +229,12 @@ fn members<'ir>(index: &TopologyIndex<'ir>, body: &Body) -> Option<Vec<&'ir Shel
     let placed = |vertex: &VertexId| {
         vertex_point_id(index, vertex).is_ok_and(|point| index.points.contains_key(point.as_str()))
     };
-    let regions = complete_regions(index.ir, &body.id).ok()?;
+    let regions = complete_regions(index, &body.id).ok()?;
     if regions.is_empty() {
         return None;
     }
     for region in regions {
-        let shells = complete_shells(index.ir, region).ok()?;
+        let shells = complete_shells(index, region).ok()?;
         if shells.is_empty() {
             return None;
         }
@@ -431,7 +431,7 @@ fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<BTreeSet<CurveId
         .filter(|id| curves.contains(*id) && !on_edges.contains(id))
         .cloned()
         .collect::<BTreeSet<_>>();
-    let by_id = first_by_id(&geometry.curves);
+    let curves_by_id = by_id(&geometry.curves);
     let mut pending = geometry
         .curves
         .iter()
@@ -441,7 +441,7 @@ fn state(document: &mut CadIr, free: FreeRecords<'_>) -> Result<BTreeSet<CurveId
     while let Some(id) = pending.pop() {
         if kept.remove(&id) {
             pending.extend(
-                by_id
+                curves_by_id
                     .get(id.as_str())
                     .copied()
                     .map(listed)

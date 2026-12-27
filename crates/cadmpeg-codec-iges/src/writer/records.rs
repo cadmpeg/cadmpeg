@@ -105,17 +105,17 @@ impl<'ir> TopologyIndex<'ir> {
         let mut index = Self {
             ir,
             model: ModelIndex::new_model_only(ir),
-            bodies: first_by_id(&geometry.bodies),
-            shells: first_by_id(&geometry.shells),
-            faces: first_by_id(&geometry.faces),
-            loops: first_by_id(&geometry.loops),
-            coedges: first_by_id(&geometry.coedges),
-            edges: first_by_id(&geometry.edges),
-            vertices: first_by_id(&geometry.vertices),
-            points: first_by_id(&geometry.points),
-            curves: first_by_id(&geometry.curves),
-            surfaces: first_by_id(&geometry.surfaces),
-            pcurves: first_by_id(&geometry.pcurves),
+            bodies: by_id(&geometry.bodies),
+            shells: by_id(&geometry.shells),
+            faces: by_id(&geometry.faces),
+            loops: by_id(&geometry.loops),
+            coedges: by_id(&geometry.coedges),
+            edges: by_id(&geometry.edges),
+            vertices: by_id(&geometry.vertices),
+            points: by_id(&geometry.points),
+            curves: by_id(&geometry.curves),
+            surfaces: by_id(&geometry.surfaces),
+            pcurves: by_id(&geometry.pcurves),
             pcurve_supports: BTreeMap::new(),
             resolution: OnceLock::new(),
         };
@@ -182,16 +182,15 @@ pub(super) fn required<'ir, T>(
 }
 
 /// The records in the order of their ids.
-pub(super) fn by_id<T: EntitySchema>(records: &[T]) -> Vec<&T> {
+pub(super) fn in_id_order<T: EntitySchema>(records: &[T]) -> Vec<&T> {
     let mut sorted = records.iter().collect::<Vec<_>>();
     sorted.sort_by(|left, right| left.identity().cmp(right.identity()));
     sorted
 }
 
-pub(super) fn first_by_id<T: EntitySchema>(records: &[T]) -> BTreeMap<&str, &T> {
-    let mut first = BTreeMap::new();
-    for record in records {
-        first.entry(record.identity()).or_insert(record);
-    }
-    first
+/// The records by their ids. The last record of an id counts, as in every
+/// index of the model.
+pub(super) fn by_id<T: EntitySchema>(records: &[T]) -> BTreeMap<&str, &T> {
+    let records = records.iter();
+    records.map(|record| (record.identity(), record)).collect()
 }

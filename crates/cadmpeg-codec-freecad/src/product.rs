@@ -7,6 +7,7 @@ use crate::native::frame::FiniteFrame;
 use crate::native::joint::JointRecord;
 use crate::placement::{own_placement_matrix, placement_components};
 use crate::real_list;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::ids::Identity;
@@ -467,10 +468,10 @@ fn dropped_element_names(
     if !property.links().is_empty() {
         return Ok(linked_object_names(property.links()));
     }
-    let xml = match ctx.parse_xml(property.xml.text(), "FreeCAD dropped link's element list") {
-        Ok(tree) => tree,
-        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-        Err(_) => return Ok(Vec::new()),
+    let Some(xml) =
+        readable(ctx.parse_xml(property.xml.text(), "FreeCAD dropped link's element list"))?
+    else {
+        return Ok(Vec::new());
     };
     Ok(xml
         .root_element()

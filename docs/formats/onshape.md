@@ -186,12 +186,23 @@ producing feature where several features made them.
 half on each side of the sketch plane. Without confirming topology immediately
 after the feature, this reading charges `history.symmetric-depth-assumed`
 once per feature (ONSHAPE-044). For `operationType` NEW, exactly two stored planes parallel
-to the sketch plane are the caps: a separation equal to `depth` removes the
-assumption loss and another separation causes a named refusal. Other
+to the sketch plane are the caps: caps at half of `depth` on each side of the
+sketch plane remove the assumption loss, and other caps cause a named refusal. Other
 operations keep the loss, because the planes can belong to the input body. A
 surface extrude has no caps and keeps the loss for each operation. Active
 `hasSecondDirection` and `hasOffset` cause named refusals. Direction flags
 are read and accounted for; they have no effect on the symmetric span.
+
+### Extrusion draft and end offset
+
+`hasDraft` enables `draftAngle` and `draftPullDirection`; the names that start
+with `secondDirection` do so for the second direction. `hasOffset` enables
+`offsetDistance` and `offsetOppositeDirection` for an end at a face or a body.
+No field states a side. The decoder reads `draftPullDirection: true` as a
+section that narrows away from the sketch plane and charges
+`history.draft-side-assumed` once for the feature. It reads
+`offsetOppositeDirection: false` as an end before the face and charges
+`history.limit-offset-side-assumed` (ONSHAPE-047).
 
 ## 3. Features and consistency
 
@@ -307,15 +318,14 @@ A failed feature mapping keeps the final STEP geometry, or the supported
 sketch geometry when final STEP geometry is absent. A failed thin `extrude`
 mapping charges `extrude.thin-not-supported` when the region recovery budget is
 not exhausted. A failed `sweep` mapping charges `sweep.not-supported` when its
-suppression and record are valid, the region recovery budget is not exhausted,
-and the refusal is not a path budget refusal. A `cPlane` whose `cplaneType` is
+suppression and record are valid and the refusal is not a path budget refusal. A `cPlane` whose `cplaneType` is
 outside `OFFSET`, `PLANE_POINT`, `LINE_POINT`, `CURVE_POINT`, `THREE_POINT`
 and `MID_PLANE`, whose `flipNormal` or `flipAlignment` is `true`
 (ONSHAPE-008), or whose form the decoder refuses, charges
 `plane.not-supported`. A `true` `oppositeDirection` negates the offset
 distance. A `shell` record that holds only the parameters that section 4 lists, and
 that the decoder refuses, charges `shell.not-supported`. When the region recovery budget is exhausted, a
-failed thin extrusion or sweep mapping charges `history.not-supported`. Other
+failed thin extrusion mapping charges `history.not-supported`. Other
 failed mappings, including a custom feature, charge `history.not-supported`
 before design projection.
 
@@ -446,6 +456,9 @@ A `BTMSketchTextEntity-1761` stores `text`, `fontName`, `baselineStartX`,
 `baselineStartY`, `baselineDirectionX`, `baselineDirectionY` and `ascent`.
 `text` and `fontName` can be direct string fields or string-valued
 `parameters` rows selected by `parameterId`. A direct field takes precedence.
+A `fontName` that is not a nonblank string states no font, and an `ascent` that
+is not a positive number states no height. The text stays, and each of the two
+charges `history.parameter-not-projected`.
 The decoder maps `text` to sketch text content, `fontName` to the font,
 the baseline start to an anchor point, and the baseline vector to rotation
 from the sketch x axis. It reads `ascent` in metres as cap height and charges
@@ -693,7 +706,11 @@ A sweep resolves its profile and path independently. Each selected path edge
 retains its source sketch identity. Path connectivity uses endpoints in model
 coordinates from each source sketch frame. Connected edges form one open or
 closed chain. Repeated edges, construction curves, branches, and disconnected
-chains keep the operation native. Each source sketch precedes the sweep.
+chains keep the operation native. The path runs the way in which more of its
+curves run from their stored start to their stored end. Where the path is
+closed, or one of its curves runs the other way, the stored curves do not state
+where it starts and which way it runs, and the decoder charges
+`sweep.path-direction-assumed` (ONSHAPE-010). Each source sketch precedes the sweep.
 
 Thin extrusions select curves through `wallShape` in the `MODEL` domain.
 Explicit `midplane`, `flipWall` and `oppositeDirection` fields establish wall
@@ -1068,7 +1085,7 @@ response and charges `assembly.feature-unsupported`. A mate charges
 `assembly.mate-unsupported` and keeps its native response when it has no
 `featureData`, does not have two evaluated connectors, has a connector path or
 `mateType` that the decoder cannot read, or has a `mateType` outside the
-table. A `PLANAR` mate with an unstated sense charges
+table. A `BALL` mate has no axis sense: its alignment stays unstated without a loss. A `PLANAR` mate with an unstated sense charges
 `assembly.mate-frame-unresolved` and keeps its native response. Each other
 mapped mate with an unstated sense charges `assembly.mate-frame-unresolved`. A
 connector frame whose axes are not orthonormal within the document tolerance
@@ -1085,6 +1102,8 @@ for quantities. Revolute mates read `limitAxialZMin/Max`; slider mates read
 `limitYMin/Max`, and `limitAxialZMin/Max`. Pin-slot mates read `limitXMin/Max`
 and `limitAxialZMin/Max`. Rows hidden for the mate type have no effect.
 Each bound binds a CADIR parameter with its stored expression and number.
+A minimum above its maximum states no range: the decoder gives up both bounds of
+that axis and names them in `assembly.mate-limits-unresolved`.
 The sign is interpreted from the first connector toward the second; this
 reading is unproven and charges `assembly.mate-limits-assumed` (ONSHAPE-011).
 Unsupported visible limits retain their names in `assembly.mate-limits-unresolved`.
@@ -1488,7 +1507,9 @@ and the extrusion bounds. `CONVERT` selects existing parts. `radius`,
 `kFactor`, and `minimalClearance` carry shared sheet-metal settings.
 The radius is the inside bend radius. The K-factor sets the neutral layer
 within the thickness. The minimal clearance supplies the gap for hems that
-select a minimal-gap control.
+select a minimal-gap control. `kFactor` sets the bend allowance only when
+`bendCalculationType` is absent or `K_FACTOR`. With another value the rule
+states no allowance, and `kFactor` charges `history.parameter-not-projected`.
 
 `sheetMetalFlange` selects `edges`. `limitType = BLIND` uses `distance`.
 `angleControlType = BEND_ANGLE` uses `bendAngle` and `oppositeDirection`.
@@ -1694,20 +1715,30 @@ decoder does not map a single id to a face.
 A revolve axis can be any solved sketch line, including a line a sketch mirror
 produced; a construction flag is not required.
 
+A revolve ends at `angle` from the profile. With `hasStartBound` and a `BLIND`
+`startBound`, it starts at `angleBack`. The decoder measures both angles in the
+direction of the turn, as the public `opRevolve` documentation does for its two
+angles. A start at or past the end lies one turn earlier: `angle` 90 degrees with
+`angleBack` 330 degrees turns 120 degrees. The reading charges
+`history.parameter-not-projected` (ONSHAPE-4441).
+
 ### Captured variable tables and references
 
 Captured `variables.json` tables and `variableStudioReference` timeline features
 project typed `DesignParameter` records (`name`, `kind`, `definition`, `value`)
 before dependent features. Empty `documentId`, `versionId`, or `referenceId`
 fields resolve as local or same-document references; external references
-require a pinned version and captured snapshot (`external.reference-mismatch`
-or `external.member-missing`), projecting `RefTarget::External` against a
+require a pinned version and captured snapshot (`history.variable-table-mismatch`
+or `history.variable-table-missing`), projecting `RefTarget::External` against a
 `Storage::External` product definition and reference metadata in
 `source_settings`. A row whose value is not a length, an angle or a number, a row
 of another type, and a row without a name charge `record.malformed`; the other
 rows project. A variable that a reference names and its table does not list
-charges `external.member-missing`. A name that charges either loss has no
-readable binding until a later feature binds it. A reference that binds none of its variables
+charges `history.variable-table-missing`. A name that charges either loss has no
+readable binding until a later feature binds it. A reference whose
+`entireVariableStudio` is false selects the names in `variableNames`. Without
+that list it selects no variable, and the absent list and each entry that is
+not a name charge `record.malformed`. A reference that binds none of its variables
 charges the loss for the feature too. Duplicate or cross-source ambiguous variable names record
 `history.variable-ambiguous` and block downstream binding. Final snapshots in
 `variables.json` and `featurescript.json` never satisfy an earlier unavailable

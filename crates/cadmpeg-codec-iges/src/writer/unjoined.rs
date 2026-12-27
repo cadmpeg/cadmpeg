@@ -2,12 +2,12 @@
 //! Open shells, and solids where the version defines no solid, restated as
 //! unjoined trimmed surfaces for an IGES version that defines no open shell.
 
-use super::records::first_by_id;
+use super::records::by_id;
 use super::{has_brep_topology, is_decoder_free_geometry_body};
 use crate::loss::IgesLossCode;
 use cadmpeg_ir::ids::{BodyId, EdgeId, RegionId, ShellId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::owners::loop_bodies;
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::{Body, BodyKind, Region, Shell};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,12 +31,11 @@ pub(super) fn restates_bodies(ir: &CadIr, version: crate::IgesVersion) -> bool {
         .filter(|body| body.kind == BodyKind::Wire)
         .map(|body| &body.id)
         .collect::<BTreeSet<_>>();
-    let wire_regions = geometry
-        .regions
-        .iter()
-        .filter(|region| wire_bodies.contains(&region.body))
-        .map(|region| &region.id)
-        .collect::<BTreeSet<_>>();
+    let owners = geometry.body_owners();
+    let is_wire = |shell: &Shell| {
+        let body = owners.of_shell(&shell.id);
+        body.is_some_and(|body| wire_bodies.contains(body))
+    };
     !version.defines_open_shells()
         && has_brep_topology(ir)
         && !geometry
@@ -47,10 +46,10 @@ pub(super) fn restates_bodies(ir: &CadIr, version: crate::IgesVersion) -> bool {
             .regions
             .iter()
             .any(|region| region.unstated.is_some())
-        && !geometry.shells.iter().any(|shell| {
-            shell.unstated.is_some()
-                || (!shell.members.is_empty() && !wire_regions.contains(&shell.region))
-        })
+        && !geometry
+            .shells
+            .iter()
+            .any(|shell| shell.unstated.is_some() || (!shell.members.is_empty() && !is_wire(shell)))
 }
 
 /// The document with each sheet body of more than one face, and each solid
@@ -86,21 +85,17 @@ pub(super) fn unjoined_open_shells(
         body.kind = BodyKind::Sheet;
     }
     let children = geometry.child_lists();
-    let shell_records = first_by_id(&geometry.shells);
-    let mut records = BTreeMap::new();
-    for face in &mut unjoined.geometry.faces {
-        records.entry(face.id.clone()).or_insert(face);
-    }
+    let shell_records = by_id(&geometry.shells);
+    let mut records = (unjoined.geometry.faces.iter_mut())
+        .map(|face| (face.id.clone(), face))
+        .collect::<BTreeMap<_, _>>();
     for body in geometry.bodies.iter().filter(|body| restated_kind(body)) {
         let regions = children.stated_body_regions(&body.id);
         let shells = regions
             .iter()
             .flat_map(|region| region.stated_shells())
             .collect::<Vec<_>>();
-        let faces = shells
-            .iter()
-            .flat_map(|shell| children.stated_shell_faces(shell).iter().copied())
-            .collect::<Vec<_>>();
+        let faces = children.stated_body_faces(&body.id).collect::<Vec<_>>();
         let Some(first) = faces.first() else {
             continue;
         };
@@ -162,8 +157,8 @@ pub(super) fn unjoined_open_shells(
         split_bodies.insert(body.id.as_str(), (faces.len(), bodies));
     }
     let faces = geometry.body_owners().of_faces(&geometry.faces);
-    let body_of_loop = loop_bodies(&faces, &geometry.loops);
-    let edges = first_by_id(&geometry.edges);
+    let body_of_loop = loops_from_faces(&faces, &geometry.loops);
+    let edges = by_id(&geometry.edges);
     let mut uses = BTreeMap::<EdgeId, usize>::new();
     let mut copies = Vec::new();
     let mut shared = BTreeSet::new();

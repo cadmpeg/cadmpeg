@@ -1,0 +1,1 @@
+The Fusion reader types a sketch symmetry between line or circular carriers when the last semantic member is their unique reflection axis. Line endpoints and arc sweeps can differ. Existing bounded symmetry readings and tolerance values stay unchanged.

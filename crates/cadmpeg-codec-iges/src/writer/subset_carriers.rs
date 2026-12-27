@@ -7,7 +7,7 @@
 //! curve keeps the subset's trim. The directrix of an extrusion or a
 //! revolution keeps no stated interval: its surface's own interval bounds it.
 
-use super::records::first_by_id;
+use super::records::by_id;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -18,7 +18,7 @@ use cadmpeg_ir::CadIr;
 
 pub(super) fn bound_subset_carriers(ir: &CadIr) -> Cow<'_, CadIr> {
     let geometry = &ir.geometry;
-    let curves = first_by_id(&geometry.curves);
+    let curves = by_id(&geometry.curves);
     let owners = geometry.procedural_curve_owners();
     let directrices = geometry
         .procedural_surfaces

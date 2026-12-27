@@ -5,7 +5,7 @@
 //! used interval only, and removes a curve that no reference then names.
 
 use super::placement::{placed_support, placed_transform};
-use super::records::{first_by_id, TopologyIndex};
+use super::records::{by_id, TopologyIndex};
 use super::{is_analytic_surface, same_range};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeneralForm, PcurveMetadata};
@@ -182,7 +182,7 @@ pub(super) fn pcurves_by_chart(
 }
 
 pub(super) fn covered_pcurve_uses(ir: &CadIr) -> Cow<'_, CadIr> {
-    let pcurves = first_by_id(&ir.geometry.pcurves);
+    let pcurves = by_id(&ir.geometry.pcurves);
     let restricts = |pcurve_use: &PcurveUse| {
         let Some(used) = pcurve_use.parameter_range else {
             return false;
