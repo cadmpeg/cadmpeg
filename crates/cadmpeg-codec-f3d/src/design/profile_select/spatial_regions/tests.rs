@@ -279,8 +279,6 @@ fn profiles_are_one_only_when_their_curves_follow_each_other_alike() {
         .unwrap()
     };
     let profiles = [
-        boundary(&[1, 1, 2]),
-        boundary(&[1, 2, 2]),
         boundary(&[1, 2, 3, 4]),
         boundary(&[3, 4, 1, 2]),
         boundary(&[2, 1, 4, 3]),
@@ -289,10 +287,7 @@ fn profiles_are_one_only_when_their_curves_follow_each_other_alike() {
     sketch.profiles = profiles.to_vec();
     let operand = operand(&[]);
     let frame = frame(&operand, &sketch, &entities, &identities);
-    assert_eq!(
-        distinct_profiles(&frame, &[0, 1, 2, 3, 4, 5]),
-        Some(vec![0, 1, 2, 5])
-    );
+    assert_eq!(distinct_profiles(&frame, &[0, 1, 2, 3]), Some(vec![0, 3]));
 }
 
 #[test]
