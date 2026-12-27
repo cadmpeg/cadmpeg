@@ -10,7 +10,7 @@
 
 use std::f64::consts::TAU;
 
-use cadmpeg_ir::geometry::periods::{ring_band, RingBand};
+use cadmpeg_ir::geometry::periods::{band_above, ring_band, RingBand};
 
 use super::{periodic_span, whole_turns, Brep, LoopTrace, Turns, FULL_TURN};
 use crate::brep::{AnalyticSurface, SurfaceKind};
@@ -49,7 +49,7 @@ pub(super) fn tube_band(
         return undecided("the torus has no outward normal to state the side of its loops");
     }
     let middle = |ring: &LoopTrace| 0.5 * (ring.v_span[0] + ring.v_span[1]);
-    let above = |ring: &LoopTrace| Some((travel(ring)[0] > 0.0) == record.same_sense);
+    let above = |ring: &LoopTrace| Some(band_above(0, travel(ring)[0] > 0.0, !record.same_sense));
     let RingBand::Above { lower, turns: lift } = ring_band(
         [middle(first), middle(second)],
         [above(first), above(second)],

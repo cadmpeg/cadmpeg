@@ -647,13 +647,8 @@ fn face_pick(face: Option<&PlaneFace>) -> InputReference {
 
 fn pick(target: PickTarget, native: Option<NativeName>) -> Option<InputReference> {
     let pick = Picked {
-        target,
-        context: None,
         native,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(target)
     };
     Some(InputReference::Picks(Selection::new(
         Anchor::Input,

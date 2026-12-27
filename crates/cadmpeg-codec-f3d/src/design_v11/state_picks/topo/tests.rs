@@ -107,6 +107,7 @@ fn scope_states_build_matches_serial_with_parallel_overlay_merge() {
         &ir.design.evaluations,
         &scope_def,
         meta_serial,
+        &cadmpeg_core::decode::ResourceLimits::default(),
         1,
     )
     .unwrap();
@@ -118,6 +119,7 @@ fn scope_states_build_matches_serial_with_parallel_overlay_merge() {
         &ir.design.evaluations,
         &scope_def,
         meta_par,
+        &cadmpeg_core::decode::ResourceLimits::default(),
         8,
     )
     .unwrap();

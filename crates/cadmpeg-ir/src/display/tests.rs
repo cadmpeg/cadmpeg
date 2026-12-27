@@ -356,6 +356,13 @@ fn display_index_uses_last_record_wins_for_duplicate_regions_and_shells() {
     );
     assert_eq!(index.color(&face_0), Some(color(0.9, 1.0)));
 
+    let mut dup_face = ir.clone();
+    let mut last = dup_face.geometry.faces[0].clone();
+    last.color = Some(color(0.7, 1.0));
+    dup_face.geometry.faces.push(last);
+    let index = DisplayIndex::of(&dup_face);
+    assert_eq!(index.color(&face_0), Some(color(0.7, 1.0)));
+
     let mut dup_shell = ir;
     let region_2 = RegionId::mint("test:display:region#2").unwrap();
     dup_shell.geometry.regions.push(Region::new(

@@ -2,9 +2,7 @@
 //! A `SWEPT_SURF` over a sweep vector whose length is not one.
 
 use super::super::{serialized_pcurve_uv, support_pcurve_unit_class, Owners};
-use super::{
-    example_cube, framed, surfaces_by_id, DERIVED_UNIT_LENGTH_TOLERANCE, METRE_ROUND_TRIP_TOLERANCE,
-};
+use super::{example_cube, framed, DERIVED_UNIT_LENGTH_TOLERANCE, METRE_ROUND_TRIP_TOLERANCE};
 use crate::test_support::derived::{derived_model, linear_sweep};
 use crate::test_support::mesh::profile;
 use crate::xt::encode::write_transmit_stream;
@@ -33,9 +31,8 @@ fn a_sweep_vector_of_another_length_states_its_unit_direction() {
 fn the_sweep_parameter_of_a_sweep_vector_of_another_length_scales_by_its_length() {
     let ir = derived_model(example_cube(), |ir| linear_sweep(ir, [0.0, 0.0, 2.0]));
     let surface = &ir.geometry.surfaces.last().expect("the sweep").geometry;
-    let surfaces = surfaces_by_id(&ir);
     let serialized = serialized_pcurve_uv(
-        support_pcurve_unit_class(&Owners::new(&ir), &surfaces, surface),
+        support_pcurve_unit_class(&Owners::new(&ir), surface),
         &profile(),
         [3.0, 5.0],
     );

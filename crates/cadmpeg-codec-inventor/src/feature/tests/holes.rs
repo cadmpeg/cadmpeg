@@ -329,7 +329,8 @@ impl HoleFixture {
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
             .expect("decode context");
-        crate::feature::project_hole(&ctx, &feature, &self.label, &index)?
+        crate::feature::project_hole(&ctx, &feature, &self.label, &index)
+            .ok()?
             .expect("hole projection");
         let operation = index.operations.borrow().get(&feature.id()).cloned();
         match operation {

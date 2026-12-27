@@ -84,18 +84,10 @@ fn principal_plane(plane: PrincipalPlane) -> FeatureOperation {
 }
 
 pub(super) fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Construction<K> {
-    let pick = Picked {
-        target: PickTarget::Principal {
-            entity,
-            container: None,
-        },
-        context: None,
-        native: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
-    };
+    let pick = Picked::new(PickTarget::Principal {
+        entity,
+        container: None,
+    });
     let input = ConstructionInput {
         role: Some(InputRole {
             subject: Subject::Whole,

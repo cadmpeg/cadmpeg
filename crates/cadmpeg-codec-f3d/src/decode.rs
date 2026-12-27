@@ -21,6 +21,7 @@ mod cam;
 use std::borrow::Cow;
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;
 
 use cadmpeg_ir::annotations::{ProvenanceBatch, StreamHandle};
@@ -652,15 +653,12 @@ fn design_projection_gaps(
         }
     }
 
-    let authored_scopes =
-        match crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
+    let authored_scopes = readable(
+        crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
             &native.design_parameter_scopes,
             &native.design_feature_timelines,
-        ) {
-            Ok(scopes) => Some(scopes),
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => None,
-        };
+        ),
+    )?;
     let unplaced_linked_scopes = authored_scopes
         .as_ref()
         .map(|ordinals| {
@@ -4675,13 +4673,15 @@ fn decode_result(
         scan.given_up.iter().cloned(),
         &mut ir,
         &mut source_fidelity,
+        &mut Vec::new(),
     )?;
-    report.losses.extend(commit_parts(
+    commit_parts(
         ctx,
         retained.given_up,
         &mut ir,
         &mut source_fidelity,
-    )?);
+        &mut report.losses,
+    )?;
     let archive_member = match &report_scope {
         crate::report::ReportScope::ArchiveMember { member, .. } => Some(member.as_str()),
         crate::report::ReportScope::Standalone => None,
@@ -4734,13 +4734,14 @@ pub(crate) fn commit_parts(
     parts: impl IntoIterator<Item = GivenUpPart>,
     ir: &mut CadIr,
     fidelity: &mut cadmpeg_ir::SourceFidelity,
-) -> Result<Vec<cadmpeg_ir::report::loss::LossNote>, CodecError> {
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) -> Result<(), CodecError> {
     let owner = file_definition(&ir.model).map(cadmpeg_ir::ids::Identity::from);
     let parts = parts.into_iter().map(|part| match &owner {
         Some(owner) if part.kind() == container::ENTRY_PART => part.contained_in(owner.clone()),
         _ => part,
     });
-    GivenUpPart::commit_all(parts, ctx, ir, fidelity)
+    GivenUpPart::commit_all(parts, ctx, ir, fidelity, losses)
 }
 
 fn file_definition(

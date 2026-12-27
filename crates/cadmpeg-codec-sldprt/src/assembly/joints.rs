@@ -338,13 +338,10 @@ impl Operand<'_> {
             return None;
         }
         Some(Picked {
-            target: PickTarget::Native { within: None },
             context: self.path.map(Placed::context),
             native,
-            domain: None,
             witness,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         })
     }
 

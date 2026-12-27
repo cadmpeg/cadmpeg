@@ -396,6 +396,19 @@ impl RawSabArchive {
             .filter(|&key| self.slot_of(key).map(SlotId::get) == Some(slot))
     }
 
+    /// The checked handle of `revision` where its record carries `slot` and
+    /// names no record outside the `live` slots.
+    #[must_use]
+    pub fn closed_key_at_slot(
+        &self,
+        revision: i64,
+        slot: i64,
+        live: impl Fn(i64) -> bool,
+    ) -> Option<ArchiveRecordKey> {
+        self.key_at_slot(revision, slot)
+            .filter(|&key| self.nonneg_refs(key).iter().all(|to| live(to.get())))
+    }
+
     /// Validate stream revision identifiers into a batch owned by this
     /// archive; `None` when any identifier names no revision.
     #[must_use]

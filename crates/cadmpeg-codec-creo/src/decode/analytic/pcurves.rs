@@ -198,17 +198,39 @@ impl<T> NamedSurfaces<T> {
     }
 }
 
-pub(in crate::decode) fn unresolved_plane_chart_ids(scan: &ContainerScan) -> BTreeSet<u32> {
+/// The plane rows whose model carrier states no stored parameter chart.
+pub(in crate::decode) fn unresolved_plane_chart_ids(
+    scan: &ContainerScan,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+) -> BTreeSet<u32> {
+    let stored: BTreeSet<_> = scan
+        .planes
+        .local_systems
+        .iter()
+        .filter(|system| system.has_complete_frame())
+        .map(|system| system.surface_id)
+        .chain(source_carriers.prototype_plane_ids())
+        .collect();
     scan.planes
         .local_systems
         .iter()
         .filter(|system| !system.has_complete_frame())
         .map(|system| system.surface_id)
+        .chain(
+            scan.planes
+                .outlines
+                .iter()
+                .chain(&scan.planes.positional_frames)
+                .filter(|plane| !stored.contains(&plane.surface_id))
+                .map(|plane| plane.surface_id),
+        )
+        .chain(source_carriers.topology_bound_plane_ids())
         .collect()
 }
 
 pub(in crate::decode) fn unresolved_pcurve_chart_losses(
     scan: &ContainerScan,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let referenced: BTreeSet<u32> = scan
         .curves
@@ -230,7 +252,7 @@ pub(in crate::decode) fn unresolved_pcurve_chart_losses(
                 .flat_map(|pcurve| pcurve.faces),
         )
         .collect();
-    unresolved_plane_chart_ids(scan)
+    unresolved_plane_chart_ids(scan, source_carriers)
         .intersection(&referenced)
         .map(|face| {
             crate::loss::CreoLossCode::PcurveChartUnresolved.note(format!(
@@ -240,8 +262,11 @@ pub(in crate::decode) fn unresolved_pcurve_chart_losses(
         .collect()
 }
 
-fn topology_ignored_surface_ids(scan: &ContainerScan) -> BTreeSet<u32> {
-    let mut ignored = unresolved_plane_chart_ids(scan);
+fn topology_ignored_surface_ids(
+    scan: &ContainerScan,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+) -> BTreeSet<u32> {
+    let mut ignored = unresolved_plane_chart_ids(scan, source_carriers);
     if matches!(
         scan.framing.layout,
         crate::container::Layout::LegacyAscii(_)
@@ -319,7 +344,7 @@ fn map_two_chart_endpoint_sets(
     let (Some(first), Some(last)) = (pcurve.samples.first(), pcurve.samples.last()) else {
         return Ok(TwoChartMapping::NoSamples);
     };
-    let unresolved = unresolved_plane_chart_ids(scan);
+    let unresolved = unresolved_plane_chart_ids(scan, source_carriers);
     let surfaces = pcurve.faces.map(|face_id| {
         (!unresolved.contains(&face_id))
             .then(|| model_surfaces.unique(face_id))
@@ -912,7 +937,7 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
     ),
     cadmpeg_core::CodecError,
 > {
-    let ignored_surface_ids = topology_ignored_surface_ids(scan);
+    let ignored_surface_ids = topology_ignored_surface_ids(scan, source_carriers);
     let path_activity = PcurvePathActivity::from_scan(scan);
     let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
     let mut candidates = BTreeMap::<u32, Vec<PcurveEndpointEvidence>>::new();
@@ -1611,7 +1636,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
         }
     }
     let reconciled_endpoints = pcurve_edge_endpoints(ctx, scan, ir, source_carriers)?;
-    let ignored_surface_ids = topology_ignored_surface_ids(scan);
+    let ignored_surface_ids = topology_ignored_surface_ids(scan, source_carriers);
     let mut candidates = BTreeMap::<u32, Vec<(CurveGeometry, usize)>>::new();
     let mut evaluable_path_counts = BTreeMap::<u32, usize>::new();
     {
