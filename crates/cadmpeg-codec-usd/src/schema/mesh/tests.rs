@@ -221,19 +221,24 @@ fn the_display_color_of_a_prim_that_is_no_mesh_follows_its_indices() {
 }
 
 #[test]
-fn a_face_subset_with_an_index_that_names_no_face_is_dropped() {
-    let faces = "int[] faceVertexCounts = [3, 3, 2]\nint[] faceVertexIndices = [0, 1, 2, 0, 2, 3, 0, 1]\nint[] holeIndices = [1]";
-    let subset = |indices: &str| {
-        format!("{faces}\ndef GeomSubset \"S\"\n{{\n    int[] indices = {indices}\n}}")
-    };
-    for indices in ["[0, -1]", "[0, 999]"] {
-        with_mesh(&subset(indices), |mesh| {
-            assert_eq!(mesh.subsets, [], "{indices}");
-            assert_eq!(mesh.dropped_subsets, ["/M/S"], "{indices}");
+fn a_face_subset_index_that_names_no_face_is_reported() {
+    let faces = "int[] faceVertexCounts = [3, 3, 2, 9]\nint[] faceVertexIndices = [0, 1, 2, 0, 2, 3, 0, 1]\nint[] holeIndices = [1]";
+    for (indices, reported) in [
+        ("[0, -1]", true),
+        ("[0, 999]", true),
+        ("[0, 1, 2, 3]", false),
+    ] {
+        let subset =
+            format!("{faces}\ndef GeomSubset \"S\"\n{{\n    int[] indices = {indices}\n}}");
+        with_layer(&mesh_layer(&subset), |stage, issues| {
+            let mesh = read(stage, &stage.prims[0], issues).unwrap();
+            assert_eq!(mesh.subsets[0].triangles, [0]);
+            assert!(mesh.dropped_subsets.is_empty());
+            let malformed = issues
+                .malformed
+                .iter()
+                .any(|(path, _)| path == "/M/S.indices");
+            assert_eq!(malformed, reported, "{indices}");
         });
     }
-    with_mesh(&subset("[0, 1, 2]"), |mesh| {
-        assert_eq!(mesh.subsets[0].triangles, [0]);
-        assert!(mesh.dropped_subsets.is_empty());
-    });
 }
