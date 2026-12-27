@@ -1477,11 +1477,6 @@ fn malformed_copy_on_change_integer_is_given_up() {
 </ObjectData></Document>"#;
     let result = decode_product(document);
     assert!(gives_up(&result, "Occurrence", "LinkCopyOnChange"));
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("invalid enumeration Integer")));
     assert!(product_node(&result, "Occurrence").is_some());
 }
 

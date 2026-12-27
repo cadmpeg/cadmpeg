@@ -1,33 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The knots and poles of a spline as a STEP record can state them.
+//! The knots and poles of a spline as a record can state them that admits no
+//! interior multiplicity above the degree.
 
+use cadmpeg_core::decode::index_from_u32;
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface};
 use cadmpeg_ir::math::Point3;
 
 /// One parameter direction of a spline as its record states it.
-pub(super) struct Joined {
-    pub(super) knots: Vec<f64>,
-    pub(super) multiplicities: Vec<usize>,
+pub struct Joined {
+    /// The distinct knots.
+    pub knots: Vec<f64>,
+    /// The multiplicity of each of them.
+    pub multiplicities: Vec<usize>,
     /// The poles that the record states, each with the factor of its weight.
-    pub(super) poles: Vec<(usize, f64)>,
+    pub poles: Vec<(usize, f64)>,
 }
 
 /// One parameter direction of a spline: its knots and its rows of poles.
 ///
-/// ISO 10303-42 admits no weight that is not positive, and no interior
-/// multiplicity above the degree. At an interior knot of a higher multiplicity
-/// the spline has two pieces with no pole in common.
-pub(super) struct Direction<'a, F> {
-    pub(super) knots: &'a [f64],
-    pub(super) degree: usize,
-    pub(super) periodic: bool,
+/// ISO 10303-42 and the OCCT B-rep admit no weight that is not positive, and no
+/// interior multiplicity above the degree. At an interior knot of a higher
+/// multiplicity the spline has two pieces with no pole in common. The further
+/// poles of a multiplicity above the degree plus one belong to no span.
+pub struct Direction<'a, F> {
+    /// The knots, each as often as its multiplicity.
+    pub knots: &'a [f64],
+    /// The degree.
+    pub degree: usize,
+    /// Whether the spline repeats outside its domain.
+    pub periodic: bool,
     /// The number of rows, which the knots go with.
-    pub(super) rows: usize,
+    pub rows: usize,
     /// The number of poles in a row.
-    pub(super) across: usize,
+    pub across: usize,
     /// The largest gap between two pieces that meet.
-    pub(super) tolerance: f64,
+    pub tolerance: f64,
     /// The pole of a row at a place across, with its weight.
-    pub(super) pole: F,
+    pub pole: F,
 }
 
 /// An interior knot with a piece of the spline on each side.
@@ -37,6 +46,69 @@ struct Break {
     last: usize,
     /// The first row of the piece after it.
     first: usize,
+}
+
+/// The distinct values of `knots` and the number of times that each stands.
+pub fn knot_runs(knots: &[f64]) -> (Vec<f64>, Vec<usize>) {
+    let runs = knots.chunk_by(|left, right| left == right);
+    runs.map(|run| (run[0], run.len())).unzip()
+}
+
+/// The direction of `n`.
+pub fn curve_direction(
+    n: &NurbsCurve,
+    tolerance: f64,
+) -> Direction<'_, impl Fn(usize, usize) -> (Point3, f64) + '_> {
+    Direction {
+        knots: n.knots(),
+        degree: index_from_u32(n.degree()),
+        periodic: n.periodic(),
+        rows: n.pole_count(),
+        across: 1,
+        tolerance,
+        pole: |row: usize, _: usize| match n.pole_rows() {
+            NurbsPoles3::Polynomial { points } => (points[row].get(), 1.0),
+            NurbsPoles3::Rational { points } => (points[row].point.get(), points[row].weight.get()),
+        },
+    }
+}
+
+/// The `u` direction of `n`, or its `v` direction.
+pub fn surface_direction(
+    n: &NurbsSurface,
+    along_u: bool,
+    tolerance: f64,
+) -> Direction<'_, impl Fn(usize, usize) -> (Point3, f64) + '_> {
+    let (knots, degree, periodic, rows, across) = if along_u {
+        let (rows, across) = (n.u_count(), n.v_count());
+        (n.u_knots(), n.u_degree(), n.u_periodic(), rows, across)
+    } else {
+        let (rows, across) = (n.v_count(), n.u_count());
+        (n.v_knots(), n.v_degree(), n.v_periodic(), rows, across)
+    };
+    Direction {
+        knots,
+        degree: index_from_u32(degree),
+        periodic,
+        rows,
+        across,
+        tolerance,
+        pole: move |row: usize, across: usize| {
+            if along_u {
+                weighted_pole(n, row, across)
+            } else {
+                weighted_pole(n, across, row)
+            }
+        },
+    }
+}
+
+/// The pole of `n` at a row and a column, with its weight.
+pub fn weighted_pole(n: &NurbsSurface, u: usize, v: usize) -> (Point3, f64) {
+    match n.pole_grid() {
+        NurbsPoleGrid::Polynomial { rows } => (rows[u][v].get(), 1.0),
+        NurbsPoleGrid::Rational { rows } => (rows[u][v].point.get(), rows[u][v].weight.get()),
+    }
 }
 
 impl<F: Fn(usize, usize) -> (Point3, f64)> Direction<'_, F> {
@@ -102,7 +174,7 @@ impl<F: Fn(usize, usize) -> (Point3, f64)> Direction<'_, F> {
 
     /// The parameter ranges of the parts that do not meet each other. One range
     /// for a spline without a gap.
-    pub(super) fn pieces(&self) -> Vec<[f64; 2]> {
+    pub fn pieces(&self) -> Vec<[f64; 2]> {
         let Some((&start, &end)) = (self.knots.get(self.degree)).zip(self.knots.get(self.rows))
         else {
             return Vec::new();
@@ -120,12 +192,24 @@ impl<F: Fn(usize, usize) -> (Point3, f64)> Direction<'_, F> {
     /// The direction as a record states it. Where two pieces meet, the record
     /// states the row that they share once, and the weights of the second piece
     /// take the ratio of the first. `None` for a spline that no record states.
-    pub(super) fn joined(&self) -> Option<Joined> {
-        if self.poles().any(|(_, weight)| weight <= 0.0) {
-            return None;
+    pub fn joined(&self) -> Option<Joined> {
+        let (knots, mut multiplicities) = knot_runs(self.knots);
+        let (mut next, mut end) = (0, self.rows);
+        if let (false, 1.., [first, interior @ .., last]) =
+            (self.periodic, self.degree, &mut multiplicities[..])
+        {
+            let full = self.degree + 1;
+            next = *first - full.min(*first);
+            end -= *last - full.min(*last);
+            for multiplicity in [first, last] {
+                *multiplicity = full.min(*multiplicity);
+            }
+            for multiplicity in interior {
+                *multiplicity = self.degree.min(*multiplicity);
+            }
         }
         let mut poles = Vec::with_capacity(self.rows);
-        let (mut next, mut factor) = (0, 1.0);
+        let mut factor = 1.0;
         for at in self.breaks() {
             if !self.meets(&at) {
                 return None;
@@ -134,18 +218,15 @@ impl<F: Fn(usize, usize) -> (Point3, f64)> Direction<'_, F> {
             factor *= (self.pole)(at.last, 0).1 / (self.pole)(at.first, 0).1;
             next = at.first + 1;
         }
-        poles.extend((next..self.rows).map(|pole| (pole, factor)));
-        let runs = || self.knots.chunk_by(|left, right| left == right);
-        let mut multiplicities: Vec<usize> = runs().map(<[f64]>::len).collect();
-        if let ([_, interior @ .., _], false, 1..) =
-            (&mut multiplicities[..], self.periodic, self.degree)
-        {
-            for multiplicity in interior {
-                *multiplicity = self.degree.min(*multiplicity);
-            }
-        }
-        Some(Joined {
-            knots: runs().map(|run| run[0]).collect(),
+        poles.extend((next..end).map(|pole| (pole, factor)));
+        let stated = poles
+            .iter()
+            .flat_map(|(row, _)| (0..self.across).map(move |at| (*row, at)));
+        let positive = stated
+            .into_iter()
+            .all(|(row, at)| (self.pole)(row, at).1 > 0.0);
+        positive.then_some(Joined {
+            knots,
             multiplicities,
             poles,
         })
