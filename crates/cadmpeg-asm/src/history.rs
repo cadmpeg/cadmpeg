@@ -157,9 +157,8 @@ pub fn materialize_archived_records<'v>(
 ) -> Option<Vec<ArchivedRecord>> {
     let archive = lease.archive();
     materialize_slots(versions, |(&slot, &revision)| {
-        let key = archive.key_at_slot(revision, slot)?;
-        let closed = archive.nonneg_refs(key).iter().all(|to| live(to.get()));
-        closed.then(|| lease.materialize_as(key, ledger, authority).ok())?
+        let key = archive.closed_key_at_slot(revision, slot, &live)?;
+        lease.materialize_as(key, ledger, authority).ok()
     })
 }
 
