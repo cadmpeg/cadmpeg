@@ -225,6 +225,7 @@ mod compact_members;
 pub(crate) mod face_profile_sets;
 mod group_union;
 mod in_plane_regions;
+mod loft_section_face;
 pub(crate) mod named_curves;
 mod own_rings;
 mod picked_loops;
@@ -2738,7 +2739,7 @@ fn historical_face_profile_selection(
         let Some(group_members) = member_run(group, members) else {
             return Ok(None);
         };
-        let mut candidates = None::<HashSet<i64>>;
+        let mut candidates = None::<FastSet<i64>>;
         for member in group_members {
             let (kind, entity_ref) = match &member.historical {
                 Some(binding) => {
@@ -2800,7 +2801,7 @@ fn historical_profile_face_candidates(
     kind: Option<cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind>,
     entity_ref: i64,
     topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
-) -> Result<HashSet<i64>, CodecError> {
+) -> Result<FastSet<i64>, CodecError> {
     use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
 
     let all_kinds = [
@@ -2818,7 +2819,7 @@ fn historical_profile_face_candidates(
         .iter()
         .chain(all_kinds.iter().filter(|_| kind.is_none()));
     let loop_faces = |loop_ref| {
-        let mut faces = HashSet::new();
+        let mut faces = FastSet::default();
         for relation in topology
             .face_loops
             .iter()
@@ -2829,7 +2830,7 @@ fn historical_profile_face_candidates(
         faces
     };
     let coedge_faces = |coedge_ref| {
-        let mut faces = HashSet::new();
+        let mut faces = FastSet::default();
         for coedge in topology
             .coedge_topology
             .iter()
@@ -2842,7 +2843,7 @@ fn historical_profile_face_candidates(
         Ok::<_, CodecError>(faces)
     };
     let edge_faces = |edge_ref| {
-        let mut faces = HashSet::new();
+        let mut faces = FastSet::default();
         for coedge in topology
             .coedge_topology
             .iter()
@@ -2854,7 +2855,7 @@ fn historical_profile_face_candidates(
         }
         Ok::<_, CodecError>(faces)
     };
-    let mut faces = HashSet::new();
+    let mut faces = FastSet::default();
     for kind in kinds {
         match kind {
             AsmHistoricalEntityKind::Face => {
@@ -2911,7 +2912,7 @@ fn historical_profile_face_candidates(
                 }
             }
             AsmHistoricalEntityKind::Point => {
-                let mut vertices = HashSet::new();
+                let mut vertices = FastSet::default();
                 for binding in topology
                     .vertex_points
                     .iter()
@@ -4942,8 +4943,8 @@ fn unique_multi_face_deleted_carrier_family(
     deleted_faces: &[i64],
     topology: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
 ) -> Option<Vec<i64>> {
-    let mut seen = HashSet::new();
-    let mut families = HashMap::<i64, Vec<i64>>::new();
+    let mut seen = FastSet::default();
+    let mut families = FastMap::<i64, Vec<i64>>::default();
     for face in deleted_faces.iter().copied() {
         if seen.contains(&face) {
             return None;
@@ -5665,6 +5666,8 @@ pub(crate) struct SketchProfileResolution<'a> {
     pub(crate) sketch_entities: &'a [crate::design::sketches::SketchEntity],
     pub(crate) spatial_sketches: &'a [crate::design::sketches::SpatialSketch],
     pub(crate) spatial_sketch_entities: &'a [crate::design::sketches::SpatialSketchEntity],
+    pub(crate) histories: &'a [cadmpeg_f3d_native::history_records::AsmHistory],
+    pub(crate) scope_histories: &'a HashMap<String, String>,
     pub(crate) linear_tolerance: f64,
     pub(crate) angular_tolerance: f64,
 }
@@ -7642,6 +7645,20 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                     )?
                     .map(ProfileRef::Planar);
                 }
+                if selected.is_none() {
+                    selected = loft_section_face::resolve(
+                        owner,
+                        group,
+                        profile.as_ref(),
+                        sketch,
+                        resolution,
+                        scoped,
+                    )?
+                    .map(|(shown, loss)| {
+                        losses.push(loss);
+                        ProfileRef::Planar(shown)
+                    });
+                }
                 match selected {
                     Some(selected) => {
                         resolved_profiles.insert(group.id.clone(), (selected, profile));
@@ -7667,8 +7684,22 @@ pub(crate) fn bind_loft_and_revolve_sketch_selections(
                 continue;
             };
             if profile.planar_region_selection().is_some() {
-                let selected =
+                let mut selected =
                     planar_selection_regions(stream, profile, sketch, resolution, scoped)?;
+                if selected.is_none() {
+                    selected = loft_section_face::resolve(
+                        owner,
+                        group,
+                        Some(profile),
+                        sketch,
+                        resolution,
+                        scoped,
+                    )?
+                    .map(|(shown, loss)| {
+                        losses.push(loss);
+                        shown
+                    });
+                }
                 let Some(selected) = selected else {
                     losses.push(unresolved_section(
                         &section_owner(scopes, stream, group),
@@ -8742,6 +8773,8 @@ mod prh16b_tests {
             sketch_entities: &sketch_entities,
             spatial_sketches: &spatial_sketches,
             spatial_sketch_entities: &spatial_sketch_entities,
+            histories: &[],
+            scope_histories: &HashMap::new(),
             linear_tolerance: 1.0e-6,
             angular_tolerance: 1.0e-6,
         };

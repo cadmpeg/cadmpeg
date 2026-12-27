@@ -18,7 +18,6 @@ use cadmpeg_f3d_native::records::{
     references::{DesignMaterialAssignment, LostEdgeReference},
     sketch_geometry::SketchCurveGeometry,
 };
-use cadmpeg_ir::codec::write::record_edits::{edited_records, EditedRecords, UnwritableEdit};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::blends::BlendRadiusLaw;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
@@ -30,13 +29,14 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::{Body, Coedge, Color, Edge, Face, Point, Sense};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_lower::record_edits::{edited_records, EditedRecords, UnwritableEdit};
 
 use super::records::native_stream;
 use crate::materials::appearance_index::AppearanceIndex;
 use crate::writer::generate::native_geometry::native_support_pcurve;
 use crate::writer::generate::pcurve_supports::PcurveSupports;
 use crate::writer::primitives::normalized_face_sense_to_native;
-use cadmpeg_asm::nurbs::reader::LEN_TO_MM;
+use cadmpeg_asm::units::LEN_TO_MM;
 use cadmpeg_f3d_native::native::F3dNative;
 
 fn restore_value<T: Clone>(rest: Option<&mut RecordedValue<T>>, before: Option<&RecordedValue<T>>) {

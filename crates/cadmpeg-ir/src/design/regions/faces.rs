@@ -28,7 +28,7 @@ pub(super) const LOOPS_MEET: &str =
 const NO_REGION: &str = "a ring of the region bounds no faces of the sketch";
 
 /// One use of a piece of a curve in a ring of a face.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, cadmpeg_derive::New)]
 pub struct FaceUse {
     /// The entity.
     pub entity: SketchEntityId,
@@ -43,7 +43,7 @@ pub struct FaceUse {
 
 /// A face of the arrangement: an outer ring that runs counterclockwise about
 /// the sketch normal and hole rings that run clockwise.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, cadmpeg_derive::New)]
 pub struct Face {
     /// The outer ring.
     pub outer: Vec<FaceUse>,
@@ -57,7 +57,7 @@ pub struct Face {
 }
 
 /// A closed loop of whole curves, none of which another loop holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, cadmpeg_derive::New)]
 pub struct WholeLoop<'a> {
     /// The uses of the loop, counterclockwise about the sketch normal.
     pub uses: &'a [FaceUse],

@@ -46,6 +46,7 @@ mod ol;
 mod package;
 mod pvs;
 mod read;
+mod tolerance;
 
 #[doc(hidden)]
 pub mod fuzz;

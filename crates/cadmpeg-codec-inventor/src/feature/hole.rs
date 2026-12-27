@@ -9,10 +9,11 @@ use cadmpeg_ir::units::FinitePoint3;
 
 use super::operation::operands::HoleEnd;
 use super::{
-    references, slot_property, target_plane, PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel,
+    references, slot_property, target_plane, PmDcFeature, PmDcFeatureEnumFamily,
     PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily, ProjectionIndex, EXTENT_DISTANCE,
     EXTENT_THROUGH_ALL, EXTENT_TO, EXTENT_TO_NEXT,
 };
+use crate::label::PmDcFeatureLabel;
 use crate::sketch::{PmDcSketchEntityKind, PmDcTransform};
 
 pub(super) const CENTERS_TYPE: [u8; 16] = [

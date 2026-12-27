@@ -9,8 +9,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Confidence;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::container::{MAX_THUMBNAIL_BYTES, PNG_SIGNATURE};
 use crate::loss::SkpLossCode;
+use crate::thumbnail::{MAX_THUMBNAIL_BYTES, PNG_SIGNATURE};
 
 pub(crate) const VFF_MAGIC: [u8; 3] = *b"VFF";
 const ZIP_LOCAL_HEADER_MAGIC: [u8; 4] = *b"PK\x03\x04";

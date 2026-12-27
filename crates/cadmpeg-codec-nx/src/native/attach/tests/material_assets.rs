@@ -12,7 +12,7 @@ fn material_asset_attachment_retains_the_tiff_copy() {
     let container = crate::container::scan_bytes(file.as_slice()).unwrap();
     let textures =
         crate::native::om::material_texture::material_texture_assets(&container).unwrap();
-    let scan = crate::decode::Scan {
+    let scan = crate::scan::Scan {
         container,
         streams: Vec::new(),
     };

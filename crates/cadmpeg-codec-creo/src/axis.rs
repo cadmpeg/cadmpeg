@@ -53,12 +53,3 @@ impl Sign {
         }
     }
 }
-
-impl From<crate::curve::ParameterSense> for Sign {
-    fn from(sense: crate::curve::ParameterSense) -> Self {
-        match sense {
-            crate::curve::ParameterSense::Increasing => Self::Positive,
-            crate::curve::ParameterSense::Decreasing => Self::Negative,
-        }
-    }
-}

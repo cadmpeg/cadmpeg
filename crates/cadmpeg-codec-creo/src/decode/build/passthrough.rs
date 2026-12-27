@@ -62,7 +62,7 @@ pub(super) fn preserve_passthrough_sections(
             .ok_or_else(|| CodecError::malformed("section payload start exceeds usize"))?;
         let raw_is_compressed = section_bytes
             .get(payload_start..)
-            .is_some_and(|payload| payload.starts_with(container::UNIX_COMPRESS_MAGIC));
+            .is_some_and(|payload| payload.starts_with(crate::compress::UNIX_COMPRESS_MAGIC));
         let expansion_failed = scan
             .framing
             .expansion_losses
@@ -381,7 +381,7 @@ mod tests {
         let mut scan = scan_with_visibgeom_section();
         scan.framing
             .expansion_losses
-            .push(crate::container::SectionExpansionLoss {
+            .push(crate::compress::SectionExpansionLoss {
                 section_offset: 0,
                 message: "truncated compressed payload".to_owned(),
                 cause: cadmpeg_ir::unknown::part::Cause::Unreadable,

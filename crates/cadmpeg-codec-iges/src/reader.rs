@@ -896,7 +896,7 @@ fn decode_with_limits(
     transfer_ledger
         .entries
         .reserve(directory.len() + quarantined_directory.len() + quarantined_parameters.len());
-    let native_arenas = native::delivers_native_arenas(ctx);
+    let native_arenas = crate::depth::delivers_native_arenas(ctx);
     for entry in directory.iter().filter(|entry| entry.entity_type != 0) {
         let attributed_loss = attributed.contains(&entry.sequence);
         let projected = if ctx.container_only() {

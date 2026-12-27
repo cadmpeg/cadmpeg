@@ -1064,6 +1064,12 @@ fn extrude(
                 }
                 ResolvedExtrudeLimit::ThroughAll => Limit::ThroughAll,
                 ResolvedExtrudeLimit::Next => Limit::Next,
+                ResolvedExtrudeLimit::Selected => Limit::ToGeometry {
+                    target: unread(),
+                    offset: None,
+                    extend: None,
+                    far: None,
+                },
             };
             let end = match end {
                 ResolvedExtrudeLimit::Distance(name) => {
@@ -1073,6 +1079,12 @@ fn extrude(
                 }
                 ResolvedExtrudeLimit::ThroughAll => Limit::ThroughAll,
                 ResolvedExtrudeLimit::Next => Limit::Next,
+                ResolvedExtrudeLimit::Selected => Limit::ToGeometry {
+                    target: unread(),
+                    offset: None,
+                    extend: None,
+                    far: None,
+                },
             };
             Some(Span::between(start, end))
         }

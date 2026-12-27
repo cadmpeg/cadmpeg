@@ -23,12 +23,13 @@ use cadmpeg_ir::scalar::Angle;
 
 use super::{code_of, millimetres, option_key};
 use crate::extents::ScalarSlot::Double;
-use crate::extents::{is, named_of_class, slot, FeatureSlots};
-use crate::features::{project_part_functions, Listed};
+use crate::extents::{named_of_class, slot, FeatureSlots};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::hem_slots;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{sheet_edges, PROXY_CLASS, UNREAD_EDGE_RECORD};
 use crate::psm::{Cluster, TypeTable};
+use crate::slots::is;
 
 const FUNCTION: &str = "JMHemAssocFunction";
 

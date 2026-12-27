@@ -28,6 +28,10 @@ pub(crate) fn distance_at_most<P: Into<[f64; 3]>>(left: P, right: P, limit: f64)
         && distance(left, right) <= limit
 }
 
+pub(crate) fn degrees_to_radians(degrees: f64) -> f64 {
+    degrees * std::f64::consts::PI / 180.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::{distance, distance_at_most, unit_vector};

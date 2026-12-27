@@ -302,7 +302,7 @@ fn sweep_carriers_require_complete_envelopes_and_ordered_arcs() {
         let mut incident = [vec![cylinder_carrier], vec![cylinder_carrier]];
         assert!(super::endpoints_on_incident_carriers(endpoints, &incident));
         incident[0].push(crate::decode::analytic::equations::CarrierEquation::Plane(
-            crate::decode::analytic::equations::PlaneEquation {
+            crate::plane::PlaneEquation {
                 origin: [1., 0., 0.],
                 normal: [1., 0., 0.],
             },

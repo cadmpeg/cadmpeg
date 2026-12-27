@@ -10,18 +10,16 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::{
     FiniteReal, NonNegativeReal, PositiveAngle, PositiveLength, PositiveReal,
 };
-use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector};
 use serde::Serialize;
 
 use crate::chunks::{
     checked_count_bytes, checksum_note, chunk_at, direct_checksum_note, ArchiveVersion,
     BoundedReader, FramingError,
 };
-use crate::container::{OpaqueRecord, Record, Table};
-use crate::objects::{
-    parse_class_wrapper_with_userdata, read_uuid_list, ClassUserdata, UserdataDescriptor,
-};
-use crate::wire::{finite, read_finite, scaled_coordinate, uuid, Uuid};
+use crate::class_wrapper::{parse_class_wrapper_with_userdata, ClassUserdata, UserdataDescriptor};
+use crate::records::{OpaqueRecord, Record, Table};
+use crate::wire::{finite, read_finite, read_uuid_list, uuid, DecoderBound, Uuid};
 
 // resource-cap: MAX_STRING_BYTES = 2
 const MAX_STRING_BYTES: usize = 1 << 20;
@@ -2718,6 +2716,55 @@ fn parse_setting(
             Ok(())
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unscaled {
+    NonFinite,
+    Overflow,
+}
+
+impl Unscaled {
+    /// The charge of the refusal `error`: `error` for a non-finite archive
+    /// value, and `error` restated as a decoder bound for an overflow.
+    pub(crate) fn charge<E: DecoderBound>(self, error: E) -> E {
+        match self {
+            Self::NonFinite => error,
+            Self::Overflow => error.decoder_bound(),
+        }
+    }
+}
+
+/// Multiplies an archive coordinate by a unit scale and admits the product
+/// when it is finite.
+///
+/// A `MillimeterScale` is finite and greater than zero, so a finite input
+/// value fails only by overflow.
+pub(crate) fn scaled_coordinate(
+    value: f64,
+    scale: MillimeterScale,
+) -> Result<FiniteReal, Unscaled> {
+    FiniteReal::new(value * scale.value()).ok_or(if value.is_finite() {
+        Unscaled::Overflow
+    } else {
+        Unscaled::NonFinite
+    })
+}
+
+pub(crate) fn scaled_point(
+    value: [f64; 3],
+    scale: MillimeterScale,
+) -> Result<FinitePoint3, Unscaled> {
+    FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        value[0] * scale.value(),
+        value[1] * scale.value(),
+        value[2] * scale.value(),
+    ))
+    .ok_or(if value.iter().all(|value| value.is_finite()) {
+        Unscaled::Overflow
+    } else {
+        Unscaled::NonFinite
+    })
 }
 
 #[cfg(test)]
