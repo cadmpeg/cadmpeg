@@ -886,7 +886,7 @@
             "namespace": "creo"
           }
         },
-        "message": "1 operation(s) retain disagreeing state candidates without a current-state selector.",
+        "message": "The operations of these features retain disagreeing state candidates without a current-state selector: 40",
         "severity": "warning"
       },
       {
