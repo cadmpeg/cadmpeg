@@ -1035,6 +1035,7 @@ fn bind_one_extrude_profile_selection_indexed(
         // Whether the curves of the profiles of the spatial Sketch state them.
         let mut curves_state_profiles = false;
         let mut transition_refused = false;
+        let mut refused_regions = None;
         let mut transition_loss = None;
         let edit_result = (|| -> Result<(), CodecError> {
             'feature_edit: {
@@ -1776,6 +1777,9 @@ fn bind_one_extrude_profile_selection_indexed(
                             }
                             Checked::Refused => {
                                 transition_refused = use_merged;
+                                if let (true, ProfileRef::Planar(shown)) = (use_merged, merged) {
+                                    refused_regions = Some(shown);
+                                }
                                 None
                             }
                         };
@@ -2234,8 +2238,20 @@ fn bind_one_extrude_profile_selection_indexed(
                     resolution.scoped(histories),
                 )
             });
-            let selected =
-                selected?.map(|(selected, absent)| (ProfileRef::Planar(selected), absent));
+            let mut selected = selected?;
+            if let (Some((area, _)), true) = (&selected, transition_refused) {
+                let shown = match (&refused_regions, planar_source) {
+                    (Some(shown), Some(sketch)) => transition_check::shows_part_of(
+                        shown,
+                        area,
+                        sketch,
+                        resolution.scoped(histories),
+                    )?,
+                    _ => false,
+                };
+                selected = selected.filter(|_| shown);
+            }
+            let selected = selected.map(|(area, absent)| (ProfileRef::Planar(area), absent));
             if let Some((selected, absent)) = selected.filter(|(selected, _)| !unstated(selected)) {
                 resolution.profile_work.assume(assumptions);
                 *profile = selected;

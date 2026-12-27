@@ -1030,24 +1030,65 @@ fn a_ring_that_needs_its_lost_curve_keeps_its_native_pick() {
     }
 }
 
+/// `AGAINST` runs from the end of `TOP` to its start.
 #[test]
-fn a_ring_with_an_entry_against_it_keeps_its_native_pick_beside_a_lost_curve() {
-    const TWIN: u64 = 127;
-    let ring = [
+fn one_entry_of_each_edge_runs_with_a_ring_beside_a_lost_curve() {
+    const AGAINST: u64 = 127;
+    let further = [(AGAINST, (0.0, 10.0), (20.0, 10.0))];
+    let mut ring = vec![
         (BOTTOM, [1, 1]),
         (RIGHT, [1, 1]),
-        (TOP, [1, 1]),
-        (TWIN, [1, 1]),
+        (AGAINST, [1, 1]),
         (LOST, [1, 1]),
         (LEFT, [1, 1]),
     ];
-    let [start, end] = [(20.0, 10.0), (0.0, 10.0)];
     for form in [Form::Counted, Form::Group] {
-        let bound = beside_a_lost_curve(form, &[(TWIN, start, end)], &[(0, false, &ring)]);
-        assert_eq!(bound.regions().len(), 1);
-        let bound = beside_a_lost_curve(form, &[(TWIN, end, start)], &[(0, false, &ring)]);
-        assert!(is_native(&bound));
+        assert!(is_native(&beside_a_lost_curve(
+            form,
+            &further,
+            &[(0, false, &ring)]
+        )));
     }
+    ring.push((TOP, [1, 1]));
+    for form in [Form::Counted, Form::Group] {
+        let bound = beside_a_lost_curve(form, &further, &[(0, false, &ring)]);
+        assert_eq!(bound.regions().len(), 1);
+        assert!(bound.holds(F3dLossCode::FeatureProfileRegionIdentitiesStale));
+    }
+}
+
+/// The transition shows the half of the area beside a divider that no ring
+/// names.
+#[test]
+fn a_transition_that_shows_a_part_of_the_rings_leaves_their_area() {
+    let members = [
+        (BOTTOM, [1, 1]),
+        (RIGHT, [1, 1]),
+        (TOP, [1, 1]),
+        (LEFT, [1, 1]),
+        (LOST, [1, 1]),
+    ];
+    let bound = bind_with_work(
+        &ProfileGeometryWork::new(),
+        Form::Counted,
+        &CAPPED_PART,
+        &[&CAPPED_PART[..4]],
+        &[(0, false, &members)],
+        (Some(&[]), After::InsertedCap),
+    );
+    let (curves, holes) = sole_outline(&bound);
+    let sketch = neutral_sketch_id(&placement());
+    let expected = [BOTTOM, RIGHT, TOP, LEFT]
+        .map(|id| neutral_sketch_curve_id(&sketch, id, secondary(id)))
+        .into_iter()
+        .collect::<HashSet<_>>();
+    assert_eq!((curves, holes), (expected, 0));
+    let loss = bound
+        .losses
+        .iter()
+        .find(|loss| loss.code == F3dLossCode::FeatureProfileRegionIdentitiesStale.kind())
+        .unwrap();
+    assert!(loss.message.contains("stored transition"), "{loss:?}");
 }
 
 #[test]

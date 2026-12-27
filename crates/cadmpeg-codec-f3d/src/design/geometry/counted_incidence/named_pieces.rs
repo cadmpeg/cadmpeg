@@ -26,8 +26,6 @@ use std::f64::consts::TAU;
 pub(in crate::design) enum Flags {
     WithLoop,
     LinesAgainst,
-    /// As `WithLoop`, for each of several entries that name one edge.
-    EachWithLoop,
 }
 
 pub(in crate::design) struct RegionLoops {
@@ -761,11 +759,8 @@ fn directed_loops(
                     edge.turn();
                 }
             }
-            if flags == Flags::EachWithLoop && walk.iter().any(|edge| edge.entries[1]) {
-                return None;
-            }
             for edge in walk.iter().filter(|edge| !edge.entries[0]) {
-                if flags != Flags::LinesAgainst
+                if flags == Flags::WithLoop
                     || !matches!(edge.segment()?, PlanarSegment::Line { .. })
                 {
                     return None;

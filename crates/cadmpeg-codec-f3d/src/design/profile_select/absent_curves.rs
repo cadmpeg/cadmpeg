@@ -616,8 +616,8 @@ pub(super) fn from_outlines(
 }
 
 /// The area of the stored rings without the curves that the Sketch lost. The
-/// listed pieces of the other curves close each ring by themselves and run with
-/// it, so each absent curve is taken to have run along them. `None` when a ring does not close, when it has
+/// listed pieces of the other curves close each ring by themselves, so each
+/// absent curve is taken to have run along them. `None` when a ring does not close, when it has
 /// no other curve, or when no curve is absent. The identities are those of the
 /// absent curves.
 pub(super) fn beside_held_pieces(
@@ -671,7 +671,7 @@ pub(super) fn beside_held_pieces(
                 .collect::<Option<Vec<_>>>()
         });
         let area = match current {
-            Some(rings) => own_rings::region_of_every_entry(&rings, held.sketch, resolution)?,
+            Some(rings) => own_rings::region(&rings, held.sketch, resolution, Coincident::Assumed)?,
             None => None,
         };
         let Some(area) = area else {

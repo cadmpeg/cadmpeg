@@ -334,28 +334,6 @@ pub(super) fn region(
     region_of_named_pieces(rings, sketch, resolution, coincident)
 }
 
-/// The region of `rings`, where each entry names a piece that its curve has
-/// today and runs with its loop.
-pub(super) fn region_of_every_entry(
-    rings: &[Ring],
-    sketch: &Sketch,
-    resolution: ScopedExtrudeProfileResolution<'_>,
-) -> Result<Option<SketchProfileRegion>, CodecError> {
-    let ScopedExtrudeProfileResolution {
-        entities,
-        linear_tolerance: tolerance,
-        profile_work: work,
-        ctx,
-        ..
-    } = resolution;
-    let reading = (tolerance, named_pieces::Flags::EachWithLoop);
-    let traced = named_pieces::loops_of_rings(rings, sketch, entities, reading, work, ctx)?;
-    Ok(traced.and_then(|traced| {
-        let holes = traced.holes.iter().map(Deref::deref);
-        trimmed_region(&traced.outer, holes, sketch, entities, tolerance, work)
-    }))
-}
-
 fn region_of_named_pieces(
     rings: &[Ring],
     sketch: &Sketch,
