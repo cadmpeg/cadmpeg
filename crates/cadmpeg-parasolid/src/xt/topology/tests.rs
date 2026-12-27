@@ -1062,11 +1062,11 @@ fn a_missing_next_loop_leaves_the_chain_unresolved_and_the_prefix_readable() {
         Err(FaceLoopFailure::InvalidLoopChain { loop_xmt: 99 })
     );
     assert_eq!(
-        graph.face_loop_rings_before(
+        graph.face_loop_rings_until(
             4,
-            99,
             &std::collections::BTreeSet::new(),
-            UnpairedFinLink::Refused
+            UnpairedFinLink::Refused,
+            Some(99),
         ),
         Ok(rings)
     );

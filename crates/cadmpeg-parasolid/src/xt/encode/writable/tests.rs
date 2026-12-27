@@ -978,7 +978,7 @@ fn omitting_opaque_faces_drops_orphaned_points() {
     let free_point = PointId::mint("test:model:point#free").expect("identity grammar");
     ir.geometry.points.push(Point::new(
         free_point.clone(),
-        FinitePoint3::new(9.0, 9.0, 9.0).expect("finite"),
+        FinitePoint3::new(Point3::new(9.0, 9.0, 9.0)).expect("finite"),
         None,
     ));
     // Mark every surface opaque so every face, edge, and vertex is omitted.

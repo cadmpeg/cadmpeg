@@ -860,7 +860,7 @@ fn lane_support_class(
     }
 }
 
-pub(crate) fn open_intersection_lanes(
+pub(crate) fn intersection_lanes(
     ir: &CadIr,
 ) -> impl Iterator<
     Item = (
@@ -885,7 +885,18 @@ pub(crate) fn open_intersection_lanes(
                 .enumerate()
                 .map(move |(side, support)| (id, side, support))
         })
-        .filter(|(_, _, support)| support.pcurve.is_none())
+}
+
+pub(crate) fn open_intersection_lanes(
+    ir: &CadIr,
+) -> impl Iterator<
+    Item = (
+        &cadmpeg_ir::ids::ProceduralCurveId,
+        usize,
+        &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide,
+    ),
+> {
+    intersection_lanes(ir).filter(|(_, _, support)| support.pcurve.is_none())
 }
 
 /// Collect the facts of each bounded model-wide geometry phase and of the

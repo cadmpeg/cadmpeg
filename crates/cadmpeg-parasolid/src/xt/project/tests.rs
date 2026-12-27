@@ -69,7 +69,7 @@ fn snap_pcurve_use_range_scales_allowance_by_endpoint_magnitude() {
 
 #[test]
 fn classify_body_kinds_treats_doubly_periodic_nurbs_whole_face_as_solid() {
-    use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
     use cadmpeg_ir::ids::{BodyId, FaceId, RegionId, ShellId, SurfaceId};
     use cadmpeg_ir::math::Point3;
@@ -98,8 +98,13 @@ fn classify_body_kinds_treats_doubly_periodic_nurbs_whole_face_as_solid() {
         })
         .collect();
     let knots = vec![-0.25, 0.0, 0.25, 0.5, 0.75, 1.0];
-    let nurbs = NurbsSurface::from_lanes(1, 1, knots.clone(), knots, poles, None, true, true)
-        .expect("doubly periodic nurbs");
+    let nurbs = NurbsSurface::from_lanes(
+        NurbsSurfaceAxis::new(1, knots.clone(), true),
+        NurbsSurfaceAxis::new(1, knots, true),
+        NurbsSurfaceLanes::new(poles, None),
+        false,
+    )
+    .expect("doubly periodic nurbs");
     ir.geometry.surfaces.push(Surface::new(
         surface_id.clone(),
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
@@ -188,7 +193,9 @@ fn a_degree_one_pcurve_extends_linearly_over_its_trim_ranges() {
     let pcurves = std::collections::BTreeMap::from([(7, id.clone()), (8, id)]);
     let trim_ranges = std::collections::BTreeMap::from([(7, [0.25, -0.5]), (8, [0.5, 1.5])]);
     assert_eq!(
-        super::extend_linear_pcurve_domains(&mut ir, &pcurves, &trim_ranges).unwrap(),
+        super::extend_linear_pcurve_domains(&mut ir, &pcurves, &trim_ranges)
+            .unwrap()
+            .0,
         1
     );
     let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } =
@@ -225,7 +232,9 @@ fn a_pcurve_trim_range_within_the_snap_distance_or_a_rational_pcurve_keeps_its_d
     let pcurves = std::collections::BTreeMap::from([(7, id)]);
     let near = std::collections::BTreeMap::from([(7, [-1.0e-9, 1.0])]);
     assert_eq!(
-        super::extend_linear_pcurve_domains(&mut ir, &pcurves, &near).unwrap(),
+        super::extend_linear_pcurve_domains(&mut ir, &pcurves, &near)
+            .unwrap()
+            .0,
         0
     );
     let (mut rational, id) =
@@ -233,9 +242,27 @@ fn a_pcurve_trim_range_within_the_snap_distance_or_a_rational_pcurve_keeps_its_d
     let pcurves = std::collections::BTreeMap::from([(7, id)]);
     let far = std::collections::BTreeMap::from([(7, [-1.0, 1.0])]);
     assert_eq!(
-        super::extend_linear_pcurve_domains(&mut rational, &pcurves, &far).unwrap(),
+        super::extend_linear_pcurve_domains(&mut rational, &pcurves, &far)
+            .unwrap()
+            .0,
         0
     );
+}
+
+#[test]
+fn extending_a_shared_linear_pcurve_records_original_domain_for_untrimmed_use() {
+    use cadmpeg_ir::math::Point2;
+    let (mut ir, id) = model_with_pcurve(
+        vec![0.0, 0.0, 1.0, 1.0],
+        vec![Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)],
+        None,
+    );
+    let pcurves = std::collections::BTreeMap::from([(7, id.clone()), (8, id.clone())]);
+    let trim_ranges = std::collections::BTreeMap::from([(7, [-0.2, 1.0])]);
+    let (extended, originals) =
+        super::extend_linear_pcurve_domains(&mut ir, &pcurves, &trim_ranges).unwrap();
+    assert_eq!(extended, 1);
+    assert_eq!(originals.get(&id).copied(), Some([0.0, 1.0]));
 }
 
 #[test]
@@ -768,6 +795,20 @@ fn trim_limits_at_the_chart_points_closest_to_off_chart_vertices_bind() {
     let stated = vertices.map(chart_parameter);
     with_decode_context(|geometry_ctx| {
         let budget = GeometryWorkBudget::from_context(geometry_ctx, 1024);
+        let procedural_curve_indices = ir
+            .geometry
+            .procedural_curves
+            .iter()
+            .enumerate()
+            .map(|(index, procedural)| (procedural.id.clone(), index))
+            .collect();
+        let surface_indices = ir
+            .geometry
+            .surfaces
+            .iter()
+            .enumerate()
+            .map(|(index, surface)| (surface.id.clone(), index))
+            .collect();
         let read = |range: [f64; 2], vertices: [Point3; 2]| {
             off_chart_edge_range_with_budget(
                 &ir,
@@ -784,6 +825,8 @@ fn trim_limits_at_the_chart_points_closest_to_off_chart_vertices_bind() {
                     document_tolerance: 1.0e-6,
                     procedural_curve: true,
                 },
+                &procedural_curve_indices,
+                &surface_indices,
                 &mut CurvePointCache::default(),
                 &budget,
             )

@@ -126,6 +126,7 @@ pub(crate) struct TopologyStream<'inputs> {
     pub(crate) trimmed_curves: &'inputs [TrimmedCurve],
     pub(crate) surface_curves: &'inputs [SurfaceCurve],
     pub(crate) trim_ranges: &'inputs BTreeMap<u32, [f64; 2]>,
+    pub(crate) extended_pcurve_domains: &'inputs BTreeMap<PcurveId, [f64; 2]>,
     pub(crate) chart_fit_tolerances: &'inputs BTreeMap<CurveId, f64>,
     pub(crate) source_stream: &'inputs cadmpeg_ir::annotations::StreamHandle,
     pub(crate) intersection_starts: IntersectionEntityStarts,
@@ -235,6 +236,7 @@ pub(crate) fn emit_topology(
         trimmed_curves,
         surface_curves,
         trim_ranges,
+        extended_pcurve_domains,
         chart_fit_tolerances,
         source_stream,
         intersection_starts,
@@ -300,10 +302,11 @@ pub(crate) fn emit_topology(
                     if !omitted.insert(loop_xmt) {
                         break;
                     }
-                    match graph.face_loop_rings_omitting(
+                    match graph.face_loop_rings_until(
                         *face_xmt,
                         &omitted,
                         host.unpaired_fin_link,
+                        None,
                     ) {
                         Ok(rings) => {
                             face_loop_rings.insert(*face_xmt, rings);
@@ -323,11 +326,11 @@ pub(crate) fn emit_topology(
                         loop_xmt: cut_loop,
                         previous_xmt: graph.loop_chain_predecessor(*face_xmt, cut_loop),
                     };
-                    match graph.face_loop_rings_before(
+                    match graph.face_loop_rings_until(
                         *face_xmt,
-                        cut_loop,
                         &omitted,
                         host.unpaired_fin_link,
+                        Some(cut_loop),
                     ) {
                         Ok(prefix) => {
                             face_loop_rings.insert(*face_xmt, prefix);
@@ -370,7 +373,11 @@ pub(crate) fn emit_topology(
     let mut valid_edge_xmts = BTreeSet::new();
     let mut valid_vertex_xmts = BTreeSet::new();
     for xmt in &valid_fin_xmts {
-        let fields = graph.fin_fields_of(*xmt);
+        let decoded = graph.decoded_fin_of(*xmt);
+        let fields = match decoded {
+            Some(crate::xt::topology::DecodedFin::Edge(fields)) => Some(fields),
+            _ => None,
+        };
         if let Some(edge) = fields.and_then(|fields| fields.edge.map(u32::from)) {
             valid_edge_xmts.insert(edge);
         }
@@ -379,9 +386,12 @@ pub(crate) fn emit_topology(
                 .filter(|fields| fields.other.is_some_and(|target| u32::from(target) > 1))
                 .and_then(|fields| graph.fin_fields_of(u32::from(fields.other?)))
                 .and_then(|fields| fields.vertex.map(u32::from));
-            let vertex_loop_vertex = graph
-                .vertex_loop_fin_fields_of(*xmt)
-                .and_then(|fields| fields.vertex.map(u32::from));
+            let vertex_loop_vertex = match decoded {
+                Some(crate::xt::topology::DecodedFin::VertexLoop(fields)) => {
+                    fields.vertex.map(u32::from)
+                }
+                _ => None,
+            };
             for vertex in [
                 fields.and_then(|fields| fields.vertex.map(u32::from)),
                 partner_vertex,
@@ -776,6 +786,23 @@ pub(crate) fn emit_topology(
     let mut pcurve_indices: Lookup<PcurveId, usize> = Lookup::default();
     for (index, pcurve) in ir.geometry.pcurves.iter().enumerate() {
         pcurve_indices.insert(pcurve.id.clone(), index);
+    }
+    let mut surface_indices: Lookup<SurfaceId, usize> = Lookup::with_capacity_and_hasher(
+        ir.geometry.surfaces.len(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+    );
+    for (index, surface) in ir.geometry.surfaces.iter().enumerate() {
+        surface_indices.entry(surface.id.clone()).or_insert(index);
+    }
+    let mut procedural_curve_indices: Lookup<ProceduralCurveId, usize> =
+        Lookup::with_capacity_and_hasher(
+            ir.geometry.procedural_curves.len(),
+            cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+        );
+    for (index, procedural) in ir.geometry.procedural_curves.iter().enumerate() {
+        procedural_curve_indices
+            .entry(procedural.id.clone())
+            .or_insert(index);
     }
     let mut curve_indices: Lookup<CurveId, usize> = Lookup::default();
     for (index, curve) in ir.geometry.curves.iter().enumerate() {
@@ -1388,6 +1415,8 @@ pub(crate) fn emit_topology(
                     None if !range_from_domain => off_chart_edge_range_with_budget(
                         ir,
                         &edge_geometry_range,
+                        &procedural_curve_indices,
+                        &surface_indices,
                         &mut curve_point_cache,
                         adaptive_geometry_budget,
                     )?,
@@ -1811,7 +1840,10 @@ pub(crate) fn emit_topology(
                     xmt,
                 )?,
             );
-        } else if graph.vertex_loop_fin_fields_of(*xmt).is_none() {
+        } else if !matches!(
+            graph.decoded_fin_of(*xmt),
+            Some(crate::xt::topology::DecodedFin::VertexLoop(_))
+        ) {
             if let Some(node) = graph.get(NodeKind::Fin, *xmt) {
                 left_out.drop_with_or_give_up(
                     (NodeKind::Fin, node),
@@ -2089,7 +2121,10 @@ pub(crate) fn emit_topology(
             }
         }
         let attached_pcurve_use_range = pcurve.as_ref().and_then(|pcurve_id| {
-            let range = pcurve_use_range?;
+            let range = match pcurve_use_range {
+                Some(range) => range,
+                None => return extended_pcurve_domains.get(pcurve_id).copied(),
+            };
             let geometry = pcurve_indices
                 .get(pcurve_id)
                 .and_then(|index| ir.geometry.pcurves.get(*index))
@@ -2281,16 +2316,9 @@ pub(crate) fn emit_topology(
             loops.push(id.clone());
         }
     }
-    let mut surface_indices: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
-        ir.geometry.surfaces.len(),
-        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
-    );
-    for (index, surface) in ir.geometry.surfaces.iter().enumerate() {
-        surface_indices.entry(surface.id.as_str()).or_insert(index);
-    }
     let pending_surface_indices: Vec<Option<usize>> = pending_faces
         .iter()
-        .map(|pending| surface_indices.get(pending.surface.as_str()).copied())
+        .map(|pending| surface_indices.get(&pending.surface).copied())
         .collect();
     drop(surface_indices);
     for (pending, surface_idx) in pending_faces.into_iter().zip(pending_surface_indices) {
@@ -2543,11 +2571,10 @@ fn leave_out_unresolved_boundaries(
     }
     let mut fins_by_loop: BTreeMap<u32, Vec<&Node>> = BTreeMap::new();
     for fin in graph.of_kind(NodeKind::Fin) {
-        let loop_xmt = match graph.fin_fields_of(fin.xmt()) {
-            Some(fields) => fields.loop_xmt,
-            None => graph
-                .vertex_loop_fin_fields_of(fin.xmt())
-                .and_then(|fields| fields.loop_xmt),
+        let loop_xmt = match graph.decoded_fin_of(fin.xmt()) {
+            Some(crate::xt::topology::DecodedFin::Edge(fields)) => fields.loop_xmt,
+            Some(crate::xt::topology::DecodedFin::VertexLoop(fields)) => fields.loop_xmt,
+            None => None,
         };
         if let Some(loop_xmt) = loop_xmt {
             fins_by_loop
@@ -2603,8 +2630,8 @@ fn leave_out_unresolved_boundaries(
             continue;
         };
         for fin in fins_by_loop.get(&node.xmt()).into_iter().flatten() {
-            let (needs, edges, vertex) = match graph.fin_fields_of(fin.xmt()) {
-                Some(fields) => {
+            let (needs, edges, vertex) = match graph.decoded_fin_of(fin.xmt()) {
+                Some(crate::xt::topology::DecodedFin::Edge(fields)) => {
                     left_out.drop_with(
                         (NodeKind::Fin, fin.xmt()),
                         id(XtIdentityKind::Coedge, fin.xmt())?,
@@ -2621,13 +2648,10 @@ fn leave_out_unresolved_boundaries(
                         .collect::<Vec<_>>();
                     (fin_entry, edges, fields.vertex)
                 }
-                None => (
-                    loop_entry.clone(),
-                    Vec::new(),
-                    graph
-                        .vertex_loop_fin_fields_of(fin.xmt())
-                        .and_then(|fields| fields.vertex),
-                ),
+                Some(crate::xt::topology::DecodedFin::VertexLoop(fields)) => {
+                    (loop_entry.clone(), Vec::new(), fields.vertex)
+                }
+                None => (loop_entry.clone(), Vec::new(), None),
             };
             for edge in edges {
                 if !edge_candidates.contains(&edge) && graph.get(NodeKind::Edge, edge).is_some() {
@@ -3617,8 +3641,6 @@ fn model_normal_reversed(graph: &Graph, xmt: u32) -> bool {
     .unwrap_or(false)
 }
 
-const PCURVE_DOMAIN_SNAP_RELATIVE: f64 = 1.0e-6;
-
 /// Move the trim of each ring EDGE that lies whole widths of the knot domain
 /// outside its parameter-space curve into the domain, where the curve then runs
 /// between the two points of the `TRIMMED_CURVE` (`parasolid.md` §6.4). Any
@@ -3720,11 +3742,13 @@ pub(crate) fn extend_linear_pcurve_domains(
     ir: &mut CadIr,
     pcurves: &BTreeMap<u32, PcurveId>,
     trim_ranges: &BTreeMap<u32, [f64; 2]>,
-) -> Result<usize, CodecError> {
+) -> Result<(usize, BTreeMap<PcurveId, [f64; 2]>), CodecError> {
     let mut positions: Option<HashMap<&str, usize>> = None;
     let mut hulls: BTreeMap<&PcurveId, (usize, [f64; 2])> = BTreeMap::new();
-    for (xmt, range) in trim_ranges {
-        let Some(pcurve_id) = pcurves.get(xmt) else {
+    let mut untrimmed: BTreeSet<&PcurveId> = BTreeSet::new();
+    for (xmt, pcurve_id) in pcurves {
+        let Some(range) = trim_ranges.get(xmt) else {
+            untrimmed.insert(pcurve_id);
             continue;
         };
         let positions = positions.get_or_insert_with(|| {
@@ -3750,9 +3774,13 @@ pub(crate) fn extend_linear_pcurve_domains(
         hull[0] = hull[0].min(lower);
         hull[1] = hull[1].max(upper);
     }
-    let hulls: Vec<(usize, [f64; 2])> = hulls.into_values().collect();
+    let hulls: Vec<(PcurveId, usize, [f64; 2])> = hulls
+        .into_iter()
+        .map(|(id, (position, hull))| (id.clone(), position, hull))
+        .collect();
     let mut extended = 0;
-    for (position, [lower, upper]) in hulls {
+    let mut original_domains = BTreeMap::new();
+    for (pcurve_id, position, [lower, upper]) in hulls {
         let Some(pcurve) = ir.geometry.pcurves.get_mut(position) else {
             continue;
         };
@@ -3762,6 +3790,9 @@ pub(crate) fn extend_linear_pcurve_domains(
         let (Some(&first), Some(&last)) = (knots.first(), knots.last()) else {
             continue;
         };
+        if untrimmed.contains(&pcurve_id) {
+            original_domains.insert(pcurve_id, [first, last]);
+        }
         if lower < first {
             let point = linear_pcurve_point(&knots[1..3], &points[0..2], lower);
             knots.insert(0, lower);
@@ -3783,7 +3814,7 @@ pub(crate) fn extend_linear_pcurve_domains(
         pcurve.geometry = PcurveGeometry::Nurbs { nurbs };
         extended += 1;
     }
-    Ok(extended)
+    Ok((extended, original_domains))
 }
 
 fn linear_pcurve_points(geometry: &PcurveGeometry) -> Option<(Vec<f64>, Vec<Point2>)> {
@@ -3839,19 +3870,14 @@ pub fn snap_pcurve_use_range(geometry: &PcurveGeometry, range: [f64; 2]) -> Opti
             )?
             .endpoints();
             let period = upper - lower;
-            let tolerance = PCURVE_DOMAIN_SNAP_RELATIVE * period.abs().max(1.0);
+            let tolerance = EPS_EMIT_CANONICAL_TRIM_RANGE_E6 * period.abs().max(1.0);
             return ((range[1] - range[0]).abs() <= period + tolerance).then_some(range);
         }
     }
-    let Some([lower, upper]) = pcurve_parameter_range(geometry) else {
+    let Some(domain) = pcurve_parameter_range(geometry) else {
         return Some(range);
     };
-    let tolerance = PCURVE_DOMAIN_SNAP_RELATIVE * (upper - lower).abs().max(1.0);
-    range_within_domain(
-        range,
-        IncreasingParameterInterval::new([lower, upper])?,
-        tolerance,
-    )
+    clamped_to_domain(domain, range)
 }
 
 struct EdgeGeometryRange<'inputs> {
@@ -4045,13 +4071,14 @@ fn open_polyline(geometry: &CurveGeometry) -> Option<DegreeOneSpline<'_>> {
 fn intersection_supports<'ir>(
     ir: &'ir CadIr,
     geometry: &CurveGeometry,
+    procedural_curve_indices: &Lookup<ProceduralCurveId, usize>,
+    surface_indices: &Lookup<SurfaceId, usize>,
 ) -> Option<[&'ir SurfaceGeometry; 2]> {
     let construction = geometry.procedural_construction()?;
     let procedural = ir
         .geometry
         .procedural_curves
-        .iter()
-        .find(|procedural| &procedural.id == construction)?;
+        .get(*procedural_curve_indices.get(construction)?)?;
     let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition() else {
         return None;
     };
@@ -4059,8 +4086,7 @@ fn intersection_supports<'ir>(
         let support = side.surface.as_ref()?;
         ir.geometry
             .surfaces
-            .iter()
-            .find(|surface| &surface.id == support)
+            .get(*surface_indices.get(support)?)
             .map(|surface| &surface.geometry)
     });
     Some([first?, second?])
@@ -4069,6 +4095,8 @@ fn intersection_supports<'ir>(
 fn off_chart_edge_range_with_budget(
     ir: &CadIr,
     edge_geometry_range: &EdgeGeometryRange<'_>,
+    procedural_curve_indices: &Lookup<ProceduralCurveId, usize>,
+    surface_indices: &Lookup<SurfaceId, usize>,
     curve_point_cache: &mut CurvePointCache,
     geometry_budget: &GeometryWorkBudget<'_>,
 ) -> Result<Option<ReadEdgeRange>, CodecError> {
@@ -4085,9 +4113,10 @@ fn off_chart_edge_range_with_budget(
         document_tolerance,
         procedural_curve: _,
     } = edge_geometry_range;
-    let (Some(polyline), Some(supports)) =
-        (open_polyline(geometry), intersection_supports(ir, geometry))
-    else {
+    let (Some(polyline), Some(supports)) = (
+        open_polyline(geometry),
+        intersection_supports(ir, geometry, procedural_curve_indices, surface_indices),
+    ) else {
         return Ok(None);
     };
     let range = if range[0] > range[1] {
@@ -4663,9 +4692,6 @@ pub enum DerivedBodyKind {
 
 fn loopless_whole_surface(geometry: &SurfaceGeometry) -> bool {
     match geometry {
-        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) => {
-            surface.u_periodic() && surface.v_periodic()
-        }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(_)) => true,
         _ => closed_surface(geometry),
     }
@@ -4932,6 +4958,9 @@ pub(crate) fn closed_surface(geometry: &SurfaceGeometry) -> bool {
         SurfaceGeometry::Solved(
             SolvedSurfaceGeometry::Sphere(_) | SolvedSurfaceGeometry::Torus(_),
         ) => true,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)) => {
+            surface.u_periodic() && surface.v_periodic()
+        }
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Polygonal(polygonal)) => {
             let mut sides: BTreeMap<(u32, u32), usize> = BTreeMap::new();
             for triangle in polygonal.triangles() {
