@@ -34,8 +34,9 @@ enum MatchUnavailable {
 
 impl MatchUnavailable {
     const fn cause(self) -> CompareCause {
-        let _ = self;
-        CompareCause::Unavailable
+        match self {
+            Self::BudgetExceeded | Self::NonFinite => CompareCause::Unavailable,
+        }
     }
 }
 
@@ -89,17 +90,15 @@ fn min_bottleneck_distance(
         let mut best = f64::INFINITY;
         let mut second_best = f64::INFINITY;
         let mut chosen = None;
-        let mut non_finite = false;
-        let mut consider = |rank: usize| {
+        let mut consider = |rank: usize| -> Result<bool, MatchUnavailable> {
             let i = order[rank];
             let dx = (tx - x(i)).abs();
             if dx > second_best {
-                return false;
+                return Ok(false);
             }
             let distance = deviation(*placement, second[i], scale);
             if !distance.is_finite() {
-                non_finite = true;
-                return false;
+                return Err(MatchUnavailable::NonFinite);
             }
             if distance < best {
                 second_best = best;
@@ -108,22 +107,17 @@ fn min_bottleneck_distance(
             } else if distance < second_best {
                 second_best = distance;
             }
-            true
+            Ok(true)
         };
         for &rank in active.range(mid..) {
-            if !consider(rank) {
+            if !consider(rank)? {
                 break;
             }
         }
-        if !non_finite {
-            for &rank in active.range(..mid).rev() {
-                if !consider(rank) {
-                    break;
-                }
+        for &rank in active.range(..mid).rev() {
+            if !consider(rank)? {
+                break;
             }
-        }
-        if non_finite {
-            return Err(MatchUnavailable::NonFinite);
         }
         let Some(rank) = chosen else {
             return Err(MatchUnavailable::NonFinite);

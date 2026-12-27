@@ -57,12 +57,17 @@ fn instance_matching_past_cap_reports_not_compared() {
             .with_translation(FiniteVector3::new(Vector3::new(tx, 0.0, 0.0)).unwrap())
     };
     let n = MAX_EXACT_MATCHING_INSTANCES + 1;
-    let first: Vec<_> = (0..n)
-        .map(|i| shifted(f64::from(u32::try_from(i).unwrap())))
-        .collect();
-    let second: Vec<_> = (0..n)
-        .map(|i| shifted(f64::from(u32::try_from(i).unwrap()) + 0.6))
-        .collect();
+    let mut first = Vec::with_capacity(n);
+    let mut second = Vec::with_capacity(n);
+    first.push(shifted(1.0));
+    first.push(shifted(0.0));
+    second.push(shifted(0.45));
+    second.push(shifted(1.6));
+    for i in 2..n {
+        let x = f64::from(u32::try_from(i).unwrap()) * 10.0;
+        first.push(shifted(x));
+        second.push(shifted(x));
+    }
     let a = BTreeMap::from([("b", first)]);
     let b = BTreeMap::from([("b", second)]);
     let rows = super::instance_rows(&a, &b, &[("b", "b")], 1.0, 1.0);
