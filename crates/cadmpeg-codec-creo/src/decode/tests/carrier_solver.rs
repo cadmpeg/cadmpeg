@@ -1044,6 +1044,9 @@ fn planes_meet_a_cone_in_its_apex_beside_a_rounding_error() {
         )
         .expect("cone stated by its apex"),
     );
+    let on_cone = |x| point_on_carrier([x, 20.0, 30.0], cone);
+    assert!(on_cone(10.0 + 1.0e-13));
+    assert!(!on_cone(10.0 + 1.0e-3));
     let plane = |origin, normal| CarrierEquation::Plane(PlaneEquation { origin, normal });
     let point = crate::decode::with_service_context(|ctx| {
         solve_carriers(
