@@ -2532,7 +2532,12 @@ pub(crate) fn collect_record_formats(
             else {
                 break;
             };
-            let name = read_nul_terminated_utf16(ctx, name_buf)?;
+            let name = ctx.utf16le_lossy_text(
+                name_buf,
+                name_buf.len() / 2,
+                true,
+                "vwx.format-field-name",
+            )?;
             field_name_bytes = field_name_bytes
                 .checked_add(u64::try_from(name.len()).unwrap_or(0))
                 .unwrap_or(field_name_bytes);
@@ -2649,17 +2654,6 @@ fn record_key(rec: Record<'_>) -> String {
         return format!("r{}", rec.ref_num());
     }
     format!("o{}", rec.index())
-}
-
-fn read_nul_terminated_utf16(_ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<String, CodecError> {
-    let mut end = bytes.len() - (bytes.len() % 2);
-    for i in (0..end).step_by(2) {
-        if bytes[i] == 0 && bytes[i + 1] == 0 {
-            end = i;
-            break;
-        }
-    }
-    cadmpeg_core::decode::utf16le_lossy_text(&bytes[..end], end / 2, false)
 }
 
 fn extract_bom_utf16_at(

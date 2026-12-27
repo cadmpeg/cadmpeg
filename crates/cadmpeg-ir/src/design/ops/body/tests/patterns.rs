@@ -26,12 +26,12 @@ use crate::test_support::round_trip::{refuses, to_value};
 fn increments() -> Vec<Increment> {
     vec![
         Increment {
-            parameter: id("parameter", 4),
             step: Some(ScalarDimension::Length(literal(length(2.0)))),
+            ..Increment::new(id("parameter", 4))
         },
         Increment {
-            parameter: id("parameter", 5),
             step: Some(ScalarDimension::Angle(parameter(6))),
+            ..Increment::new(id("parameter", 5))
         },
     ]
 }
@@ -99,10 +99,11 @@ fn dimension_runs() -> Vec<DimensionRun> {
         DimensionRun {
             count: Some(literal(4)),
             increments: increments(),
+            ..DimensionRun::new()
         },
         DimensionRun {
             count: Some(parameter(7)),
-            increments: Vec::new(),
+            ..DimensionRun::new()
         },
     ]
 }
@@ -110,13 +111,10 @@ fn dimension_runs() -> Vec<DimensionRun> {
 fn table_rows() -> Vec<TableRow> {
     vec![
         TableRow {
-            instance: 1,
             values: vec![Some(ScalarDimension::Length(literal(length(12.0)))), None],
+            ..TableRow::new(1)
         },
-        TableRow {
-            instance: 2,
-            values: Vec::new(),
-        },
+        TableRow::new(2),
     ]
 }
 
@@ -125,11 +123,9 @@ fn tables() -> Vec<DimensionTable> {
         DimensionTable {
             parameters: vec![id("parameter", 4), id("parameter", 5)],
             rows: table_rows(),
+            ..DimensionTable::new()
         },
-        DimensionTable {
-            parameters: Vec::new(),
-            rows: Vec::new(),
-        },
+        DimensionTable::new(),
     ]
 }
 
@@ -165,45 +161,32 @@ fn linear_layouts() -> Vec<LinearLayout> {
     let first = linear.pop().unwrap();
     vec![
         LinearLayout {
-            first: first.clone(),
             second,
             seed_only: Some(literal(true)),
+            ..LinearLayout::new(first.clone())
         },
-        LinearLayout {
-            first,
-            second: None,
-            seed_only: None,
-        },
+        LinearLayout::new(first),
     ]
 }
 
 fn circular_layouts() -> Vec<CircularLayout> {
     vec![
         CircularLayout {
-            axis: axis_construction(NameKind::Face),
-            angular: angle_runs().remove(0),
             radial: length_runs().pop(),
             orientation: Some(InstanceOrientation::Follow),
+            ..CircularLayout::new(axis_construction(NameKind::Face), angle_runs().remove(0))
         },
-        CircularLayout {
-            axis: axis_construction(NameKind::Face),
-            angular: angle_runs().remove(1),
-            radial: None,
-            orientation: None,
-        },
+        CircularLayout::new(axis_construction(NameKind::Face), angle_runs().remove(1)),
     ]
 }
 
 fn mirror_layouts() -> Vec<MirrorLayout> {
     vec![
         MirrorLayout {
-            plane: plane_construction(NameKind::Face),
             stitch_tolerance: Some(literal(length(0.01))),
+            ..MirrorLayout::new(plane_construction(NameKind::Face))
         },
-        MirrorLayout {
-            plane: plane_construction(NameKind::Face),
-            stitch_tolerance: None,
-        },
+        MirrorLayout::new(plane_construction(NameKind::Face)),
     ]
 }
 
@@ -212,12 +195,12 @@ fn scale_layouts() -> Vec<ScaleLayout> {
         ScaleLayout {
             factor: Some(literal(PositiveReal::new(2.0).unwrap())),
             count: Some(literal(2)),
-            center: Locus::Centroid,
+            ..ScaleLayout::new(Locus::Centroid)
         },
         ScaleLayout {
             factor: Some(parameter(12)),
             count: Some(literal(3)),
-            center: Locus::Point(Box::new(point_construction(NameKind::Face))),
+            ..ScaleLayout::new(Locus::Point(Box::new(point_construction(NameKind::Face))))
         },
     ]
 }

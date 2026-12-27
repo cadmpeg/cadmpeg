@@ -8,13 +8,10 @@ use crate::provenance::SourceObjectAssociation;
 use crate::topology::Point;
 
 pub fn free_carrier(object_id: &str) -> SourceObjectAssociation {
-    SourceObjectAssociation {
-        geometry_role: None,
-        format: crate::codec_id!("step"),
-        object_id: cadmpeg_core::text::NonBlankString::new(object_id)
-            .expect("nonempty source identity"),
-        instance_path: Vec::new(),
-    }
+    SourceObjectAssociation::new(
+        crate::codec_id!("step"),
+        cadmpeg_core::text::NonBlankString::new(object_id).expect("nonempty source identity"),
+    )
 }
 
 pub fn point(id: &str) -> Point {

@@ -11,7 +11,7 @@
 
 use std::ops::Range;
 
-use cadmpeg_core::decode::{bounded_len, u64_from_index, DecodeContext, ParseError, View};
+use cadmpeg_core::decode::{bounded_len, u64_from_index, utf16le, DecodeContext, ParseError, View};
 use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 
@@ -19,11 +19,6 @@ use cadmpeg_core::CodecError;
 pub(crate) struct FramedString {
     pub(crate) value: String,
     pub(crate) offset: usize,
-}
-
-/// The UTF-16LE code units of `bytes`.
-pub(crate) fn utf16_units(units: &[u8]) -> impl Iterator<Item = u16> + '_ {
-    (0..units.len() / 2).filter_map(|index| View::u16_le_at(units, index * 2))
 }
 
 pub(crate) const MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
@@ -44,10 +39,7 @@ pub(crate) fn text_range(bytes: &[u8], at: usize) -> Option<Range<usize>> {
 pub(crate) fn text_at(bytes: &[u8], at: usize) -> Option<(String, usize)> {
     let range = text_range(bytes, at)?;
     let end = range.end;
-    let text = char::decode_utf16(utf16_units(bytes.get(range)?))
-        .collect::<Result<String, _>>()
-        .ok()?;
-    Some((text, end))
+    Some((utf16le(bytes.get(range)?)?, end))
 }
 
 pub(crate) fn string_at(

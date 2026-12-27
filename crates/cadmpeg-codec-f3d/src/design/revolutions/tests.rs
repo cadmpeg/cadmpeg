@@ -10,6 +10,7 @@ use cadmpeg_ir::scalar::{Angle, Length, PositiveAngle, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2};
 
 use super::*;
+use crate::design::profile_select::EntitySelectionPathResolution;
 use crate::design::profiles::{SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchGeometry};
 use crate::test_support::extrusion::{group, profile_group};
@@ -111,21 +112,23 @@ fn directed_by(
     };
     assert_eq!(revolution.group, groups[0].id);
     assert_eq!(revolution.axis, Some(axis_value(1.0)));
-    revolution.profile = profile;
+    revolution.profile = profile.map(ProfileRef::Planar);
     let resolution = SketchProfileResolution {
-        profile_curves: &[],
         entities: &[],
-        entity_selection_operands: picked,
-        placements: &[sketch_placement()],
-        curve_identities: &drawn.curves,
-        sketches: &[drawn.sketch],
-        sketch_entities: &drawn.entities,
-        spatial_sketches: &[],
-        spatial_sketch_entities: &[],
         histories: &[],
         scope_histories: &std::collections::HashMap::new(),
         linear_tolerance: 1e-6,
         angular_tolerance: 1e-6,
+        paths: EntitySelectionPathResolution {
+            profile_curves: &[],
+            operands: picked,
+            placements: &[sketch_placement()],
+            curve_identities: &drawn.curves,
+            sketches: &[drawn.sketch],
+            sketch_entities: &drawn.entities,
+            spatial_sketches: &[],
+            spatial_sketch_entities: &[],
+        },
     };
     orient(&mut revolutions, &groups, &resolution);
     let [revolution] = revolutions.as_slice() else {
