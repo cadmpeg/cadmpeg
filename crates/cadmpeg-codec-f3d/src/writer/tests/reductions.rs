@@ -645,63 +645,8 @@ fn a_face_on_an_edge_with_no_curve_form_is_dropped() {
 
 #[test]
 fn the_faces_on_an_offset_curve_without_a_solved_form_are_written() {
-    use cadmpeg_ir::geometry::analytic::LineCurve;
-    use cadmpeg_ir::geometry::curve_payloads::SpatialOffsetCurveConstruction;
-    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-    use cadmpeg_ir::geometry::ProceduralCurve;
-    use cadmpeg_ir::ids::ProceduralCurveId;
-
     let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture");
-    let curve = ir.geometry.edges[0]
-        .curve()
-        .cloned()
-        .expect("a cube edge curve");
-    let source = CurveId::mint("generated:test:curve#source").expect("identity");
-    let construction = ProceduralCurveId::mint("generated:test:offset#0").expect("identity");
-    let carrier = ir
-        .geometry
-        .curves
-        .iter_mut()
-        .find(|row| row.id == curve)
-        .expect("the edge's curve");
-    let Some(SolvedCurveGeometry::Line(line)) = carrier.geometry.solved().cloned() else {
-        panic!("a cube edge lies on a line");
-    };
-    carrier.geometry = CurveGeometry::Procedural {
-        construction: construction.clone(),
-        cache: None,
-    };
-    let distance = 0.25;
-    let tangent = *line.direction().as_raw();
-    let axis = if tangent.z.abs() < 0.5 {
-        Vector3::new(0.0, 0.0, 1.0)
-    } else {
-        Vector3::new(1.0, 0.0, 0.0)
-    };
-    let side = tangent.cross(axis);
-    let origin = line.origin().get();
-    let source_line = LineCurve::try_new(
-        Point3::new(
-            origin.x - distance * side.x,
-            origin.y - distance * side.y,
-            origin.z - distance * side.z,
-        ),
-        tangent,
-    )
-    .expect("a line");
-    ir.geometry.curves.push(Curve {
-        id: source.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(source_line)),
-        parameter_range: None,
-        source_object: None,
-    });
-    ir.geometry.procedural_curves.push(ProceduralCurve::new(
-        construction,
-        ProceduralCurveDefinition::SpatialOffset(
-            SpatialOffsetCurveConstruction::try_new(source, distance, axis, None)
-                .expect("an offset"),
-        ),
-    ));
+    let curve = cadmpeg_test_support::cacheless::state_first_edge_as_an_offset(&mut ir);
     let report = assert_written_with_loss(
         &ir,
         None,

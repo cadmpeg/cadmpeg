@@ -2,16 +2,18 @@
 //! A face or an edge of a model on a construction with no solved cache.
 
 use crate::model::id;
+use cadmpeg_ir::geometry::analytic::LineCurve;
+use cadmpeg_ir::geometry::curve_payloads::SpatialOffsetCurveConstruction;
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::ExtrusionSurfaceConstruction;
 use cadmpeg_ir::geometry::{
-    CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
-    SurfaceGeometry,
+    Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
+    SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{EdgeId, FaceId, ProceduralCurveId, ProceduralSurfaceId};
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::ids::{CurveId, EdgeId, FaceId, ProceduralCurveId, ProceduralSurfaceId};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
@@ -87,4 +89,67 @@ pub fn intersect_first_edge(ir: &mut CadIr) -> EdgeId {
         )
         .expect("the intersection attaches");
     edge
+}
+
+/// Replaces the line of the first edge of `ir` by the offset of a parallel
+/// line, which lies on it but has no solved form. Returns the curve of the
+/// edge.
+///
+/// # Panics
+///
+/// Panics if the first edge of `ir` is on no line.
+#[track_caller]
+pub fn state_first_edge_as_an_offset(ir: &mut CadIr) -> CurveId {
+    const DISTANCE: f64 = 0.25;
+    let curve = ir.geometry.edges[0]
+        .curve()
+        .expect("an edge with a curve")
+        .clone();
+    let carrier = ir
+        .geometry
+        .curves
+        .iter_mut()
+        .find(|row| row.id == curve)
+        .expect("the curve of the edge");
+    let unknown = CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
+    let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) =
+        std::mem::replace(&mut carrier.geometry, unknown)
+    else {
+        panic!("the first edge lies on a line");
+    };
+    let tangent = *line.direction().as_raw();
+    let axis = if tangent.z.abs() < 0.5 {
+        Vector3::new(0.0, 0.0, 1.0)
+    } else {
+        Vector3::new(1.0, 0.0, 0.0)
+    };
+    let side = tangent.cross(axis);
+    let origin = line.origin().get();
+    let beside = Point3::new(
+        origin.x - DISTANCE * side.x,
+        origin.y - DISTANCE * side.y,
+        origin.z - DISTANCE * side.z,
+    );
+    let source = id(CurveId::mint, "curve", "offset-source");
+    ir.geometry.curves.push(Curve {
+        id: source.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+            LineCurve::try_new(beside, tangent).expect("a line"),
+        )),
+        parameter_range: None,
+        source_object: None,
+    });
+    ir.geometry
+        .add_procedural_curve(
+            &curve,
+            ProceduralCurve::new(
+                id(ProceduralCurveId::mint, "offset", "cacheless"),
+                ProceduralCurveDefinition::SpatialOffset(
+                    SpatialOffsetCurveConstruction::try_new(source, DISTANCE, axis, None)
+                        .expect("an offset"),
+                ),
+            ),
+        )
+        .expect("the offset attaches");
+    curve
 }

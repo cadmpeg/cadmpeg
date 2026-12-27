@@ -362,3 +362,70 @@ fn a_point_close_to_the_end_of_a_span_is_found() {
         assert!((parameter - x).abs() <= INVERSE_FIT_TOLERANCE);
     }
 }
+
+#[test]
+fn vertex_ranges_read_on_forks_are_those_read_in_order() {
+    let (curves, jobs): (Vec<_>, Vec<_>) = (0..16_u32)
+        .map(|index| {
+            let offset = f64::from(index);
+            let curve = NurbsCurve::from_lanes(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0],
+                vec![
+                    Point3::new(offset, 0.0, 0.0),
+                    Point3::new(offset + 1.0, 1.0, 0.0),
+                    Point3::new(offset + 2.0, 0.0, 0.0),
+                    Point3::new(offset + 3.0, 1.0, 0.0),
+                ],
+                None,
+                false,
+            )
+            .unwrap();
+            let mut ends = [
+                Point3::new(offset, 0.0, 0.0),
+                Point3::new(offset + 3.0, 1.0, 0.0),
+            ];
+            if index % 2 == 1 {
+                ends.reverse();
+            }
+            (curve, ends)
+        })
+        .unzip();
+    let read = |ctx: &DecodeContext<'_>, slot: usize| {
+        nurbs_vertex_range(ctx, &curves[slot], jobs[slot], 1.0e-6)
+    };
+    let slots: Vec<usize> = (0..jobs.len()).collect();
+    let run = |workers: usize| {
+        crate::test_support::with_decode_context(|ctx| {
+            let (results, trace) = ctx.record_trace(|| {
+                let prefix = if workers > 1 {
+                    ctx.fork_prefix(workers, &slots, |fork, &slot| read(fork, slot).ok())
+                } else {
+                    Vec::new()
+                };
+                slots
+                    .iter()
+                    .map(|&slot| match prefix.get(slot) {
+                        Some(&known) => known,
+                        None => read(ctx, slot).unwrap(),
+                    })
+                    .collect::<Vec<_>>()
+            });
+            (
+                results,
+                (trace.additive_charges(), trace.retained_bytes_estimate()),
+            )
+        })
+    };
+    let (serial, serial_charges) = run(1);
+    let (parallel, parallel_charges) = run(4);
+    assert_eq!(parallel, serial);
+    assert_eq!(parallel_charges, serial_charges);
+    for (slot, found) in serial.into_iter().enumerate() {
+        let Some((range, reversed)) = found else {
+            panic!("curve {slot} ends at both vertices");
+        };
+        assert_eq!(reversed, slot % 2 == 1);
+        assert!(range[0].abs() <= 1.0e-6 && (range[1] - 2.0).abs() <= 1.0e-6);
+    }
+}
