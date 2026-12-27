@@ -14,6 +14,7 @@
 
 pub mod anchored;
 pub mod configuration;
+pub mod configuration_rules;
 pub mod construction;
 pub mod container;
 pub mod curve_points;
@@ -24,6 +25,7 @@ pub mod expr_eval;
 pub mod feature;
 mod identity_rewrite;
 pub mod ids;
+pub mod motion;
 pub mod names;
 pub mod ops;
 pub mod options;
@@ -35,6 +37,7 @@ pub mod projection;
 pub mod read;
 pub mod refs;
 pub mod regions;
+pub mod route;
 pub mod scope;
 pub mod selection;
 pub mod sketch_measure;
@@ -45,6 +48,7 @@ pub mod stated_relation;
 pub mod timeline;
 pub mod units;
 pub mod walk;
+pub mod weld;
 
 #[cfg(test)]
 pub(crate) mod tests;

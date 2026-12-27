@@ -17,12 +17,17 @@ use crate::process::setup::{FunctionStep, NcFunction, ProgramStep, Step};
 use crate::process::tests::root_fixtures::processes;
 use crate::products::{Occurrence, ProductDefinition, Storage};
 
-const PLACES: [(&str, &str); 31] = [
+const PLACES: [(&str, &str); 38] = [
     ("Datum", "link"),
     ("Design", "arrangements"),
+    ("Design", "cable_routes"),
+    ("Design", "configuration_rules"),
     ("Design", "configurations"),
+    ("Design", "contact_sets"),
     ("Design", "evaluations"),
     ("Design", "features"),
+    ("Design", "motion_studies"),
+    ("Design", "motion_traces"),
     ("Design", "parameters"),
     ("Design", "sheet_metal_rules"),
     ("Design", "sketch_constraints"),
@@ -32,6 +37,7 @@ const PLACES: [(&str, &str); 31] = [
     ("Design", "spatial_sketch_entities"),
     ("Design", "spatial_sketches"),
     ("Design", "spreadsheets"),
+    ("Design", "welds"),
     ("DesignScope", "current"),
     ("FeatureOperation", "origin"),
     ("Model", "appearance_bindings"),
@@ -42,6 +48,7 @@ const PLACES: [(&str, &str); 31] = [
     ("Model", "pmi"),
     ("Model", "presentation_layers"),
     ("Model", "product_definitions"),
+    ("Model", "saved_views"),
     ("Process", "operations"),
     ("Process", "presets"),
     ("Process", "programs"),
@@ -188,7 +195,11 @@ fn model() -> Model {
         }))
         .unwrap(),
     );
+    model
+        .saved_views
+        .push(json::from_value(json!({"id": "test:model:saved-view#1", "home": false})).unwrap());
     name_targets!(model, "Model";
+        saved_views,
         pmi,
         presentation_layers,
         product_definitions,
@@ -216,6 +227,12 @@ fn design() -> Design {
         configurations,
         arrangements,
         evaluations,
+        welds,
+        cable_routes,
+        motion_studies,
+        motion_traces,
+        contact_sets,
+        configuration_rules,
     );
     for state in design
         .scopes

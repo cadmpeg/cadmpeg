@@ -2655,6 +2655,7 @@ fn coverage(
         articulations: Omitted,
         physics_scenes: Omitted,
         solver_settings: Omitted,
+        saved_views: Omitted,
         declared_measures: Omitted,
         design: DesignArenaDispositions {
             scopes: Written,
