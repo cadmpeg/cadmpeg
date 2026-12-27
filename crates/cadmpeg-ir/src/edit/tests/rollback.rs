@@ -96,7 +96,7 @@ fn an_unstated_nested_rollback_depends_on_its_members() {
         rollback: None,
         placement: None,
     });
-    let history = super::super::history::History::new(&document.design);
+    let history = crate::queries::history::History::new(&document.design);
     assert!(history.state_depends(
         &Position::After(Member::Container(id("container", 2))),
         &BTreeSet::from([feature(4)])

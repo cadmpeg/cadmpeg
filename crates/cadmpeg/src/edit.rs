@@ -15,8 +15,9 @@ use cadmpeg_ir::design::ids::{ConfigurationId, EvaluationId, FeatureId, Paramete
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::refs::Position;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
-use cadmpeg_ir::edit::{DependencyNode, Literal};
+use cadmpeg_ir::edit::Literal;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::queries::history::DependencyNode;
 use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::queries::ParameterDrivers;
 use cadmpeg_ir::report::strictness::Strictness;

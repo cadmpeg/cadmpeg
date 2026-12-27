@@ -13,21 +13,21 @@ use crate::design::refs::{Member, Position};
 use crate::queries::{malformed, EditError};
 
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum StateRead {
+pub(crate) enum StateRead {
     At(Position),
     Input,
     Current,
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Reads {
+pub(crate) struct Reads {
     pub(super) mentions: BTreeSet<String>,
     pub(super) state_mentions: BTreeSet<String>,
-    pub(super) states: Vec<StateRead>,
+    pub(crate) states: Vec<StateRead>,
 }
 
 impl Reads {
-    pub(super) fn all_mentions(&self) -> impl Iterator<Item = &String> {
+    pub(crate) fn all_mentions(&self) -> impl Iterator<Item = &String> {
         self.mentions.union(&self.state_mentions)
     }
 }
@@ -69,7 +69,7 @@ fn is_neutral(object: &Map<String, Json>) -> bool {
         && object.contains_key("measures")
 }
 
-pub(super) fn reads(value: &Json, is_container: &dyn Fn(&str) -> bool) -> Reads {
+pub(crate) fn reads(value: &Json, is_container: &dyn Fn(&str) -> bool) -> Reads {
     let mut found = Reads::default();
     let mut stack = vec![value];
     while let Some(node) = stack.pop() {
@@ -116,7 +116,7 @@ pub(super) fn reads(value: &Json, is_container: &dyn Fn(&str) -> bool) -> Reads 
     found
 }
 
-pub(super) fn record_reads<T: Serialize>(
+pub(crate) fn record_reads<T: Serialize>(
     record: &T,
     is_container: &dyn Fn(&str) -> bool,
 ) -> Result<Reads, EditError> {
@@ -124,7 +124,7 @@ pub(super) fn record_reads<T: Serialize>(
     Ok(reads(&json, is_container))
 }
 
-pub(super) fn rewrite<T: Serialize + DeserializeOwned>(
+pub(crate) fn rewrite<T: Serialize + DeserializeOwned>(
     record: &mut T,
     edit: impl FnOnce(&mut Json) -> Result<bool, EditError>,
 ) -> Result<bool, EditError> {
@@ -162,13 +162,13 @@ fn position_matcher(positions: &[Position]) -> impl Fn(&Json) -> bool + '_ {
     move |node| position_key(node).is_some_and(|key| keys.contains(&key))
 }
 
-pub(super) fn retarget(value: &mut Json, from: &[Position], to: &Json) -> bool {
+pub(crate) fn retarget(value: &mut Json, from: &[Position], to: &Json) -> bool {
     replace_nodes(value, position_matcher(from), to)
 }
 
 /// Re-anchors every selection pinned to a position of `from` to `Current`
 /// (§5.8), and reports whether it re-anchored one.
-pub(super) fn re_anchor(value: &mut Json, from: &[Position]) -> bool {
+pub(crate) fn re_anchor(value: &mut Json, from: &[Position]) -> bool {
     let matches = position_matcher(from);
     let pinned = |node: &Json| {
         matches!(node, Json::Object(object)
@@ -219,7 +219,7 @@ fn strings(value: &Json) -> Vec<&str> {
 /// Clears a pick's resolved entities and alias proof, or its candidate
 /// list, if the list names a deleted record (§5.8). Keep the stated reason
 /// for an unresolved pick: fewer surviving candidates prove no resolution.
-pub(super) fn clear_resolved(value: &mut Json, gone: &BTreeSet<String>) -> bool {
+pub(crate) fn clear_resolved(value: &mut Json, gone: &BTreeSet<String>) -> bool {
     let stale = |list: &Json| list.is_array() && strings(list).iter().any(|id| gone.contains(*id));
     let mut changed = false;
     let mut stack = vec![value];
@@ -259,7 +259,7 @@ pub(super) fn clear_resolved(value: &mut Json, gone: &BTreeSet<String>) -> bool 
 
 /// Removes the `resolved` of every `Transformation` one of whose steps names
 /// a parameter of `bound` (§6.5), and reports whether it removed one.
-pub(super) fn clear_transformations(value: &mut Json, bound: &BTreeSet<String>) -> bool {
+pub(crate) fn clear_transformations(value: &mut Json, bound: &BTreeSet<String>) -> bool {
     let mut changed = false;
     let mut stack = vec![value];
     while let Some(node) = stack.pop() {
@@ -288,13 +288,13 @@ pub(super) fn clear_transformations(value: &mut Json, bound: &BTreeSet<String>) 
 /// One target of a model-class record (§8): the ids of the entities it
 /// names, and the state it names them in, `None` for the current geometry.
 #[derive(Debug)]
-pub(super) struct Target {
-    pub(super) ids: Vec<String>,
-    pub(super) state: Option<Json>,
+pub(crate) struct Target {
+    pub(crate) ids: Vec<String>,
+    pub(crate) state: Option<Json>,
 }
 
 impl Target {
-    pub(super) fn deleted(&self, lost: &BTreeSet<String>, states: &HashSet<Json>) -> bool {
+    pub(crate) fn deleted(&self, lost: &BTreeSet<String>, states: &HashSet<Json>) -> bool {
         match &self.state {
             Some(state) => states.contains(state),
             None => !self.ids.is_empty() && self.ids.iter().all(|id| lost.contains(id)),
@@ -315,7 +315,7 @@ pub(super) fn entity_ids(value: &Json) -> Vec<String> {
         .collect()
 }
 
-pub(super) fn target(object: &Map<String, Json>) -> Option<Target> {
+pub(crate) fn target(object: &Map<String, Json>) -> Option<Target> {
     let instance = object.contains_key("entity")
         && object
             .keys()
@@ -348,7 +348,7 @@ pub(super) fn target(object: &Map<String, Json>) -> Option<Target> {
     }
 }
 
-pub(super) fn targets(record: &Json) -> Vec<Target> {
+pub(crate) fn targets(record: &Json) -> Vec<Target> {
     let mut found = Vec::new();
     let mut stack = vec![record];
     while let Some(node) = stack.pop() {
@@ -364,7 +364,7 @@ pub(super) fn targets(record: &Json) -> Vec<Target> {
     found
 }
 
-pub(super) fn names_deleted(
+pub(crate) fn names_deleted(
     value: &Json,
     gone: &BTreeSet<String>,
     lost: &BTreeSet<String>,
@@ -401,7 +401,7 @@ pub(super) fn names_deleted(
     false
 }
 
-pub(super) fn clear_measures(value: &mut Json, stale: &mut dyn FnMut(&Json) -> bool) -> bool {
+pub(crate) fn clear_measures(value: &mut Json, stale: &mut dyn FnMut(&Json) -> bool) -> bool {
     let mut changed = false;
     let mut stack = vec![value];
     while let Some(node) = stack.pop() {
@@ -438,7 +438,7 @@ fn is_construction(object: &Map<String, Json>) -> bool {
 /// steps), moves `resolved` into `resolved_in` under `outgoing`, and takes
 /// `incoming`'s entry as `resolved`, or no `resolved` where it has none
 /// (§5.9). Reports whether it changed one.
-pub(super) fn exchange_constructions(value: &mut Json, outgoing: &str, incoming: &str) -> bool {
+pub(crate) fn exchange_constructions(value: &mut Json, outgoing: &str, incoming: &str) -> bool {
     let mut changed = false;
     let mut stack = vec![value];
     while let Some(node) = stack.pop() {

@@ -18,9 +18,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::Hash;
 
 use super::caches::{first_places, parameter_levels, settle, Attempt};
-use super::history::{Context, Currents, Dependents, History};
-use super::resolve::ParameterRecords;
-use super::wire::{record_reads, rewrite, Reads};
 use crate::design::configuration::Stated;
 use crate::design::dimension::{Dimension, ParamRef, RefTarget};
 use crate::design::evaluation::EvaluationStatus;
@@ -34,6 +31,9 @@ use crate::process::operation::{Operation, OperationKind, Tooling};
 use crate::process::setup::Step;
 use crate::process::state::ProcessStateOf;
 use crate::process::tool::Preset;
+use crate::queries::history::{Context, Currents, Dependents, History};
+use crate::queries::resolve::ParameterRecords;
+use crate::queries::wire::{record_reads, rewrite, Reads};
 use crate::queries::EditError;
 use crate::CadIr;
 

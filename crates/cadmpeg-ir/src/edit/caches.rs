@@ -14,10 +14,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::history::{currents, Context, Currents, Dependents, Graph, History};
-use super::resolve::{ParameterOverrides, ParameterRecords};
-use super::wire::{clear_measures, clear_transformations, reads, rewrite};
-use super::{DependencyNode, Literal};
+use super::Literal;
 use crate::design::configuration::{
     ArrangementRef, DesignConfiguration, ParameterOverride, Stated,
 };
@@ -35,6 +32,11 @@ use crate::design::refs::{ConfigurationRef, Member};
 use crate::design::scope::DesignScope;
 use crate::design::units::ValueKind;
 use crate::ids::OccurrenceId;
+use crate::queries::history::{
+    currents, Context, Currents, DependencyNode, Dependents, Graph, History,
+};
+use crate::queries::resolve::{ParameterOverrides, ParameterRecords};
+use crate::queries::wire::{clear_measures, clear_transformations, reads, rewrite};
 use crate::queries::EditError;
 use crate::queries::ParameterDrivers;
 use crate::CadIr;

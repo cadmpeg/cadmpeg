@@ -26,7 +26,7 @@ use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::queries::EditError;
 use crate::CadIr;
 
-pub(super) type ParameterOverrides = BTreeMap<ParameterId, ParameterOverride>;
+pub(crate) type ParameterOverrides = BTreeMap<ParameterId, ParameterOverride>;
 
 impl Design {
     pub(crate) fn design_scope(&self, definition: &ProductDefinitionId) -> Option<&DesignScope> {
@@ -105,13 +105,13 @@ impl Design {
     }
 }
 
-pub(super) struct ParameterRecords<'a> {
+pub(crate) struct ParameterRecords<'a> {
     parameters: HashMap<&'a ParameterId, &'a DesignParameter>,
     programs: HashMap<&'a ParameterProgramId, &'a ParameterProgram>,
 }
 
 impl<'a> ParameterRecords<'a> {
-    pub(super) fn new(parameters: &'a [DesignParameter], programs: &'a [ParameterProgram]) -> Self {
+    pub(crate) fn new(parameters: &'a [DesignParameter], programs: &'a [ParameterProgram]) -> Self {
         let mut records = Self {
             parameters: HashMap::with_capacity(parameters.len()),
             programs: HashMap::with_capacity(programs.len()),
@@ -125,7 +125,7 @@ impl<'a> ParameterRecords<'a> {
         records
     }
 
-    pub(super) fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter> {
+    pub(crate) fn parameter(&self, id: &ParameterId) -> Option<&'a DesignParameter> {
         self.parameters.get(id).copied()
     }
 
@@ -133,7 +133,7 @@ impl<'a> ParameterRecords<'a> {
         self.programs.get(id).copied()
     }
 
-    pub(super) fn cache_over(
+    pub(crate) fn cache_over(
         &self,
         record: &'a DesignParameter,
         levels: &[&'a ParameterOverrides],
@@ -150,7 +150,7 @@ impl<'a> ParameterRecords<'a> {
 }
 
 impl CadIr {
-    pub(super) fn design_feature(&self, id: &FeatureId) -> Result<&Feature, EditError> {
+    pub(crate) fn design_feature(&self, id: &FeatureId) -> Result<&Feature, EditError> {
         self.design
             .features
             .iter()
@@ -158,7 +158,7 @@ impl CadIr {
             .ok_or_else(|| EditError::UnknownFeature(id.clone()))
     }
 
-    pub(super) fn design_parameter(&self, id: &ParameterId) -> Result<&DesignParameter, EditError> {
+    pub(crate) fn design_parameter(&self, id: &ParameterId) -> Result<&DesignParameter, EditError> {
         self.design
             .parameters
             .iter()
@@ -250,7 +250,7 @@ impl CadIr {
     /// # Errors
     ///
     /// As [`Design::arrangements_in_force`].
-    pub(super) fn occurrence_configuration(
+    pub(crate) fn occurrence_configuration(
         &self,
         scope: &DesignScope,
         occurrence: &OccurrenceId,

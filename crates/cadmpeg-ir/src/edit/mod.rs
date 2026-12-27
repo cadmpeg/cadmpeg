@@ -39,20 +39,12 @@
 
 mod caches;
 mod configuration;
-mod configured;
-mod formulas;
-pub(crate) mod history;
 mod install;
 mod members;
 mod removal;
-mod resolve;
-mod symmetric;
-mod wire;
 
 #[cfg(test)]
 mod tests;
-
-pub use symmetric::SymmetricStartPolicy;
 
 use crate::design::expr::Node;
 use crate::design::expr_eval::{check_types, kind_type, ExpressionSite, Type};
@@ -67,12 +59,6 @@ use crate::report::check::{Finding, ValidationReport};
 use crate::report::strictness::Strictness;
 use crate::report::Severity;
 use crate::CadIr;
-
-pub use configured::{ConfiguredFeature, ConfiguredOccurrence, ConfiguredParameter};
-pub use formulas::Formulas;
-pub use history::query::{DependencyEdge, DependencyImpact, DesignDependencies, HistoryEntry};
-pub(crate) use history::ContainerOrder;
-pub use history::{DependencyEdgeKind, DependencyNode};
 
 /// Whether a decoded parameter expression type-checks against its declared
 /// kind (§5.13). Each reference must have a known neutral kind. No cache is

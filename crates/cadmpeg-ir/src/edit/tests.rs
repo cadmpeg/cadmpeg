@@ -10,7 +10,6 @@ use std::fmt::Debug;
 use cadmpeg_core::json;
 use cadmpeg_core::text::NonBlankString;
 
-use super::wire::retarget;
 use super::Literal;
 use crate::design::configuration::{
     Arrangement, ArrangementKind, ArrangementRef, DesignConfiguration, FeatureStateOverride,
@@ -43,6 +42,7 @@ use crate::design::selection::{Anchor, Members, PickTarget, Picked, Picks, Selec
 use crate::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::pmi::LimitsAndFits;
+use crate::queries::wire::retarget;
 use crate::queries::EditError;
 use crate::queries::ParameterDrivers;
 use crate::scalar::{FiniteReal, Length};

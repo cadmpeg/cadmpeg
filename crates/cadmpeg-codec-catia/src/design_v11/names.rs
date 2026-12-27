@@ -19,8 +19,9 @@ use cadmpeg_ir::design::refs::{EntityRef, Position};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, PickTarget, PrincipalEntity, Selection};
 use cadmpeg_ir::design::walk::{Visit, Walk};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::edit::{DependencyEdgeKind, DependencyNode, DesignDependencies};
 use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::queries::history::query::DesignDependencies;
+use cadmpeg_ir::queries::history::{DependencyEdgeKind, DependencyNode};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 

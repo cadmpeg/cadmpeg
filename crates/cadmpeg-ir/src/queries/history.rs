@@ -21,7 +21,7 @@ use crate::document::Design;
 use crate::ids::ProductDefinitionId;
 use crate::queries::EditError;
 
-pub(super) mod query;
+pub mod query;
 
 /// What a container states of the order of its members (§5.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,10 +32,10 @@ pub(crate) enum ContainerOrder {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Step {
-    pub(super) container: ContainerId,
-    pub(super) order: ContainerOrder,
-    pub(super) index: usize,
+pub(crate) struct Step {
+    pub(crate) container: ContainerId,
+    pub(crate) order: ContainerOrder,
+    pub(crate) index: usize,
 }
 
 #[derive(Debug, Default)]
@@ -121,21 +121,21 @@ impl History {
         found
     }
 
-    pub(super) fn path(&self, member: &Member) -> Option<&[Step]> {
+    pub(crate) fn path(&self, member: &Member) -> Option<&[Step]> {
         self.paths.get(member).map(Vec::as_slice)
     }
 
-    pub(super) fn members(&self, container: &str) -> Option<&(ContainerOrder, Vec<Member>)> {
+    pub(crate) fn members(&self, container: &str) -> Option<&(ContainerOrder, Vec<Member>)> {
         self.members.get(container)
     }
 
-    pub(super) fn scope_of(&self, member: &Member) -> Option<&ProductDefinitionId> {
+    pub(crate) fn scope_of(&self, member: &Member) -> Option<&ProductDefinitionId> {
         let root = &self.path(member)?.first()?.container;
         self.roots.get(root.as_str())
     }
 
     /// The state entering a member of an ordered container (§5.3).
-    pub(super) fn entering(&self, step: &Step) -> Option<Position> {
+    pub(crate) fn entering(&self, step: &Step) -> Option<Position> {
         let (ContainerOrder::Ordered, members) = self.members(step.container.as_str())? else {
             return None;
         };
@@ -252,7 +252,7 @@ impl History {
         found
     }
 
-    pub(super) fn evaluation_depends(
+    pub(crate) fn evaluation_depends(
         &self,
         of: &Evaluated,
         features: &BTreeSet<FeatureId>,
@@ -263,7 +263,7 @@ impl History {
         }
     }
 
-    pub(super) fn state_depends(&self, at: &Position, features: &BTreeSet<FeatureId>) -> bool {
+    pub(crate) fn state_depends(&self, at: &Position, features: &BTreeSet<FeatureId>) -> bool {
         self.depends(Anchor::At(at), features)
     }
 
@@ -301,7 +301,7 @@ impl History {
         found
     }
 
-    pub(super) fn features_from(&self, member: &Member) -> Vec<FeatureId> {
+    pub(crate) fn features_from(&self, member: &Member) -> Vec<FeatureId> {
         let mut found = self.features_of(member);
         let Some(path) = self.path(member) else {
             return found;
@@ -352,14 +352,14 @@ pub enum DependencyEdgeKind {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(super) struct Context {
-    pub(super) feature: Option<Member>,
-    pub(super) scope: Option<ProductDefinitionId>,
+pub(crate) struct Context {
+    pub(crate) feature: Option<Member>,
+    pub(crate) scope: Option<ProductDefinitionId>,
 }
 
-pub(super) type Currents = BTreeMap<ProductDefinitionId, Vec<Position>>;
+pub(crate) type Currents = BTreeMap<ProductDefinitionId, Vec<Position>>;
 
-pub(super) fn currents(design: &Design) -> Currents {
+pub(crate) fn currents(design: &Design) -> Currents {
     let mut found = Currents::new();
     for scope in &design.scopes {
         found
@@ -382,7 +382,7 @@ enum Extent<'a> {
 }
 
 impl Context {
-    pub(super) fn feature(history: &History, id: &FeatureId) -> Self {
+    pub(crate) fn feature(history: &History, id: &FeatureId) -> Self {
         let member = Member::Feature(id.clone());
         Self {
             scope: history.scope_of(&member).cloned(),
@@ -390,7 +390,7 @@ impl Context {
         }
     }
 
-    pub(super) fn parameter(parameter: &DesignParameter) -> Self {
+    pub(crate) fn parameter(parameter: &DesignParameter) -> Self {
         Self {
             feature: match &parameter.owner {
                 Some(ParameterOwner::Feature(id)) => Some(Member::Feature(id.clone())),
@@ -423,7 +423,7 @@ impl Context {
         })
     }
 
-    pub(super) fn reads_depend(
+    pub(crate) fn reads_depend(
         &self,
         states: &[StateRead],
         history: &History,
@@ -444,16 +444,16 @@ struct Entry {
 }
 
 #[derive(Debug)]
-pub(super) struct Graph {
+pub(crate) struct Graph {
     entries: Vec<Entry>,
     index: BTreeMap<DependencyNode, usize>,
     reverse: Vec<Vec<usize>>,
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Dependents {
-    pub(super) features: BTreeSet<FeatureId>,
-    pub(super) parameters: BTreeSet<ParameterId>,
+pub(crate) struct Dependents {
+    pub(crate) features: BTreeSet<FeatureId>,
+    pub(crate) parameters: BTreeSet<ParameterId>,
 }
 
 #[derive(Default)]
@@ -464,7 +464,7 @@ struct Readers {
 }
 
 impl Graph {
-    pub(super) fn new(design: &Design, history: &History) -> Result<Self, EditError> {
+    pub(crate) fn new(design: &Design, history: &History) -> Result<Self, EditError> {
         let is_container = |id: &str| history.members(id).is_some();
         let mut entries = Vec::new();
         let mut index = BTreeMap::new();
@@ -663,7 +663,7 @@ impl Graph {
         })
     }
 
-    pub(super) fn dependents(
+    pub(crate) fn dependents(
         &self,
         history: &History,
         currents: &Currents,

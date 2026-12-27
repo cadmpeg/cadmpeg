@@ -18,9 +18,6 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use super::history::{currents, Graph, History, Step};
-use super::wire::{clear_resolved, names_deleted, re_anchor, retarget, rewrite, Target};
-use super::{ContainerOrder, DependencyNode};
 use crate::design::container::{Container, Rollback};
 use crate::design::evaluation::{StateBase, StateContent, StateDelta};
 use crate::design::feature::FeatureOperation;
@@ -34,7 +31,9 @@ use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::process::state::{ProcessBase, ProcessContent};
 use crate::products::RepresentationContent;
 use crate::queries::entities::{compose, ids, reached};
+use crate::queries::history::{currents, ContainerOrder, DependencyNode, Graph, History, Step};
 use crate::queries::listed::ListedBodies;
+use crate::queries::wire::{clear_resolved, names_deleted, re_anchor, retarget, rewrite, Target};
 use crate::queries::{malformed, EditError};
 use crate::CadIr;
 
@@ -507,7 +506,7 @@ impl CadIr {
                         items.retain(|item| {
                             !item
                                 .as_object()
-                                .and_then(super::wire::target)
+                                .and_then(crate::queries::wire::target)
                                 .is_some_and(|target| target.deleted(lost, states))
                         });
                         changed |= items.len() != count;
@@ -540,7 +539,7 @@ impl CadIr {
                                 .cloned(),
                         }]
                     } else {
-                        super::wire::targets(record)
+                        crate::queries::wire::targets(record)
                     };
                     let deleted = stored.contains(id)
                         || (!found.is_empty()

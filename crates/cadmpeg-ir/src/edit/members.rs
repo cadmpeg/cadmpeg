@@ -9,13 +9,13 @@ use std::collections::BTreeSet;
 
 use serde_json::Value as Json;
 
-use super::history::{currents, Graph, History};
 use crate::design::container::Container;
 use crate::design::feature::FeatureOperation;
 use crate::design::ids::ContainerId;
 use crate::design::parameter::ParameterOwner;
 use crate::design::refs::Member;
 use crate::document::Design;
+use crate::queries::history::{currents, Graph, History};
 use crate::queries::{malformed, EditError};
 use crate::CadIr;
 
@@ -163,7 +163,7 @@ impl CadIr {
         let seeds = history
             .features_from(member)
             .into_iter()
-            .map(super::DependencyNode::Feature);
+            .map(crate::queries::history::DependencyNode::Feature);
         Ok(graph
             .dependents(history, &currents(&self.design), seeds)
             .features)

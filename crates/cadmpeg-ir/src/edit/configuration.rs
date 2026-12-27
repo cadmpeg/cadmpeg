@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use super::wire::{exchange_constructions, rewrite};
 use crate::design::container::Container;
 use crate::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
@@ -28,6 +27,7 @@ use crate::normalize::states::{
 use crate::process::state::{ProcessBase, ProcessContent};
 use crate::queries::entities::{State, ADMITTED_CHAINS};
 use crate::queries::state_view::ResolvedState;
+use crate::queries::wire::{exchange_constructions, rewrite};
 use crate::queries::{malformed, EditError};
 use crate::CadIr;
 
@@ -513,7 +513,7 @@ impl CadIr {
             }
             Ok(())
         }
-        let history = super::history::History::new(&self.design);
+        let history = crate::queries::history::History::new(&self.design);
         let in_scope = |member: Member| history.scope_of(&member) == Some(scope);
         let features: BTreeSet<_> = self
             .design

@@ -875,7 +875,7 @@ fn batch_resolve_matches_single_feature_across_branches_ambiguity_and_tight_budg
     use crate::design::evaluation::CurrentState;
     use crate::design::ids::ConfigurationId;
     use crate::design::refs::RecordRef;
-    use crate::edit::SymmetricStartPolicy;
+    use crate::queries::symmetric::SymmetricStartPolicy;
 
     let n = unit(0.0, 0.0, 1.0);
     let origin = Point3::new(0.0, 0.0, 0.0);
@@ -1202,7 +1202,7 @@ fn batch_resolve_matches_single_feature_across_branches_ambiguity_and_tight_budg
 fn batch_resolve_matches_single_feature_on_backward_chains() {
     use crate::design::evaluation::CurrentState;
     use crate::design::refs::RecordRef;
-    use crate::edit::SymmetricStartPolicy;
+    use crate::queries::symmetric::SymmetricStartPolicy;
 
     let n = unit(0.0, 0.0, 1.0);
     let origin = Point3::new(0.0, 0.0, 0.0);

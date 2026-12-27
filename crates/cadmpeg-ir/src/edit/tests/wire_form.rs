@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Positions, transformations and constructions rewrite in the wire form.
 
-use super::super::wire::{clear_transformations, exchange_constructions, re_anchor};
 use super::*;
+use crate::queries::wire::{clear_transformations, exchange_constructions, re_anchor};
 use cadmpeg_core::serde_erase::json;
 
 #[test]

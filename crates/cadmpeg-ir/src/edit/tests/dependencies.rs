@@ -9,8 +9,9 @@ use crate::design::ops::sketch::{
 };
 use crate::design::program::{ParameterProgram, ProgramBody, Statement};
 use crate::design::spreadsheet::{CellAddress, Spreadsheet, SpreadsheetCell};
-use crate::edit::DependencyEdgeKind::*;
-use crate::edit::{DependencyEdge, DependencyImpact, DependencyNode, HistoryEntry};
+use crate::queries::history::query::{DependencyEdge, DependencyImpact, HistoryEntry};
+use crate::queries::history::DependencyEdgeKind::*;
+use crate::queries::history::DependencyNode;
 use crate::units::FinitePoint2;
 
 fn f(key: u32) -> DependencyNode {
@@ -29,7 +30,7 @@ fn member(key: u32) -> Member {
     Member::Feature(feature(key))
 }
 
-fn edge(to: DependencyNode, kind: crate::edit::DependencyEdgeKind) -> DependencyEdge {
+fn edge(to: DependencyNode, kind: crate::queries::history::DependencyEdgeKind) -> DependencyEdge {
     DependencyEdge { to, kind }
 }
 
