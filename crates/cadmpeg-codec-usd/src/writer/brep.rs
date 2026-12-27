@@ -151,7 +151,7 @@ fn grow_curve(geometry: &SolvedCurveGeometry, grow: &mut impl FnMut(Point3)) {
             let transform = placed.transform();
             grow_curve(placed.basis(), &mut |point| {
                 if let Some(mapped) = transform.apply_point(point) {
-                    grow(mapped);
+                    grow(mapped.get());
                 }
             });
         }

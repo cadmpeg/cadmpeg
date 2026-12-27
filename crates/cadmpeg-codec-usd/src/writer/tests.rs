@@ -1185,9 +1185,10 @@ fn two_root_scene_indents_collapsed_body_properties_at_root_depth() {
 
 #[test]
 fn nurbs_patch_rejects_negative_weights() {
-    use cadmpeg_ir::geometry::nurbs::NurbsSurface;
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::scalar::FiniteReal;
     use cadmpeg_ir::units::FinitePoint3;
 
     let mut ir = decode(
@@ -1204,6 +1205,15 @@ fn nurbs_patch_rejects_negative_weights() {
     )
     .ir()
     .clone();
+    let knots = vec![0.0, 0.0, 1.0, 1.0]
+        .into_iter()
+        .map(|k| FiniteReal::new(k).unwrap())
+        .collect::<Vec<_>>();
+    let axis = NurbsSurfaceAxis {
+        degree: 1,
+        knots,
+        periodic: false,
+    };
     let grid = vec![
         vec![
             FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
@@ -1214,14 +1224,20 @@ fn nurbs_patch_rejects_negative_weights() {
             FinitePoint3::new(Point3::new(1.0, 1.0, 0.0)).unwrap(),
         ],
     ];
-    let negative = NurbsSurface::from_grid(
-        1,
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![0.0, 0.0, 1.0, 1.0],
-        grid,
-        Some(vec![vec![1.0, -1.0], vec![1.0, 1.0]]),
-        false,
+    let weights = vec![
+        vec![
+            FiniteReal::new(1.0).unwrap(),
+            FiniteReal::new(-1.0).unwrap(),
+        ],
+        vec![FiniteReal::new(1.0).unwrap(), FiniteReal::new(1.0).unwrap()],
+    ];
+    let negative = NurbsSurface::from_finite_lanes(
+        axis.clone(),
+        axis,
+        NurbsSurfaceLanes {
+            control_points: grid,
+            weights: Some(weights),
+        },
         false,
     )
     .expect("IR allows negative NonZeroReal weight");

@@ -1356,7 +1356,7 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
         let Some(definition) = self.definitions.get(&occurrence.prototype) else {
             return;
         };
-        let (effective, expand, path) = Self::effective(occurrence, ancestors);
+        let (_, expand, path) = Self::effective(occurrence, ancestors);
         if !expand && self.shared.contains_key(&definition.id) {
             return;
         }

@@ -114,7 +114,7 @@ fn overflowed_scaled_physics_values_are_not_written_as_inf() {
     use cadmpeg_ir::ids::{MassPropertiesId, PhysicalMaterialId, PhysicsSceneId, RigidBodyId};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::physics::{
-        InertiaTensor, MassProperties, PhysicalMaterial, PhysicsScene, PhysicsTarget, RigidBody,
+        MassProperties, PhysicalMaterial, PhysicsScene, PhysicsTarget, PrincipalInertia, RigidBody,
     };
     use cadmpeg_ir::scalar::{NonNegativeReal, PositiveReal};
     use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
@@ -140,14 +140,16 @@ fn overflowed_scaled_physics_values_are_not_written_as_inf() {
         ..RigidBody::new(
             RigidBodyId::mint("test:model:rb#0").unwrap(),
             target.clone().into(),
+            false,
+            true,
+            false,
         )
     });
     ir.model.mass_properties.push(MassProperties {
         density: Some(PositiveReal::new(1e305).unwrap()),
         center_of_mass: Some(FinitePoint3::new(Point3::new(1e305, 0.0, 0.0)).unwrap()),
-        inertia: Some(InertiaTensor::new(
+        inertia: Some(PrincipalInertia::new(
             [NonNegativeReal::new(1e305).unwrap(); 3],
-            None,
         )),
         ..MassProperties::new(
             MassPropertiesId::mint("test:model:mass#0").unwrap(),

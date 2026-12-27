@@ -155,7 +155,7 @@ fn uncached_axis_revolution_mesh_options_include_profile_radius() {
     let rev = AxisRevolutionSurfaceConstruction::try_new(
         profile_id,
         Point3::new(0.0, 0.0, 0.0),
-        UnitVector3::try_new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+        UnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
     )
     .unwrap();
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
