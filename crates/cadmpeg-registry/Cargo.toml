@@ -103,6 +103,7 @@ cadmpeg-core.workspace = true
 cadmpeg-container.workspace = true
 cadmpeg-ir.workspace = true
 cadmpeg-measure.workspace = true
+cadmpeg-tessellate.workspace = true
 serde_json.workspace = true
 # generated: format crates
 cadmpeg-codec-3dxml = { workspace = true, optional = true }
