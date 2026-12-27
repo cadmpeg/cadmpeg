@@ -736,10 +736,17 @@ fn dimension_lane(names: &[&str], metres: f64) -> Vec<u8> {
     )
 }
 
-fn dimension_pair(names: [&str; 2], [first, second]: [f64; 2]) -> Vec<u8> {
-    let mut payload = dimension_lane(&["Sketch1", names[0], names[1]], first);
-    let at = memchr::memmem::rfind(&payload, &first.to_le_bytes()).unwrap();
-    payload[at..at + 8].copy_from_slice(&second.to_le_bytes());
+/// A stream of the dimension D1 and of a second one, each with a distance.
+fn dimension_pair(name: &str, [first, second]: [f64; 2]) -> Vec<u8> {
+    let mut payload = dimension_lane(&["Sketch1", "D1", "D1"], first);
+    let mut put = |old: &[u8], new: &[u8]| {
+        let at = memchr::memmem::rfind(&payload, old).unwrap();
+        payload[at..at + old.len()].copy_from_slice(new);
+    };
+    let utf16 =
+        |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    put(&first.to_le_bytes(), &second.to_le_bytes());
+    put(&utf16("D1"), &utf16(name));
     payload
 }
 
@@ -855,7 +862,7 @@ fn a_configuration_with_two_stored_numbers_is_reported_as_kept() {
 #[test]
 fn a_configuration_that_keeps_its_number_under_a_new_formula_is_reported() {
     let lanes = [[0.025, 0.025], [0.010, 0.025]];
-    let lanes = lanes.map(|metres| dimension_pair(["D1", "D2"], metres));
+    let lanes = lanes.map(|metres| dimension_pair("D2", metres));
     let source = with_dimension_payloads(&["25mm", "25mm"], &lanes);
     let mut ir = source.ir().clone();
     let own = &ir.design.configurations[1].overrides.parameters;
@@ -890,7 +897,7 @@ fn a_configuration_that_keeps_its_number_under_a_new_formula_is_reported() {
 #[test]
 fn a_zero_dimension_takes_the_stored_number_that_is_zero_but_for_rounding() {
     const NOISE: f64 = 1.0e-17;
-    let payload = dimension_pair(["D1", "D1"], [NOISE, 0.025]);
+    let payload = dimension_pair("D1", [NOISE, 0.025]);
     let source = with_dimension_payloads(&["0mm"], &[payload]);
     let (report, written) = with_d1_at_30_mm(&source);
     assert_eq!(scalar_values(&written), [[0.03, 0.025]]);
