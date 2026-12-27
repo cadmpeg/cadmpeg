@@ -4044,7 +4044,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
             InventorLossCode::KernelRecordNameUnresolved
         }
         AsmLoss::RecordsUnread(_) => InventorLossCode::KernelRecordsUnread,
-        AsmLoss::UnmappedSupportChart { .. } => {
+        AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
             return InventorLossCode::GeometrySupportChartUnresolved.note(loss.to_string())
         }
     };

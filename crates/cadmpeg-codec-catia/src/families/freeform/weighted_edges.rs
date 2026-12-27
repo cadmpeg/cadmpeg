@@ -1818,7 +1818,7 @@ pub(in crate::families) fn attach_with_journal(
         };
         procedure.replace_definition(ProceduralCurveDefinition::Intersection {
             context,
-            asm: *asm,
+            asm: asm.clone(),
             cache: *cache,
         });
         annotations.derived(&procedure.id, "definition")?;

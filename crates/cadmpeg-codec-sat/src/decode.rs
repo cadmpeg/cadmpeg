@@ -540,7 +540,9 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
             SatLossCode::SourceRecordExtensionsUnprojected
         }
         AsmLoss::RecordsUnread(_) => SatLossCode::FramingRecordsUnread,
-        AsmLoss::UnmappedSupportChart { .. } => SatLossCode::GeometrySupportChartUnresolved,
+        AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
+            SatLossCode::GeometrySupportChartUnresolved
+        }
     };
     code.note(loss.to_string())
 }

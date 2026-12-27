@@ -1468,7 +1468,7 @@ fn source_less_offset_over_a_circular_helix_surface_is_reduced() {
         &crate::loss::F3dLossCode::WriterProceduralReduced
             .kind()
             .to_string(),
-        "embeddable analytic or spline support",
+        "no solved geometry",
     );
 }
 

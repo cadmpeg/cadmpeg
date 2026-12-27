@@ -471,11 +471,14 @@ pub(crate) fn synthetic_vertex_blend_smbh(name: &str) -> Vec<u8> {
 
 pub(crate) fn synthetic_partial_rb_blend_spl_sur_smbh() -> Vec<u8> {
     let mut bytes = synthetic_rb_blend_spl_sur_smbh();
-    let marker = b"\x0e\x06sphere";
+    let mut entry = Vec::new();
+    push_u8_string(&mut entry, "blend_support_surface");
+    t_subident(&mut entry, "sphere");
+    entry.extend_from_slice(&generated_surface_block());
     let start = bytes
-        .windows(marker.len())
-        .position(|window| window == marker)
-        .unwrap();
-    bytes.drain(start..start + marker.len());
+        .windows(entry.len())
+        .position(|window| window == entry)
+        .expect("second support entry");
+    bytes.drain(start..start + entry.len());
     bytes
 }
