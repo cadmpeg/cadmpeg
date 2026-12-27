@@ -11,16 +11,16 @@ use super::face_boundaries::{
     face_operand_support_candidates,
 };
 use super::face_resolution::{
-    effective_faces, grouped_reference_face_candidate, plane_turns,
-    resolve_bounded_face_recipe_target, resolve_direct_face_recipe_clauses,
-    resolve_draft_face_by_surface_transition, resolve_pattern_face_by_surface_radius,
-    resolve_split_tool_face, resolve_thread_face_by_transition,
-    select_legacy_extrude_face_candidate, LegacyFaceResolution,
+    grouped_reference_face_candidate, plane_turns, resolve_bounded_face_recipe_target,
+    resolve_direct_face_recipe_clauses, resolve_draft_face_by_surface_transition,
+    resolve_pattern_face_by_surface_radius, resolve_split_tool_face,
+    resolve_thread_face_by_transition, select_legacy_extrude_face_candidate, LegacyFaceResolution,
 };
 use super::profile_face_groups::bind_profile_face_group_cardinality;
 use super::projection_was_finalized;
 use super::recipe_index::{RecipeTopologyCache, ReferenceJoin};
 use super::topology_cache::TopologyQueryCache;
+use crate::design::face_resolve::effective_faces;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::StateLookup;
