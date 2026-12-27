@@ -5,7 +5,6 @@ use crate::design::decode::placement_construction::work_planes::{
     ANGLE_REF_TYPE, TANGENT_REF_TYPE,
 };
 use cadmpeg_ir::design::construction::Construction;
-use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -43,10 +42,8 @@ mod tests;
 
 fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::Datum(Box::new(Datum {
-        element,
-        link: None,
         native_options,
-        source_settings: BTreeMap::default(),
+        ..Datum::new(element)
     }))
 }
 

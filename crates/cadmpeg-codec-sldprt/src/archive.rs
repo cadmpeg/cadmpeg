@@ -48,10 +48,10 @@ use cadmpeg_ir::report::decode::{Coverage, CoverageKey};
 
 type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 
-use crate::carchive::declaration::{declarations, Declaration};
-use crate::carchive::word::{word_at, Word, CLASS_TAG_BIT};
 use crate::container::ContainerScan;
+use crate::declaration::{declarations, Declaration};
 use crate::framed_string::{text_range, MARKER as STRING_MARKER};
+use crate::word::{word_at, Word, CLASS_TAG_BIT};
 
 const WALKED_CONFIGURATION_COUNT: CoverageKey =
     CoverageKey::new("object_stream_class_map_configuration_count");

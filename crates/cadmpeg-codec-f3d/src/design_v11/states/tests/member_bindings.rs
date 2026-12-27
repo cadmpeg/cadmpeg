@@ -107,15 +107,7 @@ fn a_current_linked_feature_has_an_explicit_after_state() {
     design.ir.design.features[0].definition.operation = FeatureOperation::Stored {
         bodies: Some(vec![design.ir.geometry.bodies[0].id.clone()]),
         tessellations: Vec::new(),
-        origin: StoredOrigin::Linked(Box::new(Link {
-            source: None,
-            document: None,
-            transform: None,
-            scale: None,
-            associative: None,
-            state: None,
-            native_ref: None,
-        })),
+        origin: StoredOrigin::Linked(Box::new(Link::new())),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
     };

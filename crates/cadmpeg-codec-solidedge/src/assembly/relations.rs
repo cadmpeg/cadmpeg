@@ -12,9 +12,10 @@
 //! Every relation becomes a record of the native arena `assembly_relations`
 //! with its operand occurrences, the identifier of the pick object of each
 //! operand, its local plane point and normal, its offset or angle, its flag
-//! bits and its dimension object. Active zero-offset planar and 56-byte or
-//! 64-byte axial relations whose placed picks pass geometric verification emit
-//! typed `Coincident` or `Concentric` joints alongside their native records.
+//! bits and its dimension object. Active planar relations (fixed offset as
+//! `Coincident`, free offset as `Parallel`) and 56-byte or 64-byte axial
+//! relations whose placed picks pass geometric verification emit typed joints
+//! alongside their native records.
 //! Relations that remain native-only add `assembly.relation-not-typed` once
 //! with the reason counts (suppressed, failed geometric verification, non-zero
 //! offset, reference-plane pick, unread controls, unknown state, or relation
@@ -240,6 +241,11 @@ enum TypedRelation {
         occurrences: [Option<OccurrenceId>; 2],
         planes: [LocalPick; 2],
     },
+    PlanarParallel {
+        opposed: bool,
+        occurrences: [Option<OccurrenceId>; 2],
+        planes: [LocalPick; 2],
+    },
     Axial {
         occurrences: [OccurrenceId; 2],
         axes: [LocalPick; 2],
@@ -256,7 +262,6 @@ enum UntypedReason {
     Suppressed,
     UnreadControls,
     RefPlane,
-    FreeOffset,
     NonZeroOffset,
     UnknownState,
     VerificationFailed(&'static str),
@@ -355,6 +360,27 @@ fn typed_joint(typed: &TypedRelation) -> Result<Joint, CodecError> {
                 ..Joint::new([first, second], JointKind::Coincident { offset })
             })
         }
+        TypedRelation::PlanarParallel {
+            opposed,
+            occurrences,
+            planes,
+        } => {
+            let mut connectors = Vec::with_capacity(2);
+            for (occurrence, &(origin, normal)) in occurrences.iter().zip(planes) {
+                connectors.push(plane_connector(occurrence.clone(), origin, normal));
+            }
+            let [first, second] = connectors
+                .try_into()
+                .map_err(|_| CodecError::malformed("expected two planar connectors"))?;
+            Ok(Joint {
+                alignment: Some(if *opposed {
+                    Alignment::Opposed
+                } else {
+                    Alignment::Aligned
+                }),
+                ..Joint::new([first, second], JointKind::Parallel)
+            })
+        }
         TypedRelation::Axial { occurrences, axes } => Ok(Joint::new(
             axial_connectors(occurrences, axes)?,
             JointKind::Concentric,
@@ -422,6 +448,7 @@ fn verify_planar(
     operands: &[OperandRecord],
     opposed: bool,
     offset_mm: f64,
+    free_offset: bool,
 ) -> Result<TypedRelation, &'static str> {
     let [first, second] = operands else {
         return Err("operand count is not two");
@@ -453,6 +480,13 @@ fn verify_planar(
     let (_, distance) = parallel::planes(placed1, placed2, EPS_PARALLEL_SINE)
         .filter(|(sense, _)| *sense == stated)
         .ok_or("plane normal sense mismatch")?;
+    if free_offset {
+        return Ok(TypedRelation::PlanarParallel {
+            opposed,
+            occurrences: [first.occurrence.clone(), second.occurrence.clone()],
+            planes,
+        });
+    }
     if (distance - offset_mm).abs() > EPS_COINCIDENT_MM {
         return Err(if offset_mm.abs() <= EPS_ZERO_OFFSET_MM {
             "non-coplanar planes"
@@ -960,10 +994,15 @@ fn placement(
                 untyped_reason = Some(UntypedReason::RefPlane);
             } else if record.suppressed.is_none() {
                 untyped_reason = Some(UntypedReason::UnknownState);
-            } else if flags & FREE_OFFSET_FLAG != 0 {
-                untyped_reason = Some(UntypedReason::FreeOffset);
             } else {
-                match verify_planar(placements, &record.operands, opposed, offset_mm) {
+                let free_offset = flags & FREE_OFFSET_FLAG != 0;
+                match verify_planar(
+                    placements,
+                    &record.operands,
+                    opposed,
+                    offset_mm,
+                    free_offset,
+                ) {
                     Ok(verified) => typed = Some(verified),
                     Err(reason) => untyped_reason = Some(UntypedReason::VerificationFailed(reason)),
                 }
@@ -1342,7 +1381,6 @@ pub(super) fn project(
                 UntypedReason::Suppressed => format!("{count} suppressed"),
                 UntypedReason::UnreadControls => format!("{count} with unread control bytes"),
                 UntypedReason::RefPlane => format!("{count} using a reference plane"),
-                UntypedReason::FreeOffset => format!("{count} with free offset"),
                 UntypedReason::NonZeroOffset => format!("{count} with non-zero offset"),
                 UntypedReason::UnknownState => format!("{count} with unknown relation state"),
                 UntypedReason::VerificationFailed(check) => {

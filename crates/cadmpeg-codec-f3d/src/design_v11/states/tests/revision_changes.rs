@@ -18,17 +18,18 @@ use std::rc::Rc;
 
 fn edge(end: i64, parameter: f64) -> Edge {
     Edge {
-        id: EdgeId::mint("f3d:brep:entity#7").unwrap(),
-        carrier: EdgeCarrier::new(
-            Some(CurveId::mint("f3d:brep:entity#10").unwrap()),
-            Some([0.0, parameter]),
-        )
-        .unwrap(),
         ends: Some(EdgeEnds::new(
             VertexId::mint("f3d:brep:entity#30").unwrap(),
             VertexId::mint(format!("f3d:brep:entity#{end}")).unwrap(),
         )),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("f3d:brep:entity#7").unwrap(),
+            EdgeCarrier::new(
+                Some(CurveId::mint("f3d:brep:entity#10").unwrap()),
+                Some([0.0, parameter]),
+            )
+            .unwrap(),
+        )
     }
 }
 
@@ -97,13 +98,13 @@ fn archived_revision_switch_restores_edge_without_a_local_bulletin() {
         (target_id.clone(), StateBase::Evaluation(base_id), delta),
     ] {
         ir.design.evaluations.push(Evaluation {
-            id,
-            scope: scope.clone(),
-            configuration: None,
-            of: Evaluated::State(Position::After(Member::Feature(super::feature_id("split")))),
-            status: EvaluationStatus::Current,
             content: Some(StateContent { base, delta }),
-            native_ref: None,
+            ..Evaluation::new(
+                id,
+                scope.clone(),
+                Evaluated::State(Position::After(Member::Feature(super::feature_id("split")))),
+                EvaluationStatus::Current,
+            )
         });
     }
     let resolved = ir
@@ -281,17 +282,18 @@ fn revision_diff_from_delta_matches_from_revisions_with_identity_head() {
     let topo = Topology {
         edges: (0..=5)
             .map(|slot| Edge {
-                id: EdgeId::mint(format!("f3d:brep:entity#{slot}")).unwrap(),
-                carrier: EdgeCarrier::new(
-                    Some(CurveId::mint("f3d:brep:entity#10").unwrap()),
-                    Some([0.0, 5.0]),
-                )
-                .unwrap(),
                 ends: Some(EdgeEnds::new(
                     VertexId::mint("f3d:brep:entity#30").unwrap(),
                     VertexId::mint("f3d:brep:entity#32").unwrap(),
                 )),
-                tolerance: None,
+                ..Edge::new(
+                    EdgeId::mint(format!("f3d:brep:entity#{slot}")).unwrap(),
+                    EdgeCarrier::new(
+                        Some(CurveId::mint("f3d:brep:entity#10").unwrap()),
+                        Some([0.0, 5.0]),
+                    )
+                    .unwrap(),
+                )
             })
             .collect(),
         ..Topology::default()
@@ -360,15 +362,7 @@ fn t17_row_edit_current_global_row_handle_on_partial_resolved_state_view_extent(
         let region_id = RegionId::mint(format!("f3d:brep:region#{n}")).unwrap();
         let shell_id = ShellId::mint(format!("f3d:brep:shell#{n}")).unwrap();
         (
-            Body {
-                id: body_id.clone(),
-                kind: BodyKind::Wire,
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                unstated: None,
-            },
+            Body::new(body_id.clone(), BodyKind::Wire),
             Region::new(region_id.clone(), body_id, vec![shell_id.clone()]),
             Shell::with_wire_edge(shell_id, region_id, wire_edge.id.clone()),
         )

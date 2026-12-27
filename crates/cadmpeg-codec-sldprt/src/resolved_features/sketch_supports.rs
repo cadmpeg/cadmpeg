@@ -6,8 +6,9 @@
 use std::collections::HashMap;
 
 use crate::carchive::reader::SketchPlanePointer;
-use crate::classification::{classify, FeatureClass, PrincipalPlane};
+use crate::classification::{FeatureClass, PrincipalPlane};
 use crate::design_read::nodes::Node;
+use crate::records::classify;
 use crate::records::{FeatureHistory, FeatureInputLane};
 use crate::sole::unanimous;
 

@@ -2,7 +2,7 @@
 //! Copious point, linear-path, and presentation tuple projection.
 
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::entry_transform;
+use super::geometry::{entry_transform, points_coincide};
 use super::push_attributed_loss;
 use cadmpeg_ir::unknown::part::Cause;
 
@@ -91,11 +91,6 @@ fn presentation_use_flag_valid(form: i64, use_flag: Option<UseFlag>) -> bool {
     !presentation_form(form) || use_flag == Some(UseFlag::Annotation)
 }
 
-fn points_coincident(left: Point3, right: Point3, resolution: f64) -> bool {
-    let distance = left.distance(right);
-    distance == 0.0 || distance < resolution
-}
-
 fn has_forbidden_form_63_duplicate(points: &[Point3], resolution: f64) -> bool {
     if points.len() == 2 {
         return true;
@@ -157,7 +152,7 @@ fn has_forbidden_form_63_duplicate(points: &[Point3], resolution: f64) -> bool {
                     let Some(&(previous, previous_point)) = cells.get(&neighbor) else {
                         continue;
                     };
-                    if points_coincident(point, previous_point, resolution)
+                    if points_coincide(point, previous_point, resolution)
                         && !allowed_endpoint_pair(previous, index)
                     {
                         return true;
@@ -467,7 +462,7 @@ pub(super) fn project(
         }
         let points: Vec<_> = positions.iter().map(|position| position.get()).collect();
         let resolution = global.minimum_resolution_mm();
-        if entry.form == 63 && !points_coincident(points[0], points[points.len() - 1], resolution) {
+        if entry.form == 63 && !points_coincide(points[0], points[points.len() - 1], resolution) {
             let cause = if resolution > 0.0 {
                 Cause::Unreadable
             } else {

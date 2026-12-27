@@ -256,18 +256,12 @@ pub(super) fn extrude(
     let targets = targets(prologue.operation(), source);
     let direction = reversed.map(|reversed| travel(&profile, reversed, source.read));
     Some(FeatureOperation::Extrude(Box::new(Extrude {
-        profile,
-        loops: None,
         direction,
         origin,
         span,
         draft,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: output(prologue.operation(), body, targets),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Extrude::new(profile, output(prologue.operation(), body, targets))
     })))
 }
 

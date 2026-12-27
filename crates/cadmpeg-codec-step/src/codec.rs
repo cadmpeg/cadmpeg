@@ -44,7 +44,11 @@ impl CodecBackend for StepCodec {
         if starts_with_step_magic(prefix) {
             return Ok(Confidence::High);
         }
-        if starts_with_step_magic(&compression::gzip_start(prefix)) {
+        let gzip_head = compression::gzip_start(prefix);
+        if starts_with_step_magic(&gzip_head)
+            || is_ap242_bo_model_xml(&gzip_head)
+            || is_ap242_domain_model_xml(&gzip_head)
+        {
             return Ok(Confidence::Medium);
         }
         if is_part26_hdf5(prefix) {
@@ -76,7 +80,12 @@ impl CodecBackend for StepCodec {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
-        let archive::OpenedExchange { text, package } = archive::open(ctx, root)?;
+        let archive::OpenedExchange { text, package } = match archive::open_any(ctx, root)? {
+            archive::OpenedSource::Part21(opened) => opened,
+            archive::OpenedSource::Stpx(opened) => {
+                return crate::stpx::inspect(ctx, root, &opened);
+            }
+        };
         let (mut exchange, diagnostics) = parse::parse(text.window(), ctx)?;
         let references = match &package {
             Package::Zip(zip) => archive::root_references(zip, &exchange),
@@ -108,11 +117,17 @@ impl CodecBackend for StepCodec {
         ctx: &cadmpeg_core::decode::DecodeContext<'_>,
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<Option<DialectLayers>, CodecError> {
-        let opened = archive::open(ctx, root)?;
-        let exchange = parse::parse_header(opened.text.window(), ctx)?;
-        Ok(Some(DialectLayers::of(
-            crate::dialect::StepDialect::classify(&exchange),
-        )))
+        match archive::open_any(ctx, root)? {
+            archive::OpenedSource::Part21(opened) => {
+                let exchange = parse::parse_header(opened.text.window(), ctx)?;
+                Ok(Some(DialectLayers::of(
+                    crate::dialect::StepDialect::classify(&exchange),
+                )))
+            }
+            archive::OpenedSource::Stpx(opened) => Ok(Some(DialectLayers::of(
+                crate::stpx::classify_stpx(opened.text.window()),
+            ))),
+        }
     }
 
     fn decode_impl(
@@ -121,7 +136,10 @@ impl CodecBackend for StepCodec {
         token: NativeToken,
         root: cadmpeg_core::decode::View<'_>,
     ) -> Result<Decoded, CodecError> {
-        let mut decoded = decode_packaged(ctx, token, root)?;
+        let mut decoded = match archive::open_any(ctx, root)? {
+            archive::OpenedSource::Part21(opened) => decode_packaged(ctx, token, root, opened)?,
+            archive::OpenedSource::Stpx(opened) => crate::stpx::decode(ctx, token, root, &opened)?,
+        };
         decoded.ir.state_root_definition(
             ctx,
             reader::product::document_definition_id(),
@@ -135,8 +153,9 @@ fn decode_packaged(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     token: NativeToken,
     root: cadmpeg_core::decode::View<'_>,
+    opened: archive::OpenedExchange<'_>,
 ) -> Result<Decoded, CodecError> {
-    let archive::OpenedExchange { text, package } = archive::open(ctx, root)?;
+    let archive::OpenedExchange { text, package } = opened;
     let (exchange, diagnostics) = parse::parse(text.window(), ctx)?;
     let references = match &package {
         Package::Zip(zip) => archive::root_references(zip, &exchange),
