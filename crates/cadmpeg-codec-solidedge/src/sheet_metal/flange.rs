@@ -210,11 +210,7 @@ impl<'a, 'b> Slots<'a, 'b> {
         let members = Members::new(combined)
             .map_err(|_| "the flange edge proxies hold no stated edges".to_owned())?;
         Ok((
-            Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(members),
-                native: None,
-            },
+            Selection::new(Anchor::Input, Picks::Named(members)),
             all_stated,
         ))
     }
@@ -235,11 +231,10 @@ impl<'a, 'b> Slots<'a, 'b> {
 }
 
 fn unread_edges() -> OrderedSelection {
-    cadmpeg_ir::design::selection::Selection {
-        at: cadmpeg_ir::design::selection::Anchor::Input,
-        picks: cadmpeg_ir::design::selection::Picks::Unread,
-        native: None,
-    }
+    cadmpeg_ir::design::selection::Selection::new(
+        cadmpeg_ir::design::selection::Anchor::Input,
+        cadmpeg_ir::design::selection::Picks::Unread,
+    )
 }
 
 fn relief(
@@ -315,8 +310,8 @@ fn relief(
     let relief = Relief {
         shape,
         width,
-        width_ratio: None,
         depth,
+        ..Relief::new()
     };
     Some((relief, zeros))
 }
@@ -717,16 +712,11 @@ fn flange(
         }
     }
     SheetMetal {
-        kind: SheetMetalKind::Flange(Flange {
-            edges,
+        native_options,
+        ..SheetMetal::new(SheetMetalKind::Flange(Flange {
             height,
             angle,
             width,
-            bend: BendSpec {
-                radius,
-                radius_side: Some(RadiusSide::Inside),
-                relief,
-            },
             rule: ir
                 .design
                 .sheet_metal_rules
@@ -734,12 +724,16 @@ fn flange(
                 .map(|rule| rule.id.clone()),
             height_datum,
             position,
-            corner: None,
-            outline: None,
-        }),
-        allowance: None,
-        native_options,
-        source_settings: NativeOptions::new(),
+            ..Flange::new(
+                edges,
+                BendSpec {
+                    radius,
+                    radius_side: Some(RadiusSide::Inside),
+                    relief,
+                    ..BendSpec::new()
+                },
+            )
+        }))
     }
 }
 
