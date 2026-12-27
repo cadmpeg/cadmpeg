@@ -15,7 +15,7 @@ use cadmpeg_ir::math::planar::{circle_intersections, circle_touch, ray_crosses};
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::Point2;
 
-use super::intersection::{coordinate_roundoff, ROUNDOFF};
+use super::intersection::{coordinate_roundoff, extent, ROUNDOFF};
 use super::selection::{Profile, RingUse, TrimmedRegion};
 use super::sketch::{self, SolvedEntity, SolvedSketch};
 use super::{id, query, rows, text, topology, Mapping};
@@ -1837,7 +1837,7 @@ fn conic_interval(
     };
     let clockwise = geometry.get("clockwise").and_then(Value::as_bool) == Some(true);
     let sign = if clockwise { -1.0 } else { 1.0 };
-    let coord_extent = cx.abs().max(cy.abs()).max(major.max(minor)).max(1.0);
+    let coord_extent = extent([cx, cy, major, minor]);
     let angular_tol = ROUNDOFF * (1.0 + coord_extent / major.min(minor));
     let [data] = rows(edge, "disambiguationData")? else {
         return Err(refused.into());
@@ -2389,18 +2389,13 @@ fn trig_bounds(c: f64, s: f64, [from, to]: [f64; 2]) -> [f64; 2] {
 fn separated(a: &Edge, b: &Edge) -> Mapping<bool> {
     let ca = a.conic()?;
     let cb = b.conic()?;
-    let scale =
-        a.a.into_iter()
-            .chain(a.b)
-            .chain(b.a)
-            .chain(b.b)
-            .chain(
-                ca.into_iter()
-                    .chain(cb)
-                    .flat_map(|c| c.center.into_iter().chain(c.radii)),
-            )
-            .map(f64::abs)
-            .fold(1.0_f64, f64::max);
+    let conics = ca.into_iter().chain(cb);
+    let scale = extent(
+        [a.a, a.b, b.a, b.b]
+            .into_iter()
+            .chain(conics.flat_map(|c| [c.center, c.radii]))
+            .flatten(),
+    );
     let roundoff = ROUNDOFF * scale;
     for axis in [
         Some([1.0, 0.0]),
@@ -2618,15 +2613,16 @@ fn tangent_contact(first: &Edge, second: &Edge) -> Mapping<Option<[f64; 2]>> {
                     "the stored tangent constraint contradicts its circle carriers".into()
                 })
         }
-        (Some(ca), Some(cb)) => conic_contact(ca, cb).map(Some),
+        (Some(ca), Some(cb)) => Ok(conic_contact(ca, cb)),
         (None, None) => Ok(None),
     }
 }
 
 /// The one point at which two conics touch. In the frame in which `round` is
 /// the unit circle, it is the point of `other` whose distance to the center is
-/// stationary and one.
-fn conic_contact(round: Conic, other: Conic) -> Mapping<[f64; 2]> {
+/// stationary and one. A gap beyond roundoff and a second touch prove no single
+/// contact: the intersections of the two carriers decide then.
+fn conic_contact(round: Conic, other: Conic) -> Option<[f64; 2]> {
     let (cosine, sine) = other.vectors();
     let offset = [
         other.center[0] - round.center[0],
@@ -2645,7 +2641,8 @@ fn conic_contact(round: Conic, other: Conic) -> Mapping<[f64; 2]> {
         -2.0 * (swell + cu),
         leading,
     ];
-    let mut angles: Vec<_> = super::intersection::roots(&stationary)?
+    let mut angles: Vec<_> = super::intersection::roots(&stationary)
+        .ok()?
         .into_iter()
         .map(|t| 2.0 * t.atan())
         .collect();
@@ -2663,10 +2660,10 @@ fn conic_contact(round: Conic, other: Conic) -> Mapping<[f64; 2]> {
     };
     angles.retain(touches);
     let [angle] = angles.as_slice() else {
-        return Err("the stored tangent constraint contradicts its conic carriers".into());
+        return None;
     };
     let (sin, cos) = angle.sin_cos();
-    Ok([
+    Some([
         other.center[0] + cosine[0] * cos + sine[0] * sin,
         other.center[1] + cosine[1] * cos + sine[1] * sin,
     ])
@@ -2814,11 +2811,7 @@ fn carrier_intersections(first: &Edge, second: &Edge) -> Mapping<Vec<[f64; 2]>> 
 }
 
 fn parameter_slack(coordinates: impl IntoIterator<Item = f64>, length: f64) -> f64 {
-    let extent = coordinates
-        .into_iter()
-        .map(f64::abs)
-        .fold(1.0_f64, f64::max);
-    ROUNDOFF * (1.0 + extent / length)
+    ROUNDOFF * (1.0 + extent(coordinates) / length)
 }
 
 fn cross([a, b]: [f64; 2], [c, d]: [f64; 2]) -> f64 {

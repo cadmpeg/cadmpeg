@@ -1268,11 +1268,8 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
                 let offset = sub(point, center);
                 (dot(offset, major), dot(offset, minor))
             };
-            let scale = [start, mid, end, center]
-                .iter()
-                .flatten()
-                .map(|n| n.abs())
-                .fold(1.0_f64, f64::max);
+            let scale =
+                super::intersection::extent([start, mid, end, center].into_iter().flatten());
             let gap = sub(end, start);
             let closed = dot(gap, gap).sqrt() <= ELLIPSE_CLOSED_RELATIVE * scale;
             let angle = |(x, y): (f64, f64)| (y / b).atan2(x / a);

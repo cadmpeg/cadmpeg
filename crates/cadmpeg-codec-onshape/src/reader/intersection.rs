@@ -6,9 +6,14 @@ use super::Mapping;
 /// The relative error that the arithmetic on stored numbers leaves.
 pub(super) const ROUNDOFF: f64 = 64.0 * f64::EPSILON;
 
+/// The largest magnitude among `coordinates`, at least one.
+pub(super) fn extent(coordinates: impl IntoIterator<Item = f64>) -> f64 {
+    coordinates.into_iter().map(f64::abs).fold(1.0, f64::max)
+}
+
 /// The error that such arithmetic leaves on a length built from `coordinates`.
 pub(super) fn coordinate_roundoff(coordinates: impl IntoIterator<Item = f64>) -> f64 {
-    ROUNDOFF * coordinates.into_iter().map(f64::abs).fold(1.0, f64::max)
+    ROUNDOFF * extent(coordinates)
 }
 
 pub(super) fn roots(coefficients: &[f64]) -> Mapping<Vec<f64>> {

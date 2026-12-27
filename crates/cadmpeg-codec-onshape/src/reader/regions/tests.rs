@@ -884,8 +884,39 @@ fn a_stored_tangent_ellipse_and_conic_meet_at_one_point() {
                 );
             }
             let moved = circle("moved", center.map(|v| v + 0.05), radius);
-            assert!(tangent_contact(&oval, &moved).is_err());
+            assert_eq!(tangent_contact(&oval, &moved).unwrap(), None);
         }
+    }
+}
+
+#[test]
+fn a_stored_ellipse_tangency_without_one_proved_contact_meets_where_its_carriers_do() {
+    let mut oval = ellipse("oval", 2.0, 1.0, 0.0);
+    oval.tangent_peers.insert("round".into());
+    let at = 1.1_f64;
+    let touch = [2.0 * at.cos(), at.sin()];
+    let normal = [at.cos(), 2.0 * at.sin()];
+    let length = normal[0].hypot(normal[1]);
+    for (gap, count) in [(1e-10, 0), (-1e-10, 2)] {
+        let center = std::array::from_fn(|i| touch[i] + (0.7 + gap) * normal[i] / length);
+        let points = intersections(&oval, &circle("round", center, 0.7)).unwrap();
+        assert_eq!(points.len(), count, "{gap}: {points:?}");
+        assert!(points.iter().all(|point| distance(*point, touch) < 1e-3));
+    }
+    for (radius, touches) in [
+        (1.0, [[0.0, 1.0], [0.0, -1.0]]),
+        (2.0, [[2.0, 0.0], [-2.0, 0.0]]),
+    ] {
+        let points = intersections(&oval, &circle("round", [0.0; 2], radius)).unwrap();
+        for touch in touches {
+            assert!(
+                points.iter().any(|point| distance(*point, touch) < 1e-6),
+                "{radius}: {points:?}"
+            );
+        }
+        assert!(points
+            .iter()
+            .all(|point| touches.iter().any(|touch| distance(*point, *touch) < 1e-6)));
     }
 }
 
