@@ -5266,6 +5266,18 @@ pub(crate) fn native_procedural_curve(
     Ok(true)
 }
 
+/// The one construction that an edge curve states without a solved curve.
+pub(super) const fn cacheless_curve_form(
+    definition: &cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition,
+) -> Option<&cadmpeg_ir::geometry::helix::HelixCurveConstruction> {
+    match definition {
+        cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(helix) => {
+            Some(helix)
+        }
+        _ => None,
+    }
+}
+
 pub(super) fn native_cacheless_procedural_curve(
     bytes: &mut Vec<u8>,
     owners: &ProceduralOwners<'_>,
@@ -5286,9 +5298,7 @@ pub(super) fn native_cacheless_procedural_curve(
             procedural.id
         )));
     }
-    let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Helix(helix_payload) =
-        procedural.definition()
-    else {
+    let Some(helix_payload) = cacheless_curve_form(procedural.definition()) else {
         return Ok(false);
     };
     native_intcurve_base(bytes, false)?;
