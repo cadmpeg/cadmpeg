@@ -1,6 +1,6 @@
 # cadmpeg-codec-sldprt
 
-`cadmpeg-codec-sldprt` reads SolidWorks part files (`.sldprt`) and the component structure of assembly files (`.sldasm`) into [`cadmpeg-ir`][ir], and writes supported IR edits back to `.sldprt`.
+`cadmpeg-codec-sldprt` reads SolidWorks part files (`.sldprt`), the component structure of assembly files (`.sldasm`), and sheets, templates, sheet preview images, document metadata, and external model references of drawing files (`.slddrw`) into [`cadmpeg-ir`][ir], and writes supported IR edits back to `.sldprt`.
 
 Transferred domains include B-rep topology, analytic and NURBS geometry, display meshes, appearances, selected document attributes, Keywords XML feature history, and ResolvedFeatures sketch records.
 

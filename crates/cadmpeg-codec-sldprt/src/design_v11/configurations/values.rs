@@ -161,6 +161,7 @@ pub(in crate::design_v11) fn project(
                 ParameterOverride {
                     expression,
                     value: Some(value.clone()),
+                    ..ParameterOverride::new()
                 },
             );
             Some(value)
@@ -297,8 +298,8 @@ pub(crate) fn state_samples(
             .insert(
                 id,
                 ParameterOverride {
-                    expression: None,
                     value: Some(value),
+                    ..ParameterOverride::new()
                 },
             );
     }

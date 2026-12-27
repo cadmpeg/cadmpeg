@@ -193,9 +193,9 @@ fn note(typed: &super::super::typed::Typed<'_>) -> String {
 }
 
 fn cylinder(key: &str, origin: [f64; 3], axis: [f64; 3], radius: f64) -> Surface {
-    Surface {
-        id: SurfaceId::mint(format!("sldprt:test:surface#{key}")).unwrap(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+    Surface::new(
+        SurfaceId::mint(format!("sldprt:test:surface#{key}")).unwrap(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
                 Point3::new(origin[0], origin[1], origin[2]),
                 Vector3::new(axis[0], axis[1], axis[2]),
@@ -204,8 +204,7 @@ fn cylinder(key: &str, origin: [f64; 3], axis: [f64; 3], radius: f64) -> Surface
             )
             .unwrap(),
         )),
-        source_object: None,
-    }
+    )
 }
 
 #[test]

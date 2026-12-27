@@ -13,7 +13,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 
-use super::graph::{finite_f64_le, E5Pcurve};
+use super::graph::{finite_f64_le, E5Pcurve, E5PcurveKind};
 use super::records::E5Surface;
 
 const SHARED_SCALAR_RELATIVE: f64 = 1.0e-9;
@@ -340,15 +340,15 @@ fn planar_chart(surface: &E5Surface, u: [f64; 3], v: [f64; 3]) -> ArcChart {
 
 impl E5Arc {
     pub(super) fn of(pcurve: &E5Pcurve, surface: &E5Surface) -> Option<Self> {
-        match pcurve {
-            E5Pcurve::Circle { center, radius, .. } => Some(Self::ellipse(
+        match &pcurve.kind {
+            E5PcurveKind::Circle { center, radius, .. } => Some(Self::ellipse(
                 surface,
                 center.map(FiniteReal::get),
                 [radius.get(); 2],
                 [1.0, 0.0],
                 radius.get(),
             )),
-            E5Pcurve::Ellipse {
+            E5PcurveKind::Ellipse {
                 center,
                 radii,
                 rotation,
@@ -364,8 +364,10 @@ impl E5Arc {
                     radii[0].hypot(radii[1]),
                 ))
             }
-            E5Pcurve::Functions { chart, .. } => Self::of_functions(chart, surface),
-            E5Pcurve::Line { .. } | E5Pcurve::Jet { .. } | E5Pcurve::Nurbs { .. } => None,
+            E5PcurveKind::Functions { chart } => Self::of_functions(chart, surface),
+            E5PcurveKind::Line { .. } | E5PcurveKind::Jet { .. } | E5PcurveKind::Nurbs { .. } => {
+                None
+            }
         }
     }
 
@@ -566,7 +568,7 @@ pub(super) fn great_circle(
     pcurve: &E5Pcurve,
     surface: &E5Surface,
 ) -> Option<SphericalGreatCirclePcurve> {
-    let E5Pcurve::Functions { chart: [u, v], .. } = pcurve else {
+    let E5PcurveKind::Functions { chart: [u, v] } = &pcurve.kind else {
         return None;
     };
     if !matches!(

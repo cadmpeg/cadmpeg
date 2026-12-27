@@ -235,14 +235,13 @@ impl<'a> Balls<'a> {
         if self.surfaces.contains_key(&id) || self.constructions.contains_key(&construction) {
             return None;
         }
-        self.copies.0.push(Surface {
-            id: id.clone(),
-            geometry: SurfaceGeometry::Procedural {
+        self.copies.0.push(Surface::new(
+            id.clone(),
+            SurfaceGeometry::Procedural {
                 construction: construction.clone(),
                 cache: None,
             },
-            source_object: None,
-        });
+        ));
         self.copies
             .1
             .push(ProceduralSurface::new(construction, definition, None));

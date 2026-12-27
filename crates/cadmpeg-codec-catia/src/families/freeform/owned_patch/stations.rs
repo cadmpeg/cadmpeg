@@ -25,279 +25,360 @@ pub(super) struct Domain<'a> {
     pub(super) line: bool,
 }
 
-fn vertex_roster_reference(bytes: &[u8]) -> Option<AllocationReference> {
-    if bytes.len() == wide_roster::LEN
+fn wide_roster_reference(bytes: &[u8]) -> Option<AllocationReference> {
+    (bytes.len() == wide_roster::LEN
         && bytes[wide_roster::MARKER] == wide_roster::MARKER_VALUE
-        && bytes[wide_roster::TERMINAL] == wide_roster::TERMINAL_VALUE
-    {
-        return Some(AllocationReference {
+        && bytes[wide_roster::TERMINAL] == wide_roster::TERMINAL_VALUE)
+        .then_some(AllocationReference {
             value: View::u24_le_at(bytes, wide_roster::ORDINAL)?,
             encoding: AllocationReferenceEncoding::TaggedU24,
-        });
-    }
+        })
+}
+
+fn plain_roster_reference(bytes: &[u8]) -> Option<AllocationReference> {
     let mut at = 0;
     let reference = allocation_reference(bytes, &mut at)?;
     (bytes.get(at..)? == [0]).then_some(reference)
 }
 
-pub(super) fn parameter(
-    bytes: &[u8],
-    records: &[ConsolidatedRecord],
-    vertex: usize,
-    curve: usize,
-    domain: Domain<'_>,
-    resolve: &impl Fn(usize, AllocationReference) -> Option<usize>,
-    refusal: &mut LaneRefusals,
-) -> Option<f64> {
-    let record = records.get(vertex)?;
-    if record.family() != Family::B || record.class() != 0x5d {
-        return None;
-    }
-    let vertex_bytes = payload(bytes, record)?;
-    let mut at = 0;
-    let reference = allocation_reference(vertex_bytes, &mut at)?;
-    if vertex_bytes.get(at..)? != [0] {
-        return None;
-    }
-    roster_parameter(
-        bytes,
-        records,
-        [vertex, curve],
-        domain,
-        reference,
-        resolve,
-        refusal,
-    )
+/// The records of one allocation scope and the way their references resolve.
+pub(super) struct StationLookup<'a, F> {
+    pub(super) bytes: &'a [u8],
+    pub(super) records: &'a [ConsolidatedRecord],
+    pub(super) resolve: &'a F,
 }
 
-pub(super) fn wide_parameter(
-    bytes: &[u8],
-    records: &[ConsolidatedRecord],
-    vertex: usize,
-    curve: usize,
-    domain: Domain<'_>,
-    resolve: &impl Fn(usize, AllocationReference) -> Option<usize>,
-    refusal: &mut LaneRefusals,
-) -> Option<f64> {
-    let record = records.get(vertex)?;
-    if record.family() != Family::B || record.class() != 0x5d {
-        return None;
-    }
-    let reference = vertex_roster_reference(payload(bytes, record)?)?;
-    if reference.encoding != AllocationReferenceEncoding::TaggedU24 {
-        return None;
-    }
-    roster_parameter(
-        bytes,
-        records,
-        [vertex, curve],
-        domain,
-        reference,
-        resolve,
-        refusal,
-    )
-    .filter(|t| {
-        domain.range[0].min(domain.range[1]) <= *t && *t <= domain.range[0].max(domain.range[1])
-    })
+/// The knots of a class-`20` curve and the arc numbering of its stations.
+struct SplineArcs {
+    range: [f64; 2],
+    knots: Vec<f64>,
+    extrapolation_sites: usize,
 }
 
-fn roster_parameter(
-    bytes: &[u8],
-    records: &[ConsolidatedRecord],
-    [vertex, curve]: [usize; 2],
-    domain: Domain<'_>,
-    _reference: AllocationReference,
-    resolve: &impl Fn(usize, AllocationReference) -> Option<usize>,
-    refusal: &mut LaneRefusals,
-) -> Option<f64> {
-    let typed = |index: usize, class: u8| {
-        let record = records.get(index)?;
-        (record.family() == Family::B && record.class() == class).then_some(record)
-    };
-    let vertex_bytes = payload(bytes, typed(vertex, 0x5d)?)?;
-    let roster = resolve(vertex, vertex_roster_reference(vertex_bytes)?)?;
-    let roster_bytes = payload(bytes, typed(roster, 0x05)?)?;
-    let count = roster_bytes.first()?.checked_sub(0x80)?;
-    let mut at = 1;
-    let mut found: Option<f64> = None;
-    for _ in 0..count {
-        let incidence = resolve(roster, allocation_reference(roster_bytes, &mut at)?)?;
-        let Some(incidence_bytes) = typed(incidence, 0x06).and_then(|r| payload(bytes, r)) else {
-            continue;
-        };
-        if let Some((t, _)) =
-            incidence_parameter(incidence_bytes, incidence, curve, domain, resolve, refusal)
-        {
-            if found.is_some_and(|prior| (prior - t).abs() > STATION_TOLERANCE) {
-                return None;
+impl<'a, F: Fn(usize, AllocationReference) -> Option<usize>> StationLookup<'a, F> {
+    fn b_payload(&self, index: usize, class: u8) -> Option<&'a [u8]> {
+        let record = self.records.get(index)?;
+        (record.family() == Family::B && record.class() == class)
+            .then(|| payload(self.bytes, record))?
+    }
+
+    pub(super) fn parameter(
+        &self,
+        [vertex, curve]: [usize; 2],
+        domain: Domain<'_>,
+        refusal: &mut LaneRefusals,
+    ) -> Option<f64> {
+        let reference = plain_roster_reference(self.b_payload(vertex, 0x5d)?)?;
+        self.roster_parameter([vertex, curve], reference, domain, refusal)
+    }
+
+    pub(super) fn wide_parameter(
+        &self,
+        [vertex, curve]: [usize; 2],
+        domain: Domain<'_>,
+        refusal: &mut LaneRefusals,
+    ) -> Option<f64> {
+        let reference = wide_roster_reference(self.b_payload(vertex, 0x5d)?)?;
+        self.roster_parameter([vertex, curve], reference, domain, refusal)
+            .filter(|t| {
+                let [lo, hi] = domain.range;
+                (lo.min(hi)..=lo.max(hi)).contains(t)
+            })
+    }
+
+    fn roster_parameter(
+        &self,
+        [vertex, curve]: [usize; 2],
+        reference: AllocationReference,
+        domain: Domain<'_>,
+        refusal: &mut LaneRefusals,
+    ) -> Option<f64> {
+        let roster = (self.resolve)(vertex, reference)?;
+        let roster_bytes = self.b_payload(roster, 0x05)?;
+        let count = roster_bytes.first()?.checked_sub(0x80)?;
+        let mut at = 1;
+        let mut found: Option<f64> = None;
+        for _ in 0..count {
+            let incidence = (self.resolve)(roster, allocation_reference(roster_bytes, &mut at)?)?;
+            if let Some((t, _)) = self.edge_station(incidence, curve, domain, refusal) {
+                if found.is_some_and(|prior| (prior - t).abs() > STATION_TOLERANCE) {
+                    return None;
+                }
+                found = Some(t);
             }
-            found = Some(t);
+        }
+        (at == roster_bytes.len()).then_some(found).flatten()
+    }
+
+    pub(super) fn edge_station(
+        &self,
+        incidence: usize,
+        curve: usize,
+        domain: Domain<'_>,
+        refusal: &mut LaneRefusals,
+    ) -> Option<(f64, bool)> {
+        let bytes = self.b_payload(incidence, 0x06)?;
+        incidence_parameter(bytes, incidence, curve, domain, self.resolve, refusal)
+    }
+
+    fn mapping(&self, index: usize) -> Option<class25::Class25ParameterMap> {
+        let record = self.records.get(index)?;
+        let bytes = payload(self.bytes, record)?;
+        match (record.family(), record.class()) {
+            (Family::B, 0x23..=0x25) => class25::parse(bytes),
+            (Family::A, 0x23..=0x25) => class25::parse_a(bytes),
+            _ => None,
         }
     }
-    (at == roster_bytes.len()).then_some(found).flatten()
-}
 
-pub(super) fn edge_station(
-    bytes: &[u8],
-    records: &[ConsolidatedRecord],
-    record: usize,
-    curve: usize,
-    domain: Domain<'_>,
-    resolve: &impl Fn(usize, AllocationReference) -> Option<usize>,
-    refusal: &mut LaneRefusals,
-) -> Option<(f64, bool)> {
-    let incidence = records.get(record)?;
-    if incidence.family() != Family::B || incidence.class() != 0x06 {
-        return None;
-    }
-    incidence_parameter(
-        payload(bytes, incidence)?,
-        record,
-        curve,
-        domain,
-        resolve,
-        refusal,
-    )
-}
-
-fn map_record(bytes: &[u8], record: &ConsolidatedRecord) -> Option<class25::Class25ParameterMap> {
-    let bytes = payload(bytes, record)?;
-    match (record.family(), record.class()) {
-        (Family::B, 0x23..=0x25) => class25::parse(bytes),
-        (Family::A, 0x23..=0x25) => class25::parse_a(bytes),
-        _ => None,
-    }
-}
-
-fn operands(
-    mapping: &class25::Class25ParameterMap,
-    index: usize,
-    resolve: &impl Fn(usize, AllocationReference) -> Option<usize>,
-) -> Option<[usize; 2]> {
-    let bind = |operand: class25::Class25Operand| {
-        resolve(
-            index,
-            AllocationReference {
+    fn operands(&self, mapping: &class25::Class25ParameterMap, index: usize) -> Option<[usize; 2]> {
+        let bind = |operand: class25::Class25Operand| {
+            let reference = AllocationReference {
                 value: operand.value,
                 encoding: operand.encoding,
-            },
-        )
-    };
-    Some([bind(mapping.target_operand)?, bind(mapping.source_operand)?])
-}
+            };
+            (self.resolve)(index, reference)
+        };
+        Some([bind(mapping.target_operand)?, bind(mapping.source_operand)?])
+    }
 
-pub(super) fn mapped_range(
-    bytes: &[u8],
-    records: &[ConsolidatedRecord],
-    map: usize,
-    curve: usize,
-    resolve: &impl Fn(usize, AllocationReference) -> Option<usize>,
-) -> Option<([f64; 2], bool)> {
-    let mapping = map_record(bytes, records.get(map)?)?;
-    let affine = matches!(mapping.source, Class25SourceRelation::Affine { .. });
-    let source = match mapping.source {
-        Class25SourceRelation::Sampled { range, .. }
-        | Class25SourceRelation::Affine { range, .. } => range,
-        Class25SourceRelation::Absent => return None,
-    };
-    let [first, second] = operands(&mapping, map, resolve)?;
-    match (first == curve, second == curve) {
-        (true, false) => Some((mapping.target_range.endpoints(), affine)),
-        (false, true) => Some((source.endpoints(), affine)),
-        _ => None,
-    }
-}
-
-pub(super) fn mapped_fit_tolerance(
-    bytes: &[u8],
-    records: &[ConsolidatedRecord],
-    map: usize,
-    curve: usize,
-    resolve: &impl Fn(usize, AllocationReference) -> Option<usize>,
-) -> Option<f64> {
-    let mapping = map_record(bytes, records.get(map)?)?;
-    let [first, second] = operands(&mapping, map, resolve)?;
-    if first == second || (first != curve && second != curve) {
-        return None;
-    }
-    if matches!(mapping.source, Class25SourceRelation::Absent) {
-        return None;
-    }
-    match mapping.accuracy {
-        class25::Class25Accuracy::Fitted { fit_tolerance, .. } => Some(fit_tolerance.get()),
-        class25::Class25Accuracy::Elided { .. } => None,
-    }
-}
-
-pub(super) fn mapped_station(
-    bytes: &[u8],
-    records: &[ConsolidatedRecord],
-    [vertex, map, curve, incidence]: [usize; 4],
-    allow_spline_companion: bool,
-    resolve: &impl Fn(usize, AllocationReference) -> Option<usize>,
-    refusal: &mut LaneRefusals,
-) -> Option<(f64, bool)> {
-    let mapping = map_record(bytes, records.get(map)?)?;
-    let range = match &mapping.source {
-        Class25SourceRelation::Sampled { range, .. }
-        | Class25SourceRelation::Affine { range, .. } => *range,
-        Class25SourceRelation::Absent => return None,
-    };
-    let [first, second] = operands(&mapping, map, resolve)?;
-    if first != second && (first == curve || second == curve) {
-        if let Some(t) = map_station(bytes, records, incidence, map, first, resolve)
-            .filter(|&t| mapping.target_range.lower() <= t && t <= mapping.target_range.upper())
-        {
-            if first == curve {
-                return Some((t, true));
-            }
-            if let Some(t) = map_parameter(&mapping.source, 0, t) {
-                return Some((t, true));
-            }
-        }
-    }
-    let (axis, companion, limits) = match (first == curve, second == curve) {
-        (true, false) => (1, second, range.endpoints()),
-        (false, true) => (0, first, mapping.target_range.endpoints()),
-        _ => return None,
-    };
-    let record = records.get(companion)?;
-    let knots;
-    let domain = if (record.family(), record.class()) == (Family::B, 0x18) {
-        Domain {
-            range: limits,
-            knots: None,
-            line: true,
-        }
-    } else if allow_spline_companion
-        && matches!(record.family(), Family::A | Family::B)
-        && record.class() == 0x20
-    {
-        let spline = owned_pcurve_from_record(bytes, record)?;
-        knots = spline
-            .sites
-            .iter()
-            .map(|site| site.knot.get())
-            .collect::<Vec<_>>();
-        let first_arc = spline_first_arc(payload(bytes, record)?, &knots)?;
-        let extrapolation_sites = leading_extrapolation_sites(&knots, spline.extrapolation_sites);
-        Domain {
+    fn spline_arcs(&self, record: &ConsolidatedRecord) -> Option<SplineArcs> {
+        let spline = owned_pcurve_from_record(self.bytes, record)?;
+        let knots = spline.sites.iter().map(|site| site.knot.get());
+        let knots = knots.collect::<Vec<_>>();
+        Some(SplineArcs {
             range: spline.range.endpoints(),
-            knots: Some((&knots, first_arc, extrapolation_sites)),
-            line: false,
-        }
-    } else {
-        return None;
-    };
-    let t = edge_station(
-        bytes, records, incidence, companion, domain, resolve, refusal,
-    )
-    .map(|(parameter, _)| parameter)
-    .or_else(|| parameter(bytes, records, vertex, companion, domain, resolve, refusal))?;
-    if t < limits[0] - STATION_TOLERANCE || t > limits[1] + STATION_TOLERANCE {
-        return None;
+            extrapolation_sites: leading_extrapolation_sites(&knots, spline.extrapolation_sites),
+            knots,
+        })
     }
-    map_parameter(&mapping.source, axis, t).map(|t| (t, false))
+
+    pub(super) fn mapped_range(&self, map: usize, curve: usize) -> Option<([f64; 2], bool)> {
+        let mapping = self.mapping(map)?;
+        let affine = matches!(mapping.source, Class25SourceRelation::Affine { .. });
+        let source = match mapping.source {
+            Class25SourceRelation::Sampled { range, .. }
+            | Class25SourceRelation::Affine { range, .. } => range,
+            Class25SourceRelation::Absent => return None,
+        };
+        let [first, second] = self.operands(&mapping, map)?;
+        match (first == curve, second == curve) {
+            (true, false) => Some((mapping.target_range.endpoints(), affine)),
+            (false, true) => Some((source.endpoints(), affine)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn mapped_fit_tolerance(&self, map: usize, curve: usize) -> Option<f64> {
+        let mapping = self.mapping(map)?;
+        let [first, second] = self.operands(&mapping, map)?;
+        if first == second || (first != curve && second != curve) {
+            return None;
+        }
+        if matches!(mapping.source, Class25SourceRelation::Absent) {
+            return None;
+        }
+        match mapping.accuracy {
+            class25::Class25Accuracy::Fitted { fit_tolerance, .. } => Some(fit_tolerance.get()),
+            class25::Class25Accuracy::Elided { .. } => None,
+        }
+    }
+
+    pub(super) fn mapped_station(
+        &self,
+        [vertex, map, curve, incidence]: [usize; 4],
+        allow_spline_companion: bool,
+        refusal: &mut LaneRefusals,
+    ) -> Option<(f64, bool)> {
+        let mapping = self.mapping(map)?;
+        let range = match &mapping.source {
+            Class25SourceRelation::Sampled { range, .. }
+            | Class25SourceRelation::Affine { range, .. } => *range,
+            Class25SourceRelation::Absent => return None,
+        };
+        let [first, second] = self.operands(&mapping, map)?;
+        if first != second && (first == curve || second == curve) {
+            if let Some(t) = self
+                .map_station(incidence, map, first)
+                .filter(|&t| mapping.target_range.lower() <= t && t <= mapping.target_range.upper())
+            {
+                if first == curve {
+                    return Some((t, true));
+                }
+                if let Some(t) = map_parameter(&mapping.source, 0, t) {
+                    return Some((t, true));
+                }
+            }
+        }
+        let (axis, companion, limits) = match (first == curve, second == curve) {
+            (true, false) => (1, second, range.endpoints()),
+            (false, true) => (0, first, mapping.target_range.endpoints()),
+            _ => return None,
+        };
+        let record = self.records.get(companion)?;
+        let arcs;
+        let domain = if (record.family(), record.class()) == (Family::B, 0x18) {
+            Domain {
+                range: limits,
+                knots: None,
+                line: true,
+            }
+        } else if allow_spline_companion
+            && matches!(record.family(), Family::A | Family::B)
+            && record.class() == 0x20
+        {
+            arcs = self.spline_arcs(record)?;
+            let first_arc = spline_first_arc(payload(self.bytes, record)?, &arcs.knots)?;
+            Domain {
+                range: arcs.range,
+                knots: Some((&arcs.knots, first_arc, arcs.extrapolation_sites)),
+                line: false,
+            }
+        } else {
+            return None;
+        };
+        let t = self
+            .edge_station(incidence, companion, domain, refusal)
+            .map(|(parameter, _)| parameter)
+            .or_else(|| self.parameter([vertex, companion], domain, refusal))?;
+        if t < limits[0] - STATION_TOLERANCE || t > limits[1] + STATION_TOLERANCE {
+            return None;
+        }
+        map_parameter(&mapping.source, axis, t).map(|t| (t, false))
+    }
+
+    pub(super) fn sampled_line_station(
+        &self,
+        [map, curve, incidence]: [usize; 3],
+        refusal: &mut LaneRefusals,
+    ) -> Option<f64> {
+        let record = self.records.get(curve)?;
+        if (record.family(), record.class()) != (Family::B, 0x18) {
+            return None;
+        }
+        let mapping = self.mapping(map)?;
+        let [spline, line] = self.operands(&mapping, map)?;
+        if spline == line || line != curve {
+            return None;
+        }
+        let t = self.map_station(incidence, map, spline)?;
+        if !(mapping.target_range.lower()..=mapping.target_range.upper()).contains(&t) {
+            return None;
+        }
+        let parameter = interpolate_sampled_station(&mapping.source, t)?;
+        refusal.push_sampled_endpoint_station_inferred(incidence, map, parameter);
+        Some(parameter)
+    }
+
+    fn map_station(&self, incidence: usize, map: usize, chart: usize) -> Option<f64> {
+        let raw = self.b_payload(incidence, 0x06)?;
+        if raw.first() != Some(&0x82) {
+            return None;
+        }
+        let mut at = 1;
+        for _ in 0..2 {
+            if (self.resolve)(incidence, allocation_reference(raw, &mut at)?)? != map {
+                return None;
+            }
+        }
+        let tail = raw.get(at..)?;
+        if tail.len() != 10 || tail[0] != 0x80 || tail[9] % 4 != 1 {
+            return None;
+        }
+        let local = View::f64_le_at(tail, 1)?;
+        let record = self.records.get(chart)?;
+        let arcs = self.spline_arcs(record)?;
+        let first_arc = spline_first_arc(payload(self.bytes, record)?, &arcs.knots)?;
+        arc_parameter(
+            local,
+            tail[9],
+            &arcs.knots,
+            first_arc,
+            arcs.extrapolation_sites,
+        )
+    }
+
+    pub(super) fn mapped_circle_endpoint(
+        &self,
+        [station, map, circle]: [usize; 3],
+        endpoint: usize,
+        range: [f64; 2],
+    ) -> Option<f64> {
+        let mapping = class25::parse(self.b_payload(map, 0x25)?)?;
+        let Class25SourceRelation::Affine {
+            range: from,
+            scale,
+            offset,
+        } = mapping.source
+        else {
+            return None;
+        };
+        let [target, source] = self.operands(&mapping, map)?;
+        if target != circle || mapping.target_range.endpoints() != range {
+            return None;
+        }
+        let station_bytes = self.b_payload(station, 0x06)?;
+        let mut at = 1;
+        if station_bytes.first() != Some(&0x83)
+            || (self.resolve)(station, allocation_reference(station_bytes, &mut at)?)? != map
+            || (self.resolve)(station, allocation_reference(station_bytes, &mut at)?)? != source
+            || (self.resolve)(station, allocation_reference(station_bytes, &mut at)?)? != circle
+        {
+            return None;
+        }
+        let tail = station_bytes.get(at..)?;
+        if tail.len() != 9 || !matches!((endpoint, tail[0]), (0, 0x22) | (1, 0x11)) {
+            return None;
+        }
+        let t = View::f64_le_at(tail, 1)?;
+        if t < from.lower() - STATION_TOLERANCE || t > from.upper() + STATION_TOLERANCE {
+            return None;
+        }
+        let uv = scale.get().mul_add(t, offset.get());
+        (uv.is_finite() && (uv - range[endpoint]).abs() <= STATION_TOLERANCE)
+            .then_some(range[endpoint])
+    }
+
+    pub(super) fn mapped_spline_parameter(
+        &self,
+        [vertex, map, curve]: [usize; 3],
+        range: [f64; 2],
+        refusal: &mut LaneRefusals,
+    ) -> Option<f64> {
+        let record = self.records.get(map)?;
+        if record.family() != Family::B || !matches!(record.class(), 0x23 | 0x25) {
+            return None;
+        }
+        let mapping = class25::parse(payload(self.bytes, record)?)?;
+        let Class25SourceRelation::Affine {
+            range: from,
+            scale,
+            offset,
+        } = mapping.source
+        else {
+            return None;
+        };
+        let [target, source] = self.operands(&mapping, map)?;
+        if target != curve || mapping.target_range.endpoints() != range {
+            return None;
+        }
+        let companion = self.records.get(source)?;
+        let arcs = self.spline_arcs(companion)?;
+        let first_arc = if record.class() == 0x23 && scale.get() == 1.0 && offset.get() == 0.0 {
+            spline_first_arc(payload(self.bytes, companion)?, &arcs.knots)?
+        } else {
+            1
+        };
+        let domain = Domain {
+            range: from.endpoints(),
+            knots: Some((&arcs.knots, first_arc, arcs.extrapolation_sites)),
+            line: false,
+        };
+        let t = self.parameter([vertex, source], domain, refusal)?;
+        let uv = scale.get().mul_add(t, offset.get());
+        (uv.is_finite() && uv >= range[0] - STATION_TOLERANCE && uv <= range[1] + STATION_TOLERANCE)
+            .then(|| uv.clamp(range[0], range[1]))
+    }
 }
 
 fn map_parameter(relation: &Class25SourceRelation, axis: usize, t: f64) -> Option<f64> {
@@ -324,31 +405,6 @@ fn map_parameter(relation: &Class25SourceRelation, axis: usize, t: f64) -> Optio
     }
 }
 
-pub(super) fn sampled_line_station(
-    bytes: &[u8],
-    records: &[ConsolidatedRecord],
-    [map, curve, incidence]: [usize; 3],
-    resolve: &impl Fn(usize, AllocationReference) -> Option<usize>,
-    refusal: &mut LaneRefusals,
-) -> Option<f64> {
-    let record = records.get(curve)?;
-    if (record.family(), record.class()) != (Family::B, 0x18) {
-        return None;
-    }
-    let mapping = map_record(bytes, records.get(map)?)?;
-    let [spline, line] = operands(&mapping, map, resolve)?;
-    if spline == line || line != curve {
-        return None;
-    }
-    let t = map_station(bytes, records, incidence, map, spline, resolve)?;
-    if !(mapping.target_range.lower()..=mapping.target_range.upper()).contains(&t) {
-        return None;
-    }
-    let parameter = interpolate_sampled_station(&mapping.source, t)?;
-    refusal.push_sampled_endpoint_station_inferred(incidence, map, parameter);
-    Some(parameter)
-}
-
 fn interpolate_sampled_station(relation: &Class25SourceRelation, t: f64) -> Option<f64> {
     let Class25SourceRelation::Sampled { samples, .. } = relation else {
         return None;
@@ -360,165 +416,6 @@ fn interpolate_sampled_station(relation: &Class25SourceRelation, t: f64) -> Opti
     let fraction = cadmpeg_ir::math::parameter_fraction(t, a[0], b[0])?.get();
     let parameter = (b[1] - a[1]).mul_add(fraction, a[1]);
     parameter.is_finite().then_some(parameter)
-}
-
-fn map_station(
-    bytes: &[u8],
-    records: &[ConsolidatedRecord],
-    incidence: usize,
-    map: usize,
-    chart: usize,
-    resolve: &impl Fn(usize, AllocationReference) -> Option<usize>,
-) -> Option<f64> {
-    let record = records.get(incidence)?;
-    if record.family() != Family::B || record.class() != 0x06 {
-        return None;
-    }
-    let raw = payload(bytes, record)?;
-    if raw.first() != Some(&0x82) {
-        return None;
-    }
-    let mut at = 1;
-    for _ in 0..2 {
-        if resolve(incidence, allocation_reference(raw, &mut at)?)? != map {
-            return None;
-        }
-    }
-    let tail = raw.get(at..)?;
-    if tail.len() != 10 || tail[0] != 0x80 || tail[9] % 4 != 1 {
-        return None;
-    }
-    let local = View::f64_le_at(tail, 1)?;
-    let record = records.get(chart)?;
-    let spline = owned_pcurve_from_record(bytes, record)?;
-    let knots = spline
-        .sites
-        .iter()
-        .map(|site| site.knot.get())
-        .collect::<Vec<_>>();
-    let first_arc = spline_first_arc(payload(bytes, record)?, &knots)?;
-    let extrapolation_sites = leading_extrapolation_sites(&knots, spline.extrapolation_sites);
-    arc_parameter(local, tail[9], &knots, first_arc, extrapolation_sites)
-}
-
-pub(super) fn mapped_circle_endpoint(
-    bytes: &[u8],
-    records: &[ConsolidatedRecord],
-    [station, map, circle]: [usize; 3],
-    endpoint: usize,
-    range: [f64; 2],
-    resolve: &impl Fn(usize, AllocationReference) -> Option<usize>,
-) -> Option<f64> {
-    let typed = |index: usize, class: u8| {
-        let record = records.get(index)?;
-        (record.family() == Family::B && record.class() == class).then_some(record)
-    };
-    let mapping = class25::parse(payload(bytes, typed(map, 0x25)?)?)?;
-    let Class25SourceRelation::Affine {
-        range: from,
-        scale,
-        offset,
-    } = mapping.source
-    else {
-        return None;
-    };
-    let bind = |operand: class25::Class25Operand| {
-        resolve(
-            map,
-            AllocationReference {
-                value: operand.value,
-                encoding: operand.encoding,
-            },
-        )
-    };
-    if bind(mapping.target_operand)? != circle || mapping.target_range.endpoints() != range {
-        return None;
-    }
-    let station_bytes = payload(bytes, typed(station, 0x06)?)?;
-    let mut at = 1;
-    if station_bytes.first() != Some(&0x83)
-        || resolve(station, allocation_reference(station_bytes, &mut at)?)? != map
-        || resolve(station, allocation_reference(station_bytes, &mut at)?)?
-            != bind(mapping.source_operand)?
-        || resolve(station, allocation_reference(station_bytes, &mut at)?)? != circle
-    {
-        return None;
-    }
-    let tail = station_bytes.get(at..)?;
-    if tail.len() != 9 || !matches!((endpoint, tail[0]), (0, 0x22) | (1, 0x11)) {
-        return None;
-    }
-    let t = View::f64_le_at(tail, 1)?;
-    if t < from.lower() - STATION_TOLERANCE || t > from.upper() + STATION_TOLERANCE {
-        return None;
-    }
-    let uv = scale.get().mul_add(t, offset.get());
-    (uv.is_finite() && (uv - range[endpoint]).abs() <= STATION_TOLERANCE).then_some(range[endpoint])
-}
-
-pub(super) fn mapped_spline_parameter(
-    bytes: &[u8],
-    records: &[ConsolidatedRecord],
-    [vertex, map, curve]: [usize; 3],
-    range: [f64; 2],
-    resolve: &impl Fn(usize, AllocationReference) -> Option<usize>,
-    refusal: &mut LaneRefusals,
-) -> Option<f64> {
-    let record = records.get(map)?;
-    if record.family() != Family::B || !matches!(record.class(), 0x23 | 0x25) {
-        return None;
-    }
-    let mapping = class25::parse(payload(bytes, record)?)?;
-    let Class25SourceRelation::Affine {
-        range: from,
-        scale,
-        offset,
-    } = mapping.source
-    else {
-        return None;
-    };
-    let bind = |operand: class25::Class25Operand| {
-        resolve(
-            map,
-            AllocationReference {
-                value: operand.value,
-                encoding: operand.encoding,
-            },
-        )
-    };
-    if bind(mapping.target_operand)? != curve || mapping.target_range.endpoints() != range {
-        return None;
-    }
-    let basis = bind(mapping.source_operand)?;
-    let companion_record = records.get(basis)?;
-    let companion = owned_pcurve_from_record(bytes, companion_record)?;
-    let knots = companion
-        .sites
-        .iter()
-        .map(|site| site.knot.get())
-        .collect::<Vec<_>>();
-    let first_arc = if record.class() == 0x23 && scale.get() == 1.0 && offset.get() == 0.0 {
-        spline_first_arc(payload(bytes, companion_record)?, &knots)?
-    } else {
-        1
-    };
-    let extrapolation_sites = leading_extrapolation_sites(&knots, companion.extrapolation_sites);
-    let t = parameter(
-        bytes,
-        records,
-        vertex,
-        basis,
-        Domain {
-            range: from.endpoints(),
-            knots: Some((&knots, first_arc, extrapolation_sites)),
-            line: false,
-        },
-        resolve,
-        refusal,
-    )?;
-    let uv = scale.get().mul_add(t, offset.get());
-    (uv.is_finite() && uv >= range[0] - STATION_TOLERANCE && uv <= range[1] + STATION_TOLERANCE)
-        .then(|| uv.clamp(range[0], range[1]))
 }
 
 pub(super) fn spline_first_arc(bytes: &[u8], knots: &[f64]) -> Option<usize> {

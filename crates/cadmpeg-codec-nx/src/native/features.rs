@@ -4875,12 +4875,11 @@ pub(super) fn feature_body_segment_uses(
     object_frames: &[DataBlockObjectFrame],
 ) -> Vec<FeatureBodySegmentUse> {
     let unique_references = unique_feature_body_references(references);
-    let mut offset_store_reference_counts = BTreeMap::<&str, usize>::new();
-    for use_ in data_block_uses {
-        *offset_store_reference_counts
-            .entry(use_.feature_body_reference.as_str())
-            .or_default() += 1;
-    }
+    let offset_store_uses = cadmpeg_core::decode::unique_index(
+        data_block_uses
+            .iter()
+            .map(|use_| (use_.feature_body_reference.as_str(), use_)),
+    );
     let offset_store_operations = feature_input_store_operations(inputs, blocks);
     let store_sections = feature_input_store_sections(inputs, blocks);
 
@@ -4892,28 +4891,18 @@ pub(super) fn feature_body_segment_uses(
         {
             continue;
         }
-        let count = offset_store_reference_counts
-            .get(reference.id.as_str())
-            .copied();
-        let has_offset_store_reference = count.is_some();
+        let offset_store_use = offset_store_uses.get(reference.id.as_str());
         if offset_store_operations.contains(reference.operation_label.as_str())
-            && !has_offset_store_reference
+            && offset_store_use.is_none()
         {
             continue;
         }
-        if has_offset_store_reference
-            && (count != Some(1)
-                || store_sections
+        let binding = if let Some(data_block_use) = offset_store_use {
+            let Some(data_block_use) = data_block_use.filter(|_| {
+                store_sections
                     .get(reference.operation_label.as_str())
-                    .is_none_or(|sections| sections.len() != 1))
-        {
-            continue;
-        }
-        let binding = if has_offset_store_reference {
-            let Some(data_block_use) = data_block_uses
-                .iter()
-                .find(|use_| use_.feature_body_reference == reference.id)
-            else {
+                    .is_some_and(|sections| sections.len() == 1)
+            }) else {
                 continue;
             };
             if unique_offset_store_body_frame(reference, data_block_use, object_frames).is_none() {

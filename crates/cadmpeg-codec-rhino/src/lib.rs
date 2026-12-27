@@ -31,9 +31,9 @@ mod chunks;
 mod class_wrapper;
 mod container;
 mod coverage;
-mod curve_on_surface;
 mod curves;
 mod decode;
+mod decoded_curve;
 mod detail;
 mod dialect;
 mod dimensions;
@@ -50,6 +50,7 @@ mod loss;
 mod mesh;
 mod mesh_modifiers;
 mod morph;
+mod nurbs_join;
 mod objects;
 mod polyedge;
 mod presentation;
@@ -192,7 +193,30 @@ fn decode(
     if header.archive_version == ArchiveVersion::V1 {
         return crate::legacy::decode_v1(crate::mesh::MeshExpand::new(ctx, root), token);
     }
-    let scan = scan(ctx, data)?;
+    let mut scan = scan(ctx, data)?;
+    let needs_material_colors = scan.objects.iter().any(|object| {
+        object
+            .framed()
+            .and_then(|descriptor| descriptor.attributes.parsed())
+            .is_some_and(|attributes| {
+                attributes.color_source == crate::objects::ColorSource::Material
+            })
+    });
+    if needs_material_colors {
+        let materials = crate::presentation::material_diffuse_colors(
+            ctx,
+            data,
+            scan.archive,
+            scan.metadata.properties.writer_version,
+            &scan.tables,
+        )?;
+        crate::objects::resolve_material_colors(
+            &mut scan.objects,
+            &scan.metadata,
+            &materials,
+            &mut scan.warnings,
+        );
+    }
     if ctx.container_only() && scan.archive.is_chunked() {
         return container_only_result(&scan);
     }
