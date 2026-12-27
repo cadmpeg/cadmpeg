@@ -13,6 +13,7 @@ use crate::layout::split_surface_prefix as prefix;
 use crate::layout::split_surface_wide_prefix as wide;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputLane};
+use crate::word::{class_tag_at, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 
 #[derive(Debug, PartialEq, Eq)]
 struct SurfacePrefix<'a> {
@@ -43,12 +44,12 @@ impl<'a> From<SurfacePrefix<'a>> for PrefixValues<'a> {
 
 fn reference_tag(bytes: &[u8], at: usize, token: u16) -> Option<(u32, usize, bool)> {
     let short_end = at.checked_add(std::mem::size_of::<u16>())?;
-    if token == 0x7fff {
+    if token == LONG_TAG_WORD {
         let value = View::u32_le_at(bytes, short_end)?;
         let end = short_end.checked_add(std::mem::size_of::<u32>())?;
-        Some((value, end, value & 0x8000_0000 != 0))
+        Some((value, end, value & LONG_CLASS_TAG_BIT != 0))
     } else {
-        Some((u32::from(token), short_end, token & 0x8000 != 0))
+        Some((u32::from(token), short_end, token & CLASS_TAG_BIT != 0))
     }
 }
 
@@ -58,8 +59,7 @@ fn class_body(bytes: &[u8], reference: usize, token: u16, class: &str) -> Option
             .filter(|declaration| declaration.name == class)
             .map(|declaration| declaration.body())
     } else {
-        let (_, after, is_class) = reference_tag(bytes, reference, token)?;
-        is_class.then_some(after)
+        class_tag_at(bytes, reference).map(|(_, end)| end)
     }
 }
 

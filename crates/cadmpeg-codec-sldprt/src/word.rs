@@ -13,6 +13,67 @@ pub(crate) const LONG_TAG_WORD: u16 = 0x7fff;
 
 pub(crate) const LONG_CLASS_TAG_BIT: u32 = 0x8000_0000;
 
+/// The length of a class tag or a back-reference in its short form.
+pub(crate) const TAG_LEN: usize = 2;
+/// The length of the long form, a u16 `0x7fff` and a u32.
+pub(crate) const LONG_TAG_LEN: usize = 6;
+
+/// The map index that the class tag at `at` names, and where the tag ends: a u16 with bit 15 set, or u16 `0x7fff`
+/// and a u32 with bit 31 set.
+pub(crate) fn class_tag_at(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
+    let word = View::u16_le_at(bytes, at)?;
+    if word == LONG_TAG_WORD {
+        let long = View::u32_le_at(bytes, at + TAG_LEN)?;
+        return (long & LONG_CLASS_TAG_BIT != 0)
+            .then_some((long & !LONG_CLASS_TAG_BIT, at + LONG_TAG_LEN));
+    }
+    (word & CLASS_TAG_BIT != 0 && word != u16::MAX)
+        .then_some((u32::from(word & !CLASS_TAG_BIT), at + TAG_LEN))
+}
+
+/// The map index that the back-reference at `at` names, and where the reference ends: a non-zero u16 with bit 15
+/// clear, or u16 `0x7fff` and a non-zero u32 with bit 31 clear.
+pub(crate) fn back_ref_at(bytes: &[u8], at: usize) -> Option<(u32, usize)> {
+    let word = View::u16_le_at(bytes, at)?;
+    let (index, class_bit, len) = if word == LONG_TAG_WORD {
+        let long = View::u32_le_at(bytes, at + TAG_LEN)?;
+        (long, LONG_CLASS_TAG_BIT, LONG_TAG_LEN)
+    } else {
+        (u32::from(word), u32::from(CLASS_TAG_BIT), TAG_LEN)
+    };
+    (index != 0 && index & class_bit == 0).then_some((index, at + len))
+}
+
+/// Where the class tag or back-reference at `at` ends.
+pub(crate) fn tag_end(bytes: &[u8], at: usize) -> usize {
+    at + if View::u16_le_at(bytes, at) == Some(LONG_TAG_WORD) {
+        LONG_TAG_LEN
+    } else {
+        TAG_LEN
+    }
+}
+
+/// The bytes of a class tag that names map index `index`.
+pub(crate) fn class_tag_bytes(index: u32) -> Vec<u8> {
+    tag_bytes(index, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT)
+}
+
+/// The bytes of a back-reference that names map index `index`.
+pub(crate) fn back_ref_bytes(index: u32) -> Vec<u8> {
+    tag_bytes(index, 0, 0)
+}
+
+fn tag_bytes(index: u32, short_bit: u16, long_bit: u32) -> Vec<u8> {
+    match u16::try_from(index) {
+        Ok(short) if short < LONG_TAG_WORD => (short_bit | short).to_le_bytes().to_vec(),
+        _ => {
+            let mut bytes = LONG_TAG_WORD.to_le_bytes().to_vec();
+            bytes.extend((long_bit | index).to_le_bytes());
+            bytes
+        }
+    }
+}
+
 /// Whether `w` can open an object: the first word of a declaration, of a class tag or of its long form.
 pub(crate) fn tagword(w: u16) -> bool {
     w == LONG_TAG_WORD || w & CLASS_TAG_BIT != 0
@@ -48,5 +109,32 @@ pub(crate) fn word_at(payload: &[u8], at: usize) -> Word {
         Word::Small
     } else {
         Word::Data
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{back_ref_at, back_ref_bytes, class_tag_at, class_tag_bytes, tag_end};
+
+    #[test]
+    fn a_tag_and_a_reference_give_back_their_index() {
+        for (index, len) in [(1, 2), (0x7ffe, 2), (0x7fff, 6), (0x1_0000, 6)] {
+            let tag = class_tag_bytes(index);
+            assert_eq!(class_tag_at(&tag, 0), Some((index, len)));
+            assert_eq!(back_ref_at(&tag, 0), None);
+            assert_eq!(tag_end(&tag, 0), len);
+            let reference = back_ref_bytes(index);
+            assert_eq!(back_ref_at(&reference, 0), Some((index, len)));
+            assert_eq!(class_tag_at(&reference, 0), None);
+            assert_eq!(tag_end(&reference, 0), len);
+        }
+    }
+
+    #[test]
+    fn a_declaration_and_a_null_pointer_are_neither() {
+        for word in [[0xff, 0xff], [0, 0]] {
+            assert_eq!(class_tag_at(&word, 0), None);
+            assert_eq!(back_ref_at(&word, 0), None);
+        }
     }
 }

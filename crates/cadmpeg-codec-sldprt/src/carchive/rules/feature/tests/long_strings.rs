@@ -92,3 +92,27 @@ fn an_object_of_a_mark_record_stands_behind_a_long_string() {
     });
     assert_eq!(end.expect("the mark record"), bytes.len() - 2);
 }
+
+/// Each class tag is a u16, or `ff 7f` and a u32.
+#[test]
+fn an_object_of_a_mark_record_can_have_a_long_tag() {
+    for [first, second] in [
+        ["01 80", "ff 7f 01 00 00 80"],
+        ["ff 7f 01 00 00 80", "01 80"],
+    ] {
+        let mut bytes = Vec::new();
+        push_fields(
+            &mut bytes,
+            &format!("00*12 00*4 u32:9 {first} 00*24 00 00 ff fe ff 01 67 00"),
+        );
+        push_fields(
+            &mut bytes,
+            &format!("{second} 00*24 00 00 u32:0 00*14 01 80"),
+        );
+        let classes = HashMap::from([(1, "moPointBackedUpData_c".into())]);
+        let end = read_with_classes(&bytes, classes, 2, None, |reader| {
+            feature::pmark_zero(reader, 0).map(|_| reader.p)
+        });
+        assert_eq!(end.expect("the mark record"), bytes.len() - 2);
+    }
+}

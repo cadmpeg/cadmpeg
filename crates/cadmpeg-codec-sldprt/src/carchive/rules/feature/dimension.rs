@@ -661,11 +661,7 @@ pub(crate) fn display_object_at(reader: &Reader<'_>, at: usize) -> Res<bool> {
     if !isclass(reader, at, DISPLAY)? {
         return Ok(false);
     }
-    let lead = if reader.pu16(at)? == 0xffff {
-        at + 6 + usize::from(reader.pu16(at + 4)?)
-    } else {
-        at + 2
-    };
+    let lead = reader.body_at(at)?;
     Ok(reader.zeros(
         lead + display_lead::ZEROS,
         display_lead::MARKS - display_lead::ZEROS,

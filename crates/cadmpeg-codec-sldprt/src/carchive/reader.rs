@@ -5,11 +5,9 @@
 //! ...), which take an absolute offset: a range past the end compares unequal
 //! rather than failing, while an index past the end fails.
 
-use crate::word::word_at;
-use crate::word::Word;
-use crate::word::CLASS_TAG_BIT;
-use crate::word::LONG_CLASS_TAG_BIT;
-use crate::word::LONG_TAG_WORD;
+use crate::word::{
+    self, word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_LEN, LONG_TAG_WORD, TAG_LEN,
+};
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -378,9 +376,6 @@ fn ends_stored_value(bytes: &[u8], end: usize) -> bool {
 
 const MARK_RECORD_CLASS: &str = "moPMarkRecord_c";
 
-pub(crate) const TAG_LEN: usize = 2;
-
-pub(crate) const LONG_TAG_LEN: usize = 6;
 /// The marker, schema and name length before the name of a class declaration.
 const DECLARATION_HEAD: usize = 6;
 
@@ -2406,10 +2401,10 @@ impl<'b> Reader<'b> {
             return Ok(Ptr::Null);
         }
         self.last_tag = Some((at, w));
-        let opens_object = if w == 0x7fff {
-            self.pu32(self.p)? & 0x8000_0000 != 0
+        let opens_object = if w == LONG_TAG_WORD {
+            self.pu32(self.p)? & LONG_CLASS_TAG_BIT != 0
         } else {
-            w & 0x8000 != 0
+            w & CLASS_TAG_BIT != 0
         };
         if opens_object {
             self.check_object_depth()?;
@@ -2430,9 +2425,9 @@ impl<'b> Reader<'b> {
             self.known.insert(self.counter, class.clone());
             self.bump_counter()?;
             class
-        } else if w == 0x7fff {
+        } else if w == LONG_TAG_WORD {
             let v = self.u32()?;
-            if v & 0x8000_0000 == 0 {
+            if v & LONG_CLASS_TAG_BIT == 0 {
                 self.note_ref_pointer(v)?;
                 return Ok(Ptr::Ref {
                     index: v,
@@ -2440,19 +2435,20 @@ impl<'b> Reader<'b> {
                 });
             }
             self.known
-                .get(&(v & 0x7fff_ffff))
+                .get(&(v & !LONG_CLASS_TAG_BIT))
                 .cloned()
-                .ok_or_else(|| bad(format!("unknown long class index {}", v & 0x7fff_ffff)))?
-        } else if w & 0x8000 != 0 {
-            let index = u32::from(w & 0x7fff);
+                .ok_or_else(|| {
+                    bad(format!(
+                        "unknown long class index {}",
+                        v & !LONG_CLASS_TAG_BIT
+                    ))
+                })?
+        } else if w & CLASS_TAG_BIT != 0 {
+            let index = u32::from(w & !CLASS_TAG_BIT);
             match self.known.get(&index).cloned() {
                 Some(class) => class,
                 None => self.passed_class(index, at).ok_or_else(|| {
-                    bad(format!(
-                        "unknown class index {} at {}",
-                        w & 0x7fff,
-                        self.p - 2
-                    ))
+                    bad(format!("unknown class index {} at {}", index, self.p - 2))
                 })?,
             }
         } else {
@@ -3333,26 +3329,15 @@ impl<'b> Reader<'b> {
 
     /// The map index that the class tag at `at` names.
     pub(crate) fn class_tag_at(&self, at: usize) -> Option<u32> {
-        let word = self.pu16(at).ok()?;
-        if word == LONG_TAG_WORD {
-            let long = self.pu32(at + TAG_LEN).ok()?;
-            (long & LONG_CLASS_TAG_BIT != 0).then_some(long & !LONG_CLASS_TAG_BIT)
-        } else {
-            (word & CLASS_TAG_BIT != 0 && word != u16::MAX)
-                .then_some(u32::from(word & !CLASS_TAG_BIT))
-        }
+        self.check_depth_stop().ok()?;
+        word::class_tag_at(self.b, at).map(|(index, _)| index)
     }
 
     /// The map index that the back-reference at `at` names: a non-zero u16
     /// with bit 15 clear, or u16 `0x7fff` and a u32 with bit 31 clear.
     pub(crate) fn back_ref_at(&self, at: usize) -> Option<u32> {
-        let word = self.pu16(at).ok()?;
-        let (index, class_bit) = if word == LONG_TAG_WORD {
-            (self.pu32(at + TAG_LEN).ok()?, LONG_CLASS_TAG_BIT)
-        } else {
-            (u32::from(word), u32::from(CLASS_TAG_BIT))
-        };
-        (index != 0 && index & class_bit == 0).then_some(index)
+        self.check_depth_stop().ok()?;
+        word::back_ref_at(self.b, at).map(|(index, _)| index)
     }
 
     /// The class of the earlier object that the back-reference at `at` names.
@@ -3362,11 +3347,7 @@ impl<'b> Reader<'b> {
 
     /// Where the class tag or back-reference at `at` ends.
     pub(crate) fn tag_end(&self, at: usize) -> usize {
-        at + if self.eq(at, &LONG_TAG_WORD.to_le_bytes()) {
-            LONG_TAG_LEN
-        } else {
-            TAG_LEN
-        }
+        word::tag_end(self.b, at)
     }
 
     /// Where the body of the object that opens at `at` starts: after its

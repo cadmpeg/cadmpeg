@@ -23,10 +23,7 @@ pub(crate) fn delfacedata(r: &mut Reader<'_>) -> Res<V> {
     }
     let mut value = V::map([("flag", V::from(flag)), ("faces", V::List(faces))]);
     let head = r.p + DELETE_FACE_TAIL_HEAD.len();
-    let first = head
-        + (0..DELETE_FACE_TAIL_WORDS)
-            .take_while(|&z| r.zeros(head + z, 1))
-            .count();
+    let first = head + r.zero_run(head, DELETE_FACE_TAIL_WORDS);
     // An object after the head's zero bytes belongs to the owner, not to a tail.
     if r.eq(r.p, &DELETE_FACE_TAIL_HEAD) && !objat(r, first) {
         if let Some(k) = (0..=DELETE_FACE_TAIL_WORDS).step_by(2).find(|&k| {
@@ -178,7 +175,7 @@ pub(crate) fn contactdata(r: &mut Reader<'_>) -> Res<V> {
     if face.obj_class() == Some("moDirectionSpec_c") {
         if let Some(end) = (r.p..r.p + CONTACT_DIRECTION_REACH).find(|&q| objat(r, q)) {
             let values = r.slice(r.p, end - r.p).to_vec();
-            r.p = end;
+            r.jump(end)?;
             return Ok(V::map([
                 ("face", V::from(face)),
                 ("version", version),

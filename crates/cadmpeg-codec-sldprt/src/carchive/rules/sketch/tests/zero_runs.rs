@@ -100,3 +100,21 @@ fn a_reference_whose_zero_bytes_end_the_stream_is_read() {
         assert_eq!(reader.p, 2);
     });
 }
+
+/// The count `256` starts with a zero byte.
+#[test]
+fn an_offset_profile_with_bodies_can_name_256_loops() {
+    for count in [1_u32, 256] {
+        let mut bytes = field_bytes("u16:0 u16:0x245 f64:0.25 00*8");
+        bytes.extend(count.to_le_bytes());
+        for loop_id in 0..count {
+            bytes.extend((7 + loop_id).to_le_bytes());
+        }
+        push_fields(&mut bytes, "u32:1 u32:1 01 80 00*24");
+        let classes = HashMap::from([(1, "moPointBackedUpData_c".into())]);
+        read_with_classes(&bytes, classes, 9, None, |reader| {
+            pgmprofile(reader).expect("the profile");
+            assert_eq!(reader.p, bytes.len());
+        });
+    }
+}

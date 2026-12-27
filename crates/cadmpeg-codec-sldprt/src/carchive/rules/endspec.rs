@@ -197,7 +197,7 @@ pub(crate) fn uptoface_tail(reader: &mut Reader<'_>) -> Res<()> {
                 objat(reader, q) && !reader.slice(reader.p + 8, q - reader.p - 8).contains(&0xff)
             }) {
                 // An offset (f64) and words without `ff` bytes up to the next object.
-                reader.p = q;
+                reader.jump(q)?;
                 return Ok(());
             }
         }
@@ -251,7 +251,7 @@ pub(crate) fn up_to_body(r: &mut Reader<'_>) -> Res<V> {
             // An in-context body: values up to the support sequence (u16 `0`, u16 `1`, a context
             // component and the face geometry).
             let words = r.slice(r.p, gap - r.p).to_vec();
-            r.p = gap;
+            r.jump(gap)?;
             let support = sketch::support(r, 1)?;
             return Ok(list(vec![
                 V::from("up-to-body"),
@@ -486,7 +486,7 @@ fn header_at(r: &Reader<'_>, at: usize) -> bool {
 
 fn directed_header(r: &Reader<'_>, at: usize) -> Option<usize> {
     std::iter::once(DIRECTED_PLANE_REST)
-        .chain((0..=DIRECTED_LINE_ZEROS).take_while(|&zeros| r.zeros(at, zeros)))
+        .chain(0..=r.zero_run(at, DIRECTED_LINE_ZEROS))
         .map(|lead| at + lead)
         .find(|&lead| r.eq(lead, &DIRECTED_LEAD) && header_at(r, lead + DIRECTED_LEAD.len()))
         .map(|lead| lead + DIRECTED_LEAD.len())
@@ -901,7 +901,7 @@ fn fromendspec_body(r: &mut Reader<'_>) -> Res<V> {
             return Err(bad(format!("fromend target at +{at}")));
         };
         let values = r.slice(r.p, q - r.p).to_vec();
-        r.p = q;
+        r.jump(q)?;
         return Ok(V::map([
             ("offset", V::from(off)),
             ("identity", V::from(identity)),

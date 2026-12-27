@@ -119,3 +119,19 @@ fn a_mark_record_can_close_with_long_and_many_references() {
         assert_eq!(read, Some((references, bytes.len())));
     }
 }
+
+#[test]
+fn the_second_hop_group_of_a_mark_record_can_hold_more_than_64_hops() {
+    let hop = "01 80 00*24";
+    let hops = vec![hop; usize::from(MORE_THAN_64)].join(" ");
+    let mut bytes = Vec::new();
+    push_fields(
+        &mut bytes,
+        &format!("00*16 u32:0 00*30 u32:1 {hop} u16:0 u32:{MORE_THAN_64} {hops} u16:0 01 80"),
+    );
+    let classes = HashMap::from([(1, "moPointBackedUpData_c".into())]);
+    let end = read_with_classes(&bytes, classes, 2, None, |reader| {
+        feature::pmark_range(reader, 0, 1, 0).map(|_| reader.p)
+    });
+    assert_eq!(end.expect("the mark record"), bytes.len() - 2);
+}

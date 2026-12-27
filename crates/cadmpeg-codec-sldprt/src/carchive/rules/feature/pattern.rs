@@ -334,7 +334,7 @@ pub(super) fn seed_head(reader: &mut Reader<'_>, class: &str) -> Res<(V, Ptr)> {
         else {
             return Err(bad(format!("pattern head at +{}", reader.p)));
         };
-        reader.p = at;
+        reader.jump(at)?;
     }
     if !isclass(reader, reader.p, &["suObList"])? {
         reader.ptr(Some(&["moPMarkRecord_c"]))?;
@@ -419,7 +419,7 @@ fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
         let Some(tail) = tail else {
             return Err(bad(format!("pattern helper tail at +{}", reader.p)));
         };
-        reader.p = tail;
+        reader.jump(tail)?;
     } else if let PatternBlock {
         length,
         flagged: true,

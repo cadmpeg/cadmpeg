@@ -15,7 +15,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use serde::Serialize;
 
 use crate::declaration::declarations;
-use crate::framed_string::{string_at, MARKER as STRING_MARKER};
+use crate::framed_string::{string_at, text_range, MARKER as STRING_MARKER};
 use crate::layout::mate_angle_tail as angle_tail;
 use crate::layout::mate_concentric_tail as concentric_tail;
 use crate::layout::mate_distance_tail as distance_tail;
@@ -358,13 +358,10 @@ fn heads(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<Head>, CodecError>
         if !View::u16_le_at(bytes, tag_end).is_some_and(is_class_reference) {
             continue;
         }
-        let Some(&units) = bytes.get(offset + STRING_MARKER.len()) else {
+        let Some(text) = text_range(bytes, offset).filter(|text| !text.is_empty()) else {
             continue;
         };
-        if units == 0 || units == u8::MAX {
-            continue;
-        }
-        let name_end = offset + STRING_MARKER.len() + 1 + 2 * usize::from(units);
+        let name_end = text.end;
         if !has_name_tail(bytes, name_end) {
             continue;
         }

@@ -303,7 +303,7 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
                     next
                 };
                 done.set("tail", V::Bytes(r.slice(r.p, next - r.p).to_vec()));
-                r.p = next;
+                r.jump(next)?;
                 done.set("frame", list(values));
                 return Ok(done);
             }
@@ -370,7 +370,7 @@ pub(crate) fn refplndata(r: &mut Reader<'_>) -> Res<V> {
             // `0`, values and u16 `0`, before the next object.
             let mut done = done;
             done.set("tail", V::Bytes(r.slice(r.p, next - r.p).to_vec()));
-            r.p = next;
+            r.jump(next)?;
             return Ok(done);
         } else {
             return Err(bad(format!("plane by references: tail at {}", r.p)));
@@ -1000,7 +1000,7 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
             else {
                 break;
             };
-            r.p = next;
+            r.jump(next)?;
         }
         let plane = r.ptr(None)?;
         if objat(r, r.p) {
@@ -1058,14 +1058,14 @@ pub(crate) fn planeinteraxis(r: &mut Reader<'_>) -> Res<V> {
             .find(|&q| isclass(r, q, &["moPlaneRef_w"]).unwrap_or(false))
             .filter(|_| planes.is_empty())
         {
-            r.p = next;
+            r.jump(next)?;
             planes.push(V::from(plane));
             continue;
         }
         while let Some(chain) =
             (r.p..at).find(|&q| isclass(r, q, &["moContextChainComponent_c"]).unwrap_or(false))
         {
-            r.p = chain;
+            r.jump(chain)?;
             r.ptr(None)?;
         }
         r.p = at;

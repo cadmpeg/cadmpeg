@@ -2,7 +2,8 @@
 
 use super::super::reader::{bad, Ptr, Reader, Res, V};
 use super::feature::{
-    before_named_string, is_version, isclass, objat, two_handle_at, M12345, TWO_HANDLE_RUN,
+    before_named_string, class_ends_with, is_version, isclass, objat, two_handle_at, M12345,
+    TWO_HANDLE_RUN,
 };
 use crate::framed_string::text_range;
 use crate::layout::identity_reference_header as header;
@@ -23,20 +24,7 @@ pub(super) fn identity_reference_at(r: &Reader<'_>, at: usize) -> bool {
 }
 
 pub(crate) fn hop_at(r: &Reader<'_>, at: usize) -> bool {
-    let Ok(word) = r.pu16(at) else {
-        return false;
-    };
-    let class = if word == 0xffff {
-        let Ok(count) = r.pu16(at + 4) else {
-            return false;
-        };
-        r.slice(at + 6, usize::from(count))
-    } else if let Some(class) = r.tagged_class_at(at) {
-        class.as_bytes()
-    } else {
-        return false;
-    };
-    class.ends_with(b"IdRep_c") || class.ends_with(b"IdRep2_c")
+    class_ends_with(r, at, &["IdRep_c", "IdRep2_c"])
 }
 
 fn back_ref_hop_at(r: &Reader<'_>, at: usize) -> bool {
@@ -608,10 +596,7 @@ const COUNTED_WORD_MAX: u32 = 0xffff;
 /// The end of zero bytes, a u16 count and that many small u32 at the reader's position (a
 /// framed block's index list): no objects among them.
 pub(crate) fn counted_words_end(r: &Reader<'_>) -> Option<usize> {
-    let start = (0..=COUNTED_WORDS_LEAD)
-        .take_while(|&z| r.zeros(r.p, z))
-        .last()
-        .map(|z| r.p + z)?;
+    let start = r.p + r.zero_run(r.p, COUNTED_WORDS_LEAD);
     let n = r.pu16(start).ok().filter(|&n| n >= COUNTED_WORDS_MIN)?;
     let words = start + 2;
     let end = words + 4 * usize::from(n);

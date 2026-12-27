@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::super::reader::{bad, ComponentPath, Ptr, Reader, Res, V};
-use super::feature::{isver, objat, ver_or};
+use super::feature::{class_ends_with, isver, objat, ver_or};
 use super::frame::{frame, frame_end};
 use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::context_form_a_tail as form_a_tail;
@@ -957,13 +957,7 @@ pub(crate) fn in_place_mate(r: &mut Reader<'_>, mut n: V) -> Res<V> {
         .find(|&z| (r.zeros(r.p, z) || (z >= 8 && r.zeros(r.p + z - 8, 8))) && objat(r, r.p + z))
     {
         let q = r.p + z;
-        let selection = if r.pu16(q)? == 0xffff {
-            let len = usize::from(r.pu16(q + 4)?);
-            r.slice(q + 6, len).ends_with(b"Ref_w")
-        } else {
-            r.tagged_class_at(q)
-                .is_some_and(|class| class.ends_with("Ref_w"))
-        };
+        let selection = class_ends_with(r, q, &["Ref_w"]);
         r.skip(z);
         if !selection {
             break;

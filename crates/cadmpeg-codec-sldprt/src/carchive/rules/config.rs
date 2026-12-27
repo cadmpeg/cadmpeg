@@ -126,7 +126,7 @@ pub(crate) fn part(r: &mut Reader<'_>) -> Res<V> {
                 .map(|k| r.p + k)
                 .find(|&at| isclass(r, at, &["moVisualProperties_c"]).unwrap_or(false))
             {
-                r.p = at;
+                r.jump(at)?;
             }
         }
     }
@@ -246,7 +246,7 @@ fn assembly_tail(
         };
         if next > r.p {
             parts.push(V::Bytes(r.slice(r.p, next - r.p).to_vec()));
-            r.p = next;
+            r.jump(next)?;
         }
         if isclass(r, r.p, &["moExplViewManager_c"])? {
             r.mark();
@@ -860,7 +860,7 @@ fn skip_to_object(r: &mut Reader<'_>) -> Res<()> {
     let next = (r.p..r.p + STORED_PART_VALUES_REACH)
         .find(|&q| objat(r, q))
         .ok_or_else(|| bad(format!("stored part: no object after +{}", r.p)))?;
-    r.p = next;
+    r.jump(next)?;
     Ok(())
 }
 

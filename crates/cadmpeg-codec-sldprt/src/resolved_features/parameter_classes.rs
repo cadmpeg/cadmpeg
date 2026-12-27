@@ -10,9 +10,8 @@ use std::iter;
 
 use cadmpeg_core::decode::View;
 
-use super::{
-    is_class_token, scalar_header_end, COMPACT_SCALAR_HEADER, NAME_MARKER, VALUE_ONLY_SCALAR_HEADER,
-};
+use super::names::name_end;
+use super::{is_class_token, scalar_header_end, COMPACT_SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER};
 use crate::archive::{compound_opening, resolved_count};
 use crate::layout::feature_input_scalar_class_prefix as prefix;
 use crate::records::{
@@ -135,10 +134,7 @@ pub(crate) fn stated_parameters<'l>(
             };
             let Some(header) = usize::try_from(name.offset)
                 .ok()
-                .and_then(|offset| offset.checked_add(NAME_MARKER.len() + 1))
-                .and_then(|offset| {
-                    offset.checked_add(name.value.encode_utf16().count().checked_mul(2)?)
-                })
+                .and_then(|offset| name_end(payload, offset))
             else {
                 continue;
             };

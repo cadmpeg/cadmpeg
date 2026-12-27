@@ -9,6 +9,7 @@ use super::sketch;
 use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::macro_curve_component_tail as curve_tail;
 use crate::layout::three_sentinel_box_block as sentinel_box;
+use crate::word::tagword;
 
 const MACRO_HEAD: usize = 58;
 const MACRO_ICON_GAP: usize = 64;
@@ -183,7 +184,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
         }
         // Further hops, each after up to eight small u32 words, and further counted hop lists.
         loop {
-            if r.pu16(r.p).is_ok_and(|n| n != 0 && n & 0x8000 == 0)
+            if r.pu16(r.p).is_ok_and(|n| n != 0 && !tagword(n))
                 && super::refs::hop_at(r, r.p + 2)
                 && !super::refs::hop_at(r, r.p)
             {
@@ -209,7 +210,7 @@ fn macro_part(r: &mut Reader<'_>) -> Res<V> {
                 r.p
             )));
         };
-        r.p = at;
+        r.jump(at)?;
     } else {
         r.skip(MACRO_HEAD);
     }
