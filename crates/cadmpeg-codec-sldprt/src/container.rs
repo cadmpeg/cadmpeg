@@ -1818,21 +1818,40 @@ pub(crate) fn virtual_component_key(name: &str) -> Option<String> {
 
 const XML_LEAD_MARKERS: [u8; 2] = [0x85, 0x86];
 
-pub(crate) fn xml_text(bytes: &[u8]) -> Option<String> {
-    let bytes = match bytes.split_first() {
-        Some((lead, rest)) if XML_LEAD_MARKERS.contains(lead) => rest,
-        _ => bytes,
-    };
-    if bytes.starts_with(&[0xff, 0xfe]) {
-        let mut view = View::over_retained(&bytes[2..]);
-        let mut units = Vec::new();
-        while let Some(unit) = view.u16_le() {
-            units.push(unit);
+pub(crate) fn decode_xml_text<'a>(
+    bytes: &'a [u8],
+    strip_lead: bool,
+    decode_utf16: impl FnOnce(&[u8]) -> Result<String, CodecError>,
+) -> Result<std::borrow::Cow<'a, str>, CodecError> {
+    let bytes = if strip_lead {
+        match bytes.split_first() {
+            Some((lead, rest)) if XML_LEAD_MARKERS.contains(lead) => rest,
+            _ => bytes,
         }
-        Some(String::from_utf16_lossy(&units))
     } else {
-        std::str::from_utf8(bytes).ok().map(str::to_string)
+        bytes
+    };
+    if let Some(body) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        if !body.len().is_multiple_of(2) {
+            return Err(CodecError::malformed(
+                "SolidWorks XML has truncated UTF16 text",
+            ));
+        }
+        return decode_utf16(body).map(std::borrow::Cow::Owned);
     }
+    std::str::from_utf8(bytes)
+        .map(std::borrow::Cow::Borrowed)
+        .map_err(|_| CodecError::malformed("SolidWorks XML has no supported text encoding"))
+}
+
+pub(crate) fn xml_text(bytes: &[u8]) -> Option<String> {
+    decode_xml_text(bytes, true, |body| {
+        char::decode_utf16(crate::framed_string::utf16_units(body))
+            .collect::<Result<String, _>>()
+            .map_err(|_| CodecError::malformed("invalid UTF-16LE surrogate sequence"))
+    })
+    .ok()
+    .map(std::borrow::Cow::into_owned)
 }
 
 /// `text` stored in the encoding of `original`, a section that

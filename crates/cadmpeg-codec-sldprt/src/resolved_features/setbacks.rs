@@ -10,7 +10,6 @@ use super::terminations::dimension_points;
 const HEADER: [u8; 22] = [
     0, 0, 0, 0, 0, 0, 0, 0x40, 0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0xff, 0xfe, 0xff, 0, 0, 0,
 ];
-const STRING: [u8; 3] = [0xff, 0xfe, 0xff];
 const NAME_MAX: usize = 64;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -49,16 +48,12 @@ const EPS_MEASURED: f64 = 1.0e-6;
 
 fn name_before(payload: &[u8], end: usize) -> Option<String> {
     (1..=NAME_MAX).find_map(|units| {
-        let text = end.checked_sub(2 * units)?;
-        let start = text.checked_sub(STRING.len() + 1)?;
-        let counted = payload.get(start..start + STRING.len())? == STRING
-            && payload.get(text - 1).copied().map(usize::from) == Some(units);
-        if !counted {
+        let start = end.checked_sub(crate::framed_string::MARKER.len() + 1 + 2 * units)?;
+        let range = crate::framed_string::text_range(payload, start)?;
+        if range.end != end || !(1..=NAME_MAX).contains(&(range.len() / 2)) {
             return None;
         }
-        let units = (0..units).map(|unit| View::u16_le_at(payload, text + 2 * unit));
-        let units = units.collect::<Option<Vec<_>>>()?;
-        char::decode_utf16(units)
+        char::decode_utf16(crate::framed_string::utf16_units(payload.get(range)?))
             .collect::<Result<String, _>>()
             .ok()
     })

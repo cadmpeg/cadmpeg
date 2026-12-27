@@ -98,13 +98,12 @@ fn payload_name_candidates(
         Some(offset)
     })
     .filter_map(move |offset| {
-        let length = usize::from(*payload.get(offset + NAME_MARKER.len())?);
-        if !(1..=128).contains(&length) {
+        let range = crate::framed_string::text_range(payload, offset + 2)?;
+        if !(1..=128).contains(&(range.len() / 2)) {
             return None;
         }
-        let start = offset + NAME_MARKER.len() + 1;
-        let end = start.checked_add(length.checked_mul(2)?)?;
-        let units = payload.get(start..end)?;
+        let end = range.end;
+        let units = payload.get(range)?;
         let object_id = end
             .checked_add(8)
             .and_then(|position| View::u32_le_at(payload, position))
@@ -193,11 +192,8 @@ fn name_class_token(payload: &[u8]) -> Option<u16> {
         if !is_class_token(token) {
             return None;
         }
-        if payload.get(token_offset + 2..token_offset + 5) != Some(&[0xff, 0xfe, 0xff]) {
-            return None;
-        }
-        let units = usize::from(*payload.get(token_offset + 5)?);
-        (1..=128).contains(&units).then_some(token)
+        let range = crate::framed_string::text_range(payload, token_offset + 2)?;
+        (1..=128).contains(&(range.len() / 2)).then_some(token)
     })
 }
 

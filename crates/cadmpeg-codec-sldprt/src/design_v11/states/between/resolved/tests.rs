@@ -1256,6 +1256,19 @@ fn break_corner_with_two_shared_edges_does_not_join() {
     assert!(resolved(&operation, &state).is_none());
 }
 
+#[test]
+fn break_corner_with_four_face_lists_uses_end_faces_to_disambiguate() {
+    let operation = break_corner_operation("chamfer", &picks(&[3, 2, 4, 5]));
+    let state = cube(&[
+        ("front", 3),
+        ("back", 3),
+        ("top", 2),
+        ("left", 4),
+        ("right", 5),
+    ]);
+    assert!(resolved(&operation, &state).is_some());
+}
+
 fn cube_with(broken: SolvedSurfaceGeometry) -> HeldState {
     let mut state = cube(&FACES);
     let left = state

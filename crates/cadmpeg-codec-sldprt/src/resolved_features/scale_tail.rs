@@ -327,15 +327,8 @@ fn name_end(payload: &[u8], name_at: usize) -> Option<usize> {
     if !super::is_class_token(token) {
         return None;
     }
-    if payload.get(name_at.checked_add(2)?..name_at.checked_add(5)?) != Some(&[0xff, 0xfe, 0xff]) {
-        return None;
-    }
-    let units = usize::from(*payload.get(name_at.checked_add(5)?)?);
-    if !(1..=128).contains(&units) {
-        return None;
-    }
-    let end = name_at.checked_add(6)?.checked_add(units.checked_mul(2)?)?;
-    (end <= payload.len()).then_some(end)
+    let range = crate::framed_string::text_range(payload, name_at.checked_add(2)?)?;
+    (1..=128).contains(&(range.len() / 2)).then_some(range.end)
 }
 
 fn read_interval(

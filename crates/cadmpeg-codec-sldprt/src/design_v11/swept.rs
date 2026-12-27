@@ -2,7 +2,7 @@
 //! What the readers of the operations read besides the feature, and the
 //! check of a profile against its stored loops.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
@@ -13,7 +13,8 @@ use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
-use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::ids::{FaceId, SurfaceId};
+use cadmpeg_ir::native::NativeIdentity;
 use cadmpeg_ir::topology::Face;
 
 use super::names::Names;
@@ -52,21 +53,47 @@ pub(super) struct Context<'a> {
     pub(super) solid: Evidence<'a>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
     pub(super) profiles: RefCell<HashMap<(SketchId, bool), Profiled>>,
+    pub(super) face_by_id: OnceCell<HashMap<&'a FaceId, &'a Face>>,
+    pub(super) surface_by_id: OnceCell<HashMap<&'a SurfaceId, &'a Surface>>,
+    pub(super) identities_by_producer: OnceCell<HashMap<u32, Vec<&'a NativeIdentity<FaceId>>>>,
 }
 
 impl<'a> Context<'a> {
+    pub(super) fn face(&self, face: &FaceId) -> Option<&'a Face> {
+        let map = self
+            .face_by_id
+            .get_or_init(|| self.faces.iter().map(|row| (&row.id, row)).collect());
+        map.get(face).copied()
+    }
+
     pub(super) fn surface(&self, face: &Face) -> Option<&'a Surface> {
-        self.surfaces.iter().find(|row| row.id == face.surface)
+        let map = self
+            .surface_by_id
+            .get_or_init(|| self.surfaces.iter().map(|row| (&row.id, row)).collect());
+        map.get(&face.surface).copied()
     }
 
     pub(super) fn surface_of(&self, face: &FaceId) -> Option<&'a Surface> {
-        self.surface(self.faces.iter().find(|row| &row.id == face)?)
+        self.surface(self.face(face)?)
+    }
+
+    pub(super) fn identities_of_producer(&self, producer: u32) -> &[&'a NativeIdentity<FaceId>] {
+        let map = self.identities_by_producer.get_or_init(|| {
+            let mut by_producer = HashMap::<u32, Vec<&'a NativeIdentity<FaceId>>>::new();
+            for identity in self.names.identities() {
+                if let Some(&producer) = identity.values.get(1) {
+                    by_producer.entry(producer).or_default().push(identity);
+                }
+            }
+            by_producer
+        });
+        map.get(&producer).map_or(&[], Vec::as_slice)
     }
 
     /// The NURBS faces that the feature with the number `source` made.
     pub(super) fn nurbs_of(&self, source: u32) -> impl Iterator<Item = &'a NurbsSurface> + '_ {
-        let made = self.names.identities().iter();
-        made.filter(move |identity| identity.values.get(1) == Some(&source))
+        self.identities_of_producer(source)
+            .iter()
             .filter_map(
                 |identity| match self.surface_of(&identity.target)?.geometry.solved()? {
                     SolvedSurfaceGeometry::Nurbs(nurbs) => Some(nurbs),

@@ -106,23 +106,13 @@ fn in_no_namespace(node: roxmltree::Node<'_, '_>) -> bool {
 }
 
 fn xml_text<'a>(ctx: &DecodeContext<'_>, bytes: &'a [u8]) -> Result<Cow<'a, str>, CodecError> {
-    if let Some(body) = bytes.strip_prefix(&[0xff, 0xfe]) {
-        if body.len() % 2 != 0 {
-            return Err(CodecError::malformed(
-                "saved-property XML has truncated UTF16 text",
-            ));
-        }
+    crate::container::decode_xml_text(bytes, false, |body| {
         let maximum = (body.len() / 2)
             .checked_mul(3)
             .ok_or_else(|| CodecError::malformed("saved-property XML text length overflow"))?;
         ctx.retain_bytes(u64_from_index(maximum), "admit saved XML UTF16 text")?;
-        return ctx
-            .utf16le_text(body, body.len() / 2, false, "decode saved XML UTF16 text")
-            .map(Cow::Owned);
-    }
-    std::str::from_utf8(bytes)
-        .map(Cow::Borrowed)
-        .map_err(|_| CodecError::malformed("saved-property XML has no supported text encoding"))
+        ctx.utf16le_text(body, body.len() / 2, false, "decode saved XML UTF16 text")
+    })
 }
 
 fn user_defined_fmtid(text: &str) -> bool {

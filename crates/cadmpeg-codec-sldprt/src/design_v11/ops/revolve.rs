@@ -247,15 +247,17 @@ pub(super) fn revolve(mut reader: Reader<'_>) -> FeatureOperation {
         derived_chord,
         sketch.as_ref(),
     );
-    let two_sided = record
+    use crate::history::parameters::EndConditionToken as Token;
+    let end_condition = record
         .properties
         .get("EndCondition")
-        .is_some_and(|condition| condition.eq_ignore_ascii_case("TwoSided"));
+        .map(|condition| Token::parse(condition));
+    let two_sided = end_condition == Some(Some(Token::TwoSided));
     let has_second =
         record.parameters.contains_key("Angle2") || record.parameters.contains_key("D2");
-    let symmetric = record.properties.get("EndCondition").map_or_else(
+    let symmetric = end_condition.map_or_else(
         || context.read.turn_end(record) == Some(MID_PLANE),
-        |condition| condition.eq_ignore_ascii_case("Symmetric"),
+        |condition| condition == Some(Token::Symmetric),
     );
     let unstated = has_second && !record.properties.contains_key("EndCondition");
     let span = if symmetric {

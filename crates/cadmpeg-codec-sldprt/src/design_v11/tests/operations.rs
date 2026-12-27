@@ -654,9 +654,18 @@ fn a_rib_takes_the_one_sketch_it_owns() {
     else {
         panic!("expected sketch")
     };
-    let Operation::Rib(rib) = &timeline_feature(&timeline, "Rib1").definition.operation else {
+    let rib_feature = timeline_feature(&timeline, "Rib1");
+    let Operation::Rib(rib) = &rib_feature.definition.operation else {
         panic!("expected rib")
     };
+    assert!(
+        rib_feature
+            .inferred
+            .iter()
+            .any(|field| field.as_str() == "definition.operation.value.boolean"),
+        "{:?}",
+        rib_feature.inferred
+    );
     let Picks::Named(picks) = &rib.profile.picks else {
         panic!("expected a pick")
     };
@@ -993,6 +1002,14 @@ fn a_loft_of_three_sections_states_their_assumed_order() {
             assert_eq!(
                 note.message,
                 format!("{} takes its 3 sections in stored order.", feature.id)
+            );
+            assert!(
+                typed.operations.iter().any(|note| {
+                    note.code == SldprtLossCode::DesignOperandUnread.kind()
+                        && note.message.contains("the spine of a loft")
+                }),
+                "{:#?}",
+                typed.operations
             );
         },
     );

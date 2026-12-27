@@ -507,6 +507,40 @@ fn an_operation_attribute_goes_before_the_closing_word() {
 }
 
 #[test]
+fn combine_operation_conflict_with_closing_word_is_reported() {
+    let history =
+        br#"<Keywords Name="Part"><Feature Name="Combine1" id="9" Operation="Join"/></Keywords>"#;
+    let ir = part_with_history(history, &[("moCombineBodies_c", "Combine1", 9)]);
+    let native = crate::test_support::native::load_under(
+        ir.native.namespace_any("sldprt").unwrap(),
+        cadmpeg_core::decode::ResourceLimits::default(),
+        ir.tolerances.linear,
+    )
+    .unwrap();
+    let lane = &native.feature_input_lanes[0];
+    let name = lane.names.iter().find(|name| name.value == "Combine1");
+    let at = usize::try_from(name.unwrap().offset).unwrap();
+    let mut exact = ExactProfiles::default();
+    walk_of(&mut exact, &lane.id).combine_words = [(at, 1)].into_iter().collect();
+    let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+    objects.witnessed.exact_profiles = &exact;
+    let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+    let feature = timeline_feature(&timeline, "Combine1");
+    let Operation::Combine(combine) = &feature.definition.operation else {
+        panic!("expected combine")
+    };
+    assert_eq!(combine.op, Some(BooleanOp::Join));
+    assert!(
+        typed
+            .operations
+            .iter()
+            .any(|note| note.code == SldprtLossCode::DesignConfigurationDefinitionUnstated.kind()),
+        "{:#?}",
+        typed.operations
+    );
+}
+
+#[test]
 fn a_hole_cuts_the_bodies_that_its_scope_names() {
     use cadmpeg_ir::design::options::Targets;
     use cadmpeg_ir::design::selection::PickTarget;

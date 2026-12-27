@@ -238,19 +238,22 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
     if let (Some(condition), Some(termination)) =
         (record.properties.get("EndCondition"), termination)
     {
+        use crate::history::parameters::EndConditionToken as Token;
         let agrees = matches!(
-            (condition.as_str(), termination),
+            (Token::parse(condition), termination),
             (
-                "Blind",
+                Some(Token::Blind),
                 Termination::Blind { .. } | Termination::BlindTwoDirections { .. }
-            ) | ("TwoSided", Termination::BlindTwoDirections { .. })
-                | ("Symmetric", Termination::Symmetric)
-                | ("ThroughAllBoth", Termination::ThroughAllBoth)
-                | ("ThroughAll", Termination::ThroughAll)
-                | ("ThroughNext", Termination::ThroughNext)
-                | ("ToVertex", Termination::ToVertex { .. })
+            ) | (
+                Some(Token::TwoSided),
+                Termination::BlindTwoDirections { .. }
+            ) | (Some(Token::Symmetric), Termination::Symmetric)
+                | (Some(Token::ThroughAllBoth), Termination::ThroughAllBoth)
+                | (Some(Token::ThroughAll), Termination::ThroughAll)
+                | (Some(Token::ThroughNext), Termination::ThroughNext)
+                | (Some(Token::ToVertex), Termination::ToVertex { .. })
                 | (
-                    "ToFace",
+                    Some(Token::ToFace),
                     Termination::Face {
                         condition: FaceCondition::ToFace,
                         ..
@@ -263,7 +266,7 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
                     }
                 )
                 | (
-                    "OffsetFromFace",
+                    Some(Token::OffsetFromFace),
                     Termination::Face {
                         condition: FaceCondition::OffsetFromFace,
                         ..
@@ -284,19 +287,23 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         reader.configuration_conflict();
     }
     if spec.is_some() && record.properties.contains_key("EndCondition2") {
+        use crate::history::parameters::EndConditionToken as Token;
         let agrees = matches!(
             (
-                record.properties.get("EndCondition2").map(String::as_str),
+                record
+                    .properties
+                    .get("EndCondition2")
+                    .and_then(|s| Token::parse(s)),
                 termination
             ),
             (
-                Some("Blind"),
+                Some(Token::Blind),
                 Some(Termination::BlindTwoDirections {
                     second: SecondDirection::Blind { .. },
                     ..
                 })
             ) | (
-                Some("ThroughAll"),
+                Some(Token::ThroughAll),
                 Some(Termination::BlindTwoDirections {
                     second: SecondDirection::ThroughAll,
                     ..
@@ -941,13 +948,11 @@ impl Reader<'_> {
         let contradicted = verdict == Some(false);
         let two_sided = swept.is_some_and(|swept| matches!(swept.reach, Reach::TwoSided { .. }));
         if contradicted && !reversed {
-            if !stored && !two_sided {
-                self.unread("the direction of an extrude that its solid contradicts");
-                return None;
-            }
+            let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
             if stated {
-                let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
                 self.out.extrudes.overruled.push(extrude);
+            } else {
+                self.out.extrudes.contradicted.push(extrude);
             }
             self.inferred("definition.operation.value.direction");
             return Some(ExtrudeDirection::ProfileNormal {
@@ -1266,15 +1271,16 @@ impl Reader<'_> {
         condition: &str,
         native_options: &mut NativeOptions,
     ) -> Option<Limit<Length>> {
+        use crate::history::parameters::EndConditionToken as Token;
         let named_by = |attribute: &str| self.record.properties.get(attribute).cloned();
-        match condition {
-            "ToVertex" => {
+        match Token::parse(condition) {
+            Some(Token::ToVertex) => {
                 let reference = named_by("Vertex")?;
                 self.vertex(&reference, None, None)
             }
-            "ToFace" | "OffsetFromFace" => {
+            Some(token @ (Token::ToFace | Token::OffsetFromFace)) => {
                 let reference = named_by("Face");
-                if condition == "OffsetFromFace" {
+                if token == Token::OffsetFromFace {
                     self.record_face_offset(0, true, native_options);
                 }
                 let picks = named(std::iter::once(text(&reference?, None)))?;
@@ -1396,20 +1402,24 @@ impl Reader<'_> {
 }
 
 fn worded_termination(condition: &str, second: Option<&str>) -> Option<Termination> {
-    Some(match condition {
-        "Blind" => Termination::Blind { depth_m: None },
-        "TwoSided" => Termination::BlindTwoDirections {
+    use crate::history::parameters::EndConditionToken as Token;
+    Some(match Token::parse(condition)? {
+        Token::Blind => Termination::Blind { depth_m: None },
+        Token::TwoSided => Termination::BlindTwoDirections {
             depth_m: None,
             second: match second {
-                None | Some("Blind") => SecondDirection::Blind { depth_m: None },
-                Some("ThroughAll") => SecondDirection::ThroughAll,
-                Some(_) => SecondDirection::Unresolved,
+                None => SecondDirection::Blind { depth_m: None },
+                Some(word) => match Token::parse(word) {
+                    Some(Token::Blind) => SecondDirection::Blind { depth_m: None },
+                    Some(Token::ThroughAll) => SecondDirection::ThroughAll,
+                    _ => SecondDirection::Unresolved,
+                },
             },
         },
-        "Symmetric" => Termination::Symmetric,
-        "ThroughAll" => Termination::ThroughAll,
-        "ThroughAllBoth" => Termination::ThroughAllBoth,
-        "ThroughNext" => Termination::ThroughNext,
+        Token::Symmetric => Termination::Symmetric,
+        Token::ThroughAll => Termination::ThroughAll,
+        Token::ThroughAllBoth => Termination::ThroughAllBoth,
+        Token::ThroughNext => Termination::ThroughNext,
         _ => return None,
     })
 }

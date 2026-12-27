@@ -38,13 +38,19 @@ use crate::sheet_classes::{BODY_CLASS, TEMPLATE_CLASS};
 use crate::sole::unanimous;
 
 pub(super) fn position(features: &[Feature], record: &str) -> Option<usize> {
-    features.iter().position(|feature| {
-        feature
-            .native_ref
-            .as_ref()
-            .map(cadmpeg_ir::ids::Identity::as_str)
-            == Some(record)
-    })
+    crate::sole::sole(
+        features
+            .iter()
+            .enumerate()
+            .filter(|(_, feature)| {
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(record)
+            })
+            .map(|(at, _)| at),
+    )
 }
 
 pub(super) fn native_position(features: &[Feature], native_ref: &str) -> Option<usize> {
@@ -145,7 +151,6 @@ fn project_restatements(
 ) -> Vec<LossNote> {
     let mut notes = Vec::new();
     for restatement in restated {
-        let body = cadmpeg_ir::native::native_record_id(restatement.body.clone());
         let template = cadmpeg_ir::native::native_record_id(restatement.template.clone());
         let Some(rule) = rules
             .iter()
@@ -153,12 +158,10 @@ fn project_restatements(
         else {
             continue;
         };
-        let Some(feature) = features
-            .iter_mut()
-            .find(|feature| feature.native_ref.is_some() && feature.native_ref == body)
-        else {
+        let Some(at) = position(features, restatement.body.as_str()) else {
             continue;
         };
+        let feature = &mut features[at];
         if !restate_native(&mut feature.definition.operation, apply_rule(rule)) {
             continue;
         }

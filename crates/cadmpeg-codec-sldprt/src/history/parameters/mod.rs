@@ -372,8 +372,8 @@ pub(crate) fn native_parameter_is_length(
         _ => {
             is_extrude(feature)
                 && matches!(
-                    feature.properties.get("EndCondition").map(String::as_str),
-                    Some("Blind" | "Symmetric")
+                    end_condition(feature, "EndCondition"),
+                    Some(EndConditionToken::Blind | EndConditionToken::Symmetric)
                 )
                 && feature.parameters.len() == 1
                 && feature.parameters.contains_key(name)
@@ -381,9 +381,67 @@ pub(crate) fn native_parameter_is_length(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EndConditionToken {
+    Blind,
+    TwoSided,
+    Symmetric,
+    ThroughAll,
+    ThroughAllBoth,
+    ThroughNext,
+    ToVertex,
+    ToFace,
+    OffsetFromFace,
+}
+
+impl EndConditionToken {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Some(match text.to_ascii_lowercase().as_str() {
+            "blind" => Self::Blind,
+            "twosided" => Self::TwoSided,
+            "symmetric" => Self::Symmetric,
+            "throughall" => Self::ThroughAll,
+            "throughallboth" => Self::ThroughAllBoth,
+            "throughnext" => Self::ThroughNext,
+            "tovertex" => Self::ToVertex,
+            "toface" => Self::ToFace,
+            "offsetfromface" => Self::OffsetFromFace,
+            _ => return None,
+        })
+    }
+}
+
+#[cfg(test)]
+mod end_condition_tests {
+    use super::EndConditionToken;
+
+    #[test]
+    fn end_condition_tokens_ignore_ascii_case() {
+        for (input, expected) in [
+            ("symmetric", EndConditionToken::Symmetric),
+            ("SYMMETRIC", EndConditionToken::Symmetric),
+            ("twosided", EndConditionToken::TwoSided),
+            ("blind", EndConditionToken::Blind),
+            ("throughall", EndConditionToken::ThroughAll),
+            ("throughallboth", EndConditionToken::ThroughAllBoth),
+            ("throughnext", EndConditionToken::ThroughNext),
+            ("tovertex", EndConditionToken::ToVertex),
+            ("toface", EndConditionToken::ToFace),
+            ("offsetfromface", EndConditionToken::OffsetFromFace),
+        ] {
+            assert_eq!(EndConditionToken::parse(input), Some(expected), "{input}");
+        }
+        assert_eq!(EndConditionToken::parse("unknown"), None);
+    }
+}
+
+fn end_condition(feature: &Feature, key: &str) -> Option<EndConditionToken> {
+    EndConditionToken::parse(feature.properties.get(key)?)
+}
+
 fn extrude_second_side_blind(feature: &Feature) -> bool {
-    feature.properties.get("EndCondition2").map(String::as_str) == Some("Blind")
-        || feature.properties.get("EndCondition").map(String::as_str) == Some("TwoSided")
+    end_condition(feature, "EndCondition2") == Some(EndConditionToken::Blind)
+        || end_condition(feature, "EndCondition") == Some(EndConditionToken::TwoSided)
 }
 
 pub(crate) fn format_native_scalar(

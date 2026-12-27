@@ -44,11 +44,8 @@ fn scalar(bytes: &[u8]) -> Option<f64> {
 }
 
 fn object_scalar(object: &[u8]) -> Option<f64> {
-    let count = usize::from(*object.get(5)?);
-    if count == 0xff || object.get(2..5)? != [0xff, 0xfe, 0xff] {
-        return None;
-    }
-    scalar(object.get(6 + count * 2..)?)
+    let range = crate::framed_string::text_range(object, 2)?;
+    scalar(object.get(range.end..)?)
 }
 
 pub(crate) fn enrich(

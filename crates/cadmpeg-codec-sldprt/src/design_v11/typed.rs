@@ -218,6 +218,9 @@ pub(super) fn project<'a>(
         solid: Evidence::new(scope.geometry, tessellations),
         outside_profile: scope.outside_profile,
         profiles: RefCell::default(),
+        face_by_id: std::cell::OnceCell::new(),
+        surface_by_id: std::cell::OnceCell::new(),
+        identities_by_producer: std::cell::OnceCell::new(),
     };
     let untyped = timeline.features.clone();
     let mut operations = ops::project(&mut timeline.features, &context);

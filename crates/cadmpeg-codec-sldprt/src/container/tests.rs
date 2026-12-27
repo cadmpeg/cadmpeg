@@ -819,11 +819,10 @@ fn lead_byte_85_is_xml_only_before_a_declaration() {
 }
 
 #[test]
-fn xml_utf16_replacement_decodes_unpaired_surrogate() {
-    assert_eq!(
-        container::xml_text(&[0xff, 0xfe, 0, 0xd8, 0x5a]).as_deref(),
-        Some("\u{FFFD}")
-    );
+fn xml_utf16_rejects_unpaired_surrogate_and_odd_length() {
+    assert_eq!(container::xml_text(&[0xff, 0xfe, 0, 0xd8]), None);
+    assert_eq!(container::xml_text(&[0xff, 0xfe, b'<', 0, 0x5a]), None);
+    assert_eq!(container::xml_text(&[0xff, 0xfe, 0, 0xd8, 0x5a]), None);
 }
 
 #[test]

@@ -188,27 +188,61 @@ impl<'a> Reader<'a> {
         [position, profile]
     }
 
-    fn planar_hole_sketch(
+    fn position_markers<'e, E>(
         &self,
+        configuration: &Option<String>,
         position: &records::Feature,
-    ) -> Option<cadmpeg_ir::design::selection::OrderedSelection> {
+        helpers: HashSet<&'e str>,
+        points: impl IntoIterator<Item = (&'e E, Option<&'e str>)>,
+        require_match: bool,
+    ) -> Option<Vec<&'e E>> {
         use crate::records::SketchInputKind;
-        let sketch = self.sketch_of(&position.id)?;
-        let stored = self.context.stored.get(&sketch)?;
         let markers = self
             .context
             .read
             .lanes
             .iter()
-            .filter(|lane| lane.configuration == stored.configuration)
+            .filter(|lane| &lane.configuration == configuration)
             .flat_map(|lane| &lane.sketch_entities)
-            .filter(|marker| marker.feature_ref.as_deref() == Some(position.id.as_str()))
-            .filter(|marker| {
-                matches!(
-                    marker.kind(),
-                    SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-                )
-            });
+            .filter(|marker| marker.feature_ref.as_deref() == Some(position.id.as_str()));
+        let mut by_ref = HashMap::<&'e str, Vec<&'e E>>::new();
+        for (entity, native) in points {
+            if let Some(native) = native {
+                by_ref.entry(native).or_default().push(entity);
+            }
+        }
+        let mut selected = Vec::new();
+        for marker in markers {
+            let point_marker = matches!(
+                marker.kind(),
+                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
+            );
+            if (!require_match && !point_marker)
+                || marker.object_index().is_none()
+                || helpers.contains(marker.id())
+            {
+                continue;
+            }
+            let Some(entities) = by_ref.get(marker.id()) else {
+                if require_match && point_marker {
+                    return None;
+                }
+                continue;
+            };
+            let [entity] = entities.as_slice() else {
+                return None;
+            };
+            selected.push(*entity);
+        }
+        Some(selected)
+    }
+
+    fn planar_hole_sketch(
+        &self,
+        position: &records::Feature,
+    ) -> Option<cadmpeg_ir::design::selection::OrderedSelection> {
+        let sketch = self.sketch_of(&position.id)?;
+        let stored = self.context.stored.get(&sketch)?;
         let helpers = self
             .context
             .entities
@@ -216,18 +250,11 @@ impl<'a> Reader<'a> {
             .filter(|entity| self.context.helper_points.contains_key(&entity.id))
             .filter_map(|entity| Some(entity.native_ref.as_ref()?.as_str()))
             .collect::<HashSet<_>>();
-        let points = self.context.position_points(&sketch);
-        let repeated = cadmpeg_core::decode::repeated_keys(
-            points.filter_map(|(entity, _)| Some(entity.native_ref.as_ref()?.as_str())),
-        );
-        for marker in markers {
-            if marker.object_index().is_none() || helpers.contains(marker.id()) {
-                continue;
-            }
-            if repeated.contains(marker.id()) {
-                return None;
-            }
-        }
+        let points = self
+            .context
+            .position_points(&sketch)
+            .map(|(entity, _)| (entity, entity.native_ref.as_deref()));
+        self.position_markers(&stored.configuration, position, helpers, points, false)?;
         self.sketch(&position.id)
     }
 
@@ -304,53 +331,23 @@ impl<'a> Reader<'a> {
         &self,
         position: &records::Feature,
     ) -> Option<cadmpeg_ir::design::selection::OrderedSelection> {
-        use crate::records::SketchInputKind;
-
         let spatial = self
             .context
             .position_sketch(&position.id, &self.feature.id)?;
-        let markers = self
-            .context
-            .read
-            .lanes
-            .iter()
-            .filter(|lane| lane.configuration == spatial.configuration)
-            .flat_map(|lane| &lane.sketch_entities)
-            .filter(|marker| marker.feature_ref.as_deref() == Some(position.id.as_str()));
         let helpers = spatial
             .entities
             .iter()
             .filter(|entity| spatial.helper_points.contains_key(&entity.id))
             .filter_map(|entity| Some(entity.native_ref.as_ref()?.as_str()))
             .collect::<HashSet<_>>();
-        let mut points = HashMap::new();
-        for (entity, _) in spatial.position_points() {
-            if let Some(native) = entity.native_ref.as_ref() {
-                points
-                    .entry(native.as_str())
-                    .or_insert_with(Vec::new)
-                    .push(entity);
-            }
-        }
+        let points = spatial
+            .position_points()
+            .map(|(entity, _)| (entity, entity.native_ref.as_deref()));
+        let matched =
+            self.position_markers(&spatial.configuration, position, helpers, points, true)?;
         let mut selected = Vec::new();
         let mut seen = BTreeSet::new();
-        for marker in markers {
-            let point_marker = matches!(
-                marker.kind(),
-                SketchInputKind::Point | SketchInputKind::ConstrainedPoint
-            );
-            if marker.object_index().is_none() || helpers.contains(marker.id()) {
-                continue;
-            }
-            let Some(entities) = points.get(marker.id()) else {
-                if point_marker {
-                    return None;
-                }
-                continue;
-            };
-            let [entity] = entities.as_slice() else {
-                return None;
-            };
+        for entity in matched {
             if !seen.insert(&entity.id) {
                 return None;
             }
@@ -805,11 +802,14 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         .properties
         .get("EndCondition")
         .map(String::as_str);
+    use crate::history::parameters::EndConditionToken as Token;
     let end = match property {
-        Some("ThroughAll") => Some(EndCondition::ThroughAll),
-        Some("ThroughNext") => Some(EndCondition::UpToNext),
-        Some("Blind") => Some(EndCondition::Blind),
-        Some(_) => None,
+        Some(word) => match Token::parse(word) {
+            Some(Token::ThroughAll) => Some(EndCondition::ThroughAll),
+            Some(Token::ThroughNext) => Some(EndCondition::UpToNext),
+            Some(Token::Blind) => Some(EndCondition::Blind),
+            _ => None,
+        },
         None => stated_end.value(),
     };
     match end {

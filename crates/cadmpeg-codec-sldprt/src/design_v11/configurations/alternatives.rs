@@ -174,7 +174,6 @@ pub(super) fn same(
     let mut own = own.clone();
     match (&base.operation, &mut own.operation) {
         (FeatureOperation::Extrude(base), FeatureOperation::Extrude(own)) => {
-            own.profile.clone_from(&base.profile);
             own.native_options.clone_from(&base.native_options);
             if own.span.as_ref().is_some_and(two_sided) {
                 own.direction.clone_from(&base.direction);
@@ -182,17 +181,14 @@ pub(super) fn same(
             if let (Some(base), Some(own)) = (&base.span, &mut own.span) {
                 same_ends(base, own);
             }
-            same_bodies(&base.output, &mut own.output);
         }
         (FeatureOperation::Revolve(base), FeatureOperation::Revolve(own)) => {
-            own.profile.clone_from(&base.profile);
             if !(opposed(base, own) && partial()) {
                 own.axis.clone_from(&base.axis);
             }
             if let (Some(base), Some(own)) = (&base.span, &mut own.span) {
                 same_ends(base, own);
             }
-            same_bodies(&base.output, &mut own.output);
         }
         _ => {}
     }
@@ -252,13 +248,5 @@ fn same_amount<Q: PartialEq>(base: &Dimension<Q>, own: &Dimension<Q>) -> bool {
     match (base, own) {
         (Dimension::Literal(base), Dimension::Literal(own)) => base == own,
         _ => true,
-    }
-}
-
-fn same_bodies(base: &SolidOutput, own: &mut SolidOutput) {
-    if let (Some(Boolean::Apply { targets, .. }), Some(Boolean::Apply { targets: own, .. })) =
-        (&base.boolean, &mut own.boolean)
-    {
-        own.clone_from(targets);
     }
 }

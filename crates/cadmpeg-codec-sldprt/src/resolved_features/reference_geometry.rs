@@ -513,10 +513,7 @@ fn tagged_plane_data_frame(
 }
 
 fn plane_name_end(payload: &[u8], start: usize) -> Option<usize> {
-    let units = usize::from(*payload.get(start.checked_add(NAME_MARKER.len())?)?);
-    start
-        .checked_add(NAME_MARKER.len() + 1)?
-        .checked_add(units.checked_mul(2)?)
+    crate::framed_string::text_range(payload, start.checked_add(2)?).map(|range| range.end)
 }
 
 /// Whether the bytes before `at` are six zero bytes and a class token.
