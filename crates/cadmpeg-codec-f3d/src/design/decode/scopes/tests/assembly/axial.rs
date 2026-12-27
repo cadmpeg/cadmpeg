@@ -77,6 +77,22 @@ fn joint_with_a_root_origin(role: &str) -> (Vec<u8>, [DesignParameterScope; 2]) 
     (bytes, [assembly, origin])
 }
 
+/// The relation of the insert `insert`, whose item has the state flags `flags`.
+fn relation(bytes: &mut Vec<u8>, insert: u32, flags: [u8; 2]) {
+    let reference = |bytes: &mut Vec<u8>, target: u32| {
+        bytes.push(1);
+        bytes.extend_from_slice(&u64::from(target).to_le_bytes());
+        bytes.extend_from_slice(&[0; 2]);
+    };
+    indexed_header(bytes, *b"325", insert + 1);
+    bytes.extend_from_slice(&[0; 10]);
+    reference(bytes, insert + 2);
+    bytes.extend_from_slice(&flags);
+    reference(bytes, insert + 3);
+    bytes.push(0);
+    reference(bytes, insert);
+}
+
 /// Two inserts of one design carry one role. The operand takes the one whose
 /// relation has clear state flags.
 #[test]
@@ -104,11 +120,8 @@ fn an_axial_operand_takes_the_active_one_of_several_inserts_of_its_role() {
         ([[1, 0], [1, 0]], None),
     ] {
         let mut bytes = operand.clone();
-        for (relation, flags) in [201_u32, 301].into_iter().zip(flags) {
-            let at = bytes.len();
-            indexed_header(&mut bytes, *b"325", relation);
-            bytes.resize(at + 57, 0);
-            bytes[at + 32..at + 34].copy_from_slice(&flags);
+        for (insert, flags) in [200, 300].into_iter().zip(flags) {
+            relation(&mut bytes, insert, flags);
         }
         indexed_header(&mut bytes, *b"261", 301);
         let [first, second] = inserts.clone();
