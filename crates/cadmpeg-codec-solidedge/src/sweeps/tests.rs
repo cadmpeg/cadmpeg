@@ -3,7 +3,7 @@
 
 use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ops::swept::{Sweep, SweepSection};
+use cadmpeg_ir::design::ops::swept::{SectionForm, Spine, Sweep, SweepControls, SweepSection};
 use cadmpeg_ir::design::options::{BodyForm, Boolean};
 use cadmpeg_ir::design::selection::PickTarget;
 
@@ -53,6 +53,65 @@ fn sweep_of(result: &DecodeResult) -> &Sweep {
         panic!("expected a sweep, found {:?}", operation(result));
     };
     sweep
+}
+
+/// The path controls of a sweep, or of a loft along a spine.
+fn controls_of(result: &DecodeResult) -> &SweepControls {
+    match operation(result) {
+        FeatureOperation::Sweep(sweep) => &sweep.controls,
+        FeatureOperation::Loft(loft) => match &loft.spine {
+            Some(Spine::Path { controls, .. }) => controls,
+            other => panic!("expected a path spine, found {other:?}"),
+        },
+        other => panic!("expected a sweep or a loft, found {other:?}"),
+    }
+}
+
+/// `docs/cadir-v11.md` §6.3: several sections along a path are a loft with a
+/// spine.
+#[test]
+fn several_sections_along_a_path_are_a_loft_with_a_spine() {
+    let (path, guide, square) = (path(), guide(), square());
+    let far = ProfileFrame {
+        origin: [0.050, 0.0, 0.0],
+        ..SECTION_FRAME
+    };
+    let result = decode(sweep_document(
+        &[(&PATH_FRAME, &path), (&PATH_FRAME, &guide)],
+        &[(&SECTION_FRAME, &square), (&far, &square)],
+    ));
+    let FeatureOperation::Loft(loft) = operation(&result) else {
+        panic!("expected a loft, found {:?}", operation(&result));
+    };
+    let sections = loft.sections.iter().map(|section| match &section.form {
+        SectionForm::Profile(profile) => picked_sketch(profile),
+        SectionForm::Placed { .. } => panic!("expected a profile section"),
+    });
+    assert_eq!(
+        sections.collect::<Vec<_>>(),
+        [0, 1].map(|index| PickTarget::Sketch(sketch_id(sweep_section_set(index) + 1)))
+    );
+    let Some(Spine::Path { path, .. }) = &loft.spine else {
+        panic!("expected a path spine, found {:?}", loft.spine);
+    };
+    assert_eq!(
+        picked_sketch(path),
+        PickTarget::Sketch(sketch_id(sweep_trace_set(0) + 1))
+    );
+    let [guide] = loft.guides.as_slice() else {
+        panic!("expected one guide");
+    };
+    assert_eq!(
+        picked_sketch(&guide.path),
+        PickTarget::Sketch(sketch_id(sweep_trace_set(1) + 1))
+    );
+    assert_eq!(loft.output.body, Some(BodyForm::Solid));
+    assert!(!codes(&result).contains(&"feature.extent-unread".to_owned()));
+    assert_eq!(marks(&result), [None]);
+    assert_eq!(
+        crate::test_support::design_errors(&result),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -147,7 +206,7 @@ fn scale_law_follows_both_variable_profile_lists() {
             let Some(ScalingLaw::Law(Law::Linear {
                 start: Some(Dimension::Literal(start)),
                 end: Some(Dimension::Literal(end)),
-            })) = &sweep_of(&result).controls.scaling
+            })) = &controls_of(&result).scaling
             else {
                 panic!("expected linear scaling");
             };

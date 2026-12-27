@@ -8,6 +8,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::changes::Literal;
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, FrameValue, InputReference, InputRole,
     Relation, ScalarDimension, Subject,
@@ -36,7 +37,6 @@ use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol, ValueKind};
-use cadmpeg_ir::edit::Literal;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, NonNegativeReal, PositiveLength};
 use cadmpeg_ir::units::FinitePoint3;
@@ -50,7 +50,7 @@ use cadmpeg_ir::CadIr;
 /// Panics if validation does not run.
 #[track_caller]
 pub fn design_errors(ir: &CadIr) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(ir)
+    cadmpeg_check::validate::validate_neutral(ir)
         .expect("validation")
         .findings
         .into_iter()

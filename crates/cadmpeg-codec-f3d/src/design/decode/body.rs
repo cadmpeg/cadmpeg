@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse body members, bounds, bindings, and visibility.
 
-use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::zeros_in;
 
 use crate::container::ContainerScan;
 use crate::design::decode::body_recipe_table;
@@ -932,6 +932,7 @@ fn choose_body_maps(
         return Ok((snapshots, false));
     }
     if modern.iter().all(BodyMapRecord::selects_nothing)
+        && snapshots.iter().any(|record| !record.bindings.is_empty())
         && pairs_are_flagged(
             &snapshots,
             &super::scopes::base_feature::flagged_base_feature_body_entities(bytes, meta)?,
@@ -943,11 +944,10 @@ fn choose_body_maps(
 }
 
 fn pairs_are_flagged(snapshots: &[BodyMapRecord], flagged: &HashSet<u64>) -> bool {
-    let mut pairs = snapshots
+    snapshots
         .iter()
         .flat_map(|record| &record.bindings)
-        .peekable();
-    pairs.peek().is_some() && pairs.all(|binding| flagged.contains(&binding.entity_suffix))
+        .all(|binding| flagged.contains(&binding.entity_suffix))
 }
 
 /// The loss of the model bodies that `edited`, the snapshot records of

@@ -133,7 +133,7 @@ Co 1001000 +2 {face_location} *
                 "longitude={longitude}, latitude={parameter}, placed={placed}: {actual:?} != {expected:?}",
             );
         }
-        let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
+        let validation = cadmpeg_check::validate::validate_neutral(ir).unwrap();
         assert!(
             validation.findings.iter().all(|finding| {
                 finding.check != cadmpeg_ir::report::check::Check::GeometricConsistency

@@ -48,7 +48,7 @@ pub(crate) fn decode_full(bytes: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
 #[track_caller]
 pub(crate) fn decode_full_valid(bytes: &[u8]) -> cadmpeg_ir::codec::DecodeResult {
     let result = decode_full(bytes);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     result
 }

@@ -26,6 +26,7 @@ mod framed_end;
 mod guid_pairs;
 pub(crate) mod helix;
 mod hole_data;
+mod knit;
 mod mark_word_guid;
 mod mirror_faces;
 pub(crate) mod mirror_stock;
@@ -1529,9 +1530,7 @@ pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Ve
         let plane = kid.obj_class() == Some("moRefPlane_c");
         kids.push(kid);
         if plane && ref_plane::plndata_at(reader, reader.p)? {
-            let datum = reader.closed_datum();
             reader.ptr(None)?;
-            reader.extend_datum(datum);
         }
         while class == "moFoldUpDownSketchFolder_c"
             && cursor + 1 < count
@@ -6812,10 +6811,29 @@ pub(crate) fn framedfeature(r: &mut Reader<'_>) -> Res<V> {
     framedfeature_body(r, false)
 }
 
+/// The u16 after the empty second list of a pattern at the cursor, which u32 `1` and u16 `0`
+/// precede and three zero bytes follow.
+fn pattern_copy_word(r: &Reader<'_>) -> Option<u16> {
+    if !isclass(r, r.p, SUOBLIST).unwrap_or(false) || !empty_list_at(r, r.p) {
+        return None;
+    }
+    let body = if r.eq(r.p, &LONG_REF_MARK) {
+        r.p + LONG_REF_MARK.len() + 4
+    } else {
+        r.p + 2
+    };
+    let word = body + 2 + 6;
+    (r.eq(body + 2, &[1, 0, 0, 0, 0, 0]) && r.zeros(word + 2, 3))
+        .then(|| r.pu16(word).ok())
+        .flatten()
+}
+
 fn framedfeature_body(r: &mut Reader<'_>, seed_header: bool) -> Res<V> {
     let class = r.last_class().map_or_else(String::new, |c| c.to_string());
     let mut n = if seed_header {
         let (count, _) = pattern::seed_head(r, &class)?;
+        let word = pattern_copy_word(r);
+        r.note_pattern_copy_word(word);
         r.layout_assumptions.push(
             "sketch-driven pattern: assume the common feature-pattern seed-list header".to_owned(),
         );
@@ -6823,6 +6841,11 @@ fn framedfeature_body(r: &mut Reader<'_>, seed_header: bool) -> Res<V> {
     } else {
         feature(r, &class)?
     };
+    if class == "moSewRefSurface_c" {
+        if let Some(at) = r.open.last().map(|(_, at)| *at) {
+            knit::note(r, at);
+        }
+    }
     let mut parts = Vec::new();
     if let Some(q) = FRAMED_IDENTITY_OWNERS
         .contains(&class.as_str())
@@ -7505,7 +7528,7 @@ pub(crate) fn movecopydata(r: &mut Reader<'_>) -> Res<V> {
         let words = vec![V::from(r.u32()?), V::from(r.u32()?)];
         bodies.push(V::List(vec![V::from(body), V::List(ids), V::List(words)]));
     }
-    body_move::note(r, data, r.p, reference);
+    body_move::note(r, data, r.p, reference, n);
     let rotation = f64s(r, 9)?;
     let Some(tail) = (r.p..r.p + MOVE_COPY_TAIL_REACH)
         .find(|&q| isclass(r, q, &["moMatrixIndexHelper_c"]).unwrap_or(false))

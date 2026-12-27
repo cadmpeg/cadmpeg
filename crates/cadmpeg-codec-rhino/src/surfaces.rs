@@ -62,13 +62,6 @@ pub(crate) const SUM_SURFACE_LEGACY: Uuid = Uuid::from_canonical([
     0x66, 0x5f, 0x63, 0x31, 0x2a, 0x66, 0x4c, 0xce, 0x81, 0xd0, 0xb5, 0xee, 0xbd, 0x9b, 0x54, 0x17,
 ]);
 
-pub(crate) fn is_procedural_class(uuid: Uuid) -> bool {
-    matches!(
-        uuid,
-        REV_SURFACE | REV_SURFACE_LEGACY | SUM_SURFACE | SUM_SURFACE_LEGACY
-    )
-}
-
 #[derive(Debug, Clone)]
 pub(crate) enum TypedSurface {
     Plane {
@@ -621,21 +614,6 @@ fn revolution_nurbs(
     let mut surface = NurbsSurface::revolved(profile, axis_origin, axis, turn, false)
         .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
     if !transposed {
-        surface.transpose_parameter_axes();
-    }
-    Ok(surface)
-}
-
-pub(crate) fn extrusion_nurbs(
-    start: &NurbsCurve,
-    end: &NurbsCurve,
-    path_domain: FiniteVector<2>,
-    transposed: bool,
-    offset: usize,
-) -> Result<NurbsSurface, GeometryError> {
-    let mut surface = NurbsSurface::ruled(start, end, path_domain.get())
-        .map_err(|error| GeometryError::malformed(offset, error.to_string()))?;
-    if transposed {
         surface.transpose_parameter_axes();
     }
     Ok(surface)

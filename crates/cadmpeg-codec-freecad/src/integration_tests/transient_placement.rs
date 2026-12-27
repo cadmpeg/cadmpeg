@@ -5,7 +5,7 @@ use cadmpeg_ir::codec::DecodeResult;
 use cadmpeg_ir::transform::Transform;
 
 use super::shape_placement::{
-    assert_world, decode_result, located_vertex, shape, try_decode_result, world_vertices, Frame,
+    assert_world, decode_result, located_vertex, shape, world_vertices, Frame,
 };
 use crate::test_support::link_list_property;
 
@@ -260,7 +260,7 @@ fn transient_attachment_offset_is_reported() {
 }
 
 #[test]
-fn transient_joint_placements_are_malformed() {
+fn a_joint_reports_a_transient_placement_and_keeps_its_references() {
     let base = || ("Base", "Assembly::AssemblyObject", Vec::new());
     let pair = |unsaved: &str| {
         let mut properties = vec![
@@ -280,16 +280,20 @@ fn transient_joint_placements_are_malformed() {
         .into_iter()
         .chain([("Placement", grounded)]);
     for (unsaved, properties) in joints {
-        let error = try_decode_result(
+        let result = decode_result(
             &[base(), ("Joint", "App::FeaturePython", properties)],
             &NO_ENTRIES,
-        )
-        .expect_err(unsaved)
-        .to_string();
-        assert!(
-            error.contains(&format!("Joint:{unsaved}"))
-                && error.contains("requires one placement value"),
-            "{error}"
         );
+        assert_eq!(
+            crate::test_support::charged_properties(&result, "decode/record.unreadable"),
+            [format!("Joint:{unsaved}")]
+        );
+        let joints: Vec<crate::native::joint::JointRecord> =
+            crate::test_support::native_arena(result.ir(), "joints");
+        let [joint] = joints.as_slice() else {
+            panic!("{unsaved}: {joints:?}")
+        };
+        let references = if unsaved == "Placement" { 1 } else { 2 };
+        assert_eq!(joint.references().count(), references, "{unsaved}");
     }
 }

@@ -48,7 +48,7 @@ fn decode_plane_with_tolerance(
     if let Some(linear_mm) = linear_mm {
         ir.tolerances.linear = cadmpeg_ir::scalar::PositiveLength::new(linear_mm).unwrap();
     }
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     let bad: Vec<_> = report
         .findings
         .iter()

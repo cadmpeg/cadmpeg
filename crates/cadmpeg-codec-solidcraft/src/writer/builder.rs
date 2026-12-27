@@ -38,8 +38,8 @@ use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::selection::{MemberOrder, PickTarget, Picks, Selection};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::edit::DependencyNode;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::queries::history::DependencyNode;
 use cadmpeg_ir::queries::state_view::ResolvedState;
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus, LoweringReport};
 use cadmpeg_ir::report::loss::LossNote;
@@ -3134,13 +3134,8 @@ mod tests {
         let mut body2 = body1.clone();
         body2.id = "synthetic:test:body#second".try_into().unwrap();
         let pick = |id| Picked {
-            target: PickTarget::Native { within: None },
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
             resolved: Some(vec![EntityRef::Body(id)]),
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         };
         let target = Selection::new(
             Anchor::Input,
@@ -3465,19 +3460,14 @@ mod tests {
                     Anchor::Input,
                     Picks::Named(
                         Members::new(vec![Picked {
-                            target: PickTarget::Entity(TopoName::Generated {
+                            witness: Some(witness_at([20.0, 15.0, 10.0])),
+                            ..Picked::new(PickTarget::Entity(TopoName::Generated {
                                 kind: NameKind::Face,
                                 feature: design::feature_id("Extrude1"),
                                 role: Some(GenerationRole::End),
                                 generator: None,
                                 index: None,
-                            }),
-                            context: None,
-                            native: None,
-                            domain: None,
-                            witness: Some(witness_at([20.0, 15.0, 10.0])),
-                            resolved: None,
-                            resolution: None,
+                            }))
                         }])
                         .unwrap(),
                     ),

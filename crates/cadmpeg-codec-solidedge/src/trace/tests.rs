@@ -1,5 +1,6 @@
-use super::{departure, refine, refine_on_model, Traced, MAX_MODEL_CHART_WORK, MAX_TRACE_POINTS};
+use super::{departure, refine, refine_on_model, Traced, MAX_MODEL_CHART_WORK};
 use crate::chart::Chart;
+use crate::polyline::MAX_POINTS;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, WorkBudget};
 use cadmpeg_ir::document::procedural::ProceduralAdmission;
 use cadmpeg_ir::document::CadIr;
@@ -184,8 +185,8 @@ fn refinement_stops_at_the_point_limit_and_states_the_departure() {
         .expect("evaluation")
         .expect("refined");
     let points = traced.curve.control_points().len();
-    assert!(points <= MAX_TRACE_POINTS);
-    assert!(points > MAX_TRACE_POINTS / 2);
+    assert!(points <= MAX_POINTS);
+    assert!(points > MAX_POINTS / 2);
     assert!(traced.departure > target);
     ctx.finish_session().expect("session");
 }
@@ -258,14 +259,13 @@ fn push_surface(ir: &mut CadIr, number: u64, definition: ProceduralSurfaceDefini
         &cadmpeg_ir::identity_namespace!("solidedge", "brep", "surface-construction"),
         number,
     );
-    ir.geometry.surfaces.push(Surface {
-        id: owner.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        owner.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ProceduralAdmission::new(&ir.geometry)
         .add_surface(
             &mut ir.geometry,
@@ -287,12 +287,9 @@ fn push_sweep(
         &cadmpeg_ir::identity_namespace!("solidedge", "brep", "curve"),
         number,
     );
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(directrix),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(curve.clone(), CurveGeometry::Solved(directrix)));
     let definition =
         LinearSweepSurfaceConstruction::try_new(curve, direction).expect("linear sweep");
     push_surface(
@@ -339,6 +336,7 @@ fn stored_chart(points: Vec<Point3>, fit: f64) -> Chart {
         curve: NurbsCurve::from_lanes(1, knots, points, None, false).expect("chart"),
         range: [0.0, last],
         fit: LegacyCache::try_new(fit).expect("fit"),
+        rows_past_count: false,
     }
 }
 
@@ -565,11 +563,9 @@ const BLEND_FIT_MM: f64 = 0.25;
 
 fn push_solved(ir: &mut CadIr, number: u64, geometry: SolvedSurfaceGeometry) -> SurfaceId {
     let id = surface_id(number);
-    ir.geometry.surfaces.push(Surface {
-        id: id.clone(),
-        geometry: SurfaceGeometry::Solved(geometry),
-        source_object: None,
-    });
+    ir.geometry
+        .surfaces
+        .push(Surface::new(id.clone(), SurfaceGeometry::Solved(geometry)));
     id
 }
 
@@ -589,12 +585,9 @@ fn push_blend(
         &cadmpeg_ir::identity_namespace!("solidedge", "brep", "curve"),
         number,
     );
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(spine),
-        parameter_range: None,
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(curve.clone(), CurveGeometry::Solved(spine)));
     let payload = BlendSurfacePayload::try_new(
         supports.map(|support| {
             Some(BlendSupport {

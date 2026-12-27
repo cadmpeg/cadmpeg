@@ -20,7 +20,7 @@ use crate::report::{
 const NAMESPACE: LossNamespace<'static> = crate::loss_namespace!("decode");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum DecodeLossCode {
+pub enum DecodeLossCode {
     DepthNotDelivered { class: ArenaClass },
     DemandNotDelivered { product: Product },
     IdRepeated,
@@ -107,7 +107,7 @@ impl DecodeLossCode {
             .into()
     }
 
-    pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
+    pub fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
 }
