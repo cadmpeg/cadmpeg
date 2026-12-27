@@ -549,7 +549,7 @@ trait GridPole: Copy {
 impl GridPole for FinitePoint3 {
     const RATIONAL: bool = false;
 
-    #[inline(always)]
+    #[inline]
     fn homogeneous(self) -> [f64; 4] {
         let p = self.get();
         [p.x, p.y, p.z, 1.0]
@@ -559,7 +559,7 @@ impl GridPole for FinitePoint3 {
 impl GridPole for cadmpeg_ir::geometry::nurbs::WeightedPole3<FinitePoint3> {
     const RATIONAL: bool = true;
 
-    #[inline(always)]
+    #[inline]
     fn homogeneous(self) -> [f64; 4] {
         let w = self.weight.get();
         let p = self.point.get();
@@ -567,7 +567,7 @@ impl GridPole for cadmpeg_ir::geometry::nurbs::WeightedPole3<FinitePoint3> {
     }
 }
 
-#[inline(always)]
+#[inline]
 fn contract_fixed<const N: usize, P: GridPole>(
     poles: impl Fn(usize) -> P,
     values: &[f64],
@@ -604,7 +604,7 @@ fn contract_fixed<const N: usize, P: GridPole>(
     (ctrl, acr)
 }
 
-#[inline(always)]
+#[inline]
 fn contract_slice_pair<P: GridPole>(
     poles: impl Fn(usize) -> P,
     len: usize,
@@ -643,9 +643,7 @@ fn contract_slice_pair<P: GridPole>(
 fn contract_columns<P: GridPole>(
     active_rows: &[Vec<P>],
     j_lo: usize,
-    values: &[f64],
-    slopes: &[f64],
-    curvatures: Option<&[f64]>,
+    (values, slopes, curvatures): (&[f64], &[f64], Option<&[f64]>),
     ctrl_out: &mut [[f64; 4]],
     across_out: &mut [[f64; 4]],
     twice_across: Option<&mut Vec<[f64; 4]>>,
@@ -822,9 +820,7 @@ impl<'a> Isoline<'a> {
                         contract_columns(
                             active_rows,
                             j_lo,
-                            &values,
-                            &slopes,
-                            None,
+                            (&values, &slopes, None),
                             &mut ctrl,
                             &mut acr,
                             None,
@@ -838,9 +834,7 @@ impl<'a> Isoline<'a> {
                         contract_columns(
                             active_rows,
                             j_lo,
-                            &values,
-                            &slopes,
-                            None,
+                            (&values, &slopes, None),
                             &mut ctrl,
                             &mut acr,
                             None,
@@ -880,7 +874,9 @@ impl<'a> Isoline<'a> {
         let mut twice_across = offset_distance.map(|_| Vec::with_capacity(span_len));
         let ctrl_out = controls.as_mut_slice();
         let across_out = across.as_mut_slice();
-        let curv_slice = curvatures.as_ref().map(|c| c.as_slice());
+        let curv_slice = curvatures
+            .as_ref()
+            .map(<[f64; MAX_COLUMN_DEGREE + 1]>::as_slice);
         match surface.pole_grid() {
             NurbsPoleGrid::Polynomial { rows } => {
                 let Some(active_rows) = rows.get(u_start..=span) else {
@@ -892,9 +888,7 @@ impl<'a> Isoline<'a> {
                 contract_columns(
                     active_rows,
                     j_lo,
-                    &values,
-                    &slopes,
-                    curv_slice,
+                    (&values, &slopes, curv_slice),
                     ctrl_out,
                     across_out,
                     twice_across.as_mut(),
@@ -910,9 +904,7 @@ impl<'a> Isoline<'a> {
                 contract_columns(
                     active_rows,
                     j_lo,
-                    &values,
-                    &slopes,
-                    curv_slice,
+                    (&values, &slopes, curv_slice),
                     ctrl_out,
                     across_out,
                     twice_across.as_mut(),
@@ -1534,6 +1526,9 @@ fn span_basis_of(knots: &[f64], degree: usize, span: usize) -> Option<SpanBasis>
         .then_some(basis)
 }
 
+// Same 2^-40 relative rounding bound as `cadmpeg-ir/src/eval/fast_nurbs.rs`.
+const SPAN_POWER_ACCEPTANCE_UNIT: f64 = f64::from_bits((1023 - 13) << 52);
+
 impl SpanPower {
     fn unusable(span: usize) -> Self {
         Self {
@@ -1758,9 +1753,7 @@ impl SpanPower {
         } else {
             2.0 * placement.scale
         };
-        // Same 2^-40 relative rounding bound as `cadmpeg-ir/src/eval/fast_nurbs.rs`.
-        const ACCEPTANCE_UNIT: f64 = f64::from_bits((1023 - 13) << 52);
-        let accept = f64_from_index(2 * (degree + 3) + 30)? * ACCEPTANCE_UNIT;
+        let accept = f64_from_index(2 * (degree + 3) + 30)? * SPAN_POWER_ACCEPTANCE_UNIT;
         let point_term = max_abs3(placed.x, placed.y, placed.z);
         let mut p_bound = 0.0_f64;
         let mut d_bound = 0.0_f64;
@@ -2893,16 +2886,13 @@ impl<'a> LocalSurfacePatch<'a> {
     }
 }
 
-#[inline(always)]
+#[inline]
 fn accumulate_raw_partials_row<const NV: usize, const RATIONAL: bool>(
     row: &[[f64; 4]],
     v_vals: &[f64],
     v_slopes: &[f64],
-    ua: f64,
-    sa: f64,
-    point: &mut [f64; 4],
-    du_lanes: &mut [f64; 4],
-    dv_lanes: &mut [f64; 4],
+    (ua, sa): (f64, f64),
+    (point, du_lanes, dv_lanes): (&mut [f64; 4], &mut [f64; 4], &mut [f64; 4]),
 ) {
     let mut row_val = [0.0; 4];
     let mut row_dv = [0.0; 4];
@@ -2922,16 +2912,13 @@ fn accumulate_raw_partials_row<const NV: usize, const RATIONAL: bool>(
     }
 }
 
-#[inline(always)]
+#[inline]
 fn accumulate_poly_partials_row(
     cols: &[FinitePoint3],
     v_vals: &[f64],
     v_slopes: &[f64],
-    ua: f64,
-    sa: f64,
-    point: &mut [f64; 4],
-    du_lanes: &mut [f64; 4],
-    dv_lanes: &mut [f64; 4],
+    (ua, sa): (f64, f64),
+    (point, du_lanes, dv_lanes): (&mut [f64; 4], &mut [f64; 4], &mut [f64; 4]),
 ) {
     let mut row_val = [0.0; 3];
     let mut row_dv = [0.0; 3];
@@ -2957,16 +2944,13 @@ fn accumulate_poly_partials_row(
     dv_lanes[2] += ua * row_dv[2];
 }
 
-#[inline(always)]
+#[inline]
 fn accumulate_rational_partials_row(
     cols: &[cadmpeg_ir::geometry::nurbs::WeightedPole3<FinitePoint3>],
     v_vals: &[f64],
     v_slopes: &[f64],
-    ua: f64,
-    sa: f64,
-    point: &mut [f64; 4],
-    du_lanes: &mut [f64; 4],
-    dv_lanes: &mut [f64; 4],
+    (ua, sa): (f64, f64),
+    (point, du_lanes, dv_lanes): (&mut [f64; 4], &mut [f64; 4], &mut [f64; 4]),
 ) -> bool {
     let mut row_val = [0.0; 4];
     let mut row_dv = [0.0; 4];
@@ -2998,7 +2982,7 @@ fn accumulate_rational_partials_row(
     true
 }
 
-#[inline(always)]
+#[inline]
 fn accumulate_poly_point_row(cols: &[FinitePoint3], v_vals: &[f64], ua: f64, point: &mut [f64; 3]) {
     let mut row_val = [0.0; 3];
     for (b, pole) in cols.iter().enumerate() {
@@ -3013,7 +2997,7 @@ fn accumulate_poly_point_row(cols: &[FinitePoint3], v_vals: &[f64], ua: f64, poi
     point[2] += ua * row_val[2];
 }
 
-#[inline(always)]
+#[inline]
 fn accumulate_rational_point_row(
     cols: &[cadmpeg_ir::geometry::nurbs::WeightedPole3<FinitePoint3>],
     v_vals: &[f64],
@@ -3039,7 +3023,7 @@ fn accumulate_rational_point_row(
     true
 }
 
-#[inline(always)]
+#[inline]
 fn project_rational_point(point: [f64; 4]) -> Option<Point3> {
     let weight = point[3];
     if !weight.is_normal() {
@@ -3056,7 +3040,7 @@ fn project_rational_point(point: [f64; 4]) -> Option<Point3> {
     ))
 }
 
-#[inline(always)]
+#[inline]
 fn for_each_fixed_row<P, const NU: usize, const NV: usize>(
     rows: &[Vec<P>],
     u_start: usize,
@@ -3069,8 +3053,8 @@ fn for_each_fixed_row<P, const NU: usize, const NV: usize>(
     else {
         return false;
     };
-    for a in 0..NU {
-        let Some(active_cols): Option<&[_; NV]> = active_rows[a]
+    for (a, active_row) in active_rows.iter().enumerate() {
+        let Some(active_cols): Option<&[_; NV]> = active_row
             .get(v_start..v_start + NV)
             .and_then(|s| s.try_into().ok())
         else {
@@ -3083,17 +3067,16 @@ fn for_each_fixed_row<P, const NU: usize, const NV: usize>(
     true
 }
 
+type SurfaceBasis<const NU: usize, const NV: usize> = ([f64; NU], [f64; NU], [f64; NV], [f64; NV]);
+
 #[inline]
 fn eval_surface_basis_fixed<const PU: usize, const PV: usize, const NU: usize, const NV: usize>(
     eval: &Eval<'_, '_>,
-    u_knots: &[f64],
-    v_knots: &[f64],
-    u_span: usize,
-    v_span: usize,
-    u: f64,
-    v: f64,
+    (u_knots, v_knots): (&[f64], &[f64]),
+    (u_span, v_span): (usize, usize),
+    (u, v): (f64, f64),
     beziers: Option<(Option<DyadicBezier>, Option<DyadicBezier>)>,
-) -> Measure<Option<([f64; NU], [f64; NU], [f64; NV], [f64; NV])>> {
+) -> Measure<Option<SurfaceBasis<NU, NV>>> {
     let (u_vals, u_slopes, v_vals, v_slopes) = if let Some((u_bez, v_bez)) = beziers {
         let (Some((uv, us)), Some((vv, vs))) = (
             eval_bezier_basis_fixed::<NU, PU>(u_bez, u_knots, u_span, u),
@@ -3141,12 +3124,9 @@ fn contract_surface_partials_from_patch_fixed<
     }
     let Some((u_vals, u_slopes, v_vals, v_slopes)) = eval_surface_basis_fixed::<PU, PV, NU, NV>(
         eval,
-        u_knots,
-        v_knots,
-        patch.u_span,
-        patch.v_span,
-        u,
-        v,
+        (u_knots, v_knots),
+        (patch.u_span, patch.v_span),
+        (u, v),
         Some((patch.u_bezier, patch.v_bezier)),
     )?
     else {
@@ -3168,11 +3148,8 @@ fn contract_surface_partials_from_patch_fixed<
                         &poles[a],
                         &v_vals,
                         &v_slopes,
-                        u_vals[a],
-                        u_slopes[a],
-                        &mut point,
-                        &mut du_lanes,
-                        &mut dv_lanes,
+                        (u_vals[a], u_slopes[a]),
+                        (&mut point, &mut du_lanes, &mut dv_lanes),
                     );
                 }
             }
@@ -3182,11 +3159,8 @@ fn contract_surface_partials_from_patch_fixed<
                         &poles[a],
                         &v_vals,
                         &v_slopes,
-                        u_vals[a],
-                        u_slopes[a],
-                        &mut point,
-                        &mut du_lanes,
-                        &mut dv_lanes,
+                        (u_vals[a], u_slopes[a]),
+                        (&mut point, &mut du_lanes, &mut dv_lanes),
                     );
                 }
             }
@@ -3725,7 +3699,11 @@ fn contract_surface_partials_fixed<
         ..
     } = at_point;
     let Some((u_vals, u_slopes, v_vals, v_slopes)) = eval_surface_basis_fixed::<PU, PV, NU, NV>(
-        eval, u_knots, v_knots, u_span, v_span, u, v, None,
+        eval,
+        (u_knots, v_knots),
+        (u_span, v_span),
+        (u, v),
+        None,
     )?
     else {
         return Ok(None);
@@ -3742,11 +3720,8 @@ fn contract_surface_partials_fixed<
                     &cols[..],
                     &v_vals,
                     &v_slopes,
-                    u_vals[a],
-                    u_slopes[a],
-                    &mut point,
-                    &mut du_lanes,
-                    &mut dv_lanes,
+                    (u_vals[a], u_slopes[a]),
+                    (&mut point, &mut du_lanes, &mut dv_lanes),
                 );
                 true
             })
@@ -3757,11 +3732,8 @@ fn contract_surface_partials_fixed<
                     &cols[..],
                     &v_vals,
                     &v_slopes,
-                    u_vals[a],
-                    u_slopes[a],
-                    &mut point,
-                    &mut du_lanes,
-                    &mut dv_lanes,
+                    (u_vals[a], u_slopes[a]),
+                    (&mut point, &mut du_lanes, &mut dv_lanes),
                 )
             })
         }
@@ -4265,11 +4237,8 @@ fn contract_surface_partials<const N: usize>(
                     &row[active_columns.clone()],
                     &v_vals,
                     &v_slopes,
-                    u_vals[a],
-                    u_slopes[a],
-                    &mut point,
-                    &mut du_lanes,
-                    &mut dv_lanes,
+                    (u_vals[a], u_slopes[a]),
+                    (&mut point, &mut du_lanes, &mut dv_lanes),
                 );
             }
         }
@@ -4279,11 +4248,8 @@ fn contract_surface_partials<const N: usize>(
                     &row[active_columns.clone()],
                     &v_vals,
                     &v_slopes,
-                    u_vals[a],
-                    u_slopes[a],
-                    &mut point,
-                    &mut du_lanes,
-                    &mut dv_lanes,
+                    (u_vals[a], u_slopes[a]),
+                    (&mut point, &mut du_lanes, &mut dv_lanes),
                 ) {
                     return Ok(None);
                 }
@@ -6535,7 +6501,7 @@ fn basis_order<const N: usize, const P: usize>(
     ok
 }
 
-#[inline(always)]
+#[inline]
 fn basis_sized_impl<const N: usize, const SLOPES: bool>(
     knots: &[f64],
     p: usize,

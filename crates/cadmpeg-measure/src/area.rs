@@ -323,8 +323,7 @@ fn isoline_area(
 fn inner_isoline(
     eval: &Eval<'_, '_>,
     chart: &Chart<'_>,
-    along_u: bool,
-    coord: f64,
+    (along_u, coord): (bool, f64),
     interval: [f64; 2],
     scale: f64,
     span_bases: Option<&[Option<SpanBasis>]>,
@@ -391,7 +390,7 @@ fn generic_loop_integral(
                 return Ok([0.0, 0.0, swept]);
             }
             let Some((area, area_error)) =
-                inner_isoline(eval, chart, is_u, coord, interval, scale, bases, mode)?
+                inner_isoline(eval, chart, (is_u, coord), interval, scale, bases, mode)?
             else {
                 uncertain.store(true, std::sync::atomic::Ordering::Relaxed);
                 return Ok([0.0; 3]);
@@ -441,7 +440,7 @@ fn generic_loop_integral(
         let ends = match along_u {
             Some(u0) => bridge.ends(1, |[u, v]| {
                 let Some((row, row_err)) =
-                    inner_isoline(eval, chart, true, v, [u0, u], scale, bases, mode)?
+                    inner_isoline(eval, chart, (true, v), [u0, u], scale, bases, mode)?
                 else {
                     uncertain.store(true, std::sync::atomic::Ordering::Relaxed);
                     return Ok([0.0]);
@@ -453,7 +452,7 @@ fn generic_loop_integral(
             })?[0],
             None => bridge.ends(0, |[u, v]| {
                 let Some((col, col_err)) =
-                    inner_isoline(eval, chart, false, u, [base, v], scale, bases, mode)?
+                    inner_isoline(eval, chart, (false, u), [base, v], scale, bases, mode)?
                 else {
                     uncertain.store(true, std::sync::atomic::Ordering::Relaxed);
                     return Ok([0.0]);
@@ -528,7 +527,7 @@ pub(crate) fn domain_area_with_bases(
     let mut charge = |units| eval.charge(units);
     let mut integrand = |u: f64| -> Measure<[f64; 2]> {
         let (column, column_error) =
-            inner_isoline(eval, chart, false, u, v, scale, bases, AreaMode::Full)?.ok_or_else(
+            inner_isoline(eval, chart, (false, u), v, scale, bases, AreaMode::Full)?.ok_or_else(
                 || {
                     MeasureFailure::unavailable(
                         UnavailableReason::QuadratureNotConverged,

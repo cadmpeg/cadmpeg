@@ -1054,8 +1054,7 @@ impl FluxFrame<'_, '_> {
     fn inner_components<const N: usize>(
         &self,
         eval: &Eval<'_, '_>,
-        along_u: bool,
-        (coord, interval): (f64, [f64; 2]),
+        (along_u, coord, interval): (bool, f64, [f64; 2]),
         span_bases: Option<&[Option<SpanBasis>]>,
         orientation_only: bool,
         (integrand, extra_exact): (
@@ -1091,8 +1090,7 @@ impl FluxFrame<'_, '_> {
     ) -> Measure<([f64; ORIENTATION_FLUX], [f64; ORIENTATION_FLUX])> {
         self.inner_components(
             eval,
-            along_u,
-            (coord, interval),
+            (along_u, coord, interval),
             span_bases,
             true,
             (
@@ -1154,8 +1152,7 @@ impl FluxFrame<'_, '_> {
     ) -> Measure<([f64; FLUX], [f64; FLUX])> {
         self.inner_components(
             eval,
-            along_u,
-            (coord, interval),
+            (along_u, coord, interval),
             span_bases,
             false,
             (|partials| density(partials, self.origin), || None),
