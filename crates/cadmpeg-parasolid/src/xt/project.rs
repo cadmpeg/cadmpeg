@@ -2122,7 +2122,10 @@ pub(crate) fn emit_topology(
         }
         let attached_pcurve_use_range = pcurve.as_ref().and_then(|pcurve_id| {
             let Some(range) = pcurve_use_range else {
-                return extended_pcurve_domains.get(pcurve_id).copied();
+                return stated_range
+                    .is_none()
+                    .then(|| extended_pcurve_domains.get(pcurve_id).copied())
+                    .flatten();
             };
             let geometry = pcurve_indices
                 .get(pcurve_id)
@@ -3853,12 +3856,16 @@ pub fn fin_trim_use_range(range: [f64; 2]) -> Option<[f64; 2]> {
     (range.iter().all(|value| value.is_finite()) && range[0] != range[1]).then_some(range)
 }
 
+fn pcurve_domain_allowance(lower: f64, upper: f64) -> f64 {
+    EPS_EMIT_CANONICAL_TRIM_RANGE_E6 * (upper - lower).abs().max(1.0)
+}
+
 /// Snap a pcurve trim range onto the pcurve's knot domain, admitting modeler
-/// floating-point noise as a relative distance of the domain width.
+/// floating-point noise of `1e-6 * max(|domain width|, 1.0)`.
 ///
-/// A periodic pcurve keeps a range no wider than one period, which may cross
-/// the seam. Returns `None` when an endpoint leaves the domain by more than
-/// the snap distance.
+/// A periodic pcurve keeps a range no wider than one period plus the same
+/// allowance, which may cross the seam. Returns `None` when an endpoint leaves
+/// the domain by more than the allowance.
 pub fn snap_pcurve_use_range(geometry: &PcurveGeometry, range: [f64; 2]) -> Option<[f64; 2]> {
     if let PcurveGeometry::Nurbs { nurbs } = geometry {
         if nurbs.periodic() {
@@ -3869,14 +3876,19 @@ pub fn snap_pcurve_use_range(geometry: &PcurveGeometry, range: [f64; 2]) -> Opti
             )?
             .endpoints();
             let period = upper - lower;
-            let tolerance = EPS_EMIT_CANONICAL_TRIM_RANGE_E6 * period.abs().max(1.0);
+            let tolerance = pcurve_domain_allowance(lower, upper);
             return ((range[1] - range[0]).abs() <= period + tolerance).then_some(range);
         }
     }
-    let Some(domain) = pcurve_parameter_range(geometry) else {
+    let Some([lower, upper]) = pcurve_parameter_range(geometry) else {
         return Some(range);
     };
-    clamped_to_domain(domain, range)
+    let tolerance = pcurve_domain_allowance(lower, upper);
+    range_within_domain(
+        range,
+        IncreasingParameterInterval::new([lower, upper])?,
+        tolerance,
+    )
 }
 
 struct EdgeGeometryRange<'inputs> {

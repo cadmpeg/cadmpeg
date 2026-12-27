@@ -42,7 +42,7 @@ fn a_pcurve_use_range_snaps_to_the_knot_domain() {
 }
 
 #[test]
-fn snap_pcurve_use_range_scales_allowance_by_endpoint_magnitude() {
+fn snap_pcurve_use_range_bounds_allowance_by_domain_width() {
     let geometry = cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs {
         nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
             1,
@@ -56,13 +56,16 @@ fn snap_pcurve_use_range_scales_allowance_by_endpoint_magnitude() {
         )
         .unwrap(),
     };
-    let raw = [9_999.999_5, 10_001.0];
     assert_eq!(
-        super::clamped_to_domain([10_000.0, 10_001.0], raw),
-        Some([10_000.0, 10_001.0])
+        super::snap_pcurve_use_range(&geometry, [9_999.99, 10_001.0]),
+        None
     );
     assert_eq!(
-        super::snap_pcurve_use_range(&geometry, raw),
+        super::snap_pcurve_use_range(&geometry, [9_999.999_5, 10_001.0]),
+        None
+    );
+    assert_eq!(
+        super::snap_pcurve_use_range(&geometry, [9_999.999_999_5, 10_001.0]),
         Some([10_000.0, 10_001.0])
     );
 }

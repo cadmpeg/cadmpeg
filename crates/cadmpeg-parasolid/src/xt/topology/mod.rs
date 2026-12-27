@@ -422,25 +422,23 @@ impl Node {
 
     /// Decode FACE fields while accumulating every preceding large-index shift.
     pub fn face_fields(&self) -> Option<FaceFields> {
-        (self.kind == NodeKind::Face).then_some(())?;
-        let mut at = 8 + self.shift;
-        let attributes = pointer::read_at(&self.bytes, &mut at)?;
-        let tolerance = FiniteReal::new(View::f64_be_at(&self.bytes, at)?)?;
-        at += 8;
-        let refs = read_sequence_at::<5>(&self.bytes, &mut at)?;
-        let marker = *self.bytes.get(at)?;
+        let mut cursor = self.body_cursor(NodeKind::Face)?;
+        let [attributes] = cursor.targets::<1>()?;
+        let tolerance = cursor.real()?;
+        let refs = cursor.targets::<5>()?;
+        let marker = *cursor.bytes.get(cursor.at)?;
         let sense = if marker == b'-' {
             Sense::Reversed
         } else {
             Sense::Forward
         };
         Some(FaceFields {
-            attributes: XmtTarget::from_wire(attributes),
+            attributes,
             tolerance,
-            next_face: XmtTarget::from_wire(refs[0]),
-            loop_xmt: XmtTarget::from_wire(refs[2]),
-            shell: XmtTarget::from_wire(refs[3]),
-            surface: XmtTarget::from_wire(refs[4]),
+            next_face: refs[0],
+            loop_xmt: refs[2],
+            shell: refs[3],
+            surface: refs[4],
             sense,
             sense_stated: matches!(marker, b'+' | b'-'),
         })
@@ -654,9 +652,13 @@ impl Node {
         if self.kind != NodeKind::OffsetSurface {
             return None;
         }
-        self.reference_targets()
-            .into_iter()
-            .find_map(|(role, target)| (role == ReferenceRole::Surface).then_some(target))
+        let mut found = None;
+        self.visit_reference_targets(|role, target| {
+            if found.is_none() && role == ReferenceRole::Surface {
+                found = Some(target);
+            }
+        });
+        found
     }
 
     pub(crate) fn surface_refusal(&self) -> Option<crate::xt::carrier::SurfaceRefusal> {
@@ -688,82 +690,87 @@ impl Node {
         crate::xt::carrier::decode_curve_record(&self.bytes, self.kind, payload_shift)
     }
 
-    fn reference_targets(&self) -> Vec<(ReferenceRole, u32)> {
-        let references = match self.kind {
-            NodeKind::Shell => self.shell_fields().map_or_else(Vec::new, |fields| {
-                vec![
-                    (ReferenceRole::Body, fields.body),
-                    (ReferenceRole::Region, fields.region),
-                ]
-            }),
-            NodeKind::Face => self.face_fields().map_or_else(Vec::new, |fields| {
-                vec![(ReferenceRole::Surface, fields.surface)]
-            }),
-            NodeKind::Edge => self.edge_fields().map_or_else(Vec::new, |fields| {
-                vec![(ReferenceRole::Curve, fields.curve)]
-            }),
-            NodeKind::Fin => self.fin_fields().map_or_else(Vec::new, |fields| {
-                vec![(ReferenceRole::Curve, fields.curve_xmt)]
-            }),
-            NodeKind::Vertex => self.vertex_fields().map_or_else(Vec::new, |fields| {
-                vec![(ReferenceRole::Point, fields.point)]
-            }),
+    fn visit_reference_targets(&self, mut visit: impl FnMut(ReferenceRole, u32)) {
+        let mut emit = |role: ReferenceRole, target: Option<XmtTarget>| {
+            if let Some(target) = target {
+                visit(role, u32::from(target));
+            }
+        };
+        match self.kind {
+            NodeKind::Shell => {
+                if let Some(fields) = self.shell_fields() {
+                    emit(ReferenceRole::Body, fields.body);
+                    emit(ReferenceRole::Region, fields.region);
+                }
+            }
+            NodeKind::Face => {
+                if let Some(fields) = self.face_fields() {
+                    emit(ReferenceRole::Surface, fields.surface);
+                }
+            }
+            NodeKind::Edge => {
+                if let Some(fields) = self.edge_fields() {
+                    emit(ReferenceRole::Curve, fields.curve);
+                }
+            }
+            NodeKind::Fin => {
+                if let Some(fields) = self.fin_fields() {
+                    emit(ReferenceRole::Curve, fields.curve_xmt);
+                }
+            }
+            NodeKind::Vertex => {
+                if let Some(fields) = self.vertex_fields() {
+                    emit(ReferenceRole::Point, fields.point);
+                }
+            }
             NodeKind::BlendSurface => {
                 let Some((_, mut at)) = self.common_header() else {
-                    return Vec::new();
+                    return;
                 };
                 if self.bytes.get(at) != Some(&b'R') {
-                    return Vec::new();
+                    return;
                 }
                 at += 1;
-                read_sequence_at::<3>(&self.bytes, &mut at).map_or_else(Vec::new, |references| {
-                    vec![
-                        (ReferenceRole::Surface, XmtTarget::from_wire(references[0])),
-                        (ReferenceRole::Surface, XmtTarget::from_wire(references[1])),
-                        (ReferenceRole::Curve, XmtTarget::from_wire(references[2])),
-                    ]
-                })
+                if let Some(references) = read_sequence_at::<3>(&self.bytes, &mut at) {
+                    emit(ReferenceRole::Surface, XmtTarget::from_wire(references[0]));
+                    emit(ReferenceRole::Surface, XmtTarget::from_wire(references[1]));
+                    emit(ReferenceRole::Curve, XmtTarget::from_wire(references[2]));
+                }
             }
             NodeKind::OffsetSurface => {
                 let Some((_, mut at)) = self.common_header() else {
-                    return Vec::new();
+                    return;
                 };
                 if !matches!(self.bytes.get(at), Some(b'V' | b'I' | b'U'))
                     || !matches!(self.bytes.get(at + 1), Some(0 | 1))
                 {
-                    return Vec::new();
+                    return;
                 }
                 at += 2;
-                pointer::read_at(&self.bytes, &mut at).map_or_else(Vec::new, |reference| {
-                    vec![(ReferenceRole::Surface, XmtTarget::from_wire(reference))]
-                })
+                if let Some(reference) = pointer::read_at(&self.bytes, &mut at) {
+                    emit(ReferenceRole::Surface, XmtTarget::from_wire(reference));
+                }
             }
             NodeKind::TrimmedCurve => {
                 let Some((_, mut at)) = self.common_header() else {
-                    return Vec::new();
+                    return;
                 };
-                pointer::read_at(&self.bytes, &mut at).map_or_else(Vec::new, |reference| {
-                    vec![(ReferenceRole::Curve, XmtTarget::from_wire(reference))]
-                })
+                if let Some(reference) = pointer::read_at(&self.bytes, &mut at) {
+                    emit(ReferenceRole::Curve, XmtTarget::from_wire(reference));
+                }
             }
             NodeKind::SpCurve => {
                 let Some((_, mut at)) = self.common_header() else {
-                    return Vec::new();
+                    return;
                 };
-                read_sequence_at::<3>(&self.bytes, &mut at).map_or_else(Vec::new, |references| {
-                    vec![
-                        (ReferenceRole::Surface, XmtTarget::from_wire(references[0])),
-                        (ReferenceRole::Curve, XmtTarget::from_wire(references[1])),
-                        (ReferenceRole::Curve, XmtTarget::from_wire(references[2])),
-                    ]
-                })
+                if let Some(references) = read_sequence_at::<3>(&self.bytes, &mut at) {
+                    emit(ReferenceRole::Surface, XmtTarget::from_wire(references[0]));
+                    emit(ReferenceRole::Pcurve, XmtTarget::from_wire(references[1]));
+                    emit(ReferenceRole::Curve, XmtTarget::from_wire(references[2]));
+                }
             }
-            _ => Vec::new(),
-        };
-        references
-            .into_iter()
-            .filter_map(|(role, reference)| Some((role, u32::from(reference?))))
-            .collect()
+            _ => {}
+        }
     }
 }
 
@@ -804,8 +811,21 @@ enum ReferenceRole {
     Body,
     Point,
     Curve,
+    /// A 2D parameter-space curve slot (`SP_CURVE`'s `b_curve` reference).
+    /// Resolves against curve nodes during full-domain admission while staying
+    /// distinct from 3D curve references.
+    Pcurve,
     Region,
     Surface,
+}
+
+impl ReferenceRole {
+    fn lookup_key(self) -> Self {
+        match self {
+            Self::Pcurve => Self::Curve,
+            other => other,
+        }
+    }
 }
 
 /// A type-133 parameter restriction over a basis curve.
@@ -947,6 +967,15 @@ pub fn composite_curves(stream: &[u8], layout: &dyn FixedLayout) -> Vec<Composit
     Graph::parse(stream, layout).composite_curves()
 }
 
+fn valid_intersection_references(references: [u32; 6]) -> bool {
+    let chart_with_optional_terms =
+        references[2] > 1 && references[3..=4].iter().all(|reference| *reference >= 1);
+    let null_witness = references[2..=4].iter().all(|reference| *reference == 1);
+    references.iter().all(|reference| *reference != 0)
+        && (chart_with_optional_terms || null_witness)
+        && (references[0] > 1 || references[1] > 1)
+}
+
 impl Graph {
     /// Decode validated type-38 surface-intersection construction records.
     pub fn composite_curves(&self) -> Vec<CompositeCurve> {
@@ -967,20 +996,14 @@ impl Graph {
                 1
             };
             let references = [surface0, surface1, chart, start, end, intersection_data];
-            let chart_with_optional_terms =
-                references[2] > 1 && references[3..=4].iter().all(|reference| *reference >= 1);
-            let null_witness = references[2..=4].iter().all(|reference| *reference == 1);
-            (references.iter().all(|reference| *reference != 0)
-                && (chart_with_optional_terms || null_witness)
-                && (references[0] > 1 || references[1] > 1))
-                .then_some(CompositeCurve {
-                    xmt: node.xmt(),
-                    header_references: header.map(XmtTarget::from_wire),
-                    sense,
-                    references: references.map(XmtTarget::from_wire),
-                    pos: node.pos(),
-                    end: node.end(),
-                })
+            valid_intersection_references(references).then_some(CompositeCurve {
+                xmt: node.xmt(),
+                header_references: header.map(XmtTarget::from_wire),
+                sense,
+                references: references.map(XmtTarget::from_wire),
+                pos: node.pos(),
+                end: node.end(),
+            })
         }))
         .collect::<Vec<_>>()
     }
@@ -1027,20 +1050,14 @@ fn declared_composite_curve_at(
     };
     at += 1;
     let references = read_sequence_at::<6>(stream, &mut at)?;
-    let chart_with_optional_terms =
-        references[2] > 1 && references[3..=4].iter().all(|reference| *reference >= 1);
-    let null_witness = references[2..=4].iter().all(|reference| *reference == 1);
-    (references.iter().all(|reference| *reference != 0)
-        && (chart_with_optional_terms || null_witness)
-        && (references[0] > 1 || references[1] > 1))
-        .then_some(CompositeCurve {
-            xmt,
-            header_references: header_references.map(XmtTarget::from_wire),
-            sense,
-            references: references.map(XmtTarget::from_wire),
-            pos,
-            end: at,
-        })
+    valid_intersection_references(references).then_some(CompositeCurve {
+        xmt,
+        header_references: header_references.map(XmtTarget::from_wire),
+        sense,
+        references: references.map(XmtTarget::from_wire),
+        pos,
+        end: at,
+    })
 }
 
 /// Decode validated type-56 rolling-ball blend surfaces.
@@ -1324,13 +1341,12 @@ impl Graph {
             cadmpeg_core::decode::insert_unique(&mut candidates, (role, node.xmt()), node);
         }
         let mut required = BTreeSet::new();
-        for target in self
-            .nodes
-            .values()
-            .flat_map(Node::reference_targets)
-            .filter(|(_, xmt)| *xmt > 1)
-        {
-            required.insert(target);
+        for node in self.nodes.values() {
+            node.visit_reference_targets(|role, xmt| {
+                if xmt > 1 {
+                    required.insert((role.lookup_key(), xmt));
+                }
+            });
         }
         let mut changed = false;
         while let Some(target) = required.pop_first() {
@@ -1341,13 +1357,11 @@ impl Graph {
             if self.nodes.contains_key(&key) {
                 continue;
             }
-            for target in candidate
-                .reference_targets()
-                .into_iter()
-                .filter(|(_, xmt)| *xmt > 1)
-            {
-                required.insert(target);
-            }
+            candidate.visit_reference_targets(|role, xmt| {
+                if xmt > 1 {
+                    required.insert((role.lookup_key(), xmt));
+                }
+            });
 
             let bytes = candidate.bytes.clone();
             self.by_pos.insert(candidate.pos(), key);
@@ -1804,14 +1818,31 @@ impl Graph {
     }
 
     fn curve_targets(&self, kinds: &[NodeKind]) -> BTreeSet<u32> {
-        kinds
-            .iter()
-            .flat_map(|&kind| self.of_kind(kind))
-            .flat_map(Node::reference_targets)
-            .filter_map(|(role, target)| {
-                (role == ReferenceRole::Curve && target > 1).then_some(target)
-            })
-            .collect()
+        let mut references = BTreeSet::new();
+        for &kind in kinds {
+            if kind == NodeKind::Fin {
+                for decoded in self.fin_cache.values() {
+                    if let DecodedFin::Edge(fields) = decoded {
+                        if let Some(reference) = fields
+                            .curve_xmt
+                            .map(u32::from)
+                            .filter(|reference| *reference > 1)
+                        {
+                            references.insert(reference);
+                        }
+                    }
+                }
+                continue;
+            }
+            for node in self.of_kind(kind) {
+                node.visit_reference_targets(|role, target| {
+                    if role == ReferenceRole::Curve && target > 1 {
+                        references.insert(target);
+                    }
+                });
+            }
+        }
+        references
     }
 
     /// The curves that the edges, the fins and the blend spines name.
