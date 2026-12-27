@@ -793,6 +793,24 @@ pub(crate) struct WalkedSketch {
     pub(crate) rows: Vec<WalkedRow>,
     pub(crate) groups: Vec<WalkedGroup>,
     pub(crate) offsets: Vec<WalkedOffset>,
+    pub(crate) dimensions: Vec<WalkedDimension>,
+}
+
+/// A dimension of a sketch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct WalkedDimension {
+    /// Where the object starts and ends.
+    pub(crate) at: usize,
+    pub(crate) end: usize,
+    pub(crate) class: String,
+    /// The name of its parameter.
+    pub(crate) name: String,
+    /// The relation code of what the parameter measures.
+    pub(crate) measure: Option<u32>,
+    /// Whether the sketch applies the dimension.
+    pub(crate) applied: bool,
+    /// The class of each operand handle and the slot that it names.
+    pub(crate) operands: Vec<(String, Option<u16>)>,
 }
 
 /// An offset dimension of a sketch.
@@ -802,7 +820,16 @@ pub(crate) struct WalkedOffset {
     pub(crate) name: String,
     /// Whether it sizes the relations of type 47 (`sgSkOffsetDim`), and not one of type 16.
     pub(crate) sketch: bool,
+    /// Whether the sketch applies the dimension.
+    pub(crate) applied: bool,
     pub(crate) operand: Option<u16>,
+}
+
+/// Whether the sketch applies the dimension of `parameter`: bit 0 of the word after its operand
+/// count is clear.
+pub(crate) fn applied(parameter: &V) -> bool {
+    let word = parameter.get("role").as_int();
+    word.is_some_and(|word| word & 1 == 0)
 }
 
 /// A relation of a sketch.
@@ -2956,6 +2983,68 @@ impl<'b> Reader<'b> {
     pub(crate) fn stands_in(&self, class: &str) -> bool {
         let mut around = self.open.iter().rev().skip(1);
         around.next().is_some_and(|(outer, _)| &**outer == class)
+    }
+
+    /// The class of the handle `handle`, or of the earlier one that it points to, and the slot that
+    /// the handle names.
+    fn handle(&self, handle: &Ptr) -> Option<(String, Option<u16>)> {
+        let slot = |slot: i64| u16::try_from(slot).ok();
+        match handle {
+            Ptr::Obj { class, value } if class.ends_with("Handle") => {
+                Some((class.to_string(), value.as_int().and_then(slot)))
+            }
+            Ptr::Ref { index, .. } => {
+                let at = *self.positions.get(index)?;
+                let mut read = self.trace.iter().rev();
+                let object = read.find(|object| object.at == at)?;
+                let class = object.class.to_string();
+                let named = class.ends_with("Handle");
+                named.then(|| (class, self.pu16(object.body).ok()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The dimension that `dimension`, read from `start` on, is.
+    pub(crate) fn dimension(&self, start: usize, dimension: &Ptr) -> Option<WalkedDimension> {
+        let class = dimension.obj_class()?;
+        let Some(V::Ptr(parameter)) = dimension.value() else {
+            return None;
+        };
+        let parameter = parameter.value()?;
+        let V::Str(name) = parameter.get("name") else {
+            return None;
+        };
+        let stored = parameter.get("ops").as_list().unwrap_or_default().iter();
+        let stored = stored.filter_map(|operand| match operand {
+            V::Ptr(operand) => self.handle(operand),
+            _ => None,
+        });
+        let mut operands = stored.collect::<Vec<_>>();
+        if operands.is_empty() {
+            let read = self.trace.iter().rev();
+            let read = read.take_while(|object| object.at >= start);
+            let handles = read.filter(|object| object.class.ends_with("Handle"));
+            operands = handles
+                .map(|object| (object.class.to_string(), self.pu16(object.body).ok()))
+                .collect();
+            operands.reverse();
+        }
+        let word = |key| {
+            parameter
+                .get(key)
+                .as_int()
+                .and_then(|word| u32::try_from(word).ok())
+        };
+        Some(WalkedDimension {
+            at: start,
+            end: self.p,
+            class: class.to_owned(),
+            name: name.clone(),
+            measure: word("measure"),
+            applied: applied(parameter),
+            operands,
+        })
     }
 
     /// The name of the parameter of class `class` that the object read from `start` on holds.

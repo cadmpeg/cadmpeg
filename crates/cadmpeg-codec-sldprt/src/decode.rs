@@ -1214,6 +1214,7 @@ fn unprojected_sketch_relation_records(
                 sketch_feature_refs.contains(relation.feature_ref.as_str())
                     && owned_instances.contains_key(&relation.id)
                     && !projected.contains(relation.id.as_str())
+                    && !read.row_relations.unapplied.contains(&relation.id)
             })
             .count();
         let bindings = lane
