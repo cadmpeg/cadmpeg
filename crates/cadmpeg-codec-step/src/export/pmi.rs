@@ -14,11 +14,11 @@ use cadmpeg_ir::units::NonzeroVector;
 use cadmpeg_ir::validate::PmiContexts;
 use cadmpeg_ir::CadIr;
 
-use super::charges::{told, Charged, Charges};
+use super::charges::{Charged, Charges};
 use super::drawing::{Placement as DrawingPlacement, Plan};
 use super::Builder;
 use crate::geometry;
-use crate::loss::StepLossCode;
+use crate::loss::{told, StepLossCode};
 use crate::pmi_words;
 use crate::writer::{refs, string, Emitter, Ref};
 

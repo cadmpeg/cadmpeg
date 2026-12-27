@@ -31,9 +31,9 @@ use cadmpeg_ir::ids::{
 };
 use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
 use cadmpeg_ir::pmi::{PmiDefinition, PmiTarget};
-use cadmpeg_ir::presentation::carriers::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+use cadmpeg_ir::queries::carrier_display::{CarrierRef, LooseCarriers, UsedCarriers, WireCarriers};
 #[cfg(test)]
 use cadmpeg_ir::report::export::ExportReport;
 use cadmpeg_ir::report::loss::LossNote;
@@ -42,9 +42,10 @@ use cadmpeg_ir::topology::{BodyKind, Edge, Face, FaceBoundary, Loop, LoopBoundar
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, undrawn_message};
 
+use crate::dialect::StepSchema;
 use crate::geometry;
-use crate::loss::StepLossCode;
-use crate::options::{RegionShells, ShellRoles, StepSchema, StepWriteOptions};
+use crate::loss::{listed, pair, told, StepLossCode};
+use crate::options::{RegionShells, ShellRoles, StepWriteOptions};
 use crate::writer::{push_ref, refs, string, Emitter, Ref, StepEmit};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -110,8 +111,6 @@ mod sphere_frame;
 pub(crate) mod spline_pieces;
 pub(crate) mod validation_properties;
 mod wire;
-
-use charges::{listed, pair, told};
 
 const EPS_IDENTITY: f64 = 1.0e-12;
 

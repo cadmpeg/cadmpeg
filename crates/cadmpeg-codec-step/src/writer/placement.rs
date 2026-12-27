@@ -19,7 +19,6 @@ use cadmpeg_ir::codec::write::value_unwritable;
 use cadmpeg_ir::declared_measures::DeclaredTarget;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::admission::EvaluationAdmission;
-use cadmpeg_ir::geometry::carrier_use::{drop_unused_carriers, reach_named_carriers, Carrier};
 use cadmpeg_ir::geometry::pcurve::{
     LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PlacedPcurve,
 };
@@ -35,6 +34,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point2, Vector3};
+use cadmpeg_ir::queries::carrier_use::{drop_unused_carriers, reach_named_carriers, Carrier};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::body_placement::{stretch_tolerances, BodyCopies};
@@ -50,10 +50,8 @@ use cadmpeg_ir::units::{
 use cadmpeg_ir::CadIr;
 use cadmpeg_lower::solved_form_pcurves::{redrawn_pcurves, RedrawnPcurves};
 
-use crate::export::charges::told;
-use crate::export::validation_properties::not_written;
-use crate::loss::StepLossCode;
-use crate::options::StepSchema;
+use crate::dialect::StepSchema;
+use crate::loss::{measure_not_written, told, StepLossCode};
 
 mod occurrences;
 
@@ -67,7 +65,7 @@ fn stated_in_geometry(body: &Body) -> Option<Transform> {
 /// `ir` with each scaled or mirrored occurrence split into a rigid placement of
 /// a variant definition, each body under a scale or a reflection replaced by
 /// its image, and the losses of that.
-pub(super) fn placed_bodies<'ir>(
+pub(crate) fn placed_bodies<'ir>(
     ctx: &DecodeContext<'_>,
     ir: &'ir CadIr,
     schema: StepSchema,
@@ -1027,10 +1025,10 @@ impl Image {
             let own = !matches!(&measure.target, DeclaredTarget::Bodies { bodies }
                 if bodies.iter().any(|body| self.bodies.contains(body.as_str())));
             if !own {
-                losses.push(StepLossCode::DeclaredMeasureNotWritten.note(not_written(
+                losses.push(measure_not_written(
                     measure,
                     "a target body is written as its image under a scale or a reflection",
-                )));
+                ));
             }
             own
         });

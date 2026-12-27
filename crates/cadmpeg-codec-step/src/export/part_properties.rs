@@ -9,9 +9,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue};
 use cadmpeg_ir::physics::{MassProperties, PhysicalMaterial, PhysicsTarget};
 
-use super::charges::{told, Charged, Charges};
+use super::charges::{Charged, Charges};
 use super::Builder;
-use crate::loss::StepLossCode;
+use crate::loss::{told, StepLossCode};
 use crate::writer::{string, Emitter, Ref};
 use crate::StepSchema;
 

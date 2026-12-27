@@ -329,8 +329,8 @@ fn revision_diff_from_delta_matches_from_revisions_with_identity_head() {
 
 #[test]
 fn t17_row_edit_current_global_row_handle_on_partial_resolved_state_view_extent() {
-    use cadmpeg_ir::design::edit::state_view::{GlobalRowHandle, TopologyArena};
     use cadmpeg_ir::ids::{BodyId, RegionId, ShellId};
+    use cadmpeg_ir::queries::state_view::{GlobalRowHandle, TopologyArena};
     use cadmpeg_ir::topology::{Body, BodyKind, Region, Shell};
 
     use super::super::steps::{CompactChange, CurrentIndex, PartialGlobalHandles, RowEdit};

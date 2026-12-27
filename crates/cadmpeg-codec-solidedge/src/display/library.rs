@@ -27,6 +27,8 @@ pub(crate) struct StyleRecord {
     pub(crate) name: String,
     pub(crate) colors: [[f32; 4]; 5],
     pub(crate) scalars: [f32; 4],
+    /// The image paths of the texture slots.
+    pub(crate) images: Vec<String>,
 }
 
 impl StyleRecord {
@@ -34,25 +36,21 @@ impl StyleRecord {
         matches!(self.kind, KIND_FACE_5 | KIND_FACE_6 | KIND_FACE_10)
     }
 
-    pub(crate) fn diffuse_rgba(&self) -> Option<[f64; 4]> {
-        let diffuse = self.colors[1];
-        let transparency = f64::from(self.scalars[1]);
-        if !transparency.is_finite() || !(0.0..=1.0).contains(&transparency) {
-            return None;
-        }
-        let rgb = [
-            f64::from(diffuse[0]),
-            f64::from(diffuse[1]),
-            f64::from(diffuse[2]),
-        ];
-        if rgb
-            .iter()
-            .any(|c| !c.is_finite() || !(0.0..=1.0).contains(c))
-        {
-            return None;
-        }
-        Some([rgb[0], rgb[1], rgb[2], 1.0 - transparency])
+    /// The diffuse colour, when each component is from 0 to 1.
+    pub(crate) fn diffuse(&self) -> Option<[f64; 3]> {
+        let [r, g, b, _] = self.colors[1];
+        let [r, g, b] = [r, g, b].map(unit_fraction);
+        Some([r?, g?, b?])
     }
+
+    /// The transparency, when it is from 0 to 1.
+    pub(crate) fn transparency(&self) -> Option<f64> {
+        unit_fraction(self.scalars[1])
+    }
+}
+
+fn unit_fraction(value: f32) -> Option<f64> {
+    (0.0..=1.0).contains(&value).then(|| f64::from(value))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,15 +73,21 @@ pub(crate) fn parse_default_styles(bytes: &[u8]) -> Option<DefaultStyles> {
     })
 }
 
-pub(crate) fn parse_library(bytes: &[u8]) -> Result<Vec<StyleRecord>, String> {
+/// The style records of a library, up to the first one that does not read, and
+/// the reason why the reading stops there.
+pub(crate) fn parse_library(bytes: &[u8]) -> (Vec<StyleRecord>, Option<String>) {
     let mut pos = 0usize;
     let mut records = Vec::new();
     while pos < bytes.len() {
-        let (record, next) = parse_record(bytes, pos)?;
-        records.push(record);
-        pos = next;
+        match parse_record(bytes, pos) {
+            Ok((record, next)) => {
+                records.push(record);
+                pos = next;
+            }
+            Err(error) => return (records, Some(error)),
+        }
     }
-    Ok(records)
+    (records, None)
 }
 
 fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), String> {
@@ -130,12 +134,13 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
     }
     p += 4;
 
+    let mut images = Vec::new();
     if form == 2 {
         for slot in 0..4 {
             if version == 0 && slot == 3 && matches!(read_u32(bytes, p), Ok(16 | 20)) {
                 break;
             }
-            p = skip_texture_slot(bytes, p, version, false)?;
+            p = texture_slot(bytes, p, version, false, &mut images)?;
         }
         while !has_common_sig(bytes, p, COMMON_OFFSET)
             && !has_common_sig(bytes, p, COMMON_SHORT_OFFSET)
@@ -148,7 +153,7 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
     } else if !has_common_sig(bytes, p, COMMON_OFFSET)
         && !has_common_sig(bytes, p, COMMON_SHORT_OFFSET)
     {
-        p = skip_texture_slot(bytes, p, version, true)?;
+        p = texture_slot(bytes, p, version, true, &mut images)?;
     }
 
     if !has_common_sig(bytes, p, COMMON_OFFSET) && has_common_sig(bytes, p, COMMON_SHORT_OFFSET) {
@@ -180,7 +185,7 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
                     .filter(|&limit| limit <= bytes.len())
                     .ok_or_else(|| format!("truncated view style colour block at {p}"))?;
             } else {
-                p = skip_texture_slot(bytes, p, version, true)?;
+                p = texture_slot(bytes, p, version, true, &mut images)?;
                 if View::u32_le_at(bytes, p) == Some(0) {
                     p = p
                         .checked_add(4)
@@ -197,7 +202,7 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
                                 .ok_or_else(|| {
                                     format!("truncated view environment header at {p}")
                                 })?;
-                            p = skip_path(bytes, p, 56)?;
+                            p = image_path(bytes, p, 56, &mut images)?;
                         }
                         0 => {
                             p = p
@@ -226,6 +231,7 @@ fn parse_record(bytes: &[u8], start: usize) -> Result<(StyleRecord, usize), Stri
             name,
             colors,
             scalars,
+            images,
         },
         p + 1,
     ))
@@ -243,11 +249,12 @@ fn has_common_sig(bytes: &[u8], at: usize, offset: usize) -> bool {
         .is_some_and(|slice| slice == COMMON_SIG)
 }
 
-fn skip_texture_slot(
+fn texture_slot(
     bytes: &[u8],
     at: usize,
     version: u8,
     allow_zero: bool,
+    images: &mut Vec<String>,
 ) -> Result<usize, String> {
     let tag = read_u32(bytes, at)?;
     let p = at + 4;
@@ -257,19 +264,27 @@ fn skip_texture_slot(
             .filter(|&limit| limit <= bytes.len())
             .ok_or_else(|| format!("truncated empty texture slot at {at}")),
         0 if version == 0 || allow_zero => Ok(p),
-        1 | 2 => skip_path(bytes, p, 4),
+        1 | 2 => image_path(bytes, p, 4, images),
         other => Err(format!("unknown texture slot tag {other} at {at}")),
     }
 }
 
-/// The offset after the image path of the slot at `at` and the `tail` bytes
-/// that follow the path.
-fn skip_path(bytes: &[u8], at: usize, tail: usize) -> Result<usize, String> {
-    at.checked_add(72)
+/// Adds the image path of the slot at `at` to `images`. Returns the offset
+/// after the path and the `tail` bytes that follow it.
+fn image_path(
+    bytes: &[u8],
+    at: usize,
+    tail: usize,
+    images: &mut Vec<String>,
+) -> Result<usize, String> {
+    let (path, end) = at
+        .checked_add(72)
         .and_then(|count_at| crate::counted_span(bytes, count_at, 2))
-        .and_then(|(_, end)| end.checked_add(tail))
-        .filter(|&end| end <= bytes.len())
-        .ok_or_else(|| format!("truncated image slot at {at}"))
+        .and_then(|(path, end)| Some((path, end.checked_add(tail)?)))
+        .filter(|&(_, end)| end <= bytes.len())
+        .ok_or_else(|| format!("truncated image slot at {at}"))?;
+    images.push(decode_utf16le_trimmed(path));
+    Ok(end)
 }
 
 fn skip_counted_block(bytes: &[u8], at: usize) -> Result<usize, String> {

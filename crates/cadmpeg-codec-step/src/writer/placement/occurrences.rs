@@ -19,7 +19,6 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::attributes::{AttributeTarget, SourceAttribute};
 use cadmpeg_ir::design::selection::{OccurrencePath, StepRef};
-use cadmpeg_ir::geometry::carrier_use::reach_named_carriers;
 use cadmpeg_ir::geometry::placement::image::Linear;
 use cadmpeg_ir::ids::{
     AppearanceBindingId, AttributeId, BodyId, CurveId, EdgeId, FaceId, OccurrenceId, PmiId,
@@ -29,6 +28,7 @@ use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition, PmiTarget};
 use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::products::{InstanceBodies, Occurrence, ProductDefinition, Storage};
+use cadmpeg_ir::queries::carrier_use::reach_named_carriers;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
@@ -37,7 +37,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
-use crate::options::StepSchema;
+use crate::dialect::StepSchema;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct SimilarityKey {
@@ -504,10 +504,10 @@ impl Splitter<'_> {
     fn clone_metadata(&mut self, id_map: &HashMap<String, String>, tag: &str, key: SimilarityKey) {
         // Appearance bindings (unqualified by path/state).
         for binding in self.orig_appearances {
-            if binding.target.path.is_some() || binding.target.state.is_some() {
+            let Some(entity) = binding.target.current() else {
                 continue;
-            }
-            let Some(new_entity) = remap_appearance_target(&binding.target.entity, id_map) else {
+            };
+            let Some(new_entity) = remap_appearance_target(entity, id_map) else {
                 continue;
             };
             let suffix = format!("{tag}-{}", self.next_meta);
@@ -541,10 +541,10 @@ impl Splitter<'_> {
 
         // Source attributes (unqualified by path/state).
         for attr in self.orig_attributes {
-            if attr.target.path.is_some() || attr.target.state.is_some() {
+            let Some(entity) = attr.target.current() else {
                 continue;
-            }
-            let Some(new_entity) = remap_attribute_target(&attr.target.entity, id_map) else {
+            };
+            let Some(new_entity) = remap_attribute_target(entity, id_map) else {
                 continue;
             };
             let suffix = format!("{tag}-{}", self.next_meta);

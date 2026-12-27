@@ -49,9 +49,9 @@ use super::{
     Chart, FastMap, FastSet, PcurveEnds, PcurveUse, SeamRing, Side, WrittenAnalyticSurface,
     WrittenSurface,
 };
+use crate::dialect::StepSchema;
 use crate::geometry::{self, SectionArc};
 use crate::loss::StepLossCode;
-use crate::options::StepSchema;
 use crate::writer::{push_ref, push_refs, Emitter, Ref, StepEmit};
 
 const START_CLEARANCE_GAIN: f64 = 1.0e-12;

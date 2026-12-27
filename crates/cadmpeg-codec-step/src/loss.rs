@@ -13,6 +13,9 @@
 //! leaves only the per-instance message to the caller. Local codes appear on
 //! [`LossNote::code`] under the `step` namespace.
 
+use std::fmt::Display;
+
+use cadmpeg_ir::declared_measures::DeclaredMeasure;
 use cadmpeg_ir::report::{
     loss::{LossKind, LossNamespace, LossNote, LossTaxonomy},
     Severity,
@@ -901,6 +904,37 @@ impl StepLossCode {
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
     }
+}
+
+/// What befell the records `ids`, each of which is a `noun`. `None` where there
+/// are none.
+pub(crate) fn told<I: Display>(
+    code: StepLossCode,
+    noun: &str,
+    what: &str,
+    ids: impl IntoIterator<Item = I>,
+) -> Option<LossNote> {
+    let mut count = 0_usize;
+    let ids = listed(ids.into_iter().inspect(|_| count += 1));
+    (count > 0).then(|| code.note(format!("{count} {noun} {what}: {ids}")))
+}
+
+pub(crate) fn listed<I: Display>(ids: impl IntoIterator<Item = I>) -> String {
+    let ids = ids.into_iter().map(|id| id.to_string());
+    ids.collect::<Vec<_>>().join(", ")
+}
+
+/// A record and the one that it names.
+pub(crate) fn pair<A: Display, B: Display>((from, to): &(A, B)) -> String {
+    format!("{from} -> {to}")
+}
+
+/// The loss of a declared measure that no geometric validation property states.
+pub(crate) fn measure_not_written(measure: &DeclaredMeasure, reason: &str) -> LossNote {
+    StepLossCode::DeclaredMeasureNotWritten.note(format!(
+        "declared measure '{}' is not written as a geometric validation property: {reason}",
+        measure.id
+    ))
 }
 
 #[cfg(test)]

@@ -24,7 +24,9 @@ pub(crate) fn inspect<'a>(
     root: View<'a>,
 ) -> Result<ContainerSummary, CodecError> {
     let mut source = crate::usdz::source::source(ctx, root, None)?;
-    let layer = crate::usdz::source::parse(ctx, &mut source)?;
+    let layer = crate::usdz::source::parse(ctx, &mut source, None)?;
+    let given_up = source.given_up.take().map(|part| part.loss());
+    source.losses.extend(given_up);
     let bytes = source.layer.window();
     let mut attributes = BTreeMap::new();
     let header = match &source.header {

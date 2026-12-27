@@ -18,14 +18,14 @@ use cadmpeg_ir::scalar::{Angle, PositiveReal};
 use cadmpeg_ir::validate::PmiContexts;
 use cadmpeg_ir::CadIr;
 
-use super::charges::{told, Charged, Charges};
+use super::charges::{Charged, Charges};
 use super::instances::ProductGraph;
 use super::pmi::{literal, occurrence};
 use super::representations::Uses;
 use super::Builder;
+use crate::dialect::StepSchema;
 use crate::geometry;
-use crate::loss::StepLossCode;
-use crate::options::StepSchema;
+use crate::loss::{told, StepLossCode};
 use crate::writer::{refs, string, Emitter, Ref};
 
 mod camera;

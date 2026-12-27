@@ -10,7 +10,7 @@ use cadmpeg_ir::declared_measures::{
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::Builder;
-use crate::loss::StepLossCode;
+use crate::loss::{measure_not_written, StepLossCode};
 use crate::writer::{string, Emitter, Ref};
 use crate::StepSchema;
 
@@ -34,13 +34,6 @@ fn held_items(items: Vec<(Ref, Ref)>) -> Vec<(Ref, Vec<Ref>)> {
     held
 }
 
-pub(crate) fn not_written(measure: &DeclaredMeasure, reason: &str) -> String {
-    format!(
-        "declared measure '{}' is not written as a geometric validation property: {reason}",
-        measure.id
-    )
-}
-
 impl Builder<'_> {
     pub(super) fn emit_validation_properties(&mut self, context: Ref) {
         let ir = self.ir;
@@ -59,10 +52,7 @@ impl Builder<'_> {
                         );
                     }
                 }
-                Err(reason) => self.loss(
-                    StepLossCode::DeclaredMeasureNotWritten,
-                    not_written(measure, reason),
-                ),
+                Err(reason) => self.losses.push(measure_not_written(measure, reason)),
             }
         }
         self.emitter.write_for(None);

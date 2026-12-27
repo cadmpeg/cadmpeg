@@ -2,13 +2,10 @@
 //! What the writer leaves out of records, told once for each reason.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Display;
 use std::marker::PhantomData;
 
-use cadmpeg_ir::report::loss::LossNote;
-
 use super::Builder;
-use crate::loss::StepLossCode;
+use crate::loss::{told, StepLossCode};
 
 /// A kind of record whose omissions are told by reason.
 pub(super) trait Charged {
@@ -74,27 +71,4 @@ impl Builder<'_> {
                 .extend(told(code, T::NOUN, &format!("{verb} {what}"), ids));
         }
     }
-}
-
-/// What befell the records `ids`, each of which is a `noun`. `None` where there
-/// are none.
-pub(crate) fn told<I: Display>(
-    code: StepLossCode,
-    noun: &str,
-    what: &str,
-    ids: impl IntoIterator<Item = I>,
-) -> Option<LossNote> {
-    let mut count = 0_usize;
-    let ids = listed(ids.into_iter().inspect(|_| count += 1));
-    (count > 0).then(|| code.note(format!("{count} {noun} {what}: {ids}")))
-}
-
-pub(super) fn listed<I: Display>(ids: impl IntoIterator<Item = I>) -> String {
-    let ids = ids.into_iter().map(|id| id.to_string());
-    ids.collect::<Vec<_>>().join(", ")
-}
-
-/// A record and the one that it names.
-pub(super) fn pair<A: Display, B: Display>((from, to): &(A, B)) -> String {
-    format!("{from} -> {to}")
 }
