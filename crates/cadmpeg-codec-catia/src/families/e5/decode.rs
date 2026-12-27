@@ -14,6 +14,7 @@ type E5CurvePlans<'a> = (
 
 use cadmpeg_ir::codec::DecodeBody;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::eval::decode::{curve_point, curve_tangent};
 use cadmpeg_ir::eval::end_order::EndMisses;
 use cadmpeg_ir::eval::foot::{curve_foot, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
@@ -262,75 +263,25 @@ pub(in crate::families) fn try_decode_e5(
         }
         for (index, surface) in surfaces.iter().enumerate() {
             let id = admitted!(crate::resource::compose_index_id(&cadmpeg_ir::identity_namespace!("catia", "e5", "surf"), index, SurfaceId::mint));
-            if surface.is_unread() {
-                admitted!(annotate(&mut annotations, &id, "e5_0d_03", None, "unread_carrier", Exactness::Inferred));
-            } else if let (SurfaceGeometry::Procedural { construction, .. }, Some(procedure)) =
-                (&surface.geometry, &surface.procedure)
-            {
-                if let Some((Some(base_id), base_surface)) = &procedure.offset_base {
-                    if let (
-                        SurfaceGeometry::Procedural {
-                            construction: base_construction,
-                            ..
-                        },
-                        Some(base_procedure),
-                    ) = (&base_surface.geometry, &base_surface.procedure)
-                    {
-                        admitted!(annotate(&mut annotations, base_id, "e5_0d_03", u64_from_index(base_surface.pos), "extrusion_carrier", Exactness::ByteExact));
-                        admitted!(annotations.derived(base_id, "geometry").map(|_| ()).map_err(cadmpeg_core::CodecError::from));
-                        admitted!(annotate(&mut annotations, base_construction, "e5_0d_03", u64_from_index(base_surface.pos), "extrusion_definition", Exactness::ByteExact));
-                        admitted!(annotations.derived(base_construction, "definition").map(|_| ()).map_err(cadmpeg_core::CodecError::from));
-                        if let Some((directrix, geometry)) = &base_procedure.directrix {
-                            admitted!(annotate(&mut annotations, directrix, "e5_0d_03", u64_from_index(base_surface.pos), "sweep_profile", Exactness::Derived));
-                            admitted!(annotations.derived(directrix, "geometry").map(|_| ()).map_err(cadmpeg_core::CodecError::from));
-                            if let Err(error) = admission.charge() {
-                                return Some(Err(error));
-                            }
-                            ir.geometry.curves.push(Curve::new(directrix.clone(), geometry.clone()));
-                        }
-                        if let Err(error) = admission.charge() {
-                            return Some(Err(error));
-                        }
-                        ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-                            base_construction.clone(),
-                            base_procedure.definition.clone(),
-                            None,
+            if let Some(procedure) = &surface.procedure {
+                if let Some((Some(base_id), base)) = &procedure.offset_base {
+                    if let Some(base_procedure) = &base.procedure {
+                        admitted!(admit_e5_procedural_surface(
+                            (&mut ir, &mut annotations), &mut admission, base_id.clone(), base, base_procedure,
                         ));
-                        if let Err(error) = admission.charge() {
-                            return Some(Err(error));
-                        }
-                        ir.geometry.surfaces.push(Surface::new(base_id.clone(), base_surface.geometry.clone()));
                     }
                 }
-                let (carrier, definition) = match procedure.definition {
-                    ProceduralSurfaceDefinition::LinearSweep(_) => ("extrusion_carrier", "extrusion_definition"),
-                    ProceduralSurfaceDefinition::AxisRevolution(_) => ("revolution_carrier", "revolution_definition"),
-                    ProceduralSurfaceDefinition::Offset(_) => ("offset_carrier", "offset_definition"),
-                    _ => ("rolling_ball_jet_carrier", "rolling_ball_jet_definition"),
-                };
-                admitted!(annotate(&mut annotations, &id, "e5_0d_03", u64_from_index(surface.pos), carrier, Exactness::ByteExact));
-                admitted!(annotations.derived(&id, "geometry").map(|_| ()).map_err(cadmpeg_core::CodecError::from));
-                admitted!(annotate(&mut annotations, construction, "e5_0d_03", u64_from_index(surface.pos), definition, Exactness::ByteExact));
-                admitted!(annotations.derived(construction, "definition").map(|_| ()).map_err(cadmpeg_core::CodecError::from));
-                if let Some((directrix, geometry)) = &procedure.directrix {
-                    admitted!(annotate(&mut annotations, directrix, "e5_0d_03", u64_from_index(surface.pos), "sweep_profile", Exactness::Derived));
-                    admitted!(annotations.derived(directrix, "geometry").map(|_| ()).map_err(cadmpeg_core::CodecError::from));
-                    if let Err(error) = admission.charge() {
-                        return Some(Err(error));
-                    }
-                    ir.geometry.curves.push(Curve::new(directrix.clone(), geometry.clone()));
-                }
-                if let Err(error) = admission.charge() {
-                    return Some(Err(error));
-                }
-                ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
-                    construction.clone(),
-                    procedure.definition.clone(),
-                    None,
+                admitted!(admit_e5_procedural_surface(
+                    (&mut ir, &mut annotations), &mut admission, id, surface, procedure,
                 ));
-            } else {
-                admitted!(annotate(&mut annotations, &id, "e5_0d_03", u64_from_index(surface.pos), "analytic_surface", Exactness::ByteExact));
+                continue;
             }
+            let (offset, tag, exactness) = if surface.is_unread() {
+                (None, "unread_carrier", Exactness::Inferred)
+            } else {
+                (Some(u64_from_index(surface.pos)), "analytic_surface", Exactness::ByteExact)
+            };
+            admitted!(annotate(&mut annotations, &id, "e5_0d_03", offset, tag, exactness));
             if let Err(error) = admission.charge() {
                 return Some(Err(error));
             }
@@ -342,6 +293,7 @@ pub(in crate::families) fn try_decode_e5(
             .iter()
             .flat_map(|plan| plan.vertex_tolerances.values().copied())
             .fold(0.0, f64::max);
+        let mut unused_surfaces = Vec::new();
         let topology_transferred = if let (Some(topology), Some(boundary)) = (topology, boundary) {
             admitted!(try_topology(
                 &mut admission,
@@ -349,7 +301,6 @@ pub(in crate::families) fn try_decode_e5(
                 &mut annotations,
                 &unknowns,
                 |admission, trial, trial_annotations| {
-                    let mut unused_surfaces = Vec::new();
                     if !transfer_e5_topology(
                         ctx,
                         (&mut *trial, &mut *trial_annotations),
@@ -418,7 +369,19 @@ pub(in crate::families) fn try_decode_e5(
                         .to_string(),
                 ));
             }
-            let forms = crate::families::e5::graph::uncertain_e5_forms(stream);
+            let forms = topology
+                .map(|topology| crate::families::e5::graph::uncertain_e5_forms(stream, topology))
+                .unwrap_or_default();
+            if !unused_surfaces.is_empty() {
+                losses.push(
+                    CatiaLossCode::GeometryE5SurfaceUnused
+                        .note(format!(
+                            "{} decoded E5 surfaces carry no face and no curve of the transferred result and are not in it.",
+                            unused_surfaces.len()
+                        ))
+                        .with_count(u64_from_index(unused_surfaces.len())),
+                );
+            }
             if forms.short_circle {
                 losses.push(CatiaLossCode::GeometryE5ShortCircleRemainder.note(
                     "An E5 circle pcurve uses the 56-byte numeric remainder.".to_string(),
@@ -1075,7 +1038,6 @@ fn derive_e5_vertices(
 ) -> Result<Result<Vec<Point3>, E5Unplaced>, cadmpeg_core::CodecError> {
     let tolerances = E5VertexTolerances::of(topology);
     let mut assigned = HashMap::<u32, Point3>::new();
-    let mut pending = Vec::new();
     let mut refused = HashSet::new();
     let mut face_ends = Vec::new();
     for face in topology.faces.iter().filter(|face| face.has_carrier()) {
@@ -1144,9 +1106,59 @@ fn derive_e5_vertices(
     if !refused.is_empty() {
         return Ok(Err(E5Unplaced::Faces(refused)));
     }
-    for (_, ends) in face_ends {
-        pending.extend(ends.pending);
+    // The image of a named bound places a vertex before the native end of a
+    // pcurve does: the edge can stop inside the native range.
+    let (stated, native): (Vec<_>, Vec<_>) = face_ends
+        .into_iter()
+        .flat_map(|(_, ends)| ends.pending)
+        .partition(|end| end.stated);
+    for pending in [stated, native] {
+        place_pending_ends(pending, &mut assigned, &tolerances, &mut refused);
     }
+    if !refused.is_empty() {
+        return Ok(Err(E5Unplaced::Faces(refused)));
+    }
+    let unplaced: HashSet<u32> = topology
+        .vertex_refs
+        .iter()
+        .copied()
+        .filter(|vertex| !assigned.contains_key(vertex))
+        .collect();
+    if !unplaced.is_empty() {
+        return Ok(Err(E5Unplaced::Vertices(unplaced)));
+    }
+    let mut unsettled = HashSet::new();
+    for face in topology.faces.iter().filter(|face| face.has_carrier()) {
+        let vertices = topology.face_vertices(face);
+        if !vertices.is_disjoint(&unsettled) {
+            continue;
+        }
+        let known = (&assigned, &tolerances);
+        let mut stated = crate::nurbs::LaneRefusals::new();
+        if !e5_face_meets_vertices(ctx, topology, carriers, face, known, &mut stated)? {
+            refusal.extend(stated.take_notes());
+            refused.insert(face.record_id);
+            unsettled.extend(vertices);
+        }
+    }
+    if !refused.is_empty() {
+        return Ok(Err(E5Unplaced::Faces(refused)));
+    }
+    Ok(Ok(topology
+        .vertex_refs
+        .iter()
+        .filter_map(|vertex| assigned.get(vertex).copied())
+        .collect()))
+}
+
+/// Place the free vertex of each end whose other vertex is placed. When none is
+/// left, the first stated end with two free vertices places both.
+fn place_pending_ends(
+    mut pending: Vec<LiftedEnd>,
+    assigned: &mut HashMap<u32, Point3>,
+    tolerances: &E5VertexTolerances,
+    refused: &mut HashSet<u32>,
+) {
     let mut progressed = true;
     while progressed {
         progressed = false;
@@ -1187,8 +1199,8 @@ fn derive_e5_vertices(
             };
             let points = oriented_lift_endpoints(end.points, reversed);
             if fits_derived_endpoints(
-                &assigned,
-                &tolerances,
+                assigned,
+                tolerances,
                 (end.start, points[0]),
                 (end.end, points[1]),
             ) {
@@ -1207,8 +1219,8 @@ fn derive_e5_vertices(
             if let Some(free) = free {
                 let end = pending.swap_remove(free);
                 if fits_derived_endpoints(
-                    &assigned,
-                    &tolerances,
+                    assigned,
+                    tolerances,
                     (end.start, end.points[0]),
                     (end.end, end.points[1]),
                 ) {
@@ -1221,40 +1233,6 @@ fn derive_e5_vertices(
             }
         }
     }
-    if !refused.is_empty() {
-        return Ok(Err(E5Unplaced::Faces(refused)));
-    }
-    let unplaced: HashSet<u32> = topology
-        .vertex_refs
-        .iter()
-        .copied()
-        .filter(|vertex| !assigned.contains_key(vertex))
-        .collect();
-    if !unplaced.is_empty() {
-        return Ok(Err(E5Unplaced::Vertices(unplaced)));
-    }
-    let mut unsettled = HashSet::new();
-    for face in topology.faces.iter().filter(|face| face.has_carrier()) {
-        let vertices = topology.face_vertices(face);
-        if !vertices.is_disjoint(&unsettled) {
-            continue;
-        }
-        let known = (&assigned, &tolerances);
-        let mut stated = crate::nurbs::LaneRefusals::new();
-        if !e5_face_meets_vertices(ctx, topology, carriers, face, known, &mut stated)? {
-            refusal.extend(stated.take_notes());
-            refused.insert(face.record_id);
-            unsettled.extend(vertices);
-        }
-    }
-    if !refused.is_empty() {
-        return Ok(Err(E5Unplaced::Faces(refused)));
-    }
-    Ok(Ok(topology
-        .vertex_refs
-        .iter()
-        .filter_map(|vertex| assigned.get(vertex).copied())
-        .collect()))
 }
 
 fn oriented_lift_endpoints(points: [Point3; 2], reversed: bool) -> [Point3; 2] {
@@ -2347,6 +2325,70 @@ fn e5_point_height(origin: Point3, axis: Vector3, point: Point3) -> f64 {
     (point.x - origin.x) * axis.x + (point.y - origin.y) * axis.y + (point.z - origin.z) * axis.z
 }
 
+fn admit_e5_procedural_surface(
+    (ir, annotations): (
+        &mut CadIr,
+        &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
+    ),
+    admission: &mut FamilyEntityAdmission<'_, '_>,
+    id: SurfaceId,
+    surface: &E5Surface,
+    procedure: &crate::families::e5::records::E5Procedure,
+) -> Result<(), cadmpeg_core::CodecError> {
+    let (carrier, definition) = match procedure.definition {
+        ProceduralSurfaceDefinition::LinearSweep(_) => {
+            ("extrusion_carrier", "extrusion_definition")
+        }
+        ProceduralSurfaceDefinition::AxisRevolution(_) => {
+            ("revolution_carrier", "revolution_definition")
+        }
+        ProceduralSurfaceDefinition::Offset(_) => ("offset_carrier", "offset_definition"),
+        _ => ("rolling_ball_jet_carrier", "rolling_ball_jet_definition"),
+    };
+    let Some(construction) = surface.geometry.procedural_construction() else {
+        return Ok(());
+    };
+    let offset = u64_from_index(surface.pos);
+    let exact = Exactness::ByteExact;
+    annotate(annotations, &id, "e5_0d_03", offset, carrier, exact)?;
+    annotations.derived(&id, "geometry")?;
+    annotate(
+        annotations,
+        construction,
+        "e5_0d_03",
+        offset,
+        definition,
+        exact,
+    )?;
+    annotations.derived(construction, "definition")?;
+    if let Some((directrix, geometry)) = &procedure.directrix {
+        annotate(
+            annotations,
+            directrix,
+            "e5_0d_03",
+            offset,
+            "sweep_profile",
+            Exactness::Derived,
+        )?;
+        annotations.derived(directrix, "geometry")?;
+        admission.charge()?;
+        ir.geometry
+            .curves
+            .push(Curve::new(directrix.clone(), geometry.clone()));
+    }
+    admission.charge()?;
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        procedure.definition.clone(),
+        None,
+    ));
+    admission.charge()?;
+    ir.geometry
+        .surfaces
+        .push(Surface::new(id, surface.geometry.clone()));
+    Ok(())
+}
+
 fn prune_e5_unused_surfaces(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
@@ -3237,7 +3279,7 @@ fn e5_sampled_parameter_of_point(
     let Some(seed) = best.and_then(FiniteReal::new) else {
         return Ok(None);
     };
-    let width = (native[1] - native[0]) / 64.0;
+    let width = (native[1] - native[0]) * f64::EPSILON.cbrt();
     let search = FootSearch {
         axes: [FootAxis::between(native)],
         steps: 12,
@@ -3303,13 +3345,16 @@ fn e5_surface_point(
         }
         (ProceduralSurfaceDefinition::LinearSweep(sweep), Some((_, profile))) => {
             let direction = sweep.direction().get();
-            Ok(e5_profile_point(ctx, profile, u)?
-                .and_then(|point| FinitePoint3::new(point.translated(direction, v))))
+            Ok(e5_profile_eval(ctx, profile, u, curve_point)?
+                .and_then(|point| FinitePoint3::new(point.get().translated(direction, v))))
         }
         (ProceduralSurfaceDefinition::AxisRevolution(sweep), Some((_, profile))) => {
             let turn = Turn::new(sweep.axis_direction(), u);
-            Ok(e5_profile_point(ctx, profile, v)?
-                .and_then(|point| FinitePoint3::new(turn.point(sweep.axis_origin().get(), point))))
+            Ok(
+                e5_profile_eval(ctx, profile, v, curve_point)?.and_then(|point| {
+                    FinitePoint3::new(turn.point(sweep.axis_origin().get(), point.get()))
+                }),
+            )
         }
         (ProceduralSurfaceDefinition::Offset(offset), _) => {
             let Some((_, base)) = &procedure.offset_base else {
@@ -3342,13 +3387,17 @@ fn e5_offset_point(
         Some(procedure) => match (&procedure.definition, &procedure.directrix) {
             (ProceduralSurfaceDefinition::LinearSweep(sweep), Some((_, profile))) => {
                 let dv = sweep.direction().get();
-                match (
-                    e5_profile_point(ctx, profile, u)?,
-                    e5_profile_tangent(ctx, profile, u)?,
-                ) {
-                    (Some(point), Some(du)) => Some((point.translated(dv, v), du, dv)),
-                    _ => None,
-                }
+                e5_profile_jet(ctx, profile, u)?
+                    .map(|(point, du)| (point.translated(dv, v), du, dv))
+            }
+            (ProceduralSurfaceDefinition::AxisRevolution(sweep), Some((_, profile))) => {
+                let origin = sweep.axis_origin().get();
+                let turn = Turn::new(sweep.axis_direction(), u);
+                e5_profile_jet(ctx, profile, v)?.map(|(point, tangent)| {
+                    let point = turn.point(origin, point);
+                    let du = turn.axis().cross(point.vector_from(origin));
+                    (point, du, turn.vector(tangent))
+                })
             }
             _ => None,
         },
@@ -3362,23 +3411,16 @@ fn e5_offset_point(
     Ok(FinitePoint3::new(point.translated(normal, distance)))
 }
 
-fn e5_profile_tangent(
+fn e5_profile_jet(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     profile: &CurveGeometry,
     parameter: f64,
-) -> Result<Option<Vector3>, cadmpeg_core::CodecError> {
-    let Some(solved) = profile.solved() else {
-        return Ok(None);
-    };
-    let Some(parameter) = e5_profile_parameter(solved, parameter) else {
-        return Ok(None);
-    };
-    Ok(
-        cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::curve_tangent_solved(
-            ctx, solved, parameter,
-        ))?
-        .map(cadmpeg_ir::units::FiniteVector3::get),
-    )
+) -> Result<Option<(Point3, Vector3)>, cadmpeg_core::CodecError> {
+    let point = e5_profile_eval(ctx, profile, parameter, curve_point)?;
+    let tangent = e5_profile_eval(ctx, profile, parameter, curve_tangent)?;
+    Ok(point
+        .zip(tangent)
+        .map(|(point, tangent)| (point.get(), tangent.get())))
 }
 
 /// `value` inside `range`, for a value that leaves it by rounding only.
@@ -3395,22 +3437,25 @@ fn e5_profile_parameter(profile: &SolvedCurveGeometry, parameter: f64) -> Option
     e5_within(parameter, [*knots.first()?, *knots.last()?])
 }
 
-fn e5_profile_point(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+fn e5_profile_eval<'a, 'b, T, R>(
+    ctx: &'a cadmpeg_core::decode::DecodeContext<'b>,
     profile: &CurveGeometry,
     parameter: f64,
-) -> Result<Option<Point3>, cadmpeg_core::CodecError> {
-    let Some(parameter) = profile.solved().map_or(Some(parameter), |solved| {
-        e5_profile_parameter(solved, parameter)
-    }) else {
+    eval: impl FnOnce(
+        &'a cadmpeg_core::decode::DecodeContext<'b>,
+        &CurveGeometry,
+        f64,
+    ) -> Result<T, cadmpeg_ir::eval::EvaluationFailure<R>>,
+) -> Result<Option<T>, cadmpeg_core::CodecError> {
+    let Some(parameter) = profile
+        .solved()
+        .and_then(|solved| e5_profile_parameter(solved, parameter))
+    else {
         return Ok(None);
     };
-    Ok(
-        cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-            cadmpeg_ir::eval::decode::curve_point(ctx, profile, parameter),
-        )?)?
-        .map(FinitePoint3::get),
-    )
+    Ok(cadmpeg_ir::eval::finite_or_refusal(eval(
+        ctx, profile, parameter,
+    ))?)
 }
 
 pub(super) fn e5_lift_pcurve_at(
@@ -4004,7 +4049,7 @@ fn equivalent_e5_curve_carriers(left: &CurveGeometry, right: &CurveGeometry) -> 
             let left_direction = *line_curve.direction().as_raw();
             let right_origin = line_curve_2.origin().get();
             let right_direction = *line_curve_2.direction().as_raw();
-            left_origin.distance(right_origin) <= 2e-3
+            left_origin.distance(right_origin) <= E5_ENDPOINT_MATCH_TOLERANCE
                 && left_direction.dot(right_direction) >= 1.0 - EPS_E5_DECODE_GEOMETRY
         }
         (
@@ -4019,8 +4064,8 @@ fn equivalent_e5_curve_carriers(left: &CurveGeometry, right: &CurveGeometry) -> 
             let right_axis = circle_curve_2.frame().axis().as_raw();
             let right_ref_direction = circle_curve_2.frame().reference().as_raw();
             let right_radius = circle_curve_2.radius().get();
-            (left_center).distance(right_center) <= 2e-3
-                && (left_radius - right_radius).abs() <= 2e-3
+            (left_center).distance(right_center) <= E5_ENDPOINT_MATCH_TOLERANCE
+                && (left_radius - right_radius).abs() <= E5_ENDPOINT_MATCH_TOLERANCE
                 && (*left_axis).dot(*right_axis) >= 1.0 - EPS_E5_DECODE_GEOMETRY
                 && (*left_ref_direction).dot(*right_ref_direction) >= 1.0 - EPS_E5_DECODE_GEOMETRY
         }

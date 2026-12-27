@@ -9,6 +9,7 @@ use super::super::frames::DesignRecords;
 use crate::metastream::RecordIndexEntry;
 use crate::writer::generate::metastream::{GeneratedMetaStream, SegmentHeader};
 use crate::writer::generate::presentation::{dynamic_class_tag, GeneratedDesignRegistry, TypeRow};
+use crate::writer::generate::records::primary_record;
 use cadmpeg_f3d_native::records::references::DesignClassTag;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -122,16 +123,13 @@ impl TypeTable {
         if let Some(bulk) = bulk {
             let start = out.bytes.len();
             for record in bulk.primary_records {
-                let index = u32::try_from(record.entity_id).map_err(|_| {
-                    CodecError::NotImplemented("Design record index exceeds u32".into())
-                })?;
                 let offset = usize::try_from(record.bulk_offset)
                     .ok()
                     .and_then(|offset| start.checked_add(offset))
                     .ok_or_else(|| {
                         CodecError::NotImplemented("Design record offset exceeds usize".into())
                     })?;
-                out.primaries.push((index, offset));
+                out.primaries.push((record.entity_id, offset));
             }
             out.bytes.extend(bulk.bytes);
         }
@@ -190,26 +188,19 @@ impl Segment<'_> {
             },
             types: &self.table.registry.types,
             named: &self.named,
-            primary: &index(&self.records.primaries)?,
-            secondary: &index(&self.records.secondaries)?,
+            primary: &index(&self.records.primaries),
+            secondary: &index(&self.records.secondaries),
             next_entity: self.next_entity,
         }
         .encode()
     }
 }
 
-fn index(records: &[(u32, usize)]) -> Result<Vec<RecordIndexEntry>, CodecError> {
+fn index(records: &[(impl Into<u64> + Copy, usize)]) -> Vec<RecordIndexEntry> {
     let mut entries = records
         .iter()
-        .map(|&(id, offset)| {
-            Ok(RecordIndexEntry {
-                entity_id: u64::from(id),
-                bulk_offset: u64::try_from(offset).map_err(|_| {
-                    CodecError::NotImplemented("Design record offset exceeds u64".into())
-                })?,
-            })
-        })
-        .collect::<Result<Vec<_>, CodecError>>()?;
+        .map(|&(id, offset)| primary_record(id.into(), offset))
+        .collect::<Vec<_>>();
     entries.sort_by_key(|entry| entry.bulk_offset);
-    Ok(entries)
+    entries
 }

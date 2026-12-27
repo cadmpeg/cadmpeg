@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::changed_regions;
+use super::super::{PlaneFrame, Sampled};
+use super::{changed_regions, Change};
 use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
-use crate::design::geometry::ProfileGeometryWork;
+use crate::design::geometry::{AtomicSketchRegion, ProfileGeometryWork};
 use crate::design::profile_select::ScopedExtrudeProfileResolution;
-use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::profiles::{PlanarProfileRef, SketchProfileBoundaryUse, SketchProfileRegion};
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use crate::design::test_support::empty_sketch;
 use crate::test_support::extrusion::{distance, travel};
-use crate::test_support::history::{delta_state, history};
+use crate::test_support::history::{delta_state, history, plane_faces};
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCurveAxis, AsmHistoricalEdge,
-    AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane, AsmHistoricalPoint,
-    AsmHistoricalRelation, AsmHistoricalTopology,
+    AsmHistoricalEntityDelta, AsmHistoricalOptionalCarrierBinding, AsmHistoricalPlane,
+    AsmHistoricalPoint, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::feature::extrude::DesignExtrudeOperation;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::{Point2, Point3};
 use std::collections::BTreeSet;
 
@@ -155,24 +157,32 @@ fn sketch() -> Sketch {
 
 /// Three unit cells side by side.
 fn cells() -> Vec<SketchEntity> {
-    let sketch = sketch();
-    [
+    lines(&[
         ("bottom", (0.0, 0.0), (3.0, 0.0)),
         ("right", (3.0, 0.0), (3.0, 1.0)),
         ("top", (3.0, 1.0), (0.0, 1.0)),
         ("left", (0.0, 1.0), (0.0, 0.0)),
         ("first", (1.0, 0.0), (1.0, 1.0)),
         ("second", (2.0, 0.0), (2.0, 1.0)),
-    ]
-    .iter()
-    .map(|(name, start, end)| {
-        SketchEntity::new(
-            SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
-            sketch.id.clone(),
-            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
-        )
-    })
-    .collect()
+    ])
+}
+
+/// The name, the start, and the end of a line.
+type Line<'a> = (&'a str, (f64, f64), (f64, f64));
+
+fn lines(lines: &[Line<'_>]) -> Vec<SketchEntity> {
+    let sketch = sketch();
+    lines
+        .iter()
+        .map(|(name, start, end)| {
+            SketchEntity::new(
+                SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
+                sketch.id.clone(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
+            )
+        })
+        .collect()
 }
 
 /// The names of the curves around each picked region.
@@ -194,9 +204,37 @@ fn picked_by(
 }
 
 fn picked_between(
-    [before, after]: [AsmHistoricalTopology; 2],
+    states: [AsmHistoricalTopology; 2],
     travel: &ExtrudeTravel,
 ) -> Option<Vec<BTreeSet<String>>> {
+    Some(
+        picked_regions(&cells(), states, travel)?
+            .iter()
+            .map(|region| {
+                let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
+                    panic!("trimmed region");
+                };
+                names(outer_boundary)
+            })
+            .collect(),
+    )
+}
+
+fn names(boundary: &[SketchProfileBoundaryUse]) -> BTreeSet<String> {
+    boundary
+        .iter()
+        .map(|use_| {
+            let id = use_.entity.as_str();
+            id[id.rfind('#').unwrap() + 1..].to_owned()
+        })
+        .collect()
+}
+
+fn picked_regions(
+    entities: &[SketchEntity],
+    [before, after]: [AsmHistoricalTopology; 2],
+    travel: &ExtrudeTravel,
+) -> Option<Vec<SketchProfileRegion>> {
     let states = [(2, after), (1, before)]
         .into_iter()
         .map(|(state, topology)| {
@@ -218,13 +256,12 @@ fn picked_between(
         false,
         states,
     );
-    let entities = cells();
     let shown = crate::test_support::with_decode_context(|ctx| {
         let work = ProfileGeometryWork::new();
         changed_regions(
             &sketch(),
             ScopedExtrudeProfileResolution {
-                entities: &entities,
+                entities,
                 spatial_entities: &[],
                 histories: std::slice::from_ref(&history),
                 linear_tolerance: TOLERANCE,
@@ -240,24 +277,7 @@ fn picked_between(
     let PlanarProfileRef::SketchRegions { regions, .. } = shown else {
         panic!("sketch regions");
     };
-    Some(
-        regions
-            .as_slice()
-            .iter()
-            .map(|region| {
-                let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
-                    panic!("trimmed region");
-                };
-                outer_boundary
-                    .iter()
-                    .map(|use_| {
-                        let id = use_.entity.as_str();
-                        id[id.rfind('#').unwrap() + 1..].to_owned()
-                    })
-                    .collect()
-            })
-            .collect(),
-    )
+    Some(regions.as_slice().to_vec())
 }
 
 fn middle_cell() -> Vec<BTreeSet<String>> {
@@ -321,6 +341,73 @@ fn a_new_body_shows_its_region() {
         ),
         Some(middle_cell())
     );
+}
+
+/// A new body with a square hole, over a rectangle that holds the square.
+fn picked_around_a_hole(divided: bool) -> Option<Vec<SketchProfileRegion>> {
+    let mut entities = lines(&[
+        ("bottom", (0.0, 0.0), (6.0, 0.0)),
+        ("right", (6.0, 0.0), (6.0, 6.0)),
+        ("top", (6.0, 6.0), (0.0, 6.0)),
+        ("left", (0.0, 6.0), (0.0, 0.0)),
+        ("inner-bottom", (2.0, 2.0), (4.0, 2.0)),
+        ("inner-right", (4.0, 2.0), (4.0, 4.0)),
+        ("inner-top", (4.0, 4.0), (2.0, 4.0)),
+        ("inner-left", (2.0, 4.0), (2.0, 2.0)),
+    ]);
+    if divided {
+        entities.extend(lines(&[("divider", (3.0, 2.0), (3.0, 4.0))]));
+    }
+    let outer = vec![(0.0, 0.0), (6.0, 0.0), (6.0, 6.0), (0.0, 6.0)];
+    let hole = vec![(2.0, 2.0), (2.0, 4.0), (4.0, 4.0), (4.0, 2.0)];
+    let mut after = plane_faces(&[
+        (11, 0.0, vec![outer.clone(), hole.clone()]),
+        (12, 1.0, vec![outer, hole]),
+    ]);
+    let relation = |owner_ref, member_refs| AsmHistoricalRelation {
+        owner_ref,
+        member_refs,
+    };
+    after.bodies = vec![BODY].into();
+    after.regions = vec![REGION].into();
+    after.shells = vec![SHELL].into();
+    after.body_regions = vec![relation(BODY, vec![REGION])].into();
+    after.region_shells = vec![relation(REGION, vec![SHELL])].into();
+    after.shell_faces = vec![relation(SHELL, vec![11, 12])].into();
+    let through = travel(
+        DesignExtrudeOperation::NewBody,
+        TravelSides::One(TravelEnd::ThroughAll),
+    );
+    picked_regions(&entities, [body(&[]), after], &through)
+}
+
+#[test]
+fn a_new_body_with_a_hole_shows_its_region_with_the_whole_hole() {
+    for divided in [false, true] {
+        let regions = picked_around_a_hole(divided).expect("one region");
+        let [SketchProfileRegion::Trimmed {
+            outer_boundary,
+            hole_boundaries,
+        }] = regions.as_slice()
+        else {
+            panic!("one trimmed region: {regions:?}");
+        };
+        assert_eq!(
+            names(outer_boundary),
+            ["bottom", "left", "right", "top"].map(str::to_owned).into()
+        );
+        let [hole] = hole_boundaries.as_slice() else {
+            panic!("one hole: {hole_boundaries:?}");
+        };
+        assert_eq!(
+            names(hole),
+            ["inner-bottom", "inner-left", "inner-right", "inner-top"]
+                .map(str::to_owned)
+                .into()
+        );
+        // The lines of the hole run counterclockwise and the hole clockwise.
+        assert!(hole.iter().all(|use_| use_.reversed));
+    }
 }
 
 #[test]
@@ -461,4 +548,79 @@ fn a_join_that_copies_another_target_body_shows_no_region() {
     assert_eq!(shown(lower, DesignExtrudeOperation::Join), Some(2));
     assert_eq!(shown(beside, DesignExtrudeOperation::Join), Some(2));
     assert_eq!(shown(whole, DesignExtrudeOperation::NewBody), Some(2));
+}
+
+/// Whether a Cut under two unit cells picks both when its new wall ends within
+/// their shared edge, which the second cell traces against the first one when
+/// `opposite`.
+fn picks_beside_a_wall_on_the_shared_edge(opposite: bool) -> bool {
+    let ring = |low: f64| {
+        let high = low + 1.0;
+        [(low, 0.0), (high, 0.0), (high, 1.0), (low, 1.0)].map(|(u, v)| Point2::new(u, v))
+    };
+    let [first, second] = [ring(0.0), ring(1.0)];
+    let mut entities = Vec::new();
+    let mut side = |start: Point2, end: Point2| {
+        let id = format!("synthetic:test:curve#side-{}", entities.len());
+        let entity = SketchEntity::new(
+            SketchEntityId::mint(id).unwrap(),
+            sketch().id,
+            SketchGeometry::line(start, end).unwrap(),
+        );
+        let use_ = SketchProfileBoundaryUse {
+            entity: entity.id().clone(),
+            parameter_range: DirectedParameterRange::new([0.0, 1.0]).unwrap(),
+            reversed: false,
+        };
+        entities.push(entity);
+        use_
+    };
+    let shared = side(first[1], first[2]);
+    let left = [(0, 1), (2, 3), (3, 0)].map(|(from, to)| side(first[from], first[to]));
+    let right = [(0, 1), (1, 2), (2, 3)].map(|(from, to)| side(second[from], second[to]));
+    let region = |sides: [SketchProfileBoundaryUse; 3], reversed, ring: [Point2; 4]| {
+        let shared = SketchProfileBoundaryUse {
+            reversed,
+            ..shared.clone()
+        };
+        AtomicSketchRegion {
+            boundary: sides.into_iter().chain([shared]).collect(),
+            polyline: ring.to_vec(),
+            holes: Some(Vec::new()),
+            island_absence_assumed: false,
+        }
+    };
+    let regions = [region(left, false, first), region(right, opposite, second)];
+    let sampled = [0.5, 1.5].map(|u| Point2::new(u, 0.5));
+    let sampled: Vec<Sampled<'_>> = regions
+        .iter()
+        .zip(sampled)
+        .map(|(region, point)| Sampled {
+            region,
+            point: Some(point),
+            nested: Vec::new(),
+        })
+        .collect();
+    let before = body(&[block(10, [0.0, 2.0], -1.0, 2.0)]);
+    let after = body(&[Block {
+        depth: 0.4,
+        ..block(11, [1.0, 2.0], -1.0, 0.5)
+    }]);
+    let faces = AsmHistoricalEntityDelta {
+        inserted: after.faces.to_vec(),
+        deleted: before.faces.to_vec(),
+        updated: Vec::new(),
+    };
+    let frame = PlaneFrame::of_sketch(&sketch());
+    let change = Change::of(&frame, [&before, &after], &faces, false, TOLERANCE).unwrap();
+    let cut = DesignExtrudeOperation::Cut;
+    let through = travel(cut, TravelSides::One(TravelEnd::ThroughAll));
+    let work = ProfileGeometryWork::new();
+    super::picked(&change, &through, &sampled, &entities, &work, TOLERANCE).is_some()
+}
+
+#[test]
+fn a_shared_edge_leaves_the_outline_only_when_its_uses_run_in_opposite_directions() {
+    assert!(picks_beside_a_wall_on_the_shared_edge(false));
+    assert!(!picks_beside_a_wall_on_the_shared_edge(true));
 }

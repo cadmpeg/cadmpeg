@@ -5,7 +5,7 @@
 use super::construction::{
     kinds, AnyConstruction, Construction, ConstructionInput, InputReference,
 };
-use super::dimension::{Dimension, ParameterRef};
+use super::dimension::Dimension;
 use super::expr::{Expression, ExpressionToken, Neutral, Node};
 use super::names::CodecId;
 use super::options::NativeOption;
@@ -131,12 +131,12 @@ rewrite_record_identity!(Construction<kinds::Axis>, []; {inputs, after, solution
 rewrite_record_identity!(Construction<kinds::Plane>, []; {inputs, after, solution, mode, resolved, resolved_in});
 rewrite_record_identity!(Construction<kinds::Frame>, []; {inputs, after, solution, mode, resolved, resolved_in});
 rewrite_record_identity!(Construction<kinds::Curve>, []; {inputs, after, solution, mode, resolved, resolved_in});
-rewrite_enum_identity!(NativeOption, []; {Bool(value), Integer(value), Real(value), Length(value), Angle(value), Text(value), Blank(value), Selection(value), OrderedSelection(value), Point(value), Vector(value), Frame(value), List(value)});
+rewrite_enum_identity!(NativeOption, []; {Bool(value), Integer(value), Real(value), Length(value), Angle(value), Area(value), Text(value), Blank(value), Selection(value), OrderedSelection(value), Point(value), Vector(value), Frame(value), List(value)});
 
-/// The parameter references of an expression: the `Reference` leaves of its
-/// tree, walked on a work stack since a tree is deeper than the ceiling that
-/// admits it, and the `Reference` tokens of its source text. A measure's
-/// selection is design content, which has no identity rewrite.
+/// The parameter references and measure-selection identities of an expression:
+/// the `Reference` and `Measure` leaves of its tree, walked on a work stack
+/// since a tree is deeper than the ceiling that admits it, and the `Reference`
+/// tokens of its source text.
 impl RewriteIdentities for Expression {
     fn visit_identity_references(
         &self,
@@ -147,8 +147,16 @@ impl RewriteIdentities for Expression {
             Self::Neutral(Neutral(root)) => {
                 let mut pending = vec![root];
                 while let Some(node) = pending.pop() {
-                    if let Node::Reference(reference) = node {
-                        reference.visit_identity_references(ctx, visitor)?;
+                    match node {
+                        Node::Reference(reference) => {
+                            reference.visit_identity_references(ctx, visitor)?;
+                        }
+                        Node::Measure(measure) => {
+                            if let super::expr::MeasureTarget::Selection(selection) = &measure.of {
+                                selection.visit_identity_references(ctx, visitor)?;
+                            }
+                        }
+                        _ => {}
                     }
                     pending.extend(node.operands());
                 }
@@ -170,16 +178,22 @@ impl RewriteIdentities for Expression {
         ctx: &DecodeContext<'_>,
         map: &mut IdentityMap<'_>,
     ) -> Result<Self, CodecError> {
-        let mut rewrite = |reference: &mut ParameterRef| -> Result<(), CodecError> {
-            *reference = reference.clone().rewrite_identities(ctx, map)?;
-            Ok(())
-        };
         match &mut self {
             Self::Neutral(Neutral(root)) => {
                 let mut pending = vec![root];
                 while let Some(node) = pending.pop() {
-                    if let Node::Reference(reference) = node {
-                        rewrite(reference)?;
+                    match node {
+                        Node::Reference(reference) => {
+                            *reference = reference.clone().rewrite_identities(ctx, map)?;
+                        }
+                        Node::Measure(measure) => {
+                            if let super::expr::MeasureTarget::Selection(selection) =
+                                &mut measure.of
+                            {
+                                *selection = selection.clone().rewrite_identities(ctx, map)?;
+                            }
+                        }
+                        _ => {}
                     }
                     pending.extend(node.operands_mut());
                 }
@@ -191,10 +205,12 @@ impl RewriteIdentities for Expression {
             } => {
                 for token in tokens {
                     if let ExpressionToken::Reference(reference) = token {
-                        rewrite(reference)?;
+                        *reference = reference.clone().rewrite_identities(ctx, map)?;
                     }
                 }
-                unplaced.iter_mut().try_for_each(rewrite)?;
+                for reference in unplaced {
+                    *reference = reference.clone().rewrite_identities(ctx, map)?;
+                }
             }
         }
         Ok(self)
@@ -330,6 +346,7 @@ impl crate::one_zero::OneZero for NativeOption {
                 Self::Real(value) => value.one_zero(),
                 Self::Length(value) => value.one_zero(),
                 Self::Angle(value) => value.one_zero(),
+                Self::Area(value) => value.one_zero(),
                 Self::Text(value) => value.one_zero(),
                 Self::Blank(value) => value.one_zero(),
                 Self::Selection(value) => value.one_zero(),
@@ -403,5 +420,57 @@ where
                 AnyConstruction::Curve(value) => one_zero_construction_fields(value, &mut pending),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::design::expr::{Measure, MeasureKind, MeasureTarget, Neutral, Node};
+    use crate::design::ids::FeatureId;
+    use crate::design::selection::{Anchor, PickTarget, Picked, Selection};
+
+    #[test]
+    fn expression_rewrites_and_visits_measure_selection_identities() {
+        let old = FeatureId::mint("test:design:feature#old").unwrap();
+        let new = FeatureId::mint("test:design:feature#new").unwrap();
+        let expr: Expression = Expression::Neutral(Neutral(Node::Measure(Box::new(Measure::new(
+            MeasureKind::Length,
+            MeasureTarget::Selection(Selection::one(
+                Anchor::Current,
+                Picked::new(PickTarget::Feature(old.clone())),
+            )),
+        )))));
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        let mut visited = Vec::new();
+        expr.visit_identity_references(&ctx, &mut |id| {
+            visited.push(id.to_owned());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(visited, vec![old.as_str().to_owned()]);
+
+        let mut map = IdentityMap::new(|id: &str| {
+            Ok(if id == old.as_str() {
+                new.as_str().to_owned()
+            } else {
+                id.to_owned()
+            })
+        });
+        let rewritten = expr.rewrite_identities(&ctx, &mut map).unwrap();
+        drop(map);
+        let Expression::Neutral(Neutral(ref root)) = rewritten else {
+            panic!("expected Neutral expression");
+        };
+        let Node::Measure(measure) = root else {
+            panic!("expected Measure node");
+        };
+        let MeasureTarget::Selection(selection) = &measure.of else {
+            panic!("expected Selection target");
+        };
+        let crate::design::selection::Picks::Named(picks) = &selection.picks else {
+            panic!("expected Named picks");
+        };
+        assert_eq!(picks.as_slice()[0].target, PickTarget::Feature(new));
     }
 }

@@ -57,8 +57,8 @@ use cadmpeg_ir::design::feature::{
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    BlockInstance, DefiningRole, EntityDefinition, EntityForm, EntityRole, Operand, Planar,
-    PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity, SketchPlane,
+    BlockInstance, DefiningRole, Derivation, EntityDefinition, EntityForm, EntityRole, Operand,
+    Planar, PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity, SketchPlane,
     SketchRelation, SketchSolve,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
@@ -76,6 +76,7 @@ use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::FinitePoint2;
 
+use super::ops::outside::{Place, Row};
 use super::parameters::Entries;
 use super::profile_check;
 
@@ -98,6 +99,7 @@ use records::{first, Records};
 use relations::{native_name, native_options, Minted, Relations};
 
 use crate::design_read::nodes::{Node, Profile, Role};
+use crate::design_read::relations::{RowPlace, SketchConstraint as RelationRecord};
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
 use crate::design_read::spatial_sketches;
 use crate::frame::Frame;
@@ -138,6 +140,14 @@ pub(super) struct Sketches {
     pub(super) ambiguous: Vec<points::AmbiguousText>,
     pub(super) single_point: Vec<SketchConstraintId>,
     pub(super) not_applied: Vec<SketchConstraintId>,
+    /// The rows with an operand outside their sketch.
+    pub(super) rows: Vec<super::ops::outside::Row>,
+    /// The entities that are projections of model geometry.
+    pub(super) derived: Vec<(SketchEntityId, Derivation)>,
+    /// The rows that the definition of a derived entity states.
+    pub(super) projection_rows: Vec<SketchConstraintId>,
+    /// The rows with an operand outside their sketch that has no name in the design.
+    pub(super) unnamed_references: Vec<SketchConstraintId>,
     pub(super) native_relations: Vec<SketchConstraintId>,
     pub(super) helpers: Helpers,
     pub(super) repeated: Vec<Repeated>,
@@ -851,7 +861,20 @@ fn restate(
         .iter()
         .map(|constraint| constraint.definition.kind().stated())
         .collect::<Vec<_>>();
-    let named = stated.iter().flat_map(|(_, stated)| stated.places());
+    let row = |constraint: &RelationRecord| context.records.row(&constraint.id);
+    let own = relations
+        .iter()
+        .copied()
+        .filter_map(row)
+        .flat_map(|row| &row.operands)
+        .filter_map(|(_, place)| match place {
+            RowPlace::Own(locus) => Some(locus.place()),
+            RowPlace::Outside(_) => None,
+        });
+    let named = stated
+        .iter()
+        .flat_map(|(_, stated)| stated.places())
+        .chain(own);
     let (points, ambiguous) = curve_points(context.ctx, &stored, named, context.linear)?;
     out.ambiguous.extend(ambiguous);
     for ((entity, form), reading) in entities
@@ -938,6 +961,26 @@ fn restate(
         at: &at,
     };
     for (constraint, (name, stated)) in relations.iter().zip(&stated) {
+        if let Some(row) = row(constraint) {
+            let operands = row.operands.iter().map(|(kind, place)| {
+                let place = match place {
+                    RowPlace::Own(locus) => Place::Own(match locus.place() {
+                        (entity, None) => entity.clone(),
+                        (curve, Some(point)) => points.at(curve, point)?.0.clone(),
+                    }),
+                    RowPlace::Outside(projection) => Place::Outside(projection.clone()),
+                };
+                Some((*kind, place))
+            });
+            if let Some(operands) = operands.collect::<Option<Vec<_>>>() {
+                out.rows.push(Row {
+                    relation: constraint.id.clone(),
+                    owner: owner.clone(),
+                    code: row.code,
+                    operands,
+                });
+            }
+        }
         let (statement, binding, unbound) = held.relation(constraint, (name, stated), &minted);
         if statement == Statement::OnePoint {
             out.single_point.push(constraint.id.clone());
@@ -1118,6 +1161,58 @@ fn restate(
     );
     out.constraints.extend(constraints);
     Ok(())
+}
+
+impl Sketches {
+    /// State the relations of the rows that name entities outside their sketch in place of the
+    /// native ones, and leave out the rows that state a projection.
+    pub(super) fn state_rows(&mut self, stated: super::ops::outside::Stated) {
+        let mut relations = stated.relations.into_iter().collect::<HashMap<_, _>>();
+        let projected = stated.derived.iter();
+        let projected = projected.map(|(row, ..)| row).collect::<HashSet<_>>();
+        self.native_relations
+            .retain(|row| !relations.contains_key(row) && !projected.contains(row));
+        let constraints = std::mem::take(&mut self.constraints);
+        for constraint in constraints {
+            if projected.contains(&constraint.id) {
+                continue;
+            }
+            match relations.remove(&constraint.id) {
+                Some(statement) => self.constraints.extend(statement.constraints(
+                    constraint.id,
+                    &constraint.sketch,
+                    NativeOptions::new(),
+                    constraint.native_ref.as_ref(),
+                )),
+                None => self.constraints.push(constraint),
+            }
+        }
+        self.unnamed_references = stated.unnamed;
+        let rows = stated.derived.iter().map(|(row, ..)| row.clone());
+        self.projection_rows = rows.collect();
+        self.derived = stated
+            .derived
+            .into_iter()
+            .map(|(_, entity, derivation)| (entity, derivation))
+            .collect();
+    }
+
+    /// Define each entity that a projection of model geometry places by that projection.
+    pub(super) fn derive_entities(&mut self) {
+        let derived = std::mem::take(&mut self.derived);
+        let mut derived = derived.into_iter().collect::<HashMap<_, _>>();
+        for entity in &mut self.entities {
+            let EntityDefinition::Free(curve) = &entity.definition else {
+                continue;
+            };
+            if let Some(derivation) = derived.remove(&entity.id) {
+                entity.definition = EntityDefinition::Defined {
+                    form: Box::new(EntityForm::Derived(Box::new(derivation))),
+                    solved: Some(curve.clone()),
+                };
+            }
+        }
+    }
 }
 
 fn entity_kind(geometry: &sketches::SketchGeometry) -> &str {

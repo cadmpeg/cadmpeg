@@ -828,7 +828,9 @@ pub(super) fn project(
                     )));
                 }
             } else if let Some(positions) = &scope.captured_positions {
-                let stated = super::captured_positions::state(ctx, scope, positions);
+                let stated = super::captured_positions::state(ctx, scope, positions, |id| {
+                    read.path(id, feature.component.as_ref())
+                });
                 if stated.options.is_none() || silent {
                     losses.push(
                         F3dLossCode::FeatureNativeValueOmitted
@@ -1179,23 +1181,29 @@ pub(super) fn offset_join(rounded: bool) -> OffsetJoin {
     }
 }
 
+/// The Boolean of a result operation. A new body has none.
+pub(super) fn boolean_op(operation: DesignExtrudeOperation) -> Option<BooleanOp> {
+    match operation {
+        DesignExtrudeOperation::Join => Some(BooleanOp::Join),
+        DesignExtrudeOperation::Cut => Some(BooleanOp::Cut),
+        DesignExtrudeOperation::Intersect => Some(BooleanOp::Intersect),
+        DesignExtrudeOperation::NewBody => None,
+    }
+}
+
 pub(super) fn output(
     operation: DesignExtrudeOperation,
     body: Option<BodyForm>,
     targets: Targets,
 ) -> SolidOutput {
-    let op = match operation {
-        DesignExtrudeOperation::Join => Some(BooleanOp::Join),
-        DesignExtrudeOperation::Cut => Some(BooleanOp::Cut),
-        DesignExtrudeOperation::Intersect => Some(BooleanOp::Intersect),
-        DesignExtrudeOperation::NewBody => None,
-    };
     SolidOutput {
         body,
-        boolean: Some(op.map_or(Boolean::NewBody, |op| Boolean::Apply {
-            op,
-            targets: Some(targets),
-        })),
+        boolean: Some(
+            boolean_op(operation).map_or(Boolean::NewBody, |op| Boolean::Apply {
+                op,
+                targets: Some(targets),
+            }),
+        ),
         ..SolidOutput::new()
     }
 }

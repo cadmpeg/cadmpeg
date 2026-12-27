@@ -21,7 +21,7 @@ fn an_unfold_states_its_stationary_face_and_both_faces_of_each_bend() {
         ),
     ] {
         let result = super::corpus_decode(bytes);
-        let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+        let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
         assert!(validation.is_ok(), "{validation:#?}");
         let ir = wire(result.ir());
         let sheet = operation(feature(&ir, "Unfold1"), "sheet_metal");

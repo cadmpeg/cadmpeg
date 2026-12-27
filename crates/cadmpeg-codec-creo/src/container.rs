@@ -22,6 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::bytes::find_from as find;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::units::Quantity;
 
 use crate::assembly;
 use crate::compress::{expand_lzw_section, SectionExpansionLoss, UNIX_COMPRESS_MAGIC};
@@ -342,7 +343,7 @@ pub(crate) struct PrimitiveScan {
     pub(crate) double_xar_tables: Vec<ModelDoubleXarTable>,
     pub(crate) scalar_arrays: Vec<PrimitiveScalarArray>,
     pub(crate) triangle_strips: Vec<PrimitiveTriangleStrip>,
-    pub(crate) conflicting_triangle_strip_representation_count: usize,
+    pub(crate) conflicting_triangle_strips: Vec<usize>,
 }
 
 pub(crate) struct ReferenceScan {
@@ -388,6 +389,7 @@ impl SurfaceScan {
 }
 
 pub(crate) struct PlaneScan {
+    pub(crate) nonvisible_frames: Vec<crate::datum::plane_frames::StoredPlane>,
     pub(crate) datum_boundary_planes: Vec<crate::datum::boundary_planes::BoundaryPlane>,
     pub(crate) local_systems: Vec<PlaneLocalSystem>,
     pub(crate) cross_section_local_systems: Vec<PlaneLocalSystem>,
@@ -427,6 +429,11 @@ pub(crate) struct CurveScan {
 }
 
 impl CurveScan {
+    /// The only visible topology row with `id`; an id on two rows names neither.
+    pub(crate) fn topology_row(&self, id: u32) -> Option<&CurveTopologyRow> {
+        crate::uniqueness::exactly_one(self.topology_rows.iter().filter(|row| row.id == id))
+    }
+
     pub(crate) fn joined_topology_rows(&self) -> impl Iterator<Item = &CurveTopologyRow> {
         self.topology_rows
             .iter()
@@ -592,10 +599,7 @@ fn scan_sections(data: &[u8], body_start: usize) -> Result<Vec<ScannedSection<'_
         };
         let name_bytes = &data[name_start..nl];
         i = nl;
-        if !name_bytes.iter().all(|&b| is_name_byte(b))
-            || name_bytes.len() < 2
-            || !name_bytes.iter().any(u8::is_ascii_alphanumeric)
-        {
+        if !is_section_name(name_bytes) {
             continue;
         }
         let name = std::str::from_utf8(name_bytes)
@@ -874,10 +878,7 @@ fn legacy_directory_rows(data: &[u8], banner_offset: usize) -> Vec<DirectoryRow>
         {
             continue;
         }
-        if raw_name.len() < 2
-            || !raw_name.bytes().all(is_name_byte)
-            || !raw_name.bytes().any(|byte| byte.is_ascii_alphanumeric())
-        {
+        if !is_section_name(raw_name.as_bytes()) {
             continue;
         }
         let (Ok(relative_offset), Ok(length)) = (
@@ -995,8 +996,12 @@ fn toc_listed_names(toc: &[u8]) -> BTreeSet<&[u8]> {
     names
 }
 
-fn is_name_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'.' | b'-' | b'#')
+fn is_section_name(name: &[u8]) -> bool {
+    name.len() >= 2
+        && name.iter().any(u8::is_ascii_alphanumeric)
+        && name.iter().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b':' | b'.' | b'-' | b'#')
+        })
 }
 
 const DEPDB_ROOT_RECORD: &[u8] = b"\xe0\x00p_dep_db\0\xe3";
@@ -1235,18 +1240,6 @@ enum BinaryUnitSelection {
     Selected(legacy::PrincipalUnitSystem),
     Unsupported,
     Conflicting,
-}
-
-fn unit_length_name_mm(name: &str) -> Option<f64> {
-    Some(match name.to_ascii_lowercase().as_str() {
-        "mm" => 1.0,
-        "cm" => 10.0,
-        "m" => 1000.0,
-        "in" | "inch" => 25.4,
-        "ft" | "foot" => 304.8,
-        "um" | "micron" => 0.001,
-        _ => return None,
-    })
 }
 
 fn unit_system_from_length_scale_mm(
@@ -1933,8 +1926,8 @@ fn datum_planes(
     collect_section_records_result(
         datum_sections(),
         |bytes| {
-            let mut planes = datum::planes(bytes);
-            if let Some(plane) = datum::named_plane(bytes) {
+            let mut planes = datum::planes(bytes, losses);
+            if let Some(plane) = datum::named_plane(bytes, losses) {
                 planes.push(plane);
             }
             Ok(planes)
@@ -2822,7 +2815,10 @@ pub(crate) fn scan_bytes<'a>(
         .iter()
         .find(|section| section.name.contains("UnitSystemDef_L03"))
         .and_then(|section| crate::double_xar::unit_length_name(&section.data));
-    let unit_heap_name_mm = unit_heap_name.as_deref().and_then(unit_length_name_mm);
+    let unit_heap_name_mm = unit_heap_name.as_deref().and_then(|name| {
+        let (millimetres, quantity) = curve::neutral_unit(name)?.canonical();
+        (quantity == Quantity::LENGTH).then_some(millimetres)
+    });
     let unit_heap_scale_metres = primitives
         .double_xar_tables
         .iter()
@@ -3263,7 +3259,7 @@ pub(crate) fn scan_bytes<'a>(
     let vertex_orbits = topology::vertex_orbits(&half_edges)?;
     let mut face_components = topology::face_components(&curve_topology_rows)?;
     topology::extend_component_curves(&mut face_components, &joined_topology_rows);
-    let datum_planes = datum_planes(sections, &mut local_work_cap_losses)?;
+    let mut datum_planes = datum_planes(sections, &mut local_work_cap_losses)?;
     let feature_operation_states = feature_operation_states(sections)?;
     let model_dimensions = model_dimensions(sections)?;
     let feature_operations = feature::operations::project_states(&feature_operation_states);
@@ -3308,6 +3304,12 @@ pub(crate) fn scan_bytes<'a>(
     let surface_merge_replay_affected_ids =
         feature::rows::surface_merge_replay_affected_ids(&feature_rows, &feature_affected_ids)?;
     let feature_loop_restore_directions = feature::rows::loop_restore_directions(&feature_rows);
+    let mut nonvisible_plane_frames = collect_section_records_result(
+        nonvisible_geometry_sections.iter(),
+        |bytes| Ok(datum::plane_frames::scan(bytes, &mut local_work_cap_losses)),
+        |plane, base| plane.row.offset += base,
+        |plane| plane.row.offset,
+    )?;
     let nonvisible_plane_envelopes = plane_envelopes_for_section_rows(
         ctx,
         nonvisible_geometry_sections.iter(),
@@ -3350,6 +3352,41 @@ pub(crate) fn scan_bytes<'a>(
             &feature_operations,
             &section_owner_ranges,
         ));
+    let mut agrees = |feature_id, id, offset, frame| {
+        if !feature_rows.iter().any(|row| {
+            row.feature_id == feature_id
+                && row.root_schema_class == Some(feature::schema::SchemaClass::DatumPlane)
+        }) {
+            return true;
+        }
+        let agrees = feature_definitions
+            .iter()
+            .filter(|definition| definition.identity.owner_feature_id() == Some(feature_id))
+            .filter_map(placement::unique_complete_local_system)
+            .all(|values| datum::plane_frames::definition_agrees(frame, values.get()));
+        if !agrees {
+            datum::plane_frames::note(
+                &mut local_work_cap_losses,
+                id,
+                offset,
+                datum::plane_frames::Refusal::FrameDefinition,
+            );
+        }
+        agrees
+    };
+    datum_planes.retain(|plane| {
+        plane
+            .stored_frame()
+            .is_some_and(|frame| agrees(plane.feature_id, plane.id, plane.offset_in_payload, frame))
+    });
+    nonvisible_plane_frames.retain(|plane| {
+        agrees(
+            plane.row.feature_id,
+            plane.row.id,
+            plane.row.offset,
+            plane.frame,
+        )
+    });
     let mut relation_dimension_symbols = ExternalRelationSymbols::default();
     for dimension in feature_definitions
         .iter()
@@ -3465,6 +3502,7 @@ pub(crate) fn scan_bytes<'a>(
             legacy_carriers: legacy_geometry.carriers,
         },
         planes: PlaneScan {
+            nonvisible_frames: nonvisible_plane_frames,
             datum_boundary_planes,
             local_systems: plane_local_systems,
             cross_section_local_systems: cross_section_plane_local_systems,
@@ -3546,7 +3584,7 @@ fn scan_primitives(
     let mut double_xar_tables = Vec::new();
     let mut primitive_scalar_arrays = Vec::new();
     let mut primitive_triangle_strips = Vec::new();
-    let mut conflicting_triangle_strip_representation_count = 0usize;
+    let mut conflicting_triangle_strips = Vec::new();
     let mut primitive_namespace_seen = false;
     for section in expanded_sections {
         let tables = crate::double_xar::tables(ctx, &section.name, &section.data)?;
@@ -3571,15 +3609,14 @@ fn scan_primitives(
             primitive_scalar_arrays.extend(arrays);
             let scan = primdata::triangle_strips(&section.data);
             primitive_triangle_strips.extend(scan.strips);
-            conflicting_triangle_strip_representation_count +=
-                scan.conflicting_representation_count;
+            conflicting_triangle_strips.extend(scan.conflicting);
         }
     }
     Ok(PrimitiveScan {
         double_xar_tables,
         scalar_arrays: primitive_scalar_arrays,
         triangle_strips: primitive_triangle_strips,
-        conflicting_triangle_strip_representation_count,
+        conflicting_triangle_strips,
     })
 }
 

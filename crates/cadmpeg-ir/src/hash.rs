@@ -1106,7 +1106,7 @@ mod tests {
         use crate::design::configuration::Publication;
         use crate::design::program::{ParameterProgram, ProgramBody};
         use crate::design::selection::{PickTarget, Picked};
-        use crate::validate::design::fixture as design;
+        use crate::test_support::design;
 
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
@@ -1115,7 +1115,7 @@ mod tests {
             document_local_sha256(&ctx, ir, None, "test", "test:file:source#0").unwrap()
         };
         let content = |ir: &CadIr| super::content_digest(&ctx, ir).unwrap().to_string();
-        let base = crate::validate::process::fixture::document();
+        let base = crate::test_support::process::document();
         let base_local = local(&base);
         let base_content = content(&base);
 
@@ -1125,23 +1125,22 @@ mod tests {
         assert_ne!(content(&process), base_content);
 
         let mut programs = base.clone();
-        programs.design.programs.push(ParameterProgram {
-            id: design::id("program", "relations"),
-            scope: design::id("definition", "part"),
-            owner: None,
-            stage: None,
-            name: None,
-            body: ProgramBody::Neutral(Vec::new()),
-        });
+        programs.design.programs.push(ParameterProgram::new(
+            design::id("program", "relations"),
+            design::id("definition", "part"),
+            ProgramBody::Neutral(Vec::new()),
+        ));
         assert_ne!(local(&programs), base_local);
         assert_ne!(content(&programs), base_content);
 
         let mut publications = base.clone();
         publications.design.publications.push(Publication {
-            id: design::id("publication", "entry"),
-            scope: design::id("definition", "part"),
-            name: NonBlankString::new("entry").unwrap(),
             target: Some(Picked::new(PickTarget::Native { within: None })),
+            ..Publication::new(
+                design::id("publication", "entry"),
+                design::id("definition", "part"),
+                NonBlankString::new("entry").unwrap(),
+            )
         });
         assert_ne!(local(&publications), base_local);
         assert_ne!(content(&publications), base_content);
@@ -1300,11 +1299,11 @@ mod tests {
 
     fn pinned_unknown(id: &str, links: &[&str]) -> NativeRecord {
         NativeRecord::from(&crate::NativeUnknownRecord {
-            id: UnknownId::mint(id).expect("valid fixture identity"),
             links: links
                 .iter()
                 .map(|link| crate::ids::Identity::new(*link).expect("valid fixture link"))
                 .collect(),
+            ..crate::NativeUnknownRecord::new(UnknownId::mint(id).expect("valid fixture identity"))
         })
     }
 
@@ -1726,15 +1725,13 @@ mod tests {
         for index in 0..4096 {
             let construction =
                 ProceduralCurveId::mint(format!("test:model:construction#{index:04}")).unwrap();
-            ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: CurveId::mint(format!("test:model:curve#{index:04}")).unwrap(),
-                geometry: CurveGeometry::Procedural {
+            ir.geometry.curves.push(Curve::new(
+                CurveId::mint(format!("test:model:curve#{index:04}")).unwrap(),
+                CurveGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
                 },
-                source_object: None,
-            });
+            ));
             ir.geometry.procedural_curves.push(ProceduralCurve::new(
                 construction,
                 ProceduralCurveDefinition::Exact { cache: None },
@@ -1770,15 +1767,13 @@ mod tests {
                 ProceduralCurveDefinition::Exact { cache: None },
             ));
             for index in 0..count {
-                ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: CurveId::mint(format!("test:model:curve#{index}")).unwrap(),
-                    geometry: CurveGeometry::Procedural {
+                ir.geometry.curves.push(Curve::new(
+                    CurveId::mint(format!("test:model:curve#{index}")).unwrap(),
+                    CurveGeometry::Procedural {
                         construction: construction.clone(),
                         cache: None,
                     },
-                    source_object: None,
-                });
+                ));
             }
             let arena = DecodeArena::new();
             let (ctx, _) =

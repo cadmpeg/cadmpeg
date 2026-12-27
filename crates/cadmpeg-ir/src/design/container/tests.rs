@@ -71,8 +71,7 @@ fn a_rollback_stands_before_the_first_member_not_built() {
 fn a_folder_follows_its_members_or_reports_that_they_form_no_run() {
     let folder = |first, last| Folder {
         name: Some("group".to_owned()),
-        first,
-        last,
+        ..Folder::new(first, last)
     };
     let at = |positions: [Option<u32>; 4]| {
         folder(1, 3).remap(|index| positions[usize::try_from(index).unwrap()])
@@ -93,8 +92,7 @@ fn a_folder_follows_its_members_or_reports_that_they_form_no_run() {
 fn a_folder_keeps_the_members_that_stay_and_is_named_when_none_does() {
     let folder = |name: &str, first, last| Folder {
         name: Some(name.to_owned()),
-        first,
-        last,
+        ..Folder::new(first, last)
     };
     let folders = [
         folder("part", 1, 3),
@@ -109,11 +107,7 @@ fn a_folder_keeps_the_members_that_stay_and_is_named_when_none_does() {
 #[test]
 fn a_folder_follows_an_inserted_member() {
     let after = |at| {
-        let mut folder = Folder {
-            name: None,
-            first: 1,
-            last: 2,
-        };
+        let mut folder = Folder::new(1, 2);
         folder.insert_member(at);
         (folder.first, folder.last)
     };
