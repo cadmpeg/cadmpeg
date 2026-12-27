@@ -139,7 +139,7 @@ pub(super) fn state(
             entity.clone(),
             NameEntry {
                 name: Some(name),
-                native: None,
+                ..NameEntry::new()
             },
         );
     }
@@ -153,8 +153,8 @@ pub(super) fn state(
             names
                 .entry(EntityRef::Body(body.clone()))
                 .or_insert_with(|| NameEntry {
-                    name: None,
                     native: Some(native),
+                    ..NameEntry::new()
                 });
         }
     }

@@ -63,6 +63,8 @@ pub struct DesignScope {
     pub unstated: Option<crate::topology::Unstated>,
 }
 
+arena_record!(DesignScope, DesignScope, definition);
+
 impl DesignScope {
     /// The scope of `definition` with no design.
     #[must_use]

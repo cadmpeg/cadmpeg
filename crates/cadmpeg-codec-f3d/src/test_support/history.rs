@@ -960,3 +960,55 @@ pub(crate) fn bodies_topology(bodies: &[i64]) -> AsmHistoricalTopology {
         ..AsmHistoricalTopology::default()
     }
 }
+
+/// A history of the states `prev_id` and `state_id` in that order.
+pub(crate) fn state_pair(id: &str, state_id: i64, prev_id: i64) -> AsmHistory {
+    history(
+        id.into(),
+        0,
+        None,
+        false,
+        vec![
+            (
+                cadmpeg_f3d_native::history_records::AsmDeltaState {
+                    id: format!("{id}:state#{prev_id}"),
+                    parent: id.into(),
+                    byte_offset: 0,
+                    state_id: prev_id,
+                    version_flag: 1,
+                    state_flag: 0,
+                    previous_ref: None,
+                    next_ref: None,
+                    node_index: 0,
+                    partner_ref: None,
+                    owner_ref: 0,
+                    bulletin_boards: Vec::new(),
+                    records: Vec::new(),
+                    transition: None,
+                },
+                None,
+                Vec::new(),
+            ),
+            (
+                cadmpeg_f3d_native::history_records::AsmDeltaState {
+                    id: format!("{id}:state#{state_id}"),
+                    parent: id.into(),
+                    byte_offset: 100,
+                    state_id,
+                    version_flag: 1,
+                    state_flag: 0,
+                    previous_ref: Some(0),
+                    next_ref: Some(0),
+                    node_index: 1,
+                    partner_ref: None,
+                    owner_ref: 0,
+                    bulletin_boards: Vec::new(),
+                    records: Vec::new(),
+                    transition: None,
+                },
+                None,
+                Vec::new(),
+            ),
+        ],
+    )
+}

@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum LawFormula<R = f64, V = Vector3, P = Point3> {
     /// The native null law, with no variables.
     Null {},
@@ -57,6 +58,7 @@ impl<R, V, P> LawFormula<R, V, P> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "LawFormula")]
+#[derive(cadmpeg_derive::Identities)]
 pub struct FiniteLawFormula(
     #[cfg_attr(feature = "schema", schemars(with = "LawFormula"))]
     pub(super)  LawFormula<FiniteReal, FiniteVector3, FinitePoint3>,
@@ -108,6 +110,7 @@ pub(super) const LAW_EXPRESSION_DEPTH_LIMIT: usize = 64;
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub struct LawSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
     /// Legacy U and V parameter intervals; absent from modern layouts.
     #[serde(
@@ -137,6 +140,7 @@ pub struct LawSurfaceConstruction<R = f64, V = Vector3, P = Point3> {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum LawSurfaceTail<R = f64> {
     /// Selector 0; the surface record carries a solved NURBS cache, whose fit
     /// contract this tail states.
@@ -187,6 +191,7 @@ pub enum LawSurfaceTail<R = f64> {
         bound = "R: JsonSchema + Serialize, V: JsonSchema + Serialize, P: JsonSchema + Serialize"
     )
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum LawExpression<R = f64, V = Vector3, P = Point3> {
     /// Zero-payload spelling of the native null law.
     Null {},

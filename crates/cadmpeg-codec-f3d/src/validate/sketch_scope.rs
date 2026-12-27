@@ -45,16 +45,12 @@ pub(super) fn placement_link(ctx: &Ctx<'_, '_>, scope: &DesignParameterScope) ->
         && ctx.native.design_types.iter().any(|kind| {
             cadmpeg_f3d_native::ids::design_segment(kind.id())
                 == cadmpeg_f3d_native::ids::design_segment(&scope.id)
-                && kind
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case("7B6C3C2D-4096-4E6D-B225-699E8C2D9355")
-                && kind.version == placement.type_version
-                && kind.module == "Fusion"
-                && kind.base_type_guid.value().is_some_and(|base| {
-                    base.as_str()
-                        .eq_ignore_ascii_case("2CA5A1CD-C99B-4C9B-91AF-57989148E841")
-                })
+                && kind.is_registered_as((
+                    "7B6C3C2D-4096-4E6D-B225-699E8C2D9355",
+                    placement.type_version,
+                    "Fusion",
+                ))
+                && kind.has_base("2CA5A1CD-C99B-4C9B-91AF-57989148E841")
                 && kind
                     .entities
                     .values()

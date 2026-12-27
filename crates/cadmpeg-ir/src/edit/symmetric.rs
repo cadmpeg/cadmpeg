@@ -24,8 +24,8 @@ use crate::design::timeline::{ScopeTimeline, TimelineFeature, TimelineProblem, T
 use crate::document::Topology;
 use crate::geometry::analytic::PlaneSurface;
 use crate::geometry::{parallel, SolvedSurfaceGeometry, SurfaceGeometry};
+use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, FaceId, ProductDefinitionId};
-use crate::index::identities::FastBuildHasher;
 use crate::math::portable::Portable;
 use crate::math::{Point3, Vector3};
 use crate::queries::state_view::StateChains;

@@ -23,11 +23,15 @@ const PART_ITEM: u16 = 12;
 const EDGE_TREATMENT_ITEM: u16 = 13;
 const SWEEP_ITEM: u16 = 14;
 const MATRIX_ITEM: u16 = 20;
+const LOFT_ITEM: u16 = 30;
+const SHELL_ITEM: u16 = 32;
 
 const CURVE_TABLE: u32 = 4;
 const SWEEP_TABLE: u32 = 13;
+const LOFT_TABLE: u32 = 14;
 const EDGE_TREATMENT_TABLE: u32 = 17;
 const MATRIX_TABLE: u32 = 19;
+const SHELL_TABLE: u32 = 50;
 
 const CURVE_PREFIX: usize = 8;
 const MATRIX_WORDS: usize = 16;
@@ -107,6 +111,16 @@ pub(crate) enum Shape {
         kind: Option<i32>,
         /// `None` where the shape stores no such size.
         sizes: [Option<f64>; 2],
+    },
+    /// A loft joining multiple profile sections.
+    Loft {
+        /// `None` where the loft stores no recognized boolean sense.
+        removes: Option<bool>,
+    },
+    /// A shell hollowing its part to a wall thickness.
+    Shell {
+        /// Wall thickness in millimetres, or `None` where not stated.
+        thickness: Option<f64>,
     },
     /// A part in the part. Its record holds the solid that its own shapes make.
     Part,
@@ -423,8 +437,10 @@ fn feature(
 ) -> FeatureObject {
     let sweep = object.all(SWEEP_ITEM, data).next();
     let part = object.all(PART_ITEM, data).next();
+    let loft = object.all(LOFT_ITEM, data).next();
+    let shell = object.all(SHELL_ITEM, data).next();
     let record = if legacy {
-        sweep.or(part).and_then(|bytes| {
+        sweep.or(part).or(loft).or(shell).and_then(|bytes| {
             let words = [View::u32_le_at(bytes, 0)?, View::u32_le_at(bytes, 4)?];
             (words == [1, 1])
                 .then(|| View::u32_le_at(bytes, 8))
@@ -439,6 +455,10 @@ fn feature(
         sweep_shape(bytes, profile, data, legacy)
     } else if object.has(EDGE_TREATMENT_ITEM) {
         edge_treatment(object, data)
+    } else if let Some(bytes) = loft {
+        Some(loft_shape(bytes))
+    } else if let Some(bytes) = shell {
+        Some(shell_shape(bytes))
     } else {
         part.map(|_| Shape::Part)
     };
@@ -468,6 +488,7 @@ const TURN: u32 = 37;
 const DRAFT: u32 = 47;
 const AHEAD: u32 = 55;
 const BEHIND: u32 = 56;
+const SHELL_THICKNESS: u32 = 57;
 
 /// Slots of the sweep table whose meaning is not known, with the one value
 /// that the swept shapes of this section hold.
@@ -476,13 +497,42 @@ const CONSTANT: [(u32, i32); 3] = [(62, 3), (75, 1), (78, 2)];
 /// The kind of an end that goes through the part.
 const THROUGH_ALL: u32 = 1;
 
+fn loft_shape(bytes: &[u8]) -> Shape {
+    let Some((table, _)) = find_table(bytes, LOFT_TABLE) else {
+        return Shape::Loft { removes: None };
+    };
+    let removes = if !table.is_set(REMOVES) {
+        Some(false)
+    } else if table.integer(REMOVES) == Some(1) {
+        Some(true)
+    } else {
+        None
+    };
+    Shape::Loft { removes }
+}
+
+fn shell_shape(bytes: &[u8]) -> Shape {
+    let Some((table, _)) = find_table(bytes, SHELL_TABLE) else {
+        return Shape::Shell { thickness: None };
+    };
+    let thickness = (table.integer(REMOVES) == Some(1))
+        .then(|| {
+            table
+                .real(SHELL_THICKNESS)
+                .filter(|value| table.is_set(SHELL_THICKNESS) && *value > 0.0)
+                .map(|value| value * M_TO_MM)
+        })
+        .flatten();
+    Shape::Shell { thickness }
+}
+
 fn sweep_shape(
     bytes: &[u8],
     profile: Option<&ObjectItems>,
     data: &[u8],
     legacy: bool,
 ) -> Option<Shape> {
-    let (table, rest) = sweep_table(bytes)?;
+    let (table, rest) = find_table(bytes, SWEEP_TABLE)?;
     let revolved = match (table.is_set(TURN), table.is_set(AHEAD)) {
         (true, false) => true,
         (false, true) => false,
@@ -526,10 +576,10 @@ fn sweep_shape(
     })
 }
 
-/// The sweep table of an item, and the bytes after it. A topology block of no
-/// stored length precedes it, so the table is the first position that reads as
-/// one.
-fn sweep_table(bytes: &[u8]) -> Option<(ParameterTable, &[u8])> {
+/// The first parameter table of `wanted_kind` in an item, and the bytes
+/// after it. A topology block of no stored length precedes it, so the table is
+/// the first position that reads as one.
+fn find_table(bytes: &[u8], wanted_kind: u32) -> Option<(ParameterTable, &[u8])> {
     let mut at = 0;
     while let Some(found) = find_from(bytes, &[0xff, 0xff, 0xff], at) {
         at = found + 1;
@@ -537,7 +587,7 @@ fn sweep_table(bytes: &[u8]) -> Option<(ParameterTable, &[u8])> {
             let (table, end) = ParameterTable::read(&bytes[start..])?;
             Some((table, &bytes[start + end..]))
         });
-        if let Some(read) = read.filter(|(table, _)| table.kind == SWEEP_TABLE) {
+        if let Some(read) = read.filter(|(table, _)| table.kind == wanted_kind) {
             return Some(read);
         }
     }
