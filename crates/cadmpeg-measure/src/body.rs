@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::{Body, Sense, Shell};
 
-use crate::canonical::placement::Placement;
+use crate::cached_values::Placement;
 use crate::failure::Outcome;
 use volume::{Member, VolumeInput};
 

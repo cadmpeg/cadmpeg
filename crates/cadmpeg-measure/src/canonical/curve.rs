@@ -16,7 +16,7 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use inversion::CurveInverter;
 
-use super::placement::Placement;
+use crate::cached_values::Placement;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::geom::{combine, offset};

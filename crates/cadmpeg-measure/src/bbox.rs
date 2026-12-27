@@ -273,7 +273,8 @@ mod tests {
         interval: [f64; 2],
     ) -> super::Measure<super::CurveBox> {
         use crate::budget::{PassAllowance, WorkProfile};
-        use crate::canonical::{curve::CurveChart, placement::Placement};
+        use crate::cached_values::Placement;
+        use crate::canonical::curve::CurveChart;
         use crate::context::Eval;
         use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
         use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
@@ -415,8 +416,8 @@ mod tests {
         use cadmpeg_ir::math::Point3;
 
         use crate::budget::{PassAllowance, WorkProfile};
+        use crate::cached_values::Placement;
         use crate::canonical::curve::CurveChart;
-        use crate::canonical::placement::Placement;
         use crate::context::Eval;
         use crate::test_support::builders::service_context;
 

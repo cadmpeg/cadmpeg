@@ -85,8 +85,5 @@ units = ["geometry", "schema", "topology", "transform"]
 unknown = ["codec", "document", "source_fidelity"]
 validate = ["draft"]
 
-[cadmpeg-measure.backward]
-context = ["budget"]
-
 [cadmpeg-parasolid.backward]
 records = ["deltas", "xt"]

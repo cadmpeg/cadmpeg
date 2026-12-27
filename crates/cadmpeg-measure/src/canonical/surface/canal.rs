@@ -11,6 +11,10 @@
 //! `B(t, s) = C + r(cos(sα)·E0 + sin(sα)·T × E0)`, and the carrier normal is
 //! the radial direction `(B − C)/r`.
 
+use crate::cached_values::CanalColumn;
+use crate::cached_values::FootGrid;
+use crate::cached_values::Frame;
+use crate::cached_values::Rates;
 use std::sync::Arc;
 
 use cadmpeg_ir::eval::canal::{canal_parameters, section_turn};
@@ -23,8 +27,8 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::procedural::{refine, skipped, RefineCache};
 use super::{Chart, Partials, SecondPartials};
+use crate::cached_values::Placement;
 use crate::canonical::curve::CurveChart;
-use crate::canonical::placement::Placement;
 use crate::context::Eval;
 use crate::failure::{Measure, MeasureFailure};
 use crate::geom::{combine, offset};
@@ -83,8 +87,6 @@ pub(crate) struct CanalChart<'ir> {
     pub(crate) normal_reversed: bool,
 }
 
-pub(crate) type FootGrid = Arc<[([f64; 2], Option<Point3>)]>;
-
 #[derive(Debug, Clone, Copy)]
 struct Foot {
     point: Point3,
@@ -98,26 +100,6 @@ struct FrameCache {
     anchor_rate: Vector3,
     foot_second: [Option<SecondPartials>; 2],
     foot_hessians: Option<([Vector3; 2], [Rows; 2])>,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Frame {
-    centre: Point3,
-    axis: Vector3,
-    start: Vector3,
-    across: Vector3,
-    beta: f64,
-    seeds: [Option<[f64; 2]>; 2],
-}
-
-pub(crate) type CanalFrame = Frame;
-
-#[derive(Debug, Clone, Copy)]
-struct Rates {
-    centre: Vector3,
-    start: Vector3,
-    axis: Vector3,
-    beta: f64,
 }
 
 impl Rates {
@@ -150,13 +132,6 @@ impl Rates {
             beta,
         }
     }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct CanalColumn {
-    centre: Frame,
-    rates: Rates,
-    across_rate: Vector3,
 }
 
 impl CanalColumn {
@@ -1322,7 +1297,7 @@ fn foot_grid(eval: &Eval<'_, '_>, chart: &Chart<'_>) -> Measure<FootGrid> {
 mod tests {
     use super::*;
     use crate::budget::PassAllowance;
-    use crate::canonical::placement::Placement;
+    use crate::cached_values::Placement;
     use crate::canonical::surface::{
         CylinderChart, NurbsChart, PlaneChart, SphereChart, TorusChart,
     };
