@@ -13,7 +13,6 @@ use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::ids::{CoedgeId, EdgeId, VertexId};
 use cadmpeg_ir::index::records::TopologyRecords;
-use cadmpeg_ir::index::ModelIndex;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{
     AnchoredVertexUse, Coedge, Edge, Loop, LoopBoundary, LoopRing, PcurveUse, Sense,
@@ -122,33 +121,30 @@ fn traversed_uses(
 
 fn pole_edges<'ir>(
     ctx: &DecodeContext<'_>,
-    ir: &'ir CadIr,
-    records: &TopologyRecords<'ir>,
+    index: &TopologyIndex<'ir>,
 ) -> Result<BTreeMap<&'ir EdgeId, &'ir VertexId>, ResourceLimit> {
-    let geometry = &ir.geometry;
+    let geometry = &index.ir.geometry;
     let closed = geometry
         .edges
         .iter()
         .filter_map(|edge| Some((&edge.id, (edge, single_vertex(edge)?))))
         .collect::<BTreeMap<_, _>>();
-    let index = ModelIndex::new_model_only(ir);
-    let topology = TopologyIndex::new(ir);
     let mut poles = BTreeMap::new();
     let mut others = BTreeSet::new();
     for coedge in &geometry.coedges {
         let Some(&(edge, vertex)) = closed.get(&coedge.edge) else {
             continue;
         };
-        let surface = records.coedge_surface(coedge);
-        let stays = match (surface, index.vertex_position(vertex.as_str())) {
+        let surface = index.records.coedge_surface(coedge);
+        let stays = match (surface, index.model.vertex_position(vertex.as_str())) {
             (Some(surface), Some((point, _))) => uses_stay_at_point(
                 EvaluationAdmission::Write(ctx),
-                &index,
+                &index.model,
                 &surface.geometry,
                 &coedge.pcurves,
-                |id| records.pcurves(id.as_str()),
+                |id| index.records.pcurves(id.as_str()),
                 *point,
-                effective_topology_tolerance(topology_edge_explicit_tolerance(&topology, edge)),
+                effective_topology_tolerance(topology_edge_explicit_tolerance(index, edge)),
             )?,
             _ => false,
         };
@@ -174,8 +170,8 @@ pub(super) fn pole_edges_as_vertex_uses<'ir>(
     {
         return Ok((Cow::Borrowed(ir), Vec::new()));
     }
-    let records = TopologyRecords::new(geometry);
-    let vertices = pole_edges(ctx, ir, &records)?;
+    let index = TopologyIndex::new(ir);
+    let vertices = pole_edges(ctx, &index)?;
     if vertices.is_empty() {
         return Ok((Cow::Borrowed(ir), Vec::new()));
     }
@@ -183,7 +179,7 @@ pub(super) fn pole_edges_as_vertex_uses<'ir>(
     let mut poles = BTreeMap::new();
     for coedge in &geometry.coedges {
         if let Some(vertex) = vertices.get(&coedge.edge) {
-            let uses = traversed_uses(coedge, &records, &mut losses);
+            let uses = traversed_uses(coedge, &index.records, &mut losses);
             poles.insert(&coedge.id, (*vertex, uses));
         }
     }

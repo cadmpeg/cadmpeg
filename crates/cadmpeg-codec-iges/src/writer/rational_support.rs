@@ -574,7 +574,7 @@ fn face_images(
 ) -> Option<Result<Vec<LoopImages>, String>> {
     let mut loops = Vec::new();
     for loop_id in face.loops.stated() {
-        let loop_ = index.loops.get(loop_id.as_str()).copied()?;
+        let loop_ = index.records.loops(loop_id.as_str())?;
         let mut uses = Vec::<&PcurveUse>::new();
         let chain;
         match &loop_.boundary {
@@ -584,7 +584,7 @@ fn face_images(
             }
             LoopBoundary::Ring(ring) => {
                 for coedge_id in ring.coedges() {
-                    let coedge = index.coedges.get(coedge_id.as_str()).copied()?;
+                    let coedge = index.records.coedges(coedge_id.as_str())?;
                     if coedge.pcurves.is_empty() {
                         return Some(Err(format!("coedge {coedge_id} has no parameter curve")));
                     }
@@ -642,7 +642,7 @@ fn exact_image(
     pcurve_use: &PcurveUse,
     circular: bool,
 ) -> Option<Result<Exact, String>> {
-    let pcurve = index.pcurves.get(pcurve_use.pcurve.as_str()).copied()?;
+    let pcurve = index.records.pcurves(pcurve_use.pcurve.as_str())?;
     let id = pcurve.id.as_str();
     let Some(range) = pcurve
         .parameter_range()
@@ -1248,11 +1248,11 @@ fn edge_heights(
 ) -> Option<Vec<f64>> {
     let mut heights = Vec::new();
     for loop_id in face.loops.stated() {
-        let loop_ = index.loops.get(loop_id.as_str()).copied()?;
+        let loop_ = index.records.loops(loop_id.as_str())?;
         for coedge_id in loop_.coedges() {
-            let coedge = index.coedges.get(coedge_id.as_str()).copied()?;
-            let edge = index.edges.get(coedge.edge.as_str()).copied()?;
-            let curve = index.curves.get(edge.curve()?.as_str()).copied()?;
+            let coedge = index.records.coedges(coedge_id.as_str())?;
+            let edge = index.records.edges(coedge.edge.as_str())?;
+            let curve = index.records.curves(edge.curve()?.as_str())?;
             let geometry = flatten_curve(solved_curve(curve).ok()?).ok()?;
             let span = edge_span(ctx, index, edge, &geometry).ok()?;
             let nurbs = geometry

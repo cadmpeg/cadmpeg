@@ -2645,30 +2645,16 @@ struct ProceduralParameterization {
 
 impl SupportParameterMaps {
     fn read(ir: &CadIr) -> HashMap<String, ProceduralParameterization> {
-        let mut curves: HashMap<&str, &cadmpeg_ir::geometry::Curve> = HashMap::new();
-        for curve in &ir.geometry.curves {
-            curves.entry(curve.id.as_str()).or_insert(curve);
-        }
-        let mut surfaces: HashMap<&str, &SurfaceGeometry> = HashMap::new();
-        for surface in &ir.geometry.surfaces {
-            surfaces
-                .entry(surface.id.as_str())
-                .or_insert(&surface.geometry);
-        }
-        let mut definitions: HashMap<&str, &ProceduralSurfaceDefinition> = HashMap::new();
-        for procedural in &ir.geometry.procedural_surfaces {
-            definitions
-                .entry(procedural.id.as_str())
-                .or_insert(procedural.definition());
-        }
+        let records = TopologyRecords::new(&ir.geometry);
         let line = |id: &cadmpeg_ir::ids::CurveId| {
-            curves
-                .get(id.as_str())
+            records
+                .curves(id.as_str())
                 .is_some_and(|curve| line_geometry(&curve.geometry))
         };
-        let definition =
-            |id: &cadmpeg_ir::ids::ProceduralSurfaceId| definitions.get(id.as_str()).copied();
-        let surface_of = |id: &SurfaceId| surfaces.get(id.as_str()).copied();
+        let definition = |id: &cadmpeg_ir::ids::ProceduralSurfaceId| {
+            Some(records.procedural_surfaces(id.as_str())?.definition())
+        };
+        let surface_of = |id: &SurfaceId| Some(&records.surfaces(id.as_str())?.geometry);
         let mut maps = HashMap::new();
         for procedural in &ir.geometry.procedural_surfaces {
             maps.entry(procedural.id.as_str().to_owned())

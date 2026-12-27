@@ -13,11 +13,12 @@ use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::eval::decode::curve_point_solved;
 use cadmpeg_ir::eval::{curve_tangent_solved, finite_or_refusal};
-use cadmpeg_ir::geometry::{Curve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface};
+use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{interpolate, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::topology::{Edge, Face, Point, Sense, Vertex};
+use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, Tolerances};
 
@@ -44,12 +45,7 @@ pub(super) fn needs_geometry(mode: &str) -> bool {
 pub(super) struct AttachedGeometry<'a> {
     tolerances: Tolerances,
     names: HashMap<(&'a str, &'a str, usize), Option<&'a str>>,
-    edges: HashMap<&'a str, &'a Edge>,
-    curves: HashMap<&'a str, &'a Curve>,
-    faces: HashMap<&'a str, &'a Face>,
-    surfaces: HashMap<&'a str, &'a Surface>,
-    vertices: HashMap<&'a str, &'a Vertex>,
-    points: HashMap<&'a str, &'a Point>,
+    records: TopologyRecords<'a>,
     evaluated: HashMap<(&'a str, u64), (Point3, Vector3)>,
 }
 
@@ -115,42 +111,7 @@ impl<'a> AttachedGeometry<'a> {
         let mut geometry = Self {
             tolerances,
             names: index_occurrences(occurrences),
-            edges: topology
-                .edges
-                .iter()
-                .rev()
-                .map(|edge| (edge.id.as_str(), edge))
-                .collect(),
-            curves: topology
-                .curves
-                .iter()
-                .rev()
-                .map(|curve| (curve.id.as_str(), curve))
-                .collect(),
-            faces: topology
-                .faces
-                .iter()
-                .rev()
-                .map(|face| (face.id.as_str(), face))
-                .collect(),
-            surfaces: topology
-                .surfaces
-                .iter()
-                .rev()
-                .map(|surface| (surface.id.as_str(), surface))
-                .collect(),
-            vertices: topology
-                .vertices
-                .iter()
-                .rev()
-                .map(|vertex| (vertex.id.as_str(), vertex))
-                .collect(),
-            points: topology
-                .points
-                .iter()
-                .rev()
-                .map(|point| (point.id.as_str(), point))
-                .collect(),
+            records: TopologyRecords::new(topology),
             evaluated: HashMap::new(),
         };
         for property in properties.iter().filter(|property| {
@@ -183,13 +144,13 @@ impl<'a> AttachedGeometry<'a> {
     ) -> Result<(), ResourceLimit> {
         let Some(edge) = self
             .id(shape, "Edge", name)
-            .and_then(|id| self.edges.get(id).copied())
+            .and_then(|id| self.records.edges(id))
         else {
             return Ok(());
         };
         let curve = edge
             .curve()
-            .and_then(|id| self.curves.get(id.as_str()).copied())
+            .and_then(|id| self.records.curves(id.as_str()))
             .and_then(|curve| curve.geometry.solved()?.flattened());
         let parameter = edge.param_range().and_then(|range| {
             let [start, end] = range.get();
@@ -247,11 +208,11 @@ impl<'a> AttachedGeometry<'a> {
         const OVERFLOW: &str = "the point on the picked edge is not finite";
         let edge = self
             .id(&shape.property.id, "Edge", name)
-            .and_then(|id| self.edges.get(id))
+            .and_then(|id| self.records.edges(id))
             .ok_or("the decoder reads no stored edge of that name")?;
         let curve = edge
             .curve()
-            .and_then(|id| self.curves.get(id.as_str()))
+            .and_then(|id| self.records.curves(id.as_str()))
             .and_then(|curve| curve.geometry.solved()?.flattened())
             .ok_or("the picked edge has no curve that the decoder reads")?;
         let [start, end] = edge
@@ -301,8 +262,8 @@ impl<'a> AttachedGeometry<'a> {
 
     fn vertex(&self, shape: &StoredShape<'_>, name: &str) -> Result<Point3, &'static str> {
         self.id(&shape.property.id, "Vertex", name)
-            .and_then(|id| self.vertices.get(id))
-            .and_then(|vertex| self.points.get(vertex.point.as_str()))
+            .and_then(|id| self.records.vertices(id))
+            .and_then(|vertex| self.records.points(vertex.point.as_str()))
             .and_then(|point| shape.point(point.position().get()))
             .ok_or("the decoder reads no placed vertex of that name")
     }
@@ -314,11 +275,11 @@ impl<'a> AttachedGeometry<'a> {
     ) -> Result<AttachedFrame, &'static str> {
         let edge = self
             .id(&shape.property.id, "Edge", name)
-            .and_then(|id| self.edges.get(id))
+            .and_then(|id| self.records.edges(id))
             .ok_or("the decoder reads no stored edge of that name")?;
         let curve = edge
             .curve()
-            .and_then(|id| self.curves.get(id.as_str()))
+            .and_then(|id| self.records.curves(id.as_str()))
             .and_then(|curve| curve.geometry.solved()?.flattened())
             .ok_or("the picked edge has no curve that the decoder reads")?;
         let SolvedCurveGeometry::Line(line) = curve.as_ref() else {
@@ -428,12 +389,12 @@ impl<'a> AttachedGeometry<'a> {
         let (mut sum_x, mut sum_y, mut sum_z) = (0.0, 0.0, 0.0);
         for edge_id in edge_ids {
             let edge = self
-                .edges
-                .get(edge_id)
+                .records
+                .edges(edge_id)
                 .ok_or("the decoder reads no stored edge of that name")?;
             let curve = edge
                 .curve()
-                .and_then(|id| self.curves.get(id.as_str()))
+                .and_then(|id| self.records.curves(id.as_str()))
                 .and_then(|curve| curve.geometry.solved()?.flattened())
                 .ok_or("an edge of the reference has no readable curve")?;
             let SolvedCurveGeometry::Line(line) = curve.as_ref() else {
@@ -546,11 +507,11 @@ impl<'a> AttachedGeometry<'a> {
         const OVERFLOW: &str = "the picked face or vertex has no finite place";
         let face = self
             .id(&face_shape.property.id, "Face", face)
-            .and_then(|id| self.faces.get(id))
+            .and_then(|id| self.records.faces(id))
             .ok_or("the decoder reads no stored face of that name")?;
         let surface = self
-            .surfaces
-            .get(face.surface.as_str())
+            .records
+            .surfaces(face.surface.as_str())
             .and_then(|surface| surface.geometry.solved()?.flattened())
             .ok_or("the picked face has no surface that the decoder reads")?;
         let SolvedSurfaceGeometry::Cylinder(cylinder) = surface.as_ref() else {
@@ -558,8 +519,8 @@ impl<'a> AttachedGeometry<'a> {
         };
         let at = self
             .id(&vertex_shape.property.id, "Vertex", vertex)
-            .and_then(|id| self.vertices.get(id))
-            .and_then(|vertex| self.points.get(vertex.point.as_str()))
+            .and_then(|id| self.records.vertices(id))
+            .and_then(|vertex| self.records.points(vertex.point.as_str()))
             .ok_or("the decoder reads no stored vertex of that name")?;
         let at = vertex_shape.point(at.position().get()).ok_or(OVERFLOW)?;
         let origin = face_shape.point(cylinder.origin().get()).ok_or(OVERFLOW)?;
