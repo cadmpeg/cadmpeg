@@ -401,3 +401,31 @@ fn a_fixed_scope_tail_has_a_stated_length() {
     assert!(valid("Hole", 109) && !valid("Extrude", 109));
     assert!(valid("Assemble", 99) && !valid("Extrude", 99));
 }
+
+#[test]
+fn a_scope_without_references_can_end_with_the_typed_tail() {
+    use crate::layout::typed_reference_parameter_scope_tail as typed_tail;
+    use cadmpeg_core::decode::u64_from_index;
+
+    let tailed = |length: usize, previous: Option<usize>| {
+        let mut scope = super::DesignParameterScope::try_empty(
+            "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
+            super::DesignFeatureKind::RemoveBody,
+            40,
+        )
+        .unwrap();
+        scope.try_edit(|draft| {
+            draft.reference_members = super::ReferenceRun::located(Vec::new());
+            draft.paired_byte_offset = draft.feature_ordinal_offset + u64_from_index(length);
+            draft.frame_length = draft.paired_byte_offset;
+            draft.history_state_id = previous.map(|_| 2);
+            draft.previous_history_state_id = previous.map(|_| 1);
+            draft.previous_history_state_id_offset =
+                previous.map(|at| draft.feature_ordinal_offset + u64_from_index(at));
+        })
+    };
+    tailed(typed_tail::LEN, None).unwrap();
+    tailed(typed_tail::LEN, Some(typed_tail::PREVIOUS_HISTORY_STATE_ID)).unwrap();
+    assert!(tailed(typed_tail::LEN, Some(30)).is_err());
+    assert!(tailed(typed_tail::LEN + 2, None).is_err());
+}

@@ -3976,24 +3976,24 @@ impl DesignParameterScope {
             return Err(fail("named_tail/label"));
         }
         // The reference-table stride shows the reference spelling: 11-byte
-        // plain references or 51-byte typed references.
-        // A table that fits neither width falls through to the plain checks.
-        let stride = reference_table_stride(&draft).unwrap_or(11);
-        let typed = stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN
-            || (draft.reference_members.is_empty()
-                && (kind == "As-built"
-                    && tail == crate::layout::typed_reference_parameter_scope_tail::LEN
-                    || kind == "Position"
-                        && draft
-                            .label
-                            .as_ref()
-                            .map_or(0, |label| label.value.encode_utf16().count())
-                            .checked_mul(2)
-                            .and_then(|label| {
-                                crate::layout::typed_reference_parameter_scope_tail::LEN
-                                    .checked_add(label)
-                            })
-                            == Some(tail)));
+        // plain references or 51-byte typed references. Where no table shows
+        // it, the length of the tail does.
+        let typed = reference_table_stride(&draft).map_or_else(
+            || {
+                let label = draft
+                    .label
+                    .as_ref()
+                    .map_or(0, |label| 2 * label.value.encode_utf16().count());
+                named_tail.is_none()
+                    && tail.checked_sub(label).is_some_and(|unlabeled| {
+                        crate::records::feature::scope_layout::typed_scope_previous_history_offset(
+                            kind, unlabeled,
+                        )
+                        .is_some()
+                    })
+            },
+            |stride| stride == crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
+        );
         let typed_canvas =
             typed && kind == "Canvas" && tail == crate::layout::canvas_scope_typed_tail::LEN;
         let mut named_hole_history = None;
