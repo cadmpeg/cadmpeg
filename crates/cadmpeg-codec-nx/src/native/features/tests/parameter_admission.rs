@@ -19,7 +19,8 @@ fn parameter_binding_input() -> (
         data_block: input.data_block.clone(),
         ordinal: 0,
         object: crate::om::reference_index::FeatureReferenceToken::from_wire(201, &[0x80, 201])
-            .expect("reference token"),
+            .expect("reference token")
+            .into(),
         target_record: None,
         target_expression_declaration: Some("declaration".into()),
         source_offset: 800,

@@ -516,6 +516,7 @@ fn decode_exchange_mode(
             session.ctx,
         )?;
         session.charge_pending_ir_entities("step_validation_decode")?;
+        let mut counts = pmi::counts::decode(exchange, &product.value, &session.ir, session.ctx)?;
         let mut validation = validation::decode(
             exchange,
             &geometry.value,
@@ -523,7 +524,10 @@ fn decode_exchange_mode(
             &product.value.product_definition_ids_by_shape,
             &mut session.ir,
             session.ctx,
+            &counts.claims,
         )?;
+        validation.claims.append(counts.claims);
+        validation.losses.append(&mut counts.losses);
         let mut user_attributes = user_attributes::decode(
             exchange,
             &product.value,
@@ -577,7 +581,11 @@ fn decode_exchange_mode(
             exchange,
             &geometry.value,
             &product.value.product_definition_ids_by_shape,
-            &pmi.value.flat_items(),
+            &drawing::Items {
+                annotations: &pmi.value.flat_items(),
+                folded: &pmi.value.folded,
+                bodies: &topology.value.body_by_root,
+            },
             &mut session.ir,
             session.ctx,
         )?;

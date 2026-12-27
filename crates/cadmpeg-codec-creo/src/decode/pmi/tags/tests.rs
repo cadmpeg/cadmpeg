@@ -9,7 +9,7 @@ use crate::feature::pmi_datums::{DatumAttachment, DatumTagIdentity};
 
 use super::super::targets::tests::{cylinder_surface, visible_face};
 use super::super::targets::TargetIndex;
-use super::{datum_target, DatumTarget, TargetCounts};
+use super::{datum_target, DatumTarget, TargetUses};
 
 fn face(id: &str) -> PmiTarget {
     PmiTarget::Face {
@@ -42,9 +42,9 @@ fn a_type_5_leader_uses_the_targets_of_its_dimension_slot() {
         DatumTarget::Dimension(vec![face("506"), face("507")])
     );
 
-    let mut counts = TargetCounts::default();
-    counts.record(&target);
-    let notes = counts.notes();
+    let mut uses = TargetUses::default();
+    uses.record(&target, "A");
+    let notes = uses.notes();
     assert_eq!(notes.len(), 1);
     assert_eq!(
         notes[0].code,
@@ -64,10 +64,10 @@ fn a_type_5_leader_without_dimension_targets_stays_unresolved() {
     );
     assert_eq!(target, DatumTarget::Unresolved);
 
-    let mut counts = TargetCounts::default();
-    counts.record(&target);
+    let mut uses = TargetUses::default();
+    uses.record(&target, "A");
     assert_eq!(
-        counts.notes()[0].code,
+        uses.notes()[0].code,
         crate::loss::CreoLossCode::PmiDatumTargetUnresolved.kind()
     );
 }

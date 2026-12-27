@@ -660,7 +660,7 @@ fn measure_indexed<'a>(
         return Ok(Err(Unbuilt::NotClosed(open)));
     }
     let own = geometry.solved_subset(|id| reached.contains(id));
-    if !cadmpeg_ir::admit_closed_topology(ctx, own)? {
+    if !cadmpeg_check::validate::admit::admit_closed_topology(ctx, own)? {
         return Ok(Err(Unbuilt::NotClosed(Open::Rule)));
     }
     Ok(Ok(Some(Extent {

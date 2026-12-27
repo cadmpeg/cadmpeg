@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+id = "brep"
+name = "Open CASCADE BRep"
+scopes = ["brep"]
+codec = "BrepCodec"
+extensions = ["brep", "brp"]
+requires = ["fcstd"]
+built_by_hand = true
+
+[write]
+extensions = ["brep", "brp"]
+binary = false

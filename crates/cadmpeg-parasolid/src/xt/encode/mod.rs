@@ -51,6 +51,6 @@ pub use transmit::{
     write_transmit_stream, write_transmit_stream_with_parts,
 };
 pub use writable::{
-    writable_model, CarrierFamily, OmissionReason, OmittedCarrier, OmittedFace, OpaqueOmission,
-    PcurveUseRecord, ReducedProcedural, WritableModel,
+    exact_edge_pcurve_uses, writable_model, CarrierFamily, OmissionReason, OmittedCarrier,
+    OmittedFace, OpaqueOmission, PcurveUseRecord, ReducedProcedural, WritableModel,
 };

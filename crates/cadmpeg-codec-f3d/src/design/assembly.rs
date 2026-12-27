@@ -806,7 +806,7 @@ pub(crate) fn placement_ordered_references_hold(
                             + u64_from_index(
                                 layout::ADDITIONAL_OWNER_REFERENCES + shift + 11 * ordinal,
                             )
-                    && table.values().any(|value| value == index)
+                    && scope.names_record(*index)
             })
         && (0..table.len())
             .filter(|&start| {
@@ -1448,18 +1448,18 @@ fn project_assembly_joint(
     };
     let (frames, operands, limits) = match alignment.form.as_ref() {
         Some(
-            cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::LegacyAsBuilt421 {
-                carriers,
+            cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Solved {
+                carriers: Some(carriers),
                 solved_frame,
                 limits,
-                ..
             },
         ) => (
             carriers
+                .operands
                 .frames(solved_frame)
                 .map_err(cadmpeg_core::CodecError::NotImplemented)?,
             {
-                let [first, second] = carriers.selections().map(|selection| {
+                let [first, second] = carriers.operands.selections().map(|selection| {
                     Operand::root(
                         crate::record_ids::neutral_assembly_legacy_object_id(selection),
                         Vec::new(),
@@ -1469,9 +1469,11 @@ fn project_assembly_joint(
             },
             limits.as_ref(),
         ),
-        Some(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified(
-            operands,
-        )) => {
+        Some(
+            cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Qualified(
+                operands,
+            ),
+        ) => {
             let projected = project_qualified_operands(
                 operands.each_ref().map(|operand| &operand.qualifier),
                 operands.each_ref().map(null_construction_operand),
@@ -1507,15 +1509,20 @@ fn project_assembly_joint(
             };
             (frames, projected, None)
         }
-        Some(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Frames { frames })
-            if has_unqualified_assembly_connectors(scope) =>
-        {
+        Some(
+            cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Frames {
+                frames,
+            },
+        ) if has_unqualified_assembly_connectors(scope) => {
             (frames.clone(), native_connectors(frames), None)
         }
-        Some(cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Frames { .. })
-            if AssemblyScopeGeneration::for_scope(scope)
-                .operand_frame_variant()
-                .is_some_and(AssemblyOperandFrameVariant::is_wide_family) =>
+        Some(
+            cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignmentForm::Frames {
+                ..
+            },
+        ) if AssemblyScopeGeneration::for_scope(scope)
+            .operand_frame_variant()
+            .is_some_and(AssemblyOperandFrameVariant::is_wide_family) =>
         {
             return Err(CodecError::NotImplemented(
                 "wide assembly joint operand paths are unresolved".into(),
@@ -1869,6 +1876,7 @@ mod tests {
 
     use cadmpeg_f3d_native::records::feature::{
         assembly::{DesignAssemblyAxialOperandTarget, DesignAssemblyAxialSelectorIdentity},
+        combine::{DesignExternalDocument, DesignExternalSelectorHead},
         scope::DesignParameterScope,
     };
 
@@ -1896,30 +1904,34 @@ mod tests {
             selector_paired_byte_offset: 560,
             nested_record_index: 16,
             nested_record_index_offset: 223,
-            selector_asset_id: "abcdefab-cdef-4abc-8def-abcdefabcdef"
-                .to_owned()
-                .try_into()
-                .expect("GUID"),
-            selector_asset_id_offset: 241,
-            selector_context_id: "bcdefabc-defa-4bcd-8efa-bcdefabcdefa"
-                .to_owned()
-                .try_into()
-                .expect("GUID"),
-            selector_context_id_offset: 317,
-            occurrence_reference: 1_001,
-            occurrence_reference_offset: 402,
+            selector: DesignExternalSelectorHead {
+                selector_asset_id: "abcdefab-cdef-4abc-8def-abcdefabcdef"
+                    .to_owned()
+                    .try_into()
+                    .expect("GUID"),
+                selector_asset_id_offset: 241,
+                selector_context_id: "bcdefabc-defa-4bcd-8efa-bcdefabcdefa"
+                    .to_owned()
+                    .try_into()
+                    .expect("GUID"),
+                selector_context_id_offset: 317,
+                occurrence_reference: 1_001,
+                occurrence_reference_offset: 402,
+            },
             external_object_reference: 2_001,
             external_object_reference_offset: 417,
-            external_segment: 7,
-            external_segment_offset: 426,
-            external_asset_id: "abcdefab-cdef-4abc-8def-abcdefabcdef"
-                .to_owned()
-                .try_into()
-                .expect("GUID"),
-            external_asset_id_offset: 434,
-            external_link_name: "component-link".into(),
-            external_link_name_offset: 511,
-            external_version: None,
+            document: DesignExternalDocument {
+                external_segment: 7,
+                external_segment_offset: 426,
+                external_asset_id: "abcdefab-cdef-4abc-8def-abcdefabcdef"
+                    .to_owned()
+                    .try_into()
+                    .expect("GUID"),
+                external_asset_id_offset: 434,
+                external_link_name: "component-link".into(),
+                external_link_name_offset: 511,
+                external_version: None,
+            },
             role_record_index: 18,
             role_class_tag: cadmpeg_f3d_native::records::references::DesignClassTag::try_from(
                 "298".to_owned(),
@@ -2405,7 +2417,8 @@ mod tests {
             crate::test_support::loss_codes(&independent.losses),
             [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
         );
-        let validation = cadmpeg_ir::validate_neutral(&cadmpeg_ir::CadIr::empty()).unwrap();
+        let validation =
+            cadmpeg_check::validate::validate_neutral(&cadmpeg_ir::CadIr::empty()).unwrap();
         assert!(validation.is_ok(), "{validation:#?}");
 
         reference.id = "f3d:xref:reference#1".to_owned();
@@ -3263,21 +3276,24 @@ mod tests {
     fn axial_connector_identity_excludes_axis_specific_occurrence_references() {
         let first = selector();
         let mut second = first.clone();
-        second.occurrence_reference += 1;
-        second.occurrence_reference_offset += 100;
-        second.selector_asset_id = second
+        second.selector.occurrence_reference += 1;
+        second.selector.occurrence_reference_offset += 100;
+        second.selector.selector_asset_id = second
+            .selector
             .selector_asset_id
             .as_str()
             .to_ascii_uppercase()
             .try_into()
             .expect("GUID");
-        second.selector_context_id = second
+        second.selector.selector_context_id = second
+            .selector
             .selector_context_id
             .as_str()
             .to_ascii_uppercase()
             .try_into()
             .expect("GUID");
-        second.external_asset_id = second
+        second.document.external_asset_id = second
+            .document
             .external_asset_id
             .as_str()
             .to_ascii_uppercase()

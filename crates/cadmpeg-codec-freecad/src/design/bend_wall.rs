@@ -24,8 +24,8 @@ use super::operand::{Links, ReadSelection};
 use super::operation::ReadOperation;
 use super::v11::sketches::StoredSketch;
 use super::{ObjectRecord, PropertyRecord};
-use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::native::property;
+use cadmpeg_brep::topology_transfer::TopologyOccurrence;
 
 use self::flat::FlatState;
 
@@ -232,7 +232,7 @@ fn read_wall(
         Angle::new(degrees.to_radians()),
         "its angle is not a number"
     );
-    let datum = match super::enumeration_label(ctx, owned, "LengthSpec")?.as_deref() {
+    let datum = match super::enumeration_label(owned, "LengthSpec") {
         Some("Outer Sharp") => HeightDatum::OuterSharp,
         Some("Inner Sharp") => HeightDatum::InnerSharp,
         Some("Leg") => return Ok(Err("its length is of the kind Leg")),
@@ -240,7 +240,7 @@ fn read_wall(
         _ => return Ok(Err("its kind of length is not known")),
     };
     let position = match (
-        super::enumeration_label(ctx, owned, "BendType")?.as_deref(),
+        super::enumeration_label(owned, "BendType"),
         degrees.total_cmp(&90.0),
     ) {
         (Some("Material Outside"), _) => BendPosition::AtEdge,
@@ -324,7 +324,7 @@ fn read_relief(
     ctx: &DecodeContext<'_>,
     owned: &[&PropertyRecord],
 ) -> Result<Option<ReadRelief>, CodecError> {
-    let shape = match super::enumeration_label(ctx, owned, "reliefType")?.as_deref() {
+    let shape = match super::enumeration_label(owned, "reliefType") {
         Some("Rectangle") => ReliefLabel::Rectangle,
         Some("Round") => ReliefLabel::Round,
         _ => return Ok(None),

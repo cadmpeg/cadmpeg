@@ -124,8 +124,8 @@ fn group(source_id: Option<&str>, triangles: Vec<u32>) -> TessellationTriangleGr
 fn assignment(source_id: Option<&str>, triangles: Vec<u32>) -> TessellationTextureAssignment {
     TessellationTextureAssignment {
         source_id: source_id.map(str::to_owned),
-        texture: "test:mesh:asset#0".try_into().unwrap(),
         triangles,
+        ..TessellationTextureAssignment::new("test:mesh:asset#0".try_into().unwrap())
     }
 }
 
@@ -746,8 +746,6 @@ fn coordinates(
     count: usize,
 ) -> TextureCoordinates {
     TextureCoordinates {
-        name: cadmpeg_core::text::NonBlankString::new(name.to_owned()).unwrap(),
-        addressing,
         values: (0..count)
             .map(|index| {
                 FinitePoint2::new(crate::math::Point2::new(
@@ -757,6 +755,10 @@ fn coordinates(
                 .unwrap()
             })
             .collect(),
+        ..TextureCoordinates::new(
+            cadmpeg_core::text::NonBlankString::new(name.to_owned()).unwrap(),
+            addressing,
+        )
     }
 }
 
@@ -781,8 +783,8 @@ fn texture_coordinates_hold_one_value_per_vertex_or_corner_under_unique_names() 
 fn colors(addressing: ColorAddressing, count: usize) -> MeshColors {
     let red = crate::topology::Color::new(1.0, 0.0, 0.0, 1.0).unwrap();
     MeshColors {
-        addressing,
         values: vec![red; count],
+        ..MeshColors::new(addressing)
     }
 }
 
@@ -829,12 +831,11 @@ fn colors_hold_one_value_per_element_of_their_addressing() {
 fn a_tessellation_writes_the_state_it_names_and_refuses_a_null_one() {
     let mut value = mesh();
     assert!(json::to_value(&value).unwrap().get("state").is_none());
-    value.state = Some(crate::design::refs::StateRef {
-        configuration: None,
-        of: crate::design::refs::Evaluated::Tool(
+    value.state = Some(crate::design::refs::StateRef::new(
+        crate::design::refs::Evaluated::Tool(
             crate::design::ids::FeatureId::mint("test:design:feature#3").unwrap(),
         ),
-    });
+    ));
     let wire = json::to_value(&value).unwrap();
     assert_eq!(
         wire["state"],
