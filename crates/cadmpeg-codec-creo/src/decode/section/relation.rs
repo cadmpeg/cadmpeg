@@ -428,7 +428,7 @@ impl SectionRelationKind {
             _ => return Ok(()),
         };
         for length in lengths {
-            *length = Length::new(length.get() * scale.get()).ok_or_else(|| {
+            crate::decode::build::units::scale_length(length, scale).map_err(|_| {
                 CodecError::NotImplemented("Creo scaled length must be finite".into())
             })?;
         }

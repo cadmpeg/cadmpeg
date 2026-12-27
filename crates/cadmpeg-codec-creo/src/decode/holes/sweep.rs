@@ -492,13 +492,19 @@ pub(in crate::decode) fn extrusion_span(
             largest_negative = Some(largest_negative.map_or(offset, |known| known.max(offset)));
         }
     }
-    let lower = smallest_negative;
-    let upper = largest_positive;
-    match (lower, upper) {
-        (Some(lower), Some(upper)) => ExtrusionSpan::new(lower, upper),
-        (Some(lower), None) => ExtrusionSpan::new(lower, 0.0),
-        (None, Some(upper)) => ExtrusionSpan::new(0.0, upper),
-        (None, None) => None,
+    match (
+        smallest_negative,
+        largest_negative,
+        smallest_positive,
+        largest_positive,
+    ) {
+        (Some(lower), _, _, Some(upper)) => ExtrusionSpan::new(lower, upper),
+        (Some(lower), Some(upper), None, None) if lower < upper => ExtrusionSpan::new(lower, upper),
+        (Some(lower), _, None, None) => ExtrusionSpan::new(lower, 0.0),
+        (None, None, Some(lower), Some(upper)) if lower < upper => ExtrusionSpan::new(lower, upper),
+        (None, None, _, Some(upper)) => ExtrusionSpan::new(0.0, upper),
+        (None, None, None, None) => None,
+        _ => None,
     }
 }
 

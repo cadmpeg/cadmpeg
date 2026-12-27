@@ -121,10 +121,7 @@ fn append_point_on_line_equations(
         };
         if missing_coefficient > EPS_POINT_ON_LINE_COEFFICIENT
             && !equations.iter().any(|candidate| {
-                candidate.terms == equation.terms
-                    && (FiniteReal::new(candidate.rhs))
-                        .zip(Some(rhs))
-                        .is_some_and(|(first, second)| approximately_equal(first, second))
+                candidate.terms == equation.terms && approximately_equal(candidate.rhs, rhs.get())
             })
         {
             push_coordinate_equation(equations, equation);
@@ -146,10 +143,7 @@ fn append_equal_length_coordinate_values(
         };
         let equation = SectionCoordinateEquation::point_value(variable.0, variable.1, value);
         if equations.iter().any(|candidate| {
-            candidate.terms == equation.terms
-                && (FiniteReal::new(candidate.rhs))
-                    .zip(FiniteReal::new(equation.rhs))
-                    .is_some_and(|(first, second)| approximately_equal(first, second))
+            candidate.terms == equation.terms && approximately_equal(candidate.rhs, equation.rhs)
         }) {
             continue;
         }
@@ -177,9 +171,7 @@ fn append_unique_auxiliary_coordinate_constraints(
     while index < equations.len() {
         if equations[..index].iter().any(|candidate| {
             candidate.terms == equations[index].terms
-                && (FiniteReal::new(candidate.rhs))
-                    .zip(FiniteReal::new(equations[index].rhs))
-                    .is_some_and(|(first, second)| approximately_equal(first, second))
+                && approximately_equal(candidate.rhs, equations[index].rhs)
         }) {
             equations.remove(index);
             continue;
@@ -463,8 +455,9 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
         ) else {
             continue;
         };
-        let Some(magnitude) =
-            section_relation_length_dimension(definition, relation).and_then(|dimension| {
+        let Some(magnitude) = section_relation_length_dimension(definition, relation)
+            .filter(|dimension| dimension.dimension_type != 4)
+            .and_then(|dimension| {
                 dimension
                     .value
                     .resolved()
@@ -510,28 +503,20 @@ pub(in crate::decode) fn resolved_section_coordinates_with_losses(
         section_equation_radial_constraints(definition, &points, &ambiguous_point_ids);
     let equal_length_constraints =
         section_equation_equal_length_constraints(definition, &ambiguous_point_ids);
-    let mut signed_dimensions = BTreeMap::<(u32, u32, SectionAxis), Option<f64>>::new();
+    let mut signed_dimensions = Vec::new();
     for (first, second, coordinate, delta) in signed_dimension_candidates {
-        let (key, canonical_delta) = if first <= second {
-            ((first, second, coordinate), delta)
+        let (first, second, canonical_delta) = if first <= second {
+            (first, second, delta)
         } else {
-            ((second, first, coordinate), -delta)
+            (second, first, -delta)
         };
-        signed_dimensions
-            .entry(key)
-            .and_modify(|stored| {
-                if stored.is_some_and(|stored| stored != canonical_delta) {
-                    *stored = None;
-                }
-            })
-            .or_insert(Some(canonical_delta));
+        let already_equal = signed_dimensions.iter().any(|&(f, s, c, d)| {
+            f == first && s == second && c == coordinate && approximately_equal(d, canonical_delta)
+        });
+        if !already_equal {
+            signed_dimensions.push((first, second, coordinate, canonical_delta));
+        }
     }
-    let signed_dimensions = signed_dimensions
-        .into_iter()
-        .filter_map(|((first, second, coordinate), delta)| {
-            Some((first, second, coordinate, delta?))
-        })
-        .collect::<Vec<_>>();
     let mut equations = Vec::new();
     for (&point_id, coordinates) in &points {
         for (coordinate, value) in SectionAxis::ALL
@@ -1715,7 +1700,7 @@ mod tests {
 
     #[test]
     fn disagreeing_signed_linear_dimensions_leave_component_contradictory() {
-        let make = |second_value: f64| FeatureDefinition {
+        let make = |second_value: f64, p3_u: f64| FeatureDefinition {
             variables: Some(crate::feature::definitions::test_support::with_points(
                 FeatureVariableTable {
                     rows_end: 0,
@@ -1737,7 +1722,7 @@ mod tests {
                     },
                     FeatureSectionPoint {
                         point_id: 3,
-                        u: Some(6.0),
+                        u: Some(p3_u),
                         v: Some(1.0),
                     },
                 ],
@@ -1840,9 +1825,18 @@ mod tests {
         };
         let mut losses = Vec::new();
         let contradicting = crate::decode::with_service_context(|ctx| {
-            super::resolved_section_coordinates_with_losses(ctx, &make(7.0), &mut losses)
+            super::resolved_section_coordinates_with_losses(ctx, &make(7.0, 6.0), &mut losses)
         })
         .expect("solve");
         assert_eq!(contradicting.get(&2).and_then(|p| p[0]), None);
+        let rounding = crate::decode::with_service_context(|ctx| {
+            super::resolved_section_coordinates_with_losses(
+                ctx,
+                &make(5.0 + 1.0e-15, 5.0),
+                &mut losses,
+            )
+        })
+        .expect("solve");
+        assert_eq!(rounding.get(&2).and_then(|p| p[0]), Some(5.0));
     }
 }

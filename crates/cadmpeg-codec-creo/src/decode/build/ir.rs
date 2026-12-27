@@ -674,6 +674,7 @@ pub(in super::super) fn build_ir(
         &mut coverage,
         &mut source_carriers,
     )?;
+    transfer_losses.extend(source_carriers.take_losses());
     if native_arenas {
         attach_expanded_sections(ctx, token, scan, &mut ir, &mut annotations)?;
     }

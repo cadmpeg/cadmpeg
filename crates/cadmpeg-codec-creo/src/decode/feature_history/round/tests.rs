@@ -88,7 +88,7 @@ fn round_constant_radius_keeps_stated_dimension_when_cylinder_disagrees() {
     ));
     scan.features
         .legacy_rounds
-        .push(crate::feature::rows::LegacyRound {
+        .push(crate::legacy_feature::LegacyRoundFeature {
             feature_id: 50,
             radius: crate::feature::dimensions::RoundDimensionRadius::Constant(
                 cadmpeg_ir::scalar::PositiveReal::new(2.0).expect("radius"),

@@ -785,6 +785,20 @@ pub(crate) struct FeatureRelation {
     pub(crate) offset: usize,
 }
 
+impl FeatureRelation {
+    pub(crate) fn bound_radius(&self) -> Option<u32> {
+        if self.relation_type != 14 || self.sign != 1 {
+            return None;
+        }
+        let vectors = self.operand_vectors?;
+        let [Some(radius), Some(0), Some(0), Some(0)] = vectors[0] else {
+            return None;
+        };
+        (vectors[1] == [Some(0); 4] && vectors[2] == [Some(15), Some(0), Some(0), Some(0)])
+            .then_some(radius)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FeatureRelationTable {
     pub(crate) declared_count: u32,

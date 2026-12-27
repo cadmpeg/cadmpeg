@@ -301,46 +301,48 @@ fn counterbore_dimensions_ignores_another_hole_sharing_cbore_radius() {
     let t2_start = feat_defs.len();
     feat_defs.extend_from_slice(entry_end);
     let feat_defs_len = feat_defs.len();
-    let mut all_featur = vec![0u8; 4];
+    let all_featur = vec![0u8; 4];
     let mut payload = Vec::new();
     payload.extend_from_slice(&feat_defs);
     let all_start = payload.len();
     payload.extend_from_slice(&all_featur);
+    let feat_defs_section =
+        crate::container::Section::scan("FeatDefs".to_owned(), 0, feat_defs_len, None, &payload)
+            .expect("FeatDefs section")
+            .section;
+    let all_featur_section = crate::container::Section::scan(
+        "AllFeatur".to_owned(),
+        all_start,
+        all_start + 4,
+        None,
+        &payload,
+    )
+    .expect("AllFeatur section")
+    .section;
     scan.framing.data = std::borrow::Cow::Owned(payload);
-    scan.framing.sections.push(crate::container::SectionRecord {
-        name: "FeatDefs".to_owned(),
-        offset: 0,
-        end: feat_defs_len,
-    });
-    scan.framing.sections.push(crate::container::SectionRecord {
-        name: "AllFeatur".to_owned(),
-        offset: all_start,
-        end: all_start + 4,
-    });
+    scan.framing.sections.push(feat_defs_section);
+    scan.framing.sections.push(all_featur_section);
     for (fid, bore, cbore, d_off, t_off) in [
         (40u32, 4.0, 10.0, d1_start, t1_start),
         (41u32, 6.0, 10.0, d2_start, t2_start),
     ] {
         scan.features.rows.push(crate::feature::rows::FeatureRow {
-            feature_id: fid,
-            root_schema_class: Some(crate::feature::schema::SchemaClass::Hole),
             stream_offset: all_start,
             body_offset: all_start,
-            body: vec![0; 4],
-            ..crate::test_support::feature_row(fid, crate::feature::schema::SchemaClass::Hole)
+            body: vec![0; 4].try_into().expect("body"),
+            ..crate::test_support::feature_row(fid, Some(crate::feature::schema::SchemaClass::Hole))
         });
-        scan.features.entity_tables.push(
-            feature_entity_table(
-                fid,
-                29,
-                vec![
-                    table_entry(fid * 10 + 1, 200),
-                    table_entry(fid * 10 + 2, 200),
-                ],
-            )
-            .with_surface_ids([fid * 10 + 1, fid * 10 + 2])
-            .with_offset(all_start),
-        );
+        let mut entity_table = feature_entity_table(
+            fid,
+            29,
+            vec![
+                table_entry(fid * 10 + 1, 200),
+                table_entry(fid * 10 + 2, 200),
+            ],
+        )
+        .with_surface_ids([fid * 10 + 1, fid * 10 + 2]);
+        entity_table.offset = all_start;
+        scan.features.entity_tables.push(entity_table);
         scan.surfaces.rows.push(surface_row(
             fid * 10 + 1,
             crate::surface::SurfaceKind::Cylinder,

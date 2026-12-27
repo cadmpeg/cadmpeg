@@ -50,7 +50,16 @@ pub(in super::super) fn resolved_revolution_axis(
         .filter_map(|segment| {
             let start = points.get(&segment.point_ids()[0])?;
             let end = points.get(&segment.point_ids()[1])?;
-            if start[0] != 0.0 || end[0] != 0.0 || start == end {
+            let scale = start
+                .iter()
+                .chain(end.iter())
+                .copied()
+                .map(f64::abs)
+                .fold(1.0, f64::max);
+            if start[0].abs() > EPS_FULL_TURN * scale
+                || end[0].abs() > EPS_FULL_TURN * scale
+                || start == end
+            {
                 return None;
             }
             let start = section_point_in_model(transform, *start);
@@ -414,7 +423,15 @@ mod tests {
             .collect(),
             offset: 0,
         });
-        let transform = FeatureSectionTransform::identity();
+        let transform = FeatureSectionTransform::new(
+            40,
+            Some(40),
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            0,
+        )
+        .expect("section frame");
         let axis = crate::decode::with_service_context(|ctx| {
             resolved_revolution_axis(ctx, &definition, &transform)
         })

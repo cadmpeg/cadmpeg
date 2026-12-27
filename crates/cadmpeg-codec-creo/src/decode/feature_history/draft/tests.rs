@@ -223,10 +223,10 @@ fn thicken_operation_names_present_source_surface_as_generated() {
         20,
         1,
     ));
-    scan.features.rows.push(crate::feature::rows::FeatureRow {
-        feature_id: 10,
-        ..crate::test_support::feature_row(10, SchemaClass::Surface)
-    });
+    scan.features.rows.push(crate::test_support::feature_row(
+        10,
+        Some(SchemaClass::Surface),
+    ));
     scan.features
         .entity_tables
         .push(crate::test_support::feature_entity_table(
@@ -243,8 +243,11 @@ fn thicken_operation_names_present_source_surface_as_generated() {
     let mut ir = CadIr::empty();
     ir.geometry.faces.push(cadmpeg_ir::topology::Face::new(
         cadmpeg_ir::ids::FaceId::mint("creo:visibgeom:face#1".to_owned()).expect("face id"),
+        cadmpeg_ir::ids::ShellId::mint("creo:visibgeom:shell#1".to_owned()).expect("shell id"),
         cadmpeg_ir::ids::SurfaceId::mint("creo:visibgeom:surface#1".to_owned())
             .expect("surface id"),
+        cadmpeg_ir::topology::Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
     ));
     let op = super::thicken_operation(&scan, &ir, 20).expect("thicken");
     let Operation::Thicken(thicken) = op else {

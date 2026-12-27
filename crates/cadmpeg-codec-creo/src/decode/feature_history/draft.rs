@@ -56,7 +56,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveLength};
+use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -82,23 +82,7 @@ pub(super) fn thicken_operation(
             "creo:allfeatur:thicken_source_surfaces#{feature_id}:{}",
             CommaList(&source_ids)
         );
-        let mut faces = Vec::new();
-        for surface_id in &source_ids {
-            let text = format!("creo:visibgeom:face#{surface_id}");
-            let face = FaceId::mint(text).map_err(cadmpeg_core::CodecError::malformed)?;
-            faces.push(face);
-        }
-        if faces.iter().all(|face| {
-            ir.geometry
-                .faces
-                .iter()
-                .any(|candidate| candidate.id == *face)
-        }) {
-            Faces::Current {
-                entities: faces,
-                native,
-            }
-        } else if let Some(faces) = generated_entity_refs(
+        if let Some(faces) = generated_entity_refs(
             &source_ids,
             &scan.surfaces.rows,
             &available_features,
@@ -106,7 +90,25 @@ pub(super) fn thicken_operation(
         )? {
             Faces::generated(faces, native)
         } else {
-            faces_by_id(scan, feature_id, &source_ids, native)
+            let mut faces = Vec::new();
+            for surface_id in &source_ids {
+                let text = format!("creo:visibgeom:face#{surface_id}");
+                let face = FaceId::mint(text).map_err(cadmpeg_core::CodecError::malformed)?;
+                faces.push(face);
+            }
+            if faces.iter().all(|face| {
+                ir.geometry
+                    .faces
+                    .iter()
+                    .any(|candidate| candidate.id == *face)
+            }) {
+                Faces::Current {
+                    entities: faces,
+                    native,
+                }
+            } else {
+                faces_by_id(scan, feature_id, &source_ids, native)
+            }
         }
     } else {
         Faces::Unread
@@ -474,14 +476,10 @@ pub(in super::super) fn schema_operation(
                     && !counterbore
                     && stepped_dimensions.is_none()
                     && diameter.as_ref().is_none_or(|diameter| {
-                        (FiniteReal::new(diameter.get()))
-                            .zip(FiniteReal::new(*drilled_diameter))
-                            .is_some_and(|(first, second)| approximately_equal(first, second))
+                        approximately_equal(diameter.get(), *drilled_diameter)
                     })
                     && depth.as_ref().is_none_or(|depth: &NonZeroLength| {
-                        FiniteReal::new(depth.get())
-                            .zip(FiniteReal::new(*drilled_depth))
-                            .is_some_and(|(first, second)| approximately_equal(first, second))
+                        approximately_equal(depth.get(), *drilled_depth)
                     })
             });
         let drilled_axis = if drilled_placement.is_none() {
@@ -682,7 +680,10 @@ pub(in super::super) fn schema_operation(
             }
         }
         return Ok(Operation::DatumPlane(nonvisible_datum_plane_frame(
-            ctx, scan, feature_id,
+            ctx,
+            scan,
+            source_carriers,
+            feature_id,
         )?));
     }
     if schema_class == Some(SchemaClass::SurfaceMerge) {
@@ -764,6 +765,7 @@ pub(in super::super) fn schema_operation(
 fn nonvisible_datum_plane_frame(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
     feature_id: u32,
 ) -> Result<Option<PlaneFrame>, cadmpeg_core::CodecError> {
     let Some(row) = exactly_one(scan.surfaces.nonvisible_rows.iter().filter(|row| {
@@ -774,19 +776,15 @@ fn nonvisible_datum_plane_frame(
     if crate::surface::unique_surface_row(&scan.surfaces.nonvisible_rows, row.id) != Some(row) {
         return Ok(None);
     }
-    let mut unreported = Vec::new();
-    let frames = super::super::surfaces::prototypes::first_instance_nonvisible_plane_frames(
-        ctx,
-        scan,
-        &mut unreported,
-    )?;
-    Ok(frames.get(&row.id).and_then(|(origin, normal, reference)| {
-        PlaneFrame::new(
-            Point3::from(*origin),
-            Vector3::from(*normal),
-            Vector3::from(*reference),
-        )
-    }))
+    Ok(source_carriers
+        .nonvisible_plane_frame(ctx, scan, row.id)?
+        .and_then(|(origin, normal, reference)| {
+            PlaneFrame::new(
+                Point3::from(origin),
+                Vector3::from(normal),
+                Vector3::from(reference),
+            )
+        }))
 }
 
 pub(in super::super) fn datum_plane_operation(datum: &crate::datum::DatumPlane) -> Operation {

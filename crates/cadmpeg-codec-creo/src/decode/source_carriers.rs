@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Source-unit geometry retained for analyses during IR construction.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::DecodeContext;
@@ -31,6 +32,64 @@ use super::sketch_transfer::constraints::reconcile_constraint_parameter_referenc
 use crate::uniqueness::exactly_one;
 
 /// The stored record that a carrier comes from.
+const EPS_CARRIER_AGREEMENT: f64 = 1.0e-9;
+
+fn close_point(a: cadmpeg_ir::math::Point3, b: cadmpeg_ir::math::Point3) -> bool {
+    let scale = [a.x, a.y, a.z, b.x, b.y, b.z]
+        .into_iter()
+        .map(f64::abs)
+        .fold(1.0, f64::max);
+    (a.x - b.x).abs() <= EPS_CARRIER_AGREEMENT * scale
+        && (a.y - b.y).abs() <= EPS_CARRIER_AGREEMENT * scale
+        && (a.z - b.z).abs() <= EPS_CARRIER_AGREEMENT * scale
+}
+
+fn close_dir(a: cadmpeg_ir::units::UnitVector3, b: cadmpeg_ir::units::UnitVector3) -> bool {
+    let [ax, ay, az] = <[f64; 3]>::from(*a.as_raw());
+    let [bx, by, bz] = <[f64; 3]>::from(*b.as_raw());
+    (ax * bx + ay * by + az * bz).abs() >= 1.0 - EPS_CARRIER_AGREEMENT
+}
+
+fn close_len(a: f64, b: f64) -> bool {
+    (a - b).abs() <= EPS_CARRIER_AGREEMENT * a.abs().max(b.abs()).max(1.0)
+}
+
+fn surface_geometries_agree(first: &SurfaceGeometry, second: &SurfaceGeometry) -> bool {
+    match (first, second) {
+        (
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(a)),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(b)),
+        ) => {
+            close_point(*a.origin(), *b.origin()) && close_dir(*a.frame().axis(), *b.frame().axis())
+        }
+        (
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(a)),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(b)),
+        ) => {
+            close_point(*a.origin(), *b.origin())
+                && close_dir(*a.frame().axis(), *b.frame().axis())
+                && close_len(a.radius().get(), b.radius().get())
+        }
+        (
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(a)),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(b)),
+        ) => {
+            close_point(a.center().get(), b.center().get())
+                && close_len(a.radius().get(), b.radius().get())
+        }
+        (
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(a)),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(b)),
+        ) => {
+            close_point(a.center().get(), b.center().get())
+                && close_dir(*a.frame().axis(), *b.frame().axis())
+                && close_len(a.major_radius().get(), b.major_radius().get())
+                && close_len(a.minor_radius().get(), b.minor_radius().get())
+        }
+        _ => first == second,
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct CarrierRecord<'a> {
     pub(super) section: &'a str,
@@ -67,6 +126,7 @@ pub(super) struct SourceUnitCarriers {
     procedural_index: cadmpeg_ir::document::procedural::ProceduralIndex,
     length_scale_mm: Option<PositiveReal>,
     surfaces: BTreeMap<SurfaceId, SurfaceGeometry>,
+    row_surface_tags: BTreeMap<SurfaceId, &'static str>,
     topology_bound_planes: BTreeSet<SurfaceId>,
     prototype_planes: BTreeSet<SurfaceId>,
     topology_bound_cylinders: BTreeMap<SurfaceId, bool>,
@@ -76,6 +136,9 @@ pub(super) struct SourceUnitCarriers {
     parameters: Vec<Parameter>,
     features: Vec<FeatureRecord>,
     body_prefix: (usize, bool),
+    nonvisible_plane_frames:
+        RefCell<Option<BTreeMap<u32, super::surfaces::prototypes::PrototypeLocalFrame>>>,
+    pending_losses: RefCell<Vec<cadmpeg_ir::report::loss::LossNote>>,
 }
 
 impl SourceUnitCarriers {
@@ -84,6 +147,7 @@ impl SourceUnitCarriers {
             procedural_index: cadmpeg_ir::document::procedural::ProceduralIndex::default(),
             length_scale_mm: length_scale_mm.filter(|scale| scale.get() != 1.0),
             surfaces: BTreeMap::new(),
+            row_surface_tags: BTreeMap::new(),
             topology_bound_planes: BTreeSet::new(),
             prototype_planes: BTreeSet::new(),
             topology_bound_cylinders: BTreeMap::new(),
@@ -93,7 +157,39 @@ impl SourceUnitCarriers {
             parameters: Vec::new(),
             features: Vec::new(),
             body_prefix: (0, false),
+            nonvisible_plane_frames: RefCell::new(None),
+            pending_losses: RefCell::new(Vec::new()),
         }
+    }
+
+    pub(super) fn push_loss(&self, note: cadmpeg_ir::report::loss::LossNote) {
+        self.pending_losses.borrow_mut().push(note);
+    }
+
+    pub(super) fn take_losses(&self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+        std::mem::take(&mut *self.pending_losses.borrow_mut())
+    }
+
+    pub(super) fn nonvisible_plane_frame(
+        &self,
+        ctx: &DecodeContext<'_>,
+        scan: &crate::container::ContainerScan<'_>,
+        surface_id: u32,
+    ) -> Result<Option<super::surfaces::prototypes::PrototypeLocalFrame>, CodecError> {
+        let mut cache = self.nonvisible_plane_frames.borrow_mut();
+        if cache.is_none() {
+            let mut losses = Vec::new();
+            let frames = super::surfaces::prototypes::first_instance_nonvisible_plane_frames(
+                ctx,
+                scan,
+                &mut losses,
+            )?;
+            self.pending_losses.borrow_mut().extend(losses);
+            *cache = Some(frames);
+        }
+        Ok(cache
+            .as_ref()
+            .and_then(|frames| frames.get(&surface_id).copied()))
     }
 
     /// A distance between source-unit positions, in millimetres.
@@ -206,8 +302,20 @@ impl SourceUnitCarriers {
             .collect()
     }
 
-    pub(super) fn admit_parameter(&mut self, parameter: Parameter) -> Result<(), CodecError> {
-        let parameter = Parameter::read(parameter, self.length_scale_mm)?;
+    pub(super) fn admit_parameter(&mut self, mut parameter: Parameter) -> Result<(), CodecError> {
+        parameter = match Parameter::read(parameter.clone(), self.length_scale_mm) {
+            Ok(parameter) => parameter,
+            Err(_) => {
+                self.push_loss(crate::loss::CreoLossCode::GeometryLengthScaleOverflow.note(
+                    format!(
+                        "Parameter {} length overflows millimetres under the model length scale and was dropped",
+                        parameter.id
+                    ),
+                ));
+                parameter.reading = None;
+                parameter
+            }
+        };
         self.parameters.push(parameter);
         Ok(())
     }
@@ -313,7 +421,48 @@ impl SourceUnitCarriers {
         geometry: SurfaceGeometry,
         record: CarrierRecord<'_>,
     ) -> Result<bool, CodecError> {
-        if self.holds_surface(&id) {
+        if let Some(existing) = self.surfaces.get(&id).cloned() {
+            let existing_unknown = matches!(
+                existing,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+            );
+            let incoming_unknown = matches!(
+                geometry,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+            );
+            if !existing_unknown
+                && !incoming_unknown
+                && !surface_geometries_agree(&existing, &geometry)
+            {
+                let existing_tag = self
+                    .row_surface_tags
+                    .get(&id)
+                    .copied()
+                    .unwrap_or("earlier_pass");
+                if existing_tag == "first_instance_surface_prototype"
+                    && record.tag != "first_instance_surface_prototype"
+                {
+                    if let Some(surface) = ir.geometry.surfaces.iter_mut().find(|s| s.id == id) {
+                        let source_object = record.annotated(annotations, &id, false)?;
+                        surface.source_object = Some(source_object);
+                        self.replace_surface_geometry(ctx, surface, geometry)?;
+                        self.row_surface_tags.insert(id.clone(), record.tag);
+                        self.push_loss(crate::loss::CreoLossCode::SurfaceCarrierConflict.note(
+                            format!(
+                                "Surface {id} replaced {existing_tag} with disagreeing {} carrier",
+                                record.tag
+                            ),
+                        ));
+                        return Ok(true);
+                    }
+                }
+                self.push_loss(
+                    crate::loss::CreoLossCode::SurfaceCarrierConflict.note(format!(
+                        "Surface {id} kept {existing_tag} over disagreeing {} carrier",
+                        record.tag
+                    )),
+                );
+            }
             return Ok(false);
         }
         let unknown = matches!(
@@ -322,8 +471,9 @@ impl SourceUnitCarriers {
         );
         let surface = Surface {
             source_object: Some(record.annotated(annotations, &id, unknown)?),
-            ..Surface::new(id, geometry)
+            ..Surface::new(id.clone(), geometry)
         };
+        self.row_surface_tags.insert(id, record.tag);
         self.admit_surface(ctx, ir, surface)?;
         Ok(true)
     }
@@ -474,12 +624,8 @@ impl SourceUnitCarriers {
         tolerance: &mut Option<cadmpeg_ir::scalar::PositiveLength>,
     ) -> Result<(), CodecError> {
         if let (Some(scale), Some(current)) = (self.length_scale_mm, tolerance) {
-            *current = cadmpeg_ir::scalar::PositiveLength::new(current.get() * scale.get())
-                .ok_or_else(|| {
-                    CodecError::NotImplemented(
-                        "scaled topology tolerance must be positive and finite".into(),
-                    )
-                })?;
+            crate::decode::build::units::scale_positive_length(current, scale)
+                .map_err(Self::unrepresentable_length)?;
         }
         Ok(())
     }
@@ -956,13 +1102,83 @@ mod tests {
     }
 
     #[test]
-    fn parameter_length_overflow_refuses_before_admission() {
-        let mut carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-        let error = carriers
-            .admit_parameter(dimension(1, DimensionValue::Resolved(f64::MAX)))
-            .expect_err("millimeter parameter cannot be represented");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
-        assert!(carriers.parameters().is_empty());
+    fn parameter_length_overflow_drops_value_and_keeps_good_parameter() {
+        let mut carriers = SourceUnitCarriers::new(PositiveReal::new(1000.0));
+        carriers
+            .admit_parameter(dimension(1, DimensionValue::Resolved(1.0e306)))
+            .expect("overflowing parameter drops reading instead of failing decode");
+        carriers
+            .admit_parameter(dimension(2, DimensionValue::Resolved(0.05)))
+            .expect("good parameter admitted");
+        assert_eq!(carriers.parameters().len(), 2);
+        assert_eq!(carriers.parameters()[0].reading, None);
+        assert!(carriers.parameters()[1].reading.is_some());
+        let losses = carriers.take_losses();
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::CreoLossCode::GeometryLengthScaleOverflow.kind()
+        );
+    }
+
+    #[test]
+    fn positional_torus_frame_replaces_disagreeing_prototype_and_charges_loss() {
+        let torus_at = |x: f64| {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
+                cadmpeg_ir::geometry::analytic::TorusSurface::try_new(
+                    cadmpeg_ir::math::Point3::new(x, 0.0, 0.0),
+                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                    10.0,
+                    2.0,
+                )
+                .expect("torus"),
+            ))
+        };
+        let id = mint::<SurfaceId>("creo:visibgeom:surface#7");
+        let mut ir = CadIr::empty();
+        let mut annotations = AnnotationBuilder::default();
+        let mut carriers = SourceUnitCarriers::default();
+        crate::decode::with_service_context(|ctx| {
+            assert!(carriers
+                .admit_row_surface(
+                    ctx,
+                    &mut ir,
+                    &mut annotations,
+                    id.clone(),
+                    torus_at(0.0),
+                    CarrierRecord {
+                        section: "VisibGeom",
+                        offset: 0,
+                        tag: "first_instance_surface_prototype",
+                        object: format_args!("VisibGeom:7"),
+                    },
+                )
+                .expect("prototype admitted"));
+            assert!(carriers
+                .admit_row_surface(
+                    ctx,
+                    &mut ir,
+                    &mut annotations,
+                    id.clone(),
+                    torus_at(5.0),
+                    CarrierRecord {
+                        section: "VisibGeom",
+                        offset: 1,
+                        tag: "positional_torus_frame",
+                        object: format_args!("VisibGeom:7"),
+                    },
+                )
+                .expect("positional torus replaces prototype"));
+        });
+        assert_eq!(ir.geometry.surfaces.len(), 1);
+        assert_eq!(ir.geometry.surfaces[0].geometry, torus_at(5.0));
+        let losses = carriers.take_losses();
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::CreoLossCode::SurfaceCarrierConflict.kind()
+        );
     }
 
     fn source_occurrence(transform: Transform) -> Occurrence {

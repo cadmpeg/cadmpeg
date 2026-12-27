@@ -50,9 +50,7 @@ impl Parameter {
         if let (Some(scale), Some(ParameterReading::Length(length))) =
             (length_scale_mm, &mut stored.reading)
         {
-            *length = Length::new(length.get() * scale.get()).ok_or_else(|| {
-                CodecError::NotImplemented("Creo scaled length must be finite".into())
-            })?;
+            crate::decode::build::units::scale_length(length, scale)?;
         }
         Ok(stored)
     }
