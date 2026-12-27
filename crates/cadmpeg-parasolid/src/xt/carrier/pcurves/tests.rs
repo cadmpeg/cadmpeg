@@ -300,6 +300,7 @@ fn deferred_fin_pcurve_attachment(
         pcurve,
         witness_range: Some([0.0, 1.0]),
         use_range: Some([0.0, 1.0]),
+        drops_interval: false,
         missed_before_completion,
     }];
     let assumed = crate::test_support::with_decode_context(|ctx| {
@@ -462,6 +463,7 @@ fn a_deferred_fin_pcurve_check_takes_its_own_slice_of_an_exhausted_budget() {
         pcurve: pcurves[0].pcurve.clone(),
         witness_range: Some([0.0, 1.0]),
         use_range: Some([0.0, 1.0]),
+        drops_interval: false,
         missed_before_completion: false,
     }];
     let outcome = crate::test_support::with_decode_context(|ctx| {

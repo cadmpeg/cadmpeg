@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Privacy projection of fragment records.
 use super::{record, rows};
-use crate::native::privacy::{NativeFields, RecordFields};
+use crate::native::privacy::{code_units, payload_bytes, NativeFields, RecordFields};
 use crate::string_values::string_values;
-use cadmpeg_core::text::{hex_value, is_guid_hyphenated};
+use cadmpeg_core::text::is_guid_hyphenated;
 use cadmpeg_core::CodecError;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -262,11 +262,7 @@ fn sanitize(
                 .contains(path)
                 .then(|| text.split_once(':').map(|(codec, _)| codec.to_owned()))
                 .flatten();
-            let ordinal = replacements.len();
-            let replacement = replacements
-                .entry(text.clone())
-                .or_insert_with(|| format!("redacted{ordinal}"))
-                .clone();
+            let replacement = stand_in(text, "redacted", replacements);
             *text = match codec {
                 Some(codec) if !replacement.starts_with(&format!("{codec}:")) => {
                     format!("{codec}:{replacement}")
@@ -275,6 +271,9 @@ fn sanitize(
             };
         }
         Value::Array(values) => {
+            if private {
+                clear_spelled_text(values);
+            }
             for (index, value) in values.iter_mut().enumerate() {
                 sanitize(
                     value,
@@ -289,17 +288,14 @@ fn sanitize(
         Value::Object(values) => {
             if private {
                 let old = std::mem::take(values);
-                for (ordinal, (field, mut value)) in old.into_iter().enumerate() {
+                for (field, mut value) in old {
                     let pointer = field.replace('~', "~0").replace('/', "~1");
                     let field_path = format!("{path}/{pointer}");
                     sanitize(&mut value, &field_path, &field, true, tokens, replacements);
                     let replacement = if tokens.fields.contains(&field_path) {
                         field
                     } else {
-                        replacements
-                            .entry(field)
-                            .or_insert_with(|| format!("key{ordinal}"))
-                            .clone()
+                        stand_in(&field, "key", replacements)
                     };
                     values.insert(replacement, value);
                 }
@@ -332,8 +328,15 @@ fn sanitize_native(
     let private = private || private_field(key);
     match value {
         Value::String(text) if fields.payloads.contains(path) => {
-            if private || holds_text(text) {
+            if private || holds_text(payload_bytes(text)) {
                 *text = "0".repeat(text.len());
+            }
+        }
+        Value::Array(values) if fields.payloads.contains(path) => {
+            if private {
+                values.fill(0.into());
+            } else {
+                clear_spelled_text(values);
             }
         }
         Value::String(text) => {
@@ -356,18 +359,13 @@ fn sanitize_native(
             {
                 return;
             }
-            if let Some(replacement) = replacements.get(text) {
-                *text = replacement.clone();
-                return;
+            if is_guid_hyphenated(text) {
+                let ordinal = replacements.len();
+                replacements
+                    .entry(text.clone())
+                    .or_insert_with(|| format!("00000000-0000-0000-0000-{ordinal:012x}"));
             }
-            let ordinal = replacements.len();
-            let replacement = if is_guid_hyphenated(text) {
-                format!("00000000-0000-0000-0000-{ordinal:012x}")
-            } else {
-                format!("redacted{ordinal}")
-            };
-            replacements.insert(text.clone(), replacement.clone());
-            *text = replacement;
+            *text = stand_in(text, "redacted", replacements);
         }
         Value::Array(values) => {
             for (index, value) in values.iter_mut().enumerate() {
@@ -386,7 +384,7 @@ fn sanitize_native(
                 || key.ends_with("_properties")
             {
                 let old = std::mem::take(values);
-                for (ordinal, (field, mut value)) in old.into_iter().enumerate() {
+                for (field, mut value) in old {
                     let pointer = field.replace('~', "~0").replace('/', "~1");
                     sanitize_native(
                         &mut value,
@@ -396,10 +394,11 @@ fn sanitize_native(
                         fields,
                         replacements,
                     );
-                    values.insert(format!("key{ordinal}"), value);
+                    values.insert(stand_in(&field, "key", replacements), value);
                 }
                 return;
             }
+            let spelled = spelled_members(values);
             for (field, value) in values.iter_mut() {
                 let pointer = field.replace('~', "~0").replace('/', "~1");
                 sanitize_native(
@@ -411,21 +410,87 @@ fn sanitize_native(
                     replacements,
                 );
             }
+            for (lane, text) in spelled {
+                let units = values[&text].as_str().unwrap_or_default().encode_utf16();
+                values[&lane] = units.map(Value::from).collect();
+            }
         }
         _ => {}
     }
 }
 
-/// Whether the hexadecimal payload `hex` can hold text other than GUIDs: three
-/// adjacent letters or digits, one of them a letter, as UTF-8 or as UTF-16LE.
-fn holds_text(hex: &str) -> bool {
-    let digits: Vec<u8> = hex.bytes().filter_map(hex_value).collect();
-    let mut bytes: Vec<u8> = digits
-        .chunks_exact(2)
-        .map(|pair| (pair[0] << 4) | pair[1])
+/// The replacement of the private `text`, one per text and different for each.
+fn stand_in(text: &str, prefix: &str, replacements: &mut BTreeMap<String, String>) -> String {
+    let ordinal = replacements.len();
+    replacements
+        .entry(text.to_owned())
+        .or_insert_with(|| format!("{prefix}{ordinal}"))
+        .clone()
+}
+
+/// The members of a record that are the code units of another member, with the
+/// name of that member.
+fn spelled_members(record: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
+    record
+        .iter()
+        .filter_map(|(lane, value)| {
+            let spelled = String::from_utf16(&code_units(value.as_array()?)?).ok()?;
+            let (text, _) = record
+                .iter()
+                .find(|(_, value)| value.as_str() == Some(&spelled))?;
+            Some((lane.clone(), text.clone()))
+        })
+        .collect()
+}
+
+/// Sets the numbers of `values` to zero when they spell text as bytes or as
+/// UTF-16 code units.
+fn clear_spelled_text(values: &mut [Value]) {
+    let units: Vec<u16> = values
+        .iter_mut()
+        .map(|value| {
+            integer(value)
+                .and_then(|unit| u16::try_from(unit.as_u64()?).ok())
+                .unwrap_or_default()
+        })
         .collect();
+    let narrow: Option<Vec<u8>> = units.iter().map(|&unit| u8::try_from(unit).ok()).collect();
+    let text = narrow.unwrap_or_else(|| units.iter().flat_map(|unit| unit.to_le_bytes()).collect());
+    if holds_text(text) {
+        for number in values.iter_mut().filter_map(integer) {
+            *number = 0.into();
+        }
+    }
+}
+
+/// The number of an array element, stored plainly or as an integer attribute.
+fn integer(value: &mut Value) -> Option<&mut Value> {
+    if value["kind"] == "integer" {
+        value.get_mut("value")
+    } else {
+        Some(value).filter(|value| value.is_number())
+    }
+}
+
+/// Whether `bytes` can hold text other than GUIDs: three adjacent letters or
+/// digits, one of them a letter, in ASCII, UTF-8, an old code page or UTF-16LE.
+fn holds_text(mut bytes: Vec<u8>) -> bool {
     clear_guids(&mut bytes);
-    let wide = |from: usize| -> String {
+    let (mut run, mut letter, mut lead) = (0, false, false);
+    for &byte in &bytes {
+        let high = !byte.is_ascii();
+        if high || byte.is_ascii_alphanumeric() || (lead && matches!(byte, 0x40..=0x7e)) {
+            run += 1;
+            letter |= !byte.is_ascii_digit();
+        } else {
+            (run, letter) = (0, false);
+        }
+        if run >= 3 && letter {
+            return true;
+        }
+        lead = high;
+    }
+    [0, 1].into_iter().any(|from| {
         let units = bytes
             .get(from..)
             .unwrap_or_default()
@@ -434,16 +499,10 @@ fn holds_text(hex: &str) -> bool {
             .map(|unit| u16::from_le_bytes([unit[0], unit[1]]));
         char::decode_utf16(units)
             .map(|unit| unit.unwrap_or('\0'))
-            .collect()
-    };
-    [
-        String::from_utf8_lossy(&bytes).into_owned(),
-        wide(0),
-        wide(1),
-    ]
-    .iter()
-    .flat_map(|text| text.split(|unit: char| !unit.is_alphanumeric()))
-    .any(|word| word.chars().nth(2).is_some() && word.chars().any(char::is_alphabetic))
+            .collect::<String>()
+            .split(|unit: char| !unit.is_alphanumeric())
+            .any(|word| word.chars().nth(2).is_some() && word.chars().any(char::is_alphabetic))
+    })
 }
 
 /// Clears each hyphenated GUID that `bytes` holds as ASCII or as UTF-16LE.

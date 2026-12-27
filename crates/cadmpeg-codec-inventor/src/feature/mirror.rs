@@ -7,7 +7,7 @@ use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::units::FinitePoint3;
 
 use super::operation::{MirrorPlane, Operation, PatternLaw, Seed};
@@ -20,6 +20,7 @@ use crate::label::{ClassId, PmDcFeatureLabel};
 use crate::pmdc::PmDcReference;
 use crate::record_identity::history_feature_id;
 use crate::sketch::PmDcTransform;
+use crate::units::point_mm;
 
 pub(crate) mod body_result;
 pub(crate) mod instance_map;
@@ -127,7 +128,7 @@ pub(crate) struct MirrorIndex<'a> {
     planes: HashMap<(&'a str, u32), Option<&'a PmDcWorkPlane>>,
     parents: HashMap<(&'a str, u32), Option<&'a super::sheet_metal::flange::Flange>>,
     generated_nodes: Option<(&'a [super::PmDcFeature], &'a [PmDcFeatureLabel])>,
-    label_classes: HashMap<(&'a str, u32), Option<ClassId>>,
+    labels: HashMap<(&'a str, u32), Option<&'a PmDcFeatureLabel>>,
 }
 
 struct ResolvedMirror {
@@ -170,26 +171,11 @@ impl<'a> MirrorIndex<'a> {
     ) -> Self {
         Self {
             generated_nodes: None,
-            label_classes: HashMap::new(),
+            labels: HashMap::new(),
             parents: HashMap::new(),
-            properties: unique_index(properties.iter().map(|r| {
-                (
-                    (r.identity.segment_token.as_str(), r.identity.record_ordinal),
-                    r,
-                )
-            })),
-            transforms: unique_index(transforms.iter().map(|r| {
-                (
-                    (r.identity.segment_token.as_str(), r.identity.record_ordinal),
-                    r,
-                )
-            })),
-            planes: unique_index(planes.iter().map(|r| {
-                (
-                    (r.identity.segment_token.as_str(), r.identity.record_ordinal),
-                    r,
-                )
-            })),
+            properties: crate::record_identity::record_index(properties),
+            transforms: crate::record_identity::record_index(transforms),
+            planes: crate::record_identity::record_index(planes),
         }
     }
 
@@ -228,20 +214,15 @@ impl<'a> MirrorIndex<'a> {
         labels: &'a [PmDcFeatureLabel],
     ) -> Self {
         self.generated_nodes = Some((features, labels));
-        self.label_classes = unique_index(labels.iter().filter_map(|label| {
-            Some((
-                (
-                    label.identity.segment_token.as_str(),
-                    label.header.owner.record_ordinal()?,
-                ),
-                label.class_id(),
-            ))
-        }));
+        self.labels = crate::label::labels_by_owner(labels);
         self
     }
 
     fn is_fillet(&self, token: &str, ordinal: u32) -> bool {
-        self.label_classes.get(&(token, ordinal)) == Some(&Some(super::FILLET_CLASS_ID))
+        matches!(
+            self.labels.get(&(token, ordinal)),
+            Some(Some(label)) if label.class_id() == super::FILLET_CLASS_ID
+        )
     }
 
     fn body_operand(
@@ -439,11 +420,7 @@ impl<'a> MirrorIndex<'a> {
         }
         let normal = cadmpeg_ir::units::UnitVector3::normalized(u.cross(v))?;
         let origin = plane.origin.map(cadmpeg_ir::scalar::FiniteReal::get);
-        let origin = FinitePoint3::new(Point3::new(
-            origin[0] * 10.0,
-            origin[1] * 10.0,
-            origin[2] * 10.0,
-        ))?;
+        let origin = FinitePoint3::new(point_mm(&origin))?;
         let mirror_plane = MirrorPlane {
             origin,
             normal,
@@ -767,16 +744,7 @@ pub(super) fn admit_operands(
     }
     let participants = participant_references(&inventory.pattern_features);
     let planes = plane_operands(&inventory.pattern_features);
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::PmDc {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (segment, version, table) in document.readable_tables(&[SegmentKind::PmDc]) {
         for record in &table.records {
             let key = (segment.pair.token.key().as_str(), record.ordinal);
             let parsed = match record.type_id {
@@ -796,9 +764,8 @@ pub(super) fn admit_operands(
                                 ctx,
                                 &mut inventory.sheet_metal_faces,
                                 face,
-                                record.type_id,
                                 segment.pair.token.key(),
-                                record.ordinal,
+                                record,
                                 "admit Inventor mirror seed face",
                             )
                         })
@@ -825,9 +792,8 @@ pub(super) fn admit_operands(
                     ctx,
                     &mut inventory.properties,
                     property,
-                    record.type_id,
                     segment.pair.token.key(),
-                    record.ordinal,
+                    record,
                     "admit Inventor mirror operand",
                 )?,
                 Ok(None) => {}

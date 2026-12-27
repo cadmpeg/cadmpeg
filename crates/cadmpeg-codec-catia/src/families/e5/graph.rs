@@ -735,7 +735,7 @@ impl<'a> E5Graph<'a> {
                         Some([edge.start_vertex, edge.end_vertex])
                     })
                     .collect::<Option<Vec<_>>>()?;
-                let directions = link_directions(&ends)?;
+                let mut directions = link_directions(&ends)?;
                 for pcurve_id in &raw.pcurves {
                     let pcurve = pcurves.get_mut(pcurve_id)?;
                     if carrier.is_none() {
@@ -787,21 +787,29 @@ impl<'a> E5Graph<'a> {
                     reachable_edges.insert(*edge_id);
                 }
                 let root_sign = *root_orientation.get(&face.id)?;
-                let mut local_orientation = None;
-                for (index, &forward) in directions.iter().enumerate() {
-                    let local_sign =
-                        View::i16_le_at(raw.signs, 2 * (3 + 3 * index)).and_then(Sign::from_i16)?;
-                    let candidate = if forward {
-                        local_sign
-                    } else {
-                        local_sign.flipped()
-                    };
-                    if local_orientation.is_some_and(|existing| existing != candidate) {
+                let signs = (0..directions.len())
+                    .map(|index| {
+                        View::i16_le_at(raw.signs, 2 * (3 + 3 * index)).and_then(Sign::from_i16)
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                let anchor = ends
+                    .iter()
+                    .position(|[start, end]| start != end)
+                    .unwrap_or(0);
+                let local_orientation = if directions[anchor] {
+                    signs[anchor]
+                } else {
+                    signs[anchor].flipped()
+                };
+                for ((forward, [start, end]), sign) in directions.iter_mut().zip(&ends).zip(signs) {
+                    let agrees = sign == local_orientation;
+                    if start == end {
+                        *forward = agrees;
+                    } else if *forward != agrees {
                         return None;
                     }
-                    local_orientation = Some(candidate);
                 }
-                let absolute_orientation = local_orientation?
+                let absolute_orientation = local_orientation
                     .combine(face.trailer_sign)
                     .combine(root_sign);
                 let mut members = Vec::new();
@@ -2081,25 +2089,25 @@ pub(super) struct E5UncertainForms {
     pub(super) omitted_loop_surface: bool,
 }
 
-pub(super) fn uncertain_e5_forms(bytes: &[u8]) -> E5UncertainForms {
+pub(super) fn uncertain_e5_forms(bytes: &[u8], topology: &E5Topology) -> E5UncertainForms {
+    let loops: HashSet<u32> = topology
+        .faces
+        .iter()
+        .flat_map(|face| &face.loops)
+        .map(|loop_| loop_.record_id)
+        .collect();
     let mut forms = E5UncertainForms::default();
     for record in records(bytes) {
-        if record.class == 0x97
-            && matches!(
-                parse_pcurve(&record),
-                Some(E5Pcurve {
-                    kind: E5PcurveKind::Circle { .. },
-                    ..
-                })
-            )
-            && circle_numeric_len(&record) == Some(56)
-        {
-            forms.short_circle = true;
-        }
-        if record.class == 0x09
-            && matches!(parse_loop(&record), Some(loop_record) if loop_record.surface.is_none())
-        {
-            forms.omitted_loop_surface = true;
+        match record.class {
+            0x97 => {
+                forms.short_circle |= topology.pcurves.contains_key(&record.id)
+                    && circle_numeric_len(&record) == Some(56);
+            }
+            0x09 => {
+                forms.omitted_loop_surface |= loops.contains(&record.id)
+                    && parse_loop(&record).is_some_and(|loop_| loop_.surface.is_none());
+            }
+            _ => {}
         }
     }
     forms

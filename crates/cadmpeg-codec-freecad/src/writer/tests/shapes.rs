@@ -5,7 +5,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::analytic::{ParabolaCurve, SphereSurface, TorusSurface};
+use cadmpeg_ir::geometry::analytic::{ConeSurface, ParabolaCurve, SphereSurface, TorusSurface};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -18,15 +18,19 @@ use cadmpeg_test_support::solids::{solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RAD
 
 use crate::FcstdCodec;
 
-fn read_back(ir: &CadIr) -> Topology {
+pub(super) fn archive_of(ir: &CadIr) -> Vec<u8> {
     let mut bytes = Vec::new();
     FcstdCodec
         .plan(EncodeInput::new(ir, None))
         .expect("the body is written")
         .write_to(&mut bytes)
         .expect("the archive is written");
+    bytes
+}
+
+pub(super) fn read_back(ir: &CadIr) -> Topology {
     let decoded = FcstdCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .decode(&mut Cursor::new(archive_of(ir)), &DecodeOptions::default())
         .expect("the archive reads back");
     let topology = decoded.ir().geometry.clone();
     assert_eq!(topology.bodies.len(), 1);
@@ -149,6 +153,9 @@ fn a_body_with_an_edge_without_a_carrier_keeps_its_other_faces() {
         })
         .expect("a rim");
     circle.geometry = CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None });
+    for face in &mut ir.geometry.faces {
+        face.name = None;
+    }
     let mut bytes = Vec::new();
     let report = FcstdCodec
         .plan(EncodeInput::new(&ir, None))
@@ -157,17 +164,12 @@ fn a_body_with_an_edge_without_a_carrier_keeps_its_other_faces() {
         .expect("the archive is written");
     let omitted = |face: &cadmpeg_ir::topology::Face| {
         report.losses.iter().any(|loss| {
-            loss.message.contains(face.id.as_str()) && loss.message.contains("edge curve family")
+            loss.code.local_code() == "writer.record-omitted"
+                && loss.message.contains(face.id.as_str())
         })
     };
-    assert_eq!(
-        ir.geometry
-            .faces
-            .iter()
-            .filter(|face| omitted(face))
-            .count(),
-        2
-    );
+    let left_out = ir.geometry.faces.iter().filter(|face| omitted(face));
+    assert_eq!(left_out.count(), 2, "{:#?}", report.losses);
     let read = read_back(&ir);
     assert_eq!(read.faces.len(), 1);
     assert_eq!(read.edges.len(), 1);
@@ -175,7 +177,7 @@ fn a_body_with_an_edge_without_a_carrier_keeps_its_other_faces() {
 }
 
 #[test]
-fn a_partial_face_and_a_wire_edge_are_left_out_of_their_body() {
+fn a_partial_face_is_left_out_of_its_body_and_a_wire_edge_stays() {
     use cadmpeg_ir::topology::{BodyKind, FaceLoops, ShellMember};
 
     let mut ir = solid_cylinder();
@@ -189,26 +191,18 @@ fn a_partial_face_and_a_wire_edge_are_left_out_of_their_body() {
     ir.geometry.shells[0].members.push(ShellMember::WireEdge {
         id: wire.id.clone(),
     });
-    let named = [partial, wire.id.to_string()];
     ir.geometry.edges.push(wire);
-    let mut bytes = Vec::new();
-    let report = FcstdCodec
+    let plan = FcstdCodec
         .plan(EncodeInput::new(&ir, None))
-        .expect("the other faces are written")
-        .write_to(&mut bytes)
-        .expect("the archive is written");
-    for (id, code) in named.iter().zip(["face.partial", "writer.record-omitted"]) {
-        assert!(
-            report
-                .losses
-                .iter()
-                .any(|loss| loss.code.local_code() == code && loss.message.contains(id.as_str())),
-            "{id}: {:#?}",
-            report.losses
-        );
-    }
+        .expect("the other faces are written");
+    let charged =
+        cadmpeg_test_support::losses::charged_local(&plan.report().losses, "face.partial");
+    assert!(charged.iter().any(|message| message.contains(&partial)));
     let read = read_back(&ir);
     assert_eq!(read.faces.len(), ir.geometry.faces.len() - 1);
+    assert_eq!(read.edges.len(), ir.geometry.edges.len());
+    let members = read.shells.iter().map(|shell| shell.members.len());
+    assert_eq!(members.sum::<usize>(), 1);
     assert_ne!(read.bodies[0].kind, BodyKind::Solid);
 }
 
@@ -229,6 +223,33 @@ fn barrel(surface: SolvedSurfaceGeometry, sense: Sense) -> CadIr {
         .expect("the side's surface")
         .geometry = SurfaceGeometry::Solved(surface);
     ir
+}
+
+#[test]
+fn a_face_that_is_left_out_is_named_once() {
+    let elliptical = ConeSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        CYLINDER_RADIUS,
+        0.5,
+        0.1,
+    );
+    let surface = SolvedSurfaceGeometry::Cone(elliptical.expect("a cone"));
+    let ir = barrel(surface, Sense::Forward);
+    let mut faces = ir.geometry.faces.iter();
+    let side = faces.find(|f| f.name.as_deref() == Some("side"));
+    let side = side.expect("the side").id.as_str();
+    let plan = FcstdCodec.plan(EncodeInput::new(&ir, None));
+    let plan = plan.expect("the other faces are written");
+    let losses = plan.report().losses.iter();
+    let named = losses.filter(|loss| loss.message.contains(side));
+    let named = named.map(|loss| (loss.code.local_code(), loss.message.as_str()));
+    let named = named.collect::<Vec<_>>();
+    assert!(
+        matches!(named[..], [("writer.record-omitted", _)]),
+        "{named:?}"
+    );
 }
 
 #[test]

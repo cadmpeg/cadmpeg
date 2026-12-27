@@ -818,6 +818,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use cadmpeg_core::text::NonBlankString;
+    use cadmpeg_ir::changes::Literal;
     use cadmpeg_ir::design::container::{Container, OrderedKind};
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::expr::{Expression, Neutral, Node};
@@ -842,7 +843,6 @@ mod tests {
     use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
     use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::edit::Literal;
     use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
     use cadmpeg_ir::report::strictness::Strictness;
     use cadmpeg_ir::scalar::{
@@ -1252,7 +1252,7 @@ mod tests {
         });
         ir.scope_entry(&def).roots.push(container_id);
 
-        let mut editor = ir.edit(&Strictness::default()).unwrap();
+        let mut editor = cadmpeg_check::edit::Editor::new(&mut ir, &Strictness::default()).unwrap();
         for &(oid, _, _, unit, _, updated) in specs {
             editor
                 .set_dimension(

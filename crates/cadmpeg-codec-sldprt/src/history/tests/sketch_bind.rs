@@ -115,8 +115,8 @@ fn decode_projects_nested_feature_input_profile_as_a_sketch() {
         .as_ref()
         .map(cadmpeg_ir::ids::Identity::as_str)
         .is_some_and(|native| native.starts_with("sldprt:feature-input:resolved-features#")));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 }
 
@@ -443,8 +443,8 @@ fn decode_binds_unique_sketch_history_to_profile_consumers() {
         if matches!(&rib.profile.picks, Picks::Named(picks) if matches!(picks.as_slice(), [pick]
             if matches!(&pick.target, PickTarget::Sketch(id) if id == &sketch.id))))
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
     let mut written = Vec::new();
     crate::test_support::plan_inherited_write(
@@ -627,8 +627,8 @@ fn decode_binds_multiple_sketch_history_nodes_by_exact_name() {
     };
     assert_ne!(profile, path);
     assert!(bound.contains(&profile) && bound.contains(&path));
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 }
 

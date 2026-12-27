@@ -95,7 +95,7 @@ fn stored_base_keeps_history_order_suppression_and_native_result_identity() {
         .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
         .expect("synthetic Base decode")
         .into_parts();
-    let neutral = cadmpeg_ir::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
+    let neutral = cadmpeg_check::validate::validate_neutral_with_source_fidelity(&ir, &fidelity)
         .expect("neutral validation");
     assert!(
         !neutral

@@ -70,6 +70,7 @@ use crate::om::compact::CompactIndexAtom;
 use crate::om::compact::CountedIndexMembers;
 use crate::om::compact::LocatedCompactIndex;
 use crate::om::fixed::Q155;
+use crate::om::operation_state::{operation_state, OperationState};
 use crate::om::reference_index::PayloadIndexToken;
 use cadmpeg_core::nonempty::NonEmpty;
 
@@ -3886,6 +3887,26 @@ pub(super) fn feature_operation_labels(
     }
     assign_operation_header_identities(&mut labels, &block_identities);
     Ok(labels)
+}
+
+/// The state of each feature operation, by the id of its label.
+pub(super) fn feature_operation_states(
+    container: &Container,
+) -> Result<BTreeMap<String, OperationState>, cadmpeg_core::CodecError> {
+    let sections = container.om_sections()?;
+    let mut states = BTreeMap::new();
+    for history in feature_history_sections(container, &sections, None)? {
+        let (_, section) = &sections[history.position];
+        let section_key = format!("{:010}", history.ordinal);
+        for (ordinal, record) in section.operation_records_with_label_ordinals() {
+            if let Some(state) = operation_state(record.payload_view()) {
+                let label =
+                    format_feature_history_id("operation-label", &section_key, ordinal, None);
+                states.insert(label, state);
+            }
+        }
+    }
+    Ok(states)
 }
 
 pub(super) fn feature_boolean_operations(

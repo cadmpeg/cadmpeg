@@ -10,6 +10,7 @@ use super::{
 use crate::container::ContainerScan;
 use crate::design::decode::operands::tracked_curves::{bind_tracked_curves, TrackedCurve};
 use crate::design::extrusions::{AbsentProfileCurves, Extrusion};
+use crate::design::geometry::counted_incidence::named_pieces::members_of_whole_curves;
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::geometry::{arrangement_regions_matching_member_rings, ProfileGeometryWork};
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
@@ -612,6 +613,79 @@ pub(super) fn from_outlines(
         return Ok(None);
     }
     Ok(PlanarProfileRef::sketch_regions(held.sketch.id.clone(), areas).ok())
+}
+
+/// The area of the stored rings without the curves that the Sketch lost. The
+/// listed pieces of the other curves close each ring by themselves, so each
+/// absent curve is taken to have run along them. `None` when a ring does not close, when it has
+/// no other curve, or when no curve is absent. The identities are those of the
+/// absent curves.
+pub(super) fn beside_held_pieces(
+    scope: &DesignParameterScope,
+    selection: &SketchCurveSelectionResolution<'_>,
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<(PlanarProfileRef, BTreeSet<u64>)>, CodecError> {
+    if scope
+        .extrude_profile()
+        .filter(|operand| operand.planar_region_selection().is_some())
+        .is_some_and(|operand| !own_rings::operand_is_whole(scope, operand, selection))
+    {
+        return Ok(None);
+    }
+    let Some(stored) = StoredProfile::of(scope, selection.groups, selection.profile_curves) else {
+        return Ok(None);
+    };
+    let Some(held) = HeldCurves::of(&stored, selection) else {
+        return Ok(None);
+    };
+    let mut absent = BTreeSet::new();
+    let mut areas = Vec::new();
+    for region in &stored.regions {
+        if !region.is_composed() || !leaves_out_inner_curves(region, &held) {
+            return Ok(None);
+        }
+        let mut loops = region.first.clone();
+        for current in &mut loops {
+            current.entries.retain(|entry| {
+                let holds = held.holds(entry.primary_id);
+                if !holds {
+                    absent.insert(entry.primary_id);
+                }
+                holds
+            });
+            if current.entries.is_empty() {
+                return Ok(None);
+            }
+        }
+        let current = rings(&loops, |entry| held.entity(entry)).and_then(|rings| {
+            rings
+                .iter()
+                .map(|ring| {
+                    members_of_whole_curves(
+                        ring,
+                        resolution.entities,
+                        resolution.linear_tolerance,
+                        resolution.profile_work,
+                    )
+                })
+                .collect::<Option<Vec<_>>>()
+        });
+        let area = match current {
+            Some(rings) => own_rings::region(&rings, held.sketch, resolution, Coincident::Assumed)?,
+            None => None,
+        };
+        let Some(area) = area else {
+            return Ok(None);
+        };
+        if !areas.contains(&area) {
+            areas.push(area);
+        }
+    }
+    if absent.is_empty() {
+        return Ok(None);
+    }
+    let profile = PlanarProfileRef::sketch_regions(held.sketch.id.clone(), areas).ok();
+    Ok(profile.map(|profile| (profile, absent)))
 }
 
 pub(super) struct CurrentProfile {

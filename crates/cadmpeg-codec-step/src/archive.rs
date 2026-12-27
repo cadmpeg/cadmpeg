@@ -15,7 +15,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use crate::dialect::refuse_alternate_encoding;
 use crate::encodings::{
     is_ap242_bo_model_xml, is_ap242_domain_model_xml, is_ap242_xml, is_part26_hdf5, is_part28_xml,
-    starts_with_step_magic,
+    part21_schema_kind, starts_with_step_magic, Part21SchemaKind,
 };
 use crate::loss::StepLossCode;
 
@@ -101,12 +101,25 @@ pub(crate) fn names_root(name: &str) -> bool {
 }
 
 /// Whether a ZIP member is a STEP Part 21 or AP242 XML exchange: by its first
-/// bytes, or by its extension where those cannot be read.
+/// bytes, or by its extension where those cannot be read. IFC schemas and
+/// truncated `.ifc` members yield to the IFC codec.
 pub(crate) fn is_exchange_member(name: &str, start: Option<&[u8]>) -> bool {
-    start.map_or_else(
-        || has_exchange_extension(name),
-        |bytes| starts_with_step_magic(bytes) || is_ap242_xml(bytes),
-    )
+    match start {
+        Some(bytes) => {
+            if is_ap242_xml(bytes) {
+                return true;
+            }
+            if !starts_with_step_magic(bytes) {
+                return false;
+            }
+            match part21_schema_kind(bytes) {
+                Part21SchemaKind::Ifc => false,
+                Part21SchemaKind::NonIfc => true,
+                Part21SchemaKind::Unknown => !extension_is(name, "ifc"),
+            }
+        }
+        None => has_exchange_extension(name),
+    }
 }
 
 /// An opened STEP source classified as Part 21 or AP242 XML.

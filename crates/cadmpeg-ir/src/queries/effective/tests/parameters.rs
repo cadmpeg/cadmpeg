@@ -26,10 +26,7 @@ fn width_through(
     document.design.parameters.push(DesignParameter {
         scope: definition(scope),
         value: number(0.0),
-        ..crate::validate::design::fixture::parameter(
-            "width",
-            ValueKind::Quantity(Quantity::LENGTH),
-        )
+        ..crate::test_support::design::parameter("width", ValueKind::Quantity(Quantity::LENGTH))
     });
     let width = document.design.parameters[0].id.clone();
     for (key, value) in configured_widths {

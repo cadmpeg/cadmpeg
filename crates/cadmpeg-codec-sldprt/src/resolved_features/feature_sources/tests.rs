@@ -4,8 +4,8 @@ use crate::records::{
     FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind, FeatureSource, ObjectId,
 };
 use crate::resolved_features::component_paths::{
-    component_path_input_features, component_path_terminal_feature,
-    surface_selection_producer_features,
+    component_path_features, component_path_input_features, component_path_terminal_feature,
+    with_named_producer,
 };
 use crate::test_support::history::bare_feature;
 use crate::test_support::history::bare_lane;
@@ -73,7 +73,7 @@ fn a_path_names_features_by_stated_and_by_lane_sources() {
         ["producer"]
     );
     assert_eq!(
-        surface_selection_producer_features(&path, Some("explicit"), &index),
+        with_named_producer(component_path_features(&path, &index), Some("explicit")),
         ["consumer", "producer", "future", "explicit"]
     );
     assert_eq!(
@@ -84,7 +84,7 @@ fn a_path_names_features_by_stated_and_by_lane_sources() {
     let index = FeatureIndex::for_lane(&features, &lane(&[]));
     assert!(component_path_input_features(&path, &index, "consumer").is_empty());
     assert_eq!(
-        surface_selection_producer_features(&path, None, &index),
+        with_named_producer(component_path_features(&path, &index), None),
         ["consumer", "future"]
     );
 }

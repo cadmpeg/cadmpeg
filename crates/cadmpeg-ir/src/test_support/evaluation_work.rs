@@ -4,7 +4,7 @@
 
 use std::cell::Cell;
 
-pub(crate) fn doubling_model(levels: usize) -> (crate::CadIr, crate::ids::CurveId) {
+pub fn doubling_model(levels: usize) -> (crate::CadIr, crate::ids::CurveId) {
     use crate::geometry::intersection_curves::{
         TolerantIntersectionConstruction, TolerantIntersectionParameterization,
     };
@@ -107,10 +107,10 @@ pub(crate) fn doubling_model(levels: usize) -> (crate::CadIr, crate::ids::CurveI
 }
 
 thread_local! {
-    pub(crate) static EVALUATION_CAP: Cell<Option<usize>> = const { Cell::new(None) };
+    pub static EVALUATION_CAP: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
-pub(crate) fn with_evaluation_cap<T>(cap: usize, run: impl FnOnce() -> T) -> T {
+pub fn with_evaluation_cap<T>(cap: usize, run: impl FnOnce() -> T) -> T {
     struct Restore(Option<usize>);
     impl Drop for Restore {
         fn drop(&mut self) {
