@@ -424,7 +424,7 @@ fn vertex_ranges_read_on_forks_are_those_read_in_order() {
 }
 
 #[test]
-fn a_vertex_beside_the_seam_of_a_closed_curve_states_no_range() {
+fn a_vertex_at_the_seam_of_a_closed_curve_states_no_range_and_one_beside_it_does() {
     // The closed square of side 4 starts in the middle of its first side.
     let corners = [
         [0.0, 0.0],
@@ -444,7 +444,7 @@ fn a_vertex_beside_the_seam_of_a_closed_curve_states_no_range() {
     .unwrap();
     let far = Point3::new(0.0, 4.0, 0.0);
     service_context(|ctx| {
-        for off in [-1.0e-4, 0.0, 1.0e-4] {
+        for off in [-1.0e-6, 0.0, 1.0e-6] {
             let ends = [Point3::new(off, 0.0, 0.0), far];
             assert_eq!(
                 nurbs_vertex_range(ctx, &curve, ends, 1.0e-3).unwrap(),
@@ -452,9 +452,16 @@ fn a_vertex_beside_the_seam_of_a_closed_curve_states_no_range() {
                 "{off}"
             );
         }
-        let clear = [Point3::new(1.0, 0.0, 0.0), far];
-        assert!(nurbs_vertex_range(ctx, &curve, clear, 1.0e-3)
-            .unwrap()
-            .is_some());
+        // The seam is within the allowance of these vertices, and farther
+        // from them than the curve is.
+        for (off, expected) in [(0.1, [0.05, 2.5]), (-0.1, [2.5, 4.95])] {
+            let ends = [Point3::new(off, 0.01, 0.0), far];
+            let (range, _) = nurbs_vertex_range(ctx, &curve, ends, 0.5)
+                .unwrap()
+                .expect("one side of the seam is nearest");
+            for (found, expected) in range.into_iter().zip(expected) {
+                assert!((found - expected).abs() < 1.0e-6, "{off}: {range:?}");
+            }
+        }
     });
 }

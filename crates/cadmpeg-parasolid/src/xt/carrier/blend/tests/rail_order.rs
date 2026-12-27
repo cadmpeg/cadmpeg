@@ -575,7 +575,7 @@ fn a_completed_pcurve_without_a_measured_distance_keeps_its_direction_and_states
 }
 
 #[test]
-fn a_completed_pcurve_outside_its_bound_states_its_measured_distance_and_is_counted() {
+fn a_completed_pcurve_outside_its_bound_both_ways_keeps_its_direction_and_is_counted() {
     crate::test_support::with_decode_context(|ctx| {
         let off = 3.0 * RADIUS;
         let (ir, fit, unconfirmed) = reorder_an_edge_on(
@@ -585,8 +585,9 @@ fn a_completed_pcurve_outside_its_bound_states_its_measured_distance_and_is_coun
             "first-rail",
             off,
         );
-        assert_lanes_on_rail(&ir, 1.0);
-        assert!((fit - off).abs() < 1.0e-3 * RADIUS, "{fit}");
+        assert_lanes_on_rail(&ir, 0.0);
+        let expected = (off + RADIUS).hypot(RADIUS);
+        assert!((fit - expected).abs() < 1.0e-3 * RADIUS, "{fit}");
         assert_eq!(unconfirmed, 1);
     });
 }

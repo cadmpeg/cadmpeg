@@ -5040,7 +5040,10 @@ pub(crate) struct DepartureStatement {
 /// metadata. A pcurve that the new order moves away from its edge was completed
 /// in the earlier order if it is nearer with its section parameter reversed. It
 /// is reversed, with the lane that it copies. Only two measured distances
-/// decide that. A pcurve that has no measurement in the new order keeps its
+/// decide that, and the reversed one must be within the bound that its
+/// completion admitted: a lane outside it both ways has another fault, such as
+/// a jump over the seam of a closed blend, and its distance tells no direction.
+/// A pcurve that has no measurement in the new order keeps its
 /// direction and states the bound that its completion admitted. Returns how
 /// many have no measurement or lie outside that bound.
 pub(super) fn restate_departures(
@@ -5133,7 +5136,9 @@ pub(super) fn restate_departures(
             let lane = &mut found[slot];
             if distance
                 .zip(lane.distance)
-                .is_some_and(|(reversed, stated)| reversed < stated)
+                .is_some_and(|(reversed, stated)| {
+                    reversed < stated && lane.statement.admits(reversed)
+                })
             {
                 lane.distance = distance;
                 lane.flipped = Some(geometry);
@@ -5149,7 +5154,7 @@ pub(super) fn restate_departures(
     for (position, distance, flipped) in restated {
         let pcurve = &mut ir.geometry.pcurves[position];
         let statement = statements[&pcurve.id];
-        if distance.is_none_or(|distance| distance > statement.raised + LINEAR_RESOLUTION_MM) {
+        if !distance.is_some_and(|distance| statement.admits(distance)) {
             unconfirmed += 1;
         }
         pcurve.metadata = statement.restated(distance);
@@ -5204,6 +5209,11 @@ impl DepartureStatement {
         self.stated
             .fit_tolerance()
             .is_some_and(|fit| distance <= fit.get() && fit.get() < self.raised)
+    }
+
+    /// Whether `distance` is within the bound of the completion.
+    fn admits(&self, distance: f64) -> bool {
+        distance <= self.raised + LINEAR_RESOLUTION_MM
     }
 
     /// The metadata with `distance` as the fit tolerance, or the bound that the

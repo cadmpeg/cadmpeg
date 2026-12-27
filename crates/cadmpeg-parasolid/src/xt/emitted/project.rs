@@ -238,8 +238,8 @@ pub(crate) fn conic_edge_range(
 
 /// The range between the parameters where `nurbs` passes within `allowance` of
 /// each endpoint, and whether the edge runs against it. A curve that passes an
-/// endpoint twice, or whose seam lies within `allowance` of it, states no range:
-/// the edge can start or end on either side of the seam.
+/// endpoint twice, or whose seam is as near to it as any other place, states no
+/// range: the edge can start or end on either side of the seam.
 pub(crate) fn nurbs_vertex_range(
     ctx: &DecodeContext<'_>,
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
@@ -264,15 +264,23 @@ pub(crate) fn nurbs_vertex_range(
             .count();
         let seam = |at: f64| candidates.iter().any(|near| near.0 == at && within(near));
         let around_seam = closed && passes > 1 && seam(low) && seam(high);
-        if around_seam || passes != 1 {
+        if passes - usize::from(around_seam) != 1 {
             return Ok(None);
         }
-        let Some(&(parameter, _)) = candidates
+        let Some(&(parameter, nearest)) = candidates
             .iter()
             .min_by(|left, right| left.1.total_cmp(&right.1))
         else {
             return Ok(None);
         };
+        let reach = nearest.sqrt() + LINEAR_RESOLUTION_MM;
+        if around_seam
+            && candidates
+                .iter()
+                .any(|&(at, squared)| (at == low || at == high) && squared.sqrt() <= reach)
+        {
+            return Ok(None);
+        }
         parameters[slot] = parameter;
     }
     let [start, end] = parameters;
