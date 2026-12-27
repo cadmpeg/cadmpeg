@@ -1888,7 +1888,7 @@ pub(crate) mod fast_pattern_seed_list {
 
 /// Byte offsets for the `construction_extrude_slots` record.
 ///
-/// Spec §12.1. Record length 160 B.
+/// Spec §12.1. Record length 412 B.
 ///
 /// ```text
 /// Offsets start after the function name, including its zero byte.
@@ -1902,6 +1902,12 @@ pub(crate) mod construction_extrude_slots {
     pub(crate) const SIDE: usize = 128;
     /// Offset of `depth` (`u32`, little-endian). Spec §12.1.
     pub(crate) const DEPTH: usize = 156;
+    /// Offset of `second_kind` (`u32`, little-endian). Spec §12.1.
+    pub(crate) const SECOND_KIND: usize = 352;
+    /// Offset of `second_side` (`u32`, little-endian). Spec §12.1.
+    pub(crate) const SECOND_SIDE: usize = 380;
+    /// Offset of `second_depth` (`u32`, little-endian). Spec §12.1.
+    pub(crate) const SECOND_DEPTH: usize = 408;
 }
 
 /// Byte offsets for the `construction_intersection_slots` record.
@@ -3486,4 +3492,44 @@ pub(crate) mod point_set {
     pub(crate) const LEN: usize = 412;
     /// Offset of `count` (`u32`, little-endian). Spec §12.1.
     pub(crate) const COUNT: usize = 408;
+}
+
+/// Byte offsets for the `lofted_flange_slots` record.
+///
+/// Spec §15.8. Record length 228 B.
+///
+/// ```text
+/// Offsets are relative to the end of the function name, plus 20 bytes for each section.
+/// ```
+pub(crate) mod lofted_flange_slots {
+    /// Offset of `thickness` (`u32`, little-endian). Spec §15.8.
+    pub(crate) const THICKNESS: usize = 112;
+    /// Offset of `thickness_side` (`u32`, little-endian). Spec §15.8.
+    pub(crate) const THICKNESS_SIDE: usize = 140;
+    /// Offset of `radius` (`u32`, little-endian). Spec §15.8.
+    pub(crate) const RADIUS: usize = 168;
+    /// Offset of `neutral_factor` (`u32`, little-endian). Spec §15.8.
+    pub(crate) const NEUTRAL_FACTOR: usize = 196;
+    /// Offset of `option_code` (`u32`, little-endian). Spec §15.8.
+    pub(crate) const OPTION_CODE: usize = 224;
+}
+
+/// Byte offsets for the `construction_loft_slots` record.
+///
+/// Spec §12.1. Record length 420 B.
+///
+/// ```text
+/// Offsets are relative to the end of the function name, plus 20 bytes for each section.
+/// ```
+pub(crate) mod construction_loft_slots {
+    /// Offset of `first_end` (`u32`, little-endian). Spec §12.1.
+    pub(crate) const FIRST_END: usize = 112;
+    /// Offset of `last_end` (`u32`, little-endian). Spec §12.1.
+    pub(crate) const LAST_END: usize = 140;
+    /// Offset of `first_value` (`u32`, little-endian). Spec §12.1.
+    pub(crate) const FIRST_VALUE: usize = 168;
+    /// Offset of `last_value` (`u32`, little-endian). Spec §12.1.
+    pub(crate) const LAST_VALUE: usize = 236;
+    /// Offset of `part` (`u32`, little-endian). Spec §12.1.
+    pub(crate) const PART: usize = 416;
 }

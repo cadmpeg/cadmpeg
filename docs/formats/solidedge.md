@@ -546,6 +546,11 @@ construction objects together. A construction object that does not have
 exactly one such name, or that ends before the slot, starts the chain. The
 decoder names these assumptions in the text of `feature.chain-assumed`. Two
 features with one construction object as predecessor are a branch.
+A document with construction objects and no part uses the same predecessor
+rules for its construction objects. A lofted construction surface with a zero
+predecessor and a part slot that names the last feature follows that feature.
+This reading requires one such surface and charges `feature.chain-assumed`.
+
 Groups and construction objects that have no place in the chain are not
 stated; the loss text gives their number.
 
@@ -672,6 +677,7 @@ byte. The function names are:
 | `JMBaseContourFlangeFunction` | sheet-metal base contour flange |
 | `JMFlangeFunction` | sheet-metal flange |
 | `JMMultiFlangeFunction` | sheet-metal flange |
+| `JMLoftedFlangeAssocFunc` | sheet-metal lofted flange |
 | `JMHemAssocFunction` | sheet-metal hem |
 | `JMUnfoldFunction` | sheet-metal unfold |
 | `JMRefoldFunction` | sheet-metal refold |
@@ -1542,7 +1548,7 @@ decoder then reads the side from the other curves of the profile and charges
 rules for a profile on both sides apply.
 
 Extent kind `72` ends at a key point. Its slot at name-end + 184 names a
-`CLSID_JMKeyPointExtent` object of 360 or 368 bytes. The object stores:
+`CLSID_JMKeyPointExtent` object of 360, 368 or 376 bytes. The object stores:
 
 | Offset | Field |
 | ---: | --- |
@@ -3730,17 +3736,34 @@ object identifiers of the surface:
 | 72 | surface profile (§5.3) |
 | 100 | surface extent kind `Double Value Object` |
 | 128 | surface side `Double Value Object` |
-| 156 | surface depth dimension |
+| 156 | surface depth dimension or key-point extent |
+| 352 | second direction: extent kind |
+| 380 | second direction: side |
+| 408 | second direction: depth dimension or key-point extent |
 
-The decoder reads extent kind `13` only. Side `1`, `2` and `3` have the
-meaning of the extent side of a protrusion (§6.2), and side `3` states the
-total depth of both sides. The depth slot names a `CLSID_JDim` or a
-`Double Value Object`, and the depth is in metres. The depth slot is not the
-depth slot of a protrusion (§6.1). The decoder reads the operation as an
-extrusion of the profile into a sheet body of its own and charges
-`feature.construction-extrude-assumed`. An unread operand leaves the operation
-unresolved, marks the feature members unstated and charges
-`feature.construction-extrude-unread`.
+The depth slot is not the depth slot of a protrusion (§6.1). The extent kind
+of a surface is `13` or `72`. For kind `13` the depth slot names a
+`CLSID_JDim` or a `Double Value Object`, and the depth is in metres. For kind
+`72` it names a `CLSID_JMKeyPointExtent` (§6.2). Side `1` extends against the
+profile plane normal and side `2` along it. With side `3`, a finite surface
+states the total depth of both sides, half to each side.
+
+A surface with one direction ends before the second slots or stores `0` in
+those slots. A surface
+with two directions states side `1` or `2` in the first slots and the other
+of the two in the second slots. Each direction has its own extent kind and
+its own depth or key point, and extends from the profile plane.
+
+The decoder reads the operation as an extrusion of the profile into a sheet
+body of its own, with no draft and with open ends, and charges
+`feature.construction-extrude-assumed` for the draft and the ends. A key
+point charges `feature.key-point-pick-assumed`. With side `3` and a key point,
+the decoder reads a symmetric extent whose limit is that point and charges
+`feature.key-point-sides-assumed`. The decoder does not read an extent through
+all, to the next face, or between planes. Such an operand, a partly stored
+second direction, sides of two directions that are not opposite, or another
+unread operand leaves the operation unresolved, marks the feature members
+unstated and charges `feature.construction-extrude-unread`.
 
 A construction object with the counted ASCII function name
 `JMIntersectionCurveAssocFunc` stores the curve where the faces of two
@@ -3760,29 +3783,42 @@ steps before the curve. A proxy that does not state this leaves the operation
 unresolved, marks the feature members unstated and charges
 `feature.construction-intersection-unread`.
 
-An extruded surface and an intersection curve add no design body and change
-none.
-
 A construction object with the counted ASCII function name
-`JMSketch3DFeatureRecompute` stores a single-slot header at name end + 88 and a
-`CLSID_JMSketch3D` identifier at + 96. The `CLSID_JMSketch3D` object holds the
-member count `n` (`u32`) at offset 20, a `ceil(n / 8)`-byte bitmap at offset
-24, and `n` `u32` member identifiers after the bitmap. A `CLSID_JLine` member
-holds kind byte `3` at offset 8, start point (`f64[3]`, metres) at 9, unit
-direction (`f64[3]`) at 33, start parameter (`f64`, metres) at 57, and positive
-length (`f64`, metres) at 65. The decoder states a spatial sketch with its
-readable line members, marks any other members unstated, and charges
-`feature.spatial-sketch-assumed`.
+`JMLoftedSurfaceAssocFunc` stores a lofted surface. Its section list has the
+form of a lofted protrusion (§5.3): the section count `n` is the `u32` 64 bytes
+after the end of the function name, and the first profile identifier is 72
+bytes after it. The operand slots and lists after the sections have the older
+form of §5.3, and a list with one vertex map identifier comes first. These
+slots hold object identifiers:
 
-A construction object with the counted ASCII function name
-`JMCurveByTableFeatureAssocFunc` stores a single-slot `CLSID_JPointSet`
-identifier at name end + 68 and a single-slot `CLSID_JMCoordinateSystem`
-identifier at + 96. The `CLSID_JPointSet` object stores the point count `n`
-(`u32`) at offset 408 and `n` model-space `f64[3]` points in metres from offset
-412. The decoder states `CurveDefinition::Spline` through those points, closes
-the spline and drops the repeated final point when the endpoints lie within
-`1e-6` mm, keeps the coordinate-system identifier as a native option, and
-charges `feature.curve-by-table-assumed`.
+| Offset after name | Field |
+| ---: | --- |
+| 112 + 20·`n` | end kind at the first section, a `Double Value Object` |
+| 140 + 20·`n` | end kind at the last section, a `Double Value Object` |
+| 168 + 20·`n` | value for the first section, a `Double Value Object` |
+| 236 + 20·`n` | value for the last section, a `Double Value Object` |
+| 416 + 20·`n` | a `CLSID_JMPart` object, or `0` |
+
+After the slot of each of the two values, there is an operand list and then a
+list with one entry. The first of them is empty where its count is `0`. The
+entry names another `Double Value Object`. The first entry is 208 + 20·`n` bytes
+and the second entry is 276 + 20·`n` bytes after the end of the function name,
+when the lists before them are empty.
+
+The decoder reads the operation as a loft through the section sketches, in
+stored order, into a sheet body of its own. The section sketches can belong to
+an earlier feature. The decoder assumes that the two end kinds have the values
+of a lofted protrusion: `44` states an open loft and `47` a closed loft. The two
+values are the native options `solidedge:loft_first_end_value` and
+`solidedge:loft_last_end_value`. The meaning of these values and of the
+lists after them is not known (DR-TODO). These readings charge
+`feature.construction-loft-assumed`. End kinds that hold another value or that
+disagree, and a value that does not read, mark the feature members unstated and
+charge `feature.construction-loft-unread`. A surface with fewer than two
+sections that are stated sketches stays unresolved with the same code.
+
+An extruded surface, a lofted surface and an intersection curve add no design
+body and change none.
 
 ### 12.2 Body entries of PartsLiteData
 
@@ -4919,6 +4955,50 @@ as native options. Each one that does not read adds
 `sheet-metal.corner-field-unread`.
 
 Lengths are metres.
+
+### 15.8 Lofted flange
+
+A `CLSID_JMPart` feature with function `JMLoftedFlangeAssocFunc` stores its
+open section profiles in loft order, in the section list form of a lofted
+protrusion (§5.3). The section count `n` is the `u32` 64 bytes after the end of
+the function name, and the first profile identifier is 72 bytes after it. A
+list with one vertex map identifier follows the sections, as in a lofted
+protrusion. The feature stores these object identifiers after the end of its
+function name:
+
+| Bytes after the name | Object |
+| ---: | --- |
+| 112 + 20·`n` | `Double Value Object`, read as the sheet thickness |
+| 140 + 20·`n` | `Double Value Object`, read as the thickness side |
+| 168 + 20·`n` | `Double Value Object`, read as the inside bend radius |
+| 196 + 20·`n` | `Double Value Object`, read as the neutral factor |
+| 224 + 20·`n` | `Double Value Object`, read as the option code |
+
+Lengths are metres.
+
+The decoder states a loft through the section sketches with a thin wall. The
+wall has the thickness on one side of the profiles. Its corners are round with
+the inside bend radius on the concave side, and with the sum of the radius and
+the thickness on the convex side. The reading of
+the five slots is an assumption (DR-TODO). The decoder also assumes that the
+section profiles lie on one surface of the sheet, and that side `1` is the left and side `2` the right of the walk of each
+section profile, which starts as the walk of a base contour flange does
+(§15.5). It charges `sheet-metal.lofted-flange-assumed` for these readings.
+
+The side is relative to the first curve of each section sketch. When these
+curves give different sides, the decoder states no side. When a section is not
+one open chain of lines, the bend radius stays the native option
+`solidedge:inside_bend_radius` and the corners are not stated. These cases, and
+a slot other than the thickness that does not read, mark the feature members
+unstated and charge `sheet-metal.lofted-flange-unread`.
+
+A feature with fewer than two sections that are stated sketches, or without a
+positive thickness, stays unresolved with `sheet-metal.lofted-flange-unread`.
+
+A loft has no field for the neutral factor and the option code. They are the
+native options `solidedge:neutral_factor` and
+`solidedge:lofted_flange_option_code`, and the decoder charges
+`sheet-metal.lofted-flange-not-transferred`.
 
 ## 16. Display streams
 

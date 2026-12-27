@@ -914,3 +914,29 @@ bytes, operand entries and trailing value block.
 **Known.** A chamfer of type `41` stores its edge sets 20 bytes apart and one setback after them (§7.4).
 
 **Need.** Save a chamfer of each of the two types with one edge set, with two and with three, with a different reference face for each set.
+
+### DR-TODO. Lofted flange operands
+
+**Question.** Which side and bend options do the five lofted flange slots select?
+
+**Known.** Five object slots follow the section list. They hold two positive
+lengths, a side value between the lengths, a finite factor and a whole-number
+code. Their order is read as thickness, side, inside bend radius, neutral factor
+and option code. Side 1 is read as the left of the open section walk.
+
+**Need.** Save a lofted flange between two open line chains. Use different
+thickness and radius values. Change thickness, radius, side, factor and bend
+method separately. Compare the slots and the resulting sheet surfaces.
+
+### DR-TODO. Lofted construction surface end operands
+
+**Question.** What do the end values and the operand lists after them select?
+
+**Known.** End-kind slots are 112 and 140 bytes after the function name plus
+20 bytes per section. Value slots are at 168 and 236 with the same shift.
+Each value slot precedes an operand list and a one-entry value list. End kinds
+44 and 47 are read as open and closed. End values stay native real options.
+
+**Need.** Save a lofted surface between two section sketches. Change each end
+condition and its value separately. Add one guide curve, then close the loft.
+Compare the operand lists, values and resulting sheet surfaces.

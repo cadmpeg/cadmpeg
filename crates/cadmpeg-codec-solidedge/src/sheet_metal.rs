@@ -674,6 +674,7 @@ pub(crate) mod contour;
 pub(crate) mod corner;
 pub(crate) mod flange;
 pub(crate) mod hem;
+pub(crate) mod lofted;
 pub(crate) mod unfold;
 
 #[cfg(test)]

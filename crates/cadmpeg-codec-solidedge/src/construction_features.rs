@@ -2,34 +2,44 @@
 //! Construction surface operations.
 
 use crate::extents::ScalarSlot::{Double, Measure};
-use crate::extents::{extrusion, finite_span, named, slot, FeatureSlots, KIND_FINITE};
+use crate::extents::{
+    charge_key_point, extrusion, key_point_limit, named, optional_slot, slot, FeatureSlots,
+    KIND_FINITE, KIND_KEY_POINT,
+};
 use crate::feature_list::{construction_function, feature_id, Kind, Listed};
 use crate::feature_list::{EXTRUDE_FUNCTION, INTERSECTION_FUNCTION};
 use crate::layout::{
     all_faces_proxy, construction_extrude_slots, construction_intersection_slots,
-    construction_offset_slots,
+    construction_loft_slots, construction_offset_slots, feature_predecessor, sweep_list_header,
+    sweep_profile_lists,
 };
+use crate::lofts;
 use crate::loss::SolidEdgeLossCode;
 use crate::proxy::{counted_name_end, PROXY_CLASS};
 use crate::psm::{Cluster, Object, TypeTable};
-use crate::sketches::profiles_selection;
+use crate::sketches::{profiles_selection, LOFT_SECTION_STRIDE};
 use crate::slots::{is, SIDE_AGAINST, SIDE_ALONG, SIDE_BOTH};
 use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::dressup::{Offset, OffsetResult, OffsetSet};
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::surface::{CurveDefinition, CurveFeature};
-use cadmpeg_ir::design::options::{BodyForm, Boolean, SheetOutput, SolidOutput};
+use cadmpeg_ir::design::options::{
+    BodyForm, Boolean, NativeOption, SheetOutput, SolidOutput, SymmetricMeasure,
+};
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeSelections, PickTarget, Picked, Picks, Selection, SetSelection,
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::topology::Unstated;
 use std::collections::BTreeMap;
+
+pub(crate) const LOFT_SURFACE_FUNCTION: &str = "JMLoftedSurfaceAssocFunc";
 
 const ALL_FACES_NAME: &[u8] = b"JMGetAllFacesOfFeature\0";
 
@@ -83,7 +93,93 @@ fn read_offset(
     Ok((operation, complete))
 }
 
-/// The extrusion of a sketch into a sheet body of its own (§12.1).
+/// The slots of one direction of an extruded surface.
+struct DirectionSlots {
+    kind: usize,
+    side: usize,
+    extent: usize,
+}
+
+const FIRST_DIRECTION: DirectionSlots = DirectionSlots {
+    kind: construction_extrude_slots::KIND,
+    side: construction_extrude_slots::SIDE,
+    extent: construction_extrude_slots::DEPTH,
+};
+
+const SECOND_DIRECTION: DirectionSlots = DirectionSlots {
+    kind: construction_extrude_slots::SECOND_KIND,
+    side: construction_extrude_slots::SECOND_SIDE,
+    extent: construction_extrude_slots::SECOND_DEPTH,
+};
+
+/// The side value and the limit that the slots of one direction state.
+fn read_direction(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    direction: &DirectionSlots,
+) -> Result<(f64, Limit<Length>), String> {
+    let slots = FeatureSlots::new(cluster, types, object, end);
+    let kind = slots.scalar(direction.kind, "extent kind", Double)?;
+    let side = slots.scalar(direction.side, "side", Double)?;
+    if !is(side, SIDE_AGAINST) && !is(side, SIDE_ALONG) && !is(side, SIDE_BOTH) {
+        return Err(format!("the side value {side} is not 1, 2 or 3"));
+    }
+    let limit = if is(kind, KIND_KEY_POINT) {
+        key_point_limit(cluster, types, object, end, direction.extent)?
+    } else if is(kind, KIND_FINITE) {
+        let depth = slots.scalar(direction.extent, "depth", Measure)?;
+        if depth <= 0.0 {
+            return Err(format!("the depth {depth} is not positive"));
+        }
+        Limit::Amount(Dimension::Literal(
+            Length::new(depth * MM_PER_M).ok_or("the depth is out of range")?,
+        ))
+    } else {
+        return Err(format!(
+            "the extent kind {kind} of a surface is not 13 or 72"
+        ));
+    };
+    Ok((side, limit))
+}
+
+fn read_span(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+) -> Result<(Span<Length>, bool), String> {
+    let (side, limit) = read_direction(cluster, types, object, end, &FIRST_DIRECTION)?;
+    let second = [
+        SECOND_DIRECTION.kind,
+        SECOND_DIRECTION.side,
+        SECOND_DIRECTION.extent,
+    ]
+    .map(|after| optional_slot(object, end, after))
+    .into_iter()
+    .collect::<Result<Vec<_>, _>>()?;
+    let span = if second.iter().any(Option::is_some) {
+        let (other, start) = read_direction(cluster, types, object, end, &SECOND_DIRECTION)?;
+        if is(side, SIDE_BOTH) || is(other, SIDE_BOTH) || is(side, other) {
+            return Err(format!(
+                "the side values {side} and {other} of the two directions are not opposite"
+            ));
+        }
+        Span::Between {
+            start: Box::new(start),
+            end: Box::new(limit),
+        }
+    } else if !is(side, SIDE_BOTH) {
+        Span::one_side(limit)
+    } else if let Limit::Amount(amount) = limit {
+        Span::symmetric(amount, SymmetricMeasure::Total)
+    } else {
+        Span::symmetric_limit(limit)
+    };
+    Ok((span, is(side, SIDE_AGAINST)))
+}
+
 fn read_extrude(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -91,20 +187,7 @@ fn read_extrude(
     end: usize,
     ir: &CadIr,
 ) -> Result<FeatureOperation, String> {
-    let slots = FeatureSlots::new(cluster, types, object, end);
-    let double = |after, what| slots.scalar(after, what, Double);
-    let kind = double(construction_extrude_slots::KIND, "extent kind")?;
-    if !is(kind, KIND_FINITE) {
-        return Err(format!("the extent kind {kind} of a surface is not 13"));
-    }
-    let side = double(construction_extrude_slots::SIDE, "side")?;
-    let against = is(side, SIDE_AGAINST);
-    let both = is(side, SIDE_BOTH);
-    if !against && !both && !is(side, SIDE_ALONG) {
-        return Err(format!("the side value {side} is not 1, 2 or 3"));
-    }
-    let depth = construction_extrude_slots::DEPTH;
-    let span = finite_span(cluster, types, object, end, depth, both)?;
+    let (span, against) = read_span(cluster, types, object, end)?;
     let profile = slot(object, end, construction_extrude_slots::PROFILE)?;
     let selection = profiles_selection(
         ir,
@@ -120,6 +203,102 @@ fn read_extrude(
         boolean: Some(Boolean::NewBody),
     };
     Ok(extrusion(selection, span, against, output))
+}
+
+/// The operation of a construction object, and the reason for each field that it
+/// does not state.
+type Read = Result<(FeatureOperation, Vec<String>), String>;
+
+/// The loft through the sections of a construction surface into a sheet body of
+/// its own (§12.1). A section can be a sketch of one of the `earlier` features.
+fn read_loft(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    earlier: &[Listed],
+    object: &Object<'_>,
+    end: usize,
+    ir: &CadIr,
+    losses: &mut Vec<LossNote>,
+) -> Read {
+    let own = feature_id(object.id);
+    let select = |profile, what: &str| {
+        let for_owner =
+            |owner| profiles_selection(ir, cluster, types, &owner, &[profile], false, what);
+        for_owner(own.clone()).or_else(|reason| {
+            earlier
+                .iter()
+                .find_map(|entry| for_owner(feature_id(entry.object)).ok())
+                .ok_or(reason)
+        })
+    };
+    let operands = lofts::operands(cluster, types, object, end, false, select, losses)?;
+    let incomplete = operands.incomplete;
+    let sections = operands.sections.len();
+    let ends = [
+        construction_loft_slots::FIRST_END,
+        construction_loft_slots::LAST_END,
+    ];
+    let mut unread = Vec::new();
+    if incomplete {
+        unread.push("a section proxy does not state every edge".to_owned());
+    }
+    let closed = lofts::closed(cluster, types, object, end, sections, ends);
+    if closed.is_none() {
+        unread.push("the end kinds of the loft state neither an open nor a closed loft".to_owned());
+    }
+    let mut native_options = BTreeMap::new();
+    for (name, base) in [
+        ("loft_first_end_value", construction_loft_slots::FIRST_VALUE),
+        ("loft_last_end_value", construction_loft_slots::LAST_VALUE),
+    ] {
+        let value = sections
+            .checked_mul(LOFT_SECTION_STRIDE)
+            .and_then(|span| span.checked_add(base))
+            .ok_or_else(|| "the end value offset overflows".to_owned())
+            .and_then(|after| {
+                FeatureSlots::new(cluster, types, object, end).scalar(after, "end value", Double)
+            })
+            .and_then(|value| {
+                FiniteReal::new(value).ok_or_else(|| "the end value is not finite".to_owned())
+            });
+        match value {
+            Ok(value) => {
+                if let Some(key) = CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name) {
+                    native_options.insert(key, NativeOption::Real(Dimension::Literal(value)));
+                }
+            }
+            Err(reason) => unread.push(reason),
+        }
+    }
+    let output = SolidOutput {
+        body: Some(BodyForm::Sheet),
+        boolean: Some(Boolean::NewBody),
+    };
+    let mut operation = lofts::operation(operands, closed, output);
+    if let FeatureOperation::Loft(loft) = &mut operation {
+        loft.native_options = native_options;
+    }
+    Ok((operation, unread))
+}
+
+/// The part that the lofted construction surface `bytes` names after its
+/// section operands. `None` where the object is no lofted surface, or where it
+/// names a predecessor (§4.2, §12.1).
+pub(crate) fn loft_surface_part(bytes: &[u8]) -> Option<u32> {
+    let (function, end) = construction_function(bytes)?;
+    if function != LOFT_SURFACE_FUNCTION {
+        return None;
+    }
+    let word = |after: usize| View::u32_le_at(bytes, end.checked_add(after)?);
+    if word(feature_predecessor::PREVIOUS)? != 0 {
+        return None;
+    }
+    let count = sweep_profile_lists::FIRST_HEADER.checked_add(sweep_list_header::COUNT)?;
+    let sections = usize::try_from(word(count)?).ok()?;
+    let part = sections
+        .checked_mul(LOFT_SECTION_STRIDE)?
+        .checked_add(construction_loft_slots::PART)?;
+    word(part).filter(|part| *part != 0)
 }
 
 /// The selection of the result of the feature whose faces the proxy named at
@@ -209,15 +388,22 @@ fn project_construction(
     let Some((_, end)) = construction_function(object.bytes) else {
         return;
     };
+    let whole = |operation| (operation, Vec::new());
     let (read, assumed, unread, assumption) = match function.as_str() {
         EXTRUDE_FUNCTION => (
-            read_extrude(cluster, types, &object, end, ir),
+            read_extrude(cluster, types, &object, end, ir).map(whole),
             SolidEdgeLossCode::FeatureConstructionExtrudeAssumed,
             SolidEdgeLossCode::FeatureConstructionExtrudeUnread,
-            "the extrusion is read as a sheet in a construction body of its own",
+            "the extruded surface is read with no draft and with open ends",
+        ),
+        LOFT_SURFACE_FUNCTION => (
+            read_loft(cluster, types, earlier, &object, end, ir, losses),
+            SolidEdgeLossCode::FeatureConstructionLoftAssumed,
+            SolidEdgeLossCode::FeatureConstructionLoftUnread,
+            "the surface is read as a sheet loft through its ordered sections; the end kinds use loft values and the end values stay native options",
         ),
         INTERSECTION_FUNCTION => (
-            read_intersection(cluster, types, earlier, &object, end),
+            read_intersection(cluster, types, earlier, &object, end).map(whole),
             SolidEdgeLossCode::FeatureConstructionIntersectionAssumed,
             SolidEdgeLossCode::FeatureConstructionIntersectionUnread,
             "the curve is read as the whole intersection of the faces of the two features",
@@ -233,7 +419,14 @@ fn project_construction(
         return;
     };
     match read {
-        Ok(operation) => {
+        Ok((operation, missing)) => {
+            charge_key_point(&operation, entry.object, losses);
+            if !missing.is_empty() {
+                feature.unstated = Some(Unstated::Members);
+            }
+            for reason in missing {
+                losses.push(unread.note(format!("feature object {:#x}: {reason}", entry.object)));
+            }
             feature.definition.operation = operation;
             losses.push(assumed.note(format!("feature object {:#x}: {assumption}", entry.object)));
         }
