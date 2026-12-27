@@ -277,6 +277,12 @@ pub(super) fn offset(
     })))
 }
 
+pub(super) fn delete_faces(faces: &FaceRead) -> Projected<FeatureOperation> {
+    Ok(FeatureOperation::DeleteFaces(Box::new(
+        body_ops::DeleteFaces::new(selections::faces(faces)?),
+    )))
+}
+
 pub(super) fn move_faces(
     faces: &FaceRead,
     direction: UnitVector3,

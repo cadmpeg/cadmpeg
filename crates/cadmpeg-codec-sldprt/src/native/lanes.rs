@@ -46,7 +46,7 @@ pub(crate) fn declared_difference(lane: &FeatureInputLane) -> Option<Difference>
         return Some(Difference::NameStructure);
     }
     let (index, actual, units) = names::first_object_name_value_mismatch(payload, &lane.names)?;
-    let expected = char::decode_utf16(crate::framed_string::utf16_units(units))
+    let expected = char::decode_utf16(cadmpeg_core::decode::utf16le_units(units))
         .filter_map(Result::ok)
         .collect::<String>();
     Some(Difference::NameValue(format!(
@@ -195,24 +195,7 @@ fn expected_lane_pairs_impl<'a>(
             .iter()
             .filter(|lane| is_supplemental_config_lane(lane)),
     ) {
-        for (expected, actual) in expected_lane
-            .sketch_entities
-            .iter_mut()
-            .zip(&actual_lane.sketch_entities)
-        {
-            expected.feature_ref.clone_from(&actual.feature_ref);
-            expected.links = None;
-        }
-        for (expected, actual) in expected_lane
-            .references
-            .iter_mut()
-            .zip(&actual_lane.references)
-        {
-            expected.feature_ref.clone_from(&actual.feature_ref);
-        }
-        for (expected, actual) in expected_lane.scalars.iter_mut().zip(&actual_lane.scalars) {
-            expected.feature_ref.clone_from(&actual.feature_ref);
-        }
+        restore_owners(expected_lane, actual_lane);
         finalize_lane_bindings(&native.feature_histories, expected_lane, linear)?;
     }
     Ok(native
@@ -227,6 +210,24 @@ fn expected_lane_pairs_impl<'a>(
                 .filter(|lane| is_supplemental_config_lane(lane))
                 .zip(expected_supplemental_lanes),
         ))
+}
+
+/// Gives the markers, the references and the scalars of `expected` the features that own them in
+/// `actual`. A binding without owners can type a marker by a curve of another feature, so each
+/// marker starts from its stored state. Its links are bound again.
+fn restore_owners(expected: &mut FeatureInputLane, actual: &FeatureInputLane) {
+    let markers = expected.sketch_entities.iter_mut();
+    for (expected, actual) in markers.zip(&actual.sketch_entities) {
+        expected.clone_from(actual);
+        expected.links = None;
+    }
+    let references = expected.references.iter_mut();
+    for (expected, actual) in references.zip(&actual.references) {
+        expected.feature_ref.clone_from(&actual.feature_ref);
+    }
+    for (expected, actual) in expected.scalars.iter_mut().zip(&actual.scalars) {
+        expected.feature_ref.clone_from(&actual.feature_ref);
+    }
 }
 
 pub(crate) fn derive_scalar_records(
@@ -247,4 +248,27 @@ pub(crate) fn derive_scalar_records(
     lane.references =
         crate::resolved_features::markers::reference_cells(&lane.scalars, &lane.classes)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::restore_owners;
+    use crate::records::{SketchInputEntity, SketchInputKind};
+    use crate::test_support::history::bare_lane;
+
+    #[test]
+    fn a_marker_starts_from_its_stored_kind_in_the_last_binding() {
+        let lane = |kind, owner: Option<&str>| {
+            let mut marker =
+                SketchInputEntity::new("marker".to_owned(), "lane".to_owned(), 0, 40, kind);
+            marker.feature_ref = owner.map(str::to_owned);
+            let mut lane = bare_lane("lane");
+            lane.sketch_entities.push(marker);
+            lane
+        };
+        let stored = lane(SketchInputKind::Arc, Some("sketch"));
+        let mut bound = lane(SketchInputKind::Point, None);
+        restore_owners(&mut bound, &stored);
+        assert_eq!(bound.sketch_entities, stored.sketch_entities);
+    }
 }

@@ -3,16 +3,14 @@
 
 use super::shared_frames::located_flag;
 use super::shared_frames::marked_record_reference;
-use super::shared_frames::zeros_in;
-use super::shared_frames::MARKED_REFERENCE_LEN;
 use crate::design::decode::text::fixed_relaxed_guid_text;
 use crate::layout::{unstitch_group_tail as tail, unstitch_prologue_extended as head};
-use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
+use cadmpeg_core::decode::{u64_from_index, View};
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::feature::unstitch::DesignUnstitchOperation;
-use cadmpeg_f3d_native::records::identity::Located;
+use cadmpeg_f3d_native::records::identity::{located_references, Located};
 
-const COUNT_LEN: usize = 4;
 const NULL_LINK_GUID: &str = "00000000-0000-0000-0000-000000000000";
 
 pub(super) fn decode(
@@ -31,15 +29,16 @@ pub(super) fn decode(
         return None;
     }
     let chain_selection = located_flag(bytes, at(head::SELECTION_FLAG)?)?;
-    let mut cursor = at(head::IDENTITY_COUNT)?;
-    let separated_bodies = references(bytes, &mut cursor)?;
-    let consumed_bodies = references(bytes, &mut cursor)?;
+    let mut view = View::over_retained(bytes);
+    view.seek(at(head::IDENTITY_COUNT)?)?;
+    let separated_bodies = located_references(&mut view, false)?;
+    let consumed_bodies = located_references(&mut view, false)?;
+    let cursor = view.position();
     if separated_bodies.is_empty() {
         return None;
     }
     let face_group = reference(bytes, cursor.checked_add(tail::FACE_GROUP)?)?;
-    let (link, link_end) =
-        fixed_relaxed_guid_text(bytes, cursor.checked_add(tail::LINK_GUID)?).ok()??;
+    let (link, link_end) = fixed_relaxed_guid_text(bytes, cursor.checked_add(tail::LINK_GUID)?)?;
     if View::u32_le_at(bytes, cursor.checked_add(tail::ONE_WORD)?)? != tail::ONE_WORD_VALUE
         || link.as_str() != NULL_LINK_GUID
         || link_end != cursor.checked_add(tail::ZERO_TAIL)?
@@ -55,22 +54,6 @@ pub(super) fn decode(
         consumed_bodies,
         face_group,
     })
-}
-
-fn references(bytes: &[u8], cursor: &mut usize) -> Option<Vec<Located<u32>>> {
-    let mut at = cursor.checked_add(COUNT_LEN)?;
-    let count = bounded_len(
-        u64::from(View::u32_le_at(bytes, *cursor)?),
-        MARKED_REFERENCE_LEN,
-        bytes.len().checked_sub(at)?,
-    )?;
-    let mut run = Vec::new();
-    for _ in 0..count {
-        run.push(reference(bytes, at)?);
-        at = at.checked_add(MARKED_REFERENCE_LEN)?;
-    }
-    *cursor = at;
-    Some(run)
 }
 
 fn reference(bytes: &[u8], at: usize) -> Option<Located<u32>> {

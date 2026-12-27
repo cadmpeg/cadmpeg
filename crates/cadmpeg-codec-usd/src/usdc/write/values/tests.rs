@@ -1,24 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::half_bits;
-
-#[test]
-fn half_bits_round_to_nearest_even() {
-    assert_eq!(half_bits(0.0), 0x0000);
-    assert_eq!(half_bits(-0.0), 0x8000);
-    assert_eq!(half_bits(1.0), 0x3C00);
-    assert_eq!(half_bits(-2.0), 0xC000);
-    assert_eq!(half_bits(65504.0), 0x7BFF);
-    assert_eq!(half_bits(1e6), 0x7C00);
-    assert_eq!(half_bits(f64::from(2.0_f32.powi(-24))), 0x0001);
-    assert_eq!(half_bits(1.0 + f64::from(2.0_f32.powi(-11))), 0x3C00);
-    assert_eq!(half_bits(1.0 + 3.0 * f64::from(2.0_f32.powi(-11))), 0x3C02);
-}
-
 #[test]
 fn a_real_array_takes_the_narrowest_compressed_form() {
     use super::{compressed, Lane};
-    use crate::usdc::value::Component;
+    use crate::text::value::Component;
     let code = |values: Vec<f64>, component| {
         compressed(&Lane::Reals(values), component)
             .expect("compress")
@@ -96,7 +81,11 @@ fn native_arrays_and_typed_components_write_identical_bytes() {
         ("point3f", 3, Numbers::DirectF32(vec![-0.0, -1.25, 3.0])),
     ];
     for (name, width, numbers) in cases {
-        let mut value = Value::Packed(Packed { numbers, width });
+        let mut value = Value::Packed(Packed {
+            numbers,
+            width,
+            rows: None,
+        });
         let components = typed(&value, name, true).unwrap();
         let mut reference = Crate::new();
         let expected = reference.typed(&components, name).unwrap();

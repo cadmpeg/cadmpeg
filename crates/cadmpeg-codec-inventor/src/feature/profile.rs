@@ -87,16 +87,7 @@ pub(crate) fn decode_profile_bodies(
         undecoded: 0,
         bounded: Vec::new(),
     };
-    for segment in &document.segments {
-        if segment.kind != SegmentKind::PmDc {
-            continue;
-        }
-        let Some(version) = segment.readable_version() else {
-            continue;
-        };
-        let Some(table) = segment.record_table() else {
-            continue;
-        };
+    for (segment, version, table) in document.readable_tables(&[SegmentKind::PmDc]) {
         for record in table
             .records
             .iter()
@@ -385,7 +376,7 @@ struct LoopRegion {
 #[derive(Default)]
 pub(super) struct ProfileIndex<'a> {
     bodies: HashMap<(&'a str, u32), Option<&'a ProfileBody>>,
-    kernel_links: HashMap<(&'a str, u32), &'a PmDcKernelEntityLink>,
+    kernel_links: HashMap<(&'a str, u32), Option<&'a PmDcKernelEntityLink>>,
     curves: HashMap<(&'a str, u32, i64), Option<String>>,
     selected_curves: HashMap<(&'a str, u32), Option<(u32, String)>>,
     by_id: HashMap<&'a str, &'a ReadEntity>,
@@ -410,18 +401,7 @@ impl<'a> ProfileIndex<'a> {
                 body,
             );
         }
-        let raw = raw_entities
-            .iter()
-            .map(|entity| {
-                (
-                    (
-                        entity.identity.segment_token.as_str(),
-                        entity.identity.record_ordinal,
-                    ),
-                    entity,
-                )
-            })
-            .collect::<HashMap<_, _>>();
+        let raw = crate::record_identity::record_index(raw_entities);
         let mut curves = HashMap::new();
         let mut name = |key, id: Option<String>| {
             if let Some(id) = id {
@@ -435,9 +415,9 @@ impl<'a> ProfileIndex<'a> {
                 .owner
                 .index()
                 .checked_sub(1)
-                .and_then(|ordinal| raw.get(&(token, ordinal)))?;
+                .and_then(|ordinal| *raw.get(&(token, ordinal))?)?;
             let sketch = entity.sketch.index().checked_sub(1)?;
-            Some((token, sketch, *entity, i64::from(link.associative_id)))
+            Some((token, sketch, entity, i64::from(link.associative_id)))
         };
         let mut selected_curves = HashMap::new();
         for link in entity_style_links {
@@ -518,15 +498,7 @@ impl<'a> ProfileIndex<'a> {
             .filter(|entity| entity.curve.planar.is_some())
             .map(|entity| &entity.id)
             .collect::<std::collections::HashSet<_>>();
-        let raw_geometry = cadmpeg_core::decode::unique_index(raw_entities.iter().map(|entity| {
-            (
-                (
-                    entity.identity.segment_token.as_str(),
-                    entity.identity.record_ordinal,
-                ),
-                entity,
-            )
-        }));
+        let raw_geometry = crate::record_identity::record_index(raw_entities);
         let mut incomplete_sketches = HashMap::<_, Vec<_>>::new();
         let mut non_curves = std::collections::HashSet::new();
         for entity in raw_entities {
@@ -586,18 +558,7 @@ impl<'a> ProfileIndex<'a> {
             bodies: body_index,
             incomplete_sketches,
             non_curves,
-            kernel_links: kernel_links
-                .iter()
-                .map(|link| {
-                    (
-                        (
-                            link.identity.segment_token.as_str(),
-                            link.identity.record_ordinal,
-                        ),
-                        link,
-                    )
-                })
-                .collect(),
+            kernel_links: crate::record_identity::record_index(kernel_links),
             curves,
             selected_curves,
             by_id: entities
@@ -721,7 +682,7 @@ impl<'a> ProfileIndex<'a> {
         let mut rings = Vec::new();
         let mut ring_marks = Vec::new();
         for (position, ordinal) in links.iter().enumerate() {
-            let link = self.kernel_links.get(&(token, *ordinal))?;
+            let link = (*self.kernel_links.get(&(token, *ordinal))?)?;
             let body = self
                 .bodies
                 .get(&(token, link.body.index().checked_sub(1)?))
@@ -765,7 +726,7 @@ impl<'a> ProfileIndex<'a> {
         let [ordinal] = links else {
             return None;
         };
-        let link = self.kernel_links.get(&(token, *ordinal))?;
+        let link = (*self.kernel_links.get(&(token, *ordinal))?)?;
         let body = self
             .bodies
             .get(&(token, link.body.record_ordinal()?))?
@@ -790,7 +751,7 @@ impl<'a> ProfileIndex<'a> {
             .get(&(token, sketch_ordinal, name.associative_id))?
             .as_deref()?;
         let entity = self.by_id.get(id)?;
-        if entity.sketch != sketch.id || entity.construction {
+        if entity.sketch != sketch.id || entity.is_construction() {
             return None;
         }
         let Some(PlanarCurve::Nurbs(curve)) = &entity.curve.planar else {
@@ -937,7 +898,7 @@ impl<'a> ProfileIndex<'a> {
                 .get(&(token, sketch_ordinal, name.associative_id))?
                 .as_deref()?;
             let entity = *self.by_id.get(id)?;
-            if entity.sketch != sketch.id || entity.construction {
+            if entity.sketch != sketch.id || entity.is_construction() {
                 return None;
             }
             named.push((entity, edge));
@@ -979,7 +940,7 @@ impl<'a> ProfileIndex<'a> {
     ) -> Option<Piece<'a>> {
         let mut matched = None;
         for &entity in self.by_id.values() {
-            if entity.sketch != sketch.id || entity.construction {
+            if entity.sketch != sketch.id || entity.is_construction() {
                 continue;
             }
             if let Some(piece) = Piece::new(frame, entity, edge) {

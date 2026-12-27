@@ -74,15 +74,11 @@ fn row(outer: &[&str], holes: &[&[&str]]) -> Shape {
     )
 }
 
-fn pick(target: PickTarget) -> Picked {
-    Picked::new(target)
-}
-
 fn profile(targets: Vec<PickTarget>) -> ProfileRef {
     ProfileRef {
         at: Anchor::Input,
         picks: Picks::Named(
-            Members::new(targets.into_iter().map(pick).collect()).expect("distinct picks"),
+            Members::new(targets.into_iter().map(Picked::new).collect()).expect("distinct picks"),
         ),
         native: None,
     }
@@ -116,6 +112,7 @@ fn region(outer: &[Use<'_>], holes: &[&[Use<'_>]]) -> PickTarget {
         region: SketchRegion {
             outer: ring(outer),
             holes: holes.iter().map(|hole| ring(hole)).collect(),
+            ..SketchRegion::new()
         },
     }
 }
@@ -231,19 +228,13 @@ fn a_line_across_a_rectangle_bounds_two_faces() {
 
 fn definition(loops: Vec<SketchLoop>) -> Sketch {
     Sketch {
-        id: sketch(),
-        owner: FeatureId::mint("inventor:design:feature#synthetic").unwrap(),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
         loops,
-        native_options: crate::design::options::NativeOptions::new(),
-        source_settings: crate::design::options::NativeOptions::new(),
-        native_ref: None,
+        ..Sketch::new(
+            sketch(),
+            FeatureId::mint("inventor:design:feature#synthetic").unwrap(),
+            SketchPlane::Block,
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     }
 }
 
@@ -763,14 +754,14 @@ fn a_profile_that_is_no_list_of_whole_picks_of_the_sketch_takes_nothing() {
     ] {
         assert!(arrangement.taken(&profile(vec![target])).is_err());
     }
-    let mut native = pick(PickTarget::Native {
+    let mut native = Picked::new(PickTarget::Native {
         within: Some(NativeOwner::Sketch(sketch())),
     });
     native.native = Some(NativeName {
         codec: crate::codec_id!("inventor"),
         value: NativeNameValue::Text(nonblank_literal!("region")),
     });
-    let mut part = pick(PickTarget::SketchEntity(entity_id("left")));
+    let mut part = Picked::new(PickTarget::SketchEntity(entity_id("left")));
     part.domain = Some(PickDomain::EdgeInterval {
         start: FiniteReal::new(0.0).expect("start"),
         end: FiniteReal::new(0.5).expect("end"),

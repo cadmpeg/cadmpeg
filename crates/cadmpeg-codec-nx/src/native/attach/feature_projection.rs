@@ -18,13 +18,14 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, LoopId, ShellId, SurfaceId};
+use cadmpeg_ir::ids::{BodyId, EdgeId, LoopId, ShellId, SurfaceId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveAngle, PositiveLength,
 };
 use cadmpeg_ir::topology::{
-    Body, BodyKind, ChildLists, Coedge, Edge, Face, FaceBoundary, Region, Sense, Shell,
+    Body, BodyKind, ChildLists, Coedge, Face, FaceBoundary, Region, Sense, Shell,
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::Tolerances;
@@ -196,9 +197,7 @@ impl<'a> FeatureProjectionIndex<'a> {
 }
 
 pub(super) struct CarrierIndex<'a> {
-    surfaces: BTreeMap<&'a SurfaceId, &'a Surface>,
-    edges: BTreeMap<&'a EdgeId, &'a Edge>,
-    curves: BTreeMap<&'a CurveId, &'a Curve>,
+    records: TopologyRecords<'a>,
     loop_coedges: BTreeMap<&'a LoopId, Vec<&'a Coedge>>,
 }
 
@@ -212,25 +211,13 @@ impl<'a> CarrierIndex<'a> {
                 .push(coedge);
         }
         Self {
-            surfaces: last_surfaces(&ir.geometry.surfaces),
-            edges: ir
-                .geometry
-                .edges
-                .iter()
-                .map(|edge| (&edge.id, edge))
-                .collect(),
-            curves: ir
-                .geometry
-                .curves
-                .iter()
-                .map(|curve| (&curve.id, curve))
-                .collect(),
+            records: TopologyRecords::new(&ir.geometry),
             loop_coedges,
         }
     }
 
     pub(super) fn surface(&self, id: &SurfaceId) -> Option<&'a Surface> {
-        self.surfaces.get(id).copied()
+        self.records.surfaces(id.as_str())
     }
 
     pub(super) fn loop_coedges(&self, loop_id: &LoopId) -> &[&'a Coedge] {
@@ -238,8 +225,8 @@ impl<'a> CarrierIndex<'a> {
     }
 
     pub(super) fn edge_curve(&self, edge_id: &EdgeId) -> Option<&'a Curve> {
-        let curve_id = self.edges.get(edge_id)?.curve()?;
-        self.curves.get(curve_id).copied()
+        let curve_id = self.records.edges(edge_id.as_str())?.curve()?;
+        self.records.curves(curve_id.as_str())
     }
 }
 

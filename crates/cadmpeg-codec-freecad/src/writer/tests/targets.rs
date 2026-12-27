@@ -969,13 +969,21 @@ fn an_edited_document_that_construction_does_not_hold_keeps_its_bodies_and_featu
     renamed.geometry.bodies[0].name = Some("renamed after decode".to_owned());
     let mut without_history = renamed.clone();
     without_history.design = cadmpeg_ir::document::Design::default();
-    for edited in [renamed, without_history] {
+    for (edited, history_kept) in [(renamed, true), (without_history, false)] {
         let (report, bytes) = patched(&edited, Some(decoded.source_fidelity()));
         assert_eq!(bytes, control);
+        let losses = export_losses(&report);
         assert_eq!(
-            export_losses(&report),
-            [("edit.dropped", cadmpeg_ir::report::Severity::Error)]
+            losses[0],
+            ("edit.dropped", cadmpeg_ir::report::Severity::Error)
         );
+        assert!(losses.iter().all(|loss| *loss == losses[0]));
+        assert_eq!(losses.len() == 1, history_kept);
+        for feature in &decoded.ir().design.features {
+            let id = feature.id.as_str();
+            let named = report.losses.iter().any(|loss| loss.message.contains(id));
+            assert_ne!(named, history_kept, "{id}");
+        }
         let document = crate::native::native_id("document", "0");
         assert!(report
             .losses

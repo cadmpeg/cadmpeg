@@ -5,7 +5,7 @@ use crate::loss::Diagnostics;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{utf16le_units, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::{
     FiniteReal, NonNegativeReal, PositiveAngle, PositiveLength, PositiveReal,
@@ -903,8 +903,7 @@ pub(crate) fn utf16_deferred<'a>(
     let bytes = utf16_payload(reader)?;
     let error_offset = reader.position();
 
-    let mut view = View::over_retained(bytes);
-    for character in char::decode_utf16(std::iter::from_fn(|| view.u16_le())) {
+    for character in char::decode_utf16(utf16le_units(bytes)) {
         character.map_err(|_| {
             FramingError::structural(error_offset, "invalid UTF-16 surrogate sequence")
         })?;
@@ -2599,9 +2598,7 @@ pub(crate) fn parse_metadata(
                 }
             }
             if let Err(error) = result {
-                if let FramingError::Resource(limit) = error {
-                    return Err(CodecError::ResourceLimit(limit));
-                }
+                let error = error.unless_limit()?;
                 if matches!(table_type, PROPERTIES | SETTINGS | LAYER)
                     && (table_type != LAYER || record.typecode == LAYER_RECORD)
                 {
