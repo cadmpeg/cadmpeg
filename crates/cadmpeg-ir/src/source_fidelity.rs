@@ -785,9 +785,38 @@ fn write_bound_parallel<R: Serialize + ?Sized>(
     annotations: &Annotations,
     workers: usize,
 ) -> Result<(), crate::hash::finite_json::CanonicalJsonError> {
+    let retained = RetainedWrite {
+        records: &fidelity.retained_records,
+        left_out: (!fidelity.cadir_stubs.is_empty()).then_some(&fidelity.cadir_stubs),
+    };
+    let bound = BoundSidecar {
+        ir_sha256,
+        report,
+        fidelity: FidelityWrite {
+            fidelity,
+            annotations,
+            left_out: retained.left_out,
+        },
+    };
+    stream_bound_value(writer, annotations, &retained, workers, &bound)
+}
+
+fn stream_bound_value<T: Serialize + ?Sized>(
+    writer: &mut dyn std::io::Write,
+    annotations: &Annotations,
+    retained: &RetainedWrite<'_>,
+    workers: usize,
+    value: &T,
+) -> Result<(), crate::hash::finite_json::CanonicalJsonError> {
     use crate::hash::finite_json::CanonicalJsonError;
     use cadmpeg_core::finite_json::{render_pretty_at, JsonFloats};
 
+    #[derive(Clone, Copy)]
+    enum StreamMode {
+        Root,
+        Fidelity,
+        Annotations,
+    }
     #[derive(Debug)]
     struct StreamErr(CanonicalJsonError);
     impl std::fmt::Display for StreamErr {
@@ -797,7 +826,7 @@ fn write_bound_parallel<R: Serialize + ?Sized>(
     }
     impl std::error::Error for StreamErr {}
     impl serde::ser::Error for StreamErr {
-        fn custom<T: std::fmt::Display>(msg: T) -> Self {
+        fn custom<M: std::fmt::Display>(msg: M) -> Self {
             Self(CanonicalJsonError::Serialize(serde::ser::Error::custom(
                 msg,
             )))
@@ -810,9 +839,9 @@ fn write_bound_parallel<R: Serialize + ?Sized>(
     }
     struct StreamCtx<'a, 'w> {
         writer: &'w mut dyn std::io::Write,
+        mode: StreamMode,
         level: usize,
         has_field: bool,
-        ends_with_newline: bool,
         annotations: &'a Annotations,
         retained: &'a RetainedWrite<'a>,
         workers: usize,
@@ -849,107 +878,106 @@ fn write_bound_parallel<R: Serialize + ?Sized>(
             serialize_map(Option<usize>) -> Self::SerializeMap;
             serialize_struct_variant(&'static str, u32, &'static str, usize) -> Self::SerializeStructVariant;
         }
-        fn serialize_some<T: Serialize + ?Sized>(self, v: &T) -> Result<(), StreamErr> {
+        fn serialize_some<V: Serialize + ?Sized>(self, v: &V) -> Result<(), StreamErr> {
             v.serialize(self)
         }
-        fn serialize_newtype_struct<T: Serialize + ?Sized>(
+        fn serialize_newtype_struct<V: Serialize + ?Sized>(
             self,
             _: &'static str,
-            v: &T,
+            v: &V,
         ) -> Result<(), StreamErr> {
             v.serialize(self)
         }
-        fn serialize_newtype_variant<T: Serialize + ?Sized>(
+        fn serialize_newtype_variant<V: Serialize + ?Sized>(
             self,
             _: &'static str,
             _: u32,
             _: &'static str,
-            _: &T,
+            _: &V,
         ) -> Result<(), StreamErr> {
             Err(serde::ser::Error::custom("unexpected variant in sidecar"))
         }
         fn serialize_struct(mut self, _: &'static str, _: usize) -> Result<Self, StreamErr> {
             self.writer.write_all(b"{\n").map_err(write_err)?;
             self.has_field = false;
-            self.ends_with_newline = false;
             Ok(self)
         }
     }
     impl serde::ser::SerializeStruct for StreamCtx<'_, '_> {
         type Ok = ();
         type Error = StreamErr;
-        fn serialize_field<T: Serialize + ?Sized>(
+        fn serialize_field<V: Serialize + ?Sized>(
             &mut self,
             key: &'static str,
-            value: &T,
+            value: &V,
         ) -> Result<(), StreamErr> {
             if self.has_field {
                 self.writer.write_all(b",\n").map_err(write_err)?;
             }
             self.has_field = true;
-            self.ends_with_newline = false;
             let field_level = self.level + 1;
-            if key == "retained_records" {
-                let entries: Vec<(&UnknownId, &RetainedSourceRecord)> =
-                    self.retained.kept().collect();
-                self.ends_with_newline = true;
-                return write_retained_records_streaming(
-                    self.writer,
-                    field_level,
-                    &entries,
-                    128,
-                    self.workers,
-                    false,
-                )
-                .map_err(StreamErr);
-            }
             let mut prefix = Vec::with_capacity(2 * field_level + key.len() + 4);
             prefix.resize(2 * field_level, b' ');
-            prefix.extend_from_slice(b"\"");
+            prefix.push(b'"');
             prefix.extend_from_slice(key.as_bytes());
             prefix.extend_from_slice(b"\": ");
-            if key == "fidelity" {
-                self.writer.write_all(&prefix).map_err(write_err)?;
-                return value.serialize(StreamCtx {
-                    writer: &mut *self.writer,
-                    level: field_level,
-                    has_field: false,
-                    ends_with_newline: false,
-                    annotations: self.annotations,
-                    retained: self.retained,
-                    workers: self.workers,
-                });
-            }
-            if key == "annotations" {
-                prefix.extend_from_slice(b"{\n");
-                self.writer.write_all(&prefix).map_err(write_err)?;
-                let prov: Vec<_> = self.annotations.provenance.iter().collect();
-                write_map_parallel(
-                    self.writer,
-                    field_level + 1,
-                    "provenance",
-                    &prov,
-                    1024,
-                    self.workers,
-                    true,
-                )
-                .map_err(StreamErr)?;
-                drop(prov);
-                let exact: Vec<_> = self.annotations.exactness().iter().collect();
-                write_map_parallel(
-                    self.writer,
-                    field_level + 1,
-                    "exactness",
-                    &exact,
-                    1024,
-                    self.workers,
-                    false,
-                )
-                .map_err(StreamErr)?;
-                let mut close = Vec::with_capacity(2 * field_level + 1);
-                close.resize(2 * field_level, b' ');
-                close.push(b'}');
-                return self.writer.write_all(&close).map_err(write_err);
+            match (self.mode, key) {
+                (StreamMode::Root, "fidelity") => {
+                    self.writer.write_all(&prefix).map_err(write_err)?;
+                    return value.serialize(StreamCtx {
+                        writer: &mut *self.writer,
+                        mode: StreamMode::Fidelity,
+                        level: field_level,
+                        has_field: false,
+                        annotations: self.annotations,
+                        retained: self.retained,
+                        workers: self.workers,
+                    });
+                }
+                (StreamMode::Fidelity, "annotations") => {
+                    self.writer.write_all(&prefix).map_err(write_err)?;
+                    return value.serialize(StreamCtx {
+                        writer: &mut *self.writer,
+                        mode: StreamMode::Annotations,
+                        level: field_level,
+                        has_field: false,
+                        annotations: self.annotations,
+                        retained: self.retained,
+                        workers: self.workers,
+                    });
+                }
+                (StreamMode::Fidelity, "retained_records") => {
+                    self.writer.write_all(&prefix).map_err(write_err)?;
+                    let entries: Vec<(&UnknownId, &RetainedSourceRecord)> =
+                        self.retained.kept().collect();
+                    return write_retained_records_streaming(
+                        self.writer,
+                        field_level,
+                        &entries,
+                        128,
+                        self.workers,
+                    )
+                    .map_err(StreamErr);
+                }
+                (StreamMode::Annotations, "provenance") => {
+                    self.writer.write_all(&prefix).map_err(write_err)?;
+                    let prov: Vec<_> = self.annotations.provenance.iter().collect();
+                    return write_map_parallel(self.writer, field_level, &prov, 1024, self.workers)
+                        .map_err(StreamErr);
+                }
+                (StreamMode::Annotations, "exactness") => {
+                    self.writer.write_all(&prefix).map_err(write_err)?;
+                    let exact: Vec<_> = self.annotations.exactness().iter().collect();
+                    return write_map_parallel(
+                        self.writer,
+                        field_level,
+                        &exact,
+                        1024,
+                        self.workers,
+                    )
+                    .map_err(StreamErr);
+                }
+                _ => {}
             }
             render_pretty_at(field_level, JsonFloats::Canonical, &mut prefix, &|s| {
                 value.serialize(s)
@@ -959,7 +987,7 @@ fn write_bound_parallel<R: Serialize + ?Sized>(
         }
         fn end(self) -> Result<(), StreamErr> {
             let mut close = Vec::with_capacity(2 * self.level + 2);
-            if self.has_field && !self.ends_with_newline {
+            if self.has_field {
                 close.push(b'\n');
             }
             close.resize(close.len() + 2 * self.level, b' ');
@@ -968,29 +996,17 @@ fn write_bound_parallel<R: Serialize + ?Sized>(
         }
     }
 
-    let retained = RetainedWrite {
-        records: &fidelity.retained_records,
-        left_out: (!fidelity.cadir_stubs.is_empty()).then_some(&fidelity.cadir_stubs),
-    };
-    BoundSidecar {
-        ir_sha256,
-        report,
-        fidelity: FidelityWrite {
-            fidelity,
+    value
+        .serialize(StreamCtx {
+            writer,
+            mode: StreamMode::Root,
+            level: 0,
+            has_field: false,
             annotations,
-            left_out: retained.left_out,
-        },
-    }
-    .serialize(StreamCtx {
-        writer,
-        level: 0,
-        has_field: false,
-        ends_with_newline: false,
-        annotations,
-        retained: &retained,
-        workers,
-    })
-    .map_err(|e| e.0)
+            retained,
+            workers,
+        })
+        .map_err(|e| e.0)
 }
 
 const STREAM_RETAINED_THRESHOLD: u64 = 4 << 20;
@@ -1001,22 +1017,16 @@ fn write_retained_records_streaming(
     entries: &[(&UnknownId, &RetainedSourceRecord)],
     chunk_size: usize,
     workers: usize,
-    trailing_comma: bool,
 ) -> Result<(), crate::hash::finite_json::CanonicalJsonError> {
     use crate::hash::finite_json::CanonicalJsonError;
 
     let write_err = |e: std::io::Error| {
         CanonicalJsonError::from(cadmpeg_core::finite_json::FiniteJsonError::Write(e))
     };
-    let mut prefix = Vec::with_capacity(2 * level + 24);
-    prefix.resize(2 * level, b' ');
-    prefix.extend_from_slice(b"\"retained_records\": ");
     if entries.is_empty() {
-        prefix.extend_from_slice(if trailing_comma { b"{},\n" } else { b"{}\n" });
-        return writer.write_all(&prefix).map_err(write_err);
+        return writer.write_all(b"{}").map_err(write_err);
     }
-    prefix.extend_from_slice(b"{\n");
-    writer.write_all(&prefix).map_err(write_err)?;
+    writer.write_all(b"{\n").map_err(write_err)?;
 
     let is_streamed = |record: &RetainedSourceRecord| -> bool {
         record.bytes.data().is_some() && record.bytes.byte_len() > STREAM_RETAINED_THRESHOLD
@@ -1050,9 +1060,9 @@ fn write_retained_records_streaming(
         workers,
     )?;
 
-    let mut suffix = Vec::with_capacity(2 * level + 4);
+    let mut suffix = Vec::with_capacity(2 * level + 1);
     suffix.resize(2 * level, b' ');
-    suffix.extend_from_slice(if trailing_comma { b"},\n" } else { b"}\n" });
+    suffix.push(b'}');
     writer.write_all(&suffix).map_err(write_err)?;
     Ok(())
 }
@@ -1248,34 +1258,25 @@ fn write_retained_record_streaming(
 fn write_map_parallel<K: Serialize + Sync, V: Serialize + Sync>(
     writer: &mut dyn std::io::Write,
     level: usize,
-    name: &str,
     entries: &[(&K, &V)],
     chunk_size: usize,
     workers: usize,
-    trailing_comma: bool,
 ) -> Result<(), crate::hash::finite_json::CanonicalJsonError> {
     use crate::hash::finite_json::CanonicalJsonError;
 
     let write_err = |e: std::io::Error| {
         CanonicalJsonError::from(cadmpeg_core::finite_json::FiniteJsonError::Write(e))
     };
-    let mut prefix = Vec::with_capacity(2 * level + name.len() + 8);
-    prefix.resize(2 * level, b' ');
-    prefix.push(b'"');
-    prefix.extend_from_slice(name.as_bytes());
-    prefix.extend_from_slice(b"\": ");
     if entries.is_empty() {
-        prefix.extend_from_slice(if trailing_comma { b"{},\n" } else { b"{}\n" });
-        return writer.write_all(&prefix).map_err(write_err);
+        return writer.write_all(b"{}").map_err(write_err);
     }
-    prefix.extend_from_slice(b"{\n");
-    writer.write_all(&prefix).map_err(write_err)?;
+    writer.write_all(b"{\n").map_err(write_err)?;
 
     write_entries(writer, level + 1, entries, true, chunk_size, workers)?;
 
-    let mut suffix = Vec::with_capacity(2 * level + 4);
+    let mut suffix = Vec::with_capacity(2 * level + 1);
     suffix.resize(2 * level, b' ');
-    suffix.extend_from_slice(if trailing_comma { b"},\n" } else { b"}\n" });
+    suffix.push(b'}');
     writer.write_all(&suffix).map_err(write_err)?;
     Ok(())
 }
@@ -2053,5 +2054,75 @@ mod tests {
             matches!(err, cadmpeg_core::CodecError::ResourceLimit(_)),
             "{err}"
         );
+    }
+
+    #[test]
+    fn stream_writer_matches_plain_serialization_with_extra_annotations_and_trailing_fields() {
+        use super::RetainedBytes;
+        use cadmpeg_core::finite_json::{render_pretty_at, JsonFloats};
+        use std::collections::BTreeMap;
+
+        #[derive(Serialize)]
+        struct ExtendedAnnotations<'a> {
+            provenance: &'a BTreeMap<
+                crate::annotations::AnnotationKey,
+                crate::provenance::AnnotationProvenance,
+            >,
+            exactness:
+                &'a BTreeMap<crate::annotations::AnnotationKey, crate::annotations::ExactnessNote>,
+            extra_annotation: &'static str,
+        }
+        #[derive(Serialize)]
+        struct ExtendedFidelity<'a> {
+            annotations: ExtendedAnnotations<'a>,
+            retained_records: super::RetainedWrite<'a>,
+            after_retained: u32,
+        }
+        #[derive(Serialize)]
+        struct ExtendedSidecar<'a> {
+            fidelity: ExtendedFidelity<'a>,
+        }
+
+        let mut builder = crate::AnnotationBuilder::new();
+        let stream = crate::annotations::StreamHandle::new(crate::stream_name!("test:source"));
+        let key = "test:geometry:face#0001";
+        builder.note(key, &stream, 1, None);
+        builder.exactness(key, crate::provenance::Exactness::ByteExact);
+        let annotations = builder.build();
+        let mut retained_records = BTreeMap::new();
+        retained_records.insert(
+            UnknownId::mint("synthetic:test:stream#0").unwrap(),
+            RetainedSourceRecord::from_bytes(
+                "stream-a",
+                0,
+                RetainedBytes::Inline {
+                    data: vec![1, 2, 3].into(),
+                },
+            )
+            .unwrap(),
+        );
+        let retained = super::RetainedWrite {
+            records: &retained_records,
+            left_out: None,
+        };
+        let sidecar = ExtendedSidecar {
+            fidelity: ExtendedFidelity {
+                annotations: ExtendedAnnotations {
+                    provenance: &annotations.provenance,
+                    exactness: annotations.exactness(),
+                    extra_annotation: "kept",
+                },
+                retained_records: retained,
+                after_retained: 42,
+            },
+        };
+        let mut plain = Vec::new();
+        render_pretty_at(0, JsonFloats::Canonical, &mut plain, &|s| {
+            sidecar.serialize(s)
+        })
+        .unwrap();
+        let mut streamed = Vec::new();
+        super::stream_bound_value(&mut streamed, &annotations, &retained, 2, &sidecar).unwrap();
+        assert_eq!(streamed, plain);
     }
 }

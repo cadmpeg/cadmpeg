@@ -34,21 +34,27 @@ pub fn push_i64(out: &mut String, value: i64) {
 
 /// Append finite `value` as canonical JSON text (negative zero written as `0.0`).
 #[inline]
-pub fn push_f64(out: &mut String, value: f64) -> bool {
+fn push_f64(out: &mut String, value: f64) -> bool {
     if !value.is_finite() {
         return false;
     }
     let normalized = value + 0.0;
-    let Ok(text) = serde_json::to_string(&normalized) else {
+    let mut buf = [0_u8; 64];
+    let mut cursor = std::io::Cursor::new(&mut buf[..]);
+    if serde_json::to_writer(&mut cursor, &normalized).is_err() {
+        return false;
+    }
+    let len = usize::try_from(cursor.position()).unwrap_or(0);
+    let Ok(text) = std::str::from_utf8(&buf[..len]) else {
         return false;
     };
-    out.push_str(&text);
+    out.push_str(text);
     true
 }
 
 /// Append `raw` as lowercase hexadecimal bytes inside an already-open JSON string.
 #[inline]
-pub fn push_hex_bytes(out: &mut String, raw: &[u8]) {
+fn push_hex_bytes(out: &mut String, raw: &[u8]) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut buf = [0_u8; 256];
     for chunk in raw.chunks(128) {
@@ -128,6 +134,15 @@ pub struct CanonicalObject<'a> {
     last_key: Option<&'static str>,
 }
 
+struct JsonStrBody<'a>(&'a mut String);
+
+impl std::fmt::Write for JsonStrBody<'_> {
+    fn write_str(&mut self, s: &str) -> std::fmt::Result {
+        super::push_json_str_body(self.0, s);
+        Ok(())
+    }
+}
+
 impl CanonicalObject<'_> {
     fn key(&mut self, key: &'static str) {
         #[cfg(debug_assertions)]
@@ -151,6 +166,17 @@ impl CanonicalObject<'_> {
     pub fn str(&mut self, key: &'static str, value: &str) {
         self.key(key);
         push_json_str(&mut self.w.out, value);
+    }
+
+    /// Writes a quoted JSON string member formatted via `Display` without heap allocation.
+    pub fn str_display(&mut self, key: &'static str, value: impl std::fmt::Display) {
+        use std::fmt::Write as _;
+        self.key(key);
+        self.w.out.push('"');
+        if write!(JsonStrBody(&mut self.w.out), "{value}").is_err() {
+            self.w.invalid = true;
+        }
+        self.w.out.push('"');
     }
 
     /// Writes a lowercase hexadecimal string member.

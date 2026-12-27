@@ -9,8 +9,8 @@
 use cadmpeg_ir::native::writer::{CanonicalArray, CanonicalObject, CanonicalWriter};
 
 use super::{
-    serialized_object_node_id, LegacyCode, NumericPayload, NumericRun, ObjectPayload, ObjectRecord,
-    Real, SerializedOffsetId, StringPayload, StringValue, ValueRecord,
+    serialized_object_node_id, LegacyCode, NumericPayload, ObjectPayload, ObjectRecord, Real,
+    SerializedOffsetId, StringPayload, StringValue, ValueRecord,
 };
 
 pub(crate) struct CanonicalRecord {
@@ -39,15 +39,6 @@ impl CanonicalValue for u32 {
 impl CanonicalValue for Real {
     fn write_member(&self, obj: &mut CanonicalObject<'_>, key: &'static str) {
         obj.f64(key, self.value());
-    }
-}
-
-impl<T: CanonicalValue> CanonicalValue for NumericRun<T> {
-    fn write_member(&self, obj: &mut CanonicalObject<'_>, key: &'static str) {
-        obj.object(key, |run| {
-            self.count.write_member(run, "count");
-            self.value.write_member(run, "value");
-        });
     }
 }
 
@@ -220,7 +211,7 @@ fn canonical_record(
     obj.str("name", fields.name);
     obj.u64("offset", u64::try_from(fields.offset).ok()?);
     match fields.parent {
-        Some(parent) => obj.str("parent", &serialized_object_node_id(parent).to_string()),
+        Some(parent) => obj.str_display("parent", serialized_object_node_id(parent)),
         None => obj.null("parent"),
     }
     payload.write_member(&mut obj, "payload");

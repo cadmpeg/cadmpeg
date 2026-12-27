@@ -877,19 +877,22 @@ fn check_depth(ctx: &DecodeContext<'_>, depth: usize) -> Result<(), NativeConver
 /// Append `text` as a quoted JSON string literal to `out`.
 #[inline]
 pub fn push_json_str(out: &mut String, text: &str) {
+    out.push('"');
+    push_json_str_body(out, text);
+    out.push('"');
+}
+
+pub(super) fn push_json_str_body(out: &mut String, text: &str) {
     if !needs_escape(text) {
-        out.push('"');
         out.push_str(text);
-        out.push('"');
         return;
     }
-    push_json_str_escaped(out, text);
+    push_json_str_escaped_body(out, text);
 }
 
 #[cold]
 #[inline(never)]
-fn push_json_str_escaped(out: &mut String, text: &str) {
-    out.push('"');
+fn push_json_str_escaped_body(out: &mut String, text: &str) {
     let bytes = text.as_bytes();
     let mut start = 0;
     for (i, &b) in bytes.iter().enumerate() {
@@ -919,7 +922,6 @@ fn push_json_str_escaped(out: &mut String, text: &str) {
         start = i + 1;
     }
     out.push_str(&text[start..]);
-    out.push('"');
 }
 
 fn in_arena<T>(arena: &str, read: Result<T, NativeConvertError>) -> Result<T, NativeConvertError> {
@@ -1279,12 +1281,7 @@ impl NativeNamespace {
             });
             match record {
                 Ok(record) => stored.push(record),
-                Err(source)
-                    if matches!(
-                        source,
-                        NativeConvertError::Resource(CodecError::ResourceLimit(_))
-                    ) =>
-                {
+                Err(source) if source.resource_limit().is_some() => {
                     return Err(source);
                 }
                 Err(source) => {
