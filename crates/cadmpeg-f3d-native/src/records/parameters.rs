@@ -542,7 +542,7 @@ impl Serialize for DesignParameter {
 }
 
 fn design_owned_parameter_kind(source_kind: &str) -> DesignParameterKind {
-    if source_kind.contains("Dimension") {
+    if source_kind.contains("Dimension") || dimension_kind_stem(source_kind) != source_kind {
         DesignParameterKind::Dimension
     } else {
         DesignParameterKind::Feature
