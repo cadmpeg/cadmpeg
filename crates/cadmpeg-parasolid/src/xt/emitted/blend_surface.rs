@@ -11,7 +11,7 @@
 use cadmpeg_ir::math::array::cross;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap};
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::TAU;
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::DecodeContext;
@@ -23,7 +23,7 @@ use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeom
 use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
-use super::blend_patches::{build_surface, spline_closes, BlendPatch, SectionPoles, SpineExtent};
+use super::blend_patches::{build_surface, section_arc, spline_closes, BlendPatch, SpineExtent};
 use super::spine_samples::{closed_form_parameter, SpineSamples};
 use crate::xt::emitted::evaluate;
 use crate::xt::emitted::replay_solves::SurfaceDigestScope;
@@ -35,7 +35,6 @@ const EDGE_SAMPLES: usize = 32;
 const CONTACT_RELATIVE_TOLERANCE: f64 = 1.0e-3;
 const CENTER_RELATIVE_TOLERANCE: f64 = 1.0e-10;
 const CENTER_STEPS: usize = 16;
-const MIN_SECTION_ANGLE: f64 = 1.0e-6;
 const TANGENT_STEP: f64 = 1.0e-6;
 const BREAK_MERGE_SHARE: f64 = 1.0e-6;
 const NODE_FRACTIONS: [f64; 4] = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
@@ -45,7 +44,6 @@ const VERTEX_ALLOWANCE: f64 = 1.0e-5;
 const VERTEX_SEEDS_V: [f64; 3] = [0.0, 0.5, 1.0];
 
 type Vec3 = [f64; 3];
-type Homogeneous = [f64; 4];
 
 pub(crate) struct ProjectedSpine<'a> {
     pub(crate) curve: &'a CurveGeometry,
@@ -762,7 +760,8 @@ impl Solver<'_, '_> {
             let Some(section) = self.section(lerp(range, fraction))? else {
                 return Ok(None);
             };
-            let Some(poles) = section_poles(section) else {
+            let Some(poles) = section_arc(to_point(section.center), section.contacts.map(to_point))
+            else {
                 return Ok(None);
             };
             *node = poles;
@@ -866,29 +865,6 @@ fn foot(
     Ok(contact.map(|contact| (to3(contact.get()), None)))
 }
 
-fn section_poles(section: &Section) -> Option<SectionPoles> {
-    let [start, end] = section.contacts;
-    let first = sub(start, section.center);
-    let second = sub(end, section.center);
-    let (first_length, second_length) = (norm(first), norm(second));
-    let angle = norm(cross(first, second)).atan2(dot(first, second));
-    if !(angle.is_finite() && angle <= PI - MIN_SECTION_ANGLE) {
-        return None;
-    }
-    let weight = (0.5 * angle).cos();
-    let bisector = unit(add(
-        scale(first, first_length.recip()),
-        scale(second, second_length.recip()),
-    ))?;
-    let radius = 0.5 * (first_length + second_length);
-    let middle = add(section.center, scale(bisector, radius / weight));
-    Some([
-        homogeneous(start, 1.0),
-        homogeneous(middle, weight),
-        homogeneous(end, 1.0),
-    ])
-}
-
 fn arc_distance(point: Vec3, section: &Section) -> f64 {
     let [start, end] = section.contacts;
     let first = sub(start, section.center);
@@ -930,15 +906,6 @@ fn to3(point: Point3) -> Vec3 {
 
 fn vector(vector: Vector3) -> Vec3 {
     [vector.x, vector.y, vector.z]
-}
-
-fn homogeneous(point: Vec3, weight: f64) -> Homogeneous {
-    [
-        point[0] * weight,
-        point[1] * weight,
-        point[2] * weight,
-        weight,
-    ]
 }
 
 fn add(left: Vec3, right: Vec3) -> Vec3 {

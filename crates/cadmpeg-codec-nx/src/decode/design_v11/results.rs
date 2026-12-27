@@ -106,18 +106,21 @@ pub(super) fn state(
     }
     let mut names = design.names.entries().clone();
     let mut merged = Vec::new();
+    let mut overlong = Vec::new();
     for (entity, (kind, features)) in claims {
         if names.contains_key(entity) {
             continue;
         }
-        let lineage = history.lineages.get(entity.id()).filter(|lineage| {
-            lineage.modifiers.len() <= MAX_MODIFIERS && lineage.accounts_for(&features)
-        });
+        let known = history
+            .lineages
+            .get(entity.id())
+            .filter(|lineage| lineage.accounts_for(&features));
+        let lineage = known.filter(|lineage| lineage.modifiers.len() <= MAX_MODIFIERS);
         let name = match (features.iter().collect::<Vec<_>>().as_slice(), lineage) {
             ([feature], _) => generated(kind, feature),
             (_, Some(lineage)) => lineage_name(kind, lineage),
             (_, None) => {
-                merged.push(format!(
+                let entry = format!(
                     "{} ({})",
                     entity.id(),
                     features
@@ -125,7 +128,12 @@ pub(super) fn state(
                         .map(|feature| feature.as_str())
                         .collect::<Vec<_>>()
                         .join(", ")
-                ));
+                );
+                if known.is_some() {
+                    overlong.push(entry);
+                } else {
+                    merged.push(entry);
+                }
                 TopoName::Merged {
                     feature: None,
                     from: features
@@ -164,6 +172,13 @@ pub(super) fn state(
             "NX names {} current entit(ies) that are members of the result GROUPs of several features as merged from the generated name of each feature; the GROUP relation and the main line of the partition state no order of the features for them: {}",
             merged.len(),
             merged.join("; ")
+        )));
+    }
+    if !overlong.is_empty() {
+        losses.push(NxLossCode::NameMergedFromGroups.note(format!(
+            "NX names {} current entit(ies) that are members of the result GROUPs of several features as merged from the generated name of each feature; their modifier chain exceeds the reader limit of {MAX_MODIFIERS}: {}",
+            overlong.len(),
+            overlong.join("; ")
         )));
     }
 }

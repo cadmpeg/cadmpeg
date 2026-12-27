@@ -362,6 +362,7 @@ pub(crate) enum SldprtLossCode {
     WriterBodiesOmitted,
     WriterFacesOmitted,
     WriterEdgeCurvesOmitted,
+    WriterEdgeCurvesFitted,
     WriterFaceNamesOmitted,
     WriterBodyNamesOmitted,
     WriterAppearanceFieldsOmitted,
@@ -902,6 +903,7 @@ impl SldprtLossCode {
             Self::WriterBodiesOmitted => "writer.bodies-omitted",
             Self::WriterFacesOmitted => "writer.faces-omitted",
             Self::WriterEdgeCurvesOmitted => "writer.edge-curves-omitted",
+            Self::WriterEdgeCurvesFitted => "writer.edge-curves-fitted",
             Self::WriterFaceNamesOmitted => "writer.face-names-omitted",
             Self::WriterBodyNamesOmitted => "writer.body-names-omitted",
             Self::WriterAppearanceFieldsOmitted => "writer.appearance-fields-omitted",
@@ -1138,7 +1140,7 @@ impl SldprtLossCode {
             Self::WriterConfigurationIdentityAssigned => Severity::Warning,
             Self::WriterBodiesOmitted => Severity::Warning,
             Self::WriterFacesOmitted => Severity::Warning,
-            Self::WriterEdgeCurvesOmitted => Severity::Warning,
+            Self::WriterEdgeCurvesOmitted | Self::WriterEdgeCurvesFitted => Severity::Warning,
             Self::WriterFaceNamesOmitted => Severity::Warning,
             Self::WriterBodyNamesOmitted => Severity::Warning,
             Self::WriterAppearanceFieldsOmitted => Severity::Warning,
@@ -1587,7 +1589,9 @@ impl SldprtLossCode {
             Self::WriterConfigurationIdentityAssigned => LossTaxonomy::MetadataNotTransferred,
             Self::WriterBodiesOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::WriterFacesOmitted => LossTaxonomy::GeometryNotTransferred,
-            Self::WriterEdgeCurvesOmitted => LossTaxonomy::GeometryNotTransferred,
+            Self::WriterEdgeCurvesOmitted | Self::WriterEdgeCurvesFitted => {
+                LossTaxonomy::GeometryNotTransferred
+            }
             Self::WriterFaceNamesOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterBodyNamesOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterAppearanceFieldsOmitted => LossTaxonomy::AppearanceReduced,
@@ -2322,6 +2326,7 @@ mod tests {
                 "writer.bodies-omitted",
                 "writer.faces-omitted",
                 "writer.edge-curves-omitted",
+                "writer.edge-curves-fitted",
                 "writer.face-names-omitted",
                 "writer.body-names-omitted",
                 "writer.appearance-fields-omitted",

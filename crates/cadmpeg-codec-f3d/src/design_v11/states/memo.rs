@@ -1288,6 +1288,12 @@ pub(crate) fn estimate_delta_bytes(delta: &CompactChangeDelta) -> u64 {
             u64_from_index(std::mem::size_of::<cadmpeg_ir::design::refs::RecordRef>()) + 32,
         ),
     );
+    if let Some(referenced) = &delta.referenced {
+        for id in referenced {
+            add_bytes(&mut total, u64_from_index(id.len()));
+            add_bytes(&mut total, 24);
+        }
+    }
     total
 }
 
