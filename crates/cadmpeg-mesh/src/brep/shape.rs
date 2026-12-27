@@ -134,10 +134,6 @@ impl Shape {
         }
     }
 
-    pub(super) const fn is_curved(&self) -> bool {
-        !matches!(self, Self::Plane { .. })
-    }
-
     pub(super) fn worst(&self, points: &[V3]) -> f64 {
         points
             .iter()
