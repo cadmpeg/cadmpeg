@@ -1635,16 +1635,14 @@ fn bs_surface_block(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<(
     Some(())
 }
 
-/// `exact_int_cur` / `exactcur` payload after the subtype name
-/// ([`asm.md` §6.3]): optional serializer stamp, cache-form enum, the solved
-/// curve cache and fit tolerance, two null supports, two null pcurves, two
-/// optional interval endpoints, three discontinuity arrays, the extension
-/// integer, the unextended-range pair, and two extension enums.
-fn exact_int_cur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
-    if let Some(stamp) = match cur.peek() {
-        Some(Prim::Integer(value)) => Some(*value),
-        _ => None,
-    } {
+/// Read an optional serializer release stamp (`>= 100`) followed by the
+/// approximation-cache form enum.
+fn optional_release_stamp_and_cache_form(
+    cur: &mut Cur<'_, '_, '_>,
+    out: &mut Vec<Token>,
+) -> Option<()> {
+    if let Some(Prim::Integer(stamp)) = cur.peek() {
+        let stamp = *stamp;
         // A serializer stamp is a release x100 word; smaller integers open
         // the legacy layout without a stamp.
         if stamp >= 100 {
@@ -1652,7 +1650,16 @@ fn exact_int_cur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option
             push_token!(cur, out, Token::Long(stamp));
         }
     }
-    cur.enum_word(CACHE_FORM, out)?;
+    cur.enum_word(CACHE_FORM, out)
+}
+
+/// `exact_int_cur` / `exactcur` payload after the subtype name
+/// ([`asm.md` §6.3]): optional serializer stamp, cache-form enum, the solved
+/// curve cache and fit tolerance, two null supports, two null pcurves, two
+/// optional interval endpoints, three discontinuity arrays, the extension
+/// integer, the unextended-range pair, and two extension enums.
+fn exact_int_cur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
+    optional_release_stamp_and_cache_form(cur, out)?;
     bs_curve_block(cur, BsKind::Model, out)?;
     let tolerance = cur.num()?;
     push_token!(cur, out, Token::Double(cur.length(tolerance)?));
@@ -1697,16 +1704,7 @@ fn exp_par_cur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<(
 /// ([`asm.md` §6.3]): optional stamp, cache-form enum, the solved surface,
 /// fit tolerance, the U and V intervals, and the extension integer.
 fn exact_spl_sur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
-    if let Some(stamp) = match cur.peek() {
-        Some(Prim::Integer(value)) => Some(*value),
-        _ => None,
-    } {
-        if stamp >= 100 {
-            cur.long();
-            push_token!(cur, out, Token::Long(stamp));
-        }
-    }
-    cur.enum_word(CACHE_FORM, out)?;
+    optional_release_stamp_and_cache_form(cur, out)?;
     bs_surface_block(cur, out)?;
     let tolerance = cur.num()?;
     push_token!(cur, out, Token::Double(cur.length(tolerance)?));
@@ -1872,11 +1870,11 @@ fn cache_first_curve_context(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) ->
     Some(())
 }
 
-/// The shared revision-gated surface tail ([`asm.md` §6.3]): the
-/// approximation form, its payload, six discontinuity arrays, and one
-/// boolean. Form `full` stores the solved surface and fit tolerance; form
-/// `none` stores the U and V intervals and four closure/singularity enums.
-fn revision_surface_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
+/// Surface approximation payload shared by unstamped ACIS tails and
+/// revision-gated surface tails: `full <bs_surface> <tol>` or
+/// `none <4 opt_bounds> <2 closures> <2 singularities>`, followed by six
+/// discontinuity arrays.
+pub(super) fn surface_approx_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     match cur.word()? {
         "full" => {
             push_token!(cur, out, Token::Enum(0));
@@ -1899,6 +1897,15 @@ fn revision_surface_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Opt
     for _ in 0..6 {
         cur.float_array(out)?;
     }
+    Some(())
+}
+
+/// The shared revision-gated surface tail ([`asm.md` §6.3]): the
+/// approximation form, its payload, six discontinuity arrays, and one
+/// boolean. Form `full` stores the solved surface and fit tolerance; form
+/// `none` stores the U and V intervals and four closure/singularity enums.
+fn revision_surface_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
+    surface_approx_tail(cur, out)?;
     let flag = logical_word(cur.word()?)?;
     push_token!(cur, out, flag);
     Some(())
