@@ -92,7 +92,10 @@ impl OnForm<'_, '_, '_> {
         let tangent = along
             .filter(|_| !form.is_pole(uv.v))
             .and_then(|along| parameter_rate(partials, along.get()));
-        Ok(TraceNode { t, uv, tangent })
+        Ok(TraceNode {
+            tangent,
+            ..TraceNode::new(t, uv)
+        })
     }
 
     fn gap(&self, span: &TraceSpan, fraction: f64) -> Result<f64, ResourceLimit> {
