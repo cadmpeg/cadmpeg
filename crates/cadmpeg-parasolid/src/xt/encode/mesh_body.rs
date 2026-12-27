@@ -136,21 +136,17 @@ pub fn mesh_bodies(ir: &CadIr) -> Result<MeshBodies<'_>, CodecError> {
             }
         };
         faces.push(face_id.clone());
-        owned.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry,
-            source_object: None,
-        });
-        owned.geometry.faces.push(Face {
-            id: face_id.clone(),
-            shell: shell_id.clone(),
-            surface: surface_id,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        owned
+            .geometry
+            .surfaces
+            .push(Surface::new(surface_id.clone(), geometry));
+        owned.geometry.faces.push(Face::new(
+            face_id.clone(),
+            shell_id.clone(),
+            surface_id,
+            Sense::Forward,
+            FaceLoops::unspecified(Vec::new()),
+        ));
         let tessellation = owned.model.tessellations[index].clone();
         owned.model.tessellations[index] = tessellation.with_of(Meshed::Body {
             body: body.clone(),

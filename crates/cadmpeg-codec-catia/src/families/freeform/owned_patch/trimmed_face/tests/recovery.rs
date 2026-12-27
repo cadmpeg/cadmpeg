@@ -81,7 +81,7 @@ fn sheet(definition: &ProceduralSurfaceDefinition, v_min: f64) -> DecodedFace<'_
 }
 
 fn transfer(patch: Patch) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
-    use crate::families::FamilyEntityAdmission;
+    use crate::admission::FamilyEntityAdmission;
     use cadmpeg_ir::annotations::AnnotationBuilder;
     let mut ir = CadIr::empty();
     let mut notes = LaneRefusals::new();
@@ -109,7 +109,7 @@ fn rolling_extension_recovers_and_reports_a_bounded_cylindrical_strip() {
     let definition = cylinder_section();
     let face = sheet(&definition, -0.0015);
     let patch = face
-        .recover_rolling_boundary(&CadIr::empty(), None)
+        .recover_rolling_boundary(None)
         .expect("bounded extension");
     let expected_gap = 4.0 * (0.0015 * std::f64::consts::FRAC_PI_2 / 2.0).sin();
     assert!((patch.recovery.rolling_extension_mm - expected_gap).abs() < 1.0e-9);
@@ -132,7 +132,7 @@ fn rolling_extension_rejects_physical_and_transverse_overruns() {
     let definition = cylinder_section();
     for v_min in [-0.002, -0.02] {
         assert!(sheet(&definition, v_min)
-            .recover_rolling_boundary(&CadIr::empty(), None)
+            .recover_rolling_boundary(None)
             .is_none());
     }
 }
@@ -191,7 +191,6 @@ fn spline_trims_share_the_lifted_edges_clamped_chart() {
         }
         let original_pcurve = PcurveGeometry::clone(&face.outer.trims[0].pcurve);
         let patch = fit_ring(
-            &CadIr::empty(),
             &face.carrier,
             face.face_pos,
             face.member,
@@ -255,7 +254,7 @@ fn bounded_plane_chart_omits_loss_when_closed_outer_loop_is_enclosed() {
     face.carrier = Carrier::Plane(
         super::super::super::sheet_carrier::SpatialPlane::read(&bytes).expect("bounded plane"),
     );
-    let patch = face.patch(&CadIr::empty(), None).expect("planar ring");
+    let patch = face.patch(None).expect("planar ring");
     assert_eq!(patch.recovery.untransferred_plane_bounds, None);
     let edges = patch.sides.iter().map(|side| (side.edge, side)).collect();
     let reused = face
@@ -289,16 +288,15 @@ fn offset_construction_recovers_trims_outside_the_cache_window() {
     )
     .expect("planar construction surface");
     let definition = cylinder_section();
-    let ir = CadIr::empty();
     for distance in [-0.25, 0.25] {
         let mut face = sheet(&definition, 0.2);
         face.carrier = Carrier::OffsetTensor(&surface, [[0.0, 1.0], [0.0, 0.1]], distance);
         assert!(face
             .outer
-            .patch(&ir, &face.carrier, face.face_pos, face.member, None, None)
+            .patch(&face.carrier, face.face_pos, face.member, None, None)
             .is_none());
         let patch = face
-            .patch(&ir, None)
+            .patch(None)
             .expect("offset construction covers the trim");
         assert_eq!(patch.sides.len(), 4);
         let corners = [[0.2, 0.2], [0.8, 0.2], [0.8, 0.5], [0.2, 0.5]];
@@ -318,7 +316,7 @@ fn offset_construction_recovers_trims_outside_the_cache_window() {
             },
             ..face
         };
-        assert!(face.patch(&ir, None).is_none());
+        assert!(face.patch(None).is_none());
     }
 }
 
@@ -354,9 +352,7 @@ fn repeated_implicit_line_direction_preserves_native_endpoint_stations() {
         trims.push(trim);
     }
     face.outer.trims = trims;
-    let patch = face
-        .patch(&CadIr::empty(), None)
-        .expect("station-consistent ring");
+    let patch = face.patch(None).expect("station-consistent ring");
     for side in patch.sides {
         for (vertex, point) in side.vertices {
             let expected = face
@@ -414,7 +410,6 @@ fn mapped_edge_intervals_locate_a_collinear_ring_vertex() {
             trims.push(trim);
         }
         let patch = fit(
-            &CadIr::empty(),
             &carrier,
             20,
             Member {

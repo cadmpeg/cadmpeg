@@ -14,7 +14,7 @@ use crate::solve::closed_walk::link_directions;
 use super::super::{
     edge_alignment, Patch, RuledWindowExtension, SheetBoundaryRecovery, Use, GAP_MM,
 };
-use super::{delta, det, Carrier, DecodedFace, Outline, Ring, Trim, TRIM_STEPS, UV_AREA};
+use super::{delta, det, Carrier, DecodedFace, Ring, Trim, TRIM_STEPS, UV_AREA};
 
 // resource-cap: MAX_RULED_EXTENSION_MM = N
 const MAX_RULED_EXTENSION_MM: f64 = 0.005;
@@ -149,7 +149,7 @@ fn recover_on_chart(
 ) -> Option<Patch> {
     let carrier = &face.carrier;
     let solved = if matches!(carrier, Carrier::Plane(_)) {
-        carrier.solved([[0.0; 2]; 2], false)?
+        carrier.solved([[0.0; 2]; 2])?
     } else {
         if !bounds.into_iter().flatten().all(f64::is_finite) {
             return None;
@@ -159,7 +159,7 @@ fn recover_on_chart(
             carrier.point([bounds[0][1], bounds[1][1]]),
         ];
         let limits = std::array::from_fn(|axis| [lo[axis].min(hi[axis]), lo[axis].max(hi[axis])]);
-        carrier.solved(limits, true)?
+        carrier.solved(limits)?
     };
     let project = |trim: &Trim, edge: &Use| match &solved {
         SolvedSurfaceGeometry::Plane(plane) => planar_pcurve(edge, *plane),
@@ -197,21 +197,8 @@ fn recover_on_chart(
     let mut sides = ring(&face.outer, edges, &project, forward)?;
     let mut inner_starts = Vec::new();
     let outer_end = sides.len();
-    let mut outline = None;
     for hole in &face.inner {
         let hole = ring(hole, edges, &project, !forward)?;
-        let outline = outline.get_or_insert_with(|| Outline::new(&sides[..outer_end]));
-        if !outline.contains(&hole)?
-            || hole.iter().any(|side| {
-                sides[outer_end..].iter().any(|other| {
-                    side.vertices
-                        .iter()
-                        .any(|(vertex, _)| other.vertices.iter().any(|(id, _)| id == vertex))
-                })
-            })
-        {
-            return None;
-        }
         inner_starts.push(sides.len());
         sides.extend(hole);
     }
@@ -238,7 +225,7 @@ fn recover_on_chart(
                     })
                 })
             });
-    Some(Patch {
+    let patch = Patch {
         face: face.face_pos,
         recovery: SheetBoundaryRecovery {
             untransferred_plane_bounds,
@@ -252,7 +239,8 @@ fn recover_on_chart(
         priority: super::super::sheet_group::VERTEX_RETRY_PRIORITY,
         sides,
         inner_starts,
-    })
+    };
+    super::holes_are_contained(&patch).then_some(patch)
 }
 
 pub(super) fn select_line(
@@ -307,19 +295,21 @@ pub(super) fn select_line(
     }
 }
 
-fn planar_pcurve(edge: &Use, plane: PlaneSurface) -> Option<PcurveGeometry> {
+fn planar_pcurve(edge: &Use, plane: PlaneSurface) -> Option<(PcurveGeometry, f64)> {
     let origin = plane.origin().get();
     let u = *plane.frame().reference().as_raw();
     let v = *plane.frame().binormal().as_raw();
     let normal = *plane.frame().axis().as_raw();
+    let mut lift_error_mm = 0.0_f64;
     let points = edge
         .curve
         .control_points()
         .iter()
         .map(|point| {
             let vector = point.get().vector_from(origin);
-            (vector.dot(normal).abs() <= GAP_MM)
-                .then_some(Point2::new(vector.dot(u), vector.dot(v)))
+            let gap = vector.dot(normal).abs();
+            lift_error_mm = lift_error_mm.max(gap);
+            (gap <= GAP_MM).then_some(Point2::new(vector.dot(u), vector.dot(v)))
         })
         .collect::<Option<Vec<_>>>()?;
     let nurbs = PcurveNurbs::from_checked_lanes(
@@ -330,13 +320,13 @@ fn planar_pcurve(edge: &Use, plane: PlaneSurface) -> Option<PcurveGeometry> {
         false,
     )
     .ok()?;
-    Some(PcurveGeometry::Nurbs { nurbs })
+    Some((PcurveGeometry::Nurbs { nurbs }, lift_error_mm))
 }
 
 fn ring(
     ring: &Ring,
     edges: &BTreeMap<usize, &Use>,
-    project: &impl Fn(&Trim, &Use) -> Option<PcurveGeometry>,
+    project: &impl Fn(&Trim, &Use) -> Option<(PcurveGeometry, f64)>,
     forward: bool,
 ) -> Option<Vec<Use>> {
     let mut sides = Vec::new();
@@ -346,15 +336,15 @@ fn ring(
         if ids != trim.vertices && ids != [trim.vertices[1], trim.vertices[0]] {
             return None;
         }
-        let pcurve = project(trim, edge)?;
+        let (pcurve, lift_error_mm) = project(trim, edge)?;
         sides.push(Use {
             pcurve,
             inferred_accuracy: trim.inferred_accuracy,
-            lift_error_mm: 0.0,
+            lift_error_mm,
             ..edge.clone()
         });
     }
-    if !ring.contains_vertices(&sides) {
+    if !super::contains_model_vertices(ring.bounds, &sides) {
         return None;
     }
     let identities = sides
@@ -362,20 +352,10 @@ fn ring(
         .map(|side| side.vertices.map(|(id, _)| id))
         .collect::<Vec<_>>();
     let directions = link_directions(&identities)?;
-    let mut points = Vec::new();
     for (side, direction) in sides.iter_mut().zip(directions) {
         side.forward = direction;
-        let range = side.curve.full_knot_endpoints().endpoints();
-        for i in 0..TRIM_STEPS {
-            let fraction =
-                f64::from(if direction { i } else { TRIM_STEPS - i }) / f64::from(TRIM_STEPS);
-            let t = super::interval_parameter(range, fraction);
-            let point = eval::decode::pcurve_uv(EvaluationAdmission::Standard, &side.pcurve, t)
-                .ok()?
-                .get();
-            points.push([point.u, point.v]);
-        }
     }
+    let points = super::polygon(&sides)?;
     let center = *points.first()?;
     let area = points
         .iter()

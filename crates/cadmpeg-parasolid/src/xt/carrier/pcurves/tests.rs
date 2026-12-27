@@ -81,15 +81,13 @@ fn model_wide_intersection_completion_revisits_prior_coedge_incidence() {
     let vertex_id = VertexId::mint("nx:s1:vertex#0").expect("identity grammar");
 
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Procedural {
             construction: procedural_id.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curve(
             &curve,
@@ -100,12 +98,9 @@ fn model_wide_intersection_completion_revisits_prior_coedge_incidence() {
                         [
                             IntcurveSupportSide {
                                 surface: Some(known_surface),
-                                pcurve: None,
+                                ..IntcurveSupportSide::new()
                             },
-                            IntcurveSupportSide {
-                                surface: None,
-                                pcurve: None,
-                            },
+                            IntcurveSupportSide::new(),
                         ],
                         [0.0, 1.0],
                         [Vec::new(), Vec::new(), Vec::new()],
@@ -118,17 +113,14 @@ fn model_wide_intersection_completion_revisits_prior_coedge_incidence() {
         )
         .unwrap();
     ir.geometry.coedges.push(Coedge {
-        id: coedge_id,
-        owner_loop: loop_id.clone(),
-        edge: edge_id.clone(),
-        radial_next: CoedgeId::mint("nx:s0:fin#0").expect("identity grammar"),
-        sense: Sense::Forward,
-        pcurves: vec![PcurveUse {
-            pcurve: pcurve_id.clone(),
-            isoparametric: None,
-            parameter_range: None,
-        }],
-        use_curve: None,
+        pcurves: vec![PcurveUse::new(pcurve_id.clone())],
+        ..Coedge::new(
+            coedge_id,
+            loop_id.clone(),
+            edge_id.clone(),
+            CoedgeId::mint("nx:s0:fin#0").expect("identity grammar"),
+            Sense::Forward,
+        )
     });
 
     ({
@@ -143,16 +135,13 @@ fn model_wide_intersection_completion_revisits_prior_coedge_incidence() {
             pcurves: ir.geometry.pcurves.len(),
             procedural_curves: ir.geometry.procedural_curves.len(),
         };
-        ir.geometry.faces.push(Face {
-            id: face_id.clone(),
-            shell: ShellId::mint("nx:s1:shell#0").expect("identity grammar"),
-            surface: completed_surface.clone(),
-            sense: Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id.clone()]),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.faces.push(Face::new(
+            face_id.clone(),
+            ShellId::mint("nx:s1:shell#0").expect("identity grammar"),
+            completed_surface.clone(),
+            Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_id.clone()]),
+        ));
         ir.geometry.loops.push(Loop {
             id: loop_id,
             face: face_id,
@@ -165,15 +154,16 @@ fn model_wide_intersection_completion_revisits_prior_coedge_incidence() {
             ),
         });
         ir.geometry.edges.push(Edge {
-            id: edge_id,
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(
-                CurveId::mint("nx:s0:intersection-crv#0").expect("identity grammar"),
-            )),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertex_id.clone(),
                 vertex_id,
             )),
-            tolerance: None,
+            ..Edge::new(
+                edge_id,
+                cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(
+                    CurveId::mint("nx:s0:intersection-crv#0").expect("identity grammar"),
+                )),
+            )
         });
         ir.geometry.pcurves.push(Pcurve {
             id: pcurve_id,
@@ -427,12 +417,9 @@ fn a_null_intersection_support_takes_the_surface_of_every_edge_on_the_curve() {
                     [
                         IntcurveSupportSide {
                             surface: Some(named),
-                            pcurve: None,
+                            ..IntcurveSupportSide::new()
                         },
-                        IntcurveSupportSide {
-                            surface: None,
-                            pcurve: None,
-                        },
+                        IntcurveSupportSide::new(),
                     ],
                     [0.0, 1.0],
                     [Vec::new(), Vec::new(), Vec::new()],
@@ -644,10 +631,9 @@ fn exact_boundary_pair_matches_serial_refusal_when_geometry_budget_exhausts() {
     let curve_id = CurveId::mint("nx:s0:curve#0").unwrap();
     let cyl_a = SurfaceId::mint("nx:s0:surface#0").unwrap();
     let cyl_b = SurfaceId::mint("nx:s0:surface#1").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: curve_id.clone(),
-        parameter_range: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             CircleCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -656,12 +642,11 @@ fn exact_boundary_pair_matches_serial_refusal_when_geometry_budget_exhausts() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     for id in [&cyl_a, &cyl_b] {
-        ir.geometry.surfaces.push(Surface {
-            id: id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        ir.geometry.surfaces.push(Surface::new(
+            id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
                 CylinderSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
@@ -670,8 +655,7 @@ fn exact_boundary_pair_matches_serial_refusal_when_geometry_budget_exhausts() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
     }
     let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
     let task = super::ExactBoundary {
@@ -867,11 +851,9 @@ fn intersection_incidence_index_interned_matches_canonical_order() {
     };
     for (idx, sid) in [&surf_a, &surf_b, &surf_c].into_iter().enumerate() {
         let z = f64::from(u32::try_from(idx).unwrap());
-        ir.geometry.surfaces.push(Surface {
-            id: sid.clone(),
-            geometry: plane(Point3::new(0.0, 0.0, z)),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(Surface::new(sid.clone(), plane(Point3::new(0.0, 0.0, z))));
     }
 
     let make_pcurve = |y: f64| {
@@ -895,10 +877,9 @@ fn intersection_incidence_index_interned_matches_canonical_order() {
         let pcurve_b = PcurveId::mint(format!("nx:s0:pcurve#b{i}")).unwrap();
         let vtx = VertexId::mint(format!("nx:s0:vertex#{i}")).unwrap();
 
-        ir.geometry.curves.push(Curve {
-            id: cid.clone(),
-            parameter_range: None,
-            geometry: CurveGeometry::Procedural {
+        ir.geometry.curves.push(Curve::new(
+            cid.clone(),
+            CurveGeometry::Procedural {
                 construction: proc_id.clone(),
                 cache: Some(SolvedCurveGeometry::Line(
                     cadmpeg_ir::geometry::analytic::LineCurve::try_new(
@@ -908,8 +889,7 @@ fn intersection_incidence_index_interned_matches_canonical_order() {
                     .unwrap(),
                 )),
             },
-            source_object: None,
-        });
+        ));
         ir.geometry.procedural_curves.push(ProceduralCurve::new(
             proc_id,
             ProceduralCurveDefinition::Intersection {
@@ -917,12 +897,9 @@ fn intersection_incidence_index_interned_matches_canonical_order() {
                     [
                         IntcurveSupportSide {
                             surface: Some(surf_a.clone()),
-                            pcurve: None,
+                            ..IntcurveSupportSide::new()
                         },
-                        IntcurveSupportSide {
-                            surface: None,
-                            pcurve: None,
-                        },
+                        IntcurveSupportSide::new(),
                     ],
                     [0.0, 1.0],
                 )
@@ -931,26 +908,20 @@ fn intersection_incidence_index_interned_matches_canonical_order() {
                 cache: None,
             },
         ));
-        ir.geometry.faces.push(Face {
-            id: face_a.clone(),
-            shell: ShellId::mint("nx:s0:shell#0").unwrap(),
-            surface: surf_a.clone(),
-            sense: Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_a.clone()]),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: face_b.clone(),
-            shell: ShellId::mint("nx:s0:shell#0").unwrap(),
-            surface: surf_b.clone(),
-            sense: Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_b.clone()]),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.faces.push(Face::new(
+            face_a.clone(),
+            ShellId::mint("nx:s0:shell#0").unwrap(),
+            surf_a.clone(),
+            Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_a.clone()]),
+        ));
+        ir.geometry.faces.push(Face::new(
+            face_b.clone(),
+            ShellId::mint("nx:s0:shell#0").unwrap(),
+            surf_b.clone(),
+            Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(vec![loop_b.clone()]),
+        ));
         ir.geometry.loops.push(Loop {
             id: loop_a.clone(),
             face: face_a,
@@ -974,10 +945,11 @@ fn intersection_incidence_index_interned_matches_canonical_order() {
             ),
         });
         ir.geometry.edges.push(Edge {
-            id: edge_id.clone(),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(cid.clone())),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vtx.clone(), vtx)),
-            tolerance: None,
+            ..Edge::new(
+                edge_id.clone(),
+                cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(cid.clone())),
+            )
         });
         ir.geometry.pcurves.push(Pcurve {
             id: pcurve_a.clone(),
@@ -990,30 +962,24 @@ fn intersection_incidence_index_interned_matches_canonical_order() {
             metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
         });
         ir.geometry.coedges.push(Coedge {
-            id: CoedgeId::mint(format!("nx:s0:fin#a{i}")).unwrap(),
-            owner_loop: loop_a,
-            edge: edge_id.clone(),
-            radial_next: CoedgeId::mint(format!("nx:s0:fin#b{i}")).unwrap(),
-            sense: Sense::Forward,
-            pcurves: vec![PcurveUse {
-                pcurve: pcurve_a,
-                isoparametric: None,
-                parameter_range: None,
-            }],
-            use_curve: None,
+            pcurves: vec![PcurveUse::new(pcurve_a)],
+            ..Coedge::new(
+                CoedgeId::mint(format!("nx:s0:fin#a{i}")).unwrap(),
+                loop_a,
+                edge_id.clone(),
+                CoedgeId::mint(format!("nx:s0:fin#b{i}")).unwrap(),
+                Sense::Forward,
+            )
         });
         ir.geometry.coedges.push(Coedge {
-            id: CoedgeId::mint(format!("nx:s0:fin#b{i}")).unwrap(),
-            owner_loop: loop_b,
-            edge: edge_id,
-            radial_next: CoedgeId::mint(format!("nx:s0:fin#a{i}")).unwrap(),
-            sense: Sense::Reversed,
-            pcurves: vec![PcurveUse {
-                pcurve: pcurve_b,
-                isoparametric: None,
-                parameter_range: None,
-            }],
-            use_curve: None,
+            pcurves: vec![PcurveUse::new(pcurve_b)],
+            ..Coedge::new(
+                CoedgeId::mint(format!("nx:s0:fin#b{i}")).unwrap(),
+                loop_b,
+                edge_id,
+                CoedgeId::mint(format!("nx:s0:fin#a{i}")).unwrap(),
+                Sense::Reversed,
+            )
         });
     }
 

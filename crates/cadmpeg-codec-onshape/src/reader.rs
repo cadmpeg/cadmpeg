@@ -87,7 +87,6 @@ pub(super) fn id(kind: &str, native: &str) -> String {
 fn mapping_loss_code(
     feature: &Value,
     region_budget_exhausted: bool,
-    valid_suppression: bool,
     cause: &refusal::Cause,
 ) -> OnshapeLossCode {
     if features::is_custom(feature) {
@@ -101,13 +100,6 @@ fn mapping_loss_code(
         && features::value(feature, "bodyType") == Some("THIN")
     {
         OnshapeLossCode::ThinNotSupported
-    } else if !region_budget_exhausted
-        && valid_suppression
-        && feature.get("featureType").and_then(Value::as_str) == Some("sweep")
-        && sweep::validate_record(feature).is_ok()
-        && *cause != refusal::Cause::PathBudget
-    {
-        OnshapeLossCode::SweepNotSupported
     } else if feature.get("featureType").and_then(Value::as_str) == Some("loft") {
         OnshapeLossCode::LoftNotSupported
     } else if feature.get("featureType").and_then(Value::as_str) == Some("cPlane") {
@@ -263,12 +255,7 @@ pub(super) fn part_studio_bodies(model: &mut Model) {
             let [body] = definition.bodies.as_slice() else {
                 return None;
             };
-            let name = definition
-                .label
-                .as_ref()
-                .or(definition.source_name.as_ref())
-                .filter(|name| !name.trim().is_empty())?;
-            Some((body.as_str().to_owned(), name.clone()))
+            Some((body.as_str().to_owned(), definition.name()?.to_owned()))
         })
         .collect();
     for body in &mut model.ir.geometry.bodies {
@@ -302,13 +289,12 @@ pub(super) fn part_bodies(
     model: &Model,
     final_state: usize,
 ) -> std::collections::BTreeMap<usize, Vec<cadmpeg_ir::ids::BodyId>> {
-    let mut named: std::collections::BTreeMap<&str, Vec<&cadmpeg_ir::ids::BodyId>> =
-        std::collections::BTreeMap::new();
-    for body in &model.ir.geometry.bodies {
-        if let Some(name) = body.name.as_deref() {
-            named.entry(name).or_default().push(&body.id);
-        }
-    }
+    let bodies = &model.ir.geometry.bodies;
+    let named = cadmpeg_core::decode::unique_index(
+        bodies
+            .iter()
+            .filter_map(|body| Some((body.name.as_deref()?, &body.id))),
+    );
     let last = inputs.parts(final_state).ok();
     let mut claims = Vec::new();
     for &ordinal in creators {
@@ -324,7 +310,7 @@ pub(super) fn part_bodies(
             if state.values().filter(|n| n.as_ref() == Some(name)).count() != 1 {
                 continue;
             }
-            if let Some([body]) = named.get(name.as_str()).map(Vec::as_slice) {
+            if let Some(Some(body)) = named.get(name.as_str()) {
                 claims.push((ordinal, *body, evidence.is_some()));
             }
         }
@@ -439,6 +425,7 @@ fn admit_history(ctx: &DecodeContext<'_>, feature: &Value) -> Result<(), Error> 
         cadmpeg_core::decode::u64_from_index(total),
         "Onshape history admission",
     )?;
+    query::admit(ctx, feature)?;
     Ok(())
 }
 
@@ -1060,9 +1047,8 @@ fn studio_in(
                     .regions
                     .try_borrow()
                     .is_ok_and(|recovery| recovery.exhausted());
-                let code = ref_loss.unwrap_or_else(|| {
-                    mapping_loss_code(feature, region_budget_exhausted, suppressed.is_ok(), &cause)
-                });
+                let code = ref_loss
+                    .unwrap_or_else(|| mapping_loss_code(feature, region_budget_exhausted, &cause));
                 loss(report, name, &reason, model.final_step, code);
                 if design::Source::independently_projected(feature) && suppressed.is_ok() {
                     let note = report.notes.pop();

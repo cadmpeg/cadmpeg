@@ -891,7 +891,14 @@ impl<'r, 'a> Reader<'r, 'a> {
         if operands.tool.is_some() {
             operands.kept_against = switch(record, "SplitType");
         }
-        if operands.kept_against.is_some() {
+        let settled_plane = operands.tool.as_ref().is_some_and(|tool| {
+            tool.is_plane()
+                && self
+                    .places
+                    .of(tool.entity_id)
+                    .is_some_and(|position| !position.assumed)
+        });
+        if operands.kept_against.is_some() && !settled_plane {
             self.open.surface_sides.push(record.object.id.clone());
         }
         Ok(operands)
@@ -1516,10 +1523,8 @@ impl<'r, 'a> Reader<'r, 'a> {
         let depth = length(depth)?;
         let standard = match (standard, self.text(record, "ThreadDescription")) {
             (Some(standard), Some(size)) => Some(StandardSize {
-                standard,
-                kind: None,
                 size: Some(Dimension::Literal(size)),
-                class: None,
+                ..StandardSize::new(standard)
             }),
             (standard, size) => {
                 for (name, text) in [(standard_key, standard), ("ThreadDescription", size)] {
@@ -1536,11 +1541,10 @@ impl<'r, 'a> Reader<'r, 'a> {
             standard,
             major_diameter: major.map(dimension),
             minor_diameter: minor.map(dimension),
-            pitch_diameter: None,
             pitch: pitch.map(dimension),
             hand: (sense == Some(0)).then_some(Hand::Right),
             length: depth.map(|depth| ThreadLength::Blind(dimension(depth))),
-            modeled: None,
+            ..ThreadSpec::new()
         })
     }
 
@@ -1576,8 +1580,8 @@ impl<'r, 'a> Reader<'r, 'a> {
             "HoleCounterDrilledType" => Some(Recess {
                 neck: interior.map(|angle| Cone {
                     diameter: diameter.clone(),
-                    depth: None,
                     angle: Some(angle),
+                    ..Cone::new()
                 }),
                 head: Some(HoleHead::Counterbore { diameter, depth }),
                 taper: None,
@@ -1593,6 +1597,7 @@ impl<'r, 'a> Reader<'r, 'a> {
                         diameter,
                         depth,
                         angle,
+                        ..Cone::new()
                     })),
                     ..Recess::default()
                 })

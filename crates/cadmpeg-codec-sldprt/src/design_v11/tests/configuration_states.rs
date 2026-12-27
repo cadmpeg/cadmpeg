@@ -129,7 +129,7 @@ fn a_configuration_state_is_not_after_its_suppressed_feature() {
         feature.clone(),
         FeatureStateOverride {
             suppressed: Some(true),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
     let config_id = configuration.id.clone();
@@ -152,7 +152,7 @@ fn a_configuration_state_is_not_after_its_suppressed_feature() {
     let policy = DecodePolicy::service();
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let native = crate::test_support::native::sldprt_native(&ir);
-    let stored = crate::design_read::configurations::read(&native.feature_histories).unwrap();
+    let stored = crate::configuration::read(&native.feature_histories).unwrap();
     let result = super::super::states::configuration_states(
         &ctx,
         &ir,
@@ -205,7 +205,7 @@ fn a_configuration_that_shares_a_current_body_keeps_its_geometry_and_charges_a_l
         .map(|body| body.id.clone())
         .collect::<Vec<_>>();
     assert!(!current.is_empty());
-    let mut stored = crate::design_read::configurations::read(histories).unwrap();
+    let mut stored = crate::configuration::read(histories).unwrap();
     let long = stored
         .iter_mut()
         .find(|configuration| configuration.name.as_deref() == Some("Long"))

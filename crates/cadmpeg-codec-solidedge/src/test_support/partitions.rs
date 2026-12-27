@@ -540,6 +540,63 @@ fn ring_face_partition(swept: Option<f64>) -> Vec<u8> {
     bytes
 }
 
+/// `partition` with each `(node, field)` set to a node index, followed by `nodes`.
+pub(crate) fn relinked(
+    mut partition: Vec<u8>,
+    fields: &[(u32, &str, u16)],
+    nodes: &cadmpeg_parasolid::test_support::xt_nodes::XtNodes,
+) -> Vec<u8> {
+    let ranges: Vec<_> = {
+        let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
+            .unwrap()
+            .unwrap();
+        fields
+            .iter()
+            .map(|(index, field, value)| {
+                let node = records.nodes().find(|node| node.index() == *index).unwrap();
+                (node.field_range(field).unwrap(), *value)
+            })
+            .collect()
+    };
+    for (range, value) in ranges {
+        partition[range].copy_from_slice(&value.to_be_bytes());
+    }
+    let terminator = 4;
+    partition.truncate(partition.len() - terminator);
+    partition.extend(nodes.plain_nodes());
+    partition
+}
+
+/// The model and the losses of the partition stream `bytes`.
+pub(crate) fn project_partition(
+    bytes: &[u8],
+) -> (cadmpeg_ir::CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    let records = cadmpeg_parasolid::records::PrimaryRecords::read(bytes)
+        .unwrap()
+        .unwrap();
+    let nodes: crate::carrier::Nodes<'_> =
+        records.nodes().map(|node| (node.index(), node)).collect();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
+    let mut losses = Vec::new();
+    let projected = crate::brep::project(
+        &ctx,
+        crate::brep::Partition {
+            nodes: &nodes,
+            terminated: records.is_terminated(),
+        },
+        0,
+        &crate::brep::Origin::new(cadmpeg_ir::stream_name!("solidedge:test"), 0),
+        &std::collections::BTreeMap::new(),
+        false,
+        &mut losses,
+    )
+    .unwrap();
+    (projected.ir, losses)
+}
+
 fn wire_id(base: u16, index: usize) -> u16 {
     base + u16::try_from(index).unwrap()
 }

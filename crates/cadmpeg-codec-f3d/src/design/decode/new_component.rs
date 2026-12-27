@@ -3,6 +3,7 @@
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, Rollback};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -29,13 +30,7 @@ pub(super) const GROUP_BASE: &str = "BADF6309-013D-48F0-9AB0-0C05FB086CF4";
 pub(super) const STEP_BASE: &str = "D0D7E795-ECF7-48A8-A7A3-F983C5A29F8B";
 
 pub(super) fn supported(row: &SegmentTypeData, guid: &str, base: &str, version: u32) -> bool {
-    row.type_guid.as_str().eq_ignore_ascii_case(guid)
-        && row
-            .base_type_guid
-            .value()
-            .is_some_and(|value| value.as_str().eq_ignore_ascii_case(base))
-        && row.version == version
-        && row.module == DESIGN_MODULE_FUSION
+    row.is_registered_as((guid, version, DESIGN_MODULE_FUSION)) && row.has_base(base)
 }
 
 struct Group {
@@ -146,6 +141,7 @@ struct Assumed {
     member_bytes: NamedRecords,
     step_flags: NamedRecords,
     refused: NamedRecords,
+    unregistered: NamedRecords,
 }
 
 impl Assumed {
@@ -175,6 +171,11 @@ impl Assumed {
             ),
             (
                 F3dLossCode::HistoryNewComponentUnread,
+                &self.unregistered,
+                "new-component group(s) are in a segment that does not register the group, its step and the occurrence carrier with the one type row that the decoder reads for each; the group is not read, and the timeline item keeps no occurrence",
+            ),
+            (
+                F3dLossCode::HistoryNewComponentUnread,
                 &self.refused,
                 "new-component group(s) have rows or references that the resource budget refuses; the group and its step are not read, and the timeline item keeps no occurrence",
             ),
@@ -197,9 +198,6 @@ pub(crate) fn decode(
         .iter()
         .filter(|entry| scan.is_design_stream(entry, ContainerRole::Metastream))
     {
-        let Some(prefix) = entry.name.strip_suffix("MetaStream.dat") else {
-            continue;
-        };
         let meta = scan.parsed_metastream(&entry.name)?;
         let groups = meta
             .types
@@ -217,29 +215,26 @@ pub(crate) fn decode(
             .types
             .iter()
             .enumerate()
-            .filter(|(_, row)| {
-                row.type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(OCCURRENCE_PLACEMENT_TYPE_GUID)
-            })
+            .filter(|(_, row)| row.is_type(OCCURRENCE_PLACEMENT_TYPE_GUID))
             .collect::<Vec<_>>();
         let ([(group_tag, group_type)], [(step_tag, _)], [(carrier_tag, _)]) =
             (groups.as_slice(), steps.as_slice(), carriers.as_slice())
         else {
+            for row in meta.types.iter().filter(|row| row.is_type(GROUP_TYPE)) {
+                for entity in row.entities.values() {
+                    assumed
+                        .unregistered
+                        .push(&format!("record {entity} of {}", entry.name));
+                }
+            }
             continue;
         };
-        let Some(bulk_entry) = scan
-            .entries
-            .iter()
-            .find(|candidate| candidate.name.strip_prefix(prefix) == Some("BulkStream.dat"))
-        else {
+        let Some(bulk_entry) = scan.paired_bulk(&entry.name) else {
             continue;
         };
         let bytes = scan.entry_bytes(&bulk_entry.name)?;
-        let index = match RecordIndex::new(bytes, &meta) {
-            Ok(index) => index,
-            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-            Err(_) => continue,
+        let Some(index) = readable(RecordIndex::new(bytes, &meta))? else {
+            continue;
         };
         let states_member_byte = stores_member_byte(&meta);
         let segment = Segment {

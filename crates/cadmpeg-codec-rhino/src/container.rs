@@ -296,130 +296,66 @@ fn checksum_warning(
     archive: ArchiveVersion,
 ) -> Result<Option<String>, CodecError> {
     let chunk = chunk_at(data, offset, parent_end, archive, false).map_err(framing_error)?;
-    let status = if typecode & TCODE_TABLE != 0
-        || matches!(
-            typecode,
-            TCODE_OBJECT_RECORD
-                | TCODE_BITMAP_RECORD
-                | TCODE_MATERIAL_RECORD
-                | TCODE_LAYER_RECORD
-                | TCODE_LIGHT_RECORD
-                | TCODE_GROUP_RECORD
-                | TCODE_OBSOLETE_LAYERSET_RECORD
-                | TCODE_FONT_RECORD
-                | TCODE_DIMSTYLE_RECORD
-                | TCODE_INSTANCE_DEFINITION_RECORD
-                | TCODE_HATCH_PATTERN_RECORD
-                | TCODE_LINETYPE_RECORD
-                | TCODE_TEXTURE_MAPPING_RECORD
-                | TCODE_HISTORY_RECORD
-        ) {
-        crate::chunks::verify_checksum_ranges(
-            data,
-            &chunk,
-            std::iter::empty::<std::ops::Range<usize>>(),
-        )
-    } else if matches!(
-        typecode,
-        TCODE_NAMED_PLANES | TCODE_NAMED_VIEWS | TCODE_VIEWS
-    ) {
-        let children = match list_checksum_children(data, &chunk, archive) {
+    let direct = |children: Result<Vec<std::ops::Range<usize>>, FramingError>| {
+        let children = match children {
             Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
+            Err(error @ FramingError::Resource(_)) => return Err(error),
+            Err(error) => return Ok(Err(checksum_children_warning(typecode, offset, &error))),
         };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if matches!(
-        typecode,
-        TCODE_RENDER_MESH_SETTINGS | TCODE_ANALYSIS_MESH_SETTINGS
-    ) {
-        let children = match mesh_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_RENDER_SETTINGS {
-        let children = match render_settings_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_SETTINGS_ATTRIBUTES {
-        let children = match settings_attributes_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_PLUGIN_LIST {
-        let children = match plugin_list_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_RENDER_USERDATA {
-        let children = match checksum_children_through_class_end(
+        let direct = direct_checksum_ranges(&chunk.body(), &children)?;
+        verify_checksum_ranges(data, &chunk, &direct).map(Ok)
+    };
+    let whole = || {
+        let children = std::iter::empty::<std::ops::Range<usize>>();
+        verify_checksum_ranges(data, &chunk, children).map(Ok)
+    };
+    let status = match typecode {
+        _ if typecode & TCODE_TABLE != 0 => whole(),
+        TCODE_OBJECT_RECORD
+        | TCODE_BITMAP_RECORD
+        | TCODE_MATERIAL_RECORD
+        | TCODE_LAYER_RECORD
+        | TCODE_LIGHT_RECORD
+        | TCODE_GROUP_RECORD
+        | TCODE_OBSOLETE_LAYERSET_RECORD
+        | TCODE_FONT_RECORD
+        | TCODE_DIMSTYLE_RECORD
+        | TCODE_INSTANCE_DEFINITION_RECORD
+        | TCODE_HATCH_PATTERN_RECORD
+        | TCODE_LINETYPE_RECORD
+        | TCODE_TEXTURE_MAPPING_RECORD
+        | TCODE_HISTORY_RECORD => whole(),
+        TCODE_NAMED_PLANES | TCODE_NAMED_VIEWS | TCODE_VIEWS => {
+            direct(list_checksum_children(data, &chunk, archive))
+        }
+        TCODE_RENDER_MESH_SETTINGS | TCODE_ANALYSIS_MESH_SETTINGS => {
+            direct(mesh_checksum_children(data, &chunk, archive))
+        }
+        TCODE_RENDER_SETTINGS => direct(render_settings_checksum_children(data, &chunk, archive)),
+        TCODE_SETTINGS_ATTRIBUTES => {
+            direct(settings_attributes_checksum_children(data, &chunk, archive))
+        }
+        TCODE_PLUGIN_LIST => direct(plugin_list_checksum_children(data, &chunk, archive)),
+        TCODE_RENDER_USERDATA => direct(checksum_children_through_class_end(
             data,
             chunk.body().clone(),
             archive,
             CHECKSUM_CHILD_CAP,
             "render-settings userdata",
-        ) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_COMPRESSED_PREVIEW {
-        let children = match compressed_preview_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else if typecode == TCODE_USER_TABLE_UUID {
-        let children = match user_table_uuid_checksum_children(data, &chunk, archive) {
-            Ok(children) => children,
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Err(error) => {
-                return Ok(Some(checksum_children_warning(typecode, offset, &error)));
-            }
-        };
-        let direct = direct_checksum_ranges(&chunk.body(), &children).map_err(framing_error)?;
-        verify_checksum_ranges(data, &chunk, &direct)
-    } else {
-        verify_checksum(data, &chunk)
+        )),
+        TCODE_COMPRESSED_PREVIEW => {
+            direct(compressed_preview_checksum_children(data, &chunk, archive))
+        }
+        TCODE_USER_TABLE_UUID => direct(user_table_uuid_checksum_children(data, &chunk, archive)),
+        _ => verify_checksum(data, &chunk).map(Ok),
     }
     .map_err(framing_error)?;
     match status {
-        ChecksumStatus::Mismatch { expected, actual } => Ok(Some(format!(
+        Err(unverified) => Ok(Some(unverified)),
+        Ok(ChecksumStatus::Mismatch { expected, actual }) => Ok(Some(format!(
             "CRC mismatch at offset {offset} for typecode {typecode:#x}: expected {expected:#x}, got {actual:#x}"
         ))),
-        _ => Ok(None),
+        Ok(_) => Ok(None),
     }
 }
 
@@ -1207,7 +1143,8 @@ fn scan_with_record_limit<'a>(
                 archive,
                 &mut warnings,
                 chunk.typecode,
-            )?;
+            )
+            .map_err(framing_error)?;
             history = parsed.records;
 
             opaque_records.extend(parsed.opaque_records);

@@ -11,13 +11,12 @@
 //! twelve significant digits.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use cadmpeg_ir::attributes::SourceAttribute;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{ConfiguredFeature, DesignDependencies, EditError, HistoryEntry};
 use cadmpeg_ir::design::evaluation::Evaluation;
 use cadmpeg_ir::design::expr::{print, Expression, ExpressionToken};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily, StoredOrigin};
@@ -25,8 +24,11 @@ use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId, Parameter
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
+use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::units::{Quantity, Unit, ValueKind};
+use cadmpeg_ir::edit::{ConfiguredFeature, DesignDependencies, HistoryEntry};
 use cadmpeg_ir::ids::{AttributeId, ProductDefinitionId};
+use cadmpeg_ir::queries::EditError;
 use cadmpeg_ir::CadIr;
 
 use crate::digits::number;
@@ -164,29 +166,23 @@ fn parameter_keys(records: &[&DesignParameter], owners: &[Option<String>]) -> Ve
         .zip(owners)
         .map(|(name, owner)| Some(format!("{}.{}", owner.as_ref()?, (*name)?)))
         .collect();
-    let bare_counts = counts(bare.iter().flatten().copied());
-    let qualified_counts = counts(qualified.iter().flatten().map(String::as_str));
+    let bare_names =
+        cadmpeg_core::decode::unique_index(bare.iter().flatten().map(|name| (*name, ())));
+    let unique_qualified =
+        cadmpeg_core::decode::unique_keys(qualified.iter().flatten().map(String::as_str));
     bare.iter()
         .zip(&qualified)
         .map(|(name, qualified)| {
-            if let Some(name) = name.filter(|name| bare_counts.get(name) == Some(&1)) {
+            if let Some(name) = name.filter(|name| bare_names.get(name) == Some(&Some(()))) {
                 return Some(name.to_owned());
             }
             qualified
                 .as_ref()
-                .filter(|qualified| qualified_counts.get(qualified.as_str()) == Some(&1))
-                .filter(|qualified| !bare_counts.contains_key(qualified.as_str()))
+                .filter(|qualified| unique_qualified.contains(qualified.as_str()))
+                .filter(|qualified| !bare_names.contains_key(qualified.as_str()))
                 .cloned()
         })
         .collect()
-}
-
-fn counts<'a>(names: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, usize> {
-    let mut counts = BTreeMap::new();
-    for name in names {
-        *counts.entry(name).or_insert(0_usize) += 1;
-    }
-    counts
 }
 
 fn base_expression(definition: &ParameterDefinition) -> Option<Expression> {
@@ -271,17 +267,22 @@ fn first_by_id<'a, I: Eq + std::hash::Hash, T>(
     index
 }
 
+/// The position as `start:<container>` or `after:<member>`.
+pub(crate) fn position_text(position: &Position) -> String {
+    match position {
+        Position::Start(id) => format!("start:{id}"),
+        Position::After(Member::Feature(id)) => format!("after:{id}"),
+        Position::After(Member::Container(id)) => format!("after:{id}"),
+    }
+}
+
 pub(crate) fn definition_name(ir: &CadIr, id: &ProductDefinitionId) -> Option<String> {
     let definition = ir
         .model
         .product_definitions
         .iter()
         .find(|definition| &definition.id == id)?;
-    [&definition.label, &definition.source_name]
-        .into_iter()
-        .flatten()
-        .find(|name| !name.trim().is_empty())
-        .cloned()
+    definition.name().map(str::to_owned)
 }
 
 fn parameter_names(owners: &DesignIndex<'_>, record: &DesignParameter) -> Vec<String> {
@@ -742,10 +743,7 @@ mod tests {
     #[test]
     fn substitute_keeps_a_quoted_reference() {
         let parameter = ParameterId::try_from("test:query:parameter#w".to_owned()).unwrap();
-        let reference = ParameterRef {
-            target: RefTarget::Parameter(parameter),
-            through: None,
-        };
+        let reference = ParameterRef::new(RefTarget::Parameter(parameter));
         let text = r#"if($0 > 0[mm], "$0", "ok")"#;
         assert_eq!(
             substitute(text, &[reference], &CadIr::empty()),

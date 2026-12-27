@@ -16,9 +16,9 @@ use crate::design::options::{ProfileRef, Thickness, WallSide};
 use crate::design::selection::{PickContext, PickTarget, SetSelection};
 use crate::report::check::Finding;
 
-use super::super::records::DesignRecords;
 use super::super::sheets::named_rule;
 use super::options;
+use crate::queries::design::DesignRecords;
 
 pub(super) fn check_rules(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     let mut ids = BTreeSet::new();
@@ -700,7 +700,7 @@ pub(super) fn check_sheet_metal(
             for constraint in constraints {
                 assembly::check_joint(index, site, constraint, findings);
                 let names_tool = constraint.connectors.iter().any(|connector| {
-                    let wire = super::wire_strings(connector);
+                    let wire = crate::string_values::strings_in(connector);
                     wire.contains(tool.definition.as_str())
                 });
                 let has_context = constraint.connectors.iter().any(|connector| match connector {

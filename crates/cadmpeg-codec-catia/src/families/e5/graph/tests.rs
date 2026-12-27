@@ -2,7 +2,7 @@ use super::super::support::{E5CurveSupport, E5CurveSupportKind, E5EdgeSupport};
 use super::{
     contradictory_faces, curve_support_reference_closes, orient_loops, parse_body_root,
     parse_jet_pcurve, parse_nurbs_pcurve, parse_topology, records, E5BoundEntry, E5Bounds, E5Face,
-    E5Loop, E5LoopMember, E5Pcurve, E5PcurveJetSite, E5Topology, Record, Sign,
+    E5Loop, E5LoopMember, E5Pcurve, E5PcurveJetSite, E5PcurveKind, E5Topology, Record, Sign,
 };
 use crate::test_support::test_b5::{finite, finite_lane, finite_pair};
 use crate::test_support::test_e5::append_e5_record;
@@ -239,7 +239,7 @@ fn topology_resolves_a_surface_wrapper_to_its_carrier() {
     assert!(topology
         .pcurves
         .values()
-        .all(|pcurve| pcurve.surface_record_id() == 258));
+        .all(|pcurve| pcurve.surface == 258));
 }
 
 #[test]
@@ -260,7 +260,7 @@ fn assert_face_without_carrier(topology: &E5Topology) {
     assert!(face.loops[0]
         .members
         .iter()
-        .all(|member| topology.pcurves[&member.pcurve].surface_record_id() == face.record_id));
+        .all(|member| topology.pcurves[&member.pcurve].surface == face.record_id));
 }
 
 #[test]
@@ -394,11 +394,13 @@ fn doubled_curve_support_chain_walks_each_support_once() {
     const DEPTH: u32 = 20;
     let pcurves = BTreeMap::from([(
         1_000,
-        E5Pcurve::Line {
+        E5Pcurve {
             surface: 10,
-            origin: finite_pair([0.0, 0.0]),
-            direction: finite_pair([1.0, 0.0]),
             range: finite_pair([0.0, 1.0]),
+            kind: E5PcurveKind::Line {
+                origin: finite_pair([0.0, 0.0]),
+                direction: finite_pair([1.0, 0.0]),
+            },
         },
     )]);
     let support = |pcurves: [u32; 2]| {
@@ -478,13 +480,16 @@ fn aa_nurbs_pcurve_decodes_distinct_knots_and_poles() {
     truncated.pop();
     assert!(parse_nurbs_pcurve(&truncated, 2, 7).is_none());
 
-    let E5Pcurve::Nurbs {
+    let E5Pcurve {
         surface,
-        degree,
-        knots,
-        control_points,
-        weights,
         range,
+        kind:
+            E5PcurveKind::Nurbs {
+                degree,
+                knots,
+                control_points,
+                weights,
+            },
     } = parse_nurbs_pcurve(&payload, 2, 7).expect("AA NURBS pcurve")
     else {
         panic!("AA record did not produce a NURBS pcurve");
@@ -510,7 +515,7 @@ fn aa_nurbs_pcurve_decodes_distinct_knots_and_poles() {
     };
     assert!(matches!(
         rational([1.0, 0.5]),
-        Some(E5Pcurve::Nurbs { weights: Some(weights), .. }) if weights == finite_lane(&[1.0, 0.5])
+        Some(E5Pcurve { kind: E5PcurveKind::Nurbs { weights: Some(weights), .. }, .. }) if weights == finite_lane(&[1.0, 0.5])
     ));
     assert!(rational([1.0, 0.0]).is_none());
     let limit_past_its_arc = |mode: u8, weights: &[f64]| {
@@ -537,7 +542,9 @@ fn aa_nurbs_pcurve_decodes_distinct_knots_and_poles() {
     let decoded =
         crate::test_support::with_service_context(|_ctx| parse_nurbs_pcurve(&inset, 2, 7))
             .expect("service resource budget");
-    assert!(matches!(decoded, E5Pcurve::Nurbs { range, .. } if range == finite_pair([0.125, 1.0])));
+    assert!(
+        matches!(decoded, E5Pcurve { kind: E5PcurveKind::Nurbs { .. }, range, .. } if range == finite_pair([0.125, 1.0]))
+    );
     for (offset, bytes) in [
         (0, vec![0, 0]),
         (2, vec![2, 0]),
@@ -597,7 +604,7 @@ fn jet_range_trailer_is_scale_relative_and_knots_are_finite() {
 
     assert!(matches!(
         parse_jet_pcurve(&payload, 0, 7),
-        Some(E5Pcurve::Jet { range, .. }) if range == finite_pair([0.0, final_knot])
+        Some(E5Pcurve { kind: E5PcurveKind::Jet { .. }, range, .. }) if range == finite_pair([0.0, final_knot])
     ));
 
     let mut nonzero_lower = payload.clone();
@@ -606,7 +613,7 @@ fn jet_range_trailer_is_scale_relative_and_knots_are_finite() {
         .copy_from_slice(&(0.5 * final_knot).to_le_bytes());
     assert!(matches!(
         parse_jet_pcurve(&nonzero_lower, 0, 7),
-        Some(E5Pcurve::Jet { range, .. }) if range == finite_pair([0.5 * final_knot, final_knot])
+        Some(E5Pcurve { kind: E5PcurveKind::Jet { .. }, range, .. }) if range == finite_pair([0.5 * final_knot, final_knot])
     ));
 
     let mut below_domain = payload.clone();
@@ -625,7 +632,7 @@ fn jet_range_trailer_is_scale_relative_and_knots_are_finite() {
     early_first_knot[46..48].copy_from_slice(&1_i16.to_le_bytes());
     assert!(matches!(
         parse_jet_pcurve(&early_first_knot, 0, 7),
-        Some(E5Pcurve::Jet { first_arc: 1, sites, range, .. })
+        Some(E5Pcurve { kind: E5PcurveKind::Jet { first_arc: 1, sites }, range, .. })
             if sites[0].knot.get() == -1.0 && range == finite_pair([0.0, final_knot])
     ));
 
@@ -650,11 +657,13 @@ fn jet_bound_codes_resolve_span_local_parameters() {
     let resolve_from = |first_arc, local, code| {
         let pcurves = BTreeMap::from([(
             20,
-            E5Pcurve::Jet {
+            E5Pcurve {
                 surface: 1,
-                first_arc,
-                sites: sites.clone(),
                 range: finite_pair([0.0, 23.0]),
+                kind: E5PcurveKind::Jet {
+                    first_arc,
+                    sites: sites.clone(),
+                },
             },
         )]);
         let bounds = BTreeMap::from([(
@@ -691,19 +700,21 @@ fn nurbs_bounds_use_distinct_arcs_and_nonzero_first_knot() {
     for first_knot in [-23.0, 1.0e12] {
         let pcurves = BTreeMap::from([(
             20,
-            E5Pcurve::Nurbs {
+            E5Pcurve {
                 surface: 1,
-                degree: 1,
-                knots: finite_lane(&[
-                    first_knot,
-                    first_knot,
-                    first_knot + 0.5,
-                    first_knot + 1.0,
-                    first_knot + 1.0,
-                ]),
-                control_points: vec![finite_pair([0.0, 0.0]); 3],
-                weights: None,
                 range: finite_pair([first_knot, first_knot + 1.0]),
+                kind: E5PcurveKind::Nurbs {
+                    degree: 1,
+                    knots: finite_lane(&[
+                        first_knot,
+                        first_knot,
+                        first_knot + 0.5,
+                        first_knot + 1.0,
+                        first_knot + 1.0,
+                    ]),
+                    control_points: vec![finite_pair([0.0, 0.0]); 3],
+                    weights: None,
+                },
             },
         )]);
         let resolve = |local, code, representation| {

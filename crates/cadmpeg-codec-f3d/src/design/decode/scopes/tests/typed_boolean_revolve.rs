@@ -61,7 +61,7 @@ fn frame(operation: u32, table: &[u32]) -> Vec<u8> {
     bytes
 }
 
-fn decode(operation: u32, table: &[u32]) -> Option<DesignRevolveConstruction> {
+fn decode(operation: u32, table: &[u32], angle: f64) -> Option<DesignRevolveConstruction> {
     let bytes = frame(operation, table);
     let mut scope = parse(&bytes).expect("a typed Revolve scope");
     scope.id = format!("{STREAM}:design-parameter-scope#0");
@@ -73,7 +73,7 @@ fn decode(operation: u32, table: &[u32]) -> Option<DesignRevolveConstruction> {
         "record_index": ANGLE,
         "scope_record_index": SCOPE,
         "local_ordinal": 0,
-        "evaluated_value": FRAC_PI_3,
+        "evaluated_value": angle,
         "evaluated_value_offset": 9040,
         "parameter_record_index": ANGLE + 1,
         "owned_ordinal": 3,
@@ -89,14 +89,15 @@ fn decode(operation: u32, table: &[u32]) -> Option<DesignRevolveConstruction> {
 }
 
 #[test]
-fn a_typed_boolean_scope_reads_its_operation_and_its_angle() {
-    for (operation, expected) in [
-        (1, DesignExtrudeOperation::Join),
-        (2, DesignExtrudeOperation::Cut),
-        (3, DesignExtrudeOperation::Intersect),
+fn a_typed_boolean_scope_reads_its_operation_and_its_signed_angle() {
+    for (operation, expected, angle) in [
+        (1, DesignExtrudeOperation::Join, FRAC_PI_3),
+        (2, DesignExtrudeOperation::Cut, FRAC_PI_3),
+        (3, DesignExtrudeOperation::Intersect, FRAC_PI_3),
+        (2, DesignExtrudeOperation::Cut, -FRAC_PI_3),
     ] {
         assert_eq!(
-            decode(operation, &TABLE),
+            decode(operation, &TABLE, angle),
             Some(DesignRevolveConstruction {
                 operation: expected,
                 operation_offset: 21,
@@ -106,7 +107,7 @@ fn a_typed_boolean_scope_reads_its_operation_and_its_angle() {
                 opposite_angle: None,
                 second_side: None,
                 solid: None,
-                reversed: false,
+                reversed: angle < 0.0,
             })
         );
     }
@@ -114,6 +115,7 @@ fn a_typed_boolean_scope_reads_its_operation_and_its_angle() {
 
 #[test]
 fn a_typed_boolean_table_with_a_new_body_or_another_count_is_refused() {
-    assert_eq!(decode(4, &TABLE), None);
-    assert_eq!(decode(2, &TABLE[1..]), None);
+    assert_eq!(decode(4, &TABLE, FRAC_PI_3), None);
+    assert_eq!(decode(2, &TABLE[1..], FRAC_PI_3), None);
+    assert_eq!(decode(2, &TABLE, 0.0), None);
 }

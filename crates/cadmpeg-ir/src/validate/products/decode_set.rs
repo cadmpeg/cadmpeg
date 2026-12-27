@@ -5,11 +5,12 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::document::CadIr;
-use crate::ids::component;
+use crate::ids::{component, BodyId};
 use crate::products::{ProductDefinition, Storage};
 use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 use crate::source_fidelity::SourceFidelity;
+use crate::topology::body_reach::{BodyIndex, ReachedIds, UsedRecord};
 
 /// The keys of the document's component files: the `File` definitions with
 /// a source. The root definition qualifies no record (§2.2).
@@ -48,7 +49,7 @@ pub(in crate::validate) fn check_qualified_scope(
 /// file's design scope, and the bodies and records its definition owns. The
 /// `File` definition is a record of the placing file.
 pub(in crate::validate) fn check_component_records(
-    records: &crate::validate::design::records::DesignRecords<'_>,
+    records: &crate::queries::design::DesignRecords<'_>,
     findings: &mut Vec<Finding>,
 ) {
     let ir = records.ir;
@@ -61,7 +62,7 @@ pub(in crate::validate) fn check_component_records(
     if files.is_empty() {
         return;
     }
-    let topology = TopologyOwners::new(ir);
+    let topology = BodyIndex::new(&ir.geometry);
     let design = DesignOwners::new(ir);
     for (file, key) in files {
         let mut owned = ComponentRecords::default();
@@ -82,7 +83,13 @@ pub(in crate::validate) fn check_component_records(
             owned.definition(definition);
         }
         owned.design_scope(&design, records, file);
-        topology.extend(&mut owned);
+        let mut reached = ReachedIds::default();
+        for body in owned.bodies {
+            topology.walk(UsedRecord::Body(body), |record| {
+                reached.insert(record.as_str())
+            });
+        }
+        owned.ids.extend(reached);
         for id in owned.ids {
             if component::key(id) != Some(key) {
                 crate::validate::record_finding(
@@ -103,7 +110,7 @@ pub(in crate::validate) fn check_component_records(
 #[derive(Default)]
 struct ComponentRecords<'a> {
     ids: BTreeSet<&'a str>,
-    bodies: BTreeSet<&'a str>,
+    bodies: Vec<&'a BodyId>,
 }
 
 impl<'a> ComponentRecords<'a> {
@@ -114,7 +121,7 @@ impl<'a> ComponentRecords<'a> {
     fn definition(&mut self, definition: &'a ProductDefinition) {
         for body in &definition.bodies {
             self.push(body.as_str());
-            self.bodies.insert(body.as_str());
+            self.bodies.push(body);
         }
         for occurrence in &definition.occurrences {
             self.push(occurrence.as_str());
@@ -124,7 +131,7 @@ impl<'a> ComponentRecords<'a> {
     fn design_scope(
         &mut self,
         design: &DesignOwners<'a>,
-        records: &crate::validate::design::records::DesignRecords<'a>,
+        records: &crate::queries::design::DesignRecords<'a>,
         file: &ProductDefinition,
     ) {
         use crate::design::container::Container;
@@ -186,7 +193,7 @@ impl<'a> ComponentRecords<'a> {
     }
 }
 
-type Children<'a> = HashMap<&'a str, Vec<&'a str>, crate::index::FastBuildHasher>;
+type Children<'a> = HashMap<&'a str, Vec<&'a str>, crate::identity_hash::FastBuildHasher>;
 
 #[derive(Default)]
 struct DesignOwners<'a> {
@@ -231,110 +238,6 @@ impl<'a> DesignOwners<'a> {
     }
 }
 
-struct TopologyOwners<'a> {
-    carriers: Children<'a>,
-    edge_refs: Children<'a>,
-    vertex_refs: Children<'a>,
-    children: HashMap<&'a str, Vec<&'a str>, crate::index::FastBuildHasher>,
-    edges: HashMap<&'a str, &'a crate::topology::Edge, crate::index::FastBuildHasher>,
-    vertices: HashMap<&'a str, &'a crate::topology::Vertex, crate::index::FastBuildHasher>,
-}
-
-impl<'a> TopologyOwners<'a> {
-    fn new(ir: &'a CadIr) -> Self {
-        let geometry = &ir.geometry;
-        let mut children = HashMap::<&str, Vec<&str>, crate::index::FastBuildHasher>::default();
-        let mut child = |parent: &'a str, id: &'a str| children.entry(parent).or_default().push(id);
-        let mut carriers = Children::default();
-        let mut edge_refs = Children::default();
-        let mut vertex_refs = Children::default();
-        for region in &geometry.regions {
-            child(region.body.as_str(), region.id.as_str());
-        }
-        for shell in &geometry.shells {
-            edge_refs
-                .entry(shell.id.as_str())
-                .or_default()
-                .extend(shell.wire_edges().map(crate::ids::EdgeId::as_str));
-            vertex_refs
-                .entry(shell.id.as_str())
-                .or_default()
-                .extend(shell.free_vertices().map(crate::ids::VertexId::as_str));
-            child(shell.region.as_str(), shell.id.as_str());
-        }
-        for face in &geometry.faces {
-            carriers
-                .entry(face.id.as_str())
-                .or_default()
-                .push(face.surface.as_str());
-            child(face.shell.as_str(), face.id.as_str());
-        }
-        for item in &geometry.loops {
-            child(item.face.as_str(), item.id.as_str());
-        }
-        for coedge in &geometry.coedges {
-            edge_refs
-                .entry(coedge.id.as_str())
-                .or_default()
-                .push(coedge.edge.as_str());
-            for pcurve in &coedge.pcurves {
-                carriers
-                    .entry(coedge.id.as_str())
-                    .or_default()
-                    .push(pcurve.pcurve.as_str());
-            }
-            child(coedge.owner_loop.as_str(), coedge.id.as_str());
-        }
-        Self {
-            carriers,
-            edge_refs,
-            vertex_refs,
-            children,
-            edges: geometry
-                .edges
-                .iter()
-                .map(|edge| (edge.id.as_str(), edge))
-                .collect(),
-            vertices: geometry
-                .vertices
-                .iter()
-                .map(|vertex| (vertex.id.as_str(), vertex))
-                .collect(),
-        }
-    }
-
-    fn extend(&self, owned: &mut ComponentRecords<'a>) {
-        let mut below = BTreeSet::new();
-        let mut pending = owned.bodies.iter().copied().collect::<Vec<_>>();
-        while let Some(id) = pending.pop() {
-            if below.insert(id) {
-                pending.extend(self.children.get(id).into_iter().flatten().copied());
-            }
-        }
-        let mut edges = BTreeSet::new();
-        let mut vertices = BTreeSet::new();
-        for id in &below {
-            edges.extend(self.edge_refs.get(id).into_iter().flatten().copied());
-            vertices.extend(self.vertex_refs.get(id).into_iter().flatten().copied());
-            owned
-                .ids
-                .extend(self.carriers.get(id).into_iter().flatten().copied());
-        }
-        for edge in edges.iter().filter_map(|id| self.edges.get(id)) {
-            owned.push(edge.id.as_str());
-            if let Some(curve) = edge.carrier.curve() {
-                owned.push(curve.as_str());
-            }
-            vertices.extend(edge.vertices().map(crate::ids::VertexId::as_str));
-        }
-        for vertex in vertices.iter().filter_map(|id| self.vertices.get(id)) {
-            owned.push(vertex.id.as_str());
-            owned.push(vertex.point.as_str());
-        }
-        owned.ids.extend(below);
-    }
-}
-
 /// Every key of `SourceFidelity.file_digests` names a `File` definition
 /// read from a component file; the root definition has none (§8.1).
 pub(in crate::validate) fn check_file_digests(
@@ -345,7 +248,7 @@ pub(in crate::validate) fn check_file_digests(
     if fidelity.file_digests.is_empty() {
         return;
     }
-    let mut definitions = HashMap::with_hasher(crate::index::FastBuildHasher::default());
+    let mut definitions = HashMap::with_hasher(crate::identity_hash::FastBuildHasher::default());
     for definition in &ir.model.product_definitions {
         definitions
             .entry(definition.id.as_str())

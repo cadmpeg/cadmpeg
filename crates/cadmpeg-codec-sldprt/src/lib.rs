@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read and write `SolidWorks` `.sldprt` part documents, and read the component
-//! structure of `.sldasm` assembly documents.
+//! Read and write `SolidWorks` `.sldprt` part documents, read the component
+//! structure of `.sldasm` assembly documents, and read sheet, template,
+//! preview, metadata, and external model references of `.slddrw` drawing
+//! documents.
 //!
 //! [`SldprtCodec`] decodes B-rep topology, analytic and NURBS geometry,
 //! tessellation, appearances, selected document attributes, feature history,
@@ -88,6 +90,7 @@
 mod annotations;
 mod appearance;
 mod archive;
+mod ascii_case;
 mod assembly;
 mod axis_tail;
 mod brep;
@@ -95,12 +98,16 @@ mod cam;
 mod carchive;
 mod classification;
 mod codec_digests;
+mod configuration;
 mod container;
+mod declaration;
 mod decode;
 mod design_read;
 mod design_v11;
 mod dialect;
+mod drawing;
 mod equation;
+mod frame;
 mod framed_string;
 #[doc(hidden)]
 pub mod fuzz;
@@ -110,18 +117,23 @@ mod layout;
 mod loss;
 mod metadata;
 mod native;
+mod node_read;
 mod parasolid;
 mod pmi;
 mod property_sections;
 mod records;
 mod resolved_features;
+mod retired_states;
 mod rollback;
 pub mod scrub;
+mod sheet_classes;
 mod sole;
+mod stored;
 mod swift;
 mod tessellation;
+mod validate;
+mod word;
 mod writer;
-mod writer_patch;
 mod writer_transform;
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, View};
@@ -264,6 +276,7 @@ impl SldprtCodec {
             dialect: output.dialect,
             fidelity,
             coverage: Box::new(output.coverage),
+            regenerated_brep: output.regenerated_brep,
             history_dropped: None,
             unwritten: output.unwritten,
             losses: output.losses,
@@ -293,6 +306,7 @@ impl SldprtCodec {
             dialect: output.dialect,
             fidelity,
             coverage: Box::new(output.coverage),
+            regenerated_brep: output.regenerated_brep,
             history_dropped: None,
             unwritten: output.unwritten,
             losses: output.losses,
@@ -364,6 +378,7 @@ enum Written {
         dialect: DialectId,
         fidelity: SemanticFidelity,
         coverage: Box<ArenaDispositions>,
+        regenerated_brep: bool,
         history_dropped: Option<Box<HistoryDropped>>,
         unwritten: writer::UnwrittenAttributes,
         losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -447,7 +462,7 @@ impl CodecBackend for SldprtCodec {
         ir: &CadIr,
         _source: Option<&cadmpeg_ir::SourceFidelity>,
     ) -> Result<Vec<Finding>, CodecError> {
-        resolved_features::validate::validate_native(ctx, token, ir)
+        validate::validate_native(ctx, token, ir)
     }
 
     fn detect_impl(

@@ -9,13 +9,15 @@ use super::recipe_index::RecipeTopologyCache;
 use super::topology_cache::{TopologyQueryCache, VertexBoundaryIndex};
 use super::WORK_POINT_POSITION_TOLERANCE;
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::history_records::face_points::VertexPositions;
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
 use cadmpeg_f3d_native::records::dimensions::DesignRecipeReference;
 use cadmpeg_f3d_native::records::feature::work_geometry::DesignVertexResolution;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 const NO_VERTEX: &str =
     "a vertex operand selects no unique common vertex in the preceding history state";
@@ -81,7 +83,7 @@ fn datum_states(
     timelines: &[cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
-) -> HashMap<usize, DatumStates> {
+) -> FastMap<usize, DatumStates> {
     use cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind;
 
     let order = crate::design::features::ordinals(scopes, timelines);
@@ -271,8 +273,8 @@ pub(super) fn finish_vertex_recipe_history(
     outcomes: impl IntoIterator<Item = Result<VertexRecipeOutcome, CodecError>>,
     scopes: &mut [cadmpeg_f3d_native::records::feature::scope::DesignParameterScope],
 ) -> Result<Vec<LossNote>, CodecError> {
-    let mut points = HashMap::<usize, Vec<_>>::new();
-    let mut planes = HashMap::<usize, Vec<_>>::new();
+    let mut points = FastMap::<usize, Vec<_>>::default();
+    let mut planes = FastMap::<usize, Vec<_>>::default();
     for outcome in outcomes {
         let VertexRecipeOutcome {
             entry_index,
@@ -505,10 +507,7 @@ fn resolve_vertex<'a>(
     )?;
     Ok(vertex.and_then(|vertex| {
         let resolution = DesignVertexResolution::new(state_id, vertex)?;
-        Some((
-            resolution,
-            unique_historical_vertex_position(vertex, topology)?,
-        ))
+        Some((resolution, VertexPositions::new(topology).position(vertex)?))
     }))
 }
 
@@ -551,8 +550,8 @@ pub(super) fn boundary_vertices_for_faces(
     faces: impl IntoIterator<Item = i64>,
     index: &VertexBoundaryIndex,
     edge_endpoints: &super::topology_cache::EdgeEndpoints,
-) -> Option<HashSet<i64>> {
-    let mut vertices = HashSet::new();
+) -> Option<FastSet<i64>> {
+    let mut vertices = FastSet::default();
     for face in faces {
         let edges = index.boundaries.get(face)?;
         for edge_slot in edges {
@@ -578,7 +577,7 @@ pub(super) fn common_vertex<'a>(
     let edge_endpoints = topology_queries
         .endpoints
         .get(topology, super::topology_cache::endpoint_index);
-    let mut common = None::<HashSet<i64>>;
+    let mut common = None::<FastSet<i64>>;
     for faces in names {
         let faces = faces.into_iter().filter(|face| index.faces.contains(face));
         let vertices = boundary_vertices_for_faces(faces, index, edge_endpoints)?;
@@ -594,26 +593,6 @@ pub(super) fn common_vertex<'a>(
     } else {
         None
     }
-}
-
-pub(super) fn unique_historical_vertex_position(
-    vertex: i64,
-    topology: &AsmHistoricalTopology,
-) -> Option<cadmpeg_ir::math::Point3> {
-    let mut bindings = topology
-        .vertex_points
-        .iter()
-        .filter(|binding| binding.entity == vertex);
-    let point = bindings.next()?.carrier;
-    if bindings.next().is_some() {
-        return None;
-    }
-    let mut positions = topology
-        .point_positions
-        .iter()
-        .filter(|position| position.point == point);
-    let position = positions.next()?.position;
-    (positions.next().is_none() && position.is_finite()).then_some(position)
 }
 
 pub(super) fn point_matches(

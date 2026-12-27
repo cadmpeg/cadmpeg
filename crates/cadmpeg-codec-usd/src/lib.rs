@@ -14,6 +14,7 @@
 //! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#openusd-layers)).
 //! <!-- /generated: capability usd -->
 
+mod asset_path;
 mod brep;
 mod color;
 mod decode;
@@ -21,6 +22,7 @@ mod detect;
 mod dialect;
 mod ids;
 mod inspect;
+mod intrinsic;
 mod joint;
 mod layers;
 /// Byte-offset constants generated from `docs/layouts/usd.toml`.
@@ -37,6 +39,7 @@ mod writer;
 #[doc(hidden)]
 pub mod fuzz;
 
+use cadmpeg_container::PackageEvidence;
 use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth, NativeDemand, Product, View};
 use cadmpeg_core::target::TargetDescriptor;
 use cadmpeg_core::CodecError;
@@ -88,10 +91,10 @@ impl CodecBackend for UsdCodec {
         ctx: &DecodeContext<'_>,
         prefix: View<'_>,
     ) -> Result<Confidence, CodecError> {
-        if usdz::detect(ctx, prefix.window())? {
-            return Ok(Confidence::High);
-        }
-        Ok(detect::confidence(prefix.window()))
+        Ok(match usdz::detect(ctx, prefix.window())? {
+            PackageEvidence::Zip | PackageEvidence::None => detect::confidence(prefix.window()),
+            named => named.confidence(),
+        })
     }
 
     fn is_package(members: &[&str]) -> bool {

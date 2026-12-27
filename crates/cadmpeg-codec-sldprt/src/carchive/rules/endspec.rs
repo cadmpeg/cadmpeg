@@ -12,9 +12,10 @@ use super::feature::{
 };
 use super::refs::{handle_only, handle_only_at, refblock};
 use super::sketch;
+use crate::carchive::start_blocks::{START_SURFACE, START_VERTEX};
 use crate::layout::from_end_spec_stamped_start as from_end;
 use crate::layout::up_to_surface_short_tail as surface_tail_short;
-use crate::resolved_features::extrusion_start::{START_SURFACE, START_VERTEX};
+use crate::sole::sole;
 
 /// An up-to-body end's handle block after its body selector: eight zero
 /// bytes, an identifier, u32 `0`, i32 `-1`, u32 `0`, three i32 `-12345`, u32
@@ -442,15 +443,12 @@ fn target_of(
             foreign,
         });
     }
-    let mut faces = r
-        .face_refs
-        .get(faces..)?
-        .iter()
-        .filter(|face| (at..end).contains(&face.start));
-    let face = faces.next()?;
-    if faces.next().is_some() {
-        return None;
-    }
+    let face = sole(
+        r.face_refs
+            .get(faces..)?
+            .iter()
+            .filter(|face| (at..end).contains(&face.start)),
+    )?;
     let list = face
         .hops
         .first()

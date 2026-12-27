@@ -2,17 +2,19 @@
 
 use super::component_paths::is_profile_feature_object;
 use super::curves::compact_bounded_curve_tangent;
+use super::endpoints::coordinate_rosters::CoordinateRosters;
 use super::endpoints::{
     compact_indexed_curve_endpoint_indices, extended_wide_horizontal_relation_endpoint_indices,
     marker_is_selected_construction_line, roster_curve_endpoint_markers,
     wide_indexed_curve_endpoint_indices,
 };
-use super::grid::quantize;
+use super::grid::{native_cell, QUANTUM};
 use super::scalars::{FeatureObjectNames, FeatureObjects};
-use super::transforms::{frame_marker_transform, Frame, MarkerTransform};
+use super::transforms::{frame_marker_transform, MarkerTransform};
 use super::turn_sense::{turn_sense, TurnSense};
 use super::{is_class_token, CLASS_MARKER, SKETCH_MARKER};
 use crate::axis_tail::AxisTail;
+use crate::frame::Frame;
 use crate::layout::revolution_line_reference_nested_end as nested_end;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::revolution_line_reference_source_cell as source_cell;
@@ -24,13 +26,15 @@ use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{FeatureInputLane, FeatureInputName, SketchInputEntity, SketchInputKind};
 use crate::sole::{sole, unanimous};
-use cadmpeg_core::convert::f64_from_i64;
+use crate::stored::{millimetres, triple, NATIVE_TO_IR};
 use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::NamedCount;
-use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::design::construction::{AxisValue, FrameValue};
 use cadmpeg_ir::design::ids::SketchId;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::regions::linear_form::{LinearForm, Side};
 use cadmpeg_ir::geometry::{parallel, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
@@ -42,7 +46,7 @@ const EPS_AXES_PROFILE_ROSTER_CONSTRUCTION_AXIS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_GENERATED_SURFACE_AXIS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_ROSTER_ORIGIN_AXIS_ENDPOINTS_E9: f64 = 1e-9;
 const EPS_AXES_PROFILE_ROSTER_PRINCIPAL_AXIS_ENDPOINTS_E9: f64 = 1e-9;
-const EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9: f64 = 1e-9;
+pub(crate) const EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9: f64 = 1e-9;
 
 pub(super) fn without_rounding(direction: UnitVector3) -> UnitVector3 {
     const EPS_ROUNDED_COMPONENT: f64 = 1.0e-12;
@@ -80,7 +84,6 @@ pub(super) fn line_segment(
     cadmpeg_ir::units::FinitePoint3,
     cadmpeg_ir::units::FinitePoint3,
 )> {
-    const NATIVE_TO_IR: f64 = 1000.0;
     if !length.is_finite() || length <= 0.0 || length > 1.0e6 {
         return None;
     }
@@ -285,15 +288,11 @@ pub(super) fn linear_pattern_display_directions(
         .zip(expected_spacing_m)
         .filter_map(|(dimension_name, expected)| {
             let expected = expected?;
-            let mut records = names.iter().filter(|name| {
+            let name = sole(names.iter().filter(|name| {
                 name.object_id == Some(ObjectId::Absent)
                     && name.value == dimension_name
                     && (u64_from_index(object_start)..u64_from_index(end)).contains(&name.offset)
-            });
-            let name = records.next()?;
-            if records.next().is_some() {
-                return None;
-            }
+            }))?;
             let offset = usize::try_from(name.offset).ok()?;
             let value_offset = offset.checked_add(VALUE_OFFSET)?;
             let direction_offset = offset.checked_add(DIRECTION_OFFSET)?;
@@ -307,11 +306,7 @@ pub(super) fn linear_pattern_display_directions(
             {
                 return None;
             }
-            square_sum_unit_direction([
-                View::f64_le_at(payload, direction_offset)?,
-                View::f64_le_at(payload, direction_offset.checked_add(8)?)?,
-                View::f64_le_at(payload, direction_offset.checked_add(16)?)?,
-            ])
+            square_sum_unit_direction(triple(payload, direction_offset)?)
         })
         .collect()
 }
@@ -329,20 +324,20 @@ pub(super) fn typed_linear_pattern_dimensions<'a>(
     object_end: usize,
 ) -> Option<TypedRun<'a>> {
     let parameter = |class_name: &str| {
-        let mut classes = lane.classes.iter().filter(|class| {
+        let classes = lane.classes.iter().filter(|class| {
             class.name == class_name
                 && (u64_from_index(object_start)..u64_from_index(object_end))
                     .contains(&class.offset)
         });
-        let class = classes.next().filter(|_| classes.next().is_none())?;
+        let class = sole(classes)?;
         let class_offset = usize::try_from(class.offset).ok()?;
         let name_end = class_offset.checked_add(128)?.min(object_end);
-        let mut names = lane.names.iter().filter(|name| {
+        let names = lane.names.iter().filter(|name| {
             name.object_id == Some(ObjectId::Absent)
                 && (u64_from_index(class_offset)..u64_from_index(name_end)).contains(&name.offset)
                 && feature.parameters.contains_key(name.value.as_str())
         });
-        let name = names.next().filter(|_| names.next().is_none())?;
+        let name = sole(names)?;
         feature.parameters.get_key_value(name.value.as_str())
     };
     let (count, text) = parameter("moNumberDim_c")?;
@@ -674,22 +669,9 @@ fn revolution_line_reference_inputs(
     let first = *selected.first()?;
     let axis =
         |candidate: &LineReference| (candidate.source, candidate.origin, candidate.direction);
-    if selected
-        .iter()
-        .any(|candidate| axis(candidate) != axis(&first))
-    {
-        return None;
-    }
-    let line = selected
-        .iter()
-        .all(|candidate| candidate.line == first.line)
-        .then_some(first.line)
-        .flatten();
-    let end = selected
-        .iter()
-        .all(|candidate| candidate.end == first.end)
-        .then_some(first.end)
-        .flatten();
+    unanimous(selected.iter().map(axis))?;
+    let line = unanimous(selected.iter().map(|candidate| candidate.line)).flatten();
+    let end = unanimous(selected.iter().map(|candidate| candidate.end)).flatten();
     Some(LineReference { line, end, ..first })
 }
 
@@ -698,11 +680,9 @@ pub(super) fn temporary_axis_reference(
     object_start: usize,
     object_end: usize,
 ) -> Option<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
-    const NATIVE_TO_IR: f64 = 1000.0;
-
     let end = super::DeclaredEnd::of(object_end, payload.len())?.get();
     let last_declaration = end.checked_sub(temporary_axis::LEN)?;
-    let mut candidates = (object_start..=last_declaration).filter_map(|declaration| {
+    unanimous((object_start..=last_declaration).filter_map(|declaration| {
         if payload.get(
             declaration + temporary_axis::CLASS_MARKER
                 ..declaration
@@ -737,11 +717,7 @@ pub(super) fn temporary_axis_reference(
             }
             *scalar = value;
         }
-        let origin = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
-            frame[3] * NATIVE_TO_IR,
-            frame[4] * NATIVE_TO_IR,
-            frame[5] * NATIVE_TO_IR,
-        ))?;
+        let origin = millimetres([frame[3], frame[4], frame[5]])?;
         let direction = square_sum_unit_direction([frame[6], frame[7], frame[8]])?;
         let tail = payload.get(declaration + temporary_axis::LEN..end)?;
         let compact = tail.get(axis_compact_end::ZERO..axis_compact_end::PROLOGUE)
@@ -767,11 +743,7 @@ pub(super) fn temporary_axis_reference(
         })()
         .is_some();
         (compact != declared).then_some((origin, direction))
-    });
-    let first = candidates.next()?;
-    candidates
-        .all(|candidate| candidate == first)
-        .then_some(first)
+    }))
 }
 
 #[derive(Clone, Default)]
@@ -836,10 +808,12 @@ pub(crate) fn revolution_inputs<'a>(
     lanes: &[FeatureInputLane],
     part_version: Option<u32>,
 ) -> RevolutionInputs<'a> {
-    let mut name_counts = HashMap::<String, usize>::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        *name_counts.entry(feature.name.clone()).or_default() += 1;
-    }
+    let unique_names = cadmpeg_core::decode::unique_keys(
+        histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .map(|feature| feature.name.clone()),
+    );
     let lane_names = lanes
         .iter()
         .map(|lane| FeatureObjectNames::new(&lane.names))
@@ -850,7 +824,7 @@ pub(crate) fn revolution_inputs<'a>(
         .flat_map(|history| &history.features)
         .filter(|feature| feature.source_id.is_none() && is_profile_feature_object(feature))
     {
-        if name_counts.get(feature.name.as_str()) != Some(&1) {
+        if !unique_names.contains(feature.name.as_str()) {
             continue;
         }
         let mut object_ids = Vec::new();
@@ -1182,6 +1156,7 @@ pub(crate) struct PlacedProfile<'a> {
     pub(crate) record: &'a str,
     pub(crate) sketch: &'a SketchId,
     pub(crate) frame: Frame,
+    pub(crate) curves: Option<&'a [&'a PlanarCurve]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1211,35 +1186,11 @@ pub(crate) fn profile_axis<'a>(
     Some((axis, source))
 }
 
-/// Whether the axis through `point` along `direction` lies in the plane through `origin` with
-/// normal `normal`: its direction within `1e-9` of the plane and its point
-/// within the linear resolution of it. `None` where the normal is degenerate.
-pub(crate) fn axis_in_plane(
-    point: Point3,
-    direction: Vector3,
-    origin: cadmpeg_ir::units::FinitePoint3,
-    normal: cadmpeg_ir::units::FiniteVector3,
-) -> Option<bool> {
-    let normal = normal.get();
-    let length = normal.norm();
-    if !length.is_finite() || length <= 0.0 {
-        return None;
-    }
-    let offset = Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
-    Some(
-        (direction.dot(normal) / length).abs() <= EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9
-            && (offset.dot(normal) / length).abs()
-                <= cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM,
-    )
-}
-
 fn profile_roster_construction_axis(
     lane: &FeatureInputLane,
     profile: &PlacedProfile<'_>,
     surfaces: &[Surface],
 ) -> Option<(AxisValue, AxisSource)> {
-    const QUANTUM: f64 = 1e-8;
-    const NATIVE_TO_IR: f64 = 1000.0;
     let (origin, normal, u_axis) = profile.frame;
     let profile_native = profile.record;
 
@@ -1247,7 +1198,8 @@ fn profile_roster_construction_axis(
     for marker in &lane.sketch_entities {
         markers.push(marker);
     }
-    let markers = super::endpoints::coordinate_rosters::CoordinateRosters::new(markers);
+    let lists = super::sketch_lists::SketchRecordLists::new(&lane.native_payload);
+    let markers = CoordinateRosters::new(markers, &lists);
     let mut first_axis = None;
     let mut second_axis = None;
     let mut marked = 0_usize;
@@ -1308,16 +1260,7 @@ fn profile_roster_construction_axis(
         return profile_generated_surface_axis(lane, profile, &markers, &transform, surfaces)
             .map(|axis| (axis, AxisSource::Derived));
     };
-    let project = |point: [f64; 2]| {
-        let point = transform.apply(quantize(
-            Point2::new(point[0] * NATIVE_TO_IR, point[1] * NATIVE_TO_IR),
-            QUANTUM,
-        ))?;
-        Some(Point2::new(
-            f64_from_i64(point.0)? * QUANTUM,
-            f64_from_i64(point.1)? * QUANTUM,
-        ))
-    };
+    let project = |point: [f64; 2]| transform.place(native_cell(point));
     let (Some(start), Some(end)) = (project(native_start), project(native_end)) else {
         return None;
     };
@@ -1354,34 +1297,24 @@ fn profile_roster_construction_axis(
 fn profile_generated_surface_axis(
     lane: &FeatureInputLane,
     profile: &PlacedProfile<'_>,
-    markers: &[&SketchInputEntity],
+    markers: &CoordinateRosters<'_, '_>,
     transform: &MarkerTransform,
     surfaces: &[Surface],
 ) -> Option<AxisValue> {
-    const QUANTUM: f64 = 1e-8;
-    const NATIVE_TO_IR: f64 = 1000.0;
     const LINE_TOLERANCE: f64 = 1e-6;
-    let coordinate_rosters =
-        super::endpoints::coordinate_rosters::CoordinateRosters::borrowed(markers);
     let (origin, normal, u_axis) = profile.frame;
 
     let mut axis = common_generated_surface_axis(surfaces)?;
-    let relative_origin = Vector3::new(
-        axis.origin.x - origin.x,
-        axis.origin.y - origin.y,
-        axis.origin.z - origin.z,
-    );
+    let frame = FrameValue::from_normal_and_u_axis(origin, normal, u_axis)?;
     let direction = *axis.direction.as_raw();
-    if direction.dot(normal.get()).abs() > EPS_AXES_PROFILE_GENERATED_SURFACE_AXIS_E9
-        || relative_origin.dot(normal.get()).abs() > LINE_TOLERANCE
-    {
-        return None;
-    }
-    let origin_offset = Vector3::new(
-        origin.x - axis.origin.x,
-        origin.y - axis.origin.y,
-        origin.z - axis.origin.z,
-    );
+    let form = LinearForm::toward_normal_in_plane(
+        &frame,
+        axis.origin.get(),
+        direction,
+        EPS_AXES_PROFILE_GENERATED_SURFACE_AXIS_E9,
+        Some(LINE_TOLERANCE),
+    )?;
+    let origin_offset = origin.get().vector_from(axis.origin.get());
     let perpendicular = origin_offset.cross(direction);
     if perpendicular.norm() <= LINE_TOLERANCE {
         axis.origin = origin;
@@ -1394,20 +1327,22 @@ fn profile_generated_surface_axis(
         ))?;
         axis.origin = projected_origin;
     }
+    let side = profile
+        .curves
+        .and_then(|curves| form.side_over(curves.iter().copied(), LINE_TOLERANCE));
+    if side == Some(Side::Both) {
+        return None;
+    }
     let mut endpoint_ids = HashSet::new();
-    let v_axis = normal.cross(u_axis.get());
     let mut observed_one = false;
     let mut observed_two = false;
-    let mut off_axis = false;
-    let mut positive = false;
-    let mut negative = false;
+    let mut points = Side::On;
     for curve in markers
         .iter()
         .copied()
         .filter(|marker| marker.feature_ref.as_deref() == Some(profile.record))
     {
-        let curve_endpoints =
-            roster_curve_endpoint_markers(&lane.native_payload, curve, &coordinate_rosters);
+        let curve_endpoints = roster_curve_endpoint_markers(&lane.native_payload, curve, markers);
         for endpoint in curve_endpoints
             .into_iter()
             .filter(|endpoint| endpoint.object_index().is_some())
@@ -1417,37 +1352,13 @@ fn profile_generated_surface_axis(
             }
             endpoint_ids.insert(endpoint.id());
             let coordinates = endpoint.coordinates_m?;
-            let [u, v] = coordinates.get();
-            let point = transform.apply(quantize(
-                Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR),
-                QUANTUM,
-            ))?;
-            let (Some(u_cells), Some(v_cells)) = (f64_from_i64(point.0), f64_from_i64(point.1))
-            else {
-                return None;
-            };
-            let point = Point3::new(
-                origin.x + u_cells * QUANTUM * u_axis.x + v_cells * QUANTUM * v_axis.x,
-                origin.y + u_cells * QUANTUM * u_axis.y + v_cells * QUANTUM * v_axis.y,
-                origin.z + u_cells * QUANTUM * u_axis.z + v_cells * QUANTUM * v_axis.z,
-            );
-            let relative = Vector3::new(
-                point.x - axis.origin.x,
-                point.y - axis.origin.y,
-                point.z - axis.origin.z,
-            );
-            let side = direction.cross(relative).dot(normal.get());
+            let height = form.at(transform.place(native_cell(coordinates.get()))?);
             observed_two |= observed_one;
             observed_one = true;
-            off_axis |= side.abs() > LINE_TOLERANCE;
-            positive |= side > LINE_TOLERANCE;
-            negative |= side < -LINE_TOLERANCE;
+            points = points.and(Side::of([height; 2], LINE_TOLERANCE));
         }
     }
-    if !observed_two || !off_axis || (positive && negative) {
-        return None;
-    }
-    Some(axis)
+    (observed_two && points.positive().is_some()).then_some(axis)
 }
 
 fn common_generated_surface_axis(surfaces: &[Surface]) -> Option<AxisValue> {
@@ -1492,20 +1403,16 @@ fn common_generated_surface_axis(surfaces: &[Surface]) -> Option<AxisValue> {
 fn profile_curve_endpoint_ids<'a>(
     lane: &FeatureInputLane,
     profile_native: &str,
-    markers: &[&'a SketchInputEntity],
+    markers: &CoordinateRosters<'_, 'a>,
     indexed_only: bool,
 ) -> HashSet<&'a str> {
-    let coordinate_rosters =
-        super::endpoints::coordinate_rosters::CoordinateRosters::borrowed(markers);
     let mut ids = HashSet::new();
     for curve in markers
         .iter()
         .copied()
         .filter(|marker| marker.feature_ref.as_deref() == Some(profile_native))
     {
-        for endpoint in
-            roster_curve_endpoint_markers(&lane.native_payload, curve, &coordinate_rosters)
-        {
+        for endpoint in roster_curve_endpoint_markers(&lane.native_payload, curve, markers) {
             if (indexed_only && endpoint.object_index().is_none()) || ids.contains(endpoint.id()) {
                 continue;
             }
@@ -1518,10 +1425,10 @@ fn profile_curve_endpoint_ids<'a>(
 fn profile_roster_origin_axis_endpoints(
     lane: &FeatureInputLane,
     profile_native: &str,
-    markers: &[&SketchInputEntity],
+    markers: &CoordinateRosters<'_, '_>,
 ) -> Option<[[f64; 2]; 2]> {
     let curve_endpoints = profile_curve_endpoint_ids(lane, profile_native, markers, true);
-    let mut unreferenced_points = markers.iter().copied().filter(|marker| {
+    let unreferenced_points = markers.iter().copied().filter(|marker| {
         marker.feature_ref.as_deref() == Some(profile_native)
             && matches!(
                 marker.kind(),
@@ -1530,10 +1437,7 @@ fn profile_roster_origin_axis_endpoints(
             && marker.coordinates_m.is_some()
             && !curve_endpoints.contains(marker.id())
     });
-    let (Some(origin), None) = (unreferenced_points.next(), unreferenced_points.next()) else {
-        return None;
-    };
-    let coordinates = origin.coordinates_m?;
+    let coordinates = sole(unreferenced_points)?.coordinates_m?;
     let [origin_u, origin_v] = coordinates.get();
     if origin_u.abs() > EPS_AXES_PROFILE_ROSTER_ORIGIN_AXIS_ENDPOINTS_E9
         || origin_v.abs() > EPS_AXES_PROFILE_ROSTER_ORIGIN_AXIS_ENDPOINTS_E9
@@ -1596,19 +1500,14 @@ fn profile_roster_origin_axis_endpoints(
             .count()
     };
     let maximum_incidence = lines.iter().map(incidence).max()?;
-    let mut selected = lines
-        .iter()
-        .filter(|line| incidence(line) == maximum_incidence);
-    let (Some(axis), None) = (selected.next(), selected.next()) else {
-        return None;
-    };
-    Some(*axis)
+    let axis = |line: &&[[f64; 2]; 2]| incidence(line) == maximum_incidence;
+    sole(lines.iter().filter(axis)).copied()
 }
 
 fn profile_roster_principal_axis_endpoints(
     lane: &FeatureInputLane,
     profile_native: &str,
-    markers: &[&SketchInputEntity],
+    markers: &CoordinateRosters<'_, '_>,
 ) -> Option<[[f64; 2]; 2]> {
     let curve_endpoints = profile_curve_endpoint_ids(lane, profile_native, markers, true);
     let incidence = |axis: &[[f64; 2]; 2]| {
@@ -1652,10 +1551,8 @@ fn profile_roster_principal_axis_endpoints(
 fn profile_roster_implicit_axis_endpoints<'a>(
     lane: &FeatureInputLane,
     profile_native: &str,
-    markers: &[&'a SketchInputEntity],
+    markers: &CoordinateRosters<'_, 'a>,
 ) -> Option<[&'a SketchInputEntity; 2]> {
-    let coordinate_rosters =
-        super::endpoints::coordinate_rosters::CoordinateRosters::borrowed(markers);
     let curve_candidates = markers.iter().copied().filter(|marker| {
         let Ok(offset) = usize::try_from(marker.offset()) else {
             return false;
@@ -1752,8 +1649,7 @@ fn profile_roster_implicit_axis_endpoints<'a>(
         }) {
             continue;
         }
-        let endpoints =
-            roster_curve_endpoint_markers(&lane.native_payload, candidate, &coordinate_rosters);
+        let endpoints = roster_curve_endpoint_markers(&lane.native_payload, candidate, markers);
         let [start, end] = endpoints.as_slice() else {
             continue;
         };
@@ -1775,8 +1671,7 @@ fn profile_roster_implicit_axis_endpoints<'a>(
     let [candidate] = curve_candidates.as_slice() else {
         return None;
     };
-    let endpoints =
-        roster_curve_endpoint_markers(&lane.native_payload, candidate, &coordinate_rosters);
+    let endpoints = roster_curve_endpoint_markers(&lane.native_payload, candidate, markers);
     let [start, end] = endpoints.as_slice() else {
         return None;
     };
@@ -1816,12 +1711,11 @@ fn bounded_profile_axis_coordinates(
     if !length.is_finite() || length <= TOLERANCE_M {
         return false;
     }
-    let tangent_u = delta_u / length;
-    let tangent_v = delta_v / length;
-    let mut minimum_side = f64::INFINITY;
-    let mut maximum_side = f64::NEG_INFINITY;
-    let mut observed = false;
-    for [u, v] in markers.iter().filter_map(|marker| {
+    let left = LinearForm::left_of(
+        Point2::new(start_u, start_v),
+        [delta_u / length, delta_v / length],
+    );
+    let points = markers.iter().filter_map(|marker| {
         (marker.feature_ref.as_deref() == Some(profile_native)
             && matches!(
                 marker.kind(),
@@ -1835,15 +1729,9 @@ fn bounded_profile_axis_coordinates(
                 .map(cadmpeg_ir::units::FiniteVector::get),
         )
         .flatten()
-    }) {
-        let relative_u = u - start_u;
-        let relative_v = v - start_v;
-        let side = relative_u * -tangent_v + relative_v * tangent_u;
-        observed = true;
-        minimum_side = minimum_side.min(side);
-        maximum_side = maximum_side.max(side);
-    }
-    observed && (minimum_side >= -TOLERANCE_M || maximum_side <= TOLERANCE_M)
+    });
+    left.hull(points.map(|[u, v]| Point2::new(u, v)))
+        .is_some_and(|range| Side::of(range, TOLERANCE_M) != Side::Both)
 }
 
 #[cfg(test)]

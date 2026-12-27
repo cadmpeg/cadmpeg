@@ -194,15 +194,14 @@ fn a_collection_owner_that_is_a_component_aggregate_charges_no_loss() {
         let owner = aggregate(group);
         assert!(is_component_aggregate(&owner));
         let mut graph = synthetic_mesh_graph(false);
-        registered_type_mut(&mut graph.meta, MESH_COLLECTION_OWNER_TYPE_GUID).version = 23;
-        replace_frame(&mut graph, MESH_COLLECTION_OWNER_TYPE_GUID, 110, |_| {
-            owner.clone()
-        });
+        registered_type_mut(&mut graph.meta, COMPONENT_GUID).version = 23;
+        replace_frame(&mut graph, COMPONENT_GUID, 110, |_| owner.clone());
         let features = [parse(&graph)];
         assert_eq!(
             features[0]
                 .collection_owner
-                .native_frame()
+                .as_ref()
+                .and_then(|owner| owner.native_frame())
                 .map(AsRef::as_ref),
             Some(owner.as_slice())
         );

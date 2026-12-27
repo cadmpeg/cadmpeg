@@ -39,19 +39,14 @@ fn split_spherical_cap() -> DecodedFace<'static> {
         }
     }
     let circle = trim_curves::sphere_circle(&bytes, 2.0).expect("reflected great circle");
-    let curve = circle.fit(circle.range).expect("circle chart");
-    let at = |u| {
-        let p = eval::decode::pcurve_uv(EvaluationAdmission::Standard, &curve, u)
-            .expect("uv")
-            .get();
-        [p.u, p.v]
-    };
+    let curve = || TrimCurve::scaled(circle.pcurve().expect("circle chart"), circle.radius);
+    let at = |u| curve().uv(u).expect("uv");
     let pole = -std::f64::consts::PI;
-    let make = |edge, vertices, pcurve, stations, sphere_circle| Trim {
+    let make = |edge, vertices, pcurve: TrimCurve, stations, sphere_circle| Trim {
         edge,
         source: edge,
         vertices,
-        pcurve: TrimCurve::from(pcurve),
+        pcurve,
         range: [0.0, 1.0],
         mapped_range: None,
         affine_map: false,
@@ -67,26 +62,24 @@ fn split_spherical_cap() -> DecodedFace<'static> {
     let right_meridian = make(
         10,
         [0, 3],
-        line_pcurve([0.0, 1.0], [at(1.2), [1.2, pole]]).expect("meridian"),
+        line_pcurve([0.0, 1.0], [at(1.2), [1.2, pole]])
+            .expect("meridian")
+            .into(),
         [Some(0.0), Some(1.0)],
         None,
     );
     let left_meridian = make(
         11,
         [1, 3],
-        line_pcurve([0.0, 1.0], [at(0.4), [0.4, pole]]).expect("meridian"),
+        line_pcurve([0.0, 1.0], [at(0.4), [0.4, pole]])
+            .expect("meridian")
+            .into(),
         [Some(0.0), Some(1.0)],
         None,
     );
-    let mut first_arc = make(
-        12,
-        [1, 2],
-        curve.clone(),
-        [Some(0.4), Some(0.8)],
-        Some(circle),
-    );
+    let mut first_arc = make(12, [1, 2], curve(), [Some(0.4), Some(0.8)], Some(circle));
     first_arc.range = circle.range;
-    let mut second_arc = make(13, [2, 0], curve, [Some(0.4), Some(1.2)], Some(circle));
+    let mut second_arc = make(13, [2, 0], curve(), [Some(0.4), Some(1.2)], Some(circle));
     second_arc.range = circle.range;
     DecodedFace {
         face_pos: 20,
@@ -107,7 +100,7 @@ fn split_spherical_cap() -> DecodedFace<'static> {
 #[test]
 fn reflected_sphere_uses_a_shared_vertex_over_an_indirect_range_endpoint() {
     let face = split_spherical_cap();
-    assert!(face.patch(&CadIr::empty(), None).is_none());
+    assert!(face.patch(None).is_none());
     let point = |u| {
         let uv = face.outer.trims[2].uv(u).expect("chart point");
         face.carrier
@@ -116,7 +109,7 @@ fn reflected_sphere_uses_a_shared_vertex_over_an_indirect_range_endpoint() {
     };
     let vertices = BTreeMap::from([(0, point(1.2)), (1, point(0.4)), (2, point(0.8))]);
     let patch = face
-        .patch(&CadIr::empty(), Some(&vertices))
+        .patch(Some(&vertices))
         .expect("independently witnessed split");
     assert_eq!(patch.sides.len(), 4);
     for side in &patch.sides {
@@ -133,17 +126,16 @@ fn reflected_sphere_uses_a_shared_vertex_over_an_indirect_range_endpoint() {
     let mut conflicting = vertices.clone();
     let off_carrier = point(0.8).translated(Vector3::new(0.01, 0.0, 0.0), 1.0);
     conflicting.insert(2, off_carrier);
-    assert!(face.patch(&CadIr::empty(), Some(&conflicting)).is_none());
+    assert!(face.patch(Some(&conflicting)).is_none());
     let mut primary = split_spherical_cap();
     primary.outer.trims[3].primary_stations[0] = Some(0.4);
-    assert!(primary.patch(&CadIr::empty(), Some(&vertices)).is_none());
+    assert!(primary.patch(Some(&vertices)).is_none());
 }
 
 #[test]
 fn a_retry_needs_a_new_site_of_an_own_vertex() {
-    let ir = CadIr::empty();
     let mut face = split_spherical_cap();
-    assert!(face.patch(&ir, None).is_none());
+    assert!(face.patch(None).is_none());
     let point = |face: &DecodedFace<'_>, u| {
         let uv = face.outer.trims[2].uv(u).expect("chart point");
         let uv = face.carrier.point(uv);
@@ -153,13 +145,13 @@ fn a_retry_needs_a_new_site_of_an_own_vertex() {
     let vertices = BTreeMap::from(sites);
 
     let foreign = BTreeMap::from([(99, sites[0].1)]);
-    assert!(face.retry(&ir, &foreign).is_none());
+    assert!(face.retry(&foreign).is_none());
     assert!(face.failed_sites.is_empty());
 
     let mut conflicting = vertices.clone();
     conflicting.insert(2, sites[2].1.translated(Vector3::new(0.01, 0.0, 0.0), 1.0));
-    assert!(face.retry(&ir, &conflicting).is_none());
+    assert!(face.retry(&conflicting).is_none());
     assert_eq!(face.failed_sites.len(), 3);
-    let patch = face.retry(&ir, &vertices).expect("witnessed split");
+    let patch = face.retry(&vertices).expect("witnessed split");
     assert_eq!(patch.sides.len(), 4);
 }

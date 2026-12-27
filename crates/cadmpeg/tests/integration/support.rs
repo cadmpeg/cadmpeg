@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Fixture builders shared by the CLI test groups.
 
-use std::collections::BTreeSet;
 use std::fs;
 #[cfg(feature = "fcstd")]
 use std::io::Write;
@@ -46,17 +45,8 @@ pub(crate) fn configuration(
     name: &str,
 ) -> DesignConfiguration {
     DesignConfiguration {
-        id,
-        scope: scope.clone(),
         name: NonBlankString::new(name.to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        unstated: None,
-        native_ref: None,
+        ..DesignConfiguration::new(id, scope.clone(), Overrides::default())
     }
 }
 

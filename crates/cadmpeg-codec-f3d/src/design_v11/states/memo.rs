@@ -890,44 +890,50 @@ impl DeferredScopeProjection {
                     }
                     sort(&mut delta.records);
                     evaluations.push(Evaluation {
-                        id: step.first.id,
-                        scope: step.first.scope,
                         configuration: step.first.configuration,
-                        of: step.first.of,
-                        status: EvaluationStatus::Current,
                         content: Some(StateContent {
                             base: step.first.base,
                             delta,
                         }),
                         native_ref: step.first.native_ref,
+                        ..Evaluation::new(
+                            step.first.id,
+                            step.first.scope,
+                            step.first.of,
+                            EvaluationStatus::Current,
+                        )
                     });
                     for header in step.rest {
                         evaluations.push(Evaluation {
-                            id: header.id,
-                            scope: header.scope,
                             configuration: header.configuration,
-                            of: header.of,
-                            status: EvaluationStatus::Current,
                             content: Some(StateContent {
                                 base: header.base,
                                 delta: StateDelta::default(),
                             }),
                             native_ref: header.native_ref,
+                            ..Evaluation::new(
+                                header.id,
+                                header.scope,
+                                header.of,
+                                EvaluationStatus::Current,
+                            )
                         });
                     }
                 }
                 DeferredItem::Empty(header) => {
                     evaluations.push(Evaluation {
-                        id: header.id,
-                        scope: header.scope,
                         configuration: header.configuration,
-                        of: header.of,
-                        status: EvaluationStatus::Current,
                         content: Some(StateContent {
                             base: header.base,
                             delta: StateDelta::default(),
                         }),
                         native_ref: header.native_ref,
+                        ..Evaluation::new(
+                            header.id,
+                            header.scope,
+                            header.of,
+                            EvaluationStatus::Current,
+                        )
                     });
                 }
             }
@@ -1155,7 +1161,7 @@ impl PendingScope {
         let Some(existing) = self.eval_ids() else {
             return true;
         };
-        let stated: HashSet<&str> = candidate.iter().map(EvaluationId::as_str).collect();
+        let stated: FastSet<&str> = candidate.iter().map(EvaluationId::as_str).collect();
         existing
             .iter()
             .all(|evaluation| stated.contains(evaluation.as_str()))

@@ -13,14 +13,17 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use cadmpeg_container::compression::inflate_zlib_member_owned;
+use cadmpeg_container::compression::{
+    inflate_zlib_exact_owned, inflate_zlib_member_owned, ExactZlibError,
+};
 use cadmpeg_core::bytes::{contains, find};
 use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeContext, ExpandSpec, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::xt::{file, XtKind};
 
 use crate::container::Container;
-use cadmpeg_parasolid::xt::stream::{
+use cadmpeg_parasolid::stream::{
     description_kind, mesh_file_after, read as read_transmit_header, DescriptionKind, TransmitForm,
 };
 
@@ -257,18 +260,25 @@ pub(crate) fn extract_streams<'a>(
             let source = part_view.child(offset, compressed_end).ok_or_else(|| {
                 CodecError::Malformed("indexed NX member exceeds its part payload".into())
             })?;
-            let Some((inflated, consumed)) = inflate_stream(ctx, source)? else {
-                return Err(CodecError::malformed(format_args!(
-                    "invalid indexed zlib member at file offset {}",
-                    start + offset
-                )));
+            let inflated = match inflate_zlib_exact_owned(ctx, source, ExpandSpec::Unknown) {
+                Ok(inflated) => inflated,
+                Err(ExactZlibError::Member(error @ CodecError::ResourceLimit(_))) => {
+                    return Err(error);
+                }
+                Err(ExactZlibError::Member(_)) => {
+                    return Err(CodecError::malformed(format_args!(
+                        "invalid indexed zlib member at file offset {}",
+                        start + offset
+                    )));
+                }
+                Err(ExactZlibError::Trailing { .. }) => {
+                    return Err(CodecError::malformed(format_args!(
+                        "indexed zlib member length at file offset {} differs from its wrapper",
+                        start + offset
+                    )));
+                }
             };
-            if consumed != cadmpeg_core::decode::u64_from_index(wrapper.compressed_byte_len) {
-                return Err(CodecError::malformed(format_args!(
-                    "indexed zlib member length at file offset {} differs from its wrapper",
-                    start + offset
-                )));
-            }
+            let consumed = cadmpeg_core::decode::u64_from_index(wrapper.compressed_byte_len);
             let body = classify(&inflated);
             ctx.charge_entities(1, "admit NX streams")?;
             streams.push(Stream {
@@ -560,11 +570,10 @@ fn inflate_stream<'a>(
     ctx: &DecodeContext<'a>,
     source: View<'a>,
 ) -> Result<Option<(Vec<u8>, u64)>, CodecError> {
-    match inflate_zlib_member_owned(ctx, source, ExpandSpec::Unknown) {
-        Ok((inflated, consumed)) => Ok(Some((inflated, u64_from_index(consumed)))),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(None),
-    }
+    Ok(
+        readable(inflate_zlib_member_owned(ctx, source, ExpandSpec::Unknown))?
+            .map(|(inflated, consumed)| (inflated, u64_from_index(consumed))),
+    )
 }
 
 fn is_zlib_header(cmf: u8, flg: u8) -> bool {

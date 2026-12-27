@@ -87,7 +87,7 @@ fn sourced_ir(dialect: &'static str) -> CadIr {
     ));
     ir.state_root_definition(
         &cadmpeg_core::decode::test_support::service_decode_context(),
-        crate::decode::root_definition_id(),
+        crate::assembly::root_definition_id(),
         cadmpeg_ir::products::ExternalDocument::default(),
     )
     .expect("one root definition");
