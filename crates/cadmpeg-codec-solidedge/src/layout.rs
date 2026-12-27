@@ -943,26 +943,6 @@ pub(crate) mod attachments_header {
     pub(crate) const TOTAL_OCC_COUNT: usize = 32;
 }
 
-/// Byte offsets for the `constraint_entry` record.
-///
-/// Spec §9.5. Record length 5 B.
-pub(crate) mod constraint_entry {
-    /// Record length in bytes. Spec §9.5.
-    pub(crate) const LEN: usize = 5;
-    /// Offset of `object` (`u32`, little-endian). Spec §9.5.
-    pub(crate) const OBJECT: usize = 0;
-    /// Offset of `mark` (`u8`). Spec §9.5.
-    pub(crate) const MARK: usize = 4;
-}
-
-/// Byte offsets for the `constraints_collection` record.
-///
-/// Spec §9.5. Record length 20 B.
-pub(crate) mod constraints_collection {
-    /// Offset of `count` (`u32`, little-endian). Spec §9.5.
-    pub(crate) const COUNT: usize = 16;
-}
-
 /// Byte offsets for the `assembly_ground` record.
 ///
 /// Spec §9.6. Record length 116 B.
@@ -1229,8 +1209,6 @@ pub(crate) mod assembly_gear {
 /// The size ends after the value; the object can be longer.
 /// ```
 pub(crate) mod assembly_ratio_value {
-    /// Record length in bytes. Spec §9.10.
-    pub(crate) const LEN: usize = 16;
     /// Offset of `value` (`f64`, little-endian). Spec §9.10.
     pub(crate) const VALUE: usize = 8;
 }
@@ -2111,8 +2089,6 @@ pub(crate) mod drawing_background_wrapper {
 pub(crate) mod old_constraints_collection {
     /// Record length in bytes. Spec §9.5.
     pub(crate) const LEN: usize = 24;
-    /// Offset of `form` (`u8`). Spec §9.5.
-    pub(crate) const FORM: usize = 15;
 }
 
 /// Byte offsets for the `old_constraint_entry` record.
@@ -2121,6 +2097,8 @@ pub(crate) mod old_constraints_collection {
 pub(crate) mod old_constraint_entry {
     /// Record length in bytes. Spec §9.5.
     pub(crate) const LEN: usize = 8;
+    /// Offset of `object` (`u32`, little-endian). Spec §9.5.
+    pub(crate) const OBJECT: usize = 0;
     /// Offset of `control` (`u32`, little-endian). Spec §9.5.
     pub(crate) const CONTROL: usize = 4;
 }
@@ -2182,8 +2160,6 @@ pub(crate) mod variable_record {
     pub(crate) const LEN: usize = 24;
     /// Offset of `key` (`u32`, little-endian). Spec §15.1.
     pub(crate) const KEY: usize = 0;
-    /// Offset of `index` (`u32`, little-endian). Spec §15.1.
-    pub(crate) const INDEX: usize = 4;
     /// Offset of `object` (`u32`, little-endian). Spec §15.1.
     pub(crate) const OBJECT: usize = 8;
     /// Offset of `unit` (`u16`, little-endian). Spec §15.1.
@@ -2946,10 +2922,10 @@ pub(crate) mod spline_face {
 
 /// Byte offsets for the `part_owner_bodies` record.
 ///
-/// Spec §12.3. Record length 60 B.
+/// Spec §12.3. Record length 59 B.
 pub(crate) mod part_owner_bodies {
     /// Record length in bytes. Spec §12.3.
-    pub(crate) const LEN: usize = 60;
+    pub(crate) const LEN: usize = 59;
     /// Offset of `entry_count` (`u32`, little-endian). Spec §12.3.
     pub(crate) const ENTRY_COUNT: usize = 33;
 }

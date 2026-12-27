@@ -294,29 +294,25 @@ pub(crate) fn bind_mirror_constructions(
                     Some((owner, PositiveReal::try_from(owner.evaluated_value()).ok()?))
                 }),
         );
-        let count = match (count, inline_count) {
-            (UniqueMatch::One(count), None) => {
-                Some((count.record_index(), count.evaluated_value_offset()))
-            }
-            (UniqueMatch::Zero, Some(count)) => Some(count),
+        let count_record_index = match (count, inline_count) {
+            (UniqueMatch::One(count), None) => Some(Located {
+                value: count.record_index(),
+                offset: count.evaluated_value_offset(),
+            }),
+            (UniqueMatch::Zero, Some((value, offset))) => Some(Located { value, offset }),
             _ => None,
         };
         let stitch_tolerance = match tolerance {
-            UniqueMatch::Zero => None,
+            UniqueMatch::Zero | UniqueMatch::Many => None,
             UniqueMatch::One((owner, value)) => Some(mirror::DesignMirrorStitchTolerance {
                 value,
                 offset: owner.evaluated_value_offset(),
                 owner_record_index: owner.record_index(),
             }),
-            UniqueMatch::Many => continue,
-        };
-        let Some((count_record_index, count_offset)) = count else {
-            continue;
         };
         {
             let construction = Some(DesignMirrorConstruction {
                 count_record_index,
-                count_offset,
                 stitch_tolerance,
                 seed_group_record_index: seed_group.record_index,
                 plane_group_record_index: plane_group.record_index,

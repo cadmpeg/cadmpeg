@@ -2,7 +2,7 @@
 //! Occurrence-aware transfer of exact-shape topology into neutral CADIR.
 
 use cadmpeg_ir::disjoint_set;
-use cadmpeg_ir::index::FastBuildHasher;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 type HashMap<K, V> = std::collections::HashMap<K, V, FastBuildHasher>;
 type HashSet<T> = std::collections::HashSet<T, FastBuildHasher>;
 
@@ -2661,7 +2661,9 @@ fn select_pcurve_representation<'a>(
     surface_transform: Located,
 ) -> Result<PcurveSelection<'a>, CodecError> {
     let mut matched = PcurveSelection::Missing;
-    let mut matrix_match = false;
+    let mut matrix_matches = 0_usize;
+    let mut unique_identity_free = None;
+    let mut identity_free_matches = 0_usize;
     for (index, representation) in representations.iter().enumerate() {
         let (candidate_surface, location) = match representation {
             TextEdgeRepresentation::Pcurve {
@@ -2680,10 +2682,19 @@ fn select_pcurve_representation<'a>(
         if candidate.identity == surface_transform.identity {
             matched = PcurveSelection::Selected(index, representation);
         } else if exact_transforms_equal(candidate.transform, surface_transform.transform) {
-            matrix_match = true;
+            matrix_matches += 1;
+            if locations.same_without_identity_datums(*tables, candidate, surface_transform) {
+                identity_free_matches += 1;
+                unique_identity_free = Some((index, representation));
+            }
         }
     }
-    if matches!(matched, PcurveSelection::Missing) && matrix_match {
+    if matches!(matched, PcurveSelection::Missing) && matrix_matches > 0 {
+        if let (1, 1, Some((index, representation))) =
+            (matrix_matches, identity_free_matches, unique_identity_free)
+        {
+            return Ok(PcurveSelection::Selected(index, representation));
+        }
         return Ok(PcurveSelection::AmbiguousLocation);
     }
     Ok(matched)

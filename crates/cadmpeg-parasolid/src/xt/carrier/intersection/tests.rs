@@ -1061,3 +1061,46 @@ fn a_declared_intersection_keeps_a_sixth_reference_that_reads_as_a_record_tag() 
         crate::xmt::XmtTarget::from_wire(u32::from(NodeKind::Region.code()))
     );
 }
+
+#[test]
+fn terminator_within_chordal_error_extends_chart_when_support_uv_covers_it() {
+    let mut stream = stream_with_end_terminator([0.0101, 0.0, 0.0], [0.01, 0.0, 0.0]);
+    let chart = stream
+        .windows(8)
+        .position(|window| window == [0, 40, 0, 0, 0, 2, 0, 20])
+        .expect("chart record");
+    put_f64(&mut stream, chart + 28, 0.001);
+    let intersection = stream
+        .windows(4)
+        .position(|window| window == [0, 38, 0, 12])
+        .expect("intersection record");
+    put_ref(&mut stream, intersection + 29, 30);
+
+    let mut uv = record(204, 9 + 12 * 8);
+    put_ref(&mut uv, 6, 30);
+    uv[2..6].copy_from_slice(&12u32.to_be_bytes());
+    uv[8] = 4;
+    for (idx, row) in [
+        [0.0, 0.0, 0.0, 0.0],
+        [1.0, 0.0, 1.0, 0.0],
+        [1.01, 0.0, 1.01, 0.0],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for (j, value) in row.into_iter().enumerate() {
+            put_f64(&mut uv, 9 + (idx * 4 + j) * 8, value);
+        }
+    }
+    stream.extend_from_slice(&uv);
+
+    let scan = scan_partition(&stream);
+    let [curve] = scan.curves.as_slice() else {
+        panic!("one charted intersection");
+    };
+    assert_eq!(curve.terminator_extended, [false, true]);
+    assert_eq!(curve.samples.len(), 3);
+    assert!(Point3::distance(curve.samples.points()[2], Point3::new(10.1, 0.0, 0.0)) <= 1e-12);
+    assert_eq!(curve.support_uv[0].as_ref().map(|lane| lane.len()), Some(3));
+    assert_eq!(curve.support_uv[1].as_ref().map(|lane| lane.len()), Some(3));
+}

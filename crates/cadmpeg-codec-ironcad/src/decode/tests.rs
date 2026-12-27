@@ -683,14 +683,12 @@ fn acis_transfer_reports_unmapped_support_charts_and_all_asm_losses() {
         .procedural_curves
     {
         let owner = cadmpeg_ir::ids::CurveId::try_from("ironcad:brep:curve#7").unwrap();
-        graph.curves.push(cadmpeg_ir::geometry::Curve {
-            parameter_range: None,
-            id: owner.clone(),
-            geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
+        graph.curves.push(cadmpeg_ir::geometry::Curve::new(
+            owner.clone(),
+            cadmpeg_ir::geometry::CurveGeometry::Solved(
                 cadmpeg_ir::geometry::SolvedCurveGeometry::Unknown { record: None },
             ),
-            source_object: None,
-        });
+        ));
         graph.procedural_curves.push((owner, curve));
     }
     let payload = plane_face_body();

@@ -110,6 +110,8 @@ pub struct Feature {
     pub native_ref: Option<Identity>,
 }
 
+arena_record!(Feature, DesignFeature, id);
+
 /// What a feature states beside its operation that has a part in its result.
 /// A writer whose target holds only the operation refuses each one, or names
 /// its loss.

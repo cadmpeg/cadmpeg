@@ -2439,12 +2439,13 @@ fn unique<T: Eq + std::hash::Hash>(
 
 fn finding(check: Check, message: String, entity: Option<String>) -> Finding {
     Finding {
-        related: Vec::new(),
-        check,
-        rule: cadmpeg_ir::rule_name!("inventor/validate.native-records"),
-        severity: Severity::Error,
-        message,
         entity,
+        ..Finding::new(
+            check,
+            cadmpeg_ir::rule_name!("inventor/validate.native-records"),
+            Severity::Error,
+            message,
+        )
     }
 }
 

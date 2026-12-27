@@ -260,7 +260,7 @@ fn visibility(
         return (Some(false), false);
     }
     match ancestor_listing(structure, listed, node.parent) {
-        Some(component) => (Some(component.visible), true),
+        Some(component) => (Some(component.visible), !component.visible),
         None => (None, false),
     }
 }
@@ -507,8 +507,8 @@ fn build_tessellation(
     if let Some(values) = extras.tri_colours {
         if values.len() == tri_count {
             if let Ok(updated) = tessellation.with_colors(Some(MeshColors {
-                addressing: ColorAddressing::Triangle,
                 values,
+                ..MeshColors::new(ColorAddressing::Triangle)
             })) {
                 tessellation = updated;
             } else {
@@ -522,9 +522,11 @@ fn build_tessellation(
     if let Some(uv_values) = uvs {
         if uv_values.len() == vert_count {
             let uv_set = TextureCoordinates {
-                name: cadmpeg_core::nonblank_const!("uv"),
-                addressing: TextureCoordinateAddressing::Vertex,
                 values: uv_values,
+                ..TextureCoordinates::new(
+                    cadmpeg_core::nonblank_const!("uv"),
+                    TextureCoordinateAddressing::Vertex,
+                )
             };
             if let Ok(updated) = tessellation.with_texture_coordinates(vec![uv_set]) {
                 tessellation = updated;
@@ -544,9 +546,8 @@ fn build_tessellation(
                         .into_iter()
                         .filter(|(_, tris)| !tris.is_empty())
                         .map(|(texture, tris)| TessellationTextureAssignment {
-                            source_id: None,
-                            texture,
                             triangles: tris,
+                            ..TessellationTextureAssignment::new(texture)
                         })
                         .collect();
                     if !assignments.is_empty() {
@@ -661,17 +662,9 @@ fn emit_design(
             }
         }
         ir.design.configurations.push(DesignConfiguration {
-            id,
-            scope: root_def_id.clone(),
             name,
             position: u32::try_from(position).ok(),
-            parent: None,
-            comment: None,
-            overrides: Overrides::default(),
-            active_arrangements: BTreeSet::new(),
-            materials: Vec::new(),
-            unstated: None,
-            native_ref: None,
+            ..DesignConfiguration::new(id, root_def_id.clone(), Overrides::default())
         });
     }
     if structure.duplicate_config_keys > 0 {
@@ -737,17 +730,10 @@ fn emit_design(
                 untransferred_states.push(label.clone());
             }
             ir.design.arrangements.push(Arrangement {
-                id: arrangement_id,
-                scope: root_def_id.clone(),
                 name: NonBlankString::new(label),
                 kind: Some(ArrangementKind::Display),
                 configuration: active_config_id.clone(),
-                overrides,
-                appearances: Vec::new(),
-                moves: Vec::new(),
-                nested: Vec::new(),
-                unstated: None,
-                native_ref: None,
+                ..Arrangement::new(arrangement_id, root_def_id.clone(), overrides)
             });
         }
     }
@@ -843,12 +829,7 @@ pub(super) fn emit(
         materials_xml,
     } = *inputs;
     let unit_scale = structure.unit_scale;
-    let unit_system = structure.unit_symbol.map(|length| UnitSystem {
-        length,
-        angle: None,
-        mass: None,
-        time: None,
-    });
+    let unit_system = structure.unit_symbol.map(UnitSystem::new);
     let instances: Vec<usize> = (0..structure.nodes.len())
         .filter(|&i| structure.nodes.get(i).is_some_and(|n| n.is_instance))
         .collect();
@@ -1548,9 +1529,9 @@ pub(super) fn emit(
     )?;
     if !inferred_visibility.is_empty() {
         losses.push(EdrawingsLossCode::StructureVisibilityInferred.note(format!(
-            "{} occurrences take their visibility from defaultvisibility=off or from a listed \
-             ancestor, or keep their own listing against a listed ancestor with the other value, \
-             a reading that the format does not settle: {}",
+            "{} occurrences take their visibility from defaultvisibility=off or from a hidden \
+             listed ancestor, or keep their own listing against a listed ancestor with the other \
+             value, a reading that the format does not settle: {}",
             inferred_visibility.len(),
             lead(&inferred_visibility)
         )));

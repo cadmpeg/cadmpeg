@@ -42,11 +42,7 @@ fn variable_mesh_body_reads_matrix_flags_and_material_lengths() {
             );
             body.push(0);
             for ty in &mut graph.meta.types {
-                if ty
-                    .type_guid
-                    .as_str()
-                    .eq_ignore_ascii_case(MESH_FEATURE_SCOPE_TYPE_GUID)
-                {
+                if ty.is_type(MESH_FEATURE_SCOPE_TYPE_GUID) {
                     ty.type_guid = "00000000-0000-4000-8000-000000000000"
                         .to_owned()
                         .try_into()

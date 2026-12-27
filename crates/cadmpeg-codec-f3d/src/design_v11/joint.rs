@@ -1304,7 +1304,7 @@ impl<'a> Site<'_, 'a> {
                 None => format!("record {}", locator.frame.reference_record_index),
             };
             if let Some(frame) =
-                crate::design::components::neutral_affine(locator.frame.transform.rows())
+                crate::design::components::neutral_motion(locator.frame.transform.rows())
             {
                 insert_text(
                     &mut native_options,
