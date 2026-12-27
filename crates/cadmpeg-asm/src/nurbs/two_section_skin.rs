@@ -61,9 +61,10 @@ pub(super) fn ruled_two_section_skin(scope: &[Token]) -> Option<RuledSkin> {
             return None;
         }
         if section.line
-            && row
-                .iter()
-                .any(|pole| !(distance_to_line(*pole, section.start, section.end) <= tolerance))
+            && row.iter().any(|pole| {
+                let d = distance_to_line(*pole, section.start, section.end);
+                !d.is_finite() || d > tolerance
+            })
         {
             return None;
         }

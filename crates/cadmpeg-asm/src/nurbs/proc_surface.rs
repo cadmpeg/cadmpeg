@@ -3104,7 +3104,11 @@ fn sweep_spl_sur(
         let mode = cur.take_long()?;
         let profile = cur.take_curve_block()?;
         let profile_range = [cur.take_f64()?, cur.take_f64()?];
-        let (profile_frame, origin, directions) = take_sweep_frame_and_axes(&mut cur)?;
+        let SweepFrameAndAxes {
+            profile_frame,
+            origin,
+            directions,
+        } = take_sweep_frame_and_axes(&mut cur)?;
         if cur.at_integer() {
             let branch = cur.take_long()?;
             let trajectory_flag = cur.take_bool()?;
@@ -3256,7 +3260,11 @@ fn revision_sweep_sur(
     let mode = cur.take_long()?;
     let (profile, profile_endpoints) = bounded_base_nurbs(&mut cur, table)?;
     let profile_range = cur.take_range()?.0;
-    let (profile_frame, origin, directions) = take_sweep_frame_and_axes(&mut cur)?;
+    let SweepFrameAndAxes {
+        profile_frame,
+        origin,
+        directions,
+    } = take_sweep_frame_and_axes(&mut cur)?;
     let (profile, tail, path_endpoints) = if matches!(cur.peek(), Some(Token::Str(_))) {
         let first_law = propagate_resource!(sweep_law_expression(ctx, &mut cur)?);
         let first_mode = cur.take_long()?;
@@ -4205,9 +4213,13 @@ pub(crate) fn copy_revision_discontinuities(source: &[Vec<f64>; 6]) -> [Vec<f64>
     ]
 }
 
-fn take_sweep_frame_and_axes(
-    cur: &mut Cur<'_>,
-) -> Option<(Option<(Point3, Vector3)>, Point3, [Vector3; 3])> {
+struct SweepFrameAndAxes {
+    profile_frame: Option<(Point3, Vector3)>,
+    origin: Point3,
+    directions: [Vector3; 3],
+}
+
+fn take_sweep_frame_and_axes(cur: &mut Cur<'_>) -> Option<SweepFrameAndAxes> {
     let profile_frame = if cur.take_bool()? {
         let point = cur.take_position()?;
         let vector = cur.take_vector3()?;
@@ -4217,7 +4229,11 @@ fn take_sweep_frame_and_axes(
     };
     let origin = millimetres(cur.take_position()?);
     let directions: [_; 3] = take_vectors(cur)?;
-    Some((profile_frame, origin, directions))
+    Some(SweepFrameAndAxes {
+        profile_frame,
+        origin,
+        directions,
+    })
 }
 
 fn deformable_surface_frame(

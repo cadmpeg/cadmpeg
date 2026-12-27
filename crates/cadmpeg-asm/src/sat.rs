@@ -817,11 +817,9 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
             }
             prims.push(prim);
         }
-        let head = name.split_once('-').map_or(name.as_str(), |(head, _)| head);
         if type_record(
             ctx,
             &name,
-            head,
             &prims,
             scale,
             header.save_format_version,
@@ -1862,7 +1860,7 @@ fn cache_first_curve_context(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) ->
 /// revision-gated surface tails: `full <bs_surface> <tol>` or
 /// `none <4 opt_bounds> <2 closures> <2 singularities>`, followed by six
 /// discontinuity arrays.
-pub(super) fn surface_approx_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
+fn surface_approx_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
     match cur.word()? {
         "full" => {
             push_token!(cur, out, Token::Enum(0));
@@ -2209,13 +2207,13 @@ fn head_shapes(head: &str) -> &'static [&'static [Slot]] {
 fn type_record(
     ctx: &DecodeContext<'_>,
     name: &str,
-    head: &str,
     prims: &[Prim],
     scale: f64,
     save_format: u32,
     tokens: &mut Vec<Token>,
     removed: &mut crate::sab::ExtendedBaseRemoval,
 ) -> Result<bool, TypedRecordFailure> {
+    let head = name.split_once('-').map_or(name, |(head, _)| head);
     if save_format < 700 {
         if let Some(used_legacy) =
             legacy::type_record(ctx, head, prims, scale, save_format, tokens)?
