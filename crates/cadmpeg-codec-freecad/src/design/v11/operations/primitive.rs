@@ -176,9 +176,9 @@ pub(super) fn plane(
     (operation, false)
 }
 
-struct Sizes<'a>(&'a Stating<'a>);
+struct Sizes<'a, 'c>(&'a Stating<'c>);
 
-impl Sizes<'_> {
+impl Sizes<'_, '_> {
     fn positive(&self, name: &str, value: Length) -> Option<Dimension<PositiveLength>> {
         let size = PositiveLength::try_from(value).ok()?;
         Some(self.0.dimension(name, size, value.get()))

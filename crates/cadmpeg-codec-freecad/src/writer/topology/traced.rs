@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The image of an edge that is no line in the parameters of its surface: a
+//! cubic spline that stays within a distance of the edge.
+
+use std::f64::consts::TAU;
+
+use cadmpeg_core::decode::ResourceLimit;
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
+use cadmpeg_ir::eval::decode::curve_point_solved;
+use cadmpeg_ir::eval::{curve_tangent_solved, finite_or_refusal};
+use cadmpeg_ir::geometry::pcurve::trace::{
+    parameter_rate, spline, trace, TraceLimits, TraceNode, TraceSpan,
+};
+use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
+use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedProfile};
+use cadmpeg_ir::geometry::SolvedCurveGeometry;
+use cadmpeg_ir::math::period::nearest_turn;
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+
+use crate::writer::reached::MAX_GAP_MM;
+
+/// The spans that a trace starts from.
+const SPANS: u32 = 8;
+const DEPTH: u32 = 16;
+// resource-cap: MAX_NODES = N
+const MAX_NODES: usize = 1 << 12;
+
+/// An edge on a surface of revolution.
+struct OnForm<'a, 'ctx, 'arena> {
+    admission: EvaluationAdmission<'ctx, 'arena>,
+    form: RevolvedForm,
+    curve: &'a SolvedCurveGeometry,
+}
+
+fn place(form: &RevolvedForm, uv: Point2) -> Point3 {
+    let ratio = match form.profile {
+        RevolvedProfile::Ruled { ratio, .. } => ratio,
+        RevolvedProfile::Circular { .. } => 1.0,
+    };
+    let (sine, cosine) = uv.u.sin_cos();
+    let radial = form.x.scale(cosine) + form.y.scale(ratio * sine);
+    form.origin + radial.scale(form.radius_at(uv.v)) + form.z.scale(form.height_at(uv.v))
+}
+
+/// The parameters of the point of `form` beside `point`, nearest to `near`. The
+/// angle is absent on the axis.
+fn parameters(form: &RevolvedForm, point: Point3, near: Option<Point2>) -> (Option<f64>, f64) {
+    let offset = point.vector_from(form.origin);
+    let (x, height) = (offset.dot(form.x), offset.dot(form.z));
+    let y = offset.dot(form.y);
+    let turned = |value: f64, near: Option<f64>| match near {
+        Some(near) => nearest_turn(value, near, TAU),
+        None => value,
+    };
+    let (y, side, v) = match form.profile {
+        RevolvedProfile::Ruled { ratio, .. } => (y / ratio, form.radius_at(height), height),
+        RevolvedProfile::Circular { offset, radius } => {
+            let side = if offset == 0.0 { radius } else { offset };
+            let across = x.hypot(y).copysign(side) - offset;
+            let v = (height / radius).atan2(across / radius);
+            (y, side, turned(v, near.map(|near| near.v)))
+        }
+    };
+    let angle = (y * side.signum()).atan2(x * side.signum());
+    let known = !form.is_pole(v);
+    (known.then(|| turned(angle, near.map(|near| near.u))), v)
+}
+
+impl OnForm<'_, '_, '_> {
+    fn point(&self, t: f64) -> Result<Option<Point3>, ResourceLimit> {
+        let point = curve_point_solved(self.admission, self.curve, t);
+        Ok(finite_or_refusal(point)?.map(|point| point.get()))
+    }
+
+    fn node(&self, t: f64, uv: Point2) -> Result<TraceNode, ResourceLimit> {
+        let form = &self.form;
+        let (sine, cosine) = uv.u.sin_cos();
+        let (ratio, [across, up]) = match form.profile {
+            RevolvedProfile::Ruled { slope, ratio, .. } => (ratio, [slope, 1.0]),
+            RevolvedProfile::Circular { radius, .. } => {
+                let (sine, cosine) = uv.v.sin_cos();
+                (1.0, [-radius * sine, radius * cosine])
+            }
+        };
+        let radial = form.x.scale(cosine) + form.y.scale(ratio * sine);
+        let around = form.y.scale(ratio * cosine) - form.x.scale(sine);
+        let partials: [Vector3; 2] = [
+            around.scale(form.radius_at(uv.v)),
+            radial.scale(across) + form.z.scale(up),
+        ];
+        let along = finite_or_refusal(curve_tangent_solved(self.admission, self.curve, t))?;
+        let tangent = along
+            .filter(|_| !form.is_pole(uv.v))
+            .and_then(|along| parameter_rate(partials, along.get()));
+        Ok(TraceNode { t, uv, tangent })
+    }
+
+    fn gap(&self, span: &TraceSpan, fraction: f64) -> Result<f64, ResourceLimit> {
+        let on_curve = self.point(span.parameter(fraction))?;
+        Ok(on_curve.map_or(0.0, |point| {
+            place(&self.form, span.point(fraction)).distance(point)
+        }))
+    }
+
+    fn middle(&self, span: &TraceSpan) -> Result<Option<(TraceNode, f64)>, ResourceLimit> {
+        let t = span.parameter(0.5);
+        let Some(point) = self.point(t)? else {
+            return Ok(None);
+        };
+        let (Some(u), v) = parameters(&self.form, point, Some(span.point(0.5))) else {
+            return Ok(None);
+        };
+        let uv = Point2::new(u, v);
+        let off = place(&self.form, uv).distance(point);
+        Ok(Some((self.node(t, uv)?, off)))
+    }
+
+    /// The first places of a trace. An end at a pole takes the angle of its
+    /// neighbour. `None` where the edge passes a pole between its ends or leaves the
+    /// surface.
+    fn first_nodes(&self, [start, end]: [f64; 2]) -> Result<Option<Vec<TraceNode>>, ResourceLimit> {
+        let mut places: Vec<(f64, Option<f64>, f64)> = Vec::new();
+        let mut near = None;
+        for part in 0..=SPANS {
+            let t = if part == SPANS {
+                end
+            } else {
+                (end - start).mul_add(f64::from(part) / f64::from(SPANS), start)
+            };
+            let Some(point) = self.point(t)? else {
+                return Ok(None);
+            };
+            let (u, v) = parameters(&self.form, point, near);
+            if u.is_none() && part != 0 && part != SPANS {
+                return Ok(None);
+            }
+            if let Some(u) = u {
+                near = Some(Point2::new(u, v));
+            }
+            places.push((t, u, v));
+        }
+        let mut nodes = Vec::with_capacity(places.len());
+        for (at, &(t, u, v)) in places.iter().enumerate() {
+            let beside = if at == 0 {
+                places.get(1)
+            } else {
+                places.get(at - 1)
+            };
+            let Some(u) = u.or_else(|| beside.and_then(|beside| beside.1)) else {
+                return Ok(None);
+            };
+            let uv = Point2::new(u, v);
+            if (self.point(t)?).is_none_or(|on| place(&self.form, uv).distance(on) > MAX_GAP_MM) {
+                return Ok(None);
+            }
+            nodes.push(self.node(t, uv)?);
+        }
+        Ok(Some(nodes))
+    }
+}
+
+/// The image of `curve` over `range` on `form`, within `gap` of the curve where
+/// the curve is that near to the surface. `None` for a curve off the surface.
+pub(super) fn traced(
+    admission: EvaluationAdmission<'_, '_>,
+    form: RevolvedForm,
+    curve: &SolvedCurveGeometry,
+    range: [f64; 2],
+    gap: f64,
+) -> Result<Option<PcurveGeometry>, ResourceLimit> {
+    let edge = OnForm {
+        admission,
+        form,
+        curve,
+    };
+    let Some(nodes) = edge.first_nodes(range)? else {
+        return Ok(None);
+    };
+    let limits = TraceLimits {
+        gap,
+        depth: DEPTH,
+        nodes: MAX_NODES,
+    };
+    let trace = trace(
+        &nodes,
+        limits,
+        |span, at| edge.gap(span, at),
+        |span| edge.middle(span),
+    )?;
+    if trace.nodes.len() >= MAX_NODES || trace.off > MAX_GAP_MM {
+        return Ok(None);
+    }
+    Ok(spline(&trace.nodes).map(|nurbs| PcurveGeometry::Nurbs { nurbs }))
+}
+
+#[cfg(test)]
+mod tests;

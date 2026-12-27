@@ -237,10 +237,9 @@ impl Act {
                 ),
             ],
         )?;
-        for unit in name.encode_utf16() {
-            out.raw(&unit.to_le_bytes());
-        }
-        out.byte(0).reference(super::component::ACT_INSTANCE_ROOT);
+        out.code_units(name)
+            .byte(0)
+            .reference(super::component::ACT_INSTANCE_ROOT);
 
         out.templated(
             &class(NAMING_LINK)?,

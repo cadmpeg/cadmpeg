@@ -26,6 +26,12 @@ pub(super) struct CurveEntry {
     pub(super) end_pt: Option<String>,
 }
 
+impl CurveEntry {
+    pub(super) fn operand(&self) -> Operand<Planar> {
+        Operand::Entity(self.entity_id.clone())
+    }
+}
+
 pub(super) struct SketchRefs<'a> {
     pub(super) controller_key: &'a str,
     pub(super) sketch_id: &'a SketchId,
@@ -45,7 +51,7 @@ fn curve_operand(
     obj: &serde_json::Map<String, Value>,
     key: &str,
 ) -> Option<CurveEntry> {
-    let cid = obj.get(key).and_then(ids::json_id_key)?;
+    let cid = ids::field_id_key(obj, key)?;
     refs.curves.get(&cid).cloned()
 }
 
@@ -54,35 +60,13 @@ fn point_operand(
     obj: &serde_json::Map<String, Value>,
     key: &str,
 ) -> Option<Operand<Planar>> {
-    let pid = obj.get(key).and_then(ids::json_id_key)?;
+    let pid = ids::field_id_key(obj, key)?;
     (refs.resolve_point)(&pid)
 }
 
 pub(super) fn native_kind(name: &str) -> cadmpeg_core::text::NonBlankString {
     cadmpeg_core::text::NonBlankString::new(name)
         .unwrap_or_else(|| cadmpeg_core::nonblank_const!("shapr3d:constraint-unknown"))
-}
-
-fn push_opt_curve(
-    refs: &SketchRefs<'_>,
-    obj: &serde_json::Map<String, Value>,
-    key: &str,
-    out: &mut Vec<Operand<Planar>>,
-) {
-    if let Some(entry) = curve_operand(refs, obj, key) {
-        out.push(Operand::Entity(entry.entity_id));
-    }
-}
-
-fn push_opt_point(
-    refs: &mut SketchRefs<'_>,
-    obj: &serde_json::Map<String, Value>,
-    key: &str,
-    out: &mut Vec<Operand<Planar>>,
-) {
-    if let Some(op) = point_operand(refs, obj, key) {
-        out.push(op);
-    }
 }
 
 pub(super) fn length_dim_from_m_f64(value_m: f64) -> Option<Dimension<Length>> {
@@ -114,14 +98,16 @@ fn angle_dim_from_rad(value: Option<&Value>) -> Option<Dimension<Angle>> {
         .and_then(angle_dim_from_rad_f64)
 }
 
+/// The constraint `key` of a sketch; `tag` names the source that numbers `key`.
 pub(super) fn make_constraint(
     controller_key: &str,
     sketch_id: &SketchId,
-    raw_id: &str,
+    tag: &str,
+    key: &str,
     relation: SketchRelation<Planar>,
     broken: bool,
 ) -> SketchConstraint<Planar> {
-    let mut source_settings: NativeOptions = BTreeMap::new();
+    let mut source_settings = NativeOptions::new();
     if broken {
         source_settings.insert(
             cadmpeg_ir::codec_name!("shapr3d:broken"),
@@ -131,11 +117,40 @@ pub(super) fn make_constraint(
     SketchConstraint {
         source_settings,
         ..SketchConstraint::new(
-            ids::constraint_id(controller_key, "k", raw_id),
+            ids::constraint_id(controller_key, tag, key),
             sketch_id.clone(),
             relation,
         )
     }
+}
+
+fn neutral(
+    refs: &SketchRefs<'_>,
+    raw_id: &str,
+    relation: SketchRelation<Planar>,
+) -> ConstraintOutcome {
+    ConstraintOutcome::Neutral(make_constraint(
+        refs.controller_key,
+        refs.sketch_id,
+        "k",
+        raw_id,
+        relation,
+        false,
+    ))
+}
+
+/// A neutral relation between two lines; `label` names it in the refusal.
+fn build_line_pair(
+    refs: &SketchRefs<'_>,
+    raw_id: &str,
+    [a, b]: [&CurveEntry; 2],
+    label: &str,
+    relation: impl FnOnce(Operand<Planar>, Operand<Planar>) -> SketchRelation<Planar>,
+) -> Result<ConstraintOutcome, String> {
+    if a.kind != CurveKind::Line || b.kind != CurveKind::Line {
+        return Err(format!("{label} constraint targets non-line curve"));
+    }
+    Ok(neutral(refs, raw_id, relation(a.operand(), b.operand())))
 }
 
 pub(super) fn build_radial(
@@ -147,17 +162,15 @@ pub(super) fn build_radial(
     if !matches!(curve.kind, CurveKind::Circle | CurveKind::Arc) {
         return Err("radius constraint targets non-radial curve".to_owned());
     }
-    Ok(ConstraintOutcome::Neutral(make_constraint(
-        refs.controller_key,
-        refs.sketch_id,
+    Ok(neutral(
+        refs,
         raw_id,
         SketchRelation::Radial {
             of: curve.entity_id.clone(),
             measure: RadialMeasure::Radius,
             value,
         },
-        false,
-    )))
+    ))
 }
 
 pub(super) fn build_distance_aligned(
@@ -167,9 +180,8 @@ pub(super) fn build_distance_aligned(
     b: Operand<Planar>,
     value: Dimension<Length>,
 ) -> ConstraintOutcome {
-    ConstraintOutcome::Neutral(make_constraint(
-        refs.controller_key,
-        refs.sketch_id,
+    neutral(
+        refs,
         raw_id,
         SketchRelation::Distance {
             a,
@@ -178,8 +190,7 @@ pub(super) fn build_distance_aligned(
             doubled: None,
             value,
         },
-        false,
-    ))
+    )
 }
 
 pub(super) fn build_point_on_curve(
@@ -188,16 +199,14 @@ pub(super) fn build_point_on_curve(
     point: Operand<Planar>,
     curve: &CurveEntry,
 ) -> ConstraintOutcome {
-    ConstraintOutcome::Neutral(make_constraint(
-        refs.controller_key,
-        refs.sketch_id,
+    neutral(
+        refs,
         raw_id,
         SketchRelation::Coincident {
             a: point,
-            b: Operand::Entity(curve.entity_id.clone()),
+            b: curve.operand(),
         },
-        false,
-    ))
+    )
 }
 
 pub(super) fn build_parallel(
@@ -206,19 +215,9 @@ pub(super) fn build_parallel(
     a: &CurveEntry,
     b: &CurveEntry,
 ) -> Result<ConstraintOutcome, String> {
-    if a.kind != CurveKind::Line || b.kind != CurveKind::Line {
-        return Err("parallel constraint targets non-line curve".to_owned());
-    }
-    Ok(ConstraintOutcome::Neutral(make_constraint(
-        refs.controller_key,
-        refs.sketch_id,
-        raw_id,
-        SketchRelation::Parallel {
-            a: Operand::Entity(a.entity_id.clone()),
-            b: Operand::Entity(b.entity_id.clone()),
-        },
-        false,
-    )))
+    build_line_pair(refs, raw_id, [a, b], "parallel", |a, b| {
+        SketchRelation::Parallel { a, b }
+    })
 }
 
 pub(super) fn build_perpendicular(
@@ -227,19 +226,9 @@ pub(super) fn build_perpendicular(
     a: &CurveEntry,
     b: &CurveEntry,
 ) -> Result<ConstraintOutcome, String> {
-    if a.kind != CurveKind::Line || b.kind != CurveKind::Line {
-        return Err("perpendicular constraint targets non-line curve".to_owned());
-    }
-    Ok(ConstraintOutcome::Neutral(make_constraint(
-        refs.controller_key,
-        refs.sketch_id,
-        raw_id,
-        SketchRelation::Perpendicular {
-            a: Operand::Entity(a.entity_id.clone()),
-            b: Operand::Entity(b.entity_id.clone()),
-        },
-        false,
-    )))
+    build_line_pair(refs, raw_id, [a, b], "perpendicular", |a, b| {
+        SketchRelation::Perpendicular { a, b }
+    })
 }
 
 pub(super) fn build_horizontal_vertical(
@@ -254,11 +243,11 @@ pub(super) fn build_horizontal_vertical(
     }
     let relation = match axis {
         0 => SketchRelation::Horizontal {
-            a: Operand::Entity(line.entity_id.clone()),
+            a: line.operand(),
             b: None,
         },
         1 => SketchRelation::Vertical {
-            a: Operand::Entity(line.entity_id.clone()),
+            a: line.operand(),
             b: None,
         },
         _ => {
@@ -266,20 +255,14 @@ pub(super) fn build_horizontal_vertical(
                 refs,
                 raw_id,
                 native_label,
-                vec![Operand::Entity(line.entity_id.clone())],
+                vec![line.operand()],
                 Vec::new(),
                 false,
                 format!("horizontal/vertical constraint with unrecognized axis {axis} kept native"),
             ));
         }
     };
-    Ok(ConstraintOutcome::Neutral(make_constraint(
-        refs.controller_key,
-        refs.sketch_id,
-        raw_id,
-        relation,
-        false,
-    )))
+    Ok(neutral(refs, raw_id, relation))
 }
 
 pub(super) fn build_midpoint(
@@ -297,22 +280,20 @@ pub(super) fn build_midpoint(
             refs,
             raw_id,
             native_label,
-            vec![Operand::Entity(line.entity_id.clone()), point],
+            vec![line.operand(), point],
             Vec::new(),
             false,
             "midpoint constraint referencing origin kept native".to_owned(),
         ));
     };
-    Ok(ConstraintOutcome::Neutral(make_constraint(
-        refs.controller_key,
-        refs.sketch_id,
+    Ok(neutral(
+        refs,
         raw_id,
         SketchRelation::Midpoint {
             point: point_id,
-            of: Operand::Entity(line.entity_id.clone()),
+            of: line.operand(),
         },
-        false,
-    )))
+    ))
 }
 
 pub(super) fn build_equal_lines(
@@ -321,21 +302,11 @@ pub(super) fn build_equal_lines(
     a: &CurveEntry,
     b: &CurveEntry,
 ) -> Result<ConstraintOutcome, String> {
-    if a.kind != CurveKind::Line || b.kind != CurveKind::Line {
-        return Err("equal-length constraint targets non-line curve".to_owned());
-    }
-    Ok(ConstraintOutcome::Neutral(make_constraint(
-        refs.controller_key,
-        refs.sketch_id,
-        raw_id,
+    build_line_pair(refs, raw_id, [a, b], "equal-length", |a, b| {
         SketchRelation::Equal {
-            members: vec![
-                Operand::Entity(a.entity_id.clone()),
-                Operand::Entity(b.entity_id.clone()),
-            ],
-        },
-        false,
-    )))
+            members: vec![a, b],
+        }
+    })
 }
 
 pub(super) fn build_angle_lines(
@@ -352,32 +323,24 @@ pub(super) fn build_angle_lines(
             refs,
             raw_id,
             native_label,
-            vec![
-                Operand::Entity(a.entity_id.clone()),
-                Operand::Entity(b.entity_id.clone()),
-            ],
+            vec![a.operand(), b.operand()],
             vec![ScalarDimension::Angle(value)],
             false,
             "angle constraint on non-line curve kept native".to_owned(),
         );
     }
-    ConstraintOutcome::Neutral(make_constraint(
-        refs.controller_key,
-        refs.sketch_id,
+    neutral(
+        refs,
         raw_id,
         SketchRelation::Angle {
-            between: AngleOperands::Between([
-                Operand::Entity(a.entity_id.clone()),
-                Operand::Entity(b.entity_id.clone()),
-            ]),
+            between: AngleOperands::Between([a.operand(), b.operand()]),
             sector: Some(AngleSector::Directed {
                 second_reversed,
                 clockwise: false,
             }),
             value,
         },
-        false,
-    ))
+    )
 }
 
 pub(super) fn build_tangent(
@@ -387,17 +350,15 @@ pub(super) fn build_tangent(
     b: &CurveEntry,
     contact: Option<Contact<Planar>>,
 ) -> ConstraintOutcome {
-    ConstraintOutcome::Neutral(make_constraint(
-        refs.controller_key,
-        refs.sketch_id,
+    neutral(
+        refs,
         raw_id,
         SketchRelation::Tangent {
-            a: Operand::Entity(a.entity_id.clone()),
-            b: Operand::Entity(b.entity_id.clone()),
+            a: a.operand(),
+            b: b.operand(),
             contact,
         },
-        false,
-    ))
+    )
 }
 
 pub(super) fn build_native_simple(
@@ -412,6 +373,7 @@ pub(super) fn build_native_simple(
     let constraint = make_constraint(
         refs.controller_key,
         refs.sketch_id,
+        "k",
         raw_id,
         SketchRelation::Native {
             kind: native_kind(label),
@@ -421,6 +383,10 @@ pub(super) fn build_native_simple(
         broken,
     );
     ConstraintOutcome::Native(constraint, reason)
+}
+
+fn array_members(value: Option<&Value>) -> impl Iterator<Item = &Value> {
+    value.and_then(Value::as_array).into_iter().flatten()
 }
 
 fn build_native(
@@ -436,51 +402,23 @@ fn build_native(
         "curve", "circle", "arc", "ellipse", "line", "curve1", "curve2", "line1", "line2", "axis",
         "arc1", "arc2", "circle1", "circle2",
     ] {
-        push_opt_curve(refs, obj, key, &mut operands);
+        operands.extend(curve_operand(refs, obj, key).map(|curve| curve.operand()));
     }
     for key in ["point", "point1", "point2"] {
-        push_opt_point(refs, obj, key, &mut operands);
+        operands.extend(point_operand(refs, obj, key));
     }
-    if let Some(pairing) = obj.get("offsetPairing").and_then(Value::as_array) {
-        for pair in pairing {
-            if let Some(pobj) = pair.as_object() {
-                push_opt_curve(refs, pobj, "parent", &mut operands);
-                push_opt_curve(refs, pobj, "offset", &mut operands);
-            }
+    for pair in array_members(obj.get("offsetPairing")).filter_map(Value::as_object) {
+        for key in ["parent", "offset"] {
+            operands.extend(curve_operand(refs, pair, key).map(|curve| curve.operand()));
         }
     }
-    if let Some(elements) = obj.get("elements").and_then(Value::as_array) {
-        for elem in elements {
-            if let Some(pairs) = elem.get("curvePairs").and_then(Value::as_array) {
-                for pair in pairs {
-                    if let Some(arr) = pair.as_array() {
-                        for item in arr {
-                            if let Some(cid) = ids::json_id_key(item) {
-                                if let Some(entry) = refs.curves.get(&cid) {
-                                    operands.push(Operand::Entity(entry.entity_id.clone()));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if let Some(pairs) = obj.get("seedToCopyPairs").and_then(Value::as_array) {
-        for elem in pairs {
-            if let Some(cpairs) = elem.get("curvePairs").and_then(Value::as_array) {
-                for pair in cpairs {
-                    if let Some(arr) = pair.as_array() {
-                        for item in arr {
-                            if let Some(cid) = ids::json_id_key(item) {
-                                if let Some(entry) = refs.curves.get(&cid) {
-                                    operands.push(Operand::Entity(entry.entity_id.clone()));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    for list in ["elements", "seedToCopyPairs"] {
+        for curve in array_members(obj.get(list))
+            .flat_map(|element| array_members(element.get("curvePairs")))
+            .flat_map(|pair| array_members(Some(pair)))
+        {
+            let entry = ids::json_id_key(curve).and_then(|key| refs.curves.get(&key));
+            operands.extend(entry.map(CurveEntry::operand));
         }
     }
     let mut values = Vec::new();
@@ -530,8 +468,8 @@ fn resolve_tangent_contact(
         return None;
     }
     if let (Some(sp1), Some(sp2)) = (
-        obj.get("sharedPoint1").and_then(ids::json_id_key),
-        obj.get("sharedPoint2").and_then(ids::json_id_key),
+        ids::field_id_key(obj, "sharedPoint1"),
+        ids::field_id_key(obj, "sharedPoint2"),
     ) {
         if is_endpoint_key(c1, &sp1) && is_endpoint_key(c2, &sp2) {
             if let (Some(Operand::Entity(p1)), Some(Operand::Entity(p2))) =
@@ -654,7 +592,7 @@ pub(super) fn decode_constraint_row(
                 refs,
                 raw_id,
                 point,
-                Operand::Entity(line.entity_id),
+                line.operand(),
                 value,
             ))
         }
@@ -748,8 +686,8 @@ pub(super) fn decode_constraint_row(
             Ok(build_distance_aligned(
                 refs,
                 raw_id,
-                Operand::Entity(a.entity_id),
-                Operand::Entity(b.entity_id),
+                a.operand(),
+                b.operand(),
                 value,
             ))
         }
@@ -763,17 +701,15 @@ pub(super) fn decode_constraint_row(
             }
             let value = angle_dim_from_rad(obj.get("angle"))
                 .ok_or_else(|| "type 17 arc sweep lacks finite angle".to_owned())?;
-            Ok(ConstraintOutcome::Neutral(make_constraint(
-                refs.controller_key,
-                refs.sketch_id,
+            Ok(neutral(
+                refs,
                 raw_id,
                 SketchRelation::Angle {
                     between: AngleOperands::Sweep(arc.entity_id),
                     sector: None,
                     value,
                 },
-                false,
-            )))
+            ))
         }
         _ => Ok(build_native(
             refs,
@@ -784,59 +720,6 @@ pub(super) fn decode_constraint_row(
             format!("constraint type {ctype} kept native"),
         )),
     }
-}
-
-pub(super) fn coincidence_constraint(
-    controller_key: &str,
-    sketch_id: &SketchId,
-    group_idx: usize,
-    pair_idx: usize,
-    a: Operand<Planar>,
-    b: Operand<Planar>,
-) -> SketchConstraint<Planar> {
-    SketchConstraint::new(
-        ids::constraint_id(controller_key, "cpp", &format!("{group_idx}-{pair_idx}")),
-        sketch_id.clone(),
-        SketchRelation::Coincident { a, b },
-    )
-}
-
-pub(super) fn broken_coincidence_constraint(
-    controller_key: &str,
-    sketch_id: &SketchId,
-    group_idx: usize,
-    operands: Vec<Operand<Planar>>,
-) -> SketchConstraint<Planar> {
-    let mut source_settings: NativeOptions = BTreeMap::new();
-    source_settings.insert(
-        cadmpeg_ir::codec_name!("shapr3d:broken"),
-        NativeOption::Bool(Dimension::Literal(true)),
-    );
-    SketchConstraint {
-        source_settings,
-        ..SketchConstraint::new(
-            ids::constraint_id(controller_key, "cppb", &group_idx.to_string()),
-            sketch_id.clone(),
-            SketchRelation::Native {
-                kind: cadmpeg_core::nonblank_const!("shapr3d:coincidence-group"),
-                operands,
-                values: Vec::new(),
-            },
-        )
-    }
-}
-
-pub(super) fn fixed_point_constraint(
-    controller_key: &str,
-    sketch_id: &SketchId,
-    point_key: &str,
-    operand: Operand<Planar>,
-) -> SketchConstraint<Planar> {
-    SketchConstraint::new(
-        ids::constraint_id(controller_key, "lock", point_key),
-        sketch_id.clone(),
-        SketchRelation::Fixed { of: operand },
-    )
 }
 
 pub(super) fn origin_operand() -> Operand<Planar> {

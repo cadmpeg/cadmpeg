@@ -45,22 +45,9 @@ pub(super) fn configurations(
     scope: &ProductDefinitionId,
     losses: &mut Vec<LossNote>,
 ) -> Result<Configurations, CodecError> {
-    let native = histories
-        .iter()
-        .flat_map(|history| &history.configurations)
-        .collect::<Vec<_>>();
-    let selectors = native
-        .iter()
-        .map(|configuration| {
-            (
-                Some(configuration.name.as_str()),
-                configuration.partition_index(),
-            )
-        })
-        .collect::<Vec<_>>();
-    let Some(active) = crate::container::active_configuration_position(source, &selectors) else {
+    let Some((native, active)) = native_with_active(histories, source) else {
         let mut named = NamedCount::default();
-        for configuration in &native {
+        for configuration in histories.iter().flat_map(|history| &history.configurations) {
             named.push(neutral_configuration_id(&configuration.id)?.as_str());
         }
         if !named.is_empty() {

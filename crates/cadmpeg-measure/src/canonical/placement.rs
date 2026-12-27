@@ -100,28 +100,32 @@ impl Placement {
     }
 
     #[inline]
-    pub(crate) fn point(&self, point: Point3) -> Point3 {
-        if self.class == PlacementClass::Identity && point.is_finite() {
-            return Point3::new(point.x + 0.0, point.y + 0.0, point.z + 0.0);
+    fn apply<const TRANSLATE: bool>(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
+        if self.class == PlacementClass::Identity && x.is_finite() && y.is_finite() && z.is_finite()
+        {
+            return [x + 0.0, y + 0.0, z + 0.0];
         }
         let rows = self.transform.affine_rows();
-        let [x, y, z] = std::array::from_fn(|row| {
+        std::array::from_fn(|row| {
             let r = rows[row];
-            r[0] * point.x + r[1] * point.y + r[2] * point.z + r[3]
-        });
+            let linear = r[0] * x + r[1] * y + r[2] * z;
+            if TRANSLATE {
+                linear + r[3]
+            } else {
+                linear
+            }
+        })
+    }
+
+    #[inline]
+    pub(crate) fn point(&self, point: Point3) -> Point3 {
+        let [x, y, z] = self.apply::<true>([point.x, point.y, point.z]);
         Point3::new(x, y, z)
     }
 
     #[inline]
     pub(crate) fn vector(&self, vector: Vector3) -> Vector3 {
-        if self.class == PlacementClass::Identity && vector.is_finite() {
-            return Vector3::new(vector.x + 0.0, vector.y + 0.0, vector.z + 0.0);
-        }
-        let rows = self.transform.affine_rows();
-        let [x, y, z] = std::array::from_fn(|row| {
-            let r = rows[row];
-            r[0] * vector.x + r[1] * vector.y + r[2] * vector.z
-        });
+        let [x, y, z] = self.apply::<false>([vector.x, vector.y, vector.z]);
         Vector3::new(x, y, z)
     }
 

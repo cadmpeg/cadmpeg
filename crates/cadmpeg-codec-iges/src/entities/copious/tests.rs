@@ -180,8 +180,8 @@ fn decode_closes_form_63_with_the_global_minimum_resolution() {
                 result.ir().geometry.edges[0].ends.as_ref().unwrap().end
             );
             assert!(result.report().losses.is_empty());
-            let validation =
-                cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+            let validation = cadmpeg_check::validate::validate_neutral(result.ir())
+                .expect("validate the neutral model");
             assert!(validation.is_ok(), "{:#?}", validation.findings);
         } else {
             assert!(result.report().losses.iter().any(|loss| {

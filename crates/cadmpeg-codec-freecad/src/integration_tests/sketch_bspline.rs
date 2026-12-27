@@ -9,11 +9,8 @@ use cadmpeg_ir::topology::{EdgeCarrier, LoopBoundary};
 use cadmpeg_ir::{Codec, DecodeOptions};
 use cadmpeg_measure::test_support::round_trip::measured;
 
-use crate::{
-    brep::{Tables, TextShapeKind, TextSurface, TextTShapeGeometry},
-    test_support::test_archive::assert_valid_document,
-    FcstdCodec,
-};
+use crate::{test_support::test_archive::assert_valid_document, FcstdCodec};
+use cadmpeg_brep::{Tables, TextShapeKind, TextSurface, TextTShapeGeometry};
 
 const POINT_TOLERANCE: f64 = 1.0e-12;
 const VOLUME_TOLERANCE: f64 = 0.01;
@@ -364,7 +361,7 @@ fn assert_recipe_pad_topology(ir: &cadmpeg_ir::CadIr, periodic: bool, height: f6
         .iter()
         .find(|payload| payload.property == pad_shape_property.id)
         .unwrap_or_else(|| panic!("{label}: Pad.Shape BREP"));
-    let tables = Tables::from_payload(source_shape).unwrap();
+    let tables = Tables::from_shape(&source_shape.payload).unwrap();
 
     for (kind, expected_count) in [
         (TextShapeKind::Vertex, 1),

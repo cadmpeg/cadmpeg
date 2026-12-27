@@ -3,6 +3,7 @@
 
 use std::io::Cursor;
 
+use cadmpeg_check::validate::validate_neutral;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -12,7 +13,6 @@ use cadmpeg_ir::design::ops::sketch::{
     Operand, PlanarCurve, RadialMeasure, SketchPlane, SketchRelation,
 };
 use cadmpeg_ir::design::selection::PrincipalEntity;
-use cadmpeg_ir::validate_neutral;
 
 use crate::loss::Shapr3dLossCode;
 use crate::test_support::{sqlite_db_with_options, zip_archive, Field, TableData};
@@ -918,6 +918,43 @@ fn decodes_legacy_typed_curves_and_construction_geometry() {
         .losses
         .iter()
         .any(|l| Shapr3dLossCode::SketchRowUnreadable.matches(l)));
+}
+
+#[test]
+fn a_legacy_spline_whose_data_is_no_text_is_reported() {
+    let decoded = decode_tables(&[
+        TableData {
+            name: "SketchControllers",
+            sql: CTRL_SQL,
+            without_rowid: false,
+            rows: vec![controller_row(1, Field::Blob(b"sk1"), "Legacy", 0, 0.0)],
+        },
+        TableData {
+            name: "SketchCurves",
+            sql:
+                "CREATE TABLE SketchCurves(CurveID BLOB PRIMARY KEY, SketchID BLOB, CurveType INT)",
+            without_rowid: false,
+            rows: vec![(
+                1,
+                vec![Field::Blob(b"s1"), Field::Blob(b"sk1"), Field::Int(3)],
+            )],
+        },
+        TableData {
+            name: "SketchSplines",
+            sql: "CREATE TABLE SketchSplines(SplineID BLOB PRIMARY KEY, SplineData BLOB)",
+            without_rowid: false,
+            rows: vec![(1, vec![Field::Blob(b"s1"), Field::Int(7)])],
+        },
+    ]);
+    let losses = &decoded.report().losses;
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| Shapr3dLossCode::SketchCurveUnsupported.matches(loss))
+            .count(),
+        1,
+        "{losses:?}"
+    );
 }
 
 #[test]

@@ -199,7 +199,9 @@ fn body_member_picks_resolve_in_pad_state_across_versions() {
                             ),
                         );
                     }
-                    let findings = cadmpeg_ir::validate_neutral(&invalid).unwrap().findings;
+                    let findings = cadmpeg_check::validate::validate_neutral(&invalid)
+                        .unwrap()
+                        .findings;
                     assert!(findings.iter().any(|finding| {
                         finding.entity.as_deref() == Some(feature.id.as_str())
                             && matches!(

@@ -40,7 +40,7 @@ mod tests {
         for format in Format::all() {
             let encoder = build_encoder(format);
             let expected = match encoder.id().as_str() {
-                "step" | "iges" | "rhino" | "xt" | "stl" | "obj" | "3mf" | "ply" | "off" => {
+                "step" | "iges" | "rhino" | "xt" | "brep" | "stl" | "obj" | "3mf" | "ply" | "off" => {
                     DecodeDemand::at(DecodeDepth::Geometry)
                 }
                 "cadir" => DecodeDemand::everything(),
@@ -61,7 +61,7 @@ mod tests {
         for format in Format::all() {
             let encoder = build_encoder(format);
             let expected = match encoder.id().as_str() {
-                "step" | "iges" | "rhino" | "xt" | "usd" | "stl" | "obj" | "3mf" | "ply"
+                "step" | "iges" | "rhino" | "xt" | "usd" | "brep" | "stl" | "obj" | "3mf" | "ply"
                 | "off" => EditSupport::EvaluatedOnly,
                 "f3d" | "sldprt" | "fcstd" => EditSupport::UnverifiedHistory,
                 "cadir" | "solidcraft" => EditSupport::VerifiedHistory,

@@ -28,13 +28,7 @@ pub(crate) fn enrich(
     data: &BTreeMap<String, View<'_>>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
-    let mut by_owner = std::collections::HashMap::<_, Vec<_>>::new();
-    for property in properties {
-        by_owner
-            .entry(property.owner.as_str())
-            .or_default()
-            .push(property);
-    }
+    let by_owner = crate::native::properties_by_owner(properties);
     for drawing in &mut model.drawings {
         let Some(owner) = drawing
             .native_ref
@@ -46,8 +40,8 @@ pub(crate) fn enrich(
         let owned = by_owner.get(owner.as_str()).map_or(&[][..], Vec::as_slice);
         if let DrawingDefinition::Template(template) = &mut drawing.definition {
             let mut fields = Vec::new();
-            if let Some(property) =
-                super::typed_property(owned, "EditableTexts", "App::PropertyMap")?
+            if let Some(property) = super::stored_property(owned, "EditableTexts")
+                .filter(|property| property.type_name == "App::PropertyMap")
             {
                 let xml = ctx.parse_xml(property.xml.text(), "drawing title block")?;
                 let mut names = BTreeSet::new();
@@ -72,8 +66,8 @@ pub(crate) fn enrich(
                 }
             }
             template.fields = fields;
-            let carrier = super::sole_named_property("drawing", owned, "PageResult")?
-                .or(super::sole_named_property("drawing", owned, "Template")?);
+            let carrier = super::stored_property(owned, "PageResult")
+                .or(super::stored_property(owned, "Template"));
             if let Some(property) = carrier {
                 let size = if let [name] = property.side_entries() {
                     if let Some(bytes) = data.get(name.as_str()) {

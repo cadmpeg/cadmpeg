@@ -15,6 +15,7 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use super::origin_proxy;
 use super::{constraint_id, MemberOutcome, PointKind, RelationCtx};
 use crate::counted_span;
+use crate::dimension::diameter as diameter_of;
 use crate::layout::{sketch_dim_header, sketch_dim_operand};
 use crate::proxy::PROXY_CLASS;
 use crate::psm::Object;
@@ -239,13 +240,23 @@ fn project_linear(
             rctx.sketch.user_object,
             &rctx.sketch.frame,
             proxy_op.entity,
-        ) {
+        )
+        .or_else(|| {
+            origin_proxy::resolve_projected_line(
+                rctx.cluster,
+                rctx.types,
+                &rctx.sketch.frame,
+                proxy_op.entity,
+            )
+        }) {
             if let Some((curve_id, PlanarCurve::Line { start, end })) =
                 rctx.sketch.curves.get(&curve_op.entity)
             {
                 let (p0, p1) = (start.get(), end.get());
                 if line.line_parallel((p0.u, p0.v), (p1.u, p1.v))
-                    && (line.signed_distance((p0.u, p0.v)).abs() - v_mm).abs() <= EPS_DIM_MM
+                    && [p0, p1].iter().all(|p| {
+                        (line.signed_distance((p.u, p.v)).abs() - v_mm).abs() <= EPS_DIM_MM
+                    })
                 {
                     let curve_operand = Operand::Entity(curve_id.clone());
                     let (a, b) = if proxy_first {
@@ -309,7 +320,13 @@ fn project_linear(
         return Ok(MemberOutcome::Unread("operand not in sketch"));
     };
     if let (Some(l0), Some(l1)) = (saved_line(c0), saved_line(c1)) {
-        if l0.sine(l1) <= EPS_PARALLEL && (l0.distance(l1.through) - v_mm).abs() <= EPS_DIM_MM {
+        let at_distance = |from: Straight, line: Straight| {
+            line.end()
+                .into_iter()
+                .chain([line.through])
+                .all(|point| (from.distance(point) - v_mm).abs() <= EPS_DIM_MM)
+        };
+        if l0.sine(l1) <= EPS_PARALLEL && at_distance(l0, l1) && at_distance(l1, l0) {
             let relation = SketchRelation::Distance {
                 a: Operand::Entity(id0.clone()),
                 b: Operand::Entity(id1.clone()),
@@ -421,21 +438,16 @@ fn project_radial(
     };
     let id = id.clone();
     let (measure, target_mm) = if diameter {
-        let diam_mm =
-            if let Some((tail, _)) = crate::dimension::parse_jdim_tail(rctx.ctx, object.bytes) {
-                if !tail.is_finite() || tail <= 0.0 {
-                    return Ok(MemberOutcome::Unread("invalid dimension value"));
-                }
-                tail * MM_PER_M
-            } else {
-                let stored_mm = dim.value * MM_PER_M;
-                if (stored_mm - radius).abs() > EPS_DIM_MM {
-                    return Ok(MemberOutcome::Disagrees(
-                        "stored diameter disagrees with circle radius",
-                    ));
-                }
-                2.0 * stored_mm
-            };
+        let tail = crate::dimension::parse_jdim_tail(rctx.ctx, object.bytes).map(|(tail, _)| tail);
+        if tail.is_some_and(|tail| tail <= 0.0) {
+            return Ok(MemberOutcome::Unread("invalid dimension value"));
+        }
+        let circle = 2.0 * radius / MM_PER_M;
+        let Some((stated, _)) = diameter_of(object.bytes, Some(dim.value), tail, Some(circle))
+        else {
+            return Ok(MemberOutcome::Unread("unexpected record length"));
+        };
+        let diam_mm = stated * MM_PER_M;
         if (diam_mm - 2.0 * radius).abs() > EPS_DIM_MM {
             return Ok(MemberOutcome::Disagrees(
                 "stored diameter disagrees with circle radius",

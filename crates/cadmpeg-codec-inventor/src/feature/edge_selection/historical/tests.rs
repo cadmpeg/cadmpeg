@@ -745,3 +745,43 @@ fn two_selectors_of_one_source_index_keep_the_edge_of_their_own_item() {
     }
     assert_eq!(edges.len(), 2);
 }
+
+#[test]
+fn direct_selector_accepts_up_to_cap_generators_and_refuses_beyond_or_invalid() {
+    for count in [6_u32, 24, 32] {
+        let generators: Vec<u32> = (1..=count).map(|i| 100 + i).collect();
+        let bytes = selector_bytes(&generators, &[], 29);
+        let selector = parse(View::over_retained(&bytes), 29)
+            .expect("framed")
+            .expect("selector with up to 32 generators");
+        assert_eq!(selector.generators, generators);
+        let edges = selected(
+            &crate::native::test_ctx(),
+            &records(44, &generators),
+            &[selector],
+            44,
+        )
+        .expect("no resource refusal");
+        assert_eq!(edges[&SELECTED].owner, 1);
+    }
+    let over: Vec<u32> = (1..=33).map(|i| 100 + i).collect();
+    assert!(
+        parse(View::over_retained(&selector_bytes(&over, &[], 29)), 29)
+            .expect("framed refusal")
+            .is_none()
+    );
+    let mut dup: Vec<u32> = (1..=6).map(|i| 100 + i).collect();
+    dup[5] = dup[0];
+    assert!(
+        parse(View::over_retained(&selector_bytes(&dup, &[], 29)), 29)
+            .expect("framed refusal")
+            .is_none()
+    );
+    let mut zero: Vec<u32> = (1..=6).map(|i| 100 + i).collect();
+    zero[3] = 0;
+    assert!(
+        parse(View::over_retained(&selector_bytes(&zero, &[], 29)), 29)
+            .expect("framed refusal")
+            .is_none()
+    );
+}

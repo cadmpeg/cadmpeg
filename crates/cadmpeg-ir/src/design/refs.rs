@@ -140,6 +140,14 @@ pub enum ConfigurationRef {
     Named(NonBlankString),
 }
 
+impl ConfigurationRef {
+    /// Whether this reference names a local configuration of the document.
+    #[must_use]
+    pub(crate) const fn is_local(&self) -> bool {
+        matches!(self, Self::Local(_))
+    }
+}
+
 /// A member of a design container: a feature or a nested container.
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, cadmpeg_derive::DeserializeTagged,

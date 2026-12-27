@@ -1,16 +1,100 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Framed operation-state counter rows.
+//! Framed operation-state counter rows and trailing `05..4e` row tables.
 
+use super::compact::CompactIndexAtom;
 use super::discriminators::OperationStateCounterKind;
-use super::state_index::StateIndexToken;
+use super::state_index::{read_framed_row, StateIndexToken};
+
+pub(super) const COUNTER_WINDOW: usize = 12;
+
+pub(super) fn read_counter_row(
+    bytes: &[u8],
+    at: usize,
+    base: usize,
+) -> Option<(StateCounter<usize>, usize)> {
+    let mut width = 0;
+    let (offset, (kind, object, introduced, modified)) =
+        read_framed_row(bytes, at, base, 0x05, 0x4e, |tail, cursor| {
+            let kind = OperationStateCounterKind::try_from(*tail.get(*cursor)?).ok()?;
+            *cursor += 1;
+            let object = StateIndexToken::read_at(tail, *cursor)?;
+            *cursor += object.raw().len();
+            let introduced = CompactIndexAtom::read(tail.get(*cursor..)?)?;
+            *cursor += usize::from(introduced.byte_len());
+            let modified = CompactIndexAtom::read(tail.get(*cursor..)?)?;
+            *cursor += usize::from(modified.byte_len());
+            width = *cursor + 1;
+            Some((
+                kind,
+                object,
+                u16::try_from(introduced.value()).ok()?,
+                u16::try_from(modified.value()).ok()?,
+            ))
+        })?;
+    Some((
+        StateCounter {
+            offset,
+            kind,
+            object,
+            introduced,
+            modified,
+        },
+        width,
+    ))
+}
+
+pub(super) fn read_trailing_row_table<Row, const WINDOW: usize>(
+    bytes: &[u8],
+    read_row: impl Fn(&[u8], usize) -> Option<(Row, usize)>,
+    valid_end: impl Fn(usize) -> bool,
+) -> Option<Vec<Row>> {
+    #[derive(Clone, Copy)]
+    struct Run {
+        rows: usize,
+        end: usize,
+    }
+
+    let mut runs = [None::<Run>; WINDOW];
+    let mut best: Option<(usize, Run)> = None;
+    for at in (0..bytes.len()).rev() {
+        let run = read_row(bytes, at).and_then(|(_, width)| {
+            let end = at + width;
+            if let Some(next) = runs[end % runs.len()] {
+                Some(Run {
+                    rows: next.rows + 1,
+                    end: next.end,
+                })
+            } else if valid_end(end) {
+                Some(Run { rows: 1, end })
+            } else {
+                None
+            }
+        });
+        runs[at % runs.len()] = run;
+        if let Some(run) = run {
+            if run.rows >= 2 && best.is_none_or(|(_, longest)| run.rows >= longest.rows) {
+                best = Some((at, run));
+            }
+        }
+    }
+    let (start, Run { end, rows: count }) = best?;
+    let mut rows = Vec::with_capacity(count);
+    let mut cursor = start;
+    while cursor < end {
+        let (row, width) = read_row(bytes, cursor)?;
+        cursor = cursor.checked_add(width)?;
+        rows.push(row);
+    }
+    (cursor == end).then_some(rows)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct StateCounter<O = u64> {
     offset: O,
     kind: OperationStateCounterKind,
     object: StateIndexToken,
-    introduced: u8,
-    modified: u8,
+    introduced: u16,
+    modified: u16,
 }
 
 impl<O: Copy> StateCounter<O> {
@@ -23,42 +107,15 @@ impl<O: Copy> StateCounter<O> {
     pub(crate) fn object(self) -> StateIndexToken {
         self.object
     }
-    pub(crate) fn introduced(self) -> u8 {
+    pub(crate) fn introduced(self) -> u16 {
         self.introduced
     }
-    pub(crate) fn modified(self) -> u8 {
+    pub(crate) fn modified(self) -> u16 {
         self.modified
-    }
-    fn byte_len(self) -> usize {
-        5 + self.object.raw().len()
     }
 }
 
 impl StateCounter<usize> {
-    fn read(bytes: &[u8], at: usize, base: usize) -> Option<Self> {
-        let tail = bytes.get(at..)?;
-        if tail.first() != Some(&0x05) {
-            return None;
-        }
-        let kind = OperationStateCounterKind::try_from(*tail.get(1)?).ok()?;
-        let object = StateIndexToken::read_at(tail, 2)?;
-        let state_at = 2 + object.raw().len();
-        let introduced = *tail.get(state_at)?;
-        let modified = *tail.get(state_at + 1)?;
-        if tail.get(state_at + 2) != Some(&0x4e) {
-            return None;
-        }
-        let offset = base.checked_add(at)?;
-        offset.checked_add(state_at + 3)?;
-        Some(Self {
-            offset,
-            kind,
-            object,
-            introduced,
-            modified,
-        })
-    }
-
     pub(crate) fn into_absolute(self, base: u64) -> Option<StateCounter> {
         StateCounter::new(
             base.checked_add(u64::try_from(self.offset).ok()?)?,
@@ -71,16 +128,30 @@ impl StateCounter<usize> {
     }
 }
 
+fn compact_u15_len(value: u16) -> Result<u64, &'static str> {
+    match value {
+        0..=0x7f => Ok(1),
+        0x80..=0x7eff => Ok(2),
+        _ => Err("state counter timestamp exceeds compact u15 range"),
+    }
+}
+
 impl StateCounter {
     pub(crate) fn new(
         offset: u64,
         kind: OperationStateCounterKind,
         object: StateIndexToken,
-        introduced: u8,
-        modified: u8,
+        introduced: u16,
+        modified: u16,
     ) -> Result<Self, &'static str> {
+        let introduced_len = compact_u15_len(introduced)?;
+        let modified_len = compact_u15_len(modified)?;
         offset
-            .checked_add(5 + cadmpeg_core::decode::u64_from_index(object.raw().len()))
+            .checked_add(
+                3 + cadmpeg_core::decode::u64_from_index(object.raw().len())
+                    + introduced_len
+                    + modified_len,
+            )
             .ok_or("source_offset: counter row extent overflows")?;
         Ok(Self {
             offset,
@@ -115,50 +186,15 @@ impl StateCounterMap {
         // resource-cap: MAX_COUNTER_TAIL_BYTES = 1
         const MAX_COUNTER_TAIL_BYTES: usize = 64;
 
-        const WIDEST_ROW: usize = 8;
-
-        #[derive(Clone, Copy)]
-        struct Run {
-            rows: usize,
-            end: usize,
-        }
-
-        let mut runs = [None::<Run>; WIDEST_ROW + 1];
-        let mut best: Option<(usize, Run)> = None;
-        for at in (0..bytes.len()).rev() {
-            let run = StateCounter::read(bytes, at, base_offset).map(|row| {
-                let end = at + row.byte_len();
-                runs[end % runs.len()].map_or(Run { rows: 1, end }, |next| Run {
-                    rows: next.rows + 1,
-                    end: next.end,
-                })
-            });
-            runs[at % runs.len()] = run;
-            let Some(run) = run else {
-                continue;
-            };
-            if run.rows >= 2
-                && bytes.len() - run.end <= MAX_COUNTER_TAIL_BYTES
-                && best.is_none_or(|(_, longest)| run.rows >= longest.rows)
-            {
-                best = Some((at, run));
-            }
-        }
-        let (start, Run { end, .. }) = best?;
-        let first = StateCounter::read(bytes, start, base_offset)?;
-        let second_at = start.checked_add(first.byte_len())?;
-        let second = StateCounter::read(bytes, second_at, base_offset)?;
-        let mut rest = Vec::new();
-        let mut cursor = second_at.checked_add(second.byte_len())?;
-        while cursor < end {
-            let row = StateCounter::read(bytes, cursor, base_offset)?;
-            let next = cursor.checked_add(row.byte_len())?;
-            cursor = next;
-            rest.push(row);
-        }
-        (cursor == end).then_some(Self {
-            first: [first, second],
-            rest,
+        let mut rows = read_trailing_row_table::<_, COUNTER_WINDOW>(
+            bytes,
+            |slice, at| read_counter_row(slice, at, base_offset),
+            |end| bytes.len() - end <= MAX_COUNTER_TAIL_BYTES,
+        )?
+        .into_iter();
+        Some(Self {
+            first: [rows.next()?, rows.next()?],
+            rest: rows.collect(),
         })
     }
 }
@@ -190,13 +226,41 @@ mod tests {
         );
         assert_eq!(
             rows(&[
-                0x05, 0x02, 0x90, 0x4e, 0x04, 0x01, 0x90, 0x4e, 0x05, 0x01, 0x90, 0x4e, 0x05, 0x01,
-                0x90, 0x4e, 0x05, 0x01, 0x90, 0x4e, 0x06, 0x01, 0x90, 0x4e,
+                0x05, 0x02, 0x90, 0x4e, 0x04, 0x01, 0x80, 0x90, 0x4e, 0x05, 0x01, 0x90, 0x4e, 0x05,
+                0x01, 0x80, 0x90, 0x4e, 0x05, 0x01, 0x90, 0x4e, 0x06, 0x01, 0x80, 0x90, 0x4e,
             ]),
             [
                 (0, 0x4e04, 1, 0x90),
-                (8, 0x4e05, 1, 0x90),
-                (16, 0x4e06, 1, 0x90)
+                (9, 0x4e05, 1, 0x90),
+                (18, 0x4e06, 1, 0x90)
+            ]
+        );
+    }
+
+    #[test]
+    fn state_counter_map_reads_wide_oids_and_two_byte_timestamps() {
+        let bytes = [
+            0x05, 0x02, 0x81, 0x23, 0x81, 0x05, 0x10, 0x4e, 0x05, 0x01, 0xc1, 0x02, 0x03, 0x04,
+            0x80, 0x80, 0x80, 0x81, 0x4e,
+        ];
+        let rows = crate::om::state_counter::StateCounterMap::read(&bytes, 0)
+            .expect("counter map with 4-byte oid and 2-byte timestamps")
+            .into_rows()
+            .map(|row| {
+                (
+                    row.offset(),
+                    u8::from(row.kind()),
+                    row.object().value(),
+                    row.introduced(),
+                    row.modified(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            rows,
+            [
+                (0, 2, 0x0123, 0x0105, 0x10),
+                (8, 1, 0x0102_0304, 0x80, 0x81)
             ]
         );
     }

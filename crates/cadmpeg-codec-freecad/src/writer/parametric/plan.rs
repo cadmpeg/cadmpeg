@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -134,6 +135,9 @@ fn history<'a>(
                         "cached value",
                     ),
                     (parameter.unit.is_some(), "separate unit declaration"),
+                    (parameter.tolerance.is_some(), "tolerance"),
+                    (parameter.display.is_some(), "display override"),
+                    (!parameter.native_options.is_empty(), "native options"),
                     (
                         local_settings(&parameter.source_settings).next().is_some(),
                         "source settings",
@@ -235,12 +239,15 @@ fn selection_metadata<O: MemberOrder>(selection: &Selection<O>) -> bool {
 }
 
 /// The features of the one scope of `ir` in the order in which they build it.
-pub(super) fn timeline(ir: &CadIr) -> Result<(&DesignScope, Vec<Entry<'_>>), CodecError> {
+pub(super) fn timeline<'a>(
+    ctx: &DecodeContext<'_>,
+    ir: &'a CadIr,
+) -> Result<(&'a DesignScope, Vec<Entry<'a>>), CodecError> {
     let Records {
         containers,
         features,
         ..
-    } = Records::read(ir)?;
+    } = Records::read(ctx, ir)?;
     let scope = scope(ir)?;
     let parameters = Parameters::lower(&ir.design.parameters, &scope.definition, &mut Vec::new())?;
     let order = history(
@@ -257,16 +264,18 @@ pub(super) fn timeline(ir: &CadIr) -> Result<(&DesignScope, Vec<Entry<'_>>), Cod
 /// Lowers the history of `ir`. Stored geometry of one body replaces the first
 /// `stored` features.
 pub(super) fn lower<'a>(
+    ctx: &DecodeContext<'_>,
     ir: &'a CadIr,
     stored: usize,
     losses: &mut Vec<LossNote>,
 ) -> Result<Plan<'a>, Refused> {
     let mut at = None;
-    lower_each(ir, stored, &mut at, losses).map_err(|error| Refused { at, error })
+    lower_each(ctx, ir, stored, &mut at, losses).map_err(|error| Refused { at, error })
 }
 
 /// [`lower`], with the place of the feature in hand in `at`.
 fn lower_each<'a>(
+    ctx: &DecodeContext<'_>,
     ir: &'a CadIr,
     stored: usize,
     at: &mut Option<usize>,
@@ -276,7 +285,7 @@ fn lower_each<'a>(
         containers,
         features,
         mut sketches,
-    } = Records::read(ir)?;
+    } = Records::read(ctx, ir)?;
     let scope = scope(ir)?;
     let design = &ir.design;
     let parameters = Parameters::lower(&design.parameters, &scope.definition, losses)?;

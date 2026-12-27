@@ -181,8 +181,8 @@ fn array_completeness_wire_retains_continuation_failures() {
     let data = b"@names 1 10\n0 1 [1]\n$header\n1 1 value\n\
         @other 2 10\n0 2 [1]\n1 2 value\n$child\n";
     let persistence = crate::test_support::legacy_persistence(data);
-    assert_eq!(persistence.incomplete_string_array_count, 0);
-    assert_eq!(persistence.unresolved_string_value_count, 2);
+    assert_eq!(persistence.incomplete_string_arrays().count(), 0);
+    assert_eq!(persistence.unresolved_string_value_count(), 2);
     assert_eq!(
         json::to_value(&persistence.string_values[0].payload).unwrap(),
         cadmpeg_core::json!({"form": "array", "dimensions": [1],
@@ -558,15 +558,35 @@ fn incomplete_legacy_values_are_reported() {
         1
     );
     assert_eq!(given_up(Undecoded, "the legacy type-10 scalar row"), 1);
-    assert_eq!(
-        result
-            .report()
-            .losses
-            .iter()
-            .filter(|loss| loss.code == CreoLossCode::LegacyByteStringEncodingRetained.kind())
-            .count(),
-        1
-    );
+    for (code, kind, row) in [
+        (
+            CreoLossCode::LegacyByteStringEncodingRetained,
+            "type_4",
+            b"0 14 \xff".as_slice(),
+        ),
+        (
+            CreoLossCode::LegacyObjectArrayIncomplete,
+            "object",
+            b"0 9 [2]",
+        ),
+        (
+            CreoLossCode::LegacyObjectPayloadUndefined,
+            "object",
+            b"0 10 token",
+        ),
+        (
+            CreoLossCode::LegacyStringArrayIncomplete,
+            "string",
+            b"0 11 [2]",
+        ),
+    ] {
+        let offset = cadmpeg_core::bytes::find(data, row).expect("the stored row");
+        let named = result.report().losses.iter().filter(|loss| {
+            let record = format!("creo:legacy_ascii:{kind}#{offset}");
+            loss.code == code.kind() && loss.message.ends_with(&format!(": {record}"))
+        });
+        assert_eq!(named.count(), 1, "{code:?}");
+    }
 }
 
 #[test]
