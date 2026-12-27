@@ -403,7 +403,7 @@ impl Shapes<'_, '_, '_, '_> {
             return Ok(None);
         };
         let tolerance = edge.tolerance.unwrap_or(ir.tolerances.linear).get();
-        let traced = || -> Result<Option<Trim>, ResourceLimit> {
+        let by_trace = || -> Result<Option<Trim>, ResourceLimit> {
             let image = traced(*admission, form, solved, range, tolerance / 2.0)?;
             Ok(image.and_then(|image| Trim::stated(&image, range, range)))
         };
@@ -412,7 +412,7 @@ impl Shapes<'_, '_, '_, '_> {
             ..
         }) = form.image(solved, range[0])
         else {
-            return traced();
+            return by_trace();
         };
         let image = ParameterLine::of(&line, range, range[0]);
         let [start, end] = image.ends(Sense::Forward);
@@ -429,7 +429,7 @@ impl Shapes<'_, '_, '_, '_> {
         if follows {
             return Ok(Some(Trim::line(range, start.into(), end.into())));
         }
-        traced()
+        by_trace()
     }
 
     fn pole_use(&mut self, face: &str, vertex: usize, from: [f64; 2], to: [f64; 2]) -> Use {
