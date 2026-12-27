@@ -208,12 +208,15 @@ pub(super) fn chart_path_end_gap(
 ///
 /// The two paths and the endpoints agree within the precision of the stored
 /// samples or, where it is given, within the `accuracy` that the model states.
+/// Between two distinct endpoints that are nearer than that accuracy, the
+/// samples run in the order that `stored_reversed` gives.
 pub(super) fn carrier(
     ctx: &DecodeContext<'_>,
     record: &TwoChartPcurveSamples,
     surfaces: [Option<&SurfaceGeometry>; 2],
     endpoints: [[f64; 3]; 2],
     accuracy: Option<PositiveReal>,
+    stored_reversed: Option<bool>,
 ) -> Result<Option<SampledIntersection>, CodecError> {
     if record.samples.len() < 2 {
         return Ok(None);
@@ -257,6 +260,12 @@ pub(super) fn carrier(
     let reversed = match (forward, reverse) {
         (true, false) => false,
         (false, true) => true,
+        (true, true) if accuracy.is_some() && endpoints[0] != endpoints[1] => {
+            let Some(reversed) = stored_reversed else {
+                return Ok(None);
+            };
+            reversed
+        }
         _ => return Ok(None),
     };
     let samples: Vec<_> = if reversed {
@@ -375,7 +384,7 @@ mod tests {
     use cadmpeg_ir::geometry::{
         analytic::{CylinderSurface, PlaneSurface},
         pcurve::PcurveGeometry,
-        SolvedSurfaceGeometry, SurfaceGeometry,
+        CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
     };
     use cadmpeg_ir::math::{Point3, Vector3};
 
@@ -428,6 +437,7 @@ mod tests {
                 [Some(&cylinder), Some(&plane)],
                 endpoints,
                 None,
+                None,
             )
         })
         .expect("carrier evaluation")
@@ -445,6 +455,7 @@ mod tests {
                 &mismatched,
                 [Some(&cylinder), Some(&plane)],
                 endpoints,
+                None,
                 None,
             )
         })
@@ -470,6 +481,7 @@ mod tests {
                     [Some(&cylinder), Some(&plane)],
                     endpoints,
                     cadmpeg_ir::scalar::PositiveReal::new(accuracy),
+                    None,
                 )
             })
             .expect("carrier evaluation")
@@ -481,6 +493,39 @@ mod tests {
             .iter()
             .all(|gap| (gap - PART).abs() <= EPS_GAP));
         assert!(at(0.005).is_none());
+    }
+
+    #[test]
+    fn a_curve_shorter_than_the_stated_accuracy_takes_its_stored_direction() {
+        let (cylinder, plane) = cylinder_and_plane();
+        let record = quarter_circle_samples();
+        let (start, end) = ([1.0, 0.0, 0.5], [0.0, 1.0, 0.5]);
+        let runs_forward = |endpoints, accuracy: f64, stored_reversed| {
+            let curve = crate::decode::with_service_context(|ctx| {
+                carrier(
+                    ctx,
+                    &record,
+                    [Some(&cylinder), Some(&plane)],
+                    endpoints,
+                    cadmpeg_ir::scalar::PositiveReal::new(accuracy),
+                    stored_reversed,
+                )
+            })
+            .expect("carrier evaluation")?;
+            let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)) = curve.geometry else {
+                panic!("sampled curve is a NURBS curve");
+            };
+            nurbs
+                .control_points()
+                .into_iter()
+                .next()
+                .map(|pole| pole.get().x > 0.5)
+        };
+        assert_eq!(runs_forward([start, end], 2.0, Some(false)), Some(true));
+        assert_eq!(runs_forward([start, end], 2.0, Some(true)), Some(false));
+        assert_eq!(runs_forward([start, end], 0.1, Some(true)), Some(true));
+        assert_eq!(runs_forward([start, end], 2.0, None), None);
+        assert_eq!(runs_forward([start, start], 2.0, Some(false)), None);
     }
 
     #[test]
@@ -520,7 +565,7 @@ mod tests {
         let record = quarter_circle_samples();
         let from = |endpoints| {
             crate::decode::with_service_context(|ctx| {
-                carrier(ctx, &record, [Some(&cylinder), None], endpoints, None)
+                carrier(ctx, &record, [Some(&cylinder), None], endpoints, None, None)
             })
             .expect("carrier evaluation")
         };
@@ -533,6 +578,7 @@ mod tests {
                 &record,
                 [None, None],
                 [[1.0, 0.0, 0.5], [0.0, 1.0, 0.5]],
+                None,
                 None,
             )
         })

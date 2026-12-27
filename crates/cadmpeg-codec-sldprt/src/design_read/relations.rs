@@ -202,6 +202,9 @@ pub(crate) enum SketchConstraintDefinitionInput {
     },
 }
 
+/// The flag of a relation-table row that the sketch does not apply.
+pub(crate) const NOT_APPLIED_ROW_FLAG: u64 = 1;
+
 impl SketchConstraintDefinitionInput {
     pub(crate) fn stated(&self) -> (&str, StatedRelation<'_, Planar>) {
         use StatedRelation as Stated;
@@ -355,6 +358,18 @@ pub(crate) struct SketchConstraintDefinition(SketchConstraintDefinitionInput);
 impl SketchConstraintDefinition {
     pub(crate) fn kind(&self) -> &SketchConstraintDefinitionInput {
         &self.0
+    }
+
+    /// Whether the relation is a row of a relation table with row flag `1`,
+    /// which the sketch does not apply.
+    pub(crate) fn not_applied(&self) -> bool {
+        matches!(
+            self.0,
+            SketchConstraintDefinitionInput::Native {
+                native_flags: Some(NOT_APPLIED_ROW_FLAG),
+                ..
+            }
+        )
     }
 }
 

@@ -22,7 +22,8 @@ use cadmpeg_ir::geometry::{
     CompositeCurveSegment, CompositeCurveTransition, Curve, CurveGeometry, ProceduralCurve,
     SolvedCurveGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, VertexId};
+use cadmpeg_ir::ids::{CurveId, EdgeId, VertexId};
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -284,15 +285,12 @@ impl CompositeIndex {
                 });
             }
         }
-        let mut points = HashMap::<&PointId, FinitePoint3>::with_capacity(ir.geometry.points.len());
-        for point in &ir.geometry.points {
-            points.entry(&point.id).or_insert(point.position());
-        }
+        let records = TopologyRecords::new(&ir.geometry);
         let mut vertex_points =
             HashMap::<VertexId, FinitePoint3>::with_capacity(ir.geometry.vertices.len());
         for vertex in &ir.geometry.vertices {
-            if let Some(point) = points.get(&vertex.point).copied() {
-                vertex_points.entry(vertex.id.clone()).or_insert(point);
+            if let Some(point) = records.points(vertex.point.as_str()) {
+                (vertex_points.entry(vertex.id.clone())).or_insert(point.position());
             }
         }
         Self {

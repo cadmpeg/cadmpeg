@@ -68,6 +68,7 @@ pub(super) struct SourceUnitCarriers {
     length_scale_mm: Option<PositiveReal>,
     surfaces: BTreeMap<SurfaceId, SurfaceGeometry>,
     topology_bound_planes: BTreeSet<SurfaceId>,
+    prototype_planes: BTreeSet<SurfaceId>,
     topology_bound_cylinders: BTreeMap<SurfaceId, bool>,
     curves: BTreeMap<CurveId, CurveGeometry>,
     edge_parameter_ranges: BTreeMap<EdgeId, [f64; 2]>,
@@ -84,6 +85,7 @@ impl SourceUnitCarriers {
             length_scale_mm: length_scale_mm.filter(|scale| scale.get() != 1.0),
             surfaces: BTreeMap::new(),
             topology_bound_planes: BTreeSet::new(),
+            prototype_planes: BTreeSet::new(),
             topology_bound_cylinders: BTreeMap::new(),
             curves: BTreeMap::new(),
             edge_parameter_ranges: BTreeMap::new(),
@@ -259,6 +261,18 @@ impl SourceUnitCarriers {
         self.topology_bound_planes.contains(id)
     }
 
+    pub(super) fn topology_bound_plane_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        visible_surface_ids(&self.topology_bound_planes)
+    }
+
+    pub(super) fn mark_prototype_plane(&mut self, id: SurfaceId) {
+        self.prototype_planes.insert(id);
+    }
+
+    pub(super) fn prototype_plane_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        visible_surface_ids(&self.prototype_planes)
+    }
+
     pub(super) fn mark_topology_bound_cylinder(&mut self, id: SurfaceId, reversed: bool) {
         self.topology_bound_cylinders.insert(id, reversed);
     }
@@ -383,6 +397,7 @@ impl SourceUnitCarriers {
             SurfaceId::mint(surface.id.as_str().to_owned()).map_err(CodecError::malformed)?;
         let source_geometry = geometry.clone();
         self.topology_bound_planes.remove(&source_id);
+        self.prototype_planes.remove(&source_id);
         self.topology_bound_cylinders.remove(&source_id);
         if let (Some(scale), SurfaceGeometry::Solved(solved)) =
             (self.length_scale_mm, &mut geometry)
@@ -735,6 +750,11 @@ pub(super) fn visible_face(ir: &CadIr, number: u32) -> Option<&Face> {
     exactly_one(ir.geometry.faces.iter().filter(|face| {
         crate::identity::matches_numbered_identity(face.id.as_str(), "creo:visibgeom:face#", number)
     }))
+}
+
+fn visible_surface_ids(ids: &BTreeSet<SurfaceId>) -> impl Iterator<Item = u32> + '_ {
+    ids.iter()
+        .filter_map(|id| crate::identity::numbered_identity(id.as_str(), "creo:visibgeom:surface#"))
 }
 
 #[cfg(test)]

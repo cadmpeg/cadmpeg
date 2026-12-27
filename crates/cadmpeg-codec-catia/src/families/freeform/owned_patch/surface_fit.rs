@@ -158,13 +158,33 @@ fn clamp_near_domain(bounds: [f64; 2], knots: &[f64]) -> [f64; 2] {
     })
 }
 
+fn clamp_near_knots(bounds: [f64; 2], knots: &[f64]) -> [f64; 2] {
+    let [raw_lo, raw_hi] = clamp_near_domain(bounds, knots);
+    if raw_hi - raw_lo <= 10.0 * RAIL_TOLERANCE {
+        return [raw_lo, raw_hi];
+    }
+    let mut lo = raw_lo;
+    let mut hi = raw_hi;
+    for &knot in knots {
+        if knot > lo && knot < hi && knot - raw_lo <= RAIL_TOLERANCE {
+            lo = knot;
+        }
+    }
+    for &knot in knots.iter().rev() {
+        if knot > lo && knot < hi && raw_hi - knot <= RAIL_TOLERANCE {
+            hi = knot;
+        }
+    }
+    [lo, hi]
+}
+
 pub(in crate::families::freeform) fn offset(
     source: &NurbsSurface,
     distance: f64,
     [u, v]: [[f64; 2]; 2],
 ) -> Option<NurbsSurface> {
-    let u = clamp_near_domain(u, source.u_knots().as_slice());
-    let v = clamp_near_domain(v, source.v_knots().as_slice());
+    let u = clamp_near_knots(u, source.u_knots().as_slice());
+    let v = clamp_near_knots(v, source.v_knots().as_slice());
     let tensor = Tensor::new(source);
     let u_breaks = seeds(source.u_knots().iter().copied(), u);
     let v_breaks = seeds(source.v_knots().iter().copied(), v);
@@ -566,5 +586,57 @@ mod tests {
         let refuse =
             |_| -> Option<fn(f64) -> Option<Point3>> { panic!("grid exceeds the cell budget") };
         assert!(fit(&BICUBIC, &points, &points, &refuse).is_none());
+    }
+
+    #[test]
+    fn clamp_near_knots_snaps_slivers_at_interior_knots_only_for_wide_spans() {
+        let interior = 39.0_f64;
+        let knots = [38.0, 38.0, interior, interior, 40.0, 40.0];
+        let one_ulp_below = f64::from_bits(interior.to_bits() - 1);
+        assert_eq!(
+            clamp_near_knots([one_ulp_below, 39.8], &knots),
+            [interior, 39.8]
+        );
+        assert_eq!(
+            clamp_near_knots([38.2, interior + 1.0e-12], &knots),
+            [38.2, interior]
+        );
+        assert_eq!(
+            clamp_near_knots([interior - 1.0e-9, interior + 1.0e-9], &knots),
+            [interior - 1.0e-9, interior + 1.0e-9],
+            "tiny genuine span is not collapsed"
+        );
+        assert_eq!(
+            clamp_near_knots([interior - 1.0e-6, 39.8], &knots),
+            [interior - 1.0e-6, 39.8],
+            "offset beyond rail tolerance is preserved"
+        );
+    }
+
+    #[test]
+    fn offset_fits_past_a_one_ulp_sliver_across_a_c0_interior_knot() {
+        let kink = 39.0_f64;
+        let rows = vec![
+            vec![Point3::new(38.0, 0.0, 0.0), Point3::new(38.0, 1.0, 0.0)],
+            vec![Point3::new(kink, 0.0, 0.0), Point3::new(kink, 1.0, 0.0)],
+            vec![Point3::new(40.0, 0.0, 0.01), Point3::new(40.0, 1.0, 0.01)],
+        ];
+        let source = NurbsSurface::new(
+            NurbsSurfaceAxis::new(1, vec![38.0, 38.0, kink, 40.0, 40.0], false),
+            NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+            NurbsPoleGrid::Polynomial { rows },
+            false,
+        )
+        .expect("piecewise-planar surface with C0 kink");
+        let one_ulp_below = f64::from_bits(kink.to_bits() - 1);
+        let fitted =
+            offset(&source, 1.0, [[one_ulp_below, 40.0], [0.0, 1.0]]).expect("sliver is snapped");
+        let expected = offset_point(&source, 1.0, 39.5, 0.5).expect("offset midpoint");
+        let actual =
+            eval::nurbs_surface_partials(EvaluationAdmission::Standard, &fitted, 39.5, 0.5)
+                .expect("evaluated fitted surface")
+                .point
+                .get();
+        assert!(actual.distance(expected) <= FIT_ERROR_MM);
     }
 }

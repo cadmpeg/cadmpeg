@@ -699,6 +699,7 @@ fn history_pcurve_use_has_no_invented_parameter_interval() {
         &mut out,
         &records,
         crate::brep::emit::CoedgeDecodeInputs {
+            ctx: &cadmpeg_core::decode::test_support::service_decode_context(),
             token_table: &table,
             save_format_major: None,
         },
