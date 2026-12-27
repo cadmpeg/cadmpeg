@@ -8,8 +8,6 @@ use cadmpeg_ir::topology::IncreasingParameterInterval;
 
 use crate::wire::bytes::{compact_int, f64_le, finite_f64_lane, read_f64_array};
 
-const UNIT_DIRECTION_TOLERANCE: f64 = 1.0e-9;
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::families) struct ChartCurve {
     pub(in crate::families) shape: ChartShape,
@@ -70,8 +68,7 @@ impl ChartCurve {
     fn directed_line(record: LineRecord) -> Option<Self> {
         match record {
             LineRecord::Directed { direction, .. } => {
-                let norm = direction[0].hypot(direction[1]);
-                ((norm - 1.0).abs() <= UNIT_DIRECTION_TOLERANCE).then_some(())?;
+                (direction != [0.0; 2]).then_some(())?;
             }
             LineRecord::Constant {
                 fields: [None, None, None],
