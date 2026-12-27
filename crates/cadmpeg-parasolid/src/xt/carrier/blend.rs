@@ -4294,9 +4294,18 @@ fn constant_surface_offset_between_with_index(
             &offset_base.id,
             depth + 1,
             ctx,
-        )?,
+        )?
+        .map(|offset| offset.distance),
     };
     Ok(base_offset.map(|base_offset| base_offset + offset_distance - support_offset))
+}
+
+/// How one blend is the offset of another on the same spine.
+#[derive(Clone, Copy)]
+struct BlendOffset {
+    distance: f64,
+    /// Whether the two blends list their supports in opposite order.
+    crossed: bool,
 }
 
 fn blend_surface_offset_with_index(
@@ -4305,7 +4314,7 @@ fn blend_surface_offset_with_index(
     offset: &SurfaceId,
     depth: usize,
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-) -> Result<Option<f64>, cadmpeg_core::decode::ResourceLimit> {
+) -> Result<Option<BlendOffset>, cadmpeg_core::decode::ResourceLimit> {
     let _depth = ctx.enter_nested_limit("blend surface offset depth")?;
     if depth >= 32 {
         return Ok(None);
@@ -4333,8 +4342,8 @@ fn blend_surface_offset_with_index(
     }
     let distance = offset_radius - support_radius;
     let magnitude = distance.abs();
-    let mut matches = 0;
-    for permutation in [[0usize, 1usize], [1usize, 0usize]] {
+    let mut orders = Vec::new();
+    for (permutation, crossed) in [([0usize, 1usize], false), ([1usize, 0usize], true)] {
         let mut matched = true;
         for (support_index, offset_index) in permutation.into_iter().enumerate() {
             if support_reversed[support_index] != offset_reversed[offset_index] {
@@ -4355,9 +4364,14 @@ fn blend_surface_offset_with_index(
                 break;
             }
         }
-        matches += usize::from(matched);
+        if matched {
+            orders.push(crossed);
+        }
     }
-    Ok((matches == 1).then_some(distance))
+    Ok(match orders[..] {
+        [crossed] => Some(BlendOffset { distance, crossed }),
+        _ => None,
+    })
 }
 
 pub(crate) fn blend_contact_offset_matches(
@@ -5518,11 +5532,42 @@ pub fn state_blend_supports_in_rail_order(
     state_blend_supports_in_rail_order_with_solves(ctx, ir, completed, None)
 }
 
+/// Exchanges the supports of a blend of constant radius.
+fn swap_blend_supports(procedural: &mut ProceduralSurface) -> bool {
+    let mut swapped = false;
+    procedural.edit_definition(|definition| {
+        let ProceduralSurfaceDefinition::Blend(payload) = definition else {
+            return;
+        };
+        let [first, second] = payload.supports().clone();
+        let radius = match payload.radius() {
+            BlendRadiusLaw::Constant { signed_radius } => {
+                let magnitude = signed_radius.get().abs();
+                let signed = if second.as_ref().is_some_and(|support| support.reversed) {
+                    -magnitude
+                } else {
+                    magnitude
+                };
+                BlendRadiusLaw::constant(signed).ok()
+            }
+            _ => None,
+        };
+        if let Some(radius) = radius {
+            payload.set_supports([second, first]);
+            payload.set_radius(radius);
+            swapped = true;
+        }
+    });
+    swapped
+}
+
 /// States the supports of the blends from surface `surface_start` on in rail
 /// order where both supports are solved. The section order of such a blend can
 /// be read before any lane on it is derived. The model evaluator takes `v` from
 /// the first listed support, so that a lane which is measured before the
-/// reorder would be measured on the other rail.
+/// reorder would be measured on the other rail. A spine row on the offset of a
+/// blend also places the contact on the blend itself, so that a blend and its
+/// offsets change their order together.
 pub(crate) fn state_solved_blend_supports_in_rail_order(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut cadmpeg_ir::document::CadIr,
@@ -5538,7 +5583,8 @@ pub(crate) fn state_solved_blend_supports_in_rail_order(
         return Ok(());
     }
     let mut others = CompletedRailOrders::default();
-    let mut found = false;
+    let mut first_supports = BTreeMap::new();
+    let mut new_blends = Vec::new();
     {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let solved = |support: &SurfaceId| {
@@ -5550,15 +5596,59 @@ pub(crate) fn state_solved_blend_supports_in_rail_order(
             let Some(blend) = blend_surface_definition_with_index(&index, &surface.id) else {
                 continue;
             };
+            if position >= surface_start {
+                new_blends.push(surface.id.clone());
+            }
             if position >= surface_start && blend.supports.into_iter().all(solved) {
-                found = true;
+                first_supports.insert(surface.id.clone(), blend.supports[0].clone());
             } else {
                 others.serialized.insert(surface.id.as_str().to_owned());
             }
         }
     }
-    if found {
-        state_blend_supports_in_rail_order(ctx, ir, &others)?;
+    if first_supports.is_empty() || state_blend_supports_in_rail_order(ctx, ir, &others)? == 0 {
+        return Ok(());
+    }
+    let offsets = {
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let reordered: Vec<_> = first_supports
+            .iter()
+            .filter_map(|(surface, first)| {
+                let blend = blend_surface_definition_with_index(&index, surface)?;
+                (blend.supports[0] != first).then_some((surface, blend.spine))
+            })
+            .collect();
+        let mut offsets = BTreeSet::new();
+        for other in &new_blends {
+            let Some(blend) = blend_surface_definition_with_index(&index, other) else {
+                continue;
+            };
+            if reordered.iter().any(|(surface, _)| *surface == other) {
+                continue;
+            }
+            for (surface, spine) in &reordered {
+                if *spine == blend.spine
+                    && blend_surface_offset_with_index(&index, surface, other, 0, ctx)?
+                        .is_some_and(|offset| offset.crossed)
+                {
+                    offsets.extend(
+                        index
+                            .procedural_surface_for_surface(
+                                other.as_str(),
+                                cadmpeg_ir::index::StandardIndex,
+                            )
+                            .map(|procedural| procedural.id.clone()),
+                    );
+                    break;
+                }
+            }
+        }
+        offsets
+    };
+    for procedural in &mut ir.geometry.procedural_surfaces {
+        if offsets.contains(&procedural.id) {
+            swap_blend_supports(procedural);
+        }
     }
     Ok(())
 }
@@ -5767,29 +5857,9 @@ pub fn state_blend_supports_in_rail_order_with_solves(
         let Some(surface) = reordered.get(&procedural.id) else {
             continue;
         };
-        procedural.edit_definition(|definition| {
-            let ProceduralSurfaceDefinition::Blend(payload) = definition else {
-                return;
-            };
-            let [first, second] = payload.supports().clone();
-            let radius = match payload.radius() {
-                BlendRadiusLaw::Constant { signed_radius } => {
-                    let magnitude = signed_radius.get().abs();
-                    let signed = if second.as_ref().is_some_and(|support| support.reversed) {
-                        -magnitude
-                    } else {
-                        magnitude
-                    };
-                    BlendRadiusLaw::constant(signed).ok()
-                }
-                _ => None,
-            };
-            if let Some(radius) = radius {
-                payload.set_supports([second, first]);
-                payload.set_radius(radius);
-                swapped.push(surface.clone());
-            }
-        });
+        if swap_blend_supports(procedural) {
+            swapped.push(surface.clone());
+        }
     }
     completed.restate_swapped(ir, &swapped);
     Ok(reordered.len())
