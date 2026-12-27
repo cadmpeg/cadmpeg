@@ -13,6 +13,7 @@ use cadmpeg_ir::codec::{CodecBackend, FormatId};
 use cadmpeg_ir::native::NativeToken;
 
 use crate::dialect::StepSchema;
+use crate::export::spline_pieces::uses_on_pieces;
 use crate::export::{
     write_step_outcome_overlay, write_step_outcome_overlay_sink, EdgeRecoveryOverlay,
 };
@@ -43,6 +44,7 @@ pub(crate) fn plan(
     let schema = schema.unwrap_or(StepSchema::DEFAULT);
     let mut bytes = Vec::new();
     let (placed, placement_losses) = placed_bodies(context, input.ir, schema)?;
+    let placed = uses_on_pieces(context, placed)?;
     let recovered = recover_tolerant_edges_overlay(&placed, context)?;
     let sampled = recovered.sampled;
     let (outcome, spooled_digest) = if let Some(spool) = input.spool {
