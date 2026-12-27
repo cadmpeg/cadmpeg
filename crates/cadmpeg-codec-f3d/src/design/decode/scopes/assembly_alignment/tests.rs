@@ -86,7 +86,8 @@ fn limited_scope(owners: [u32; 8]) -> Vec<u8> {
     }
     lp_utf16(&mut bytes, OWNER_GUID);
     bytes.extend([0; 3]);
-    bytes.extend(8_u32.to_le_bytes());
+    bytes.extend(9_u32.to_le_bytes());
+    reference(&mut bytes, CONNECTORS[0]);
     for owner in owners {
         reference(&mut bytes, owner);
     }
