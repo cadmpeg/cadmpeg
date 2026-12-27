@@ -373,3 +373,188 @@ fn resolves_ref_plane_line_for_axes_and_listed_datums_and_rejects_invalid() {
         super::resolve_ref_plane_line(&cluster, &types, &listed_index, 21, &frame, 101).is_none()
     );
 }
+
+#[test]
+fn resolves_projected_2d_line_and_circle_proxies_and_rejects_malformed() {
+    use cadmpeg_ir::design::ops::sketch::Operand;
+
+    let make_proxy = |header: [u8; 5], extended: bool, marker: &[u8], values: &[f64]| {
+        let flags: u32 = if extended { 0x8000_0025 } else { 0x0020_0025 };
+        let hdr_off = if extended { 20 } else { 16 };
+        let mut raw = vec![0_u8; 220];
+        raw[8..12].copy_from_slice(&flags.to_le_bytes());
+        raw[hdr_off..hdr_off + 5].copy_from_slice(&header);
+        raw[100..100 + marker.len()].copy_from_slice(marker);
+        let mut at = 100 + marker.len();
+        for &v in values {
+            raw[at..at + 8].copy_from_slice(&v.to_le_bytes());
+            at += 8;
+        }
+        raw[8..].to_vec()
+    };
+
+    let mut dup_line = make_proxy(
+        super::EDGE_PROXY_HEADER,
+        false,
+        &super::G2D_LINE_MARKER,
+        &[0.0, 0.0, 0.01, 0.0],
+    );
+    dup_line.extend_from_slice(&super::G2D_LINE_MARKER);
+    dup_line.extend_from_slice(&[0_u8; 32]);
+
+    let objects = [
+        Object {
+            id: 200,
+            form: 0,
+            flags: 0x2000,
+            body: make_proxy(
+                super::EDGE_PROXY_HEADER,
+                false,
+                &super::G2D_LINE_MARKER,
+                &[0.01, -0.02, 0.01, 0.02],
+            ),
+        },
+        Object {
+            id: 201,
+            form: 0,
+            flags: 0x2000,
+            body: make_proxy(
+                super::EDGE_PROXY_HEADER,
+                true,
+                &super::G2D_CIRCLE_MARKER,
+                &[0.03, -0.01, 0.005],
+            ),
+        },
+        Object {
+            id: 202,
+            form: 0,
+            flags: 0x2000,
+            body: make_proxy(
+                super::EDGE_PROXY_HEADER,
+                false,
+                &super::G2D_LINE_MARKER,
+                &[0.01, 0.01, 0.01, 0.01],
+            ),
+        },
+        Object {
+            id: 203,
+            form: 0,
+            flags: 0x2000,
+            body: make_proxy(
+                super::EDGE_PROXY_HEADER,
+                false,
+                &super::G2D_CIRCLE_MARKER,
+                &[0.01, 0.01, 0.0],
+            ),
+        },
+        Object {
+            id: 204,
+            form: 0,
+            flags: 0x2000,
+            body: make_proxy(
+                [0xC8, 0x04, 0x93, 0x48, 0x00],
+                false,
+                &super::G2D_LINE_MARKER,
+                &[0.01, -0.02, 0.01, 0.02],
+            ),
+        },
+        Object {
+            id: 205,
+            form: 0,
+            flags: 0x2000,
+            body: dup_line,
+        },
+        Object {
+            id: 206,
+            form: 0,
+            flags: 0x2000,
+            body: make_proxy(
+                super::PIERCE_PROXY_HEADER,
+                false,
+                &super::G2D_POINT_MARKER,
+                &[0.0035, 0.0],
+            ),
+        },
+    ];
+    let classes = ["CLSID_JMTopologyProxy"];
+    let (cluster_bytes, map_bytes) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map_bytes).unwrap();
+    let maps = [(0, map)];
+    let cluster = Cluster::parse_many(&cluster_bytes, &maps).unwrap();
+    let types = TypeTable::parse(&type_table(&classes, &[])).unwrap();
+    let frame = xy_frame([0.0, 0.0, 5.0]);
+
+    // Line keypoints: start, end, midpoint.
+    let mid =
+        super::resolve_projected_point(&cluster, &types, &frame, 200, super::super::SEL_MIDPOINT)
+            .expect("line midpoint");
+    assert!((mid.u - 10.0).abs() < 1e-9 && mid.v.abs() < 1e-9);
+    assert!(matches!(mid.operand, Operand::Model(_)));
+
+    let start =
+        super::resolve_projected_point(&cluster, &types, &frame, 200, super::super::SEL_START)
+            .expect("line start");
+    assert!((start.u - 10.0).abs() < 1e-9 && (start.v + 20.0).abs() < 1e-9);
+
+    let end = super::resolve_projected_point(&cluster, &types, &frame, 200, super::super::SEL_END)
+        .expect("line end");
+    assert!((end.u - 10.0).abs() < 1e-9 && (end.v - 20.0).abs() < 1e-9);
+    assert!(super::resolve_projected_point(
+        &cluster,
+        &types,
+        &frame,
+        200,
+        super::super::SEL_CENTER
+    )
+    .is_none());
+
+    // Line distance helper.
+    let line = super::resolve_projected_line(&cluster, &types, &frame, 200).expect("line");
+    assert!((line.signed_distance((20.0, 5.0)).abs() - 10.0).abs() < 1e-9);
+    assert!(line.line_parallel((0.0, 0.0), (0.0, 10.0)));
+    assert!(!line.line_parallel((0.0, 0.0), (10.0, 0.0)));
+
+    // Circle center (extended header).
+    let center =
+        super::resolve_projected_point(&cluster, &types, &frame, 201, super::super::SEL_CENTER)
+            .expect("circle center");
+    assert!((center.u - 30.0).abs() < 1e-9 && (center.v + 10.0).abs() < 1e-9);
+    assert!(super::resolve_projected_point(
+        &cluster,
+        &types,
+        &frame,
+        201,
+        super::super::SEL_MIDPOINT
+    )
+    .is_none());
+    assert!(super::resolve_projected_line(&cluster, &types, &frame, 201).is_none());
+
+    // Degenerate line, zero radius circle, wrong header, duplicate marker rejected.
+    for bad in [202, 203, 204, 205] {
+        assert!(super::resolve_projected_point(
+            &cluster,
+            &types,
+            &frame,
+            bad,
+            super::super::SEL_MIDPOINT
+        )
+        .is_none());
+        assert!(super::resolve_projected_line(&cluster, &types, &frame, bad).is_none());
+    }
+
+    // Pierce-point proxy (selector 0x40).
+    let pierce =
+        super::resolve_projected_point(&cluster, &types, &frame, 206, super::SEL_CSYS_ORIGIN)
+            .expect("pierce point");
+    assert!((pierce.u - 3.5).abs() < 1e-9 && pierce.v.abs() < 1e-9);
+    assert!(matches!(pierce.operand, Operand::Model(_)));
+    assert!(super::resolve_projected_point(
+        &cluster,
+        &types,
+        &frame,
+        206,
+        super::super::SEL_MIDPOINT
+    )
+    .is_none());
+    assert!(super::resolve_projected_line(&cluster, &types, &frame, 206).is_none());
+}

@@ -24,7 +24,7 @@
     "geometry": {
       "bodies": [
         {
-          "id": "rhino:object:body#record-000000-offset-177.caps",
+          "id": "rhino:object:body#record-000000-offset-177",
           "kind": "sheet",
           "visible": true
         }
@@ -43,11 +43,167 @@
               "pcurve": "rhino:object:pcurve#record-000000-offset-177.cap-0.profile-0"
             }
           ],
+          "radial_next": "rhino:object:coedge#record-000000-offset-177.lateral-0.side-0",
+          "sense": "reversed"
+        },
+        {
+          "edge": "rhino:object:edge#record-000000-offset-177.cap-0.profile-0",
+          "id": "rhino:object:coedge#record-000000-offset-177.lateral-0.side-0",
+          "owner_loop": "rhino:object:loop#record-000000-offset-177.lateral-0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                4.0
+              ],
+              "pcurve": "rhino:object:pcurve#record-000000-offset-177.lateral-0.side-0"
+            }
+          ],
           "radial_next": "rhino:object:coedge#record-000000-offset-177.cap-0.profile-0",
+          "sense": "forward"
+        },
+        {
+          "edge": "rhino:object:edge#record-000000-offset-177.lateral-0.seam",
+          "id": "rhino:object:coedge#record-000000-offset-177.lateral-0.side-1",
+          "owner_loop": "rhino:object:loop#record-000000-offset-177.lateral-0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                0.0,
+                1.0
+              ],
+              "pcurve": "rhino:object:pcurve#record-000000-offset-177.lateral-0.side-1"
+            }
+          ],
+          "radial_next": "rhino:object:coedge#record-000000-offset-177.lateral-0.side-3",
+          "sense": "forward"
+        },
+        {
+          "edge": "rhino:object:edge#record-000000-offset-177.cap-1.profile-0",
+          "id": "rhino:object:coedge#record-000000-offset-177.lateral-0.side-2",
+          "owner_loop": "rhino:object:loop#record-000000-offset-177.lateral-0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                4.0,
+                0.0
+              ],
+              "pcurve": "rhino:object:pcurve#record-000000-offset-177.lateral-0.side-2"
+            }
+          ],
+          "radial_next": "rhino:object:coedge#record-000000-offset-177.lateral-0.side-2",
+          "sense": "reversed"
+        },
+        {
+          "edge": "rhino:object:edge#record-000000-offset-177.lateral-0.seam",
+          "id": "rhino:object:coedge#record-000000-offset-177.lateral-0.side-3",
+          "owner_loop": "rhino:object:loop#record-000000-offset-177.lateral-0",
+          "pcurves": [
+            {
+              "parameter_range": [
+                1.0,
+                0.0
+              ],
+              "pcurve": "rhino:object:pcurve#record-000000-offset-177.lateral-0.side-3"
+            }
+          ],
+          "radial_next": "rhino:object:coedge#record-000000-offset-177.lateral-0.side-1",
           "sense": "reversed"
         }
       ],
       "curves": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "degree": 1,
+              "kind": "nurbs",
+              "knots": [
+                0.0,
+                0.0,
+                1.0,
+                2.0,
+                3.0,
+                4.0,
+                4.0
+              ],
+              "periodic": false,
+              "poles": {
+                "kind": "polynomial",
+                "points": [
+                  {
+                    "x": 10.0,
+                    "y": 20.0,
+                    "z": 37.5
+                  },
+                  {
+                    "x": 12.0,
+                    "y": 20.0,
+                    "z": 37.5
+                  },
+                  {
+                    "x": 12.0,
+                    "y": 21.0,
+                    "z": 37.5
+                  },
+                  {
+                    "x": 10.0,
+                    "y": 21.0,
+                    "z": 37.5
+                  },
+                  {
+                    "x": 10.0,
+                    "y": 20.0,
+                    "z": 37.5
+                  }
+                ]
+              }
+            }
+          },
+          "id": "rhino:object:curve#record-000000-offset-177.cap-1.profile-0",
+          "source_object": {
+            "format": "rhino",
+            "instance_path": [],
+            "object_id": "00000000-0000-0000-0000-000000000000"
+          }
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "degree": 1,
+              "kind": "nurbs",
+              "knots": [
+                0.0,
+                0.0,
+                1.0,
+                1.0
+              ],
+              "periodic": false,
+              "poles": {
+                "kind": "polynomial",
+                "points": [
+                  {
+                    "x": 10.0,
+                    "y": 20.0,
+                    "z": 32.5
+                  },
+                  {
+                    "x": 10.0,
+                    "y": 20.0,
+                    "z": 37.5
+                  }
+                ]
+              }
+            }
+          },
+          "id": "rhino:object:curve#record-000000-offset-177.lateral-0.seam",
+          "source_object": {
+            "format": "rhino",
+            "instance_path": [],
+            "object_id": "00000000-0000-0000-0000-000000000000"
+          }
+        },
         {
           "geometry": {
             "kind": "solved",
@@ -118,20 +274,59 @@
             "start": "rhino:object:vertex#record-000000-offset-177.cap-0.profile-0"
           },
           "id": "rhino:object:edge#record-000000-offset-177.cap-0.profile-0"
+        },
+        {
+          "carrier": {
+            "curve": "rhino:object:curve#record-000000-offset-177.cap-1.profile-0",
+            "param_range": [
+              0.0,
+              4.0
+            ]
+          },
+          "ends": {
+            "end": "rhino:object:vertex#record-000000-offset-177.cap-1.profile-0",
+            "start": "rhino:object:vertex#record-000000-offset-177.cap-1.profile-0"
+          },
+          "id": "rhino:object:edge#record-000000-offset-177.cap-1.profile-0"
+        },
+        {
+          "carrier": {
+            "curve": "rhino:object:curve#record-000000-offset-177.lateral-0.seam",
+            "param_range": [
+              0.0,
+              1.0
+            ]
+          },
+          "ends": {
+            "end": "rhino:object:vertex#record-000000-offset-177.cap-1.profile-0",
+            "start": "rhino:object:vertex#record-000000-offset-177.cap-0.profile-0"
+          },
+          "id": "rhino:object:edge#record-000000-offset-177.lateral-0.seam"
         }
       ],
       "faces": [
         {
           "id": "rhino:object:face#record-000000-offset-177.cap-0",
           "loops": {
-            "kind": "unspecified",
-            "loops": [
-              "rhino:object:loop#record-000000-offset-177.cap-0.profile-0"
-            ]
+            "inner": [],
+            "kind": "classified",
+            "outer": "rhino:object:loop#record-000000-offset-177.cap-0.profile-0"
           },
           "sense": "reversed",
-          "shell": "rhino:object:shell#record-000000-offset-177.cap-0",
+          "shell": "rhino:object:shell#record-000000-offset-177",
           "surface": "rhino:object:surface#record-000000-offset-177.cap-0"
+        },
+        {
+          "id": "rhino:object:face#record-000000-offset-177.lateral-0",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "rhino:object:loop#record-000000-offset-177.lateral-0"
+            ]
+          },
+          "sense": "forward",
+          "shell": "rhino:object:shell#record-000000-offset-177",
+          "surface": "rhino:object:surface#record-000000-offset-177.lateral-0"
         }
       ],
       "loops": [
@@ -145,6 +340,20 @@
           },
           "face": "rhino:object:face#record-000000-offset-177.cap-0",
           "id": "rhino:object:loop#record-000000-offset-177.cap-0.profile-0"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "rhino:object:coedge#record-000000-offset-177.lateral-0.side-0",
+              "rhino:object:coedge#record-000000-offset-177.lateral-0.side-1",
+              "rhino:object:coedge#record-000000-offset-177.lateral-0.side-2",
+              "rhino:object:coedge#record-000000-offset-177.lateral-0.side-3"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "rhino:object:face#record-000000-offset-177.lateral-0",
+          "id": "rhino:object:loop#record-000000-offset-177.lateral-0"
         }
       ],
       "pcurves": [
@@ -198,6 +407,98 @@
             },
             "kind": "general"
           }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 1.0,
+              "v": 0.0
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 0.0
+            }
+          },
+          "id": "rhino:object:pcurve#record-000000-offset-177.lateral-0.side-0",
+          "metadata": {
+            "form": {
+              "parameter_range": [
+                0.0,
+                4.0
+              ]
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 0.0,
+              "v": 1.0
+            },
+            "kind": "line",
+            "origin": {
+              "u": 4.0,
+              "v": 0.0
+            }
+          },
+          "id": "rhino:object:pcurve#record-000000-offset-177.lateral-0.side-1",
+          "metadata": {
+            "form": {
+              "parameter_range": [
+                0.0,
+                1.0
+              ]
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 1.0,
+              "v": 0.0
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 1.0
+            }
+          },
+          "id": "rhino:object:pcurve#record-000000-offset-177.lateral-0.side-2",
+          "metadata": {
+            "form": {
+              "parameter_range": [
+                0.0,
+                4.0
+              ]
+            },
+            "kind": "general"
+          }
+        },
+        {
+          "geometry": {
+            "direction": {
+              "u": 0.0,
+              "v": 1.0
+            },
+            "kind": "line",
+            "origin": {
+              "u": 0.0,
+              "v": 0.0
+            }
+          },
+          "id": "rhino:object:pcurve#record-000000-offset-177.lateral-0.side-3",
+          "metadata": {
+            "form": {
+              "parameter_range": [
+                0.0,
+                1.0
+              ]
+            },
+            "kind": "general"
+          }
         }
       ],
       "points": [
@@ -207,6 +508,19 @@
             "x": 10.0,
             "y": 20.0,
             "z": 32.5
+          },
+          "source_object": {
+            "format": "rhino",
+            "instance_path": [],
+            "object_id": "00000000-0000-0000-0000-000000000000"
+          }
+        },
+        {
+          "id": "rhino:object:point#record-000000-offset-177.cap-1.profile-0",
+          "position": {
+            "x": 10.0,
+            "y": 20.0,
+            "z": 37.5
           },
           "source_object": {
             "format": "rhino",
@@ -233,18 +547,18 @@
       ],
       "regions": [
         {
-          "body": "rhino:object:body#record-000000-offset-177.caps",
-          "id": "rhino:object:region#record-000000-offset-177.cap-0",
+          "body": "rhino:object:body#record-000000-offset-177",
+          "id": "rhino:object:region#record-000000-offset-177",
           "shells": [
-            "rhino:object:shell#record-000000-offset-177.cap-0"
+            "rhino:object:shell#record-000000-offset-177"
           ]
         }
       ],
       "shells": [
         {
-          "id": "rhino:object:shell#record-000000-offset-177.cap-0",
+          "id": "rhino:object:shell#record-000000-offset-177",
           "members": [],
-          "region": "rhino:object:region#record-000000-offset-177.cap-0"
+          "region": "rhino:object:region#record-000000-offset-177"
         }
       ],
       "subds": [],
@@ -362,10 +676,10 @@
               "u_periodic": false,
               "v_degree": 1,
               "v_knots": [
-                4.0,
-                4.0,
-                9.0,
-                9.0
+                0.0,
+                0.0,
+                1.0,
+                1.0
               ],
               "v_periodic": false
             }
@@ -382,6 +696,10 @@
         {
           "id": "rhino:object:vertex#record-000000-offset-177.cap-0.profile-0",
           "point": "rhino:object:point#record-000000-offset-177.cap-0.profile-0"
+        },
+        {
+          "id": "rhino:object:vertex#record-000000-offset-177.cap-1.profile-0",
+          "point": "rhino:object:point#record-000000-offset-177.cap-1.profile-0"
         }
       ]
     },
@@ -405,7 +723,7 @@
       "product_definitions": [
         {
           "bodies": [
-            "rhino:object:body#record-000000-offset-177.caps"
+            "rhino:object:body#record-000000-offset-177"
           ],
           "bom_properties": {},
           "id": "rhino:model:product-definition#root",
@@ -501,7 +819,8 @@
           {
             "id": "rhino:object:record#000000",
             "links": [
-              "rhino:object:body#record-000000-offset-177.caps",
+              "rhino:object:body#record-000000-offset-177",
+              "rhino:object:procedural-surface#record-000000-offset-177.lateral-0",
               "rhino:object:surface#record-000000-offset-177.lateral-0",
               "rhino:object:tessellation#record-000000-offset-177.cache-0"
             ]
@@ -661,12 +980,42 @@
   "source_fidelity": {
     "annotations": {
       "exactness": {
-        "rhino:object:body#record-000000-offset-177.caps": {
+        "rhino:object:body#record-000000-offset-177": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
         "rhino:object:coedge#record-000000-offset-177.cap-0.profile-0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:coedge#record-000000-offset-177.lateral-0.side-0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:coedge#record-000000-offset-177.lateral-0.side-1": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:coedge#record-000000-offset-177.lateral-0.side-2": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:coedge#record-000000-offset-177.lateral-0.side-3": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:curve#record-000000-offset-177.cap-1.profile-0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:curve#record-000000-offset-177.lateral-0.seam": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
@@ -681,7 +1030,22 @@
           "fields": {},
           "kind": "entity"
         },
+        "rhino:object:edge#record-000000-offset-177.cap-1.profile-0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:edge#record-000000-offset-177.lateral-0.seam": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
         "rhino:object:face#record-000000-offset-177.cap-0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:face#record-000000-offset-177.lateral-0": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
@@ -691,7 +1055,32 @@
           "fields": {},
           "kind": "entity"
         },
+        "rhino:object:loop#record-000000-offset-177.lateral-0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
         "rhino:object:pcurve#record-000000-offset-177.cap-0.profile-0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:pcurve#record-000000-offset-177.lateral-0.side-0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:pcurve#record-000000-offset-177.lateral-0.side-1": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:pcurve#record-000000-offset-177.lateral-0.side-2": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:pcurve#record-000000-offset-177.lateral-0.side-3": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
@@ -701,17 +1090,22 @@
           "fields": {},
           "kind": "entity"
         },
+        "rhino:object:point#record-000000-offset-177.cap-1.profile-0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
         "rhino:object:procedural-surface#record-000000-offset-177.lateral-0": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "rhino:object:region#record-000000-offset-177.cap-0": {
+        "rhino:object:region#record-000000-offset-177": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
         },
-        "rhino:object:shell#record-000000-offset-177.cap-0": {
+        "rhino:object:shell#record-000000-offset-177": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"
@@ -732,6 +1126,11 @@
           "kind": "entity"
         },
         "rhino:object:vertex#record-000000-offset-177.cap-0.profile-0": {
+          "entity": "derived",
+          "fields": {},
+          "kind": "entity"
+        },
+        "rhino:object:vertex#record-000000-offset-177.cap-1.profile-0": {
           "entity": "derived",
           "fields": {},
           "kind": "entity"

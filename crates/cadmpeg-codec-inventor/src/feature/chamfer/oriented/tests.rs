@@ -101,11 +101,10 @@ fn fixture() -> (FeatureInventory, TestFeature) {
     };
     let token = token(&inventory);
     inventory.edge_inputs.historical.insert(
-        (token.clone(), EDGE_SOURCE),
+        (token.clone(), edge_key(2, EDGE_SOURCE)),
         SelectedEdge {
             owner: 1,
             owners: 1,
-            item: 2,
             geometry: EdgeGeometry {
                 start: point(0.0),
                 end: point(2.0),
@@ -209,12 +208,13 @@ fn the_first_distance_is_slot_two_on_the_support_face_and_the_second_is_slot_thr
             panic!("historical edges")
         };
         assert_eq!(native, &inventory.properties[0].id());
-        assert_eq!(
-            edges[0].id,
-            historical::edge_id(&token, EDGE_SOURCE).expect("edge")
-        );
+        assert_eq!(edges[0].selector, edge_key(2, EDGE_SOURCE));
         assert_eq!(edges[0].sample.interior, point(1.0));
     }
+}
+
+fn edge_key(item: u32, source: u32) -> historical::EdgeKey {
+    historical::EdgeKey { item, source }
 }
 
 fn with_second_edge(inventory: &mut FeatureInventory, faces: [i64; 2]) {
@@ -240,13 +240,12 @@ fn with_second_edge(inventory: &mut FeatureInventory, faces: [i64; 2]) {
     let first = inventory
         .edge_inputs
         .historical
-        .get(&(token.clone(), EDGE_SOURCE))
+        .get(&(token.clone(), edge_key(2, EDGE_SOURCE)))
         .expect("edge")
         .clone();
     inventory.edge_inputs.historical.insert(
-        (token, EDGE_SOURCE_TWO),
+        (token, edge_key(7, EDGE_SOURCE_TWO)),
         SelectedEdge {
-            item: 7,
             faces: Some(faces),
             ..first
         },
