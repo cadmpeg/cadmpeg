@@ -1191,7 +1191,9 @@ pub(crate) fn compose(
         .iter()
         .map(|record| record.id().to_owned())
         .collect();
-    records.retain_records(&|id| !second_removed.contains(id));
+    if !second_removed.is_empty() {
+        records.retain_records(&|id| !second_removed.contains(id));
+    }
     upsert(&mut records, second.records.clone());
     let inserted = ids(&records);
     let mut removed = Vec::new();

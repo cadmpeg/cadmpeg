@@ -6,7 +6,7 @@ use super::{has_brep_topology, is_decoder_free_geometry_body};
 use crate::loss::IgesLossCode;
 use cadmpeg_ir::ids::{BodyId, EdgeId, RegionId, ShellId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::topology::owners::loop_bodies;
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::{Body, BodyKind, Region, Shell};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
@@ -158,7 +158,7 @@ pub(super) fn unjoined_open_shells(
         split_bodies.insert(body.id.as_str(), (faces.len(), bodies));
     }
     let faces = geometry.body_owners().of_faces(&geometry.faces);
-    let body_of_loop = loop_bodies(&faces, &geometry.loops);
+    let body_of_loop = loops_from_faces(&faces, &geometry.loops);
     let edges = (geometry.edges.iter())
         .map(|edge| (&edge.id, edge))
         .collect::<BTreeMap<_, _>>();

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use super::owners::{loop_bodies, BodyOwners};
+use super::owners::{loops_from_faces, BodyOwners};
 use super::{Body, BodyKind, Coedge, Face, FaceBoundary, Loop, Region, Sense, Shell, ShellMember};
 use crate::identity_hash::FastBuildHasher;
 use crate::ids::{BodyId, EdgeId, FaceId};
@@ -124,7 +124,7 @@ impl Boundaries<'_> {
                 boundary.open_faces |= !whole || double_sided(&face.id);
             }
         }
-        let loops = loop_bodies(&faces, self.loops);
+        let loops = loops_from_faces(&faces, self.loops);
         for coedge in self.coedges {
             if let Some(&body) = loops.get(&coedge.owner_loop) {
                 if !collapsed(&coedge.edge) {

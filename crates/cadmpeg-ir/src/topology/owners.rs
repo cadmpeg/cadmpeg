@@ -106,14 +106,13 @@ impl<'a> BodyOwners<'a> {
     }
 }
 
-/// What `faces` gives for the face of each of `loops`: the body that holds the
-/// loop where it is [`BodyOwners::of_faces`]. A loop of any other face is left
-/// out.
+/// What `faces` gives for the face of each of `loops`, such as its body or its
+/// surface. A loop of any other face is left out.
 #[must_use]
-pub fn loop_bodies<'l, B: Copy>(
-    faces: &HashMap<&FaceId, B, FastBuildHasher>,
+pub fn loops_from_faces<'l, T: Copy>(
+    faces: &HashMap<&FaceId, T, FastBuildHasher>,
     loops: &'l [Loop],
-) -> HashMap<&'l LoopId, B, FastBuildHasher> {
+) -> HashMap<&'l LoopId, T, FastBuildHasher> {
     loops
         .iter()
         .filter_map(|ring| Some((&ring.id, *faces.get(&ring.face)?)))
@@ -320,7 +319,7 @@ impl Topology {
     /// the edge, the uses of the faces first.
     pub fn body_edges(&self) -> impl Iterator<Item = (&BodyId, &EdgeId)> {
         let owners = self.body_owners();
-        let loops = loop_bodies(&owners.of_faces(&self.faces), &self.loops);
+        let loops = loops_from_faces(&owners.of_faces(&self.faces), &self.loops);
         let of_faces = (self.coedges.iter())
             .filter_map(move |coedge| Some((*loops.get(&coedge.owner_loop)?, &coedge.edge)));
         let of_shells = self.shells.iter().flat_map(move |shell| {
@@ -349,7 +348,7 @@ impl Topology {
 
 #[cfg(test)]
 mod tests {
-    use super::{loop_bodies, BodyOwners, EntityOwners};
+    use super::{loops_from_faces, BodyOwners, EntityOwners};
     use crate::document::Topology;
     use crate::examples::unit_cube;
     use crate::ids::ShellId;
@@ -367,7 +366,7 @@ mod tests {
         let both = two_cubes();
         let owners = both.body_owners();
         let faces = owners.of_faces(&both.faces);
-        let loops = loop_bodies(&faces, &both.loops);
+        let loops = loops_from_faces(&faces, &both.loops);
         assert_eq!(loops.len(), both.loops.len());
         for ring in &both.loops {
             assert_eq!(loops.get(&ring.id), faces.get(&ring.face));

@@ -4720,7 +4720,8 @@ pub fn classify_body_kinds(ir: &mut CadIr) {
             }
         }
     }
-    let loop_bodies = cadmpeg_ir::topology::owners::loop_bodies(&face_bodies, &ir.geometry.loops);
+    let loop_bodies =
+        cadmpeg_ir::topology::owners::loops_from_faces(&face_bodies, &ir.geometry.loops);
     let mut edge_uses: Vec<Lookup<&str, usize>> = (0..body_count)
         .map(|_| Lookup::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default()))
         .collect();

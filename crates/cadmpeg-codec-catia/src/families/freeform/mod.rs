@@ -29,12 +29,14 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, RecordBounds, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{NonZeroLength, PositiveLength};
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point,
@@ -3077,30 +3079,22 @@ fn append_resolved_consolidated_surface_curves(
         let id = curve.id.clone();
         curve_indices.insert(id, index);
     }
-    let mut face_surfaces = HashMap::new();
+    let mut face_surfaces = HashMap::<_, _, FastBuildHasher>::default();
     let mut face_tolerances = HashMap::new();
     for face in &ir.geometry.faces {
-        let face_id = face.id.clone();
-        let surface_id = face.surface.clone();
-        face_surfaces.insert(face_id, surface_id);
+        face_surfaces.insert(&face.id, &face.surface);
         let face_id = face.id.clone();
         face_tolerances.insert(face_id, face.tolerance);
     }
-    let mut loop_surfaces = HashMap::new();
+    let loop_surfaces = loops_from_faces(&face_surfaces, &ir.geometry.loops);
     let mut loop_faces = HashMap::new();
     for loop_ in &ir.geometry.loops {
         loop_faces.entry(&loop_.id).or_insert(&loop_.face);
-        let Some(surface_id) = face_surfaces.get(&loop_.face) else {
-            continue;
-        };
-        let loop_id = loop_.id.clone();
-        let surface_id = surface_id.clone();
-        loop_surfaces.insert(loop_id, surface_id);
     }
     let mut coedge_surfaces = Vec::new();
     let mut coedge_face_tolerances = Vec::new();
     for coedge in &ir.geometry.coedges {
-        let surface = loop_surfaces.get(&coedge.owner_loop).cloned();
+        let surface = loop_surfaces.get(&coedge.owner_loop).copied().cloned();
         coedge_surfaces.push(surface);
         let tolerance = loop_faces
             .get(&coedge.owner_loop)
