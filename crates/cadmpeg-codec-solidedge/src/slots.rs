@@ -4,6 +4,7 @@
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::units::UnitVector3;
 
 use crate::layout::double_value;
 use crate::psm::{Cluster, Object, TypeTable};
@@ -113,9 +114,55 @@ pub(crate) fn scalar_value(
     }
 }
 
+/// The direction of `axis` where its length is one within `tolerance`.
+pub(crate) fn unit_axis(axis: Vector3, tolerance: f64) -> Option<UnitVector3> {
+    ((axis.norm() - 1.0).abs() <= tolerance)
+        .then(|| UnitVector3::normalized(axis))
+        .flatten()
+}
+
+/// A stored unit vector and a second one square to it, where their lengths are
+/// one within `unit` and the product of their directions is zero within
+/// `square`. The second direction is made square to the first.
+pub(crate) fn unit_axes(
+    [first, second]: [Vector3; 2],
+    unit: f64,
+    square: f64,
+) -> Option<[UnitVector3; 2]> {
+    let first = unit_axis(first, unit)?;
+    let second = *unit_axis(second, unit)?.as_raw();
+    if first.as_raw().dot(second).abs() > square {
+        return None;
+    }
+    Some([first, first.perpendicular_direction(second)?])
+}
+
 pub(crate) fn vec3_at(bytes: &[u8], at: usize) -> Option<Vector3> {
     let x = View::f64_le_at(bytes, at)?;
     let y = View::f64_le_at(bytes, at.checked_add(8)?)?;
     let z = View::f64_le_at(bytes, at.checked_add(16)?)?;
     (x.is_finite() && y.is_finite() && z.is_finite()).then_some(Vector3::new(x, y, z))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unit_axes;
+    use cadmpeg_ir::math::Vector3;
+
+    /// The angle decides, and not the lengths within their tolerance.
+    #[test]
+    fn two_axes_are_square_by_their_directions() {
+        const TOLERANCE: f64 = 1e-6;
+        for (length, cosine, square) in [
+            (1.0 + 9e-7, TOLERANCE * (1.0 - 5e-7), true),
+            (1.0 - 9e-7, TOLERANCE * (1.0 + 5e-7), false),
+        ] {
+            let first = Vector3::new(length, 0.0, 0.0);
+            let second = Vector3::new(cosine, (1.0 - cosine * cosine).sqrt(), 0.0).scale(length);
+            assert_eq!(
+                unit_axes([first, second], TOLERANCE, TOLERANCE).is_some(),
+                square
+            );
+        }
+    }
 }

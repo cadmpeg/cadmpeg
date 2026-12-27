@@ -25,6 +25,7 @@ pub(crate) mod monikers;
 
 use crate::layout::{bend_arc, spline_edge, spline_face, topology_proxy};
 use crate::psm::Object;
+use crate::slots::unit_axis;
 use crate::units::MM_PER_M;
 
 pub(crate) const PROXY_CLASS: &str = "CLSID_JMTopologyProxy";
@@ -147,7 +148,7 @@ fn edge_line_at(bytes: &[u8], at: usize) -> Option<EdgeLine> {
     let start = vector(bytes, at.checked_add(LINE_START)?)?;
     let direction = vector(bytes, at.checked_add(LINE_DIRECTION)?)?;
     let length = View::f64_le_at(bytes, at.checked_add(LINE_LENGTH)?)?;
-    if (direction.norm() - 1.0).abs() > EPS_DIRECTION_UNIT || !length.is_finite() || length <= 0.0 {
+    if unit_axis(direction, EPS_DIRECTION_UNIT).is_none() || !length.is_finite() || length <= 0.0 {
         return None;
     }
     Some(EdgeLine {

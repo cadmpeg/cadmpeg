@@ -68,10 +68,7 @@ fn valid_bounds(bytes: &[u8], at: usize) -> Option<usize> {
 fn utf16_block(bytes: &[u8], at: usize, expected: Option<&str>) -> Option<(u32, usize)> {
     let outer = View::u32_le_at(bytes, at)?;
     let (raw, end) = crate::counted_span(bytes, at.checked_add(4)?, 1)?;
-    if raw.len() % 2 != 0 {
-        return None;
-    }
-    let text = crate::utf16le(raw)?;
+    let text = cadmpeg_core::decode::utf16le(raw)?;
     if expected.is_some_and(|want| text != want) {
         return None;
     }

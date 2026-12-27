@@ -334,6 +334,8 @@ struct Unwritten {
     solver_properties: usize,
     unmeshed: Vec<String>,
     coarse: Vec<String>,
+    fallback_normals: Vec<String>,
+    sense_reversed: Vec<String>,
     group_faces: usize,
     /// Prims left out because their geometry holds a point past the
     /// binary32 range.
@@ -1903,6 +1905,12 @@ impl<'ir, 'spool> Writer<'ir, 'spool> {
                 self.unwritten.pole_breps.extend(prepared.pole_breps);
                 self.unwritten.unmeshed.extend(prepared.faults.unmeshed);
                 self.unwritten.coarse.extend(prepared.faults.coarse);
+                self.unwritten
+                    .fallback_normals
+                    .extend(prepared.faults.fallback_normals);
+                self.unwritten
+                    .sense_reversed
+                    .extend(prepared.faults.sense_reversed);
                 self.unwritten.tessellated_bodies += usize::from(prepared.tessellated);
                 self.written_display_meshes
                     .extend(prepared.prims.iter().filter_map(|prim| match prim {
@@ -3178,6 +3186,22 @@ impl<'ir> Writer<'ir, '_> {
                 unwritten.coarse.join("; ")
             )));
         }
+        if !unwritten.fallback_normals.is_empty() {
+            losses.push(UsdLossCode::ExportMeshFallbackNormals.note(format!(
+                "the meshes of {} faces emitted a fallback +Z normal for a vertex with no \
+                 incident normal: {}",
+                unwritten.fallback_normals.len(),
+                unwritten.fallback_normals.join("; ")
+            )));
+        }
+        if !unwritten.sense_reversed.is_empty() {
+            losses.push(UsdLossCode::ExportMeshSenseReversed.note(format!(
+                "the meshes of {} faces reversed the stored face sense to match the declared \
+                 outer loop: {}",
+                unwritten.sense_reversed.len(),
+                unwritten.sense_reversed.join("; ")
+            )));
+        }
         if unwritten.tessellated_bodies > 0 {
             losses.push(UsdLossCode::ExportTopologyTessellated.note(format!(
                 "{} bodies were written as meshes; their faces, edges, vertices, and carriers \
@@ -3641,5 +3665,32 @@ mod prototype_parity_tests {
         let serial = render(1);
         let parallel = render(8);
         assert_eq!(serial, parallel);
+    }
+
+    #[test]
+    fn losses_emit_fallback_normals_and_sense_reversed() {
+        let ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let ctx = DecodeContext::new(&arena, &policy, cadmpeg_core::decode::DecodeDepth::Design);
+        let mut writer = Writer::new(
+            &ctx,
+            &ir,
+            "1.0",
+            cadmpeg_ir::codec::write::SceneOptions::default(),
+            1.0,
+        )
+        .unwrap();
+        writer
+            .unwritten
+            .fallback_normals
+            .push("face#fallback".to_owned());
+        writer
+            .unwritten
+            .sense_reversed
+            .push("face#reversed".to_owned());
+        let kinds: Vec<_> = writer.losses().into_iter().map(|loss| loss.code).collect();
+        assert!(kinds.contains(&crate::loss::UsdLossCode::ExportMeshFallbackNormals.kind()));
+        assert!(kinds.contains(&crate::loss::UsdLossCode::ExportMeshSenseReversed.kind()));
     }
 }

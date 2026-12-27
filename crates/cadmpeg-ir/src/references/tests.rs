@@ -16,9 +16,9 @@ fn face() -> FaceId {
 fn state() -> StateRef {
     StateRef {
         configuration: Some(ConfigurationId::mint("test:design:configuration#large").unwrap()),
-        of: Evaluated::State(Position::After(Member::Feature(
+        ..StateRef::new(Evaluated::State(Position::After(Member::Feature(
             FeatureId::mint("test:design:feature#3").unwrap(),
-        ))),
+        ))))
     }
 }
 

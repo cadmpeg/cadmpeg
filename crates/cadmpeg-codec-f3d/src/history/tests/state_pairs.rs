@@ -147,6 +147,10 @@ fn state_pairs_are_resolved_within_one_reachable_history() {
     assert_eq!(previous.state_id, 2);
     assert!(unique_history_state(&histories, 2).is_none());
 
+    let repeats = history("repeats", 2);
+    assert!(unique_history_state(std::slice::from_ref(&repeats), 2).is_none());
+    assert!(unique_history_state(&[repeats, history("second", 9)], 2).is_none());
+
     let duplicate_pair = [history("first", 9), history("second", 9)];
     assert!(unique_history_state_pair(&duplicate_pair, 9, 2).is_none());
     assert_eq!(StateLookup::new(&duplicate_pair).pair(None, 9, 2), None);

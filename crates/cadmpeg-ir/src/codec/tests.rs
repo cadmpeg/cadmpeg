@@ -23,24 +23,11 @@ fn with_parameter(mut ir: CadIr) -> CadIr {
     let scope = ir.model.product_definitions[0].id.clone();
     ir.design
         .parameters
-        .push(crate::design::parameter::DesignParameter {
-            id: crate::design::ids::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
+        .push(crate::design::parameter::DesignParameter::new(
+            crate::design::ids::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
             scope,
-            owner: None,
-            position: None,
-            name: None,
-            kind: None,
-            unit: None,
-            definition: crate::design::parameter::ParameterDefinition::Driven,
-            value: None,
-            display: None,
-            tolerance: None,
-            decimals: None,
-            comment: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
-        });
+            crate::design::parameter::ParameterDefinition::Driven,
+        ));
     ir
 }
 

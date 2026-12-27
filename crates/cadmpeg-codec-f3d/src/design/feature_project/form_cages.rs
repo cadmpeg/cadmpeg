@@ -7,16 +7,18 @@ use crate::container::ContainerScan;
 use crate::layout::compact_selection_envelope_prefix as selection_prefix;
 use crate::layout::{
     form_class_325_cage_entry, form_class_325_cage_table, form_class_328_cage_group,
-    form_class_328_metadata_group, form_class_328_reference_entry, form_class_328_scope,
-    form_class_350_member_owner_tail, form_serializer_frame_132,
+    form_class_328_metadata_group, form_class_328_scope, form_class_350_member_owner_tail,
+    form_serializer_frame_132,
 };
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::zeros_in;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::ids::{self, native_stream};
 use cadmpeg_f3d_native::records::feature::form_evidence as native;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::identity::located_references_at;
 
 use crate::loss::F3dLossCode;
 use cadmpeg_ir::ids::{NativeId, SubdId};
@@ -3266,8 +3268,7 @@ fn form_tracking_members(
             let mut cursor = at;
             *member = take_form_reference(ctx, &frame[..end], &mut cursor)?.filter(|reference| {
                 cursor == end
-                    || (matches!(reference, FormReference::Null)
-                        && frame[cursor..end].iter().all(|byte| *byte == 0))
+                    || (matches!(reference, FormReference::Null) && zeros_in(frame, cursor..end))
             });
             at = end;
         }
@@ -3615,24 +3616,14 @@ fn form_class_328_envelope(
         return false;
     }
     let mut members = [None; 4];
-    for ordinal in 0..members.len() {
-        let at = group_start
-            + form_class_328_cage_group::MEMBER_ENTRIES
-            + ordinal * form_class_328_reference_entry::LEN;
-        if bytes.get(at) != Some(&form_class_328_reference_entry::MARKER_VALUE)
-            || bytes.get(
-                at + form_class_328_reference_entry::ZERO_TAIL
-                    ..at + form_class_328_reference_entry::LEN,
-            ) != Some(&[0; 2])
-        {
-            return false;
-        }
-        let Some(member) =
-            View::u64_le_at(bytes, at + form_class_328_reference_entry::RECORD_INDEX)
-                .and_then(|value| u32::try_from(value).ok())
-        else {
-            return false;
-        };
+    let Some((stored, _)) = located_references_at(
+        bytes,
+        group_start + form_class_328_cage_group::MEMBER_COUNT,
+        false,
+    ) else {
+        return false;
+    };
+    for (ordinal, member) in stored.iter().map(|member| member.value).enumerate() {
         if members[..ordinal].contains(&Some(member)) {
             return false;
         }
@@ -3747,24 +3738,14 @@ fn form_class_328_envelope(
         return false;
     }
     let mut metadata_members = [None; 19];
-    for ordinal in 0..metadata_members.len() {
-        let at = metadata_start
-            + form_class_328_metadata_group::MEMBER_ENTRIES
-            + ordinal * form_class_328_reference_entry::LEN;
-        if bytes.get(at) != Some(&form_class_328_reference_entry::MARKER_VALUE)
-            || bytes.get(
-                at + form_class_328_reference_entry::ZERO_TAIL
-                    ..at + form_class_328_reference_entry::LEN,
-            ) != Some(&[0; 2])
-        {
-            return false;
-        }
-        let Some(member) =
-            View::u64_le_at(bytes, at + form_class_328_reference_entry::RECORD_INDEX)
-                .and_then(|value| u32::try_from(value).ok())
-        else {
-            return false;
-        };
+    let Some((stored, _)) = located_references_at(
+        bytes,
+        metadata_start + form_class_328_metadata_group::MEMBER_COUNT,
+        false,
+    ) else {
+        return false;
+    };
+    for (ordinal, member) in stored.iter().map(|member| member.value).enumerate() {
         if metadata_members[..ordinal].contains(&Some(member))
             || records.offsets(member).len() != 1
             || records
@@ -4570,9 +4551,7 @@ fn form_serializer_entry(
     let reference = take_form_reference(ctx, frame, &mut cursor)?;
     let valid = reference.as_ref().is_some_and(|reference| {
         if is_class_335 {
-            bytes
-                .get(cursor..next)
-                .is_some_and(|tail| tail.iter().all(|byte| *byte == 0))
+            zeros_in(bytes, cursor..next)
                 && reference
                     .local()
                     .and_then(|(surface, _)| u32::try_from(surface).ok())
