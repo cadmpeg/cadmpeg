@@ -68,6 +68,20 @@ impl SchemaBase {
 /// when its schema number has no established field lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AssumedFieldLists {
+    /// Schema 7007: base 11004 without `BODY.{owner,nom_geom_state}`,
+    /// `FIN.attributes_features`, `LIST.notransmit`, and with 13
+    /// `ATTRIB_DEF.legal_owners` flags.
+    V7007,
+    /// Schema 9003: base 11004 without `BODY.nom_geom_state`,
+    /// `FIN.attributes_features`, `LIST.notransmit`, and with 13
+    /// `ATTRIB_DEF.legal_owners` flags.
+    V9003,
+    /// Schema 9008: base 11004 without `BODY.nom_geom_state`,
+    /// `FIN.attributes_features`, and with 13 `ATTRIB_DEF.legal_owners` flags.
+    V9008,
+    /// Schema 10004: base 11004 without `FIN.attributes_features` and with 13
+    /// `ATTRIB_DEF.legal_owners` flags.
+    V10004,
     /// Base schema 11004.
     V11004,
     /// Schemas 14000 to 16100: base 13006 with the schema-30100 LIST list.
@@ -85,6 +99,10 @@ impl AssumedFieldLists {
     #[must_use]
     pub(crate) const fn for_schema(schema: u32) -> Option<Self> {
         match schema {
+            7007 => Some(Self::V7007),
+            9003 => Some(Self::V9003),
+            9008 => Some(Self::V9008),
+            10004 => Some(Self::V10004),
             11004..13006 => Some(Self::V11004),
             14000..=16100 => Some(Self::V16100),
             26105 => Some(Self::V26105),
@@ -96,7 +114,9 @@ impl AssumedFieldLists {
 
     pub(crate) const fn base(self) -> BaseVersion {
         match self {
-            Self::V11004 => BaseVersion::V11004,
+            Self::V7007 | Self::V9003 | Self::V9008 | Self::V10004 | Self::V11004 => {
+                BaseVersion::V11004
+            }
             Self::V16100 | Self::V26105 | Self::V30000 | Self::V30100 => BaseVersion::V13006,
         }
     }
@@ -105,6 +125,10 @@ impl AssumedFieldLists {
 impl std::fmt::Display for AssumedFieldLists {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::V7007 => f.write_str("schema 7007 over base 11004"),
+            Self::V9003 => f.write_str("schema 9003 over base 11004"),
+            Self::V9008 => f.write_str("schema 9008 over base 11004"),
+            Self::V10004 => f.write_str("schema 10004 over base 11004"),
             Self::V11004 => f.write_str("schema 11004"),
             Self::V16100 => f.write_str("base 13006 with the schema-30100 LIST list"),
             Self::V26105 => f.write_str("schema 26105 with an assumed type-176 list"),

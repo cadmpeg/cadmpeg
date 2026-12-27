@@ -133,8 +133,8 @@ fn a_written_cube_reads_back_with_its_topology_and_preamble() {
         preamble
             .entries
             .iter()
-            .find(|entry| entry.key == b"SCH")
-            .map(|entry| String::from_utf8_lossy(entry.value).into_owned()),
+            .find(|entry| entry.key.as_ref() == b"SCH")
+            .map(|entry| String::from_utf8_lossy(entry.value.as_ref()).into_owned()),
         schema
     );
     let model = &decoded.ir().geometry;

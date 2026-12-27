@@ -489,8 +489,8 @@ fn preamble(stream: &[u8]) -> Result<Vec<u8>, CodecError> {
         .ok_or_else(|| CodecError::malformed("XT transmit stream states no schema token"))?;
     let entry = |part, key: &'static str, value: &'static str| PreambleEntry {
         part,
-        key: key.as_bytes(),
-        value: value.as_bytes(),
+        key: Cow::Borrowed(key.as_bytes()),
+        value: Cow::Borrowed(value.as_bytes()),
     };
     let mut entries = vec![
         entry(1, "MC", "unknown"),
@@ -510,8 +510,8 @@ fn preamble(stream: &[u8]) -> Result<Vec<u8>, CodecError> {
     ];
     entries.push(PreambleEntry {
         part: 2,
-        key: b"SCH",
-        value: schema.value().as_bytes(),
+        key: Cow::Borrowed(b"SCH"),
+        value: Cow::Borrowed(schema.value().as_bytes()),
     });
     entries.push(entry(2, "USFLD_SIZE", "0"));
     Ok(file::write(&entries))
