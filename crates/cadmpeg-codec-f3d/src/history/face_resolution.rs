@@ -102,6 +102,7 @@ pub(super) fn resolve_draft_face_by_surface_transition(
     operand: &cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
     preceding: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
     result: &cadmpeg_f3d_native::history_records::AsmHistoricalTopology,
+    withdrawn: &[i64],
 ) -> Option<i64> {
     if operand.recipe_kind
         != cadmpeg_f3d_native::records::recipes::ConstructionRecipeKind::BoundedFace
@@ -159,7 +160,10 @@ pub(super) fn resolve_draft_face_by_surface_transition(
         if faces.next().is_some() {
             return None;
         }
-        return (preceding.faces.contains(&face) && result.faces.contains(&face)).then_some(face);
+        return (preceding.faces.contains(&face)
+            && result.faces.contains(&face)
+            && !withdrawn.contains(&face))
+        .then_some(face);
     }
     let mut changed = None;
     for face in candidates
@@ -175,7 +179,7 @@ pub(super) fn resolve_draft_face_by_surface_transition(
             return None;
         }
     }
-    changed
+    changed.filter(|face| !withdrawn.contains(face))
 }
 
 fn surface_radius_tolerance(scale: f64) -> f64 {

@@ -1350,7 +1350,6 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     design.design_dimension_locus_groups = groups;
     design.design_dimension_null_locus_pairs = null_pairs;
     losses.extend(dim_losses);
-    charge_unread_dimension_frames(scan, &design, &mut losses)?;
     settle_companion_payloads(prereqs, &mut design, &mut losses);
     crate::design::dimensions::remove_dimension_frame_relations(
         &mut design.sketch_relations,
@@ -1717,6 +1716,17 @@ pub(super) fn decode(inputs: DesignInputs<'_>) -> Result<DesignOutputs, CodecErr
     design.body_history_tails = body_tails;
     let (sketches, unprofiled, sketch_losses) = sketch_result?;
     losses.extend(shell_losses);
+    charge_unread_dimension_frames(
+        scan,
+        &design,
+        &crate::design::dimensions::owners_of_stated_parameters(
+            &prereqs.design_parameter_owners,
+            &prereqs.design_parameters,
+            &sketches.constraints,
+            &sketches.spatial_constraints,
+        ),
+        &mut losses,
+    )?;
     let unprofiled_at = losses.len();
     losses.extend(sketch_losses);
     let mut extrusions = crate::design::extrusions::read(
@@ -2380,6 +2390,7 @@ struct RelatedDesignOutcome {
 fn charge_unread_dimension_frames(
     scan: &ContainerScan,
     design: &DesignNative,
+    stated_owners: &HashSet<(&str, u32)>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
     let read = design
@@ -2407,12 +2418,12 @@ fn charge_unread_dimension_frames(
         )
         .filter_map(|(id, offset)| Some((cadmpeg_f3d_native::ids::native_stream(id)?, offset)))
         .collect();
-    for (stream, offsets) in frames::unread_dimension_frames(scan, &read)? {
+    for (stream, offsets) in frames::unread_dimension_frames(scan, &read, stated_owners)? {
         let Some(first) = offsets.first() else {
             continue;
         };
         losses.push(F3dLossCode::DimensionFrameUnread.note(format!(
-            "{} sketch dimension frame(s) in {stream}, the first at byte offset {first}, have no dimension record; what they measure is not stated.",
+            "{} sketch dimension frame(s) in {stream}, the first at byte offset {first}, have no dimension record, and no constraint states their parameter; what they measure is not stated.",
             offsets.len()
         )));
     }
