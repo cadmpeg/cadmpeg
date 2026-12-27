@@ -1250,8 +1250,7 @@ fn an_unread_result_keeps_the_other_result_typed_and_every_occurrence_placed() {
                     3 => external[172 - 8] = 0,
                     4 => external[203 - 8..211 - 8].copy_from_slice(&f64::NAN.to_le_bytes()),
                     5 => external[140 - 8..148 - 8].copy_from_slice(&0.031_f64.to_le_bytes()),
-                    6..=12 => {}
-                    _ => unreachable!(),
+                    _ => {}
                 }
                 let result = decode(assembly_copy_document(
                     &seeds,
