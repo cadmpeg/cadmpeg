@@ -339,7 +339,7 @@ the record grammar does not identify one construction.
 
 **Need.** A record with a double other than `-1.0` shows what the field holds. **Settling specimen:** an Alibre part whose fillet edge curve has a nonzero tolerance.
 
-### GC-99999. Support block without a surface kind in the compact rolling-ball form
+### GC-5471. Support block without a surface kind in the compact rolling-ball form
 
 **Question.** Can a support entry of the compact rolling-ball form store a NURBS block with no outer surface-kind identifier, and is that block the support cache of its slot?
 
