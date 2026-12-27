@@ -16,18 +16,20 @@ use cadmpeg_ir::design::ops::sketch::{
     SketchRelation,
 };
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, EntityDefinition, EntityForm, PlanarCurve, Sketch, SketchPlane, SketchText,
-    TextLayout,
+    DefiningRole, EntityDefinition, EntityForm, PlanarCurve, SketchPlane, SketchText, TextLayout,
 };
 use cadmpeg_ir::design::parameter::ParameterValue;
+use cadmpeg_ir::design::regions::EPS_CUT_MM;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::planar::segment::{angle_in_sweep, counterclockwise_sweep};
-use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::math::{point_grid::PointGrid, Point2, Vector3};
 use cadmpeg_ir::string_values::string_values;
-use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+
+// Millimetres. The region search closes a gap of this size between two curve ends.
+const JOINT_GAP_MM: f64 = 4.0 * EPS_CUT_MM;
 
 fn refuse(message: &str) -> CodecError {
     CodecError::NotImplemented(format!("SolidCraft sketch {message}"))
@@ -154,6 +156,7 @@ fn weld(welds: &mut BTreeMap<usize, usize>, a: usize, b: usize) -> bool {
     a != b
 }
 
+/// The bits of `point`, equal for equal points.
 fn place(point: [f64; 2]) -> [u64; 2] {
     point.map(|v| if v == 0.0 { 0 } else { v.to_bits() })
 }
@@ -161,7 +164,7 @@ fn place(point: [f64; 2]) -> [u64; 2] {
 struct CurveEnd {
     of: SketchEntityId,
     is_start: bool,
-    place: [u64; 2],
+    place: Point2,
 }
 
 fn free_ends(
@@ -183,7 +186,7 @@ fn free_ends(
             ends.extend(end.map(|point| CurveEnd {
                 of: id.clone(),
                 is_start,
-                place: place(points[point]),
+                place: Point2::new(points[point][0], points[point][1]),
             }));
         }
     }
@@ -204,7 +207,8 @@ fn assume_joints(
             weld(&mut joined, p, q);
         }
     }
-    let mut first = BTreeMap::new();
+    let mut places = PointGrid::<Point2, 2>::new(JOINT_GAP_MM);
+    let mut first = Vec::new();
     let stated = constraints.len();
     for end in ends {
         let indices = &entities.0[&end.of];
@@ -215,7 +219,11 @@ fn assume_joints(
         }) else {
             continue;
         };
-        let &mut (of, held) = first.entry(end.place).or_insert((&end.of, point));
+        let at = places.weld(end.place);
+        if at == first.len() {
+            first.push((&end.of, point));
+        }
+        let (of, held) = first[at];
         if *of != end.of && weld(&mut joined, held, point) {
             push_named(
                 constraints,
@@ -839,13 +847,17 @@ fn line_line_distance(
         cadmpeg_ir::scalar::Length::get,
         " mm",
     )?;
-    let Some(gap) = line_to_center(other_from, other_to, from) else {
-        return Err(refuse("distance has unsupported operands"));
-    };
-    if gap <= DISTANCE_GAP_AGREEMENT_MM && number <= DISTANCE_GAP_AGREEMENT_MM {
-        return Err(refuse("distance has unsupported operands"));
-    }
-    if !gap_matches(number, gap) {
+    let gaps = [
+        line_to_center(other_from, other_to, from),
+        line_to_center(other_from, other_to, to),
+        line_to_center(from, to, other_from),
+        line_to_center(from, to, other_to),
+    ];
+    let least = gaps.iter().flatten().copied().fold(f64::INFINITY, f64::min);
+    let most = gaps.iter().flatten().copied().fold(0.0, f64::max);
+    if most.max(number) <= DISTANCE_GAP_AGREEMENT_MM
+        || !gap_matches(number, number.clamp(least, most.max(least)))
+    {
         return Err(refuse("distance has unsupported operands"));
     }
     let start = map
@@ -1590,15 +1602,29 @@ fn principal_origin_plane(
     super::planes::origin_plane(principal_plane(plane)?).ok()
 }
 
-pub(super) fn fixed_normal(sketch: &Sketch) -> Option<UnitVector3> {
-    let SketchPlane::Placed(plane) = &sketch.plane else {
-        return None;
-    };
-    if plane.built_from_value().is_none() && principal_plane(plane).is_none() {
-        return None;
-    }
-    let (_, [x, y, z]) = sketch_plane_frame(plane)?;
-    UnitVector3::new(Vector3::new(x, y, z))
+/// The plane of a sketch with the frame `frame` on the datum plane `datum`,
+/// whose axes are not those of the sketch. `distance` is that of the datum from
+/// an origin plane.
+fn placed_plane(
+    datum: &super::lower::PlaneFrame,
+    distance: &str,
+    frame: &FrameValue,
+) -> Option<Value> {
+    let origin = frame.origin.get();
+    let origin = [origin.x, origin.y, origin.z];
+    let [x, y, z] = [frame.x_axis, frame.y_axis, frame.z_axis].map(|axis| {
+        let axis = Vector3::from(axis);
+        [axis.x, axis.y, axis.z]
+    });
+    let along = (0..3).find(|&axis| datum.normal[axis] == 1.0)?;
+    let mut on_datum = origin;
+    on_datum[along] = datum.origin[along];
+    let normal = datum.normal.map(|n| n * z[along].signum());
+    (agrees(on_datum, origin) && agrees(normal, z)).then(|| {
+        let mut stated = origin.map(|coordinate| format!("{coordinate} mm"));
+        distance.clone_into(&mut stated[along]);
+        json!({"type": "placed", "origin": stated, "x_dir": x, "y_dir": y})
+    })
 }
 
 pub(super) fn sketch_plane_frame(
@@ -1678,18 +1704,18 @@ pub(super) fn record(
             };
             match &pick.target {
                 PickTarget::Datum { feature, part } => {
-                    plane_ref = lineage
-                        .datum_planes
-                        .get(feature)
-                        .filter(|_| {
-                            places_sketch(input)
-                                && part.is_none()
-                                && lineage
-                                    .datum_plane_frames
-                                    .get(feature)
-                                    .is_some_and(|datum| has_frame(datum, frame))
-                        })
-                        .map(|target| json!({"type": "construction", "feature": target}));
+                    let datum = lineage.datum_plane_frames.get(feature);
+                    let datum = datum.filter(|_| places_sketch(input) && part.is_none());
+                    plane_ref = match (datum, lineage.datum_planes.get(feature)) {
+                        (Some(datum), Some(target)) if has_frame(datum, frame) => {
+                            Some(json!({"type": "construction", "feature": target}))
+                        }
+                        (Some(datum), _) => lineage
+                            .datum_offsets
+                            .get(feature)
+                            .and_then(|distance| placed_plane(datum, distance, frame)),
+                        _ => None,
+                    };
                     severed.get_or_insert_with(|| format!("plane {feature}"));
                 }
                 PickTarget::Entity(_) if places_sketch(input) => {
@@ -1704,7 +1730,9 @@ pub(super) fn record(
                 PickTarget::Entity(_) => {
                     severed.get_or_insert_with(|| "face or edge that orients it".to_owned());
                 }
-                _ => {}
+                _ => {
+                    severed.get_or_insert_with(|| "reference that it states".to_owned());
+                }
             }
         }
         if let Some(severed) = severed.filter(|_| plane_ref.is_none()) {

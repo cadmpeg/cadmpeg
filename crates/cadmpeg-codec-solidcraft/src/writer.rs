@@ -9,6 +9,9 @@
 //! the generator refuses the design, the patched file is written and names each
 //! edit that it does not hold.
 
+use std::io::{Cursor, Write};
+
+use cadmpeg_container::member_options;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -25,6 +28,10 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
 use cadmpeg_lower::lowering::lowering_report;
+use serde_json::Value;
+use zip::{CompressionMethod, ZipWriter};
+
+use crate::package::{DOCUMENT_MEMBER, MARKER_MEMBER};
 
 mod assembly;
 mod body_ops;
@@ -41,9 +48,35 @@ mod semantic;
 mod sketch;
 mod split;
 mod stored;
+mod swept;
 
 fn zip_error(error: &zip::result::ZipError) -> CodecError {
     CodecError::malformed(format_args!("SolidCraft container: {error}"))
+}
+
+/// The container that holds `document` and `members` behind its `marker`.
+fn container<'a>(
+    marker: &[u8],
+    document: &Value,
+    members: impl IntoIterator<Item = Result<(&'a str, CompressionMethod, &'a [u8]), CodecError>>,
+) -> Result<Vec<u8>, CodecError> {
+    let document = serde_json::to_vec(document)
+        .map_err(|error| CodecError::malformed(format_args!("SolidCraft document: {error}")))?;
+    let first = [
+        (MARKER_MEMBER, CompressionMethod::Stored, marker),
+        (DOCUMENT_MEMBER, CompressionMethod::Deflated, &document),
+    ];
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for member in first.into_iter().map(Ok).chain(members) {
+        let (name, method, bytes) = member?;
+        zip.start_file(name, member_options(method))
+            .map_err(|error| zip_error(&error))?;
+        zip.write_all(bytes)?;
+    }
+    Ok(zip
+        .finish()
+        .map_err(|error| zip_error(&error))?
+        .into_inner())
 }
 
 pub(crate) fn source_image_id() -> UnknownId {

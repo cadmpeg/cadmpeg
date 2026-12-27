@@ -189,7 +189,7 @@ fn a_boundary_at_the_end_leaves_out_what_the_file_states() {
 #[test]
 fn a_boundary_around_one_feature_freezes_it_alone() {
     let id = feature_id("Extrude1");
-    let boundary = Boundary::around(&id);
+    let boundary = Boundary::around(&id, vec![id.clone()]);
     assert_eq!(
         (boundary.trigger(), boundary.frozen()),
         (&id, &[id.clone()][..])
