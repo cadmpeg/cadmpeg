@@ -1154,9 +1154,13 @@ fn finalize_result(
                 }
             })
             .collect();
-        let mut resolved =
-            crate::design_v11::state_picks::resolve_scopes(&mut ir, &records, &requests)?
-                .into_iter();
+        let mut resolved = crate::design_v11::state_picks::resolve_scopes(
+            &mut ir,
+            &records,
+            &requests,
+            &ctx.policy().limits,
+        )?
+        .into_iter();
         let mut cleared = std::collections::BTreeSet::new();
         for member in pending_picks {
             body.losses.extend(member.losses);

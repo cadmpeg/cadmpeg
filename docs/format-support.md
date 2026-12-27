@@ -91,6 +91,8 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | CATIA V4 `.model` and `.exp`                       | L0    |
 | Autodesk Alias `.wire`                             | L0    |
 | Ansys SpaceClaim and Discovery                     | L0    |
+| AutoCAD `.dxf`                                     | L0    |
+| Graphisoft ArchiCAD `.pln` and `.pla`              | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -678,7 +680,8 @@ See [`formats/solidcraft.md`](formats/solidcraft.md), [`formats/solidcraft-cover
 | `step:ap242`                  | L9                     | none     |
 | `step:ap242-e1`               | detected               | emitted  |
 | `step:ap242-e2`               | L9                     | verified |
-| `step:ap242-e3`               | detected               | verified |
+| `step:ap242-e3`               | L3                     | verified |
+| `step:ap242-e4`               | detected               | none     |
 | `step:part28-xml`             | refused                | none     |
 | `step:ap242-bo-model-xml`     | detected               | none     |
 | `step:ap242-domain-model-xml` | detected               | none     |
@@ -1249,6 +1252,67 @@ Content detection for OPC/ZIP packages carrying `SpaceClaim/document.xml` (`.scd
 - **Write:** None.
 
 See [`formats/scdoc.md`](formats/scdoc.md) and [`formats/scdoc-open-items.md`](formats/scdoc-open-items.md).
+
+## AutoCAD `.dxf`
+
+**Container and kernel:** Tagged `(group_code, value)` interchange stream in either line-oriented ASCII text or binary form (22-byte `AutoCAD Binary DXF\r\n\x1a\x00` sentinel with 1-byte pre-R13 or 2-byte LE R13+ group codes). Solid bodies reside in `3DSOLID`, `BODY`, `REGION`, and `SURFACE` entities using inline obfuscated SAT text (`AC1015` through `AC1024`) or `ACDSDATA` binary SAB chunks (`AC1027` and `AC1032`).
+
+<!-- generated: dialects dxf -->
+
+**Ladder: L0.**
+
+| Dialect           | Read     | Write |
+| ----------------- | -------- | ----- |
+| `dxf:ac1006`      | detected | none  |
+| `dxf:ac1009`      | detected | none  |
+| `dxf:ac1012`      | detected | none  |
+| `dxf:ac1014`      | detected | none  |
+| `dxf:ac1015`      | detected | none  |
+| `dxf:ac1018`      | detected | none  |
+| `dxf:ac1021`      | detected | none  |
+| `dxf:ac1024`      | detected | none  |
+| `dxf:ac1027`      | detected | none  |
+| `dxf:ac1032`      | detected | none  |
+| `dxf:unversioned` | detected | none  |
+| `dxf:unknown`     | refused  | none  |
+
+<!-- /generated: dialects dxf -->
+
+Content detection across ASCII DXF and both 1-byte and 2-byte binary DXF, `HEADER` metadata and unit extraction, section and entity inventory, inline ACIS SAT header decoding, `ACDSDATA` binary SAB inventory, and explicit pending losses establish L0. Entity geometry lowering and ACIS/ASM body decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Framing and encodings:** Detects ASCII DXF (optional UTF-8 BOM and `999` comments before `(0, "SECTION")`, `(2, section_name)`) and binary DXF (22-byte sentinel with 1-byte `0xFF`-escaped or 2-byte LE group codes), rejecting arbitrary text and non-DXF inputs.
+- **Metadata, inventory, and ACIS inspection:** Extracts `$ACADVER`, `$ACADMAINTVER`, `$DWGCODEPAGE`, `$INSUNITS` (with unit label), `$MEASUREMENT`, `$LUNITS`, `$HANDSEED`, `$EXTMIN`, and `$EXTMAX` into `SourceMeta` attributes. Inventories `CLASSES`, `TABLES`/`LAYER`, `BLOCKS`, `ENTITIES` (with type counts), `OBJECTS`, `THUMBNAILIMAGE`, and `ACDSDATA`. De-obfuscates inline ACIS SAT header lines and validates `ACDSDATA` `ASM_Data` binary SAB headers (`ACIS BinaryFile` / `ASM BinaryFile`), emitting `dxf/entities.decode-pending`, `dxf/acis.decode-pending`, `dxf/container.noncanonical`, `dxf/metadata.unreadable`, and `dxf/body.scan-capped`.
+- **Write:** None.
+
+See [`formats/dxf.md`](formats/dxf.md) and [`formats/dxf-open-items.md`](formats/dxf-open-items.md).
+
+## Graphisoft ArchiCAD `.pln` and `.pla`
+
+**Container and kernel:** Proprietary binary BIM project database. Modern ArchiCAD 17+ files (`.pln` and `.pla`, PRONOM `fmt/1913`) open with the 8-byte ASCII signature `ROF FDB ` followed by a 24-byte header and a 16-byte-aligned sequence of `BL` blocks and `QuickLZ` 1.5.0 level-1 compressed `ZBLK` super-blocks. Legacy ArchiCAD 6–9 files (PRONOM `fmt/1955`) open with `MM`, `mm`, or `WW` followed by an `ArchiCAD` header marker.
+
+<!-- generated: dialects pln -->
+
+**Ladder: L0.**
+
+| Dialect          | Read     | Write |
+| ---------------- | -------- | ----- |
+| `pln:rof-fdb-v2` | detected | none  |
+| `pln:legacy`     | detected | none  |
+| `pln:unknown`    | refused  | none  |
+
+<!-- /generated: dialects pln -->
+
+Content detection for modern `ROF FDB ` v2 and legacy `MM`/`mm`/`WW` `ArchiCAD` containers, full `BL`/`ZBLK` block-stream traversal, bounded `QuickLZ` 1.5.0 level-1 decompression, embedded PNG and preview-cache JPEG inventory, and explicit pending database losses establish L0. Semantic decoding of `BL` object records, stories, building materials, attributes, GDL library parts, and 3D geometry blocks L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and headers:** Detects structurally valid `ROF FDB ` v2 headers (verifying alignment granularity and opening `BL`/`ZBLK` framing) and legacy `MM`/`mm`/`WW` headers containing the `ArchiCAD` marker within the opening 64 bytes. Extracts root `0xFDE8` GUIDs and header word, walks all top-level `BL` blocks and `ZBLK` super-blocks, validates `ZBLK` trailing `pad_len` zero padding, and reports framing or truncation faults as `pln/container.noncanonical`.
+- **Compression and preview assets:** Decompresses single- and multi-chunk `QuickLZ` 1.5.0 level-1 `ZBLK` super-blocks and inner `BL` `QuickLZ` streams under `DecodeContext` expansion ceilings and `WorkBudget`, counts inner `BL` blocks and block-kind distributions, verifies embedded PNGs in `BL` kind `0x00C2` (dimensions and `IEND`), counts MIME-tagged JPEG entries in `BL` kind `0x0112`, and reports unreadable streams (`pln/compression.unreadable`), unreadable previews (`pln/preview.unreadable`), work caps (`pln/body.scan-capped`), pending `ROF FDB ` database decoding (`pln/database.decode-pending`), and pending legacy decoding (`pln/legacy.decode-pending`).
+- **Write:** None.
+
+See [`formats/pln.md`](formats/pln.md) and [`formats/pln-open-items.md`](formats/pln-open-items.md).
 
 ## Maintaining these profiles
 

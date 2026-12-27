@@ -541,11 +541,11 @@ fn coincident_partners(
         }
     }
     candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
-    let mut rivals = BTreeMap::<usize, usize>::new();
-    for (_, edge, other, _) in &candidates {
-        *rivals.entry(*edge).or_default() += 1;
-        *rivals.entry(*other).or_default() += 1;
-    }
+    let rivals = cadmpeg_core::decode::repeated_keys(
+        candidates
+            .iter()
+            .flat_map(|(_, edge, other, _)| [*edge, *other]),
+    );
     let mut paired = BTreeSet::new();
     let mut partners = BTreeMap::new();
     for (_, edge, other, same) in candidates {
@@ -556,7 +556,7 @@ fn coincident_partners(
         paired.insert(other);
         partners.insert(other, (edge, same));
     }
-    let contested = paired.iter().filter(|edge| rivals[*edge] > 1).count();
+    let contested = paired.intersection(&rivals).count();
     (partners, contested)
 }
 
