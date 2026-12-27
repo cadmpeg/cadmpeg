@@ -36,6 +36,7 @@ default = [
   "rhino",
   "rvt",
   "sat",
+  "scdoc",
   "shapr3d",
   "skp",
   "sldprt",
@@ -72,6 +73,7 @@ pvz = ["_reader", "dep:cadmpeg-codec-pvz"]
 rhino = ["_binary", "dep:cadmpeg-codec-rhino"]
 rvt = ["_reader", "dep:cadmpeg-codec-rvt"]
 sat = ["_reader", "dep:cadmpeg-codec-sat"]
+scdoc = ["_reader", "dep:cadmpeg-codec-scdoc"]
 shapr3d = ["_reader", "dep:cadmpeg-codec-shapr3d"]
 skp = ["_reader", "dep:cadmpeg-codec-skp"]
 sldprt = ["_binary", "dep:cadmpeg-codec-sldprt"]
@@ -119,6 +121,7 @@ cadmpeg-codec-pvz = { workspace = true, optional = true }
 cadmpeg-codec-rhino = { workspace = true, optional = true }
 cadmpeg-codec-rvt = { workspace = true, optional = true }
 cadmpeg-codec-sat = { workspace = true, optional = true }
+cadmpeg-codec-scdoc = { workspace = true, optional = true }
 cadmpeg-codec-shapr3d = { workspace = true, optional = true }
 cadmpeg-codec-skp = { workspace = true, optional = true }
 cadmpeg-codec-sldprt = { workspace = true, optional = true }
