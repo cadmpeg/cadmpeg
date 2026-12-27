@@ -72,6 +72,9 @@ fn turned(tables: &ModelTables<'_>, face: &Face) -> Option<SphereSurface> {
     }
     let mut first: Option<&CircleCurve> = None;
     for bound in face.loops.boundary()?.iter() {
+        if pcurve_count(tables, bound) > 0 {
+            return None;
+        }
         let rim = latitude_rim(tables, sphere.center().get(), bound)?;
         let axes = [*rim.frame().axis(), *sphere.frame().axis()];
         if parallel::directions(axes[0], axes[1], PARALLEL_SINE).is_some() {
@@ -86,6 +89,21 @@ fn turned(tables: &ModelTables<'_>, face: &Face) -> Option<SphereSurface> {
     ))
 }
 
+/// The parameter-space curves that the uses of one loop state.
+fn pcurve_count(tables: &ModelTables<'_>, bound: &LoopId) -> usize {
+    let Some(lp) = tables.loops.get(bound.as_str()) else {
+        return 0;
+    };
+    let at_vertex = match &lp.boundary {
+        LoopBoundary::Vertex { pcurves, .. } => pcurves.len(),
+        LoopBoundary::Ring(_) => 0,
+    };
+    lp.coedges()
+        .iter()
+        .filter_map(|id| tables.coedges.get(id.as_str()))
+        .fold(at_vertex, |count, coedge| count + coedge.pcurves.len())
+}
+
 fn latitude_rim<'t>(
     tables: &'t ModelTables<'_>,
     center: Point3,
@@ -95,9 +113,6 @@ fn latitude_rim<'t>(
     let mut rim: Option<&CircleCurve> = None;
     for coedge in tables.loops.get(bound.as_str())?.coedges() {
         let coedge = tables.coedges.get(coedge.as_str())?;
-        if !coedge.pcurves.is_empty() {
-            return None;
-        }
         let curve = tables.edges.get(coedge.edge.as_str())?.curve()?;
         let SolvedCurveGeometry::Circle(circle) =
             tables.curves.get(curve.as_str())?.geometry.solved()?
@@ -118,15 +133,18 @@ fn latitude_rim<'t>(
     (offset.cross(*rim.frame().axis().as_raw()).norm() <= linear).then_some(rim)
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct RevolvedSphere<'a> {
     pub(super) sphere: SphereSurface,
     pub(super) reversed: bool,
     pub(super) profile: &'a str,
     pub(super) construction: &'a str,
+    /// The pcurves of the face, stated in the chart of the revolution.
+    pub(super) pcurves: usize,
 }
 
 /// Why a revolved ball face has no sphere record.
-pub(super) enum Unsettled {
+enum Unsettled {
     /// The file does not settle the sphere.
     Reason(&'static str),
     /// The evaluation of a rim ran into a resource limit.
@@ -145,7 +163,25 @@ impl From<ResourceLimit> for Unsettled {
     }
 }
 
-pub(super) fn revolved_sphere<'a>(
+/// The spheres of the faces on a circle revolved about its diameter, by face.
+pub(super) fn revolved_spheres<'a>(
+    tables: &ModelTables<'a>,
+    admission: EvaluationAdmission<'_, '_>,
+) -> Result<FastMap<&'a str, Result<RevolvedSphere<'a>, &'static str>>, ResourceLimit> {
+    let mut spheres = FastMap::default();
+    for face in &tables.ir.geometry.faces {
+        let settled = match revolved_sphere(tables, admission, face) {
+            Some(Ok(sphere)) => Ok(sphere),
+            Some(Err(Unsettled::Reason(reason))) => Err(reason),
+            Some(Err(Unsettled::Refused(limit))) => return Err(limit),
+            None => continue,
+        };
+        spheres.insert(face.id.as_str(), settled);
+    }
+    Ok(spheres)
+}
+
+fn revolved_sphere<'a>(
     tables: &ModelTables<'a>,
     admission: EvaluationAdmission<'_, '_>,
     face: &Face,
@@ -249,26 +285,12 @@ pub(super) fn revolved_sphere<'a>(
             let frame = opening_frame(tables, admission, center, bounds.iter())?;
             SphereSurface::new(sphere.center(), frame, sphere.radius())
         };
-        for bound in bounds.iter() {
-            let lp = tables
-                .loops
-                .get(bound.as_str())
-                .ok_or("a face loop is absent")?;
-            for id in lp.coedges() {
-                if tables
-                    .coedges
-                    .get(id.as_str())
-                    .is_some_and(|coedge| !coedge.pcurves.is_empty())
-                {
-                    return Err("a stored parameter curve uses the revolution chart".into());
-                }
-            }
-        }
         Ok(RevolvedSphere {
             sphere,
             reversed: outward < 0.0,
             profile: curve.id.as_str(),
             construction: source.id.as_str(),
+            pcurves: bounds.iter().map(|id| pcurve_count(tables, id)).sum(),
         })
     })())
 }

@@ -4,15 +4,17 @@
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use cadmpeg_ir::geometry::analytic::CircleCurve;
+use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry,
     SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId};
-use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{FaceLoops, IncreasingParameterInterval, Sense};
+use cadmpeg_ir::ids::{CurveId, PcurveId, ProceduralSurfaceId};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::report::export::ExportReport;
+use cadmpeg_ir::topology::{FaceLoops, IncreasingParameterInterval, PcurveUse, Sense};
 use cadmpeg_ir::CadIr;
 use cadmpeg_measure::test_support::round_trip::measured;
 use cadmpeg_measure::value::Quantity;
@@ -174,7 +176,15 @@ fn volume(ir: &CadIr) -> (f64, f64) {
 fn assert_solid(records: &str, expected: f64) {
     let mut ir = decode_inline(records).into_parts().0;
     spin_spheres(&mut ir, Some([-FRAC_PI_2, FRAC_PI_2]));
-    let (text, report, decoded) = written_and_decoded(&ir, StepSchema::Ap214);
+    let (_, report) = assert_spun_solid(&ir, expected);
+    assert!(!report
+        .losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::PcurveOnRevolvedSphere.kind()));
+}
+
+fn assert_spun_solid(ir: &CadIr, expected: f64) -> (String, ExportReport) {
+    let (text, report, decoded) = written_and_decoded(ir, StepSchema::Ap214);
     assert!(text.contains("SPHERICAL_SURFACE("));
     assert!(!text.contains("SURFACE_OF_REVOLUTION("));
     assert!(!report
@@ -197,6 +207,7 @@ fn assert_solid(records: &str, expected: f64) {
         (actual - expected).abs() <= error + 1.0e-7,
         "{actual} versus {expected}, error {error}"
     );
+    (text, report)
 }
 
 #[test]
@@ -532,6 +543,51 @@ fn revolved_sphere_between_two_openings_keeps_its_volume() {
     let (expected, _) = volume(&stored);
     assert_solid(&square_hole_records(false), expected);
     assert_solid(&square_hole_records(true), expected);
+}
+
+#[test]
+fn revolved_sphere_leaves_out_the_pcurves_of_its_revolution() {
+    let mut ir = decode_inline(&square_hole_records(true)).into_parts().0;
+    let (expected, _) = volume(&ir);
+    spin_spheres(&mut ir, Some([-FRAC_PI_2, FRAC_PI_2]));
+    let face = ir
+        .geometry
+        .faces
+        .iter()
+        .find(|face| face.name.as_deref() == Some("sphere"))
+        .unwrap();
+    let rims: Vec<_> = face.loops.boundary().unwrap().iter().cloned().collect();
+    let uses = ir
+        .geometry
+        .coedges
+        .iter_mut()
+        .filter(|coedge| rims.contains(&coedge.owner_loop));
+    let mut pcurves = Vec::new();
+    for (index, coedge) in uses.enumerate() {
+        let id = PcurveId::mint(format!("test:model:chart#{index}")).unwrap();
+        coedge.pcurves.push(PcurveUse::new(id.clone()));
+        pcurves.push(Pcurve {
+            id,
+            geometry: PcurveGeometry::Line(
+                LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
+            ),
+            metadata: PcurveMetadata::default(),
+        });
+    }
+    assert_eq!(pcurves.len(), 8);
+    ir.geometry.pcurves.extend(pcurves);
+    ir.finalize();
+    let (text, report) = assert_spun_solid(&ir, expected);
+    assert!(!text.contains("PCURVE("));
+    let omitted: Vec<_> = report
+        .losses
+        .iter()
+        .filter(|loss| loss.code == StepLossCode::PcurveOnRevolvedSphere.kind())
+        .collect();
+    let [omitted] = omitted.as_slice() else {
+        panic!("one loss for the face");
+    };
+    assert!(omitted.message.contains("its 8 pcurve(s)"));
 }
 
 #[test]
