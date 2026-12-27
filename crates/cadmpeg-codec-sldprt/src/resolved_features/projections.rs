@@ -10,16 +10,16 @@ use super::relation_geometry::{
     RELATION_PARAMETER_ROLE_REFERENCE,
 };
 use super::relation_loci::same_dimension_length;
-use super::scalars::FeatureObjects;
-use super::selections::{
-    variable_fillet_control_references, variable_fillet_dimension_index_for_feature,
-};
+use super::scalars::{stating, FeatureObjects};
+use super::selections::variable_fillet_control_references;
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::design_read::sketches::{Sketch, SketchEntity, SketchGeometryDefinition};
+use crate::records::variable_fillet_dimension_index_for_feature;
 use crate::records::{
-    FeatureInputEdgeSelection, FeatureInputLane, FeatureInputRelationFamily,
-    FeatureInputRelationInstance, FeatureInputScalar, FeatureInputScalarRole,
+    FeatureInputEdgeSelection, FeatureInputLane, FeatureInputRelationInstance, FeatureInputScalar,
+    FeatureInputScalarRole,
 };
 use crate::sole::{sole, unanimous_by};
 use crate::stored::NATIVE_TO_IR;
@@ -291,24 +291,8 @@ pub(crate) fn bind_parameter_scalars<'a>(
                         scalars.push(scalar);
                     }
                 }
-                let mut driving = Vec::new();
-                for scalar in &scalars {
-                    if scalar.role == FeatureInputScalarRole::Driving {
-                        driving.push(*scalar);
-                    }
-                }
-                let mut candidates = Vec::new();
-                if driving.is_empty() {
-                    for scalar in scalars {
-                        if scalar.role == FeatureInputScalarRole::Native {
-                            candidates.push(scalar);
-                        }
-                    }
-                } else {
-                    candidates = driving;
-                }
                 let mut compatible = Vec::new();
-                for scalar in candidates {
+                for scalar in stating(scalars, |scalar| scalar.role) {
                     let Some(value) = scalar.value else {
                         if parameter.value.is_none() {
                             compatible.push(scalar);

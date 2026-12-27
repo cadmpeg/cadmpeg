@@ -198,17 +198,39 @@ impl<T> NamedSurfaces<T> {
     }
 }
 
-pub(in crate::decode) fn unresolved_plane_chart_ids(scan: &ContainerScan) -> BTreeSet<u32> {
+/// The plane rows whose model carrier states no stored parameter chart.
+pub(in crate::decode) fn unresolved_plane_chart_ids(
+    scan: &ContainerScan,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+) -> BTreeSet<u32> {
+    let stored: BTreeSet<_> = scan
+        .planes
+        .local_systems
+        .iter()
+        .filter(|system| system.has_complete_frame())
+        .map(|system| system.surface_id)
+        .chain(source_carriers.prototype_plane_ids())
+        .collect();
     scan.planes
         .local_systems
         .iter()
         .filter(|system| !system.has_complete_frame())
         .map(|system| system.surface_id)
+        .chain(
+            scan.planes
+                .outlines
+                .iter()
+                .chain(&scan.planes.positional_frames)
+                .filter(|plane| !stored.contains(&plane.surface_id))
+                .map(|plane| plane.surface_id),
+        )
+        .chain(source_carriers.topology_bound_plane_ids())
         .collect()
 }
 
 pub(in crate::decode) fn unresolved_pcurve_chart_losses(
     scan: &ContainerScan,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let referenced: BTreeSet<u32> = scan
         .curves
@@ -230,7 +252,7 @@ pub(in crate::decode) fn unresolved_pcurve_chart_losses(
                 .flat_map(|pcurve| pcurve.faces),
         )
         .collect();
-    unresolved_plane_chart_ids(scan)
+    unresolved_plane_chart_ids(scan, source_carriers)
         .intersection(&referenced)
         .map(|face| {
             crate::loss::CreoLossCode::PcurveChartUnresolved.note(format!(
@@ -240,8 +262,11 @@ pub(in crate::decode) fn unresolved_pcurve_chart_losses(
         .collect()
 }
 
-fn topology_ignored_surface_ids(scan: &ContainerScan) -> BTreeSet<u32> {
-    let mut ignored = unresolved_plane_chart_ids(scan);
+fn topology_ignored_surface_ids(
+    scan: &ContainerScan,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+) -> BTreeSet<u32> {
+    let mut ignored = unresolved_plane_chart_ids(scan, source_carriers);
     if matches!(
         scan.framing.layout,
         crate::container::Layout::LegacyAscii(_)
@@ -319,7 +344,7 @@ fn map_two_chart_endpoint_sets(
     let (Some(first), Some(last)) = (pcurve.samples.first(), pcurve.samples.last()) else {
         return Ok(TwoChartMapping::NoSamples);
     };
-    let unresolved = unresolved_plane_chart_ids(scan);
+    let unresolved = unresolved_plane_chart_ids(scan, source_carriers);
     let surfaces = pcurve.faces.map(|face_id| {
         (!unresolved.contains(&face_id))
             .then(|| model_surfaces.unique(face_id))
@@ -544,18 +569,15 @@ impl PcurvePathActivity {
         {
             topology_faces.insert(row.id, row.faces);
         }
-        let mut prototype_counts = BTreeMap::<u32, usize>::new();
-        for row in &scan.curves.prototype_topology {
-            match prototype_counts.entry(row.curve_id) {
-                std::collections::btree_map::Entry::Occupied(mut entry) => *entry.get_mut() += 1,
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(1);
-                }
-            }
-        }
+        let unique_prototypes = cadmpeg_core::decode::unique_keys(
+            scan.curves
+                .prototype_topology
+                .iter()
+                .map(|row| row.curve_id),
+        );
         let mut prototype_faces = BTreeMap::new();
         for row in &scan.curves.prototype_topology {
-            if prototype_counts.get(&row.curve_id) == Some(&1) {
+            if unique_prototypes.contains(&row.curve_id) {
                 prototype_faces.insert(row.curve_id, row.faces);
             }
         }
@@ -915,7 +937,7 @@ pub(super) fn pcurve_edge_endpoint_evidence_with_carriers(
     ),
     cadmpeg_core::CodecError,
 > {
-    let ignored_surface_ids = topology_ignored_surface_ids(scan);
+    let ignored_surface_ids = topology_ignored_surface_ids(scan, source_carriers);
     let path_activity = PcurvePathActivity::from_scan(scan);
     let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
     let mut candidates = BTreeMap::<u32, Vec<PcurveEndpointEvidence>>::new();
@@ -1529,16 +1551,8 @@ pub(in crate::decode) fn settle_admitted_sampled_pcurve_losses(
         ir.geometry.curves.iter().map(|curve| curve.id.as_str()),
         &["creo:visibgeom:curve#", "creo:novisgeom:curve#"],
     );
-    let mut paths_by_curve = BTreeMap::<u32, Vec<&crate::curve::TwoChartPcurveSamples>>::new();
-    for pcurve in &scan.curves.two_chart_pcurves {
-        if pcurve.samples.len() > 2 {
-            paths_by_curve
-                .entry(pcurve.curve_id)
-                .or_default()
-                .push(pcurve);
-        }
-    }
-    for (curve_id, records) in paths_by_curve {
+    let chart_paths = crate::curve::ChartPaths::new(&scan.curves.two_chart_pcurves);
+    for curve_id in chart_paths.curve_ids() {
         let Some(curve_pos) = model_curves.unique(curve_id) else {
             continue;
         };
@@ -1556,7 +1570,7 @@ pub(in crate::decode) fn settle_admitted_sampled_pcurve_losses(
         };
         let mut checked = false;
         let mut all_agree = true;
-        'records: for record in records {
+        'records: for record in chart_paths.interior(curve_id) {
             for (face_index, face_id) in record.faces.into_iter().enumerate() {
                 if face_id == 0 {
                     continue;
@@ -1622,7 +1636,7 @@ pub(in crate::decode) fn transfer_analytic_pcurve_carriers(
         }
     }
     let reconciled_endpoints = pcurve_edge_endpoints(ctx, scan, ir, source_carriers)?;
-    let ignored_surface_ids = topology_ignored_surface_ids(scan);
+    let ignored_surface_ids = topology_ignored_surface_ids(scan, source_carriers);
     let mut candidates = BTreeMap::<u32, Vec<(CurveGeometry, usize)>>::new();
     let mut evaluable_path_counts = BTreeMap::<u32, usize>::new();
     {
@@ -2437,23 +2451,16 @@ pub(in crate::decode) fn pcurve_backed_periodic_conic_parameter_range(
 
 pub(in crate::decode) fn sampled_pcurve_periodic_conic_parameter_range(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &crate::container::ContainerScan<'_>,
+    records: &[&crate::curve::TwoChartPcurveSamples],
     geometry: &mut CurveGeometry,
-    incidence: (u32, [u32; 2]),
     surfaces: &[Surface],
     points: [[f64; 3]; 2],
     source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<Option<[f64; 2]>, cadmpeg_core::CodecError> {
-    let (curve_id, _) = incidence;
-    let mut samples = scan
-        .curves
-        .two_chart_pcurves
-        .iter()
-        .filter(|record| record.curve_id == curve_id);
-    let Some(record) = samples.next() else {
+    let [record] = records else {
         return Ok(None);
     };
-    if samples.next().is_some() || record.samples.len() < 3 {
+    if record.samples.len() < 3 {
         return Ok(None);
     }
     let sample = record.samples[record.samples.len() / 2];

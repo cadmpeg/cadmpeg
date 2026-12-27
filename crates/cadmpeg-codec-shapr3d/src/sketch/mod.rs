@@ -808,15 +808,13 @@ fn decode_legacy_curves(
     scan_capped |= outcome == ScanOutcome::Capped;
 
     let mut seen_curves = BTreeSet::<(String, String)>::new();
-    let mut seen_once = BTreeSet::<(String, String)>::new();
-    let mut shared_points = BTreeSet::<(String, String)>::new();
+    let mut curve_points = BTreeMap::<(String, String), Option<()>>::new();
 
     let mut legacy = LegacyCtx {
         curve_sketch: &curve_sketch,
         ambiguous_curves: &ambiguous_curves,
         seen_curves: &mut seen_curves,
-        seen_once: &mut seen_once,
-        shared_points: &mut shared_points,
+        curve_points: &mut curve_points,
         point_sketch: &point_sketch,
         sketches,
         ir,
@@ -1086,7 +1084,10 @@ fn decode_legacy_curves(
     }
 
     // Emit shared legacy points once all curve roles have been collected.
-    for (sk_key, pt_key) in shared_points {
+    for ((sk_key, pt_key), once) in curve_points {
+        if once.is_some() {
+            continue;
+        }
         if let Some(acc) = sketches.get_mut(&sk_key) {
             if acc
                 .resolve_point(&pt_key, &mut ir.design.sketch_entities)
@@ -1106,8 +1107,7 @@ struct LegacyCtx<'a> {
     curve_sketch: &'a BTreeMap<String, String>,
     ambiguous_curves: &'a BTreeSet<String>,
     seen_curves: &'a mut BTreeSet<(String, String)>,
-    seen_once: &'a mut BTreeSet<(String, String)>,
-    shared_points: &'a mut BTreeSet<(String, String)>,
+    curve_points: &'a mut BTreeMap<(String, String), Option<()>>,
     point_sketch: &'a BTreeMap<String, String>,
     sketches: &'a mut BTreeMap<String, SketchAccumulator>,
     ir: &'a mut CadIr,
@@ -1182,9 +1182,7 @@ impl LegacyCtx<'_> {
         if let Some(acc) = self.sketches.get_mut(sk_key) {
             acc.add_curve_role(pt_key.to_owned(), curve_entity.clone(), role, pos_mm);
             let pair = (sk_key.to_owned(), pt_key.to_owned());
-            if !self.seen_once.insert(pair.clone()) {
-                self.shared_points.insert(pair);
-            }
+            cadmpeg_core::decode::insert_unique(self.curve_points, pair, ());
         }
     }
 }

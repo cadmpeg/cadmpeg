@@ -9,14 +9,15 @@ use super::relation_loci::same_dimension_length;
 use super::scalars::FeatureObjects;
 use super::{is_class_token, RELATION_INSTANCE_ID_PREFIX};
 use crate::archive::compound_opening;
+use crate::classification::FeatureInputRelationFamily;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::layout::feature_input_scalar_class_prefix as class_prefix;
 use crate::layout::feature_input_shifted_scalar_trailer as shifted_trailer;
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     ArchiveParameterClass, FeatureInputClass, FeatureInputLane, FeatureInputOperand,
-    FeatureInputOperandKind, FeatureInputRelationFamily, FeatureInputRelationInstance,
-    FeatureInputScalar, FeatureInputScalarRole,
+    FeatureInputOperandKind, FeatureInputRelationInstance, FeatureInputScalar,
+    FeatureInputScalarRole,
 };
 use crate::sole::{sole, unanimous};
 use crate::stored::NATIVE_TO_IR;
@@ -211,13 +212,12 @@ pub(super) fn unique_relation_declaration_candidates<'a>(
     FeatureInputRelationFamily,
 )> {
     let candidates = relation_declaration_candidates_impl(classes, scalars, intervals, false);
-    let mut counts = HashMap::<&str, usize>::new();
-    for (_, scalar, _) in &candidates {
-        *counts.entry(scalar.id.as_str()).or_default() += 1;
-    }
+    let unique_scalars = cadmpeg_core::decode::unique_keys(
+        candidates.iter().map(|(_, scalar, _)| scalar.id.as_str()),
+    );
     candidates
         .into_iter()
-        .filter(|candidate| counts.get(candidate.1.id.as_str()) == Some(&1))
+        .filter(|candidate| unique_scalars.contains(candidate.1.id.as_str()))
         .collect()
 }
 
@@ -597,18 +597,19 @@ pub(super) fn relation_instances(
         }
         claims
     });
-    let mut candidate_counts = HashMap::<&str, usize>::new();
-    for (_, scalar, _) in &candidates {
-        *candidate_counts.entry(scalar.id.as_str()).or_default() += 1;
-    }
+    let candidate_scalars = cadmpeg_core::decode::unique_index(
+        candidates
+            .iter()
+            .map(|(_, scalar, _)| (scalar.id.as_str(), ())),
+    );
     let mut seen = HashSet::new();
     unclaimed.retain(|scalar| {
-        !candidate_counts.contains_key(scalar.id.as_str()) && seen.insert(scalar.id.as_str())
+        !candidate_scalars.contains_key(scalar.id.as_str()) && seen.insert(scalar.id.as_str())
     });
     unclaimed.sort_by_key(|scalar| scalar.offset);
     let mut declarations = HashMap::new();
     for &(class, scalar, family) in &candidates {
-        if candidate_counts.get(scalar.id.as_str()) == Some(&1) {
+        if candidate_scalars.get(scalar.id.as_str()) == Some(&Some(())) {
             declarations.insert(
                 scalar.id.as_str(),
                 Declaration {
@@ -665,7 +666,7 @@ pub(super) fn relation_instances(
     let lane_formed = LaneForms {
         lane,
         sketch_features: &sketch_features,
-        candidate_counts: &candidate_counts,
+        candidate_scalars: &candidate_scalars,
         index: &index,
         linear_m,
     };
@@ -698,7 +699,7 @@ pub(super) fn relation_instances(
 struct LaneForms<'l, 'f> {
     lane: &'l FeatureInputLane,
     sketch_features: &'f HashSet<&'l str>,
-    candidate_counts: &'f HashMap<&'l str, usize>,
+    candidate_scalars: &'f HashMap<&'l str, Option<()>>,
     index: &'f RelationOperandIndex<'l>,
     linear_m: f64,
 }
@@ -791,7 +792,7 @@ impl<'l> LaneForms<'l, '_> {
         let Self {
             lane,
             sketch_features,
-            candidate_counts,
+            candidate_scalars,
             index,
             linear_m,
         } = *self;
@@ -820,10 +821,7 @@ impl<'l> LaneForms<'l, '_> {
             };
             let scalar_name = names_by_id.get(scalar.name.as_str()).copied();
             let Some(declaration) = declarations.get(scalar.id.as_str()) else {
-                if candidate_counts
-                    .get(scalar.id.as_str())
-                    .is_some_and(|count| *count > 1)
-                {
+                if candidate_scalars.get(scalar.id.as_str()) == Some(&None) {
                     continue;
                 }
                 let declared_class = groups
@@ -835,7 +833,7 @@ impl<'l> LaneForms<'l, '_> {
                 let token_pair = declared_class
                     .and(lane.scalars.get(scalar_index + 1))
                     .filter(|driving| {
-                        !candidate_counts.contains_key(driving.id.as_str())
+                        !candidate_scalars.contains_key(driving.id.as_str())
                             && relation_class_offsets
                                 .get(
                                     relation_class_offsets

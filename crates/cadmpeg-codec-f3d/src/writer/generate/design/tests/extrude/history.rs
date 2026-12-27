@@ -499,16 +499,7 @@ pub(super) fn with_a_second_extrude(boolean: Boolean) -> (CadIr, FeatureId) {
         end: Box::new(Limit::Amount(Dimension::Parameter(parameter_id("d2")))),
     });
     operation.profile.picks = Picks::Named(
-        Members::new(vec![Picked {
-            target: PickTarget::Sketch(sketch_id("second")),
-            context: None,
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
-        }])
-        .expect("one pick"),
+        Members::new(vec![Picked::new(PickTarget::Sketch(sketch_id("second")))]).expect("one pick"),
     );
     operation.output.boolean = Some(boolean);
     let second = feature(
@@ -1005,13 +996,6 @@ fn cube_evaluation(ir: &CadIr) -> Evaluation {
     use cadmpeg_ir::design::evaluation::StateContent;
     use cadmpeg_ir::design::ids::EvaluationId;
     Evaluation {
-        id: EvaluationId::mint("test:design:evaluation#cube").expect("identity grammar"),
-        scope: ir.design.scopes[0].definition.clone(),
-        configuration: None,
-        of: Evaluated::State(Position::After(Member::Feature(
-            FeatureId::mint(EXTRUDE).expect("identity grammar"),
-        ))),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -1019,7 +1003,14 @@ fn cube_evaluation(ir: &CadIr) -> Evaluation {
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            EvaluationId::mint("test:design:evaluation#cube").expect("identity grammar"),
+            ir.design.scopes[0].definition.clone(),
+            Evaluated::State(Position::After(Member::Feature(
+                FeatureId::mint(EXTRUDE).expect("identity grammar"),
+            ))),
+            EvaluationStatus::Current,
+        )
     }
 }
 
@@ -1168,25 +1159,20 @@ fn dimensioned_second_extrude() -> (CadIr, FeatureId, String) {
     use cadmpeg_ir::design::ops::sketch::{
         DistanceAxis, Operand, SketchConstraint, SketchRelation,
     };
-    use cadmpeg_ir::design::options::NativeOptions;
+
     let (mut ir, second) = with_a_second_extrude(Boolean::NewBody);
     let operand = |name: &str| Operand::Entity(super::super::sketch::entity_id("second", name));
-    ir.design.sketch_constraints.push(SketchConstraint {
-        id: super::super::sketch::constraint_id("second", "gap"),
-        sketch: sketch_id("second"),
-        relation: SketchRelation::Distance {
+    ir.design.sketch_constraints.push(SketchConstraint::new(
+        super::super::sketch::constraint_id("second", "gap"),
+        sketch_id("second"),
+        SketchRelation::Distance {
             a: operand("l1"),
             b: operand("l3"),
             along: Some(DistanceAxis::Aligned),
             doubled: None,
             value: Dimension::Parameter(parameter_id("gap")),
         },
-        name: None,
-        active: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-        native_ref: None,
-    });
+    ));
     ir.design.parameters.push(parameter(
         "gap",
         "Gap",
@@ -1290,11 +1276,11 @@ fn a_history_true_write_reports_an_evaluations_unwritten_name() {
     delta.names.insert(
         EntityRef::Face(face.clone()),
         Some(NameEntry {
-            name: None,
             native: Some(NativeName {
                 codec: cadmpeg_ir::codec_id!("f3d"),
                 value: NativeNameValue::Integers(vec![9876]),
             }),
+            ..NameEntry::new()
         }),
     );
     ir.design.evaluations.push(cube);
@@ -1337,7 +1323,7 @@ fn a_history_true_write_keeps_a_name_carried_by_its_cap_group() {
                 generator: None,
                 index: None,
             }),
-            native: None,
+            ..NameEntry::new()
         }),
     );
     ir.design.evaluations.push(cube);
@@ -1387,7 +1373,7 @@ fn a_history_true_write_keeps_sldprt_unresolved_side_names() {
                     generator: None,
                     index: Some(u32::try_from(at).unwrap()),
                 }),
-                native: None,
+                ..NameEntry::new()
             }),
         );
     }

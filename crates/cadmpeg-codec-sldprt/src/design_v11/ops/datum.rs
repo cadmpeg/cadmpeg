@@ -14,7 +14,6 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, PickTarget, Picked, Picks, Selection,
 };
@@ -29,11 +28,12 @@ use super::super::read::Read;
 use super::super::typed::named;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
-use crate::carchive::reader::{PlaneRelation, PointPlace};
-use crate::classification::{classify, FeatureClass};
+use crate::carchive::reader::{PlaneRelation, PointPlace, WalkedPlaneReference};
+use crate::classification::FeatureClass;
 use crate::history::project::neutral_feature_id;
 use crate::loss::SldprtLossCode;
 use crate::records;
+use crate::records::classify;
 use crate::resolved_features::datums::{
     offset_frame, same_plane, AxesFrame, Axis, Offset, OffsetReference, Plane, PlaneFace,
     PlaneFrame,
@@ -119,7 +119,8 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
     if let (DatumElement::Plane(plane), false) =
         (&mut element, read.datums.offsets.contains_key(&record.id))
     {
-        let inputs = placing(&mut reader);
+        let references = reader.context.read.plane_references(record);
+        let inputs = placing(&mut reader, references.unwrap_or_default());
         if !inputs.is_empty() {
             plane.inputs = inputs;
         }
@@ -185,20 +186,13 @@ pub(super) fn read(mut reader: Reader<'_>) -> Option<FeatureOperation> {
             }
         }
     }
-    Some(FeatureOperation::Datum(Box::new(Datum {
-        element,
-        link: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    })))
+    Some(FeatureOperation::Datum(Box::new(Datum::new(element))))
 }
 
 /// The references that place the reference plane of `reader`, with their
 /// relations, where the archive walk read them and each names an entity.
-fn placing(reader: &mut Reader<'_>) -> Vec<ConstructionInput> {
-    let walked = reader.context.read.plane_references(reader.record);
-    let walked = walked.unwrap_or_default().iter();
-    let named = walked.map(|reference| {
+fn placing(reader: &mut Reader<'_>, references: &[WalkedPlaneReference]) -> Vec<ConstructionInput> {
+    let named = references.iter().map(|reference| {
         let entity = reader.vertex_entity(reference.entity.as_ref()?, None)?;
         Some((reference.relation?, entity))
     });
@@ -230,6 +224,21 @@ fn placing(reader: &mut Reader<'_>) -> Vec<ConstructionInput> {
         inputs.push(placed_by(reader, Relation::Midway, midway, None));
     }
     inputs.into_iter().flatten().collect()
+}
+
+/// The references of a plane that has no feature of its own, as the inputs of the feature of
+/// `reader` that uses the plane. Such a plane has no dimension, so an angle stays unread.
+pub(super) fn inline_plane(
+    reader: &mut Reader<'_>,
+    references: &[WalkedPlaneReference],
+) -> Vec<ConstructionInput> {
+    let angle = |reference: &WalkedPlaneReference| {
+        matches!(reference.relation, Some(PlaneRelation::Angle(_)))
+    };
+    if references.iter().any(angle) {
+        return Vec::new();
+    }
+    placing(reader, references)
 }
 
 /// The reference that places the reference point of `reader`, where it names an
@@ -283,7 +292,7 @@ fn placed_by(
         }),
         reference: Some(InputReference::Picks(reader.selection(picks))),
         value,
-        reversed: None,
+        ..ConstructionInput::new()
     })
 }
 
@@ -349,17 +358,8 @@ fn support(
     let context = reader.context;
     let faces = context
         .names
-        .identities()
-        .iter()
-        .chain(context.names.wrapped())
-        .filter(|identity| identity.values.as_slice() == list)
-        .filter_map(|identity| {
-            let face = context
-                .faces
-                .iter()
-                .find(|face| face.id == identity.target)?;
-            context.surfaces.iter().find(|row| row.id == face.surface)
-        })
+        .faces_of(list)
+        .filter_map(|face| context.surface_of(face))
         .map(|surface| match surface.geometry.solved() {
             Some(SolvedSurfaceGeometry::Plane(plane)) => {
                 Some((plane.origin().get(), *plane.frame().axis()))
@@ -572,7 +572,7 @@ fn offset_plane(
             }),
             reference: Some(reference),
             value: Some(ScalarDimension::Length(Dimension::Literal(offset.distance))),
-            reversed: None,
+            ..ConstructionInput::new()
         }],
         resolved: value,
         ..Construction::default()
@@ -615,8 +615,7 @@ fn axis(
                         relation: Relation::Coincident,
                     }),
                     reference: Some(plane),
-                    value: None,
-                    reversed: None,
+                    ..ConstructionInput::new()
                 })
                 .collect(),
             resolved: value,
@@ -653,27 +652,17 @@ fn face_pick(face: Option<&PlaneFace>) -> InputReference {
 
 fn pick(target: PickTarget, native: Option<NativeName>) -> Option<InputReference> {
     let pick = Picked {
-        target,
-        context: None,
         native,
-        domain: None,
-        witness: None,
-        resolved: None,
-        resolution: None,
+        ..Picked::new(target)
     };
-    Some(InputReference::Picks(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(vec![pick]).ok()?),
-        native: None,
-    }))
+    Some(InputReference::Picks(Selection::new(
+        Anchor::Input,
+        Picks::Named(Members::new(vec![pick]).ok()?),
+    )))
 }
 
 fn unread() -> InputReference {
-    InputReference::Picks(Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    })
+    InputReference::Picks(Selection::new(Anchor::Input, Picks::Unread))
 }
 
 pub(super) fn plane_value(
@@ -710,10 +699,8 @@ pub(super) fn frame_value(
 fn following<K: ConstructionKind>(value: Option<K::Value>) -> Construction<K> {
     Construction {
         inputs: vec![ConstructionInput {
-            role: None,
             reference: Some(unread()),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         }],
         resolved: value,
         ..Construction::default()

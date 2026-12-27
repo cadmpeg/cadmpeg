@@ -70,22 +70,19 @@ fn swept(revolution: bool) -> (cadmpeg_ir::CadIr, cadmpeg_ir::ids::SurfaceId) {
         )
     };
     let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        id: curve,
-        source_object: None,
-        parameter_range: None,
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        curve,
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], poles, None, false).unwrap(),
         )),
-    });
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Procedural {
+    ));
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: Some(SolvedSurfaceGeometry::Unknown { record: None }),
         },
-    });
+    ));
     ir.geometry
         .procedural_surfaces
         .push(ProceduralSurface::new(construction, definition, None));
@@ -147,14 +144,13 @@ fn a_rectangular_trim_bounds_its_carrier_domain() {
     let trimmed = SurfaceId::mint("test:model:surface#trimmed").unwrap();
     let construction =
         ProceduralSurfaceId::mint("test:model:surface-construction#trimmed").unwrap();
-    ir.geometry.surfaces.push(Surface {
-        id: trimmed.clone(),
-        source_object: None,
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        trimmed.clone(),
+        SurfaceGeometry::Procedural {
             construction: construction.clone(),
             cache: Some(SolvedSurfaceGeometry::Unknown { record: None }),
         },
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         construction,
         ProceduralSurfaceDefinition::Subset(

@@ -369,40 +369,31 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
     ]
     .into_iter()
     .enumerate()
-    .map(|(idx, (u0, v0, u1, v1))| SketchEntity {
-        id: corner_ids[idx].clone(),
-        sketch: sketch_id.clone(),
-        definition: EntityDefinition::Free(PlanarCurve::Line {
-            start: cadmpeg_ir::units::FinitePoint2::new(Point2::new(u0, v0)).unwrap(),
-            end: cadmpeg_ir::units::FinitePoint2::new(Point2::new(u1, v1)).unwrap(),
-        }),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: None,
+    .map(|(idx, (u0, v0, u1, v1))| {
+        SketchEntity::new(
+            corner_ids[idx].clone(),
+            sketch_id.clone(),
+            EntityDefinition::Free(PlanarCurve::Line {
+                start: cadmpeg_ir::units::FinitePoint2::new(Point2::new(u0, v0)).unwrap(),
+                end: cadmpeg_ir::units::FinitePoint2::new(Point2::new(u1, v1)).unwrap(),
+            }),
+        )
     })
     .collect();
     let tip_2d_entity = SketchEntity {
-        id: tip_2d_id,
-        sketch: sketch_id.clone(),
-        definition: EntityDefinition::Free(PlanarCurve::Point(
-            cadmpeg_ir::units::FinitePoint2::new(Point2::new(5.0, 5.0)).unwrap(),
-        )),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
         native_ref: cadmpeg_ir::native::native_record_id(tip_2d_native.clone()),
+        ..SketchEntity::new(
+            tip_2d_id,
+            sketch_id.clone(),
+            EntityDefinition::Free(PlanarCurve::Point(
+                cadmpeg_ir::units::FinitePoint2::new(Point2::new(5.0, 5.0)).unwrap(),
+            )),
+        )
     };
     let square_uses: Vec<BoundaryUse> = corner_ids.into_iter().map(BoundaryUse::whole).collect();
     let region = SketchRegion {
         outer: square_uses,
-        holes: Vec::new(),
+        ..SketchRegion::new()
     };
 
     let plane_frame = FrameValue {
@@ -414,11 +405,10 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
     let mut all_planar_entities = square_entities;
     all_planar_entities.push(tip_2d_entity);
 
-    let sketch_record = cadmpeg_ir::design::ops::sketch::Sketch {
-        id: sketch_id.clone(),
-        owner: owner.clone(),
-        name: None,
-        plane: SketchPlane::Placed(Box::new(Construction {
+    let sketch_record = cadmpeg_ir::design::ops::sketch::Sketch::new(
+        sketch_id.clone(),
+        owner.clone(),
+        SketchPlane::Placed(Box::new(Construction {
             inputs: Vec::new(),
             after: Vec::new(),
             solution: None,
@@ -426,16 +416,8 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
             resolved: Some(plane_frame),
             resolved_in: BTreeMap::default(),
         })),
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        loops: Vec::new(),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: None,
-    };
+        SketchSolve::new(EvaluationStatus::Current),
+    );
 
     let spatial_sketch_id = SpatialSketchId::mint("f3d:model:spatial-sketch#1").unwrap();
     let spatial_point_id =
@@ -446,16 +428,12 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
     );
     let spatial_point_pos = FinitePoint3::new(Point3::new(3.0, 4.0, 15.0)).unwrap();
     let spatial_point_entity = SketchEntity::<Spatial> {
-        id: spatial_point_id,
-        sketch: spatial_sketch_id.clone(),
-        definition: EntityDefinition::Free(SpatialCurve::Point(spatial_point_pos)),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
         native_ref: cadmpeg_ir::native::native_record_id(spatial_point_native.clone()),
+        ..SketchEntity::<Spatial>::new(
+            spatial_point_id,
+            spatial_sketch_id.clone(),
+            EntityDefinition::Free(SpatialCurve::Point(spatial_point_pos)),
+        )
     };
 
     let work_point_pos = FinitePoint3::new(Point3::new(7.0, 8.0, 20.0)).unwrap();
@@ -576,18 +554,11 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
         doc.records.sketch_points.push(sketch_point_record.clone());
         doc.ir.design.sketches = vec![sketch_record.clone()];
         doc.ir.design.sketch_entities = all_planar_entities.clone();
-        doc.ir.design.spatial_sketches = vec![cadmpeg_ir::design::ops::sketch::SpatialSketch {
-            id: spatial_sketch_id.clone(),
-            owner: owner.clone(),
-            name: None,
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: None,
-        }];
+        doc.ir.design.spatial_sketches = vec![cadmpeg_ir::design::ops::sketch::SpatialSketch::new(
+            spatial_sketch_id.clone(),
+            owner.clone(),
+            SketchSolve::new(EvaluationStatus::Current),
+        )];
         doc.ir.design.spatial_sketch_entities = vec![spatial_point_entity.clone()];
         doc.sketches.records.push(sketch_record.clone());
         doc.sketches.entities = all_planar_entities.clone();
@@ -680,18 +651,11 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
         );
         doc.ir.design.sketches = vec![sketch_record.clone()];
         doc.ir.design.sketch_entities = all_planar_entities.clone();
-        doc.ir.design.spatial_sketches = vec![cadmpeg_ir::design::ops::sketch::SpatialSketch {
-            id: spatial_sketch_id.clone(),
-            owner: owner.clone(),
-            name: None,
-            solve: SketchSolve {
-                state: None,
-                status: EvaluationStatus::Current,
-            },
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: None,
-        }];
+        doc.ir.design.spatial_sketches = vec![cadmpeg_ir::design::ops::sketch::SpatialSketch::new(
+            spatial_sketch_id.clone(),
+            owner.clone(),
+            SketchSolve::new(EvaluationStatus::Current),
+        )];
         doc.ir.design.spatial_sketch_entities = vec![spatial_point_entity.clone()];
         doc.sketches.records.push(sketch_record.clone());
         doc.sketches.entities = all_planar_entities.clone();
@@ -709,8 +673,6 @@ fn square_to_terminal_point_resolves_in_both_section_orders() {
 
 #[test]
 fn one_selected_region_of_a_two_region_sketch_selects_only_that_region() {
-    use std::collections::BTreeMap;
-
     use cadmpeg_ir::design::evaluation::EvaluationStatus;
     use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
     use cadmpeg_ir::design::ops::sketch::{
@@ -727,21 +689,14 @@ fn one_selected_region_of_a_two_region_sketch_selects_only_that_region() {
     let sketch_id = SketchId::mint("f3d:model:sketch#two-regions").unwrap();
     let entity = |i: u32, p0: (f64, f64), p1: (f64, f64)| {
         let id = SketchEntityId::mint(format!("f3d:model:sketch-entity#{i}")).unwrap();
-        let rec = SketchEntity::<Planar> {
-            id: id.clone(),
-            sketch: sketch_id.clone(),
-            definition: EntityDefinition::Free(PlanarCurve::Line {
+        let rec = SketchEntity::<Planar>::new(
+            id.clone(),
+            sketch_id.clone(),
+            EntityDefinition::Free(PlanarCurve::Line {
                 start: cadmpeg_ir::units::FinitePoint2::new(Point2::new(p0.0, p0.1)).unwrap(),
                 end: cadmpeg_ir::units::FinitePoint2::new(Point2::new(p1.0, p1.1)).unwrap(),
             }),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::default(),
-            source_settings: BTreeMap::default(),
-            native_ref: None,
-        };
+        );
         (id, rec)
     };
     let (e1, r1) = entity(1, (0.0, 0.0), (10.0, 0.0));
@@ -755,26 +710,17 @@ fn one_selected_region_of_a_two_region_sketch_selects_only_that_region() {
 
     let make_region = |ids: [SketchEntityId; 4]| SketchRegion {
         outer: ids.into_iter().map(BoundaryUse::whole).collect(),
-        holes: Vec::new(),
+        ..SketchRegion::new()
     };
     let region_a = make_region([e1, e2, e3, e4]);
     let region_b = make_region([e5, e6, e7, e8]);
 
-    let sketch = cadmpeg_ir::design::ops::sketch::Sketch {
-        id: sketch_id.clone(),
+    let sketch = cadmpeg_ir::design::ops::sketch::Sketch::new(
+        sketch_id.clone(),
         owner,
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        loops: Vec::new(),
-        native_options: BTreeMap::default(),
-        source_settings: BTreeMap::default(),
-        native_ref: None,
-    };
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    );
 
     let build_and_decode = |group_recs: [u32; 2], member_recs: [u32; 2]| {
         let mut loft_scope = scope(DesignFeatureKind::Loft);

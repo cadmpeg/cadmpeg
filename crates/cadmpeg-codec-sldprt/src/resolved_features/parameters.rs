@@ -1,11 +1,11 @@
 //! Design parameter enrichment and scalar synchronisation.
 
-use super::scalars::{value_only_value_offset, FeatureObjects};
+use super::scalars::{stating, value_only_value_offset, FeatureObjects};
 use super::stream_votes::{Reading, StreamVotes};
 use super::{NAME_MARKER, VALUE_ONLY_SCALAR_HEADER};
+use crate::classification::FeatureInputRelationFamily;
 use crate::records::{
-    indexed_features, FeatureInputClass, FeatureInputLane, FeatureInputName,
-    FeatureInputRelationFamily, FeatureInputScalar, FeatureInputScalarRole,
+    indexed_features, FeatureInputClass, FeatureInputLane, FeatureInputName, FeatureInputScalar,
 };
 use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::u64_from_index;
@@ -226,20 +226,7 @@ pub(crate) fn enrich_parameters<'a>(
                 owned.entry(name.value.as_str()).or_default().push(scalar);
             }
             for (name, scalars) in owned {
-                let driving = scalars
-                    .iter()
-                    .copied()
-                    .filter(|scalar| scalar.role == FeatureInputScalarRole::Driving)
-                    .collect::<Vec<_>>();
-                let candidates_for_name = if driving.is_empty() {
-                    scalars
-                        .into_iter()
-                        .filter(|scalar| scalar.role == FeatureInputScalarRole::Native)
-                        .collect()
-                } else {
-                    driving
-                };
-                if let [scalar] = candidates_for_name.as_slice() {
+                if let [scalar] = stating(scalars, |scalar| scalar.role).as_slice() {
                     let count = match stated.get(scalar.id.as_str()) {
                         Some(super::parameter_classes::Statement::Parameter(
                             super::parameter_classes::StatedParameter::Count(value),
@@ -409,7 +396,7 @@ fn scalar_unit_from_feature_parameter(
         return Some(ScalarUnit::Length);
     }
     let expression = feature.parameters.get(name)?;
-    let source_sketch_dimension = crate::classification::classify(feature)
+    let source_sketch_dimension = crate::records::classify(feature)
         == Some(crate::classification::FeatureClass::Sketch)
         && feature.content.iter().any(|content| {
             matches!(content, crate::records::FeatureContent::Dimension(dimension) if dimension == name)

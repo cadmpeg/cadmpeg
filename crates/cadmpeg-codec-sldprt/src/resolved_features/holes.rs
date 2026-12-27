@@ -14,10 +14,11 @@ use super::reference_geometry::{
 };
 use super::scalars::{named_lanes, FeatureObjects, LaneObjects, NamedLane};
 use crate::carchive::reader::{PlaneObject, SketchPlanePointer};
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::design_read::nodes::Node;
+use crate::records::classify;
 use crate::records::FeatureInputLane;
-use crate::sole::{sole, unanimous};
+use crate::sole::{same_ends, sole, unanimous};
 use cadmpeg_core::collections::insert_consistent;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -196,16 +197,12 @@ pub(crate) fn hole_profiles<'a>(
             interval.push((feature_index, profile));
         }
     }
-    let mut interval_claim_counts = HashMap::<&str, usize>::new();
-    for (_, profile) in &interval {
-        *interval_claim_counts
-            .entry(profile.id.as_str())
-            .or_insert(0) += 1;
-    }
+    let claimed_once =
+        cadmpeg_core::decode::unique_keys(interval.iter().map(|(_, profile)| profile.id.as_str()));
     profiles.extend(
         interval
             .iter()
-            .filter(|(_, profile)| interval_claim_counts.get(profile.id.as_str()) == Some(&1)),
+            .filter(|(_, profile)| claimed_once.contains(profile.id.as_str())),
     );
     profiles
 }
@@ -424,13 +421,12 @@ pub(crate) fn serialized_hole_profiles<'a>(
         .filter(|(_, profile, near)| *near || !near_profiles.contains(profile.id.as_str()))
         .map(|(hole, profile, _)| (*hole, *profile))
         .collect::<Vec<_>>();
-    let mut counts = HashMap::<&str, usize>::new();
-    for (_, profile) in &candidates {
-        *counts.entry(profile.id.as_str()).or_default() += 1;
-    }
+    let claimed_once = cadmpeg_core::decode::unique_keys(
+        candidates.iter().map(|(_, profile)| profile.id.as_str()),
+    );
     candidates
         .into_iter()
-        .filter(|(_, profile)| counts.get(profile.id.as_str()) == Some(&1))
+        .filter(|(_, profile)| claimed_once.contains(profile.id.as_str()))
         .collect()
 }
 
@@ -803,10 +799,9 @@ pub(crate) fn outlined_hole<'a>(
             && (left.v - right.v).abs() <= DISPLAY_DIMENSION_TOLERANCE_MM
     };
     let has_line = |first: Point2, second: Point2| {
-        lines.iter().any(|(start, end)| {
-            (same_point(start.get(), first) && same_point(end.get(), second))
-                || (same_point(start.get(), second) && same_point(end.get(), first))
-        })
+        lines
+            .iter()
+            .any(|(start, end)| same_ends([start.get(), end.get()], [first, second], same_point))
     };
     let has_point_pair = |first: Point2, second: Point2| {
         points.iter().any(|point| same_point(point.get(), first))

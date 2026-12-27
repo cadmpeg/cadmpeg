@@ -202,7 +202,7 @@ fn a_table_pattern_inherits_and_overrides_skipped_instances_across_configuration
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let stated = crate::design_read::DesignRead {
-        nodes: crate::design_read::nodes::read(&native.feature_histories, &datums, &lanes).unwrap(),
+        nodes: crate::node_read::read(&native.feature_histories, &datums, &lanes).unwrap(),
         parameters: crate::history::parameters::project_parameters(&ctx, &native.feature_histories)
             .unwrap(),
         ..Default::default()
@@ -271,17 +271,8 @@ fn a_table_pattern_inherits_and_overrides_skipped_instances_across_configuration
 
     let scope_def = ir.design.scopes[0].definition.clone();
     let make_config = |id: &ConfigurationId, parent: Option<ConfigurationId>| DesignConfiguration {
-        id: id.clone(),
-        scope: scope_def.clone(),
-        name: None,
-        position: None,
         parent,
-        comment: None,
-        overrides: Overrides::default(),
-        active_arrangements: std::collections::BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(id.clone(), scope_def.clone(), Overrides::default())
     };
     let mut configurations = Configurations {
         records: vec![

@@ -5,6 +5,11 @@
 //! ...), which take an absolute offset: a range past the end compares unequal
 //! rather than failing, while an index past the end fails.
 
+use crate::word::word_at;
+use crate::word::Word;
+use crate::word::CLASS_TAG_BIT;
+use crate::word::LONG_CLASS_TAG_BIT;
+use crate::word::LONG_TAG_WORD;
 use cadmpeg_core::text::lower_hex;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -13,11 +18,10 @@ use std::sync::Arc;
 use cadmpeg_container::compression::inflate_zlib_exact_owned;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, ResourceLimit, View};
 
-use super::declaration::declaration_at;
 use super::layered_map::LayeredMap;
-use super::word::{word_at, Word, CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::archive::clipped;
 use crate::axis_tail::AxisTail;
+use crate::declaration::declaration_at;
 use crate::framed_string::{text_range, utf16_units, MARKER};
 use crate::layout::stream_end_trailer;
 use crate::sole::sole;
@@ -487,16 +491,6 @@ pub(crate) struct WalkedFaceHop {
 }
 
 impl WalkedFaceHop {
-    pub(crate) fn list(&self) -> Option<Vec<u32>> {
-        use crate::resolved_features::hops::{face_id_list, wrapper_list};
-        match &self.wraps {
-            None => face_id_list(&self.class, self.fid, self.ts, &self.own),
-            Some((inner, words)) => {
-                wrapper_list(&self.class, self.fid, self.ts, words, &inner.list()?)
-            }
-        }
-    }
-
     pub(crate) fn names_edge(&self) -> bool {
         self.class.ends_with(EDGE_IDENTITY_SUFFIX)
             || self.class == PROJECTED_LINE_IDENTITY
@@ -505,19 +499,6 @@ impl WalkedFaceHop {
                     .wraps
                     .as_ref()
                     .is_some_and(|(inner, _)| inner.names_edge()))
-    }
-
-    pub(crate) fn unlisted(&self) -> bool {
-        use crate::resolved_features::hops::{listed_class, own_words};
-        let listed = match &self.wraps {
-            None => own_words(&self.class).is_some(),
-            Some(_) => listed_class(&self.class),
-        };
-        !listed
-            || self
-                .wraps
-                .as_ref()
-                .is_some_and(|(inner, _)| inner.unlisted())
     }
 }
 
@@ -708,6 +689,8 @@ pub(crate) struct WalkedDraft {
     pub(crate) direction: Option<WalkedEntity>,
     /// The drafted faces, or the parting edges.
     pub(crate) members: Vec<Option<WalkedEntity>>,
+    /// The words before the parting edges, one for each edge.
+    pub(crate) sides: Vec<u16>,
 }
 
 /// What a component of a reference names in this part (`sldprt.md` §2.3), each face by its
@@ -813,6 +796,22 @@ pub(crate) struct BodyMotion {
     pub(crate) copies: Option<u32>,
     /// The point or the line that the feature turns about, where it names one.
     pub(crate) reference: Option<TurnReference>,
+    /// The number of bodies that the feature selects.
+    pub(crate) bodies: u16,
+    /// The mates that place the bodies, in their order.
+    pub(crate) mates: Vec<WalkedMate>,
+}
+
+/// A mate in the object of a move or copy of bodies.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WalkedMate {
+    pub(crate) class: String,
+    /// The number of the mate in the feature tree.
+    pub(crate) number: Option<u32>,
+    /// `1` for aligned, `2` for opposed and `0` for no sense.
+    pub(crate) alignment: Option<u16>,
+    /// The class of each reference and what it names.
+    pub(crate) entities: Vec<(String, Option<WalkedEntity>)>,
 }
 
 /// The point or the line that a move or copy of bodies turns about.
@@ -900,6 +899,8 @@ pub(crate) struct WalkedPlaneReference {
 pub(crate) struct WalkedPlane {
     /// The name of the plane.
     pub(crate) name: String,
+    /// The object number of the plane, where its object holds one.
+    pub(crate) number: Option<u32>,
     pub(crate) references: Vec<WalkedPlaneReference>,
 }
 
@@ -2480,10 +2481,12 @@ impl<'b> Reader<'b> {
         }
     }
 
-    /// The place in `nested_features` of the datum in place whose object ends here.
-    pub(crate) fn closed_datum(&self) -> Option<usize> {
-        let last = self.nested_features.last()?;
-        (last.headed && last.end == self.p).then(|| self.nested_features.len() - 1)
+    /// The place in `nested_features` of the datum in place whose object ends at `at`. The objects
+    /// of the features that hold it can end there too.
+    pub(crate) fn closed_datum(&self, at: usize) -> Option<usize> {
+        let nested = self.nested_features.iter().enumerate().rev();
+        let mut ended = nested.take_while(|(_, own)| own.end == at);
+        ended.find(|(_, own)| own.headed).map(|(place, _)| place)
     }
 
     /// Let the datum `datum` hold what the walk read after its object: its data and the features
@@ -2493,10 +2496,11 @@ impl<'b> Reader<'b> {
         let Some([datum, after @ ..]) = held else {
             return;
         };
-        datum.end = self.p;
+        let from = std::mem::replace(&mut datum.end, self.p);
         if let Some(number) = self.feature_numbers.get(&datum.at) {
             let holder = datum.parent;
-            for inner in after.iter_mut().filter(|inner| inner.parent == holder) {
+            let held = |inner: &&mut NestedFeature| inner.parent == holder && inner.at >= from;
+            for inner in after.iter_mut().filter(held) {
                 inner.parent = *number;
             }
         }
@@ -2529,6 +2533,8 @@ impl<'b> Reader<'b> {
             .checked_add(1)
             .ok_or_else(|| bad("archive object depth overflows"))?;
         self.open.push((class.clone(), at));
+        let data = super::rules::feature::ref_plane::is_plane_data(&class);
+        let datum = data.then(|| self.closed_datum(at)).flatten();
         let value = rule(self);
         self.open.pop();
         drop(guard);
@@ -2539,6 +2545,7 @@ impl<'b> Reader<'b> {
             self.ends.insert(at, self.p);
         }
         self.note_nested(&class, at);
+        self.extend_datum(datum);
         if &*class == PLANE_CLASS {
             let feature = value
                 .get("fid")

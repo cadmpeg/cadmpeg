@@ -167,10 +167,7 @@ fn two_cells_that_read_each_other_have_no_value() {
         .iter_mut()
         .find(|parameter| parameter.id.as_str() == cell("A3"))
         .unwrap();
-    let reference = ParameterRef {
-        target: RefTarget::Parameter(reader),
-        through: None,
-    };
+    let reference = ParameterRef::new(RefTarget::Parameter(reader));
     let tree = expr::parse("$0 / 2", &[reference], &[]).unwrap();
     read.definition = ParameterDefinition::Expression(Expression::Neutral(Neutral(tree)));
     read.value = None;

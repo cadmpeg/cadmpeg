@@ -1,5 +1,7 @@
 //! Sketch marker record decoding and profile point coordinates.
 
+mod admission;
+
 use super::bindings::spatial_relation_manager_ranges;
 use super::curves::slot_curve_and_center_indices;
 use super::endpoints::{
@@ -609,7 +611,7 @@ fn spatial_marker_construction(payload: &[u8], offset: usize) -> Option<bool> {
     Some(View::u16_le_at(record, head::SELECTOR)? & 8 != 0)
 }
 
-pub(super) fn marker_spatial_coordinate_offset(payload: &[u8], offset: usize) -> Option<usize> {
+pub(crate) fn marker_spatial_coordinate_offset(payload: &[u8], offset: usize) -> Option<usize> {
     if current_indexed_spatial_xyz_point(payload, offset) {
         return offset.checked_add(spatial_xyz::COORDINATES);
     }
@@ -932,7 +934,7 @@ fn marker_spatial_point(payload: &[u8], coordinate_offset: usize) -> Option<Poin
         .then(|| stored::point(payload, coordinate_offset))?
 }
 
-pub(super) fn spatial_relation_marker_coordinates(payload: &[u8], offset: usize) -> Option<Point3> {
+pub(crate) fn spatial_relation_marker_coordinates(payload: &[u8], offset: usize) -> Option<Point3> {
     if let Some(point) = marker_spatial_coordinates(payload, offset) {
         return Some(point);
     }
@@ -953,17 +955,11 @@ pub(super) fn spatial_relation_marker_coordinates(payload: &[u8], offset: usize)
     {
         return None;
     }
-    let tagged_offsets = [56usize, 64]
-        .into_iter()
-        .filter_map(|relative| {
-            let tag = offset.checked_add(relative)?;
-            (payload.get(tag..tag + 2) == Some(&[0x0e, 0x00])).then_some(tag.checked_add(2)?)
-        })
-        .collect::<Vec<_>>();
-    let [coordinate_offset] = tagged_offsets.as_slice() else {
-        return None;
-    };
-    marker_spatial_point(payload, *coordinate_offset)
+    let coordinate_offset = sole([56usize, 64].into_iter().filter_map(|relative| {
+        let tag = offset.checked_add(relative)?;
+        (payload.get(tag..tag + 2) == Some(&[0x0e, 0x00])).then_some(tag.checked_add(2)?)
+    }))?;
+    marker_spatial_point(payload, coordinate_offset)
 }
 
 pub(super) fn spatial_vertex_coordinates(payload: &[u8]) -> Vec<FinitePoint3> {
@@ -973,7 +969,7 @@ pub(super) fn spatial_vertex_coordinates(payload: &[u8]) -> Vec<FinitePoint3> {
         .collect()
 }
 
-pub(super) fn spatial_vertex_offsets(payload: &[u8]) -> Vec<usize> {
+pub(crate) fn spatial_vertex_offsets(payload: &[u8]) -> Vec<usize> {
     let mut offsets = Vec::new();
     let finder = memchr::memmem::Finder::new(SPATIAL_VERTEX_PREFIX);
     let mut cursor = 0usize;

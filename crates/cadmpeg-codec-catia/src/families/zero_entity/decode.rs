@@ -22,11 +22,13 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::AnnotationBuilder;
 use cadmpeg_ir::Exactness;
 
+use crate::admission::FamilyEntityAdmission;
 use crate::assemble::{
     annotate, give_up_faces, link_payload_carriers, preserve_raw_payload, try_topology,
 };
-use crate::container::{self, ContainerScan};
-use crate::families::{FamilyEntityAdmission, FamilyOutput};
+use crate::container;
+use crate::families::scan::FamilyScan;
+use crate::families::FamilyOutput;
 use crate::loss::CatiaLossCode;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -768,7 +770,7 @@ fn zero_entity_coverage(
 
 pub(in crate::families) fn try_decode_zero_entity(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
+    scan: &FamilyScan,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Option<FamilyOutput>, cadmpeg_core::CodecError> {
     (|| -> Option<Result<FamilyOutput, cadmpeg_core::CodecError>> {
@@ -807,6 +809,7 @@ pub(in crate::families) fn try_decode_zero_entity(
         &mut unknowns,
         &mut annotations,
         scan,
+        scan.variant,
         admitted!(cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#zero-entity".to_owned()).map_err(cadmpeg_core::CodecError::malformed)),
     ) {
         Ok(index) => index,
@@ -936,13 +939,13 @@ pub(in crate::families) fn try_decode_zero_entity(
 
     let topology_counts = match &allocation_topology {
         Some(allocation_topology) => admitted!(try_topology(
-            ctx,
+            &mut admission,
             &mut ir,
             &mut annotations,
             &unknowns,
-            |trial, trial_annotations| {
+            |admission, trial, trial_annotations| {
                 crate::families::zero_entity::topology_transfer::transfer_closed_face_topology(
-                    &mut admission,
+                    admission,
                     trial,
                     trial_annotations,
                     crate::families::zero_entity::topology_transfer::ZeroEntityClosedTopology {
@@ -1218,7 +1221,7 @@ mod tests {
         ownership_root: Option<&ZeroEntityOwnershipRoot>,
     ) -> WireTransferCounts {
         crate::test_support::with_service_context(|ctx| {
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+            let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
             transfer_closed_wire_loops(
                 &mut admission,
                 ir,

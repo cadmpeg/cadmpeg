@@ -57,9 +57,9 @@ use crate::brep::emit::{
 use crate::brep::geometry::{
     analytic_procedural_surface, coedge_pcurve_interval, coedge_pcurve_ref, collect_carrier,
     decode_curve, decode_surface, pcurve_inline_tail_flags, pcurve_uv_offset,
-    procedural_surface_definition_is_exact_carrier, record_reversed,
-    reverse_procedural_curve_definition, straight_parameter_scale, tolerant_coedge_extension,
-    tolerant_coedge_interval, tolerant_coedge_parameter_start, vertex_point_ref, ExtensionTail,
+    procedural_surface_definition_is_exact_carrier, read_tolerant_coedge_extension,
+    record_reversed, reverse_procedural_curve_definition, straight_parameter_scale,
+    tolerant_coedge_interval, tolerant_coedge_parameter_start, vertex_point_ref,
 };
 use crate::brep::line_pcurves::{line_of, same_values, EVALUATION_ROUNDING};
 use crate::brep::records::BodyNativeKey;
@@ -149,10 +149,9 @@ pub(super) fn compute_vertex_unit(
         }
     }
     let vertex = Arc::new(Vertex {
-        id: minter.vertex(slot),
-        point: minter.point(pi),
         tolerance: evaluated_vertex_tolerance(rec)
             .and_then(|value| PositiveLength::new(value * LEN_TO_MM)),
+        ..Vertex::new(minter.vertex(slot), minter.point(pi))
     });
     Ok(VertexUnitResult {
         emitted: Some((OrderKey::new(OrderPass::Vertices, slot, 0), vertex)),
@@ -254,14 +253,7 @@ fn compute_surface_unit_inner(
         let _depth = ctx.enter_nested("resolve ASM procedural surface reference")?;
     } else if let Some(procedural) = decodes.procedural_surface(ctx, &surf_rec.tokens) {
         let procedural = procedural?;
-        if procedural.has_unprojected_native_fields()
-            && !carriers.procedural_surface_defs.contains_key(&slot)
-        {
-            count_kind(
-                &mut stats.other_record_kinds,
-                crate::brep::stats::SURFACE_FIELDS_UNPROJECTED,
-            );
-        }
+        stats.count_dropped_fields(&procedural);
         carriers.procedural_surface_defs.insert(slot, procedural);
     }
 
@@ -360,13 +352,12 @@ fn compute_surface_unit_inner(
         scratch = minter.qualify_brep(scratch)?;
     } else {
         undecoded_carrier = true;
-        scratch.surfaces.push(Surface {
-            id: minter.surface(slot),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+        scratch.surfaces.push(Surface::new(
+            minter.surface(slot),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
                 record: Some(minter.unknown_record_id(surf_rec)?),
             }),
-            source_object: None,
-        });
+        ));
         if surf_kind == RecordKind::MeshSurface && surf_rec.chunks().next().is_none() {
             unknown_face_stat = Some(UnknownSurfaceFaceStat::MeshSentinel);
         } else {
@@ -1162,15 +1153,7 @@ pub(super) fn compute_saved_edge_unit(
     let body_id = minter.saved_edge_body(edge_slot);
     let region_id = minter.saved_edge_region(edge_slot);
     let shell_id = minter.saved_edge_shell(edge_slot);
-    let body = Arc::new(Body {
-        id: body_id.clone(),
-        kind: BodyKind::Wire,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    let body = Arc::new(Body::new(body_id.clone(), BodyKind::Wire));
     let region = Arc::new(Region::new(
         region_id.clone(),
         body_id,
@@ -1310,10 +1293,12 @@ pub(super) fn compute_edge_unit(
     let tedge_tol_unresolved = raw_tol.is_some() && tolerance.is_none();
 
     let edge = Arc::new(Edge {
-        id: edge_id,
-        carrier: EdgeCarrier::new(curve_id, param_range).map_err(CodecError::malformed)?,
         ends: Some(EdgeEnds::new(minter.vertex(start), minter.vertex(end))),
         tolerance,
+        ..Edge::new(
+            edge_id,
+            EdgeCarrier::new(curve_id, param_range).map_err(CodecError::malformed)?,
+        )
     });
 
     Ok(EdgeUnitResult {
@@ -1338,6 +1323,7 @@ pub(crate) struct CoedgeUnitResult {
 }
 
 pub(super) fn compute_coedge_unit(
+    ctx: &DecodeContext<'_>,
     graph: &LiveSlotGraph,
     ce_slot: i64,
     pcurve_unit: Option<&RawPcurveUnitResult>,
@@ -1392,45 +1378,17 @@ pub(super) fn compute_coedge_unit(
                 let parameter_range = FiniteVector::new([*start, *end]).ok_or_else(|| {
                     CodecError::malformed("tolerant coedge parameter interval must be finite")
                 })?;
-                let extension = match save_format_major {
-                    Some(218..=224) => {
-                        tolerant_coedge_extension(r, parameter_start + 2, ExtensionTail::RecordEnd)
-                    }
-                    Some(major) if major > 224 => {
-                        tolerant_coedge_extension(r, parameter_start + 2, ExtensionTail::LongZero)
-                    }
-                    Some(214 | 216..=217) => match chunk_at(flags, r, parameter_start + 2) {
-                        Some(Token::Ref(target)) => {
-                            Some(crate::brep::records::TolerantCoedgeExtension::Reference {
-                                target: (*target >= 0).then_some(*target),
-                            })
-                        }
-                        None => Some(crate::brep::records::TolerantCoedgeExtension::None {}),
-                        Some(_) => None,
-                    },
-                    Some(213 | 215) => {
-                        count_kind(
-                            &mut stats.other_record_kinds,
-                            crate::brep::stats::TCOEDGE_EXTENSION_UNSETTLED,
-                        );
-                        Some(crate::brep::records::TolerantCoedgeExtension::None {})
-                    }
-                    Some(_) => Some(crate::brep::records::TolerantCoedgeExtension::None {}),
-                    None => None,
-                };
-                let row = match extension {
-                    Some(extension) => (parameter_range, extension),
-                    None => {
-                        count_kind(
-                            &mut stats.other_record_kinds,
-                            crate::brep::stats::TCOEDGE_EXTENSION_TAIL_UNREAD,
-                        );
-                        (
-                            parameter_range,
-                            crate::brep::records::TolerantCoedgeExtension::None {},
-                        )
-                    }
-                };
+                let read = read_tolerant_coedge_extension(
+                    ctx,
+                    r,
+                    save_format_major,
+                    token_table,
+                    |index| graph.record(index),
+                )?;
+                if let Some(loss) = read.loss {
+                    count_kind(&mut stats.other_record_kinds, loss);
+                }
+                let row = (parameter_range, read.extension);
                 Some(row)
             }
             _ => None,
@@ -1460,12 +1418,10 @@ pub(super) fn compute_coedge_unit(
                         let curve_id = minter.tolerant_coedge_curve(ce_slot);
                         emitted_use_curve = Some((
                             order_key,
-                            Arc::new(Curve {
-                                parameter_range: None,
-                                id: curve_id.clone(),
-                                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                                source_object: None,
-                            }),
+                            Arc::new(Curve::new(
+                                curve_id.clone(),
+                                CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+                            )),
                         ));
                         Some(CoedgeUseCurve {
                             curve: curve_id,
@@ -1497,9 +1453,8 @@ pub(super) fn compute_coedge_unit(
                 .transpose()
                 .map_err(CodecError::malformed)?;
             Ok(PcurveUse {
-                pcurve: minter.pcurve(p),
-                isoparametric: None,
                 parameter_range,
+                ..PcurveUse::new(minter.pcurve(p))
             })
         })
         .transpose()?
@@ -1507,16 +1462,18 @@ pub(super) fn compute_coedge_unit(
         .collect::<Vec<_>>();
 
     let coedge = Arc::new(Coedge {
-        id: coedge_id.clone(),
-        owner_loop: minter.loop_id(owner),
-        edge: minter.edge(edge),
-        radial_next: match partner {
-            Some(p) => minter.coedge(p),
-            None => coedge_id,
-        },
-        sense: sense_at(flags, r, 7),
         pcurves,
         use_curve,
+        ..Coedge::new(
+            coedge_id.clone(),
+            minter.loop_id(owner),
+            minter.edge(edge),
+            match partner {
+                Some(p) => minter.coedge(p),
+                None => coedge_id,
+            },
+            sense_at(flags, r, 7),
+        )
     });
 
     let tolerant_interval = (kind == RecordKind::TCoedge)
@@ -1675,14 +1632,9 @@ pub(super) fn compute_face_unit(
         .unwrap_or(owner);
 
     let face = Arc::new(Face {
-        id: face_id,
-        shell: minter.shell(shell_index),
-        surface: surface_id,
-        sense,
-        loops,
         name,
         color,
-        tolerance: None,
+        ..Face::new(face_id, minter.shell(shell_index), surface_id, sense, loops)
     });
 
     Ok(FaceUnitResult {
@@ -1879,13 +1831,10 @@ pub(super) fn compute_body_unit(
     };
 
     let body = Arc::new(Body {
-        id: body_id,
-        kind: BodyKind::Solid,
         transform,
         name,
         color,
-        visible: None,
-        unstated: None,
+        ..Body::new(body_id, BodyKind::Solid)
     });
 
     Ok(BodyUnitResult {
@@ -2178,10 +2127,12 @@ pub(super) fn build_source_attribute(
         values.push(Some(value));
     }
     Ok(SourceAttribute {
-        id: minter.attribute(record.index),
-        target: target.into(),
-        name: record.name.clone(),
         values,
+        ..SourceAttribute::new(
+            minter.attribute(record.index),
+            target.into(),
+            record.name.clone(),
+        )
     })
 }
 
@@ -2249,14 +2200,12 @@ pub(super) fn compute_point_edge_carrier(
     }
     let position = vertex_pos(&ends.start)?;
     let curve_id = minter.point_edge_curve(edge_slot);
-    let curve = Curve {
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(DegenerateCurve::new(
+    let curve = Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(DegenerateCurve::new(
             position,
         ))),
-        parameter_range: None,
-        source_object: None,
-    };
+    );
     Some((curve_id, curve))
 }
 

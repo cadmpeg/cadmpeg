@@ -377,11 +377,9 @@ pub(super) fn project_feature(
     )));
 
     Ok(FeatureOperation::Joint(Box::new(Joint {
-        connectors: [other_connector, moved_connector],
-        kind,
-        alignment: None,
         native_options,
         source_settings,
+        ..Joint::new([other_connector, moved_connector], kind)
     })))
 }
 
@@ -427,25 +425,21 @@ fn connector(
         side.position[2] * MM_PER_CM,
     ))?;
     let pick = Picked {
-        target: PickTarget::Native { within: None },
         context,
         native: Some(NativeName {
             codec: cadmpeg_ir::codec_id!("f3d"),
             value: NativeNameValue::Integers(vec![i64::from(side.group_selection)]),
         }),
-        domain: None,
         witness: Some(Witness {
             point: Some(point),
             ..Witness::default()
         }),
-        resolved: None,
-        resolution: None,
+        ..Picked::new(PickTarget::Native { within: None })
     };
-    Some(JointConnector::Entity(Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(vec![pick]).ok()?),
-        native: None,
-    }))
+    Some(JointConnector::Entity(Selection::new(
+        Anchor::Current,
+        Picks::Named(Members::new(vec![pick]).ok()?),
+    )))
 }
 
 fn resolve_context(
@@ -467,10 +461,7 @@ fn resolve_context(
             } else {
                 let target = places.path(occurrence, owner)?;
                 Some(PickContext::InContext {
-                    assembly: DefinitionRef {
-                        definition: owner.clone(),
-                        configuration: None,
-                    },
+                    assembly: DefinitionRef::new(owner.clone()),
                     own: places.placement(comp, owner).ok().flatten(),
                     target: Some(target),
                 })

@@ -8,20 +8,12 @@ use cadmpeg_ir::design::selection::{
 
 pub(super) type Projected<T> = Result<T, &'static str>;
 
-pub(super) fn picked(target: PickTarget) -> Picked {
-    Picked::new(target)
-}
-
 pub(super) fn selection<O: MemberOrder>(picks: Vec<Picked>) -> Projected<Selection<O>> {
     Selection::named(Anchor::Input, picks)
 }
 
 pub(super) fn unread<O: MemberOrder>() -> Selection<O> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(Anchor::Input, Picks::Unread)
 }
 
 pub(super) fn face_witness(sample: &AsmHistoricalFaceSample) -> Witness {
@@ -59,7 +51,7 @@ mod tests {
     #[test]
     fn profiles_of_unordered_sketches_use_current_scope() {
         let sketch = cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#1").unwrap();
-        let selection = selection(vec![picked(PickTarget::Sketch(sketch.clone()))]).unwrap();
+        let selection = selection(vec![Picked::new(PickTarget::Sketch(sketch.clone()))]).unwrap();
         assert_eq!(
             profile_anchor(
                 selection.clone(),
@@ -92,7 +84,7 @@ mod tests {
                 )),
             },
         ] {
-            let selection = selection(vec![picked(target)]).unwrap();
+            let selection = selection(vec![Picked::new(target)]).unwrap();
             let anchored = profile_anchor(
                 selection.clone(),
                 &std::collections::BTreeSet::from([sketch.clone()]),

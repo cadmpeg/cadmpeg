@@ -25,7 +25,7 @@ use crate::chunks::{
     chunk_at, verify_checksum, ArchiveVersion, BoundedReader, ChecksumStatus, FramingError,
 };
 use crate::class_wrapper::{userdata_records, ClassUserdata, UserdataDescriptor, UserdataSource};
-use crate::curves::error;
+use crate::geometry_error::error;
 use crate::geometry_error::GeometryError;
 use crate::settings::MillimeterScale;
 use crate::subd::MeshProxyFingerprint;
@@ -1732,12 +1732,7 @@ mod tests {
     }
 
     fn chunk(body: &[u8]) -> Vec<u8> {
-        let mut result = 0x4000_8000_u32.to_le_bytes().to_vec();
-        result
-            .extend((i64::try_from(body.len() + 4).expect("fixture value fits i64")).to_le_bytes());
-        result.extend(body);
-        result.extend(crc32fast::hash(body).to_le_bytes());
-        result
+        crate::test_support::test_dump::crc_chunk(ArchiveVersion::V5, crate::wire::ANONYMOUS, body)
     }
 
     fn buffer(value: &[u8], method: u8) -> Vec<u8> {

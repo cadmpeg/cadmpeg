@@ -30,13 +30,13 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::SourceProvenance;
 
+use crate::brep::topology_transfer::TopologyOccurrence;
 use crate::brep::ShapePayloadMeta;
 use crate::loss::FreecadLossCode;
 use crate::native::{
     parse_bool, GuiDocumentRecord, GuiPropertyRecord, GuiViewProviderRecord, ObjectRecord,
     PropertyRecord,
 };
-use crate::topology_transfer::TopologyOccurrence;
 use color::{convert_packed_alpha, decode_color};
 use lists::validate_gui_list_payloads;
 use material::MaterialElement;
@@ -607,6 +607,7 @@ fn transfer_schema_one(
         &mut plan,
         &graph,
         &material_lists,
+        sources,
         &lookups,
         &mut material_losses,
     )?;

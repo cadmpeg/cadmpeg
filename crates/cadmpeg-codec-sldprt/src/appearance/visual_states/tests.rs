@@ -376,14 +376,14 @@ fn record_start(bytes: &[u8]) -> usize {
 fn topology_face(owner: u32, colour: Option<[u8; 3]>) -> cadmpeg_ir::topology::Face {
     use cadmpeg_ir::topology::{FaceLoops, Sense};
     cadmpeg_ir::topology::Face {
-        id: FaceId::mint(format!("sldprt:brep:face#{owner}")).unwrap(),
-        shell: mint::<cadmpeg_ir::ids::ShellId>("sldprt:brep:shell#1"),
-        surface: mint::<cadmpeg_ir::ids::SurfaceId>("sldprt:brep:surf#1"),
-        sense: Sense::Forward,
-        loops: FaceLoops::Unspecified { loops: Vec::new() },
-        name: None,
         color: colour.map(|[r, g, b]| Color::from_rgba8(r, g, b, 255)),
-        tolerance: None,
+        ..cadmpeg_ir::topology::Face::new(
+            FaceId::mint(format!("sldprt:brep:face#{owner}")).unwrap(),
+            mint::<cadmpeg_ir::ids::ShellId>("sldprt:brep:shell#1"),
+            mint::<cadmpeg_ir::ids::SurfaceId>("sldprt:brep:surf#1"),
+            Sense::Forward,
+            FaceLoops::Unspecified { loops: Vec::new() },
+        )
     }
 }
 

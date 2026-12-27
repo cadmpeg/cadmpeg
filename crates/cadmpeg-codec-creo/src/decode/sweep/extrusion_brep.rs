@@ -5,11 +5,12 @@
 use super::super::feature_history::draft::feature_allows_additive_linear_extrusion;
 use super::super::feature_history::draft::feature_allows_additive_linear_extrusion_with;
 use super::super::feature_history::link::generated_profile_entry_is_admissible;
+use super::super::holes::placement::ExtrusionSpan;
 use super::super::native::annotate;
 use super::super::sketch::intersect::section_point_in_model;
 use super::super::sketch_ids::model_sketch_id;
 use super::super::uniqueness::{
-    unique_feature_definition_for_transform, unique_feature_section_transform,
+    unique_feature_definition_for_transform, unique_section_transforms,
 };
 use super::circular::resolved_circular_extrusion_profile;
 use super::extent::resolved_feature_extrusion_span;
@@ -21,17 +22,18 @@ use super::pcurves::{add_extrusion_pcurve, SweptPcurve};
 use super::profiles::{
     arc_axis_sign, extrusion_cap_pcurve, extrusion_side_uvs, line_pcurve,
     ordered_extrusion_profiles, oriented_arc_range, resolved_sketch_profiles, ProfileEntity,
-    ProfileGeometry,
+    ProfileGeometry, ValidatedProfile,
 };
 use crate::container::ContainerScan;
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
 use crate::decode::section::{Section, SectionGeometry};
 use crate::decode::sketch_transfer::recipe::feature_is_first_material_operation;
-use crate::lane_refusal::JoinedLaneRecords;
+use crate::lane_refusal::{JoinedLaneRecords, LaneRefusalContext, LaneRefusals};
 use crate::vecmath::normalize;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
+    pcurve::PcurveGeometry, Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
@@ -75,17 +77,6 @@ fn side_sense(geometry: &SectionGeometry, reversed: bool) -> Sense {
         SectionGeometry::Arc { .. } | SectionGeometry::Circle { .. } if reversed => Sense::Reversed,
         _ => Sense::Forward,
     }
-}
-
-fn push_rejected_extrusion(
-    diagnostics: &mut crate::decode::surfaces::brep::BrepTransferDiagnostics,
-    body_id: BodyId,
-    reason: impl std::fmt::Display,
-) {
-    let reason = format!("{reason}");
-    diagnostics
-        .rejected_extrusion_bodies
-        .push((body_id, reason));
 }
 
 fn cap_coedge_ids(
@@ -168,6 +159,136 @@ fn sketch_profiles_cover_generated_extrusion_sides(
         && profile_entity_set == expected_entity_set
 }
 
+struct ExtrusionPlan {
+    span: ExtrusionSpan,
+    profiles: Vec<ValidatedProfile>,
+    /// The curves of the profile entities on the cap planes, for each profile.
+    cap_pcurves: Vec<Vec<PcurveGeometry>>,
+}
+
+/// The extent and the profiles of the body that an extrusion feature makes, or
+/// why the feature makes none.
+fn extrusion_plan(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    scan: &ContainerScan,
+    ir: &CadIr,
+    source_carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+    transform: &crate::placement::FeatureSectionTransform,
+    feature_id: u32,
+) -> Result<Result<ExtrusionPlan, String>, cadmpeg_core::CodecError> {
+    let Some(definition) =
+        unique_feature_definition_for_transform(&scan.features.definitions, transform)
+    else {
+        return Ok(Err(
+            "the placed section has no single feature definition".to_owned()
+        ));
+    };
+    let Some(sketch_id) = model_sketch_id(scan, definition) else {
+        return Ok(Err("the section has no sketch".to_owned()));
+    };
+    let Some(span) =
+        resolved_feature_extrusion_span(scan, ir, source_carriers, definition, transform)?
+    else {
+        return Ok(Err("the extent is not resolved".to_owned()));
+    };
+    let circle = resolved_circular_extrusion_profile(
+        scan,
+        source_carriers,
+        transform,
+        feature_id,
+        &sketch_id,
+    )
+    .and_then(|([u, v], radius)| {
+        SectionGeometry::circle(Point2::new(u, v), Length::new(radius)?).ok()
+    });
+    let profiles = if let Some(circle) = circle {
+        ProfileEntity::new(ctx, circle, false)?.map(|entity| vec![vec![entity]])
+    } else if source_carriers.section(&sketch_id).is_some_and(|section| {
+        sketch_profiles_cover_generated_extrusion_sides(scan, definition, feature_id, section)
+    }) {
+        resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 1)?
+    } else {
+        return Ok(Err(
+            "the section profiles are not the curves of the generated side surfaces".to_owned(),
+        ));
+    };
+    let Some(profiles) = profiles else {
+        return Ok(Err(
+            "a section profile is not a closed chain of resolved curves".to_owned(),
+        ));
+    };
+    let mut refusal = LaneRefusals::new();
+    let Some(profiles) = ordered_extrusion_profiles(ctx, profiles, &mut refusal)? else {
+        return Ok(Err(format!(
+            "refused extrusion profile validation: {}",
+            JoinedLaneRecords(&refusal.take_records())
+        )));
+    };
+    let mut cap_refusal = LaneRefusals::new();
+    let mut missing_cap = None;
+    let mut cap_pcurves = Vec::new();
+    let entities = profiles.iter().map(|profile| profile.entities().len());
+    let mut names = (0..entities.sum::<usize>())
+        .map(|index| format!("extrusion feature {feature_id} profile entity {index}"));
+    for profile in &profiles {
+        let mut profile_caps = Vec::new();
+        for (entity, name) in profile.entities().iter().zip(names.by_ref()) {
+            let geometry = entity.geometry().to_sketch();
+            let side = geometry.as_ref().and_then(|geometry| {
+                extrusion_brep_side_surface(
+                    transform,
+                    geometry,
+                    entity.reversed(),
+                    [entity.start(), entity.end()],
+                    span,
+                    &mut LaneRefusalContext::new(&name, &mut refusal),
+                )
+            });
+            let (Some(geometry), Some(_)) = (geometry, side) else {
+                let records = refusal.take_records();
+                return Ok(Err(if records.is_empty() {
+                    format!("{name} states no side surface")
+                } else {
+                    format!(
+                        "refused extrusion side lanes: {}",
+                        JoinedLaneRecords(&records)
+                    )
+                }));
+            };
+            let cap = extrusion_cap_pcurve(
+                &geometry,
+                entity.reversed(),
+                entity.start(),
+                entity.end(),
+                &format_args!("{name} cap"),
+                &mut cap_refusal,
+            );
+            match cap {
+                Some(cap) => profile_caps.push(cap),
+                None => {
+                    missing_cap.get_or_insert(name);
+                }
+            }
+        }
+        cap_pcurves.push(profile_caps);
+    }
+    let records = cap_refusal.take_records();
+    if !records.is_empty() {
+        return Ok(Err(format!(
+            "refused extrusion cap lanes: {}",
+            JoinedLaneRecords(&records)
+        )));
+    }
+    if let Some(name) = missing_cap {
+        return Ok(Err(format!("{name} cap states no pcurve geometry")));
+    }
+    Ok(Ok(ExtrusionPlan {
+        span,
+        profiles,
+        cap_pcurves,
+    }))
+}
+
 pub(in super::super) fn transfer_resolved_extrusion_breps(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scan: &ContainerScan,
@@ -178,16 +299,7 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let schema_classes = crate::decode::sketch_transfer::recipe::FeatureSchemaClasses::new(scan);
     let mut transferred = 0;
-    for transform in &scan.features.section_transforms {
-        if unique_feature_section_transform(
-            &scan.features.section_transforms,
-            transform.definition_id,
-            transform.offset,
-        )
-        .is_none()
-        {
-            continue;
-        }
+    for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
         };
@@ -199,19 +311,6 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
         {
             continue;
         }
-        let Some(definition) =
-            unique_feature_definition_for_transform(&scan.features.definitions, transform)
-        else {
-            continue;
-        };
-        let Some(sketch_id) = model_sketch_id(scan, definition) else {
-            continue;
-        };
-        let Some(span) =
-            resolved_feature_extrusion_span(scan, ir, source_carriers, definition, transform)?
-        else {
-            continue;
-        };
         macro_rules! extrusion_id {
             ($id:ident, $suffix:literal $(, $part:expr)*) => {
                 generated_extrusion_identity::<$id>(format_args!(concat!("{}:", $suffix), feature_id $(, $part)*))?
@@ -222,142 +321,24 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 crate::identity::copy_checked_id(($source).as_str())?
             };
         }
-        let length = span.upper() - span.lower();
-        let circle = resolved_circular_extrusion_profile(
-            scan,
-            source_carriers,
-            transform,
-            feature_id,
-            &sketch_id,
-        )
-        .and_then(|([u, v], radius)| {
-            SectionGeometry::circle(Point2::new(u, v), Length::new(radius)?).ok()
-        });
-        let profiles = if let Some(circle) = circle {
-            ProfileEntity::new(ctx, circle, false)?.map(|entity| vec![vec![entity]])
-        } else if source_carriers.section(&sketch_id).is_some_and(|section| {
-            sketch_profiles_cover_generated_extrusion_sides(scan, definition, feature_id, section)
-        }) {
-            resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 1)?
-        } else {
-            None
-        };
-        let Some(profiles) = profiles else {
-            continue;
-        };
-        let mut profile_refusal = crate::lane_refusal::LaneRefusals::new();
-        let Some(profiles) = ordered_extrusion_profiles(ctx, profiles, &mut profile_refusal)?
-        else {
-            let records = profile_refusal.take_records();
-            if !records.is_empty() {
-                let body_id = extrusion_id!(BodyId, "body");
-                if !ir.geometry.bodies.iter().any(|body| body.id == body_id) {
-                    push_rejected_extrusion(
-                        diagnostics,
-                        body_id,
-                        format_args!(
-                            "refused extrusion profile validation: {}",
-                            JoinedLaneRecords(&records)
-                        ),
-                    );
-                }
-            }
-            continue;
-        };
         let body_id = extrusion_id!(BodyId, "body");
         if ir.geometry.bodies.iter().any(|body| body.id == body_id) {
             continue;
         }
-        let mut refusal = crate::lane_refusal::LaneRefusals::new();
-        let mut cap_refusal = crate::lane_refusal::LaneRefusals::new();
-        let mut missing_cap = None;
-        let mut unprojectable = false;
-        let mut cap_pcurves = Vec::new();
-        let mut entity_index = 0;
-        'probe: for profile in &profiles {
-            let mut profile_caps = Vec::new();
-            for entity in profile.entities() {
-                let Some(sketch_geometry) = entity.geometry().to_sketch() else {
-                    unprojectable = true;
-                    break 'probe;
-                };
-                if extrusion_brep_side_surface(
-                    transform,
-                    &sketch_geometry,
-                    entity.reversed(),
-                    [entity.start(), entity.end()],
-                    span,
-                    &mut crate::lane_refusal::LaneRefusalContext::new(
-                        &format_args!(
-                            "extrusion feature {feature_id} profile entity {entity_index}"
-                        ),
-                        &mut refusal,
-                    ),
-                )
-                .is_none()
-                {
-                    unprojectable = true;
-                    break 'probe;
-                }
-                match extrusion_cap_pcurve(
-                    &sketch_geometry,
-                    entity.reversed(),
-                    entity.start(),
-                    entity.end(),
-                    &format_args!(
-                        "extrusion feature {feature_id} profile entity {entity_index} cap"
-                    ),
-                    &mut cap_refusal,
-                ) {
-                    Some(cap) => profile_caps.push(cap),
-                    None => {
-                        if missing_cap.is_none() {
-                            missing_cap = Some(entity_index);
-                        }
-                    }
-                }
-                entity_index += 1;
+        let ExtrusionPlan {
+            span,
+            profiles,
+            cap_pcurves,
+        } = match extrusion_plan(ctx, scan, ir, source_carriers, transform, feature_id)? {
+            Ok(plan) => plan,
+            Err(reason) => {
+                diagnostics
+                    .rejected_extrusion_bodies
+                    .push((body_id, reason));
+                continue;
             }
-            cap_pcurves.push(profile_caps);
-        }
-        let records = refusal.take_records();
-        if !records.is_empty() {
-            push_rejected_extrusion(
-                diagnostics,
-                copy_id!(body_id),
-                format_args!(
-                    "refused extrusion side lanes: {}",
-                    JoinedLaneRecords(&records)
-                ),
-            );
-            continue;
-        }
-        if unprojectable {
-            continue;
-        }
-        let cap_records = cap_refusal.take_records();
-        if !cap_records.is_empty() {
-            push_rejected_extrusion(
-                diagnostics,
-                copy_id!(body_id),
-                format_args!(
-                    "refused extrusion cap lanes: {}",
-                    JoinedLaneRecords(&cap_records)
-                ),
-            );
-            continue;
-        }
-        if let Some(entity_index) = missing_cap {
-            push_rejected_extrusion(
-                diagnostics,
-                copy_id!(body_id),
-                format_args!(
-                    "extrusion feature {feature_id} profile entity {entity_index} cap states no \
-                     pcurve geometry"
-                ),
-            );
-            continue;
-        }
+        };
+        let length = span.upper() - span.lower();
         let region_id = extrusion_id!(RegionId, "region");
         let shell_id = extrusion_id!(ShellId, "shell");
         let bottom_face = extrusion_id!(FaceId, "face:bottom");
@@ -745,11 +726,10 @@ pub(in super::super) fn transfer_resolved_extrusion_breps(
                 let next = (index + 1) % count;
                 let surface_id =
                     extrusion_id!(SurfaceId, "surface:{}:side:{}", profile_index, index);
-                let mut refusal = crate::lane_refusal::LaneRefusals::new();
+                let mut refusal = LaneRefusals::new();
                 let record =
                     format!("extrusion feature {feature_id} profile {profile_index} side {index}");
-                let mut diagnostics =
-                    crate::lane_refusal::LaneRefusalContext::new(&record, &mut refusal);
+                let mut diagnostics = LaneRefusalContext::new(&record, &mut refusal);
                 let surface_geometry = extrusion_brep_side_surface(
                     transform,
                     &sketch_geometry,

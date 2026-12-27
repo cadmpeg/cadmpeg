@@ -63,8 +63,8 @@ use super::typed_relations::{
     current_undetailed_bounded_curve_is_line, marker_curve_endpoint_markers,
 };
 use super::{is_class_token, SKETCH_POINT_TOLERANCE};
-use crate::carchive::word::{CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use crate::carchive::Walk;
+use crate::classification::FeatureInputRelationFamily;
 use crate::classification::{native_object_class, NativeClassKind};
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::relations::SketchConstraint;
@@ -73,12 +73,11 @@ use crate::design_read::sketches::{
     SketchGeometryKind, SketchPlacement, SketchProfiles, SketchTextSize,
 };
 use crate::history::project::sketch::{BlockInPlane, BlockPlane, BLOCK_PROFILE_SKETCH_KEY};
-use crate::records::{
-    FeatureInputLane, FeatureInputRelationFamily, SketchInputEntity, SketchInputKind,
-};
+use crate::records::{FeatureInputLane, SketchInputEntity, SketchInputKind};
 use crate::sole;
 use crate::sole::sole;
 use crate::stored::NATIVE_TO_IR;
+use crate::word::{CLASS_TAG_BIT, LONG_CLASS_TAG_BIT, LONG_TAG_WORD};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::Annotations;
@@ -298,9 +297,18 @@ impl ExactProfiles {
         next: impl Fn(usize) -> usize,
     ) -> Vec<std::ops::Range<usize>> {
         let nested = self.slice(lane, |walk| &walk.nested_features);
-        let own = nested
+        let around = nested
             .iter()
-            .filter(|own| !own.headed && (own.at..own.end).contains(&span.start));
+            .filter(|own| (own.at..own.end).contains(&span.start));
+        // The data of a datum can stand after the ends of the objects that hold the datum.
+        let datum = around
+            .clone()
+            .filter(|own| own.headed)
+            .max_by_key(|own| own.at);
+        let own = around.filter(|own| {
+            let within = datum.is_none_or(|datum| own.at > datum.at || own.end >= datum.end);
+            !own.headed && within
+        });
         let end = own.map(|own| own.end).min();
         let within = |at: usize| end.map_or(at, |end| at.min(end));
         let mut spans = Vec::new();
@@ -311,7 +319,7 @@ impl ExactProfiles {
             child.parent == feature
                 && last.contains(&child.at)
                 && last.end <= child.end
-                && end.is_none_or(|end| child.end < end)
+                && (child.headed || end.is_none_or(|end| child.end < end))
         }) {
             if own {
                 spans.push(last.start..child.at);
@@ -430,6 +438,20 @@ impl ExactProfiles {
         Some(faces)
     }
 
+    /// The faces that the components in `span` of the lane `lane` name, in stream order. A
+    /// component that names something else, or whose reference the walk did not read, gives none.
+    pub(crate) fn faces_among(
+        &self,
+        lane: &str,
+        span: &std::ops::Range<usize>,
+    ) -> Option<Vec<&crate::carchive::reader::WalkedEntity>> {
+        let held = in_span(&self.through(lane, span)?.entities, span, |(end, _), at| {
+            *end <= at
+        });
+        let held = held.iter().filter_map(|(_, entity)| entity.as_ref());
+        Some(held.filter(|entity| entity.names_face()).collect())
+    }
+
     pub(crate) fn entities_in(
         &self,
         lane: &str,
@@ -525,6 +547,19 @@ impl ExactProfiles {
     ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
         sole::sole_in(&self.walks.get(lane)?.plane_references, |held| {
             held.name == name
+        })
+        .map(|held| &held.references[..])
+    }
+
+    /// The references of the one plane with the object number `number` that the walk of the lane
+    /// `lane` read.
+    pub(crate) fn numbered_plane(
+        &self,
+        lane: &str,
+        number: u32,
+    ) -> Option<&[crate::carchive::reader::WalkedPlaneReference]> {
+        sole::sole_in(&self.walks.get(lane)?.plane_references, |held| {
+            held.number == Some(number)
         })
         .map(|held| &held.references[..])
     }
@@ -1424,9 +1459,8 @@ pub(crate) fn project_compact_sketch_profiles_with_cache(
                                 SketchInputKind::Point | SketchInputKind::ConstrainedPoint
                             )
                     })
-                    .filter(|run| addresses.is_some_and(|addresses| run.len() == addresses.len()))
-                    .collect::<Vec<_>>();
-                let [run] = runs.as_slice() else {
+                    .filter(|run| addresses.is_some_and(|addresses| run.len() == addresses.len()));
+                let Some(run) = sole(runs) else {
                     continue;
                 };
                 run.to_vec()
@@ -1821,7 +1855,7 @@ pub(crate) fn finalize_unread_marker_entities(
                 entity.id(),
                 unresolved_reasons.get(marker).copied().unwrap_or("sketch-record-unavailable")
             ),
-        }));
+        }).with_entity(entity.id().as_str()));
         entity.geometry =
             SketchGeometry::native(cadmpeg_core::nonblank_literal!("sldprt:{role}-handle"));
     }
@@ -1883,7 +1917,7 @@ pub(crate) fn finalize_unread_marker_entities(
             "sketch {} entity {}: the sgSketch curve record of marker {marker} {conflict}; the entity keeps the line its marker reading gives",
             entity.sketch,
             entity.id(),
-        )));
+        )).with_entity(entity.id().as_str()));
     }
     for ((sketch, marker), conflict) in unread_admitted {
         let reason = match conflict {
@@ -2803,9 +2837,6 @@ pub(crate) fn project_marker_backed_sketches_with_cache(
                                     else {
                                         return Err(MarkerGeometryFailure::Absent);
                                     };
-                                    if start == end {
-                                        return Err(MarkerGeometryFailure::Absent);
-                                    }
                                     line_geometry(start, end)?
                                 } else {
                                     SketchGeometry::native(native_kind)
@@ -4948,6 +4979,7 @@ mod detached_legacy_sketch_tests {
         HeldMarkerGeometry, MarkerSketchEntities, SketchBlockInstancePlacement,
         SketchBlockProfileInput, SortedOffsets,
     };
+    use crate::classification::FeatureInputRelationFamily;
     use crate::design_read::nodes::{Node, Role};
     use crate::design_read::sketches::Sketch;
     use crate::design_read::sketches::SketchEntity;
@@ -4961,9 +4993,7 @@ mod detached_legacy_sketch_tests {
     use crate::records::ObjectId;
     use crate::records::SketchInputEntity;
     use crate::records::SketchInputKind;
-    use crate::records::{
-        Feature, FeatureHistory, FeatureInputRelationFamily, FeatureInputRelationInstance,
-    };
+    use crate::records::{Feature, FeatureHistory, FeatureInputRelationInstance};
     use crate::stored::NATIVE_TO_IR;
     use crate::test_support::history::bare_feature;
     use crate::test_support::history::bare_lane;

@@ -64,9 +64,9 @@ fn appearance_bindings_in_a_stored_state_have_counted_export_loss() {
     let appearance = appearance(None);
     let state = StateRef {
         configuration: Some("test:model:configuration#other".try_into().unwrap()),
-        of: Evaluated::State(Position::Start(
+        ..StateRef::new(Evaluated::State(Position::Start(
             "test:model:container#timeline".try_into().unwrap(),
-        )),
+        )))
     };
     for (key, target) in [
         AppearanceTarget::Face(ir.geometry.faces[0].id.clone()),

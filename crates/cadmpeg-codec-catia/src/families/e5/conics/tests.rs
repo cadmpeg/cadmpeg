@@ -10,7 +10,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 use super::{great_circle, plane_conic, E5Arc};
-use crate::families::e5::graph::{parse_pcurve_payload, E5Pcurve};
+use crate::families::e5::graph::{parse_pcurve_payload, E5Pcurve, E5PcurveKind};
 use crate::families::e5::records::E5Surface;
 use crate::nurbs::LaneRefusals;
 use crate::test_support::test_b5::finite_pair;
@@ -81,7 +81,7 @@ fn function_pcurve(range: [f64; 2], u: &[u8], v: &[u8]) -> E5Pcurve {
 }
 
 fn chart_values(pcurve: &E5Pcurve, t: f64) -> [f64; 2] {
-    let E5Pcurve::Functions { chart: [u, v], .. } = pcurve else {
+    let E5PcurveKind::Functions { chart: [u, v] } = &pcurve.kind else {
         panic!("function p-curve");
     };
     [u.value(t), v.value(t)]

@@ -20,8 +20,9 @@ use super::dimensions::shows;
 use super::{DrawingPlacement, Plan, Writer};
 use crate::dialect::StepSchema;
 use crate::export::drawing::flat_placement;
+use crate::export::representations::Uses;
 use crate::geometry;
-use crate::loss::StepLossCode;
+use crate::loss::{told, StepLossCode};
 use crate::writer::{refs, string, Emitter, Ref};
 
 #[derive(Default)]
@@ -567,7 +568,7 @@ impl<'a> Writer<'_, 'a> {
         let mut targets = Vec::new();
         for target in &annotation.targets {
             let product = match &target.entity {
-                PmiTarget::Product { product } if target.path.is_none() => {
+                PmiTarget::Product { product } if target.current().is_some() => {
                     self.b.definition_shapes.get(product.as_str())
                 }
                 _ => None,
@@ -602,14 +603,10 @@ impl<'a> Writer<'_, 'a> {
             items: space.items,
             links: Vec::new(),
         }];
-        let mut by_item = HashMap::<Ref, usize>::new();
-        let mut by_definition = HashMap::<Ref, usize>::new();
+        let mut uses = Uses::default();
         for (item, definitions) in space.links {
             for definition in definitions {
-                let next = by_item.entry(item).or_default();
-                let of_definition = by_definition.entry(definition).or_default();
-                let index = (*next).max(*of_definition);
-                (*next, *of_definition) = (index + 1, index + 1);
+                let index = uses.further([item, definition]);
                 if index == models.len() {
                     models.push(Model::default());
                 }
@@ -656,14 +653,14 @@ impl<'a> Writer<'_, 'a> {
             self.b.emitter.emit("INVISIBILITY", &refs(&items));
         } else {
             let schema = self.b.schema.file_schema();
-            self.b.loss(
+            self.b.losses.extend(told(
                 StepLossCode::HiddenPmiVisibilityUnsupported,
-                format!(
-                    "{} hidden PMI annotation visibility assignment(s) are unsupported by {schema}; this write target does not emit INVISIBILITY: {}",
-                    hidden.len(),
-                    super::listed(hidden.iter().map(|(id, _)| *id))
+                "hidden PMI annotation visibility assignment(s)",
+                &format!(
+                    "are unsupported by {schema}; this write target does not emit INVISIBILITY"
                 ),
-            );
+                hidden.iter().map(|(id, _)| id),
+            ));
         }
     }
 }

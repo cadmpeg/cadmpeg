@@ -13,6 +13,7 @@ use cadmpeg_ir::codec::{CodecBackend, FormatId};
 use cadmpeg_ir::native::NativeToken;
 
 use crate::dialect::StepSchema;
+use crate::export::spline_pieces::uses_on_pieces;
 use crate::export::{
     write_step_outcome_overlay, write_step_outcome_overlay_sink, EdgeRecoveryOverlay,
 };
@@ -43,6 +44,7 @@ pub(crate) fn plan(
     let schema = schema.unwrap_or(StepSchema::DEFAULT);
     let mut bytes = Vec::new();
     let (placed, placement_losses) = placed_bodies(context, input.ir, schema)?;
+    let placed = uses_on_pieces(context, placed)?;
     let recovered = recover_tolerant_edges_overlay(&placed, context)?;
     let sampled = recovered.sampled;
     let (outcome, spooled_digest) = if let Some(spool) = input.spool {
@@ -129,11 +131,7 @@ pub(crate) fn plan(
 }
 
 struct TolerantEdgePrep<'a> {
-    curves_by_id: std::collections::HashMap<
-        &'a cadmpeg_ir::ids::CurveId,
-        &'a cadmpeg_ir::geometry::Curve,
-        cadmpeg_ir::identity_hash::FastBuildHasher,
-    >,
+    records: cadmpeg_ir::index::records::TopologyRecords<'a>,
     unknown_curves: std::collections::HashSet<
         &'a cadmpeg_ir::ids::CurveId,
         cadmpeg_ir::identity_hash::FastBuildHasher,
@@ -144,7 +142,7 @@ struct TolerantEdgePrep<'a> {
 fn prepare_tolerant_edges(ir: &cadmpeg_ir::CadIr) -> TolerantEdgePrep<'_> {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::identity_hash::FastBuildHasher;
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
 
     let pcurve_edges: HashSet<_, FastBuildHasher> = ir
         .geometry
@@ -153,26 +151,15 @@ fn prepare_tolerant_edges(ir: &cadmpeg_ir::CadIr) -> TolerantEdgePrep<'_> {
         .filter(|coedge| !coedge.pcurves.is_empty())
         .map(|coedge| &coedge.edge)
         .collect();
-    let mut curves_by_id =
-        HashMap::with_capacity_and_hasher(ir.geometry.curves.len(), FastBuildHasher::default());
+    let records = cadmpeg_ir::index::records::TopologyRecords::new(&ir.geometry);
     let mut unknown_curves = HashSet::with_hasher(FastBuildHasher::default());
     for curve in &ir.geometry.curves {
-        curves_by_id.entry(&curve.id).or_insert(curve);
         if matches!(
             curve.geometry,
             CurveGeometry::Solved(SolvedCurveGeometry::Unknown { .. })
         ) {
             unknown_curves.insert(&curve.id);
         }
-    }
-    let mut proc_curves_by_id = HashMap::with_capacity_and_hasher(
-        ir.geometry.procedural_curves.len(),
-        FastBuildHasher::default(),
-    );
-    for procedural in &ir.geometry.procedural_curves {
-        proc_curves_by_id
-            .entry(&procedural.id)
-            .or_insert(procedural);
     }
     let replaced: Vec<_> = ir
         .geometry
@@ -184,11 +171,10 @@ fn prepare_tolerant_edges(ir: &cadmpeg_ir::CadIr) -> TolerantEdgePrep<'_> {
                 && pcurve_edges.contains(&edge.id)
                 && edge.curve().is_some_and(|curve| {
                     unknown_curves.contains(curve)
-                        || curves_by_id.get(curve).copied().is_some_and(|c| {
+                        || records.curves(curve.as_str()).is_some_and(|c| {
                             if let CurveGeometry::Procedural { construction, .. } = &c.geometry {
-                                proc_curves_by_id
-                                    .get(construction)
-                                    .copied()
+                                records
+                                    .procedural_curves(construction.as_str())
                                     .and_then(
                                         cadmpeg_ir::geometry::ProceduralCurve::cache_fit_tolerance,
                                     )
@@ -204,15 +190,15 @@ fn prepare_tolerant_edges(ir: &cadmpeg_ir::CadIr) -> TolerantEdgePrep<'_> {
         .map(|(ordinal, _)| ordinal)
         .collect();
     TolerantEdgePrep {
-        curves_by_id,
+        records,
         unknown_curves,
         replaced,
     }
 }
 
-struct ReplacedAgreementCheck<'a> {
+struct ReplacedAgreementCheck<'a, 'ir> {
     ir: &'a cadmpeg_ir::CadIr,
-    prep: &'a TolerantEdgePrep<'a>,
+    prep: &'a TolerantEdgePrep<'ir>,
     replaced_pairs: &'a [(usize, usize)],
     sampled_fits: &'a [cadmpeg_ir::ids::EdgeId],
     context: &'a DecodeContext<'a>,
@@ -243,7 +229,7 @@ fn check_replaced_agreements(
 }
 
 fn check_replaced_agreements_on(
-    check: &ReplacedAgreementCheck<'_>,
+    check: &ReplacedAgreementCheck<'_, '_>,
     document: &mut cadmpeg_ir::CadIr,
     recovered_edges: &mut std::collections::HashSet<cadmpeg_ir::ids::EdgeId>,
     workers: usize,
@@ -297,7 +283,7 @@ fn check_replaced_agreements_on(
         };
         let Some(old_solved) = original
             .curve()
-            .and_then(|id| prep.curves_by_id.get(id).copied())
+            .and_then(|id| prep.records.curves(id.as_str()))
             .and_then(|c| c.geometry.solved_cache())
         else {
             return Ok(false);

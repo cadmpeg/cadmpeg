@@ -3,7 +3,6 @@
 
 use crate::design_read::parameters::Parameter;
 use crate::design_read::parameters::ParameterValue;
-use crate::history::configuration::configuration_lane_assignments;
 use crate::history::parameters::parameter_names;
 use crate::history::parameters::parameters_with_unevaluable_expressions;
 use crate::history::parameters::project_parameters;
@@ -14,6 +13,7 @@ use crate::history::tests::feature_input_lane;
 use crate::records::FeatureContent;
 use crate::records::FeatureHistory;
 use crate::records::FeatureSource;
+use crate::resolved_features::assembly::configuration_lane_assignments;
 use crate::test_support::history::history;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::scalar::Length;

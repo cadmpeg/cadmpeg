@@ -68,6 +68,7 @@ pub(super) struct SourceUnitCarriers {
     length_scale_mm: Option<PositiveReal>,
     surfaces: BTreeMap<SurfaceId, SurfaceGeometry>,
     topology_bound_planes: BTreeSet<SurfaceId>,
+    prototype_planes: BTreeSet<SurfaceId>,
     topology_bound_cylinders: BTreeMap<SurfaceId, bool>,
     curves: BTreeMap<CurveId, CurveGeometry>,
     edge_parameter_ranges: BTreeMap<EdgeId, [f64; 2]>,
@@ -84,6 +85,7 @@ impl SourceUnitCarriers {
             length_scale_mm: length_scale_mm.filter(|scale| scale.get() != 1.0),
             surfaces: BTreeMap::new(),
             topology_bound_planes: BTreeSet::new(),
+            prototype_planes: BTreeSet::new(),
             topology_bound_cylinders: BTreeMap::new(),
             curves: BTreeMap::new(),
             edge_parameter_ranges: BTreeMap::new(),
@@ -259,6 +261,18 @@ impl SourceUnitCarriers {
         self.topology_bound_planes.contains(id)
     }
 
+    pub(super) fn topology_bound_plane_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        visible_surface_ids(&self.topology_bound_planes)
+    }
+
+    pub(super) fn mark_prototype_plane(&mut self, id: SurfaceId) {
+        self.prototype_planes.insert(id);
+    }
+
+    pub(super) fn prototype_plane_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        visible_surface_ids(&self.prototype_planes)
+    }
+
     pub(super) fn mark_topology_bound_cylinder(&mut self, id: SurfaceId, reversed: bool) {
         self.topology_bound_cylinders.insert(id, reversed);
     }
@@ -383,6 +397,7 @@ impl SourceUnitCarriers {
             SurfaceId::mint(surface.id.as_str().to_owned()).map_err(CodecError::malformed)?;
         let source_geometry = geometry.clone();
         self.topology_bound_planes.remove(&source_id);
+        self.prototype_planes.remove(&source_id);
         self.topology_bound_cylinders.remove(&source_id);
         if let (Some(scale), SurfaceGeometry::Solved(solved)) =
             (self.length_scale_mm, &mut geometry)
@@ -588,13 +603,15 @@ impl SourceUnitCarriers {
         Ok(())
     }
 
+    /// Admits a pcurve on the surface `surface_id`, or answers `false` and leaves
+    /// it out where a coordinate has no finite value in millimetres.
     pub(super) fn admit_pcurve(
         &self,
         ctx: &DecodeContext<'_>,
         ir: &mut CadIr,
         pcurve: Pcurve,
         surface_id: &SurfaceId,
-    ) -> Result<(), CodecError> {
+    ) -> Result<bool, CodecError> {
         self.admit_pcurve_indexed(
             ctx,
             ir,
@@ -609,6 +626,7 @@ impl SourceUnitCarriers {
         )
     }
 
+    /// [`Self::admit_pcurve`] with the positions of the model surfaces.
     pub(super) fn admit_pcurve_indexed(
         &self,
         ctx: &DecodeContext<'_>,
@@ -616,7 +634,7 @@ impl SourceUnitCarriers {
         mut pcurve: Pcurve,
         surface_id: &SurfaceId,
         surfaces: &crate::uniqueness::ExactIdPositions,
-    ) -> Result<(), CodecError> {
+    ) -> Result<bool, CodecError> {
         let scales = {
             let surface = surfaces
                 .first(surface_id.as_str())
@@ -635,15 +653,13 @@ impl SourceUnitCarriers {
                 .transpose()?
         };
         if let Some(scales) = scales {
-            pcurve.geometry = pcurve.geometry.scaled_coordinates_owned(ctx, scales)?
-                .map_err(|_refusal| {
-                    CodecError::NotImplemented(format!(
-                        "Creo pcurve cannot be represented after unit normalization with scales {scales:?}"
-                    ))
-                })?;
+            let Ok(geometry) = pcurve.geometry.scaled_coordinates_owned(ctx, scales)? else {
+                return Ok(false);
+            };
+            pcurve.geometry = geometry;
         }
         ir.geometry.pcurves.push(pcurve);
-        Ok(())
+        Ok(true)
     }
 
     pub(super) fn admit_procedural_surface(
@@ -734,6 +750,11 @@ pub(super) fn visible_face(ir: &CadIr, number: u32) -> Option<&Face> {
     exactly_one(ir.geometry.faces.iter().filter(|face| {
         crate::identity::matches_numbered_identity(face.id.as_str(), "creo:visibgeom:face#", number)
     }))
+}
+
+fn visible_surface_ids(ids: &BTreeSet<SurfaceId>) -> impl Iterator<Item = u32> + '_ {
+    ids.iter()
+        .filter_map(|id| crate::identity::numbered_identity(id.as_str(), "creo:visibgeom:surface#"))
 }
 
 #[cfg(test)]
@@ -1460,10 +1481,7 @@ mod tests {
     }
 
     #[track_caller]
-    fn admit_inch_plane_pcurve(
-        origin: [f64; 2],
-        direction: [f64; 2],
-    ) -> (CadIr, Result<(), CodecError>) {
+    fn admit_inch_plane_pcurve(origin: [f64; 2], direction: [f64; 2]) -> (CadIr, bool) {
         let mut ir = CadIr::empty();
         let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
         let surface = crate::test_support::xy_plane_surface(1);
@@ -1479,14 +1497,15 @@ mod tests {
                 surface_one_line_pcurve(origin, direction),
                 &surface_id,
             )
-        });
+        })
+        .expect("a pcurve with an owning surface");
         (ir, result)
     }
 
     #[test]
     fn plane_pcurve_coordinates_are_in_millimeters_at_admission() {
         let (ir, result) = admit_inch_plane_pcurve([1.0, 2.0], [1.0, 0.0]);
-        result.expect("pcurve admission");
+        assert!(result);
         let cadmpeg_ir::geometry::pcurve::PcurveGeometry::Line(line) =
             &ir.geometry.pcurves[0].geometry
         else {
@@ -1517,10 +1536,9 @@ mod tests {
     }
 
     #[test]
-    fn plane_pcurve_coordinate_overflow_refuses_at_admission() {
+    fn plane_pcurve_with_an_overflowing_coordinate_is_left_out() {
         let (ir, result) = admit_inch_plane_pcurve([f64::MAX, 0.0], [0.0, 1.0]);
-        let error = result.expect_err("scaled pcurve coordinate overflows");
-        assert!(matches!(error, CodecError::NotImplemented(_)), "{error}");
+        assert!(!result);
         assert!(ir.geometry.pcurves.is_empty());
     }
 }

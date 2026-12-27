@@ -193,6 +193,18 @@ fn pattern_fixture(children: &[(&str, &str)]) -> Entity {
     pattern
 }
 
+fn sequences(
+    faces: &[(u32, u32)],
+    edges: &[(u32, u32)],
+    vertices: &[(u32, u32)],
+) -> crate::brep::site::Sequences {
+    let mut sequences = crate::brep::site::Sequences::default();
+    sequences.active.faces = faces.to_vec();
+    sequences.active.edges = edges.to_vec();
+    sequences.active.vertices = vertices.to_vec();
+    sequences
+}
+
 fn face_topology(suffixes: &[u64]) -> TopologyIdentityIndex {
     let mut topology = TopologyIdentityIndex::default();
     for suffix in suffixes {
@@ -401,39 +413,28 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
     use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, PointId, ShellId, SurfaceId, VertexId};
     use cadmpeg_ir::topology::{Body, BodyKind, Edge, Face, Sense, Vertex};
 
-    let body = Body {
-        id: mint::<BodyId>("sldprt:brep:body#11"),
-        kind: BodyKind::default(),
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    };
-    let face = Face {
-        id: mint::<FaceId>("sldprt:brep:face#22"),
-        shell: mint::<ShellId>("sldprt:brep:shell#1"),
-        surface: mint::<SurfaceId>("sldprt:brep:surf#22"),
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-        name: None,
-        color: None,
-        tolerance: None,
-    };
+    let body = Body::new(mint::<BodyId>("sldprt:brep:body#11"), BodyKind::default());
+    let face = Face::new(
+        mint::<FaceId>("sldprt:brep:face#22"),
+        mint::<ShellId>("sldprt:brep:shell#1"),
+        mint::<SurfaceId>("sldprt:brep:surf#22"),
+        Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+    );
     let edge = Edge {
-        id: mint::<EdgeId>("sldprt:brep:edge#33"),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             mint::<VertexId>("sldprt:brep:vertex#1"),
             mint::<VertexId>("sldprt:brep:vertex#2"),
         )),
-        tolerance: None,
+        ..Edge::new(
+            mint::<EdgeId>("sldprt:brep:edge#33"),
+            cadmpeg_ir::topology::EdgeCarrier::unbounded(None),
+        )
     };
-    let vertex = Vertex {
-        id: mint::<VertexId>("sldprt:brep:vertex#44"),
-        point: mint::<PointId>("sldprt:brep:point#44"),
-        tolerance: None,
-    };
+    let vertex = Vertex::new(
+        mint::<VertexId>("sldprt:brep:vertex#44"),
+        mint::<PointId>("sldprt:brep:point#44"),
+    );
     let index = TopologyIdentityIndex::from_model(
         crate::swift::PrimaryTopology {
             bodies: std::slice::from_ref(&body),
@@ -441,9 +442,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[(222, 22)],
-        &[(333, 33)],
-        &[(444, 44)],
+        &sequences(&[(222, 22)], &[(333, 33)], &[(444, 44)]),
     );
 
     assert_eq!(
@@ -495,9 +494,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[(222, 22)],
-        &[],
-        &[],
+        &sequences(&[(222, 22)], &[], &[]),
     );
     assert_eq!(
         active_with_alternate.resolve("schema-g:222").cloned(),
@@ -519,9 +516,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[],
-        &[],
-        &[],
+        &sequences(&[], &[], &[]),
     );
     assert_eq!(
         index.resolve("schema-g:11").cloned(),
@@ -537,9 +532,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[],
-        &[(11, 33)],
-        &[],
+        &sequences(&[], &[(11, 33)], &[]),
     );
     assert_eq!(
         sequence_wins.resolve("schema-h:11").cloned(),
@@ -555,9 +548,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[(11, 999)],
-        &[],
-        &[],
+        &sequences(&[(11, 999)], &[], &[]),
     );
     assert!(unresolved.resolve("schema-i:11").cloned().is_none());
 
@@ -574,9 +565,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[(77, 22), (77, 23)],
-        &[],
-        &[],
+        &sequences(&[(77, 22), (77, 23)], &[], &[]),
     );
     assert!(conflicting.resolve("schema-j:77").cloned().is_none());
 
@@ -587,9 +576,7 @@ fn cad_identifier_resolves_each_primary_topology_kind_and_rejects_collisions() {
             edges: std::slice::from_ref(&edge),
             vertices: std::slice::from_ref(&vertex),
         },
-        &[(88, 22)],
-        &[(88, 33)],
-        &[],
+        &sequences(&[(88, 22)], &[(88, 33)], &[]),
     );
     assert!(conflicting_families
         .resolve("schema-k:88")

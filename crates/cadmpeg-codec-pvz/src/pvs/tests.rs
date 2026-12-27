@@ -341,6 +341,30 @@ fn the_xml_form_maps_to_the_same_model() {
 }
 
 #[test]
+fn a_failed_xml_property_section_leaves_the_structure_and_is_given_up() {
+    let section = r#"<section_properties><property_component_ref><property name="A" value="B"/></property_component_ref><property_component_ref index_offset="999"/></section_properties>"#;
+    let xml = format!(
+        r#"<PV_FILE type="PVS" version="0302"><section_structure><component name="TOP"><component_instance index="1"/></component><component name="PART"/></section_structure>{section}</PV_FILE>"#
+    );
+    let structure = decode(xml.as_bytes()).unwrap();
+    assert_eq!(structure.definitions.len(), 2);
+    assert_eq!(structure.definitions[0].occurrences.len(), 1);
+    assert!(structure.definitions[0].properties.is_empty());
+    let [given_up] = structure.given_up.as_slice() else {
+        panic!("the property section is given up");
+    };
+    let loss = given_up.loss();
+    assert_eq!(
+        loss.code,
+        cadmpeg_ir::unknown::part::record_unreadable_kind()
+    );
+    let offset = xml.find(section).unwrap();
+    assert!(loss.message.starts_with(&format!(
+        "part pvs-stream stream=\"pvz:structure.pvs\" offset={offset}"
+    )));
+}
+
+#[test]
 fn deeply_nested_xml_is_refused_without_recursion() {
     let ceiling = cadmpeg_core::decode::DecodePolicy::service()
         .limits

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::families::e5::decode::e5_stored_sense;
-use crate::families::e5::graph::{E5Edge, E5Face, E5Loop, E5OrientedMember, E5Topology, Sign};
+use crate::families::e5::graph::{
+    E5Edge, E5Face, E5Loop, E5OrientedMember, E5Pcurve, E5PcurveKind, E5Topology, Sign,
+};
 use crate::families::e5::records::{E5Procedure, E5Surface};
 use crate::families::e5::tests::e5_loop_members;
 use crate::test_support::test_b5::finite_pair;
@@ -143,11 +145,13 @@ fn a_face_takes_the_root_sign_of_its_record() {
             );
             topology.pcurves.insert(
                 30 + index,
-                crate::families::e5::graph::E5Pcurve::Line {
+                E5Pcurve {
                     surface: 100,
-                    origin: finite_pair([angle, 0.0]),
-                    direction: finite_pair([1.0, 0.0]),
                     range: finite_pair([0.0, third]),
+                    kind: E5PcurveKind::Line {
+                        origin: finite_pair([angle, 0.0]),
+                        direction: finite_pair([1.0, 0.0]),
+                    },
                 },
             );
             topology.curve_supports.insert(

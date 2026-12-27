@@ -7,6 +7,7 @@ use super::pcurves::surface_parameters_for_fit_with_index_and_budget_and_grid_ca
 use super::support_uv::missing_support_parameter;
 use crate::xt::node_kind::NodeKind;
 use crate::xt::topology::{Graph, Node};
+use cadmpeg_core::decode::insert_unique;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::admission::EvaluationRefusal;
@@ -30,6 +31,7 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::SurfaceId;
+use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::solve::{least_squares_step, solve_dense};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
@@ -94,8 +96,8 @@ pub(crate) fn saved_offset_carriers(
         }
     }
 
-    let mut matches = BTreeMap::<u32, Vec<(&SurfaceId, f64)>>::new();
-    let mut candidate_owners = BTreeMap::<&SurfaceId, Vec<u32>>::new();
+    let mut matches = BTreeMap::new();
+    let mut candidate_owners = BTreeMap::new();
     let mut fit_cache = std::collections::HashMap::<
         (&SurfaceId, &SurfaceId, u64, u64),
         Option<f64>,
@@ -164,24 +166,19 @@ pub(crate) fn saved_offset_carriers(
                 fit
             };
             if let Some(fit) = fit {
-                let group = matches.entry(offset.xmt).or_default();
-
-                group.push((*candidate_id, fit));
-
-                let owners = candidate_owners.entry(*candidate_id).or_default();
-
-                owners.push(offset.xmt);
+                insert_unique(&mut matches, offset.xmt, (*candidate_id, fit));
+                insert_unique(&mut candidate_owners, *candidate_id, offset.xmt);
             }
         }
     }
 
     let mut result = BTreeMap::new();
-    for (offset, candidates) in matches {
-        let [(candidate, fit)] = candidates.as_slice() else {
+    for (offset, matched) in matches {
+        let Some((candidate, fit)) = matched else {
             continue;
         };
-        if candidate_owners.get(candidate).map(Vec::as_slice) == Some(&[offset][..]) {
-            result.insert(offset, ((*candidate).clone(), *fit));
+        if candidate_owners.get(candidate) == Some(&Some(offset)) {
+            result.insert(offset, (candidate.clone(), fit));
         }
     }
     Ok(result)
@@ -1604,11 +1601,11 @@ pub(super) fn model_surface_jet(
     };
     let (du, dv) = (difference(true)?, difference(false)?);
     Ok(Some(FootJet {
-        point,
         partials: du
             .and_then(FiniteVector3::new)
             .zip(dv.and_then(FiniteVector3::new))
             .map(|(du, dv)| [du, dv]),
+        ..FootJet::new(point)
     }))
 }
 
@@ -2244,6 +2241,7 @@ pub(crate) fn intersection_side(
     Ok(IntcurveSupportSide {
         surface,
         pcurve: pcurve.map(Into::into),
+        ..IntcurveSupportSide::new()
     })
 }
 
@@ -2482,22 +2480,17 @@ fn surfaces_with_terminal<'a>(
         &dyn Fn(&cadmpeg_ir::ids::ProceduralSurfaceId) -> Option<&'a ProceduralSurfaceDefinition>,
     ) -> bool,
 ) -> Vec<(SurfaceId, bool)> {
-    let definitions: HashMap<&cadmpeg_ir::ids::ProceduralSurfaceId, &ProceduralSurfaceDefinition> =
-        ir.geometry
-            .procedural_surfaces
-            .iter()
-            .map(|procedural| (&procedural.id, procedural.definition()))
-            .collect();
-    let surfaces: HashMap<&SurfaceId, &SurfaceGeometry> = ir
-        .geometry
-        .surfaces
-        .iter()
-        .map(|surface| (&surface.id, &surface.geometry))
-        .collect();
+    let records = TopologyRecords::new(&ir.geometry);
     let definition = |construction: &cadmpeg_ir::ids::ProceduralSurfaceId| {
-        definitions.get(construction).copied()
+        records
+            .procedural_surfaces(construction.as_str())
+            .map(cadmpeg_ir::geometry::ProceduralSurface::definition)
     };
-    let surface_of = |id: &SurfaceId| surfaces.get(id).copied();
+    let surface_of = |id: &SurfaceId| {
+        records
+            .surfaces(id.as_str())
+            .map(|surface| &surface.geometry)
+    };
     ir.geometry
         .surfaces
         .iter()
@@ -2649,30 +2642,16 @@ struct ProceduralParameterization {
 
 impl SupportParameterMaps {
     fn read(ir: &CadIr) -> HashMap<String, ProceduralParameterization> {
-        let mut curves: HashMap<&str, &cadmpeg_ir::geometry::Curve> = HashMap::new();
-        for curve in &ir.geometry.curves {
-            curves.entry(curve.id.as_str()).or_insert(curve);
-        }
-        let mut surfaces: HashMap<&str, &SurfaceGeometry> = HashMap::new();
-        for surface in &ir.geometry.surfaces {
-            surfaces
-                .entry(surface.id.as_str())
-                .or_insert(&surface.geometry);
-        }
-        let mut definitions: HashMap<&str, &ProceduralSurfaceDefinition> = HashMap::new();
-        for procedural in &ir.geometry.procedural_surfaces {
-            definitions
-                .entry(procedural.id.as_str())
-                .or_insert(procedural.definition());
-        }
+        let records = TopologyRecords::new(&ir.geometry);
         let line = |id: &cadmpeg_ir::ids::CurveId| {
-            curves
-                .get(id.as_str())
+            records
+                .curves(id.as_str())
                 .is_some_and(|curve| line_geometry(&curve.geometry))
         };
-        let definition =
-            |id: &cadmpeg_ir::ids::ProceduralSurfaceId| definitions.get(id.as_str()).copied();
-        let surface_of = |id: &SurfaceId| surfaces.get(id.as_str()).copied();
+        let definition = |id: &cadmpeg_ir::ids::ProceduralSurfaceId| {
+            Some(records.procedural_surfaces(id.as_str())?.definition())
+        };
+        let surface_of = |id: &SurfaceId| Some(&records.surfaces(id.as_str())?.geometry);
         let mut maps = HashMap::new();
         for procedural in &ir.geometry.procedural_surfaces {
             maps.entry(procedural.id.as_str().to_owned())

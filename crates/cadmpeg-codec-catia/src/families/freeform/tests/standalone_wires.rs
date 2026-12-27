@@ -55,7 +55,8 @@ fn a_free_spline_becomes_a_wire_between_its_stored_limits() {
             &splines.concat(),
         );
         crate::test_support::with_service_context(|ctx| {
-            let scan = crate::container::scan_bytes(ctx, bytes).expect("complete container");
+            let scan =
+                crate::families::scan::FamilyScan::read(ctx, bytes).expect("complete container");
             let mut refusal = crate::nurbs::LaneRefusals::new();
             let output =
                 crate::families::freeform::try_decode_freeform_surfaces(ctx, &scan, &mut refusal)
@@ -134,6 +135,38 @@ fn standalone_clamped_curve_becomes_a_valid_wire_edge() {
     cadmpeg_ir::examples::add_document_root(&mut ir);
     let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
+}
+
+#[test]
+fn wires_with_a_common_end_share_its_vertex() {
+    let mut ir = CadIr::empty();
+    let corners = [
+        Point3::new(0.0, 0.0, 0.0),
+        Point3::new(1.0, 0.0, 0.0),
+        Point3::new(1.0, 1.0, 0.0),
+    ];
+    let mut wires = Vec::new();
+    for (index, ends) in corners.windows(2).enumerate() {
+        let id = CurveId::mint(format!("catia:test:curve#{index}")).expect("identity grammar");
+        ir.geometry.curves.push(Curve::new(
+            id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                NurbsCurve::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], ends.to_vec(), None, false)
+                    .expect("valid linear NURBS"),
+            )),
+        ));
+        wires.push((id, [0.0, 1.0], index));
+    }
+    assert!(with_admission(|admission| attach_standalone_wires(
+        &mut ir,
+        &mut AnnotationBuilder::new(),
+        &wires,
+        admission
+    ))
+    .expect("attach standalone wires"));
+    let geometry = &ir.geometry;
+    assert_eq!((geometry.vertices.len(), geometry.points.len()), (3, 3));
+    assert_eq!(geometry.edges[0].end(), geometry.edges[1].start());
 }
 
 #[test]
