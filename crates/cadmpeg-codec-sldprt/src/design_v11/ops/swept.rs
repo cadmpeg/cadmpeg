@@ -32,6 +32,8 @@ use crate::history::classify::matches_alnum_ascii;
 use crate::loss::SldprtLossCode;
 use crate::records;
 use crate::resolved_features::lofts::MIN_SECTIONS;
+use crate::sole::sole;
+use crate::stored::NATIVE_TO_IR;
 
 pub(super) enum SourceBoolean {
     NewBody,
@@ -357,7 +359,7 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     let diameter = stored
         .and_then(|stored| stored.radius)
         .map(|radius| 2.0 * radius.get())
-        .or_else(|| Some(walked?.options?.diameter_m? * 1000.0));
+        .or_else(|| Some(walked?.options?.diameter_m? * NATIVE_TO_IR));
     let section = match diameter {
         Some(diameter) => SweepSection::Generated {
             shape: SectionShape::Circle {
@@ -392,12 +394,13 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
             };
             let profile = from_node.or_else(|| {
                 let owned = context.read.children(reader.record);
-                let mut profiles = owned
-                    .iter()
-                    .filter(|child| Some(child.id.as_str()) != path)
-                    .filter(|_| path.is_some());
-                match (profiles.next(), profiles.next()) {
-                    (Some(profile), None) => reader.sketch(&profile.id),
+                match sole(
+                    owned
+                        .iter()
+                        .filter(|child| Some(child.id.as_str()) != path)
+                        .filter(|_| path.is_some()),
+                ) {
+                    Some(profile) => reader.sketch(&profile.id),
                     _ => None,
                 }
             });

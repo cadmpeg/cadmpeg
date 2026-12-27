@@ -14,8 +14,8 @@ use cadmpeg_core::decode::View;
 
 use super::lane_objects::{from_object, scalar};
 use super::sheet_classes::{BODY_CLASS, GAUGE_TABLE_CLASS, TEMPLATE_CLASS};
+use super::stream_votes::StreamVotes;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
-use crate::sole::unanimous;
 
 const RADIUS_NAME: &str = "D1";
 const BODY_THICKNESS_NAME: &str = "D7";
@@ -36,14 +36,10 @@ pub(crate) struct TemplateDimensions {
     pub(crate) radius: Option<f64>,
 }
 
-struct Reading {
-    thickness: Option<u64>,
-    radius: Option<u64>,
-}
-
 pub(crate) fn read(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) -> Vec<TemplateDimensions> {
     let mut templates = Vec::new();
     for history in histories {
@@ -58,36 +54,32 @@ pub(crate) fn read(
             };
             let readings = lanes
                 .iter()
-                .filter_map(|lane| lane_reading(lane, feature, source, &by_source))
+                .filter_map(|lane| Some((lane, template_window(lane, source, &by_source)?)))
                 .collect::<Vec<_>>();
-            let stated =
-                |of: fn(&Reading) -> Option<u64>| unanimous(readings.iter().filter_map(of));
+            let windows = readings.iter();
+            let radii = readings.iter();
             templates.push(TemplateDimensions {
                 feature: feature.id.clone(),
-                thickness: stated(|reading| reading.thickness).map(f64::from_bits),
-                radius: stated(|reading| reading.radius).map(f64::from_bits),
+                thickness: votes.stored(windows.map(|(lane, window)| (*lane, thickness(window)))),
+                radius: votes
+                    .stored(radii.map(|(lane, _)| (*lane, scalar(lane, feature, RADIUS_NAME)))),
             });
         }
     }
     templates
 }
 
-fn lane_reading(
-    lane: &FeatureInputLane,
-    feature: &Feature,
+fn template_window<'a>(
+    lane: &'a FeatureInputLane,
     source: u32,
     by_source: &HashMap<u32, Option<&Feature>>,
-) -> Option<Reading> {
+) -> Option<&'a [u8]> {
     let (start, after) = from_object(lane, source)?;
     let end = after
         .iter()
         .find(|&&(_, id)| !is_gauge_table(by_source, id))
         .map_or(lane.native_payload.len(), |&(offset, _)| offset);
-    let window = lane.native_payload.get(start..end)?;
-    Some(Reading {
-        thickness: thickness(window).map(f64::to_bits),
-        radius: scalar(lane, feature, RADIUS_NAME).map(f64::to_bits),
-    })
+    lane.native_payload.get(start..end)
 }
 
 fn is_gauge_table(by_source: &HashMap<u32, Option<&Feature>>, id: u32) -> bool {
@@ -133,6 +125,7 @@ pub(crate) fn same_length(a: f64, b: f64) -> bool {
 pub(crate) fn body_thicknesses(
     histories: &[FeatureHistory],
     lanes: &[FeatureInputLane],
+    votes: &StreamVotes,
 ) -> HashMap<String, f64> {
     let mut thicknesses = HashMap::new();
     for feature in histories
@@ -140,12 +133,10 @@ pub(crate) fn body_thicknesses(
         .flat_map(|history| &history.features)
         .filter(|feature| feature.input_class.as_deref() == Some(BODY_CLASS))
     {
-        let values = lanes
-            .iter()
-            .filter_map(|lane| scalar(lane, feature, BODY_THICKNESS_NAME).map(f64::to_bits));
-        if let Some(thickness) = unanimous(values) {
-            thicknesses.insert(feature.id.clone(), f64::from_bits(thickness));
-        }
+        let values = lanes.iter();
+        let thickness =
+            votes.stored(values.map(|lane| (lane, scalar(lane, feature, BODY_THICKNESS_NAME))));
+        thicknesses.extend(thickness.map(|thickness| (feature.id.clone(), thickness)));
     }
     thicknesses
 }
@@ -231,12 +222,16 @@ mod tests {
     }
 
     #[test]
-    fn lanes_that_disagree_state_nothing() {
-        let first = lane(stream([0.0025; 4]), vec![("D1", 0.0015)]);
-        let second = lane(stream([0.003; 4]), vec![("D1", 0.0015)]);
-        let found = read(&[history()], &[first, second]);
-        assert_eq!(found[0].thickness, None);
-        assert_eq!(found[0].radius, Some(0.0015));
+    fn the_active_configuration_decides_where_the_lanes_disagree() {
+        let mut second = lane(stream([0.003; 4]), vec![("D1", 0.0015)]);
+        second.id = "second".into();
+        second.configuration = Some("1".into());
+        let lanes = [lane(stream([0.0025; 4]), vec![("D1", 0.0015)]), second];
+        for (active, thickness) in [(None, None), (Some(1), Some(0.003))] {
+            let found = read(&[history()], &lanes, &StreamVotes::new(active));
+            assert_eq!(found[0].thickness, thickness);
+            assert_eq!(found[0].radius, Some(0.0015));
+        }
     }
 
     #[test]
@@ -244,7 +239,7 @@ mod tests {
         let first = lane(stream([0.0025; 4]), vec![("D1", 0.0015)]);
         let silent = lane(vec![7; 60], Vec::new());
         for lanes in [[first.clone(), silent.clone()], [silent, first]] {
-            let found = read(&[history()], &lanes);
+            let found = read(&[history()], &lanes, &StreamVotes::default());
             assert_eq!(found[0].thickness, Some(0.0025));
             assert_eq!(found[0].radius, Some(0.0015));
         }

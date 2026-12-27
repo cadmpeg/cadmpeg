@@ -9,6 +9,7 @@ use crate::carchive::reader::SketchPlanePointer;
 use crate::classification::{classify, FeatureClass, PrincipalPlane};
 use crate::design_read::nodes::Node;
 use crate::records::{FeatureHistory, FeatureInputLane};
+use crate::sole::unanimous;
 
 use super::compact_reference_planes::{CompactReferencePlaneIndex, PlaneSource, SourceRoute};
 use super::curves::{lane_sketch_plane_frames, SketchPlaneFrame};
@@ -122,12 +123,11 @@ fn principal_plane_feature<'a>(
     by_object: &HashMap<u32, Option<&'a str>>,
     plane: PrincipalPlane,
 ) -> Option<&'a str> {
-    let mut features = plane_frames
+    let features = plane_frames
         .iter()
         .filter(|(_, frame)| frame.principal == Some(plane))
         .filter_map(|(object, _)| by_object.get(object).copied().flatten());
-    let feature = features.next()?;
-    features.all(|other| other == feature).then_some(feature)
+    unanimous(features)
 }
 
 #[cfg(test)]
