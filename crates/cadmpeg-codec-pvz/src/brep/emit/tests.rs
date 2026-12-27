@@ -519,6 +519,50 @@ fn spindle_torus_with_secondary_pcurves_is_written_as_its_bspline() {
     assert!(ir.geometry.coedges[0].pcurves.is_empty());
 }
 
+#[test]
+fn edgeless_plane_with_secondary_pcurves_is_written_as_its_bspline() {
+    let mut stream = Stream::new(true);
+    let payload = stream
+        .payload()
+        .u8(5)
+        .u8(0)
+        .u8(0)
+        .scalars(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0])
+        .u8(4)
+        .u8(0)
+        .u8(0)
+        .u8(0)
+        .u32(2)
+        .u32(4)
+        .scalars(&[0.0, 0.0, 1.0, 1.0])
+        .u32(2)
+        .u32(4)
+        .scalars(&[0.0, 0.0, 1.0, 1.0])
+        .u32(2)
+        .u32(2)
+        .scalars(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.01, 0.0, 1.0])
+        .scalars(&[0.01, 0.0, 0.0, 1.0, 0.01, 0.01, 0.0, 1.0])
+        .bytes();
+    stream.record(crate::layout::token::EXACT_SURFACE, &payload);
+    stream
+        .loop_record(-2)
+        .coedge(
+            crate::test_support::exact::NONE,
+            1,
+            crate::test_support::exact::NONE,
+            0,
+        )
+        .terminator();
+    stream.line_pcurve([0.0, 0.0], [1.0, 0.0]);
+    let (ir, losses, _) = emit_stream(stream);
+    assert!(matches!(
+        ir.geometry.surfaces[0].geometry,
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_))
+    ));
+    assert!(reports(&losses, PvzLossCode::ExactSurfaceAsBspline));
+    assert_eq!(ir.geometry.coedges[0].pcurves.len(), 1);
+}
+
 fn reports(losses: &[LossNote], code: PvzLossCode) -> bool {
     losses.iter().any(|note| note.code == code.kind())
 }
