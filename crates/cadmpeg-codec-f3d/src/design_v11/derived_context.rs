@@ -204,16 +204,12 @@ pub(crate) fn source_selection(
             continue;
         }
         picks.push(Picked {
-            target: PickTarget::Native { within: None },
             context: context(),
             native: Some(NativeName {
                 codec: cadmpeg_ir::codec_id!("f3d"),
                 value: NativeNameValue::Integers(vec![i64::try_from(*target).ok()?]),
             }),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         });
     }
     let mut seen_sketches = BTreeSet::new();
@@ -222,13 +218,8 @@ pub(crate) fn source_selection(
             continue;
         }
         picks.push(Picked {
-            target: PickTarget::Sketch(sketch.clone()),
             context: context(),
-            native: None,
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Sketch(sketch.clone()))
         });
     }
     if picks.is_empty() {

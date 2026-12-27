@@ -826,3 +826,109 @@ fn projects_cylinder_and_cone_generators_with_native_line_parameters() {
     ));
     assert!(revolved_curve_pcurve(&cone, &skew, 0.0).is_none());
 }
+
+fn plane_with_one_native_pcurve() -> (crate::container::ContainerScan<'static>, CadIr) {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.curves.pcurves.push(crate::curve::PcurveEndpoints {
+        curve_id: 7,
+        faces: [std::num::NonZeroU32::new(10), None],
+        face_0_endpoints: [[0.0, 0.0], [1.0, 0.0]],
+        face_1_endpoints: [[0.0; 2]; 2],
+        offset: 0,
+    });
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(model_surface(
+        10,
+        plane_geometry([0.0, 0.0, 2.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+    ));
+    (scan, ir)
+}
+
+/// Whether the native pcurve of plane 10 places its edge. A plane that refuses
+/// it states one loss.
+fn native_chart_is_admitted(
+    scan: &crate::container::ContainerScan<'_>,
+    ir: &CadIr,
+    carriers: &crate::decode::source_carriers::SourceUnitCarriers,
+) -> bool {
+    let losses = super::unresolved_pcurve_chart_losses(scan, carriers);
+    let (evidence, _) = crate::decode::with_service_context(|ctx| {
+        super::pcurve_edge_endpoint_evidence_with_carriers(
+            ctx,
+            scan,
+            ir,
+            &BTreeMap::new(),
+            carriers,
+        )
+    })
+    .expect("map the native chart");
+    let admitted = evidence.contains_key(&7);
+    assert_eq!(losses.len(), usize::from(!admitted));
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code == crate::loss::CreoLossCode::PcurveChartUnresolved.kind()));
+    admitted
+}
+
+fn plane_10() -> cadmpeg_ir::ids::SurfaceId {
+    cadmpeg_ir::ids::SurfaceId::compose(&crate::identity::VISIBGEOM_SURFACE, 10_u32)
+}
+
+#[test]
+fn an_outline_plane_does_not_supply_a_native_parameter_chart() {
+    let (mut scan, ir) = plane_with_one_native_pcurve();
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    scan.planes
+        .outlines
+        .push(crate::test_support::z_outline_plane(10, 2.0, 0));
+    assert!(!native_chart_is_admitted(&scan, &ir, &carriers));
+}
+
+#[test]
+fn a_complete_local_system_supplies_the_chart_that_positional_corners_do_not() {
+    let (mut scan, ir) = plane_with_one_native_pcurve();
+    let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    scan.planes
+        .positional_frames
+        .push(crate::test_support::z_outline_plane(10, 2.0, 0));
+    assert!(!native_chart_is_admitted(&scan, &ir, &carriers));
+    scan.planes
+        .local_systems
+        .push(crate::surface::PlaneLocalSystem {
+            surface_id: 10,
+            body: Vec::new(),
+            slots: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0].map(Some),
+            layout: Some(crate::scalar::PlaneSupportFrameLayout::CompactRotation),
+            classification: crate::surface::LocalSystemClassification::Simple,
+            row_offset: 0,
+            offset: 0,
+        });
+    assert!(native_chart_is_admitted(&scan, &ir, &carriers));
+}
+
+#[test]
+fn a_named_prototype_frame_supplies_the_chart_of_its_outline_plane() {
+    let (mut scan, ir) = plane_with_one_native_pcurve();
+    scan.planes
+        .outlines
+        .push(crate::test_support::z_outline_plane(10, 2.0, 0));
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    carriers.mark_prototype_plane(plane_10());
+    assert!(native_chart_is_admitted(&scan, &ir, &carriers));
+    let mut surface = ir.geometry.surfaces[0].clone();
+    let geometry = surface.geometry.clone();
+    crate::decode::with_service_context(|ctx| {
+        carriers.replace_surface_geometry(ctx, &mut surface, geometry)
+    })
+    .expect("replaced plane geometry");
+    assert!(!native_chart_is_admitted(&scan, &ir, &carriers));
+}
+
+#[test]
+fn a_plane_placed_from_its_boundary_does_not_supply_a_native_parameter_chart() {
+    let (scan, ir) = plane_with_one_native_pcurve();
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    assert!(native_chart_is_admitted(&scan, &ir, &carriers));
+    carriers.mark_topology_bound_plane(plane_10());
+    assert!(!native_chart_is_admitted(&scan, &ir, &carriers));
+}

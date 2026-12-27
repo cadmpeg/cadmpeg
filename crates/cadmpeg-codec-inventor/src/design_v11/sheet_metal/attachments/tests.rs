@@ -30,6 +30,7 @@ fn fixture() -> (Flange, PmDcFeature, Vec<PmDcFeatureProperty>) {
                 selector_source: source,
                 entity_index: i64::from(source - 860),
                 revision: Some(5),
+                sample: Some(edge_geometry(source)),
             })
             .collect(),
     });
@@ -72,16 +73,11 @@ fn read(
     source: &PmDcFeature,
     properties: &[PmDcFeatureProperty],
 ) -> Option<FeatureOperation> {
-    definition(
-        parent,
-        source,
-        |reference| {
-            properties.iter().find(|property| {
-                reference.record_ordinal() == Some(property.identity.record_ordinal)
-            })
-        },
-        |_| None,
-    )
+    definition(parent, source, |reference| {
+        properties
+            .iter()
+            .find(|property| reference.record_ordinal() == Some(property.identity.record_ordinal))
+    })
     .expect("definition")
 }
 
@@ -125,11 +121,6 @@ fn attached_contour_keeps_edge_order_state_and_revisions() {
 
 const CONTOUR: &str = "inventor:design:feature#contour";
 
-fn input_edge(source: u32) -> cadmpeg_ir::ids::HistoricalEdgeId {
-    cadmpeg_ir::ids::HistoricalEdgeId::mint(format!("inventor:input-edge#fixture-{source}"))
-        .expect("edge")
-}
-
 fn edge_geometry(source: u32) -> crate::feature::edge_selection::geometry::EdgeGeometry {
     use cadmpeg_core::serde_erase::json;
     let offset = f64::from(source - 900);
@@ -146,24 +137,6 @@ fn attached_plate(parent: Flange) -> CadIr {
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::design::ids::FeatureId;
     let (_, source, properties) = fixture();
-    let operation = Operation::AttachedPlate {
-        profile: crate::feature::maps::ProfileRead::Native(
-            "inventor:pmdc:profile#contour".to_owned(),
-        ),
-        thickness: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("thickness"),
-        side: crate::feature::operation::operands::PlateSide::Forward,
-        attachment: EdgeRead::Historical {
-            edges: [903, 901]
-                .into_iter()
-                .map(|selector| crate::feature::operation::operands::InputEdge {
-                    id: input_edge(selector),
-                    selector,
-                    sample: edge_geometry(selector),
-                })
-                .collect(),
-            native: "inventor:pmdc:selection#contour".to_owned(),
-        },
-    };
     let mut ir = crate::test_support::root_part_ir();
     let nodes = [crate::feature::node::Node {
         id: FeatureId::mint(CONTOUR).expect("id"),
@@ -179,7 +152,6 @@ fn attached_plate(parent: Flange) -> CadIr {
         shown: None,
         kind: crate::feature::node::NodeKind::Feature("contour".to_owned()),
     }];
-    let operations = Operations::from([(source.id(), operation)]);
     let mut inventory = FeatureInventory::default();
     inventory.features.push(source);
     inventory.properties = properties;
@@ -190,7 +162,7 @@ fn attached_plate(parent: Flange) -> CadIr {
     let reads = crate::design_v11::Reads {
         nodes: crate::feature::node::Nodes {
             nodes: &nodes,
-            operations: &operations,
+            operations: &crate::feature::operation::Operations::new(),
         },
         ..crate::design_v11::Reads::EMPTY
     };

@@ -96,12 +96,12 @@ fn outer_loop(
     if let [only] = loops {
         return Ok(Some(only.clone()));
     }
-    let Some(surface) = index.surfaces.get(face.surface.as_str()).copied() else {
+    let Some(surface) = index.records.surfaces(face.surface.as_str()) else {
         return Ok(None);
     };
     let mut polygons = Vec::new();
     for loop_id in loops {
-        let Some(loop_) = index.loops.get(loop_id.as_str()).copied() else {
+        let Some(loop_) = index.records.loops(loop_id.as_str()) else {
             return Ok(None);
         };
         let polygon = match &surface.geometry {
@@ -187,12 +187,12 @@ fn parameter_polygon(
 ) -> Result<Option<Vec<Point2>>, CodecError> {
     let mut chains = Vec::new();
     for coedge_id in loop_.coedges() {
-        let Some(coedge) = index.coedges.get(coedge_id.as_str()).copied() else {
+        let Some(coedge) = index.records.coedges(coedge_id.as_str()) else {
             return Ok(None);
         };
         let mut chain = Vec::new();
         for use_ in &coedge.pcurves {
-            let Some(pcurve) = index.pcurves.get(use_.pcurve.as_str()).copied() else {
+            let Some(pcurve) = index.records.pcurves(use_.pcurve.as_str()) else {
                 return Ok(None);
             };
             let range = match (use_.parameter_range, pcurve.parameter_range()) {

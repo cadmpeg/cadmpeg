@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::pmdc::{flags_extension, inventor_id, reference_list, PmDcReference, PmDcReferenceList};
 use crate::reader::Cursor;
-use crate::record_identity::{Located, RecordIdentity, RecordPayload};
+use crate::record_identity::{record_index, Located, RecordIdentity, RecordPayload};
 
 pub(crate) const MODEL_ROOT_TYPE: [u8; 16] = inventor_id(0x9087_4d16);
 pub(crate) const PARAMETER_TABLE_TYPE: [u8; 16] = inventor_id(0x9087_4d63);
@@ -348,12 +348,15 @@ pub(crate) fn root_role(
     root: &PmDcModelRootPayload,
     segments: &[BrepSegmentName],
 ) -> Option<BrepSegmentRole> {
-    named_role(
-        &root.brep_segment,
-        segments
-            .iter()
-            .map(|segment| (segment.display_name.as_str(), segment.role)),
-    )
+    named_role(&root.brep_segment, body_roles(segments))
+}
+
+pub(crate) fn body_roles(
+    segments: &[BrepSegmentName],
+) -> impl Iterator<Item = (&str, BrepSegmentRole)> + Clone {
+    segments
+        .iter()
+        .map(|segment| (segment.display_name.as_str(), segment.role))
 }
 
 pub(crate) fn named_role<'a>(
@@ -365,11 +368,58 @@ pub(crate) fn named_role<'a>(
     matches.next().is_none().then_some(role)
 }
 
+/// What a stored segment says about itself to the join with a kernel carrier.
+#[derive(Clone, Copy)]
+pub(crate) struct BodySegment<'a, I> {
+    pub(crate) token: &'a str,
+    /// `None` for a segment that holds no body.
+    pub(crate) role: Option<BrepSegmentRole>,
+    pub(crate) segment_id: I,
+}
+
+/// The one document body segment of the token `carrier`, where no other
+/// segment has its segment id.
+pub(crate) fn document_body_segment<'a, T, I: PartialEq>(
+    segments: impl Iterator<Item = (T, BodySegment<'a, I>)> + Clone,
+    carrier: &str,
+) -> Option<T> {
+    let mut targets = segments.clone().filter(|(_, segment)| {
+        segment.token == carrier && segment.role == Some(BrepSegmentRole::Document)
+    });
+    let (target, stated) = targets.next()?;
+    if targets.next().is_some() {
+        return None;
+    }
+    let mut holders = segments.filter(|(_, segment)| segment.segment_id == stated.segment_id);
+    (holders.next().is_some() && holders.next().is_none()).then_some(target)
+}
+
+/// Whether the one document model root of the design segment `token` names the
+/// body segment `name`.
+pub(crate) fn names_document_body<'a>(
+    roots: &[PmDcModelRoot],
+    bodies: &(impl Iterator<Item = (&'a str, BrepSegmentRole)> + Clone),
+    token: &str,
+    name: &str,
+) -> bool {
+    let mut roots = roots.iter().filter(|root| {
+        root.identity.segment_token.as_str() == token
+            && named_role(&root.brep_segment, bodies.clone()) == Some(BrepSegmentRole::Document)
+    });
+    roots.next().is_some_and(|root| root.brep_segment == name) && roots.next().is_none()
+}
+
 pub(crate) fn model_feature_id(root: &PmDcModelRoot) -> Result<FeatureId, CodecError> {
     Ok(FeatureId::compose(
         &cadmpeg_ir::identity_namespace!("inventor", "design", "feature"),
         root.identity.key()?,
     ))
+}
+
+fn member_ordinals(table: &PmDcParameterTable) -> HashSet<u32> {
+    (table.members.references().iter())
+        .filter_map(|member| member.record_ordinal())
+        .collect()
 }
 
 pub(crate) fn resolve_scopes(
@@ -389,18 +439,7 @@ pub(crate) fn resolve_scopes(
         }
         by_root.insert((token, root.identity.record_ordinal), (role, root));
     }
-    let tables_by_key: HashMap<(&str, u32), &PmDcParameterTable> = tables
-        .iter()
-        .map(|table| {
-            (
-                (
-                    table.identity.segment_token.as_str(),
-                    table.identity.record_ordinal,
-                ),
-                table,
-            )
-        })
-        .collect();
+    let tables_by_key = record_index(tables);
     let mut secondary_claims = HashMap::new();
     for table in tables {
         let token = table.identity.segment_token.as_str();
@@ -416,14 +455,7 @@ pub(crate) fn resolve_scopes(
         if root.parameter_table.record_ordinal() == Some(table.identity.record_ordinal) {
             continue;
         }
-        let unique_members: HashSet<u32> = table
-            .members
-            .references()
-            .iter()
-            .copied()
-            .filter_map(PmDcReference::record_ordinal)
-            .collect();
-        for ordinal in unique_members {
+        for ordinal in member_ordinals(table) {
             insert_unique(&mut secondary_claims, (token, root_ordinal, ordinal), ());
         }
     }
@@ -454,23 +486,11 @@ pub(crate) fn resolve_scopes(
                 } else if let Some(primary) = root
                     .parameter_table
                     .record_ordinal()
-                    .and_then(|ordinal| tables_by_key.get(&(token, ordinal)).copied())
+                    .and_then(|ordinal| tables_by_key.get(&(token, ordinal)).copied().flatten())
                     .filter(|primary| primary.context.record_ordinal() == Some(root_ordinal))
                 {
-                    let primary_members: HashSet<u32> = primary
-                        .members
-                        .references()
-                        .iter()
-                        .copied()
-                        .filter_map(PmDcReference::record_ordinal)
-                        .collect();
-                    let secondary_members: HashSet<u32> = table
-                        .members
-                        .references()
-                        .iter()
-                        .copied()
-                        .filter_map(PmDcReference::record_ordinal)
-                        .collect();
+                    let primary_members = member_ordinals(primary);
+                    let secondary_members = member_ordinals(table);
                     let named_once = unique_keys(
                         primary
                             .names

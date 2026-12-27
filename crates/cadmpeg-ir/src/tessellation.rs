@@ -815,7 +815,7 @@ impl ChannelAddressing {
 }
 
 /// One indexed triangle mesh decoded from a source display or facet stream.
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct TessellationWire {
@@ -866,7 +866,7 @@ struct TessellationWire {
 }
 
 /// One descriptor from the source tessellation table.
-#[derive(Serialize, Deserialize)]
+#[derive(Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 struct TessellationChannelWire {
@@ -984,8 +984,8 @@ impl Meshed {
 }
 
 /// One indexed triangle mesh decoded from a source display or facet stream.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "TessellationWire", into = "TessellationWire")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "TessellationWire")]
 #[derive(cadmpeg_derive::Identities)]
 pub struct Tessellation {
     /// Stable source-derived identifier.
@@ -994,10 +994,13 @@ pub struct Tessellation {
     pub of: Meshed,
     /// The state whose geometry the mesh displays or is. `None` is the
     /// current geometry.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub state: Option<StateRef>,
     /// Source chordal deflection tolerance, when carried.
+    #[serde(skip_serializing_if = "Option::is_none")]
     chordal_deflection: Option<NonNegativeReal>,
     /// Native source-object identity and effective display metadata.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub source_object: Option<SourceObjectAssociation>,
     mesh: TessellationMesh<FinitePoint3, FiniteVector3>,
     /// Undirected geometric feature edges.
@@ -1009,6 +1012,7 @@ pub struct Tessellation {
     /// Named texture-coordinate sets.
     texture_coordinates: Vec<TextureCoordinates>,
     /// Colours the source stores per vertex, corner, or triangle.
+    #[serde(skip_serializing_if = "Option::is_none")]
     colors: Option<MeshColors>,
     channels: Vec<TessellationChannel>,
 }
@@ -1176,17 +1180,20 @@ pub struct MeshColors {
 }
 
 /// One descriptor from the source tessellation table.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "TessellationChannelWire", into = "TessellationChannelWire")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "TessellationChannelWire")]
 #[derive(cadmpeg_derive::Identities)]
 pub struct TessellationChannel {
     addressing: ChannelAddressing,
     item_size: u32,
     kind: crate::design::names::CodecName,
+    #[serde(skip_serializing_if = "Option::is_none")]
     flags: Option<u32>,
+    #[serde(with = "crate::bytes")]
     data: Vec<u8>,
     /// Element count, computed and bounded at construction. The channel is
     /// immutable once built, so this is the count [`Self::data`] holds.
+    #[serde(skip)]
     count: u32,
 }
 
@@ -1945,5 +1952,3 @@ cadmpeg_core::named_optional_field!(deserialize_colors, MeshColors, "colors");
 
 mod placement;
 pub use placement::MeshPlacementError;
-
-mod serialization;

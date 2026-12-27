@@ -35,6 +35,8 @@ mod planar_face_transfer;
 mod polar_paths;
 mod semicircle;
 mod split_shells;
+mod stated_paths;
+mod stated_regions;
 
 fn wire_shell(faces: &[u32], wire_curves: &[u32]) -> NeutralShellSpec {
     NeutralShellSpec {
@@ -662,6 +664,17 @@ fn native_brep_rejects_ambiguous_model_carriers() {
             origin: [0.0, 0.0, 0.0],
             normal: cadmpeg_ir::units::UnitVector3::Z_AXIS,
             u_axis: cadmpeg_ir::units::UnitVector3::X_AXIS,
+            offset: 0,
+        });
+    scan.planes
+        .local_systems
+        .push(crate::surface::PlaneLocalSystem {
+            surface_id: 5,
+            body: Vec::new(),
+            slots: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0].map(Some),
+            layout: Some(crate::scalar::PlaneSupportFrameLayout::CompactRotation),
+            classification: crate::surface::LocalSystemClassification::Simple,
+            row_offset: 0,
             offset: 0,
         });
     let points = [
@@ -1656,6 +1669,35 @@ fn chart_polygon_hole_loops_admit_a_circle_outer_boundary() {
     assert_eq!(ordered.len(), 2);
     assert_eq!(ordered[0].half_edges().len(), 2);
     assert_eq!(ordered[1].half_edges().len(), 4);
+}
+
+#[test]
+fn planar_native_endpoints_define_a_chord_without_a_native_chart() {
+    let mut scan = crate::test_support::empty_container_scan();
+    scan.curves.pcurves.push(crate::curve::PcurveEndpoints {
+        curve_id: 7,
+        faces: [std::num::NonZeroU32::new(10), None],
+        face_0_endpoints: [[0.0, 0.0], [1.0, 1.0]],
+        face_1_endpoints: [[0.0; 2]; 2],
+        offset: 0,
+    });
+    let planes = BTreeMap::from([(
+        10,
+        crate::plane::PlaneEquation {
+            origin: [0.0, 0.0, 2.0],
+            normal: [0.0, 0.0, 1.0],
+        },
+    )]);
+    let ends = [[3.0, 4.0, 2.0], [5.0, 7.0, 2.0]];
+    let chord =
+        super::planar_endpoint_chord(&scan, 7, [10, 0], &planes, ends).expect("planar chord");
+    assert!(crate::decode::surfaces::intersection_resolve::curve_contains_points(&chord, ends));
+    assert!(
+        super::planar_endpoint_chord(&scan, 7, [10, 0], &planes, [[3.0, 4.0, 3.0], ends[1]])
+            .is_none()
+    );
+    assert!(super::planar_endpoint_chord(&scan, 7, [10, 0], &planes, [ends[0]; 2]).is_none());
+    assert!(super::planar_endpoint_chord(&scan, 7, [11, 0], &planes, ends).is_none());
 }
 
 #[test]

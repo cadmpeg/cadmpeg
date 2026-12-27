@@ -1372,7 +1372,21 @@ principal plane or an earlier listed datum plane perpendicular to the sketch
 plane, its intersection line resolves to `Operand::Frame(XAxis / YAxis)` when
 coincident with a sketch axis and to `Operand::Model` otherwise, projecting
 geometrically verified `CLSID_JColinear2d`, `CLSID_JPointOn2d`,
-`CLSID_JTangent2d`, and linear `CLSID_JDim` relations. Any other member whose
+`CLSID_JTangent2d`, and linear `CLSID_JDim` relations. A `CLSID_JMTopologyProxy`
+with header `C8 02 93 42 02` (at offset `16`, or `20` when flag bit 31 is set)
+can also embed a projected 2D curve in sketch coordinates (metres) after a
+unique 19-byte marker ending in `00 00`: marker
+`02 C0 13 4E 2D D1 D3 CD 11 8A EA 08 00 36 01 B4 4A 00 00` precedes four `f64`
+endpoints `(u0, v0, u1, v1)` of a line, and marker
+`02 80 D2 2A 90 E1 D3 CD 11 8A EA 08 00 36 01 B4 4A 00 00` precedes three `f64`
+values `(cu, cv, r)` of a circle. A pierce-point `CLSID_JMTopologyProxy` with
+header `C8 0E 93 20 00` embeds a unique 19-byte marker
+`02 10 BC F8 98 E1 D3 CD 11 8A EA 08 00 36 01 B4 4A 00 00` preceding two `f64`
+coordinates `(u, v)` in metres. When the referenced curve matches the stored
+constraint geometry, `CLSID_JKeyPoint2d` (using selectors `0x1`, `0x2`, `0x20`
+on a line, `0x4` on a circle, or `0x40` on a pierce point) and linear
+`CLSID_JDim` (parallel line or keypoint-to-line distance) emit an
+`Operand::Model` with a native pick carrying a 3D witness in the sketch frame. Any other member whose
 operand is not a stated curve of the same sketch (including other topology
 proxy operands and relations across separate sketches), or whose selector,
 axis mode or reference direction is outside the settled values, stays unread.
@@ -2939,10 +2953,23 @@ An object of class `CLSID_JAsmTangentConstraint` or `JAsmTangentConstraint` is 6
 
 | Offset | Field |
 | ---: | --- |
+| 24 | `f64` offset between the tangent surfaces, in metres |
 | 32 | `u32` relation state |
 | 36 | `u32` flags |
 | 40 | `u32` identifier of the `CLSID_JDim` object of the relation |
 | 52 | `u32` `4` |
+
+A cylinder pick is a `CLSID_JMembassy` object with `u16` marker `0x280C` at
+offset 8 and byte `23` at offset 22 that is at least 95 bytes long; in addition
+to the axis point (offset 23) and unit axis direction (offset 47), offset 71
+stores a perpendicular radius vector in metres whose norm is the cylinder
+radius. For an active zero-offset tangent relation between two placed
+occurrences with cylinder picks whose transformed axes are parallel, a
+perpendicular axis distance matching `r1 + r2` emits a `Tangent` joint with
+`TangentContact::Outside`, and a distance matching `|r1 - r2|` (for unequal
+radii) emits `TangentContact::Inside`; each connector is a native entity pick
+carrying the cylinder surface witness. Non-zero-offset tangent relations remain
+native records because `JointKind::Tangent` carries no offset field.
 
 The relation state is `1` for an active relation and `0x80000200` for a
 suppressed relation. A suppressed relation remains in the relation list.

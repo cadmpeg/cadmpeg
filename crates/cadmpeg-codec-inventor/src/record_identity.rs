@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record identities and located payloads with flat wire fields.
 
-use cadmpeg_core::decode::DecodeContext;
+use std::collections::HashMap;
+
+use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::IdentityKey;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::pmdc::type_id_string;
+use crate::records::RseRecordFrame;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "String")]
@@ -92,22 +95,40 @@ impl<T> Located<T> {
     }
 }
 
+/// The records by segment token and ordinal; `None` where two records share
+/// an address.
+pub(crate) fn record_index<T>(records: &[Located<T>]) -> HashMap<(&str, u32), Option<&Located<T>>> {
+    unique_index(records.iter().map(|record| {
+        let identity = &record.identity;
+        (
+            (identity.segment_token.as_str(), identity.record_ordinal),
+            record,
+        )
+    }))
+}
+
+/// The records by identity; `None` where two records share one.
+pub(crate) fn records_by_id<T: RecordPayload>(
+    records: &[Located<T>],
+) -> HashMap<String, Option<&Located<T>>> {
+    unique_index(records.iter().map(|record| (record.id(), record)))
+}
+
 pub(crate) fn push_record<T>(
     ctx: &DecodeContext<'_>,
     records: &mut Vec<Located<T>>,
     value: T,
-    type_id: [u8; 16],
     segment_token: &IdentityKey,
-    ordinal: u32,
+    record: &RseRecordFrame<'_>,
     operation: &'static str,
 ) -> Result<(), CodecError> {
     ctx.charge_entities(1, operation)?;
 
     records.push(Located::new(
         value,
-        crate::record_identity::RecordTypeId::from_bytes(type_id),
+        RecordTypeId::from_bytes(record.type_id),
         segment_token.clone(),
-        ordinal,
+        record.ordinal,
     ));
     Ok(())
 }
@@ -115,16 +136,15 @@ pub(crate) fn push_record<T>(
 pub(crate) fn push_identity(
     ctx: &DecodeContext<'_>,
     records: &mut Vec<RecordIdentity>,
-    type_id: [u8; 16],
     segment_token: &IdentityKey,
-    ordinal: u32,
+    record: &RseRecordFrame<'_>,
     operation: &'static str,
 ) -> Result<(), CodecError> {
     ctx.charge_entities(1, operation)?;
     records.push(RecordIdentity {
         segment_token: segment_token.clone(),
-        record_ordinal: ordinal,
-        type_id: RecordTypeId::from_bytes(type_id),
+        record_ordinal: record.ordinal,
+        type_id: RecordTypeId::from_bytes(record.type_id),
     });
     Ok(())
 }
@@ -257,15 +277,15 @@ mod tests {
         let (limited, _) =
             DecodeContext::from_root_bytes(&[], &arena, &policy).expect("limited context");
         let token = cadmpeg_ir::ids::IdentityKey::encode_segment("segment");
+        let record = crate::records::RseRecordFrame::empty([0; 16], 1);
         let mut records = Vec::new();
         assert!(matches!(
             super::push_record(
                 &limited,
                 &mut records,
                 7_u32,
-                [0; 16],
                 &token,
-                1,
+                &record,
                 "admit parsed record",
             ),
             Err(CodecError::ResourceLimit(limit))
@@ -280,9 +300,8 @@ mod tests {
             &service,
             &mut records,
             7_u32,
-            [0; 16],
             &token,
-            1,
+            &record,
             "admit parsed record",
         )
         .expect("append the parsed record");
