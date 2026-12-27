@@ -5,8 +5,10 @@
 type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
 type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
+use super::super::evaluate::finite;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::eval::decode;
 
 use super::{EmittedProjectionHost, ProjectedBrep, ProjectedSink};
 use crate::xt::emitted::blend_fit::FacePoints;
@@ -20,13 +22,59 @@ use cadmpeg_ir::eval::foot::{self, FootAxis, FootJet, FootSearch};
 use cadmpeg_ir::geometry::periods::{lifted, LoopWalk};
 use cadmpeg_ir::topology::owners::loops_from_faces;
 
-fn ordered_fits<I: Sync, T: Send>(
+fn solve_restate_batch<C: Sync, V: Send, R: Send>(
     ctx: &DecodeContext<'_>,
     solves: Option<&ReplaySolves>,
-    inputs: &[I],
-    evaluate: impl Fn(&DecodeContext<'_>, &I) -> Result<T, CodecError> + Sync,
-) -> Result<Vec<T>, CodecError> {
-    super::ordered_on_workers(ctx, solves, MAX_FIT_WORKERS, inputs, evaluate)
+    candidates: &[C],
+    build_key: impl Fn(&C, &mut CompactInputKey) -> Option<()>,
+    lookup: impl Fn(&ReplaySolves, &DecodeContext<'_>, &CompactInputKey) -> Option<V>,
+    solve_cached: impl Fn(
+            &ReplaySolves,
+            &DecodeContext<'_>,
+            Option<CompactInputKey>,
+            &dyn Fn() -> Result<V, CodecError>,
+        ) -> Result<V, CodecError>
+        + Sync,
+    solve_direct: impl Fn(&DecodeContext<'_>, &C) -> Result<V, CodecError> + Sync,
+    finish: impl Fn(&C, V) -> R + Sync,
+) -> Result<Vec<Option<R>>, CodecError> {
+    let Some(solves) = solves else {
+        return super::ordered_on_workers(ctx, None, MAX_FIT_WORKERS, candidates, |ctx, item| {
+            Ok(Some(finish(item, solve_direct(ctx, item)?)))
+        });
+    };
+    let mut results: Vec<Option<R>> = (0..candidates.len()).map(|_| None).collect();
+    let mut misses = Vec::new();
+    let mut scratch_key = CompactInputKey::default();
+    for (slot, item) in candidates.iter().enumerate() {
+        scratch_key.clear();
+        let keyed = build_key(item, &mut scratch_key).is_some();
+        if keyed {
+            if let Some(value) = lookup(solves, ctx, &scratch_key) {
+                results[slot] = Some(finish(item, value));
+                continue;
+            }
+        }
+        misses.push((slot, item, keyed.then_some(scratch_key)));
+    }
+    let solved_misses = super::ordered_on_workers(
+        ctx,
+        Some(solves),
+        MAX_FIT_WORKERS,
+        &misses,
+        |ctx, &(slot, item, key)| {
+            let run = || solve_direct(ctx, item);
+            let value = match key {
+                Some(key) => solve_cached(solves, ctx, Some(key), &run)?,
+                None => run()?,
+            };
+            Ok::<_, CodecError>((slot, finish(item, value)))
+        },
+    )?;
+    for (slot, value) in solved_misses {
+        results[slot] = Some(value);
+    }
+    Ok(results)
 }
 
 /// Fit the solved cache of every parametric surface curve that states a
@@ -92,9 +140,10 @@ pub fn complete_parametric_curve_caches(
         ));
         slots.push(position);
     }
-    let fits = ordered_fits(
+    let fits = super::ordered_on_workers(
         ctx,
         solves,
+        MAX_FIT_WORKERS,
         &inputs,
         |ctx, &(support, pcurve, range, breaks)| {
             ReplaySolves::fit_surface_curve(solves, ctx, support, pcurve, range, breaks)
@@ -401,85 +450,91 @@ pub fn refine_intersection_charts(
                 (chart, key)
             })
             .collect();
-        ordered_fits(ctx, solves, &keyed, |ctx, &(chart, key)| {
-            let _worker_digest_scope = SurfaceDigestScope::for_surfaces(&brep.surfaces);
-            let eval = || {
-                let rolling = RollingSides {
-                    ctx,
-                    index: &rolling_index,
-                    solved_spines,
-                };
-                let vertices = ends(chart.1).map_or_else(Vec::new, Vec::from);
-                let boundary = chart.1.pole_rows().raw_points();
-                let points = FacePoints {
-                    vertices: &vertices,
-                    boundary: &boundary,
-                };
-                let memo: RollingMemo<'_, '_> = std::cell::RefCell::default();
-                let mut balls = [None, None];
-                for (slot, side) in chart.2.iter().enumerate() {
-                    if let Side::Ball(construction) = side {
-                        let Some(ball) = rolling.blend(construction, points, 0, &memo)? else {
-                            return Ok(None);
-                        };
-                        balls[slot] = Some(ball);
-                    }
-                }
-                for blend in memo.borrow().values().flatten() {
-                    blend.reset_seed();
-                }
-                let support = |slot: usize| -> Option<Support<'_, '_, '_>> {
-                    Some(match chart.2[slot] {
-                        Side::Surface(surface) => Support::Analytic(surface),
-                        Side::Ball(construction) => {
-                            let ball = balls[slot].as_deref()?;
-                            match touched_support(construction, chart.2[1 - slot]) {
-                                Some(touched) => Support::Track(ball, touched),
-                                None => Support::Pipe(ball),
-                            }
-                        }
-                    })
-                };
-                let (Some(first), Some(second)) = (support(0), support(1)) else {
-                    return Ok(None);
-                };
-                let (on_sup, first_feet) =
-                    super::super::chart_refine::stored_on_supports_with_feet(
+        super::ordered_on_workers(
+            ctx,
+            solves,
+            MAX_FIT_WORKERS,
+            &keyed,
+            |ctx, &(chart, key)| {
+                let _worker_digest_scope = SurfaceDigestScope::for_surfaces(&brep.surfaces);
+                let eval = || {
+                    let rolling = RollingSides {
                         ctx,
-                        chart.1,
-                        [first, second],
-                    )?;
-                if on_sup {
-                    return Ok(None);
-                }
-                for blend in memo.borrow().values().flatten() {
-                    blend.reset_seed();
-                }
-                let ch = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart.1.clone()));
-                let Some(solved) = super::super::chart_refine::refine_with_feet(
-                    ctx,
-                    &ch,
-                    [first, second],
-                    first_feet,
-                )?
-                .map(std::sync::Arc::new) else {
-                    return Ok(None);
-                };
-                let reaches = match (ends(chart.1), ends(&solved.curve)) {
-                    (Some(stored), Some(solved)) => {
-                        stored[0].distance(solved[0]) <= chart.3
-                            && stored[1].distance(solved[1]) <= chart.3
+                        index: &rolling_index,
+                        solved_spines,
+                    };
+                    let vertices = ends(chart.1).map_or_else(Vec::new, Vec::from);
+                    let boundary = chart.1.pole_rows().raw_points();
+                    let points = FacePoints {
+                        vertices: &vertices,
+                        boundary: &boundary,
+                    };
+                    let memo: RollingMemo<'_, '_> = std::cell::RefCell::default();
+                    let mut balls = [None, None];
+                    for (slot, side) in chart.2.iter().enumerate() {
+                        if let Side::Ball(construction) = side {
+                            let Some(ball) = rolling.blend(construction, points, 0, &memo)? else {
+                                return Ok(None);
+                            };
+                            balls[slot] = Some(ball);
+                        }
                     }
-                    _ => false,
+                    for blend in memo.borrow().values().flatten() {
+                        blend.reset_seed();
+                    }
+                    let support = |slot: usize| -> Option<Support<'_, '_, '_>> {
+                        Some(match chart.2[slot] {
+                            Side::Surface(surface) => Support::Analytic(surface),
+                            Side::Ball(construction) => {
+                                let ball = balls[slot].as_deref()?;
+                                match touched_support(construction, chart.2[1 - slot]) {
+                                    Some(touched) => Support::Track(ball, touched),
+                                    None => Support::Pipe(ball),
+                                }
+                            }
+                        })
+                    };
+                    let (Some(first), Some(second)) = (support(0), support(1)) else {
+                        return Ok(None);
+                    };
+                    let (on_sup, first_feet) =
+                        super::super::chart_refine::stored_on_supports_with_feet(
+                            ctx,
+                            chart.1,
+                            [first, second],
+                        )?;
+                    if on_sup {
+                        return Ok(None);
+                    }
+                    for blend in memo.borrow().values().flatten() {
+                        blend.reset_seed();
+                    }
+                    let ch = CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(chart.1.clone()));
+                    let Some(solved) = super::super::chart_refine::refine_with_feet(
+                        ctx,
+                        &ch,
+                        [first, second],
+                        first_feet,
+                    )?
+                    .map(std::sync::Arc::new) else {
+                        return Ok(None);
+                    };
+                    let reaches = match (ends(chart.1), ends(&solved.curve)) {
+                        (Some(stored), Some(solved)) => {
+                            stored[0].distance(solved[0]) <= chart.3
+                                && stored[1].distance(solved[1]) <= chart.3
+                        }
+                        _ => false,
+                    };
+                    Ok((reaches && solved.chord_error_mm <= chart.3).then_some(solved))
                 };
-                Ok((reaches && solved.chord_error_mm <= chart.3).then_some(solved))
-            };
-            let solved = match solves {
-                Some(solves) => solves.chart_arc_shared(ctx, key, eval)?,
-                None => eval()?,
-            };
-            Ok::<_, CodecError>(solved.map(|solved| (chart.0, solved)))
-        })?
+                let solved = match solves {
+                    Some(solves) => solves.chart_arc_shared(ctx, key, eval)?,
+                    None => eval()?,
+                };
+                Ok::<_, CodecError>(solved.map(|solved| (chart.0, solved)))
+            },
+        )?
     }
     .into_iter()
     .flatten()
@@ -799,7 +854,7 @@ pub(crate) fn restate_refined_chart_edges(
             for (parameter, position) in range.into_iter().zip(endpoint_positions) {
                 let (Some(position), Some(point)) = (
                     position,
-                    super::super::evaluate::curve_point(ctx, geometry, parameter)?,
+                    finite(decode::curve_point(ctx, geometry, parameter))?,
                 ) else {
                     continue;
                 };
@@ -840,142 +895,55 @@ pub(crate) fn restate_refined_chart_edges(
             chart_tolerance,
         ));
     }
-    let mut restated: Vec<EdgeRestatement> = Vec::with_capacity(edge_tasks.len());
-    if let Some(solves) = solves {
-        let mut results: Vec<Option<EdgeRestatement>> = vec![None; edge_tasks.len()];
-        let mut misses = Vec::new();
-        let mut scratch_key = CompactInputKey::default();
-        for (
-            slot,
-            &(index, edge_id, geometry, domain, stated_range, endpoint_positions, chart_tolerance),
-        ) in edge_tasks.iter().enumerate()
-        {
+    let edge_tolerance = |edge_id: &cadmpeg_ir::ids::EdgeId, chart_tolerance: f64, gap: f64| {
+        chart_edges.get(edge_id).map(|stated| {
+            let mut tolerance = chart_tolerance.max(gap);
+            if let Some(stated) = stated {
+                tolerance = tolerance.max(stated.get());
+            }
+            tolerance
+        })
+    };
+    let restated: Vec<EdgeRestatement> = solve_restate_batch(
+        ctx,
+        solves,
+        &edge_tasks,
+        |&(_, _, geometry, domain, stated_range, endpoint_positions, _), key| {
             if endpoint_positions.iter().all(Option::is_none) {
-                misses.push((
-                    slot,
-                    index,
-                    edge_id,
-                    geometry,
-                    domain,
-                    stated_range,
-                    endpoint_positions,
-                    chart_tolerance,
-                    None,
-                ));
-                continue;
+                return None;
             }
-            scratch_key.clear();
-            let keyed = (|| {
-                scratch_key.solved_curve(geometry.solved()?)?;
-                scratch_key.numbers(&domain)?;
-                match stated_range {
-                    Some(r) => {
-                        scratch_key.add([1].into_iter())?;
-                        scratch_key.numbers(&r)?;
-                    }
-                    None => scratch_key.add([0].into_iter())?,
+            key.solved_curve(geometry.solved()?)?;
+            key.numbers(&domain)?;
+            match stated_range {
+                Some(r) => {
+                    key.add([1].into_iter())?;
+                    key.numbers(&r)?;
                 }
-                for pos in endpoint_positions {
-                    match pos {
-                        Some(p) => {
-                            scratch_key.add([1].into_iter())?;
-                            scratch_key.points(&[p])?;
-                        }
-                        None => scratch_key.add([0].into_iter())?,
+                None => key.add([0].into_iter())?,
+            }
+            for pos in endpoint_positions {
+                match pos {
+                    Some(p) => {
+                        key.add([1].into_iter())?;
+                        key.points(&[p])?;
                     }
-                }
-                Some(())
-            })()
-            .is_some();
-            if keyed {
-                if let Some((range, gap)) = solves.lookup_restate_chart_edge(ctx, &scratch_key) {
-                    let tolerance = chart_edges.get(edge_id).map(|stated| {
-                        let mut tolerance = chart_tolerance.max(gap);
-                        if let Some(stated) = stated {
-                            tolerance = tolerance.max(stated.get());
-                        }
-                        tolerance
-                    });
-                    results[slot] = Some((index, range, tolerance));
-                    continue;
+                    None => key.add([0].into_iter())?,
                 }
             }
-            misses.push((
-                slot,
-                index,
-                edge_id,
-                geometry,
-                domain,
-                stated_range,
-                endpoint_positions,
-                chart_tolerance,
-                keyed.then_some(scratch_key),
-            ));
-        }
-        let solved_misses = ordered_fits(
-            ctx,
-            Some(solves),
-            &misses,
-            |ctx,
-             &(
-                slot,
-                index,
-                edge_id,
-                geometry,
-                domain,
-                stated_range,
-                endpoint_positions,
-                chart_tolerance,
-                key,
-            )| {
-                let (range, gap) = match key {
-                    Some(key) => solves.restate_chart_edge(ctx, Some(key), || {
-                        compute_edge(ctx, geometry, domain, stated_range, endpoint_positions)
-                    })?,
-                    None => compute_edge(ctx, geometry, domain, stated_range, endpoint_positions)?,
-                };
-                let tolerance = chart_edges.get(edge_id).map(|stated| {
-                    let mut tolerance = chart_tolerance.max(gap);
-                    if let Some(stated) = stated {
-                        tolerance = tolerance.max(stated.get());
-                    }
-                    tolerance
-                });
-                Ok::<_, CodecError>((slot, index, range, tolerance))
-            },
-        )?;
-        for (slot, index, range, tolerance) in solved_misses {
-            results[slot] = Some((index, range, tolerance));
-        }
-        restated.extend(results.into_iter().flatten());
-    } else {
-        restated = ordered_fits(
-            ctx,
-            None,
-            &edge_tasks,
-            |ctx,
-             &(
-                index,
-                edge_id,
-                geometry,
-                domain,
-                stated_range,
-                endpoint_positions,
-                chart_tolerance,
-            )| {
-                let (range, gap) =
-                    compute_edge(ctx, geometry, domain, stated_range, endpoint_positions)?;
-                let tolerance = chart_edges.get(edge_id).map(|stated| {
-                    let mut tolerance = chart_tolerance.max(gap);
-                    if let Some(stated) = stated {
-                        tolerance = tolerance.max(stated.get());
-                    }
-                    tolerance
-                });
-                Ok::<_, CodecError>((index, range, tolerance))
-            },
-        )?;
-    }
+            Some(())
+        },
+        ReplaySolves::lookup_restate_chart_edge,
+        |solves, ctx, key, run| solves.restate_chart_edge(ctx, key, run),
+        |ctx, &(_, _, geometry, domain, stated_range, endpoint_positions, _)| {
+            compute_edge(ctx, geometry, domain, stated_range, endpoint_positions)
+        },
+        |&(index, edge_id, _, _, _, _, chart_tolerance), (range, gap)| {
+            (index, range, edge_tolerance(edge_id, chart_tolerance, gap))
+        },
+    )?
+    .into_iter()
+    .flatten()
+    .collect();
     for (index, range, tolerance) in restated {
         let edge = &mut brep.edges[index];
         if let Some(range) = range {
@@ -1098,86 +1066,33 @@ fn restate_refined_chart_pcurves(
             candidates.push((index, pcurve_range, surface, geometry, domain));
         }
     }
-    let restatements: Vec<Option<PcurveRestatement>> = if let Some(solves) = solves {
-        let mut results: Vec<Option<PcurveRestatement>> = vec![None; candidates.len()];
-        let mut misses = Vec::new();
-        let mut scratch_key = CompactInputKey::default();
-        for (slot, &(index, pcurve_range, surface, geometry, domain)) in
-            candidates.iter().enumerate()
-        {
+    let restatements: Vec<Option<PcurveRestatement>> = solve_restate_batch(
+        ctx,
+        solves,
+        &candidates,
+        |&(index, pcurve_range, surface, geometry, domain), key| {
             let pcurve = &brep.pcurves[index];
-            let single_use = once_used.contains(&index);
-            scratch_key.clear();
-            let keyed = (|| {
-                scratch_key.pcurve(&pcurve.geometry)?;
-                scratch_key.numbers(&pcurve_range)?;
-                scratch_key.surface(surface)?;
-                scratch_key.solved_curve(geometry.solved()?)?;
-                scratch_key.numbers(&domain)?;
-                scratch_key.add([u64::from(single_use)].into_iter())?;
-                Some(())
-            })()
-            .is_some();
-            if keyed {
-                if let Some((departure, replacement)) =
-                    solves.lookup_restate_chart_pcurve(ctx, &scratch_key)
-                {
-                    results[slot] = Some((index, departure, replacement));
-                    continue;
-                }
-            }
-            misses.push((
-                slot,
-                index,
-                pcurve_range,
+            key.pcurve(&pcurve.geometry)?;
+            key.numbers(&pcurve_range)?;
+            key.surface(surface)?;
+            key.solved_curve(geometry.solved()?)?;
+            key.numbers(&domain)?;
+            key.add([u64::from(once_used.contains(&index))].into_iter())
+        },
+        ReplaySolves::lookup_restate_chart_pcurve,
+        |solves, ctx, key, run| solves.restate_chart_pcurve(ctx, key, run),
+        |ctx, &(index, pcurve_range, surface, geometry, domain)| {
+            restated_chart_pcurve(
+                ctx,
+                (&brep.pcurves[index].geometry, pcurve_range),
                 surface,
-                geometry,
-                domain,
-                single_use,
-                keyed.then_some(scratch_key),
-            ));
-        }
-        let solved_misses = ordered_fits(
-            ctx,
-            Some(solves),
-            &misses,
-            |ctx, &(slot, index, pcurve_range, surface, geometry, domain, single_use, key)| {
-                let (departure, replacement) = solves.restate_chart_pcurve(ctx, key, || {
-                    restated_chart_pcurve(
-                        ctx,
-                        (&brep.pcurves[index].geometry, pcurve_range),
-                        surface,
-                        (geometry, domain),
-                        single_use,
-                        f64::INFINITY,
-                    )
-                })?;
-                Ok::<_, CodecError>(Some((slot, index, departure, replacement)))
-            },
-        )?;
-        for item in solved_misses.into_iter().flatten() {
-            let (slot, index, departure, replacement) = item;
-            results[slot] = Some((index, departure, replacement));
-        }
-        results
-    } else {
-        ordered_fits(
-            ctx,
-            None,
-            &candidates,
-            |ctx, &(index, pcurve_range, surface, geometry, domain)| {
-                let (departure, replacement) = restated_chart_pcurve(
-                    ctx,
-                    (&brep.pcurves[index].geometry, pcurve_range),
-                    surface,
-                    (geometry, domain),
-                    once_used.contains(&index),
-                    f64::INFINITY,
-                )?;
-                Ok(Some((index, departure, replacement)))
-            },
-        )?
-    };
+                (geometry, domain),
+                once_used.contains(&index),
+                f64::INFINITY,
+            )
+        },
+        |&(index, _, _, _, _), (departure, replacement)| (index, departure, replacement),
+    )?;
     let mut departures: HashMap<usize, f64> = HashMap::default();
     let mut replacements: HashMap<usize, (cadmpeg_ir::geometry::pcurve::PcurveGeometry, f64)> =
         HashMap::default();
@@ -1302,7 +1217,7 @@ pub(super) fn derive_refined_chart_pcurve(
     // inverse of an edge end asks for less.
     let mut nodes = vec![(range[0], ends[0])];
     for parameter in inner {
-        let Some(point) = super::super::evaluate::curve_point(ctx, chart, parameter)? else {
+        let Some(point) = finite(decode::curve_point(ctx, chart, parameter))? else {
             return Ok(None);
         };
         nodes.push((parameter, point.get()));
@@ -1381,7 +1296,7 @@ fn chart_departure(
         let fraction = cadmpeg_core::convert::f64_from_index(sample).unwrap_or(0.0)
             / cadmpeg_core::convert::f64_from_index(samples).unwrap_or(1.0);
         let t = low + (high - low) * fraction;
-        let Some(uv) = super::super::evaluate::pcurve_uv(ctx, pcurve, t)? else {
+        let Some(uv) = finite(decode::pcurve_uv(ctx, pcurve, t))? else {
             continue;
         };
         let uv = uv.get();
@@ -1389,7 +1304,7 @@ fn chart_departure(
         else {
             continue;
         };
-        if let Some(expected) = super::super::evaluate::curve_point(ctx, chart, t)? {
+        if let Some(expected) = finite(decode::curve_point(ctx, chart, t))? {
             let direct = point.get().distance(expected.get());
             if direct <= super::super::chart_refine::REFINED_CHORD_TOLERANCE_MM {
                 departure = departure.max(direct);
@@ -1455,8 +1370,8 @@ pub(super) fn refined_chart_pcurve(
             low + (high - low) * fraction
         };
         let (Some(seed), Some(target)) = (
-            super::super::evaluate::pcurve_uv(ctx, pcurve, t)?,
-            super::super::evaluate::curve_point(ctx, chart, t)?,
+            finite(decode::pcurve_uv(ctx, pcurve, t))?,
+            finite(decode::curve_point(ctx, chart, t))?,
         ) else {
             return Ok(None);
         };
@@ -1472,7 +1387,7 @@ pub(super) fn refined_chart_pcurve(
     let uv_tangent = |t: f64, uv: Point2| -> Result<Option<Point2>, CodecError> {
         let (Some(partials), Some(tangent)) = (
             super::super::evaluate::solved_surface_partials(ctx, surface, uv.u, uv.v)?,
-            super::super::evaluate::curve_tangent(ctx, chart, t)?,
+            finite(decode::curve_tangent(ctx, chart, t))?,
         ) else {
             return Ok(None);
         };
@@ -1514,8 +1429,7 @@ pub(super) fn refined_chart_pcurve(
                 let uv = span.point(fraction);
                 let on_surface =
                     super::super::evaluate::solved_surface_point(ctx, surface, uv.u, uv.v)?;
-                let on_chart =
-                    super::super::evaluate::curve_point(ctx, chart, span.parameter(fraction))?;
+                let on_chart = finite(decode::curve_point(ctx, chart, span.parameter(fraction)))?;
                 Ok::<_, CodecError>(match (on_surface, on_chart) {
                     (Some(on_surface), Some(on_chart)) => on_surface.get().distance(on_chart.get()),
                     _ => 0.0,
@@ -1526,7 +1440,7 @@ pub(super) fn refined_chart_pcurve(
                     return Ok(None);
                 }
                 let t = span.parameter(0.5);
-                let Some(target) = super::super::evaluate::curve_point(ctx, chart, t)? else {
+                let Some(target) = finite(decode::curve_point(ctx, chart, t))? else {
                     return Ok(None);
                 };
                 let Some((uv, off)) = surface_foot(ctx, surface, target.get(), span.point(0.5))?
@@ -1658,8 +1572,8 @@ fn settle_collapsed_ends(
         };
         let (t, before) = (nodes[node].0, nodes[before].1);
         let (Some(stored), Some(target)) = (
-            super::super::evaluate::pcurve_uv(ctx, pcurve, t)?,
-            super::super::evaluate::curve_point(ctx, chart, t)?,
+            finite(decode::pcurve_uv(ctx, pcurve, t))?,
+            finite(decode::curve_point(ctx, chart, t))?,
         ) else {
             continue;
         };
@@ -1712,7 +1626,7 @@ fn meridian_turn(
     let (Some(meridian), Some(quarter), Some(tangent)) = (
         super::super::evaluate::solved_surface_partials(ctx, surface, uv.u, uv.v)?,
         super::super::evaluate::solved_surface_partials(ctx, surface, uv.u + FRAC_PI_2, uv.v)?,
-        super::super::evaluate::curve_tangent(ctx, chart, t)?,
+        finite(decode::curve_tangent(ctx, chart, t))?,
     ) else {
         return Ok(0.0);
     };
@@ -2810,7 +2724,7 @@ where
             let mut issues = Vec::new();
             for (member, (own_vertices, covered, edge_allowance)) in face_points.iter().enumerate()
             {
-                let allowed = branch.min(edge_allowance + fitted).min(1.0e-4);
+                let allowed = branch.min(edge_allowance + fitted);
                 if ReplaySolves::covers(solves, ctx, &cache, spine, covered, allowed)?
                     != Some(false)
                 {
@@ -2871,18 +2785,18 @@ where
     };
     let _digest_scope = SurfaceDigestScope::for_surfaces(surfaces);
     let mut caches = Vec::new();
-    let outcomes = if solves.is_some() {
-        let keyed: Vec<_> = groups
-            .iter()
-            .enumerate()
-            .map(|(index, group)| (index, Some(group_key(group))))
-            .collect();
-        ordered_fits(ctx, solves, &keyed, |ctx, &(index, key)| {
-            solve(ctx, &groups[index], key)
-        })?
-    } else {
-        ordered_fits(ctx, solves, &groups, |ctx, group| solve(ctx, group, None))?
-    };
+    let keyed: Vec<_> = groups
+        .iter()
+        .enumerate()
+        .map(|(index, group)| (index, solves.is_some().then(|| group_key(group))))
+        .collect();
+    let outcomes = super::ordered_on_workers(
+        ctx,
+        solves,
+        MAX_FIT_WORKERS,
+        &keyed,
+        |ctx, &(index, key)| solve(ctx, &groups[index], key),
+    )?;
     for (cache, face_issues) in outcomes {
         caches.extend(cache);
         issues.extend(face_issues);
@@ -2995,7 +2909,7 @@ pub(super) fn transfer_charted_blend_pcurves_with_solves(
     };
     let _digest_scope = SurfaceDigestScope::for_surfaces(&brep.surfaces);
     let support_results = if support_tasks.len() >= 16 {
-        ordered_fits(ctx, solves, &support_tasks, |ctx, task| {
+        super::ordered_on_workers(ctx, solves, MAX_FIT_WORKERS, &support_tasks, |ctx, task| {
             let _worker_digest_scope = SurfaceDigestScope::for_surfaces(&brep.surfaces);
             eval_support_task(ctx, task)
         })?
@@ -3193,7 +3107,7 @@ fn coedge_pcurves_on_caches(
         Ok(None)
     };
     let eval_results = if eval_tasks.len() >= 16 {
-        ordered_fits(ctx, solves, &eval_tasks, |ctx, task| {
+        super::ordered_on_workers(ctx, solves, MAX_FIT_WORKERS, &eval_tasks, |ctx, task| {
             let _worker_digest_scope = SurfaceDigestScope::for_surfaces(&brep.surfaces);
             eval_coedge_task(ctx, task)
         })?
@@ -3249,9 +3163,13 @@ fn ends_reach_on_cache(
     let interval = interval.unwrap_or([low, high]);
     for (image, parameter) in images.iter_mut().zip(interval) {
         let parameter = parameter.clamp(low, high);
-        if let Some(uv) = super::super::evaluate::pcurve_uv(ctx, geometry, parameter)? {
-            *image =
-                super::super::evaluate::nurbs_surface_point(ctx, cache, uv.get().u, uv.get().v)?;
+        if let Some(uv) = finite(decode::pcurve_uv(ctx, geometry, parameter))? {
+            *image = finite(decode::nurbs_surface_point(
+                ctx,
+                cache,
+                uv.get().u,
+                uv.get().v,
+            ))?;
         }
     }
     let [Some(first), Some(last)] = images else {
@@ -3289,7 +3207,7 @@ fn pcurve_on_cache(
         let Some(&parameter) = knots.get(index + 1) else {
             return Ok(None);
         };
-        let Some(point) = super::super::evaluate::curve_point(ctx, chart, parameter)? else {
+        let Some(point) = finite(decode::curve_point(ctx, chart, parameter))? else {
             return Ok(None);
         };
         let Some(uv) = super::super::evaluate::nurbs_surface_parameter_near_point(
@@ -3301,8 +3219,12 @@ fn pcurve_on_cache(
         else {
             return Ok(None);
         };
-        let Some(image) =
-            super::super::evaluate::nurbs_surface_point(ctx, cache, uv.get().u, uv.get().v)?
+        let Some(image) = finite(decode::nurbs_surface_point(
+            ctx,
+            cache,
+            uv.get().u,
+            uv.get().v,
+        ))?
         else {
             return Ok(None);
         };
@@ -3585,6 +3507,10 @@ impl<'a> RollingIndex<'a> {
                         if let Some(patch) = sweep_patches.get(surface_id) {
                             key.add([1].into_iter())?;
                             key.surface(patch)?;
+                        } else if let Some((base, distance)) = self.offset_lineage(surface_id) {
+                            key.add([2].into_iter())?;
+                            key.surface_geometry(base)?;
+                            key.numbers(&[distance])?;
                         } else {
                             key.add([0].into_iter())?;
                             let surface_edges = static_ctx.surface_edges(faces);
@@ -3611,6 +3537,20 @@ impl<'a> RollingIndex<'a> {
             }
         }
         Some(())
+    }
+
+    fn non_blend_procedural_inputs(
+        &self,
+        key: &mut CompactInputKey,
+        surface_id: &cadmpeg_ir::ids::SurfaceId,
+    ) -> Option<()> {
+        if let Some((base, distance)) = self.offset_lineage(surface_id) {
+            key.add([2].into_iter())?;
+            key.surface_geometry(base)?;
+            key.numbers(&[distance])
+        } else {
+            key.add([0].into_iter())
+        }
     }
 
     fn face_rolling_side_inputs<'s>(
@@ -3644,13 +3584,20 @@ impl<'a> RollingIndex<'a> {
                     return key.add([3].into_iter());
                 }
                 let Some(blend) = self.blends.get(construction) else {
-                    return key.add([4].into_iter());
+                    key.add([4].into_iter())?;
+                    return self.non_blend_procedural_inputs(key, surface_id);
                 };
                 let BlendRadiusLaw::Constant { signed_radius } = blend.radius() else {
                     return key.add([5].into_iter());
                 };
                 if signed_radius.magnitude().get() == 0.0 {
                     key.add([6].into_iter())?;
+                    if let Some([first, second]) = self.solved_support_pair(construction) {
+                        key.add([2].into_iter())?;
+                        key.surface_geometry(first)?;
+                        return key.surface_geometry(second);
+                    }
+                    key.add([3].into_iter())?;
                     for support in blend.supports() {
                         let Some(support) = support.as_ref() else {
                             key.add([0].into_iter())?;
@@ -3759,13 +3706,8 @@ impl<'a> RollingIndex<'a> {
                                 false,
                                 allow_uncached_non_blend,
                             )?;
-                        } else if let Some((base, distance)) = self.offset_lineage(&support.surface)
-                        {
-                            key.add([2].into_iter())?;
-                            key.surface_geometry(base)?;
-                            key.numbers(&[distance])?;
                         } else {
-                            key.add([0].into_iter())?;
+                            self.non_blend_procedural_inputs(key, &support.surface)?;
                         }
                     }
                     None => key.add([0].into_iter())?,
@@ -3811,13 +3753,8 @@ impl<'a> RollingIndex<'a> {
                                 key.surface(cache)?;
                             }
                             None if allow_uncached_non_blend => {
-                                if let Some((base, distance)) = self.offset_lineage(surface) {
-                                    key.add([2, 2].into_iter())?;
-                                    key.surface_geometry(base)?;
-                                    key.numbers(&[distance])?;
-                                } else {
-                                    key.add([2, 0].into_iter())?;
-                                }
+                                key.add([2].into_iter())?;
+                                self.non_blend_procedural_inputs(key, surface)?;
                             }
                             None => return None,
                         }
@@ -4216,21 +4153,35 @@ pub fn derive_boundary_geometry(
     Ok(out)
 }
 
-fn stage_derived_uses(
+fn stage_derived_pcurves(
     pcurves: &mut Vec<super::Pcurve>,
     coedges: &mut [cadmpeg_ir::topology::Coedge],
     annotations: &mut AnnotationBuilder,
     hooks: &mut dyn super::EdgeAdmission,
-    derived: Vec<(usize, super::Pcurve, Option<[f64; 2]>)>,
+    items: Vec<(usize, super::Pcurve, Option<[f64; 2]>)>,
+    replace: bool,
+    orient_reversed: bool,
 ) -> Result<(), CodecError> {
-    if derived.is_empty() {
+    if items.is_empty() {
         return Ok(());
     }
-    let mut uses = Vec::with_capacity(derived.len());
-    for (index, pcurve, range) in derived {
-        let parameter_range = range.and_then(|range| {
-            cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range).ok()
-        });
+    let mut uses = Vec::with_capacity(items.len());
+    for (index, pcurve, range) in items {
+        let against = orient_reversed
+            && coedges
+                .get(index)
+                .is_some_and(|coedge| coedge.sense == cadmpeg_ir::topology::Sense::Reversed);
+        let parameter_range = range
+            .map(|[low, high]| {
+                let ordered = if against { [high, low] } else { [low, high] };
+                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(ordered)
+            })
+            .transpose();
+        let parameter_range = if orient_reversed {
+            parameter_range.map_err(CodecError::malformed)?
+        } else {
+            parameter_range.ok().flatten()
+        };
         uses.push(super::stage_derived_pcurve_arenas(
             pcurves,
             annotations,
@@ -4242,10 +4193,24 @@ fn stage_derived_uses(
     }
     for use_ in uses {
         if let Some(coedge) = coedges.get_mut(use_.coedge) {
-            coedge.pcurves.extend(use_.uses);
+            if replace {
+                coedge.pcurves = use_.uses;
+            } else {
+                coedge.pcurves.extend(use_.uses);
+            }
         }
     }
     Ok(())
+}
+
+fn stage_derived_uses(
+    pcurves: &mut Vec<super::Pcurve>,
+    coedges: &mut [cadmpeg_ir::topology::Coedge],
+    annotations: &mut AnnotationBuilder,
+    hooks: &mut dyn super::EdgeAdmission,
+    derived: Vec<(usize, super::Pcurve, Option<[f64; 2]>)>,
+) -> Result<(), CodecError> {
+    stage_derived_pcurves(pcurves, coedges, annotations, hooks, derived, false, false)
 }
 
 fn stage_nurbs_derived(
@@ -4255,38 +4220,14 @@ fn stage_nurbs_derived(
     hooks: &mut dyn super::EdgeAdmission,
     derived: Vec<super::DerivedNurbsPcurve>,
 ) -> Result<(), CodecError> {
-    if derived.is_empty() {
-        return Ok(());
-    }
-    let mut uses = Vec::with_capacity(derived.len());
-    for record in derived {
-        let pcurve = record.pcurve;
-        let coedge = coedges.get(record.coedge);
-        let against =
-            coedge.is_some_and(|coedge| coedge.sense == cadmpeg_ir::topology::Sense::Reversed);
-        let parameter_range = (pcurve.parameter_range())
-            .map(|range| {
-                let [low, high] = range.get();
-                let range = if against { [high, low] } else { [low, high] };
-                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range)
-            })
-            .transpose()
-            .map_err(CodecError::malformed)?;
-        uses.push(super::stage_derived_pcurve_arenas(
-            pcurves,
-            annotations,
-            hooks,
-            record.coedge,
-            pcurve,
-            parameter_range,
-        )?);
-    }
-    for use_ in uses {
-        if let Some(coedge) = coedges.get_mut(use_.coedge) {
-            coedge.pcurves = use_.uses;
-        }
-    }
-    Ok(())
+    let items = derived
+        .into_iter()
+        .map(|record| {
+            let range = record.pcurve.parameter_range().map(|range| range.get());
+            (record.coedge, record.pcurve, range)
+        })
+        .collect();
+    stage_derived_pcurves(pcurves, coedges, annotations, hooks, items, true, true)
 }
 
 /// Clear each intersection support-side pcurve whose endpoint images miss
@@ -4358,9 +4299,10 @@ pub fn clear_off_contract_support_pcurves_with_solves(
             misses.push((slot, owner, context, tolerance, key));
         }
         if !misses.is_empty() {
-            let miss_results = ordered_fits(
+            let miss_results = super::ordered_on_workers(
                 ctx,
                 solves,
+                MAX_FIT_WORKERS,
                 &misses,
                 |ctx, &(slot, owner, context, tolerance, key)| {
                     let run = || {
@@ -4682,7 +4624,7 @@ pub(super) fn align_periodic_loop_pcurves(
             };
             let mut ends = [None, None];
             for (end, parameter) in range.into_iter().enumerate() {
-                ends[end] = super::super::evaluate::pcurve_uv(ctx, &pcurve.geometry, parameter)?
+                ends[end] = finite(decode::pcurve_uv(ctx, &pcurve.geometry, parameter))?
                     .map(cadmpeg_ir::units::FinitePoint2::get);
             }
             let [Some(mut start), Some(mut end)] = ends else {
@@ -4706,7 +4648,7 @@ pub(super) fn align_periodic_loop_pcurves(
         Ok(loop_use_shifts(&LoopWalk::on(surface), &chain))
     };
     let loop_shifts = if periodic_loops.len() >= 16 {
-        ordered_fits(ctx, solves, &periodic_loops, align_loop)?
+        super::ordered_on_workers(ctx, solves, MAX_FIT_WORKERS, &periodic_loops, align_loop)?
     } else {
         periodic_loops
             .iter()
@@ -4923,8 +4865,12 @@ mod tests {
 
         let chart_ctx = DecodeContext::new(&arena, &tight, DecodeDepth::Design);
         let chart_calls = Mutex::new(Vec::new());
-        let Err(chart_err) =
-            ordered_fits(&chart_ctx, Some(&replay), &[0u64, 1, 2], |ctx, &slot| {
+        let Err(chart_err) = super::ordered_on_workers(
+            &chart_ctx,
+            Some(&replay),
+            MAX_FIT_WORKERS,
+            &[0u64, 1, 2],
+            |ctx, &slot| {
                 state.chart(ctx, Some(key_of(slot)), || {
                     chart_calls.lock().unwrap().push(slot);
                     let op = match slot {
@@ -4935,8 +4881,8 @@ mod tests {
                     ctx.charge_entities(1, op)?;
                     Ok(None)
                 })
-            })
-        else {
+            },
+        ) else {
             panic!("expected resource limit refusal");
         };
         let CodecError::ResourceLimit(chart_limit) = chart_err else {
@@ -4965,18 +4911,24 @@ mod tests {
 
         let face_ctx = DecodeContext::new(&arena, &tight, DecodeDepth::Design);
         let face_calls = Mutex::new(Vec::new());
-        let Err(face_err) = ordered_fits(&face_ctx, Some(&replay), &[0u64, 1, 2], |ctx, &slot| {
-            state.face(ctx, Some(key_of(slot)), || {
-                face_calls.lock().unwrap().push(slot);
-                let op = match slot {
-                    0 => "face-0",
-                    1 => "face-1",
-                    _ => "face-2",
-                };
-                ctx.charge_entities(1, op)?;
-                Ok((None, Vec::new()))
-            })
-        }) else {
+        let Err(face_err) = super::ordered_on_workers(
+            &face_ctx,
+            Some(&replay),
+            MAX_FIT_WORKERS,
+            &[0u64, 1, 2],
+            |ctx, &slot| {
+                state.face(ctx, Some(key_of(slot)), || {
+                    face_calls.lock().unwrap().push(slot);
+                    let op = match slot {
+                        0 => "face-0",
+                        1 => "face-1",
+                        _ => "face-2",
+                    };
+                    ctx.charge_entities(1, op)?;
+                    Ok((None, Vec::new()))
+                })
+            },
+        ) else {
             panic!("expected resource limit refusal");
         };
         let CodecError::ResourceLimit(face_limit) = face_err else {
@@ -5099,7 +5051,7 @@ mod tests {
             let coid = CoedgeId::mint(format!("test:tol:co#{i}")).unwrap();
             let v0 = brep.vertices[i].id.clone();
             let v1 = brep.vertices[(i + 1) % 4].id.clone();
-            let dir = (corners[(i + 1) % 4] - corners[i]).unit().unwrap();
+            let dir = corners[(i + 1) % 4].vector_from(corners[i]).unit().unwrap();
             brep.curves.push(Curve::new(
                 cid.clone(),
                 CurveGeometry::Solved(SolvedCurveGeometry::Line(
@@ -5108,7 +5060,7 @@ mod tests {
             ));
             brep.edges.push(Edge {
                 ends: Some(EdgeEnds::new(v0, v1)),
-                tolerance: Some(cadmpeg_ir::scalar::PositiveLength::try_new(5.0e-4).unwrap()),
+                tolerance: Some(cadmpeg_ir::scalar::PositiveLength::new(5.0e-4).unwrap()),
                 ..Edge::new(eid.clone(), EdgeCarrier::unbounded(Some(cid)))
             });
             brep.coedges.push(Coedge::new(
@@ -5153,10 +5105,10 @@ mod tests {
         use cadmpeg_ir::geometry::analytic::PlaneSurface;
         use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw, BlendSupport};
         use cadmpeg_ir::geometry::legacy_cache::CacheContract;
-        use cadmpeg_ir::geometry::procedural_surfaces::{
-            OffsetSurfaceDefinition, ProceduralSurfaceDefinition,
+        use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+        use cadmpeg_ir::geometry::surface_payloads::{
+            BlendSurfacePayload, OffsetSurfaceConstruction,
         };
-        use cadmpeg_ir::geometry::surface_payloads::BlendSurfacePayload;
         use cadmpeg_ir::geometry::{
             ProceduralSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
         };
@@ -5211,9 +5163,9 @@ mod tests {
             let procedural_surfaces = vec![
                 ProceduralSurface::new(
                     offset_proc,
-                    ProceduralSurfaceDefinition::Offset(OffsetSurfaceDefinition::new(
+                    ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
                         base_id,
-                        cadmpeg_ir::scalar::Length::new(offset_distance).unwrap(),
+                        cadmpeg_ir::scalar::FiniteReal::new(offset_distance).unwrap(),
                     )),
                     None,
                 ),
@@ -5239,8 +5191,8 @@ mod tests {
                     None,
                 ),
             ];
-            let curves = Vec::new();
-            let index = super::RollingIndex::new(&surfaces, &procedural_surfaces, &curves);
+            let curves = HashMap::default();
+            let index = super::RollingIndex::from_parts(&surfaces, &procedural_surfaces, &curves);
             let mut key = CompactInputKey::default();
             let surface_edges = HashMap::default();
             let face_edges = HashSet::default();

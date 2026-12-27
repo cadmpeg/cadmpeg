@@ -120,9 +120,11 @@ fn a_stored_ring_vertex_places_the_seams_of_the_faces_that_share_it() {
 
 #[test]
 fn zero_height_band_seam_emits_no_point_moves() {
-    use crate::xt::emitted::project::tests::TestHost;
     use crate::xt::emitted::project::{BrepArenas, ProjectedBrep};
-    use crate::xt::identity::XtScopeRole;
+    use crate::xt::identity::{
+        ParasolidAnnotationProfile, ParasolidIdentityProfile, XtProfiles, XtScopeRole,
+    };
+    use crate::xt::policy::ParasolidProjectionPolicy;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
     use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface};
     use cadmpeg_ir::geometry::{
@@ -199,7 +201,9 @@ fn zero_height_band_seam_emits_no_point_moves() {
     }
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    let host = TestHost;
+    const PROFILE: ParasolidIdentityProfile<'static> = ParasolidIdentityProfile::new("test");
+    let host =
+        ParasolidProjectionPolicy::new(XtProfiles::new(&PROFILE, &ParasolidAnnotationProfile));
     let seams = super::synthesize_band_seams(
         &ctx,
         BrepArenas::of(&brep),

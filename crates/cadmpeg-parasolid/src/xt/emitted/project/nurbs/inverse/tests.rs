@@ -472,16 +472,22 @@ fn assert_pcurve_reproduces_curve(
 ) {
     for step in 0..=8_u32 {
         let parameter = range[0] + (range[1] - range[0]) * f64::from(step) / 8.0;
-        let expected = crate::xt::emitted::evaluate::nurbs_curve_point(ctx, curve, parameter)
-            .expect("evaluate the edge curve")
-            .expect("finite edge point");
-        let uv = crate::xt::emitted::evaluate::pcurve_uv(ctx, pcurve, parameter)
-            .expect("evaluate the pcurve")
-            .expect("finite pcurve point")
-            .get();
-        let mapped = crate::xt::emitted::evaluate::nurbs_surface_point(ctx, surface, uv.u, uv.v)
-            .expect("evaluate the surface")
-            .expect("finite surface point");
+        let expected = crate::xt::emitted::evaluate::finite(
+            cadmpeg_ir::eval::decode::nurbs_curve_point_at(ctx, curve, parameter),
+        )
+        .expect("evaluate the edge curve")
+        .expect("finite edge point");
+        let uv = crate::xt::emitted::evaluate::finite(cadmpeg_ir::eval::decode::pcurve_uv(
+            ctx, pcurve, parameter,
+        ))
+        .expect("evaluate the pcurve")
+        .expect("finite pcurve point")
+        .get();
+        let mapped = crate::xt::emitted::evaluate::finite(
+            cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, surface, uv.u, uv.v),
+        )
+        .expect("evaluate the surface")
+        .expect("finite surface point");
         assert!(
             Point3::distance(expected.get(), mapped.get()) <= PCURVE_REPRODUCTION_TOLERANCE_MM,
             "pcurve leaves the edge at t = {parameter}"

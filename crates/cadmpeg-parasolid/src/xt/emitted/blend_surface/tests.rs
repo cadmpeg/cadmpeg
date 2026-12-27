@@ -12,7 +12,7 @@ use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeom
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use super::{solve, BlendCache, BlendInputs, ProjectedSpine, Spine, SpineDomain, SpineExtent};
-use crate::xt::emitted::evaluate::nurbs_surface_point;
+use crate::xt::emitted::evaluate::finite;
 use cadmpeg_core::CodecError;
 
 const FIT_TOLERANCE: f64 = 1.0e-6;
@@ -34,10 +34,12 @@ fn plane(normal: Vector3, u_axis: Vector3) -> SolvedSurfaceGeometry {
 }
 
 fn point(ctx: &DecodeContext<'_>, surface: &NurbsSurface, u: f64, v: f64) -> Point3 {
-    nurbs_surface_point(ctx, surface, u, v)
-        .unwrap()
-        .unwrap()
-        .get()
+    finite(cadmpeg_ir::eval::decode::nurbs_surface_point(
+        ctx, surface, u, v,
+    ))
+    .unwrap()
+    .unwrap()
+    .get()
 }
 
 fn normal(ctx: &DecodeContext<'_>, surface: &NurbsSurface, u: f64, v: f64) -> [f64; 3] {

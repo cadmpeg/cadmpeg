@@ -5,10 +5,10 @@
 //! about the solved ball centre, joined along the spine by cubic Hermite
 //! pieces within [`BLEND_FIT_TOLERANCE_MM`].
 
+use cadmpeg_ir::eval::decode;
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, RwLock};
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
@@ -18,17 +18,16 @@ use cadmpeg_ir::geometry::nurbs::{bezier::value, NurbsSurface};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
-use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::minimum::{self, Minimum};
 use cadmpeg_ir::math::period::nearest_turn;
 use cadmpeg_ir::math::Point3;
 
 use super::blend_patches::{
     build_surface, section_arc, spline_closes, BlendPatch, Contacts, SectionPoles, SpineExtent,
+    CONTACT_RADIUS_RELATIVE,
 };
-use super::replay_solves::{CompactInputKey, KeySink};
+use super::replay_solves::{Budget, CompactInputKey, KeySink, Memo};
 use super::spine_samples::{closed_form_parameter, gap_squared, SpineSamples, SPINE_SECTION_STEPS};
-use crate::xt::flight::{lock, Claim, Flights, Landing};
 
 const BLEND_FIT_TOLERANCE_MM: f64 = 1.0e-5;
 const BLEND_FIT_LIMIT_MM: f64 = 1.0e-3;
@@ -39,7 +38,6 @@ const MAX_SPLIT_DEPTH: usize = 12;
 const MAX_SPANS: usize = 1 << 10;
 const DIFFERENCE_STEP_FRACTION: f64 = 1.0e-4;
 const CHECK_FRACTIONS: [f64; 3] = [0.25, 0.5, 0.75];
-const CONTACT_RADIUS_RELATIVE: f64 = 1.0e-6;
 const ANGLE_TURN: [f64; 2] = [-std::f64::consts::PI, std::f64::consts::PI];
 /// Equal steps over the local window around the last inverted spine parameter.
 const LOCAL_SPINE_STEPS: u32 = 16;
@@ -271,18 +269,7 @@ impl ExactSpineRun {
     }
 
     fn point(&self, s: f64) -> Option<Point3> {
-        let first = *self.knots.first()?;
-        let last = *self.knots.last()?;
-        if !(first..=last).contains(&s) {
-            return None;
-        }
-        let index = self
-            .knots
-            .partition_point(|&knot| knot <= s)
-            .checked_sub(1)?;
-        let start = self.nodes.get(index)?;
-        let end = self.nodes.get(index + 1).unwrap_or(start);
-        Some(hermite_segment_point(*start, *end, s))
+        hermite_spine_point_by(&self.knots, |&knot| knot, &self.nodes, s)
     }
 }
 
@@ -302,46 +289,22 @@ impl ExactSpine {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct SolvedSpines {
-    held: Mutex<HeldSpines>,
+    memo: RwLock<Memo<Arc<SolvedSpine>>>,
+    budget: Budget,
 }
 
-#[derive(Default)]
-struct HeldSpines {
-    spines: HashMap<CompactInputKey, Arc<SolvedSpine>, FastBuildHasher>,
-    running: Flights<CompactInputKey, Arc<SolvedSpine>>,
-    bytes: u64,
-}
-
-impl SolvedSpines {
-    fn insert(&self, key: CompactInputKey, solved: &Arc<SolvedSpine>) {
-        let mut held_spines = self.lock();
-        if held_spines.spines.contains_key(&key) {
-            return;
+impl Default for SolvedSpines {
+    fn default() -> Self {
+        Self {
+            memo: RwLock::default(),
+            budget: Budget::with_caps(SOLVED_SPINE_BYTES, usize::MAX),
         }
-        let Some(entry_bytes) = solved.bytes() else {
-            return;
-        };
-        let Some(bytes) = held_spines
-            .bytes
-            .checked_add(entry_bytes)
-            .filter(|bytes| *bytes <= SOLVED_SPINE_BYTES)
-        else {
-            return;
-        };
-        held_spines.spines.insert(key, Arc::clone(solved));
-        held_spines.bytes = bytes;
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, HeldSpines> {
-        lock(&self.held)
     }
 }
 
 struct SolvedSpine {
     spine: Option<Arc<ExactSpine>>,
-    trace: DecodeTrace,
     center_solves: usize,
     foot_miss: Option<usize>,
     member_nurbs_seeds: [Option<(cadmpeg_ir::math::Point2, Option<[usize; 2]>)>; 2],
@@ -351,7 +314,6 @@ struct SolvedSpine {
 impl SolvedSpine {
     fn bytes(&self) -> Option<u64> {
         let mut bytes = u64_from_index(std::mem::size_of::<(CompactInputKey, Self)>())
-            .checked_add(self.trace.retained_bytes_estimate())?
             .checked_add(exact_spine_bytes(self.spine.as_deref())?)?
             .checked_add(u64_from_index(
                 self.side_blends
@@ -537,16 +499,27 @@ fn hermite_segment_point(start: SpineNode, end: SpineNode, s: f64) -> Point3 {
     )
 }
 
-fn hermite_spine_point(nodes: &[SpineNode], s: f64) -> Option<Point3> {
-    let first = nodes.first()?;
-    let last = nodes.last()?;
-    if !(first.0..=last.0).contains(&s) {
+fn hermite_spine_point_by<K>(
+    keys: &[K],
+    key_of: impl Fn(&K) -> f64,
+    nodes: &[SpineNode],
+    s: f64,
+) -> Option<Point3> {
+    let first = key_of(keys.first()?);
+    let last = key_of(keys.last()?);
+    if !(first..=last).contains(&s) {
         return None;
     }
-    let index = nodes.partition_point(|node| node.0 <= s).checked_sub(1)?;
+    let index = keys
+        .partition_point(|key| key_of(key) <= s)
+        .checked_sub(1)?;
     let start = nodes.get(index)?;
     let end = nodes.get(index + 1).unwrap_or(start);
     Some(hermite_segment_point(*start, *end, s))
+}
+
+fn hermite_spine_point(nodes: &[SpineNode], s: f64) -> Option<Point3> {
+    hermite_spine_point_by(nodes, |node| node.0, nodes, s)
 }
 
 pub(crate) enum Side<'a, 'ctx> {
@@ -695,7 +668,7 @@ fn spine_samples(
     };
     let mut points = Vec::with_capacity(parameters.len());
     for parameter in parameters {
-        if let Some(point) = super::evaluate::curve_point(ctx, spine, parameter)? {
+        if let Some(point) = super::evaluate::finite(decode::curve_point(ctx, spine, parameter))? {
             points.push(point.get());
         }
     }
@@ -1338,11 +1311,13 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
                     let Some(exact) = contact_s(middle) else {
                         break;
                     };
-                    if hermite_spine_point(&[start, end], middle)?.distance(exact)
-                        <= SPINE_CACHE_TOLERANCE_MM
-                        || depth >= MAX_SPINE_CACHE_DEPTH
+                    let err = hermite_spine_point(&[start, end], middle)?.distance(exact);
+                    if err <= SPINE_CACHE_TOLERANCE_MM
+                        || (depth >= MAX_SPINE_CACHE_DEPTH && err <= SPINE_CACHE_LIMIT_MM)
                     {
                         run.push(end);
+                    } else if depth >= MAX_SPINE_CACHE_DEPTH {
+                        break;
                     } else {
                         let Some(mid_node) = node(middle) else {
                             break;
@@ -1913,68 +1888,66 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         let Some(key) = self.spine_key(members) else {
             return self.solve_spine(nurbs, members).map(Arc::new);
         };
-        let solve = || self.solve_spine(nurbs, members).map(Arc::new);
-        let accept = |solved: Arc<SolvedSpine>| {
-            self.take_over(&solved, members)
-                .then(|| solved.spine.clone())
-        };
-        let claim = {
-            let mut held = self.solved_spines.lock();
-            match held.spines.get(&key) {
-                Some(solved) => Err(Arc::clone(solved)),
-                None => Ok(held.running.claim(key)),
-            }
-        };
-        let flight = match claim {
-            Err(stored) => return accept(stored).unwrap_or_else(solve),
-            Ok(Claim::Direct) => return solve(),
-            Ok(Claim::Wait(flight)) => {
-                return flight.wait().and_then(accept).unwrap_or_else(solve);
-            }
-            Ok(Claim::Run(flight)) => flight,
-        };
-        let mut landing = Landing::new(flight, || self.solved_spines.lock().running.release(&key));
         let unrefused = || self.refusal.borrow().is_none();
         let (before, clean) = (self.center_solves.get(), unrefused());
-        let (spine, trace) = self.ctx.record_trace(solve);
-        let after = self.center_solves.get();
-        if clean && unrefused() && self.ctx.resource_refusal().is_none() {
-            let center_solves = after
+        let run = || -> Result<Arc<SolvedSpine>, Option<Arc<ExactSpine>>> {
+            let spine = self.solve_spine(nurbs, members).map(Arc::new);
+            let after = self.center_solves.get();
+            if !(clean && unrefused() && self.ctx.resource_refusal().is_none()) {
+                return Err(spine);
+            }
+            let Some(center_solves) = after
                 .checked_sub(before)
-                .filter(|_| after <= MAX_CENTER_SOLVES);
-            let side_blends = side_blends(members)
+                .filter(|_| after <= MAX_CENTER_SOLVES)
+            else {
+                return Err(spine);
+            };
+            let Some(side_blends) = side_blends(members)
                 .iter()
                 .map(|blend| BlendState::of(blend))
-                .collect::<Option<Vec<_>>>();
-            if let (Some(center_solves), Some(side_blends)) = (center_solves, side_blends) {
-                let mut member_nurbs_seeds = [None; 2];
-                let seeds = self.nurbs_seeds.borrow();
-                for (slot, member) in members.into_iter().enumerate() {
-                    let Some(ptr) = member_nurbs_ptr(member) else {
-                        continue;
-                    };
-                    member_nurbs_seeds[slot] = seeds
-                        .iter()
-                        .find(|(known, _, _)| std::ptr::eq(*known, ptr))
-                        .map(|&(_, uv, hint)| (uv, hint));
-                }
-                drop(seeds);
-                let solved = Arc::new(SolvedSpine {
-                    spine: spine.clone(),
-                    trace,
-                    center_solves,
-                    foot_miss: self.foot_miss.get(),
-                    member_nurbs_seeds,
-                    side_blends,
-                });
-                self.solved_spines.insert(key, &solved);
-                landing.share(solved);
+                .collect::<Option<Vec<_>>>()
+            else {
+                return Err(spine);
+            };
+            let mut member_nurbs_seeds = [None; 2];
+            let seeds = self.nurbs_seeds.borrow();
+            for (slot, member) in members.into_iter().enumerate() {
+                let Some(ptr) = member_nurbs_ptr(member) else {
+                    continue;
+                };
+                member_nurbs_seeds[slot] = seeds
+                    .iter()
+                    .find(|(known, _, _)| std::ptr::eq(*known, ptr))
+                    .map(|&(_, uv, hint)| (uv, hint));
             }
+            drop(seeds);
+            Ok(Arc::new(SolvedSpine {
+                spine,
+                center_solves,
+                foot_miss: self.foot_miss.get(),
+                member_nurbs_seeds,
+                side_blends,
+            }))
+        };
+        match self.solved_spines.budget.solve_guarded(
+            (self.ctx, None),
+            (&[&self.solved_spines.memo], &self.solved_spines.memo),
+            Some(key),
+            |solved, trace| self.take_over(solved, trace, members),
+            run,
+            |solved| solved.bytes(),
+        ) {
+            Ok(solved) => solved.spine.clone(),
+            Err(spine) => spine,
         }
-        spine
     }
 
-    fn take_over(&self, solved: &SolvedSpine, members: [&Side<'a, 'ctx>; 2]) -> bool {
+    fn take_over(
+        &self,
+        solved: &SolvedSpine,
+        trace: &DecodeTrace,
+        members: [&Side<'a, 'ctx>; 2],
+    ) -> bool {
         if self.has_member_nurbs_seed(members) {
             return false;
         }
@@ -2003,7 +1976,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         else {
             return false;
         };
-        if self.refusal.borrow().is_some() || !self.ctx.accept_trace(&solved.trace) {
+        if self.refusal.borrow().is_some() || !self.ctx.accept_trace(trace) {
             return false;
         }
         self.center_solves.set(center_solves);
@@ -2344,7 +2317,7 @@ impl<'a, 'ctx> BlendGeometry<'a, 'ctx> {
         if let Some(polyline) = &self.polyline {
             return polyline.point(s);
         }
-        match super::evaluate::curve_point(self.ctx, self.spine, s) {
+        match super::evaluate::finite(decode::curve_point(self.ctx, self.spine, s)) {
             Ok(point) => point.map(cadmpeg_ir::units::FinitePoint3::get),
             Err(error) => {
                 self.refusal.borrow_mut().get_or_insert(error);
