@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse body members, bounds, bindings, and visibility.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
@@ -655,9 +656,7 @@ fn parse_snapshot_body_map_frame(
                 &companion,
                 crate::design::body::SNAPSHOT_BODY_LIST_TYPE_GUID,
             )
-            || !bytes
-                .get(companion.end..reserved_end)
-                .is_some_and(|reserved| reserved.iter().all(|byte| *byte == 0))
+            || !zeros_in(bytes, companion.end..reserved_end)
         {
             continue;
         }
@@ -1145,10 +1144,7 @@ fn parse_body_map_frame(
     else {
         return Ok(None);
     };
-    if !bytes
-        .get(start + indexed_design_record_header::LEN..count_at)
-        .is_some_and(|prefix| prefix.iter().all(|byte| *byte == 0))
-    {
+    if !zeros_in(bytes, start + indexed_design_record_header::LEN..count_at) {
         return Ok(None);
     }
     let Some(pair_count) = View::u32_le_at(bytes, count_at) else {

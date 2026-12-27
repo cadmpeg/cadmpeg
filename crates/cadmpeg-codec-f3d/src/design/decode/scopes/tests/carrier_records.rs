@@ -212,6 +212,30 @@ fn a_paste_whose_relation_is_stored_twice_is_refused() {
 }
 
 #[test]
+fn a_cut_paste_reads_a_removal_under_its_other_kind_name() {
+    let (bytes, native) = save(include_bytes!(
+        "../../../../../../../corpus/f3d/occurrence_moved_into_component.f3d"
+    ));
+    let scope = scope_of_kind(&native, "CutPaste");
+    let types = stream_types_by_entity(&native.design_types, DESIGN);
+    let records = indexed_record_offsets_for_test(&bytes);
+    let read = |bytes: &[u8]| {
+        occurrence_transfer::exact_occurrence_transfer(bytes, &records, &scope, &types)
+    };
+    let stored = read(&bytes).expect("the stored transfer");
+
+    let utf16 =
+        |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    let (remove, delete) = (utf16("RemoveInstance"), utf16("DeleteInstance"));
+    let mut names = memchr::memmem::find_iter(&bytes, &remove);
+    let name = names.next().expect("the removal");
+    assert!(names.next().is_none());
+    let mut renamed = bytes.clone();
+    renamed[name..name + delete.len()].copy_from_slice(&delete);
+    assert_eq!(read(&renamed), Some(stored));
+}
+
+#[test]
 fn a_cut_paste_reads_a_removal_that_its_item_tail_ends() {
     use cadmpeg_f3d_native::records::feature::occurrence_transfer::DesignOccurrenceTransferSource;
 

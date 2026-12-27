@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact surface extend, offset, boundary and stitch operation scopes.
 
-use super::shared_frames::zeros_in;
+use super::shared_frames::{marked_reference_run, zeros_in, MARKED_REFERENCE_LEN};
 use cadmpeg_core::decode::u64_from_index;
 
 use super::shared_frames::exact_fixed_scalar;
@@ -140,7 +140,6 @@ fn surface_extend_method(
     Some((View::u32_le_at(bytes, method)?, u64_from_index(method)))
 }
 
-const MARKED_REFERENCE_LEN: usize = 11;
 const U32_LEN: usize = 4;
 
 pub(super) fn exact_surface_untrim_operation(
@@ -240,23 +239,11 @@ fn surface_untrim_frame<'a>(
     let bytes = bytes.get(..prefix_end)?;
     let start = usize::try_from(scope.byte_offset()).ok()?;
     let count_at = start.checked_add(untrim::LOOP_GROUP_COUNT)?;
-    if bytes
-        .get(start.checked_add(untrim::ZERO_RUN)?..count_at)?
-        .iter()
-        .any(|byte| *byte != 0)
-    {
+    if !zeros_in(bytes, start.checked_add(untrim::ZERO_RUN)?..count_at) {
         return None;
     }
     let mut view = View::over_retained(bytes.get(count_at..)?);
-    let count = view.u32_le()?;
-    let count = view.counted(u64::from(count), MARKED_REFERENCE_LEN)?.get();
-    let groups = view.take(count.checked_mul(MARKED_REFERENCE_LEN)?)?;
-    if groups
-        .chunks_exact(MARKED_REFERENCE_LEN)
-        .any(|chunk| marked_record_reference(chunk, 0).is_none())
-    {
-        return None;
-    }
+    let groups = marked_reference_run(&mut view)?;
     let mut cursor = count_at.checked_add(view.position())?;
     let extension_record_index = marked_record_reference(bytes, cursor)?;
     cursor = cursor.checked_add(MARKED_REFERENCE_LEN)?;

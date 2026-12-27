@@ -5,6 +5,7 @@ use super::component_context::{context_owner, paired_owner};
 use super::derived_instance::{settled_steps, StepReference};
 use super::shared_frames::{rigid_transform_at, zeros};
 use crate::design::decode::meta::StreamTypes;
+use crate::design::decode::removed_occurrences::removal_key;
 use crate::layout::{
     copy_paste_prefix as copy_prefix, cut_paste_prefix as cut_prefix,
     indexed_design_record_header as indexed_header,
@@ -571,19 +572,16 @@ fn cut_source(
         .copied()
         .filter(|at| (target.byte_offset + 1..scope_at).contains(at))
         .filter_map(|removal_at| {
-            let mut removed = View::over_retained(bytes);
-            removed.seek(removal_at.checked_add(indexed_header::LEN)?)?;
-            zeros(&mut removed, 22)?;
-            let relation_record_index = reference(&mut removed)?;
-            let (key, after_key) = lp_utf16_bounded(bytes, removed.position(), 36..=36)?;
-            removed.seek(after_key)?;
-            zeros(&mut removed, 7)?;
-            removed.u32_le()?;
-            let (kind, kind_end) = lp_utf16_bounded(bytes, removed.position(), 14..=14)?;
             let paired = paired_after(bytes, records, removal_at, removal_record_index)?;
-            if key != occurrence_key
-                || kind != "RemoveInstance"
-                || !super::parameter_scope::is_item_tail(bytes, kind_end, paired)
+            let record = bytes.get(removal_at..paired)?;
+            let removal = removal_key(record)?;
+            let mut head = View::over_retained(record);
+            head.seek(indexed_header::LEN)?;
+            zeros(&mut head, 22)?;
+            let relation_record_index = reference(&mut head)?;
+            if head.position() != removal.at
+                || !removal.key.chars().eq(occurrence_key.chars())
+                || !super::parameter_scope::is_item_tail(record, removal.kind_end, record.len())
             {
                 return None;
             }

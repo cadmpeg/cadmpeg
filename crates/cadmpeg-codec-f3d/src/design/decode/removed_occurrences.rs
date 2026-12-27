@@ -26,6 +26,7 @@ use crate::loss::F3dLossCode;
 use crate::metastream::{
     serializer_magic, MetaStream, PrimaryRecordFrame, RecordIndex, MODERN_SERIALIZER_MAGIC,
 };
+use cadmpeg_f3d_native::bytes::utf16::Utf16View;
 use cadmpeg_f3d_native::bytes::{
     lp_utf16_bounded_view, lp_utf16_bounded_view_no_control, take_reference,
     TYPED_LOCAL_REFERENCE_LEN,
@@ -641,11 +642,20 @@ enum Removal {
     },
 }
 
-/// Read a `RemoveInstance` record without its paired header. The relation
-/// reference, the occurrence key, seven zero bytes, the history state, the
-/// localized item kind and the item tail are contiguous and end the record.
-/// `form` is the form of the item tail, when the stream states one.
-fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
+/// The occurrence key of a `RemoveInstance` record and the members that follow
+/// it.
+pub(super) struct RemovalKey<'a> {
+    /// The source-relation reference ends here.
+    pub(super) at: usize,
+    pub(super) key: Utf16View<'a>,
+    /// The item tail starts here.
+    pub(super) kind_end: usize,
+}
+
+/// Read the occurrence key of a `RemoveInstance` record without its paired
+/// header. The key, seven zero bytes, the history state and the localized item
+/// kind are contiguous, and the record has one such run.
+pub(super) fn removal_key(record: &[u8]) -> Option<RemovalKey<'_>> {
     let length = 36_u32.to_le_bytes();
     let mut keys = memchr::memmem::find_iter(record, &length).filter_map(|key_at| {
         let (key, zeros_at) = lp_utf16_bounded_view(record, key_at, 36..=36)?;
@@ -655,12 +665,25 @@ fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
             return None;
         }
         let (_, kind_end) = lp_utf16_bounded_view_no_control(record, kind_at, 1..=64)?;
-        Some((key_at, key, kind_end))
+        Some(RemovalKey {
+            at: key_at,
+            key,
+            kind_end,
+        })
     });
-    let (key_at, key, kind_end) = keys.next()?;
-    if keys.next().is_some() {
-        return None;
-    }
+    let key = keys.next()?;
+    keys.next().is_none().then_some(key)
+}
+
+/// Read a `RemoveInstance` record without its paired header. The relation
+/// reference stands before the occurrence key, and the item tail ends the
+/// record. `form` is the form of the item tail, when the stream states one.
+fn read_removal(record: &[u8], form: Option<ItemForm>) -> Option<Removal> {
+    let RemovalKey {
+        at: key_at,
+        key,
+        kind_end,
+    } = removal_key(record)?;
     if !key.chars().eq(NULL_KEY.chars()) {
         return Some(Removal::Moved);
     }

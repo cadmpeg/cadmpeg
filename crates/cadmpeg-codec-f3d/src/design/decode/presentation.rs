@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse typed Design body-presentation and browser-node records.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -1059,11 +1060,7 @@ fn preceding_lp_utf16(bytes: &[u8], start: usize, marker_at: usize) -> Option<(u
         let Some(end) = marker_at.checked_sub(gap) else {
             continue;
         };
-        if end < start
-            || bytes
-                .get(end..marker_at)
-                .is_none_or(|padding| padding.iter().any(|byte| *byte != 0))
-        {
+        if end < start || !zeros_in(bytes, end..marker_at) {
             continue;
         }
         for at in (start..end).rev().take(4 + 256 * 2).rev() {

@@ -2142,11 +2142,7 @@ fn exact_typed_result_bodies(
             .checked_sub(TYPED_RESULT_BODY_GUID_BEFORE_REFERENCE_COUNT)?,
     )
     .ok()?;
-    if bytes
-        .get(cursor..uuid_offset)?
-        .iter()
-        .any(|byte| *byte != 0)
-    {
+    if !zeros_in(bytes, cursor..uuid_offset) {
         return None;
     }
     let mut rows = rows.into_iter();
@@ -2281,7 +2277,7 @@ fn exact_suffix_result_bodies(
     let tail_end = start
         .checked_add(kind_offset)?
         .checked_sub(SUFFIX_RESULT_BODY_TAIL_END_BEFORE_KIND)?;
-    if bytes.get(cursor..tail_end)?.iter().any(|byte| *byte != 0) {
+    if !zeros_in(bytes, cursor..tail_end) {
         return None;
     }
     Some(DesignBaseFeatureConstruction::SuffixResultBodies {

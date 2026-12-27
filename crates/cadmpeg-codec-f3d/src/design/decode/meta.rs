@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse Design segment metadata and the ordered feature timeline.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::container::{ContainerEntry, ContainerRole};
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
@@ -385,11 +386,7 @@ fn component_name_after_context_uuid(bytes: &[u8], uuid_offset: usize) -> Option
 fn typed_component_context_uuid(bytes: &[u8], after_reference: usize) -> Option<(String, usize)> {
     [after_reference, after_reference.checked_add(1)?]
         .into_iter()
-        .filter(|&at| {
-            bytes
-                .get(after_reference..at)
-                .is_some_and(|reserved| reserved.iter().all(|byte| *byte == 0))
-        })
+        .filter(|&at| zeros_in(bytes, after_reference..at))
         .find_map(|at| Some((lp_utf16_bounded(bytes, at, 36..=36)?.0, at)))
 }
 
