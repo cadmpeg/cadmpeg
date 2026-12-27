@@ -1360,11 +1360,10 @@ mod tests {
     fn vertex_draft(id: &str, point: &str) -> ModelDraft {
         let mut draft = ModelDraft::new();
         draft
-            .insert(Vertex {
-                id: id.try_into().expect("valid identity"),
-                point: point.try_into().expect("valid identity"),
-                tolerance: None,
-            })
+            .insert(Vertex::new(
+                id.try_into().expect("valid identity"),
+                point.try_into().expect("valid identity"),
+            ))
             .expect("insert vertex into draft");
         draft
     }
@@ -1480,15 +1479,12 @@ mod tests {
             .push(point("test:checkpoint:point#existing"));
         let original = ir.clone();
         let checkpoint = ModelCheckpoint::capture(&ir);
-        ir.model.assets.push(Asset {
-            id: "test:checkpoint:asset#new".try_into().unwrap(),
-            name: None,
-            media_type: None,
-            content: AssetContent::Embedded {
+        ir.model.assets.push(Asset::new(
+            "test:checkpoint:asset#new".try_into().unwrap(),
+            AssetContent::Embedded {
                 data: AssetData::new(vec![9]).unwrap(),
             },
-            native_ref: None,
-        });
+        ));
         checkpoint.discard_appended(&mut ir).unwrap();
         assert_eq!(ir, original);
     }
@@ -1518,11 +1514,10 @@ mod tests {
         let owner = "test:model:vertex#direct-missing";
         let target = "test:model:point#direct-missing";
         let mut draft = ModelDraft::new();
-        draft.geometry_mut().vertices.push(Vertex {
-            id: owner.try_into().expect("valid identity"),
-            point: target.try_into().expect("valid identity"),
-            tolerance: None,
-        });
+        draft.geometry_mut().vertices.push(Vertex::new(
+            owner.try_into().expect("valid identity"),
+            target.try_into().expect("valid identity"),
+        ));
         let mut ir = CadIr::empty();
 
         assert_eq!(

@@ -32,10 +32,7 @@ fn definition(key: &str) -> ProductDefinitionId {
 fn path(keys: &[&str]) -> OccurrencePath {
     OccurrencePath(
         keys.iter()
-            .map(|key| PathStep {
-                occurrence: StepRef::Occurrence(occurrence(key)),
-                configuration: None,
-            })
+            .map(|key| PathStep::new(StepRef::Occurrence(occurrence(key))))
             .collect(),
     )
 }
@@ -90,8 +87,7 @@ fn named(text: &str) -> RepresentationRef {
 fn listed(bodies: Vec<BodyId>) -> RepresentationContent {
     RepresentationContent::Listed(ListedContent {
         bodies,
-        features: Vec::new(),
-        occurrences: Vec::new(),
+        ..ListedContent::new()
     })
 }
 
@@ -110,8 +106,8 @@ fn listed_mut<'a>(ir: &'a mut CadIr, key: &str) -> &'a mut ListedContent {
 
 fn representation(text: &str, content: Option<RepresentationContent>) -> Representation {
     Representation {
-        name: name(text),
         content,
+        ..Representation::new(name(text))
     }
 }
 
@@ -164,11 +160,8 @@ fn an_occurrence_names_a_representation_of_its_prototype() {
 fn a_nested_override_names_a_representation_of_the_prototype_its_path_reaches() {
     const RULE: &str = "products.representation-no-representation";
     let nested = |text: &str| NestedOverride {
-        path: path(&["b"]),
-        transform: None,
-        suppressed: None,
-        visible: None,
         representation: Some(named(text)),
+        ..NestedOverride::new(path(&["b"]))
     };
     let mut ir = with_simplified();
     occurrence_mut(&mut ir, "a")
@@ -242,16 +235,17 @@ fn a_representation_lists_a_body_that_a_stored_state_gives_the_definition() {
     delta.records.bodies.push(record);
     delta.owners.insert(other, Some(definition("part")));
     ir.design.evaluations.push(Evaluation {
-        id: id("evaluation", "large"),
-        scope: definition("part"),
         configuration: Some(id("configuration", "large")),
-        of: Evaluated::Tool(cadmpeg_ir::test_support::design::feature("extrude")),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta,
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            id("evaluation", "large"),
+            definition("part"),
+            Evaluated::Tool(cadmpeg_ir::test_support::design::feature("extrude")),
+            EvaluationStatus::Current,
+        )
     });
     let assert_held = |ir: &CadIr| {
         assert!(found(ir, "products.representation-names-no-body-definition").is_empty());
@@ -348,6 +342,7 @@ fn with_members(unlisted: Option<MemberAction>, action: MemberAction) -> CadIr {
                 path: path(&["a"]),
                 action,
             }],
+            ..MemberRule::new()
         })),
     ));
     ir
@@ -465,7 +460,7 @@ fn generated(count: usize, factory: impl Fn(usize) -> Option<usize>) -> CadIr {
         let mut member = ProductDefinition::new(key(index), Storage::Embedded);
         member.generated_from = factory(index).map(|factory| GeneratedFrom {
             definition: Some(key(factory)),
-            configuration: None,
+            ..GeneratedFrom::new()
         });
         ir.model.product_definitions.push(member);
     }
@@ -508,6 +503,7 @@ fn a_generated_members_configuration_is_one_of_the_factorys() {
         definition_mut(&mut ir, "sub").generated_from = Some(GeneratedFrom {
             definition,
             configuration: Some(configuration),
+            ..GeneratedFrom::new()
         });
         ir
     };
@@ -538,7 +534,7 @@ fn a_generated_member_states_its_factory_or_its_row() {
         let mut ir = assembly();
         definition_mut(&mut ir, "sub").generated_from = Some(GeneratedFrom {
             definition: factory.map(definition),
-            configuration: None,
+            ..GeneratedFrom::new()
         });
         ir
     };
@@ -556,10 +552,7 @@ fn instance_body_paths_resolve_from_the_owning_definition() {
         let mut ir = assembly();
         definition_mut(&mut ir, "assembly")
             .instance_bodies
-            .push(InstanceBodies {
-                occurrence: path(keys),
-                bodies: Vec::new(),
-            });
+            .push(InstanceBodies::new(path(keys)));
         ir
     };
     assert!(found(&with(&["a", "b"]), RULE).is_empty());
@@ -590,13 +583,7 @@ fn a_placement_with_a_singular_linear_part_is_a_warning() {
 /// prototype and states no step configuration (§5.8, §5.11).
 #[test]
 fn a_nested_override_path_resolves_from_the_prototype_unconfigured() {
-    let nested = |keys: &[&str]| NestedOverride {
-        path: path(keys),
-        transform: None,
-        suppressed: None,
-        visible: None,
-        representation: None,
-    };
+    let nested = |keys: &[&str]| NestedOverride::new(path(keys));
     let mut ir = assembly();
     occurrence_mut(&mut ir, "a").overrides.push(nested(&["b"]));
     for rule in [
@@ -636,8 +623,8 @@ fn product_paths_state_no_step_configuration() {
     definition_mut(&mut ir, "assembly")
         .instance_bodies
         .push(InstanceBodies {
-            occurrence: entry,
             bodies: vec![body],
+            ..InstanceBodies::new(entry)
         });
     assert_eq!(
         found(&ir, "design.path-states-step-configuration"),
@@ -650,18 +637,18 @@ fn a_definition_unit_system_names_units_of_their_quantities() {
     use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
     let mut ir = cadmpeg_ir::test_support::design::document();
     definition_mut(&mut ir, "part").units = Some(UnitSystem {
-        length: UnitSymbol::In,
         angle: Some(UnitSymbol::Deg),
         mass: Some(UnitSymbol::Lb),
         time: Some(UnitSymbol::Min),
+        ..UnitSystem::new(UnitSymbol::In)
     });
     assert!(found(&ir, "products.definition-unit-system-not-quantity").is_empty());
 
     definition_mut(&mut ir, "part").units = Some(UnitSystem {
-        length: UnitSymbol::Deg,
         angle: Some(UnitSymbol::Mm),
         mass: Some(UnitSymbol::S),
         time: Some(UnitSymbol::Kg),
+        ..UnitSystem::new(UnitSymbol::Deg)
     });
     let findings = crate::validate::validate_neutral(&ir).unwrap().findings;
     for (what, unit) in [

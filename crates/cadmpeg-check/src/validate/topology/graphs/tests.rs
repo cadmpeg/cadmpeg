@@ -62,16 +62,13 @@ fn vertex_loop_model(faces: &[(&str, usize, &[&str])], shell_count: usize) -> ca
             .iter()
             .map(|vertex| LoopId::mint(format!("test:model:loop#{face}-{vertex}")).unwrap())
             .collect();
-        ir.geometry.faces.push(Face {
-            id: face_id.clone(),
-            shell: shell_id(*shell),
-            surface: SurfaceId::mint("test:model:surface#plane").unwrap(),
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(loop_ids.clone()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+        ir.geometry.faces.push(Face::new(
+            face_id.clone(),
+            shell_id(*shell),
+            SurfaceId::mint("test:model:surface#plane").unwrap(),
+            Sense::Forward,
+            FaceLoops::unspecified(loop_ids.clone()),
+        ));
         for (loop_id, vertex) in loop_ids.into_iter().zip(*vertices) {
             ir.geometry.loops.push(Loop {
                 id: loop_id,
@@ -265,21 +262,17 @@ fn loopless_model(faces: &[(&str, usize, &str)], shell_count: usize) -> cadmpeg_
             "placed plane" => placed(placed(plane())),
             other => panic!("{other}"),
         };
-        ir.geometry.surfaces.push(Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(geometry),
-            source_object: None,
-        });
-        ir.geometry.faces.push(Face {
-            id: FaceId::mint(format!("test:model:face#{face}")).unwrap(),
-            shell: shell_id(*shell),
+        ir.geometry.surfaces.push(Surface::new(
+            surface.clone(),
+            SurfaceGeometry::Solved(geometry),
+        ));
+        ir.geometry.faces.push(Face::new(
+            FaceId::mint(format!("test:model:face#{face}")).unwrap(),
+            shell_id(*shell),
             surface,
-            sense: Sense::Forward,
-            loops: FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            Sense::Forward,
+            FaceLoops::unspecified(Vec::new()),
+        ));
     }
     for index in 0..shell_count {
         ir.geometry.shells.push(Shell::new(

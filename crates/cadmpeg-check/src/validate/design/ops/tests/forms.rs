@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
-
 use super::{design_findings, with};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::surface::Form;
@@ -38,11 +36,7 @@ fn a_form_cage_meets_the_subdivision_scheme_rules() {
             .unwrap();
         let subd_id = subd.id.as_str().to_owned();
         cage.subds.push(subd);
-        let ir = with(FeatureOperation::Form(Box::new(Form {
-            cage,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        })));
+        let ir = with(FeatureOperation::Form(Box::new(Form::new(cage))));
         (ir, subd_id)
     };
     let (ir, subd_id) = form([1.0, 1.0]);

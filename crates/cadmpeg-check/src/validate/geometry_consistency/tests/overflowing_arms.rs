@@ -137,9 +137,9 @@ fn make_steep_circular_blend(
             .expect("valid identity");
     let ramp_end = f64::from_bits(3.0_f64.to_bits() + 1);
     ir.geometry.surfaces.extend([
-        Surface {
-            id: first.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        Surface::new(
+            first.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                 cadmpeg_ir::geometry::nurbs::NurbsSurface::from_lanes(
                     cadmpeg_ir::geometry::nurbs::NurbsSurfaceAxis::new(
                         1,
@@ -161,11 +161,10 @@ fn make_steep_circular_blend(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
-        Surface {
-            id: second.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        ),
+        Surface::new(
+            second.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
                 cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                     Point3::new(0.0, 0.0, 0.0),
                     Vector3::new(1.0, 0.0, 0.0),
@@ -173,21 +172,18 @@ fn make_steep_circular_blend(
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        },
+        ),
     ]);
-    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-        parameter_range: None,
-        id: slice.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+        slice.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 1.0, 0.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry
         .surfaces
         .iter_mut()
@@ -198,18 +194,17 @@ fn make_steep_circular_blend(
         cache: None,
     };
     let side = |surface, origin: Point2, direction: Point2| RollingBallSide {
-        support_kind: VariableBlendSupportKind::Surface,
         surface: Some(cadmpeg_ir::geometry::blends::RollingBallSupportSurface {
             surface,
             parameter_ranges: [[None, None], [None, None]],
         }),
-        curve: None,
         pcurve: Some(PcurveGeometry::Line(
             cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(origin, direction).unwrap(),
         )),
-        location: Point3::new(0.0, 0.0, 0.0),
-        secondary_pcurve: None,
-        extension: None,
+        ..RollingBallSide::new(
+            VariableBlendSupportKind::Surface,
+            Point3::new(0.0, 0.0, 0.0),
+        )
     };
     let radius = VariableBlendValue {
         modern_flag: false,

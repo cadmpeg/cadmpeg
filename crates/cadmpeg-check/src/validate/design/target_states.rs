@@ -48,7 +48,7 @@ mod tests {
     fn state(configuration: &str, at: Position) -> StateRef {
         StateRef {
             configuration: Some(id("configuration", configuration)),
-            of: Evaluated::State(at),
+            ..StateRef::new(Evaluated::State(at))
         }
     }
 

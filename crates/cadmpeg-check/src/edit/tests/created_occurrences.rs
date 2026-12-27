@@ -9,7 +9,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::assembly::{MirrorComponents, MirrorResult, Place, PlaceSet};
 use cadmpeg_ir::design::ops::body::{Combine, NewComponent};
-use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Picks, Selection};
 use cadmpeg_ir::queries::EditError;
@@ -17,24 +17,11 @@ use cadmpeg_ir::CadIr;
 use std::collections::BTreeMap;
 
 fn unread<O: MemberOrder>() -> Selection<O> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(Anchor::Input, Picks::Unread)
 }
 
 fn place() -> FeatureOperation {
-    FeatureOperation::Place(Box::new(Place {
-        occurrence: id("occurrence", 1),
-        placement: None,
-        scale: None,
-        base: None,
-        constraints: Vec::new(),
-        packaged: None,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    FeatureOperation::Place(Box::new(Place::new(id("occurrence", 1))))
 }
 
 fn cut() -> FeatureOperation {
@@ -51,42 +38,33 @@ fn cut() -> FeatureOperation {
 fn place_set() -> FeatureOperation {
     FeatureOperation::PlaceSet(Box::new(PlaceSet {
         occurrences: vec![id("occurrence", 1)],
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..PlaceSet::new()
     }))
 }
 
 fn combine() -> FeatureOperation {
     FeatureOperation::Combine(Box::new(Combine {
-        target: None,
-        tools: unread(),
-        op: None,
-        tools_after: None,
         new_component: Some(NewComponent {
             occurrence: id("occurrence", 1),
         }),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Combine::new(unread())
     }))
 }
 
 fn mirror() -> FeatureOperation {
     FeatureOperation::MirrorComponents(Box::new(MirrorComponents {
-        seeds: unread(),
-        plane: Construction {
-            inputs: Vec::new(),
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved: None,
-            resolved_in: BTreeMap::new(),
-        },
-        results: vec![MirrorResult {
-            occurrence: id("occurrence", 1),
-            orientation: None,
-        }],
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        results: vec![MirrorResult::new(id("occurrence", 1))],
+        ..MirrorComponents::new(
+            unread(),
+            Construction {
+                inputs: Vec::new(),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved: None,
+                resolved_in: BTreeMap::new(),
+            },
+        )
     }))
 }
 

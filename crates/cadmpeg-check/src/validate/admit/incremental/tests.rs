@@ -6,15 +6,12 @@ use cadmpeg_ir::{Annotations, CadIr};
 
 fn asset_candidate(index: usize) -> CadIr {
     let mut candidate = CadIr::empty();
-    candidate.model.assets.push(Asset {
-        id: format!("test:model:asset#{index:08}").try_into().unwrap(),
-        name: None,
-        media_type: None,
-        content: AssetContent::Embedded {
+    candidate.model.assets.push(Asset::new(
+        format!("test:model:asset#{index:08}").try_into().unwrap(),
+        AssetContent::Embedded {
             data: AssetData::new(vec![1]).unwrap(),
         },
-        native_ref: None,
-    });
+    ));
     candidate
 }
 
@@ -39,12 +36,10 @@ fn sourced_point(id: &str) -> cadmpeg_ir::topology::Point {
         cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)).unwrap(),
         None,
     );
-    point.source_object = Some(cadmpeg_ir::SourceObjectAssociation {
-        format: cadmpeg_ir::codec_id!("rhino"),
-        geometry_role: None,
-        object_id: cadmpeg_core::nonblank_literal!("synthetic"),
-        instance_path: Vec::new(),
-    });
+    point.source_object = Some(cadmpeg_ir::SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("rhino"),
+        cadmpeg_core::nonblank_literal!("synthetic"),
+    ));
     point
 }
 
@@ -78,11 +73,10 @@ fn shared_references_and_rejected_identities_keep_combined_admission_guarantees(
         candidate
             .geometry
             .vertices
-            .push(cadmpeg_ir::topology::Vertex {
-                id: id.try_into().unwrap(),
-                point: target.try_into().unwrap(),
-                tolerance: None,
-            });
+            .push(cadmpeg_ir::topology::Vertex::new(
+                id.try_into().unwrap(),
+                target.try_into().unwrap(),
+            ));
         let suffix = if target == point_id {
             "accepted"
         } else {
@@ -110,15 +104,13 @@ fn shared_references_and_rejected_identities_keep_combined_admission_guarantees(
                 body_id.clone(),
                 vec![shell_id],
             ));
-        candidate.geometry.bodies.push(cadmpeg_ir::topology::Body {
-            unstated: None,
-            id: body_id,
-            kind: cadmpeg_ir::topology::BodyKind::General,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-        });
+        candidate
+            .geometry
+            .bodies
+            .push(cadmpeg_ir::topology::Body::new(
+                body_id,
+                cadmpeg_ir::topology::BodyKind::General,
+            ));
         let before = session.document().clone();
         let result = session
             .try_admit_append(

@@ -80,19 +80,11 @@ fn pick(target: PickTarget) -> Picked {
 }
 
 fn named<O: MemberOrder>(picks: Vec<Picked>) -> Selection<O> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(picks).unwrap()),
-        native: None,
-    }
+    Selection::new(Anchor::Input, Picks::Named(Members::new(picks).unwrap()))
 }
 
 fn unread<O: MemberOrder>() -> Selection<O> {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(Anchor::Input, Picks::Unread)
 }
 
 fn entity(kind: NameKind, index: u32) -> Picked {
@@ -122,10 +114,7 @@ fn positive(value: f64) -> PositiveLength {
 }
 
 fn solid() -> SolidOutput {
-    SolidOutput {
-        body: None,
-        boolean: None,
-    }
+    SolidOutput::new()
 }
 
 fn with(operation: FeatureOperation) -> CadIr {
@@ -135,38 +124,16 @@ fn with(operation: FeatureOperation) -> CadIr {
 }
 
 fn extrude() -> Extrude {
-    Extrude {
-        profile: named(vec![sketch_pick()]),
-        loops: None,
-        direction: None,
-        origin: None,
-        span: None,
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: solid(),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }
+    Extrude::new(named(vec![sketch_pick()]), solid())
 }
 
 fn profile_sketch() -> Sketch {
-    Sketch {
-        loops: Vec::new(),
-        id: sketch_id("profile"),
-        owner: feature("extrude"),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    }
+    Sketch::new(
+        sketch_id("profile"),
+        feature("extrude"),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    )
 }
 
 fn extruding(change: impl FnOnce(&mut Extrude)) -> CadIr {
@@ -292,10 +259,8 @@ fn spans_have_distinct_ends_and_nonzero_amounts() {
 #[test]
 fn an_extrude_draft_states_an_angle_where_its_span_allows() {
     let draft = |start| ExtrudeDraft {
-        end: None,
         start,
-        neutral: None,
-        holes: None,
+        ..ExtrudeDraft::new()
     };
     assert_finding(
         &extruding(|e| e.draft = Some(draft(None))),
@@ -330,15 +295,7 @@ fn an_extrude_draft_states_an_angle_where_its_span_allows() {
 
 #[test]
 fn primitives_have_their_own_placement_and_admitted_literals() {
-    let primitive = |shape| {
-        FeatureOperation::Primitive(Box::new(Primitive {
-            shape,
-            placement: None,
-            output: solid(),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
-    };
+    let primitive = |shape| FeatureOperation::Primitive(Box::new(Primitive::new(shape, solid())));
     let prism = |sides| PrimitiveShape::Prism {
         sides: Some(Dimension::Literal(sides)),
         circumradius: Some(Dimension::Literal(positive(1.0))),
@@ -373,29 +330,7 @@ fn primitives_have_their_own_placement_and_admitted_literals() {
 
 #[test]
 fn a_loft_has_two_stations_and_no_lone_cross_section() {
-    let loft = Loft {
-        start: None,
-        sections: Vec::new(),
-        end: None,
-        cross: Vec::new(),
-        spine: None,
-        guides: Vec::new(),
-        correspondence: None,
-        shape: cadmpeg_ir::design::ops::swept::LoftShape {
-            style: None,
-            max_degree: None,
-            rebuild: None,
-            ruled: None,
-            closed: None,
-            relimit: None,
-            merge_tangent_faces: None,
-            smoothing: None,
-            section_law: None,
-        },
-        output: solid(),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    };
+    let loft = Loft::new(cadmpeg_ir::design::ops::swept::LoftShape::new(), solid());
     assert_finding(
         &with(FeatureOperation::Loft(Box::new(loft))),
         "design.loft-sections-point-ends-needs-least",
@@ -405,18 +340,10 @@ fn a_loft_has_two_stations_and_no_lone_cross_section() {
 fn fillet(sets: Vec<FilletSet>, transitions: Vec<Transition>) -> FeatureOperation {
     FeatureOperation::Fillet(Box::new(Fillet {
         sets,
-        controls: BlendControls {
-            corner_style: None,
-            corners: Vec::new(),
-            limits: Vec::new(),
-            keep: None,
+        ..Fillet::new(BlendControls {
             transitions,
-            overflow: None,
-            keep_features: None,
-            round_corners: None,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+            ..BlendControls::new()
+        })
     }))
 }
 
@@ -425,8 +352,7 @@ fn edge_set(size: Option<FilletSize>) -> FilletSet {
         edges: named(vec![entity(NameKind::Edge, 1)]),
         section: FilletSection {
             size,
-            profile: None,
-            weight: None,
+            ..FilletSection::new()
         },
         spine: None,
         hold: [None, None],
@@ -447,9 +373,8 @@ fn a_fillet_has_sets_and_transitions_that_fit_them() {
     );
     let blend = Transition {
         between: BTreeSet::from([0]),
-        at: None,
         kind: Some(TransitionKind::Blend),
-        native_options: BTreeMap::new(),
+        ..Transition::new()
     };
     assert_finding(
         &with(fillet(vec![edge_set(radius.clone())], vec![blend])),
@@ -457,14 +382,13 @@ fn a_fillet_has_sets_and_transitions_that_fit_them() {
     );
     let sphere = Transition {
         between: BTreeSet::from([0, 1]),
-        at: None,
         kind: Some(TransitionKind::CornerSphere {
             radius: None,
             lengths: vec![Some(Dimension::Literal(
                 cadmpeg_ir::scalar::NonNegativeLength::new(1.0).unwrap(),
             ))],
         }),
-        native_options: BTreeMap::new(),
+        ..Transition::new()
     };
     assert_finding(
         &with(fillet(
@@ -482,15 +406,11 @@ fn a_draft_anchors_its_two_sided_angles() {
         FeatureOperation::Draft(Box::new(Draft {
             sets: vec![DraftSet {
                 faces: Some(named(vec![entity(NameKind::Face, 1)])),
-                fixed: None,
                 angle: Some(angle),
+                ..DraftSet::new()
             }],
-            pull: None,
-            neutral: None,
-            parting: None,
             steps,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..Draft::new()
         }))
     };
     let two = DraftAngle::Two {
@@ -514,32 +434,10 @@ fn a_draft_anchors_its_two_sided_angles() {
 
 fn hole(head: Option<HoleHead>, series: bool) -> FeatureOperation {
     FeatureOperation::Hole(Box::new(Hole {
-        positions: HolePositions::Points {
-            points: named(vec![entity(NameKind::Vertex, 1)]),
-            centers: None,
-        },
-        start: None,
-        direction: None,
-        shape: HoleShape::Bore(Bore {
-            diameter: Some(Dimension::Literal(positive(5.0))),
-            head,
-            taper: None,
-            bottom: None,
-            near_chamfer: None,
-            neck_chamfer: None,
-            far_chamfer: None,
-        }),
-        extent: None,
-        standard: None,
         thread: Some(ThreadSpec {
-            standard: None,
             major_diameter: Some(Dimension::Literal(positive(6.0))),
             minor_diameter: Some(Dimension::Literal(positive(5.5))),
-            pitch_diameter: None,
-            pitch: None,
-            hand: None,
-            length: None,
-            modeled: None,
+            ..ThreadSpec::new()
         }),
         targets: Some(Targets::All),
         series: if series {
@@ -550,8 +448,17 @@ fn hole(head: Option<HoleHead>, series: bool) -> FeatureOperation {
         } else {
             Vec::new()
         },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Hole::new(
+            HolePositions::Points {
+                points: named(vec![entity(NameKind::Vertex, 1)]),
+                centers: None,
+            },
+            HoleShape::Bore(Bore {
+                diameter: Some(Dimension::Literal(positive(5.0))),
+                head,
+                ..Bore::new()
+            }),
+        )
     }))
 }
 
@@ -586,25 +493,21 @@ fn linear_stage(count: u32) -> CompositeStage {
 }
 
 fn linear_layout(sides: Option<RunSides<Length>>, count: u32) -> LinearLayout {
-    LinearLayout {
-        first: LinearRun {
-            direction: Construction {
-                resolved: Some(UnitVector3::X_AXIS),
-                ..unsolved_construction()
-            },
-            run: PatternRun {
-                spacing: Spacing::Pitch {
-                    count: Some(Dimension::Literal(count)),
-                    pitch: Some(Dimension::Literal(length(1.0))),
-                },
-                sides,
-                seed: None,
-                increments: Vec::new(),
-            },
+    LinearLayout::new(LinearRun {
+        direction: Construction {
+            resolved: Some(UnitVector3::X_AXIS),
+            ..unsolved_construction()
         },
-        second: None,
-        seed_only: None,
-    }
+        run: PatternRun {
+            spacing: Spacing::Pitch {
+                count: Some(Dimension::Literal(count)),
+                pitch: Some(Dimension::Literal(length(1.0))),
+            },
+            sides,
+            seed: None,
+            increments: Vec::new(),
+        },
+    })
 }
 
 fn pattern(layout: PatternLayout, overrides: Vec<InstanceOverride>) -> FeatureOperation {
@@ -616,16 +519,14 @@ fn pattern_of(
     layout: PatternLayout,
     overrides: Vec<InstanceOverride>,
 ) -> FeatureOperation {
-    FeatureOperation::Pattern(Box::new(Pattern {
-        seeds: PatternSeeds::Features {
+    FeatureOperation::Pattern(Box::new(Pattern::new(
+        PatternSeeds::Features {
             features: named(vec![pick(PickTarget::FeatureResult(feature(seed)))]),
             method: None,
         },
         layout,
-        instances: PatternInstances::Implicit(overrides),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+        PatternInstances::Implicit(overrides),
+    )))
 }
 
 fn skipped(index: Vec<i32>) -> InstanceOverride {
@@ -677,12 +578,8 @@ fn combine(
 ) -> Combine {
     Combine {
         target,
-        tools: named(vec![entity(NameKind::Body, 2)]),
         op: Some(op),
-        tools_after: None,
-        new_component: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Combine::new(named(vec![entity(NameKind::Body, 2)]))
     }
 }
 
@@ -714,14 +611,14 @@ fn a_combine_has_tools_apart_from_its_target() {
 fn a_transformation_has_steps_and_counts_of_one_or_more() {
     let transform = |steps, mode| {
         FeatureOperation::TransformBodies(Box::new(TransformBodies {
-            bodies: named(vec![entity(NameKind::Body, 1)]),
-            transformation: Transformation {
-                steps,
-                resolved: None,
-            },
             mode,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..TransformBodies::new(
+                named(vec![entity(NameKind::Body, 1)]),
+                Transformation {
+                    steps,
+                    ..Transformation::new()
+                },
+            )
         }))
     };
     assert_finding(
@@ -743,29 +640,15 @@ fn a_transformation_has_steps_and_counts_of_one_or_more() {
 fn a_knit_joins_two_elements_and_heals_with_a_tolerance() {
     let knit = |elements, healing| {
         FeatureOperation::Knit(Box::new(Knit {
-            elements,
-            tolerance: None,
-            simplify: None,
             healing,
-            federation: None,
-            output: SheetOutput {
-                solid: None,
-                boolean: None,
-            },
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..Knit::new(elements, SheetOutput::new())
         }))
     };
     assert_finding(
         &with(knit(named(vec![entity(NameKind::Face, 1)]), None)),
         "design.knit-elements-holds-fewer-two-picks",
     );
-    let healing = cadmpeg_ir::design::ops::surface::Healing {
-        objective: None,
-        tangency: None,
-        tangency_objective: None,
-        frozen: None,
-    };
+    let healing = cadmpeg_ir::design::ops::surface::Healing::new();
     assert_finding(
         &with(knit(unread(), Some(healing))),
         "design.knit-healing-occurs-without-tolerance",
@@ -775,12 +658,10 @@ fn a_knit_joins_two_elements_and_heals_with_a_tolerance() {
 #[test]
 fn a_mesh_combine_and_section_name_what_they_use() {
     let mesh = |kind| {
-        FeatureOperation::Mesh(Box::new(MeshFeature {
-            source: named(vec![entity(NameKind::Body, 1)]),
+        FeatureOperation::Mesh(Box::new(MeshFeature::new(
+            named(vec![entity(NameKind::Body, 1)]),
             kind,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+        )))
     };
     assert_finding(
         &with(mesh(MeshKind::Combine {
@@ -798,29 +679,15 @@ fn a_mesh_combine_and_section_name_what_they_use() {
 }
 
 fn bend() -> BendSpec {
-    BendSpec {
-        radius: None,
-        radius_side: None,
-        relief: None,
-    }
+    BendSpec::new()
 }
 
 fn sheet(kind: SheetMetalKind) -> FeatureOperation {
-    FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind,
-        allowance: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+    FeatureOperation::SheetMetal(Box::new(SheetMetal::new(kind)))
 }
 
 fn rule(key: &str, ratios: &[f64]) -> SheetMetalRule {
     SheetMetalRule {
-        id: id("sheet-metal-rule", key),
-        scope: id("definition", "part"),
-        name: None,
-        thickness: None,
-        bend: bend(),
         allowance: Some(BendAllowance::KFactorTable(KFactorTable {
             rows: ratios
                 .iter()
@@ -829,11 +696,13 @@ fn rule(key: &str, ratios: &[f64]) -> SheetMetalRule {
                     k_factor: Dimension::Literal(cadmpeg_ir::scalar::FiniteReal::new(0.4).unwrap()),
                 })
                 .collect(),
-            lookup: None,
+            ..KFactorTable::new()
         })),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+        ..SheetMetalRule::new(
+            id("sheet-metal-rule", key),
+            id("definition", "part"),
+            bend(),
+        )
     }
 }
 
@@ -858,18 +727,13 @@ fn sheet_metal_rules_are_unique_ordered_and_in_scope() {
 #[test]
 fn a_flange_states_one_width_per_edge() {
     let flange = Flange {
-        edges: named(vec![entity(NameKind::Edge, 1), entity(NameKind::Edge, 2)]),
-        height: None,
-        angle: None,
         width: Some(FlangeWidth::CenteredPerEdge(vec![Some(
             Dimension::Literal(positive(1.0)),
         )])),
-        bend: bend(),
-        rule: None,
-        height_datum: None,
-        position: None,
-        corner: None,
-        outline: None,
+        ..Flange::new(
+            named(vec![entity(NameKind::Edge, 1), entity(NameKind::Edge, 2)]),
+            bend(),
+        )
     };
     assert_finding(
         &with(sheet(SheetMetalKind::Flange(flange))),
@@ -905,8 +769,7 @@ fn a_place_set_lists_two_distinct_occurrences() {
     let set = |keys: &[&str]| {
         FeatureOperation::PlaceSet(Box::new(PlaceSet {
             occurrences: keys.iter().map(|key| id("occurrence", key)).collect(),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..PlaceSet::new()
         }))
     };
     let mut ir = with(set(&["a", "a"]));
@@ -921,14 +784,8 @@ fn a_place_set_lists_two_distinct_occurrences() {
 #[test]
 fn a_place_states_its_base_with_its_placement() {
     let place = Place {
-        occurrence: id("occurrence", "a"),
         placement: Some(unsolved_construction()),
-        scale: None,
-        base: None,
-        constraints: Vec::new(),
-        packaged: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Place::new(id("occurrence", "a"))
     };
     let mut ir = with(FeatureOperation::Place(Box::new(place)));
     own_occurrences(&mut ir, &["a"]);
@@ -944,17 +801,13 @@ fn a_place_scale_occurs_with_a_placement_and_in_the_placed_axes() {
     let place = |placement: bool, frame: bool| {
         let placement = placement.then(unsolved_construction);
         let mut ir = with(FeatureOperation::Place(Box::new(Place {
-            occurrence: id("occurrence", "a"),
             base: placement.as_ref().map(|_| PlacementBase::Parent),
             placement,
             scale: Some(ScaleFactors::PerAxis {
                 factors: factors.clone(),
                 frame: frame.then(|| Box::new(unsolved_construction())),
             }),
-            constraints: Vec::new(),
-            packaged: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..Place::new(id("occurrence", "a"))
         })));
         own_occurrences(&mut ir, &["a"]);
         ir
@@ -979,25 +832,14 @@ fn a_place_scale_occurs_with_a_placement_and_in_the_placed_axes() {
 
 fn joint(kind: JointKind) -> FeatureOperation {
     let frame = || JointConnector::Frame(unsolved_construction());
-    FeatureOperation::Joint(Box::new(Joint {
-        connectors: [frame(), frame()],
-        kind,
-        alignment: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+    FeatureOperation::Joint(Box::new(Joint::new([frame(), frame()], kind)))
 }
 
 fn motion(motion: JointMotion, limits: Vec<AxisLimits>) -> JointKind {
     JointKind::Motion {
         motion,
         axes: None,
-        offset: JointOffset {
-            x: None,
-            y: None,
-            z: None,
-            angle: None,
-        },
+        offset: JointOffset::new(),
         limits,
         drives: Vec::new(),
     }
@@ -1018,6 +860,7 @@ fn a_motion_joint_limits_the_freedoms_it_leaves() {
         limits: Some(Bounds {
             min: Some(Dimension::Literal(length(2.0))),
             max: Some(Dimension::Literal(length(1.0))),
+            ..Bounds::new()
         }),
         rest: None,
     };
@@ -1045,25 +888,19 @@ fn component_instances_hold_one_occurrence_per_seed() {
         component
     };
     let pattern = ComponentPattern {
-        seeds: named(vec![component()]),
-        layout: linear(None, 3),
         instances: vec![ComponentInstance {
-            index: InstanceIndex(vec![1]),
             occurrences: vec![id("occurrence", "a"), id("occurrence", "b")],
+            ..ComponentInstance::new(InstanceIndex(vec![1]))
         }],
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..ComponentPattern::new(named(vec![component()]), linear(None, 3))
     };
     let mut ir = with(FeatureOperation::ComponentPattern(Box::new(pattern)));
     own_occurrences(&mut ir, &["a", "b"]);
     assert_finding(&ir, "design.componentinstance-lists-occurrences-seeds");
-    let mirror = MirrorComponents {
-        seeds: named(vec![entity(NameKind::Body, 1)]),
-        plane: unsolved_construction(),
-        results: Vec::new(),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    };
+    let mirror = MirrorComponents::new(
+        named(vec![entity(NameKind::Body, 1)]),
+        unsolved_construction(),
+    );
     let ir = with(FeatureOperation::MirrorComponents(Box::new(mirror)));
     assert_finding(&ir, "design.picks-picks-only-component-targets");
     assert_finding(&ir, "design.mirrorcomponents-results-other-one-result-per");
@@ -1080,14 +917,8 @@ fn a_new_component_is_created_once() {
     });
     let mut ir = with(FeatureOperation::Combine(Box::new(creating)));
     let mirror = MirrorComponents {
-        seeds: named(Vec::new()),
-        plane: unsolved_construction(),
-        results: vec![MirrorResult {
-            occurrence: id("occurrence", "a"),
-            orientation: None,
-        }],
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        results: vec![MirrorResult::new(id("occurrence", "a"))],
+        ..MirrorComponents::new(named(Vec::new()), unsolved_construction())
     };
     ir.design.features[1].definition.operation =
         FeatureOperation::MirrorComponents(Box::new(mirror));
@@ -1147,16 +978,12 @@ fn sketch_entity(
     roles: Vec<EntityRole<Planar>>,
 ) -> SketchEntity<Planar> {
     SketchEntity {
-        id: id::<SketchEntityId>("sketch-entity", key),
-        sketch: sketch_id("profile"),
-        definition: EntityDefinition::Free(curve),
         roles,
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+        ..SketchEntity::new(
+            id::<SketchEntityId>("sketch-entity", key),
+            sketch_id("profile"),
+            EntityDefinition::Free(curve),
+        )
     }
 }
 
@@ -1168,16 +995,11 @@ fn role(of: &str, role: DefiningRole) -> EntityRole<Planar> {
 }
 
 fn constraint(key: &str, relation: SketchRelation<Planar>) -> SketchConstraint<Planar> {
-    SketchConstraint {
-        id: id::<SketchConstraintId>("sketch-constraint", key),
-        sketch: sketch_id("profile"),
+    SketchConstraint::new(
+        id::<SketchConstraintId>("sketch-constraint", key),
+        sketch_id("profile"),
         relation,
-        name: None,
-        active: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    }
+    )
 }
 
 fn operand(key: &str) -> Operand<Planar> {
@@ -1289,6 +1111,7 @@ fn a_profile_region_has_boundaries_of_curves() {
             "start",
         ))],
         holes: vec![Vec::new()],
+        ..cadmpeg_ir::design::selection::SketchRegion::new()
     };
     let mut picking = extrude();
     picking.profile = named(vec![pick(PickTarget::SketchRegion {
@@ -1302,38 +1125,26 @@ fn a_profile_region_has_boundaries_of_curves() {
 
 fn sweep(extent: PathExtent) -> FeatureOperation {
     FeatureOperation::Sweep(Box::new(Sweep {
-        section: SweepSection::Profile(unread()),
-        path: unread(),
-        controls: SweepControls {
-            orientation: None,
-            twist: None,
-            scaling: None,
-        },
-        guides: Vec::new(),
         extent: Some(extent),
-        placement: None,
-        limits: SpineLimits {
-            start: None,
-            end: None,
-        },
-        transition: None,
-        output: solid(),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Sweep::new(
+            SweepSection::Profile(unread()),
+            unread(),
+            SweepControls::new(),
+            SpineLimits::new(),
+            solid(),
+        )
     }))
 }
 
 #[test]
 fn an_unstated_path_extent_fraction_is_not_zero() {
-    let unstated = PathExtent {
-        along: None,
-        against: None,
-    };
+    let unstated = PathExtent::new();
     assert_no_finding(&with(sweep(unstated)), "design.bounded-value");
     let zero = || Some(Dimension::Literal(Fraction::new(0.0).unwrap()));
     let literal = PathExtent {
         along: zero(),
         against: zero(),
+        ..PathExtent::new()
     };
     assert_finding(&with(sweep(literal)), "design.bounded-value");
 }
@@ -1461,21 +1272,20 @@ fn a_louver_open_edge_is_a_curve_of_its_profile_sketch() {
 #[test]
 fn a_helix_start_circle_picks_a_circle_or_arc() {
     let helical = |key| {
-        FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
-            section: HelicalSection::Profile(unread()),
-            helix: Helix {
-                placement: unsolved_construction(),
+        FeatureOperation::HelicalSweep(Box::new(HelicalSweep::new(
+            HelicalSection::Profile(unread()),
+            Helix {
                 start: Some(HelixStart::Circle(named(vec![sketch_entity_pick(key)]))),
-                shape: HelixShape::Helix {
-                    law: None,
-                    taper: None,
-                },
-                hand: None,
+                ..Helix::new(
+                    unsolved_construction(),
+                    HelixShape::Helix {
+                        law: None,
+                        taper: None,
+                    },
+                )
             },
-            output: solid(),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+            solid(),
+        )))
     };
     let mut ir = sketched_with_circle();
     ir.design.features[1].definition.operation = helical("line");
@@ -1508,12 +1318,9 @@ fn hole_points_pick_points_or_sketches() {
     assert_no_finding(&ir, "design.holepositions-points-picks-sketch-entity-datum");
     assert_no_finding(&ir, "design.holepositions-points-and-placed-disagree");
     let mut plane = cadmpeg_ir::test_support::design::unresolved("plane", OperationFamily::Datum);
-    plane.definition.operation = FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Plane(unsolved_construction()),
-        link: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
+    plane.definition.operation = FeatureOperation::Datum(Box::new(Datum::new(
+        DatumElement::Plane(unsolved_construction()),
+    )));
     ir.design.features.push(plane);
     ir.design.features[1].definition.operation = at(pick(PickTarget::Datum {
         feature: feature("plane"),
@@ -1573,6 +1380,7 @@ fn in_context(operation: FeatureOperation, participants: SetSelection) -> CadIr 
     let mut ir = with(operation);
     ir.design.features[0].definition.assembly = Some(AssemblyContext {
         participants: BTreeMap::from([(Some(ContextEffect::Instances), participants)]),
+        ..AssemblyContext::new()
     });
     ir
 }
@@ -1582,19 +1390,15 @@ fn in_assembly(operation: FeatureOperation) -> CadIr {
 }
 
 fn split_by_tools(targets: Option<SetSelection>) -> FeatureOperation {
-    FeatureOperation::Split(Box::new(Split {
-        mode: SplitMode::ByTools {
-            targets,
-            tools: SplitTool::Geometry {
-                tools: named(vec![entity(NameKind::Face, 2)]),
-                extend: None,
-            },
-            method: None,
-            kept: None,
+    FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+        targets,
+        tools: SplitTool::Geometry {
+            tools: named(vec![entity(NameKind::Face, 2)]),
+            extend: None,
         },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+        method: None,
+        kept: None,
+    })))
 }
 
 #[test]
@@ -1612,18 +1416,16 @@ fn a_by_tools_split_states_targets_exactly_where_its_definition_states_no_assemb
 
 fn participant(key: &str) -> Picked {
     let mut component = pick(PickTarget::Component);
-    component.context = Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(id("occurrence", key)),
-        configuration: None,
-    }])));
+    component.context = Some(PickContext::Occurrence(OccurrencePath(vec![
+        PathStep::new(StepRef::Occurrence(id("occurrence", key))),
+    ])));
     component
 }
 
 fn affected(seeds: Vec<Picked>, propagation: Option<Propagation>) -> RuleTerm<Unordered> {
     RuleTerm {
-        rule: SelectionRule::Affected,
-        seeds: Members::new(seeds).unwrap(),
         propagation,
+        ..RuleTerm::new(SelectionRule::Affected, Members::new(seeds).unwrap())
     }
 }
 
@@ -1632,15 +1434,14 @@ fn rule_selection(
     excluded: Vec<RuleTerm<Unordered>>,
     resolved: Option<Vec<Picked>>,
 ) -> SetSelection {
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Rule {
+    Selection::new(
+        Anchor::Input,
+        Picks::Rule {
             terms,
             excluded,
             resolved: resolved.map(|picks| Members::new(picks).unwrap()),
         },
-        native: None,
-    }
+    )
 }
 
 fn cut() -> FeatureOperation {
@@ -1651,6 +1452,7 @@ fn with_participants(entries: Vec<(Option<ContextEffect>, SetSelection)>) -> Cad
     let mut ir = with(cut());
     ir.design.features[0].definition.assembly = Some(AssemblyContext {
         participants: entries.into_iter().collect(),
+        ..AssemblyContext::new()
     });
     ir
 }
@@ -1769,11 +1571,10 @@ fn an_affected_term_is_a_seedless_unpropagated_term_of_one_participant_selection
         ]),
         "design.more-one-selection-assembly-context-holds",
     );
-    let explicit = RuleTerm {
-        rule: SelectionRule::Explicit,
-        seeds: Members::new(vec![participant("a")]).unwrap(),
-        propagation: None,
-    };
+    let explicit = RuleTerm::new(
+        SelectionRule::Explicit,
+        Members::new(vec![participant("a")]).unwrap(),
+    );
     assert_finding(
         &with_participants(vec![(
             instances(),
@@ -1811,27 +1612,17 @@ fn an_assembly_feature_makes_no_new_body() {
 #[test]
 fn an_assembly_feature_runs_no_operation_that_states_its_bodies() {
     let excluded = "design.definition-states-assembly-operation-assembly-feature";
-    let place_set = FeatureOperation::PlaceSet(Box::new(PlaceSet {
-        occurrences: Vec::new(),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
+    let place_set = FeatureOperation::PlaceSet(Box::new(PlaceSet::new()));
     assert_finding(&in_assembly(place_set), excluded);
-    let delete = FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-        bodies: named(vec![entity(NameKind::Body, 1)]),
-        retain: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
+    let delete = FeatureOperation::DeleteBodies(Box::new(DeleteBodies::new(named(vec![entity(
+        NameKind::Body,
+        1,
+    )]))));
     assert_finding(&in_assembly(delete), excluded);
-    let mutual = FeatureOperation::Split(Box::new(Split {
-        mode: SplitMode::Mutual {
-            elements: named(vec![entity(NameKind::Body, 1), entity(NameKind::Body, 2)]),
-            kept: None,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
+    let mutual = FeatureOperation::Split(Box::new(Split::new(SplitMode::Mutual {
+        elements: named(vec![entity(NameKind::Body, 1), entity(NameKind::Body, 2)]),
+        kept: None,
+    })));
     assert_finding(&in_assembly(mutual), excluded);
     let knit = FeatureOperation::unresolved(OperationFamily::Knit);
     assert_finding(&in_assembly(knit), excluded);
@@ -1844,19 +1635,15 @@ fn an_assembly_feature_runs_no_operation_that_states_its_bodies() {
 #[test]
 fn a_silhouette_split_states_no_method_and_keeps_all_or_native() {
     let silhouette = |method, kept| {
-        FeatureOperation::Split(Box::new(Split {
-            mode: SplitMode::ByTools {
-                targets: Some(named(vec![entity(NameKind::Body, 1)])),
-                tools: SplitTool::Silhouette(Box::new(Construction {
-                    resolved: Some(UnitVector3::Z_AXIS),
-                    ..unsolved_construction()
-                })),
-                method,
-                kept,
-            },
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+        FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+            targets: Some(named(vec![entity(NameKind::Body, 1)])),
+            tools: SplitTool::Silhouette(Box::new(Construction {
+                resolved: Some(UnitVector3::Z_AXIS),
+                ..unsolved_construction()
+            })),
+            method,
+            kept,
+        })))
     };
     let all = || {
         Some(Kept::All {
@@ -1899,12 +1686,7 @@ fn a_tapped_series_stage_states_no_standard() {
         hole.series[0].hole = StageHole::Stated {
             shape: Box::new(tapped.shape),
             extent: None,
-            standard: Some(StandardSize {
-                standard: NonBlankString::new("ISO").unwrap(),
-                kind: None,
-                size: None,
-                class: None,
-            }),
+            standard: Some(StandardSize::new(NonBlankString::new("ISO").unwrap())),
             thread: tapped.thread.map(Box::new),
         };
     }

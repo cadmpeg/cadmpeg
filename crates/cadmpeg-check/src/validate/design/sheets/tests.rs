@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The sheet-metal state rules on the fixture's timeline.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_ir::test_support::design::id;
 
@@ -44,42 +44,29 @@ fn selection<O: cadmpeg_ir::design::selection::MemberOrder>(index: u32) -> Selec
         resolved: None,
         resolution: None,
     };
-    Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(vec![pick]).unwrap()),
-        native: None,
-    }
+    Selection::new(
+        Anchor::Current,
+        Picks::Named(Members::new(vec![pick]).unwrap()),
+    )
 }
 
 fn sheet(kind: SheetMetalKind) -> FeatureOperation {
-    FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind,
-        allowance: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+    FeatureOperation::SheetMetal(Box::new(SheetMetal::new(kind)))
 }
 
 fn cutting() -> FeatureOperation {
     FeatureOperation::Extrude(Box::new(Extrude {
-        profile: selection(0),
-        loops: None,
-        direction: None,
-        origin: None,
-        span: None,
-        draft: None,
-        fit: None,
-        outside: None,
         sheet_cut: Some(SheetCutNormal::Defining),
-        output: SolidOutput {
-            body: None,
-            boolean: Some(Boolean::Apply {
-                op: BooleanOp::Cut,
-                targets: None,
-            }),
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Extrude::new(
+            selection(0),
+            SolidOutput {
+                boolean: Some(Boolean::Apply {
+                    op: BooleanOp::Cut,
+                    targets: None,
+                }),
+                ..SolidOutput::new()
+            },
+        )
     }))
 }
 
@@ -194,8 +181,8 @@ fn in_large(ir: &mut CadIr, key: &str, operation: FeatureOperation) {
     large.overrides.features.insert(
         feature,
         FeatureStateOverride {
-            suppressed: None,
             definition: Some(definition),
+            ..FeatureStateOverride::new()
         },
     );
 }
@@ -255,7 +242,7 @@ fn suppressed_in_large(ir: &mut CadIr, key: &str, suppressed: bool) {
         cadmpeg_ir::test_support::design::feature(key),
         FeatureStateOverride {
             suppressed: Some(suppressed),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
 }
@@ -294,8 +281,8 @@ fn an_arrangement_overriding_a_definition_is_read_over_each_configuration() {
     arrangement.overrides.features.insert(
         cadmpeg_ir::test_support::design::feature("second"),
         FeatureStateOverride {
-            suppressed: None,
             definition: Some(definition),
+            ..FeatureStateOverride::new()
         },
     );
     ir.design.arrangements.push(arrangement);
@@ -325,7 +312,7 @@ fn an_arrangement_suppression_takes_precedence_over_its_configuration() {
         cadmpeg_ir::test_support::design::feature("first"),
         FeatureStateOverride {
             suppressed: Some(false),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
     ir.design.arrangements.push(arrangement);
@@ -378,14 +365,11 @@ fn delete_extrude(retain: Retention, resolved: Option<Vec<EntityRef>>) -> Featur
         resolution: None,
     };
     FeatureOperation::DeleteBodies(Box::new(DeleteBodies {
-        bodies: Selection {
-            at: Anchor::Current,
-            picks: Picks::Named(Members::new(vec![pick]).unwrap()),
-            native: None,
-        },
         retain: Some(retain),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..DeleteBodies::new(Selection::new(
+            Anchor::Current,
+            Picks::Named(Members::new(vec![pick]).unwrap()),
+        ))
     }))
 }
 
@@ -455,11 +439,7 @@ fn a_reversal_before_a_delete_keeps_no_sheet() {
         );
         ir
     };
-    let reversal = FeatureOperation::ReverseBodies(Box::new(ReverseBodies {
-        bodies: selection(0),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
+    let reversal = FeatureOperation::ReverseBodies(Box::new(ReverseBodies::new(selection(0))));
     assert_eq!(ruled(&cut_after(reversal), rule), 1);
     assert_eq!(
         ruled(&cut_after(FeatureOperation::MaterialRemoval), rule),

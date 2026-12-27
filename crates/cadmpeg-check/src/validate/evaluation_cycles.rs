@@ -119,17 +119,17 @@ pub(super) fn check_evaluation_cycles<'ir>(
     let dependent = curves.chain(surfaces).filter(|(_, on)| !on.is_empty());
     for cycle in keyed_cycles(dependent).sets {
         findings.push(Finding {
-            rule: cadmpeg_ir::rule_name!(
-                "evaluation_cycles.malformed-curve-surface-reference-cycle"
-            ),
             related: cycle[1..].iter().map(|&id| id.to_owned()).collect(),
-            check: Check::ReferentialIntegrity,
-            severity: Severity::Error,
-            message: format!(
-                "malformed curve/surface reference cycle: {}",
-                cycle.join(", ")
-            ),
             entity: Some(cycle[0].to_owned()),
+            ..Finding::new(
+                Check::ReferentialIntegrity,
+                cadmpeg_ir::rule_name!("evaluation_cycles.malformed-curve-surface-reference-cycle"),
+                Severity::Error,
+                format!(
+                    "malformed curve/surface reference cycle: {}",
+                    cycle.join(", ")
+                ),
+            )
         });
     }
 }

@@ -2,8 +2,6 @@
 //! `Tool(f)` names a feature that has a tool body in the evaluation's
 //! configuration (§5.4).
 
-use std::collections::BTreeMap;
-
 use crate::validate::design::fixture::{assert_finding, design_findings};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::Extrude;
@@ -16,27 +14,13 @@ use cadmpeg_ir::test_support::design::{document, feature};
 fn tool_of_extrude(boolean: Option<Boolean>) -> CadIr {
     let mut ir = document();
     ir.design.evaluations[1].of = Evaluated::Tool(feature("extrude"));
-    ir.design.features[0].definition.operation = FeatureOperation::Extrude(Box::new(Extrude {
-        profile: Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        },
-        loops: None,
-        direction: None,
-        origin: None,
-        span: None,
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: None,
+    ir.design.features[0].definition.operation = FeatureOperation::Extrude(Box::new(Extrude::new(
+        Selection::new(Anchor::Input, Picks::Unread),
+        SolidOutput {
             boolean,
+            ..SolidOutput::new()
         },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
+    )));
     ir
 }
 

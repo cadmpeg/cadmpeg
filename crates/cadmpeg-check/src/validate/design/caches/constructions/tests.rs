@@ -50,14 +50,14 @@ fn input(
         role: Some(InputRole { subject, relation }),
         reference,
         value,
-        reversed: None,
+        ..ConstructionInput::new()
     }
 }
 
 fn principal(entity: PrincipalEntity) -> InputReference {
-    InputReference::Picks(Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(
+    InputReference::Picks(Selection::new(
+        Anchor::Input,
+        Picks::Named(
             Members::new(vec![Picked {
                 target: PickTarget::Principal {
                     entity,
@@ -72,8 +72,7 @@ fn principal(entity: PrincipalEntity) -> InputReference {
             }])
             .unwrap(),
         ),
-        native: None,
-    })
+    ))
 }
 
 fn plane_at(z: f64, normal: [f64; 3]) -> PlaneValue {
@@ -87,12 +86,8 @@ fn plane_at(z: f64, normal: [f64; 3]) -> PlaneValue {
 fn datum(element: DatumElement) -> CadIr {
     let mut ir = document();
     ir.tolerances.linear = PositiveLength::new(LINEAR).unwrap();
-    ir.design.features[0].definition.operation = FeatureOperation::Datum(Box::new(Datum {
-        element,
-        link: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
+    ir.design.features[0].definition.operation =
+        FeatureOperation::Datum(Box::new(Datum::new(element)));
     ir
 }
 
@@ -234,8 +229,8 @@ fn a_resolved_in_value_reads_its_configuration() {
         large.overrides.parameters.insert(
             id("parameter", "offset"),
             ParameterOverride {
-                expression: None,
                 value: Some(ParameterValue::Number(FiniteReal::new(7.0).unwrap())),
+                ..ParameterOverride::new()
             },
         );
         ir

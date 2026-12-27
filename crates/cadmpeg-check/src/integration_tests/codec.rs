@@ -107,14 +107,13 @@ fn add_procedural_surface(
         ProceduralSurfaceDefinition::Taper(taper),
         None,
     ));
-    ir.geometry.surfaces.push(Surface {
-        id: SurfaceId::mint(format!("test:model:surface#{key}")).unwrap(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        SurfaceId::mint(format!("test:model:surface#{key}")).unwrap(),
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-        source_object: None,
-    });
+    ));
 }
 
 fn assert_resolves(result: &DecodeResult) {

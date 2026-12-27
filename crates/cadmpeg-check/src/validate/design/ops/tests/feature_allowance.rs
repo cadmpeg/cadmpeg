@@ -7,30 +7,23 @@ use cadmpeg_ir::design::ops::sheet_metal::CornerSeamForm;
 
 fn flange(edges: &[u32], corner: Option<CornerSeamForm>) -> SheetMetalKind {
     SheetMetalKind::Flange(Flange {
-        edges: named(
-            edges
-                .iter()
-                .map(|&index| entity(NameKind::Edge, index))
-                .collect(),
-        ),
-        height: None,
-        angle: None,
-        width: None,
-        bend: bend(),
-        rule: None,
-        height_datum: None,
-        position: None,
         corner,
-        outline: None,
+        ..Flange::new(
+            named(
+                edges
+                    .iter()
+                    .map(|&index| entity(NameKind::Edge, index))
+                    .collect(),
+            ),
+            bend(),
+        )
     })
 }
 
 fn stating(kind: SheetMetalKind, allowance: BendAllowance) -> CadIr {
     with(FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind,
         allowance: Some(allowance),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..SheetMetal::new(kind)
     })))
 }
 
@@ -75,10 +68,7 @@ fn a_feature_without_a_bend_states_no_allowance() {
 
 #[test]
 fn the_table_of_a_feature_allowance_is_checked() {
-    let empty = BendAllowance::KFactorTable(KFactorTable {
-        rows: Vec::new(),
-        lookup: None,
-    });
+    let empty = BendAllowance::KFactorTable(KFactorTable::new());
     assert_finding(
         &stating(flange(&[1], None), empty),
         "design.kfactortable-empty-ratios-do-not-increase",

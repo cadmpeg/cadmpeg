@@ -56,8 +56,8 @@ fn overridden_from(base: FeatureDefinition, definition: FeatureDefinition) -> Ca
     ir.design.configurations[1].overrides.features.insert(
         feature("extrude"),
         FeatureStateOverride {
-            suppressed: None,
             definition: Some(definition),
+            ..FeatureStateOverride::new()
         },
     );
     ir

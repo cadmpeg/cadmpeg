@@ -7,15 +7,11 @@ use crate::edit::Editor;
 
 fn point_datum(key: u32) -> Feature {
     let point = |x: f64| FinitePoint3::from_coordinates(real(x), real(0.0), real(0.0));
-    let unread = Selection {
-        at: Anchor::Current,
-        picks: Picks::Unread,
-        native: None,
-    };
+    let unread = Selection::new(Anchor::Current, Picks::Unread);
     operation(
         key,
-        FeatureOperation::Datum(Box::new(Datum {
-            element: DatumElement::Points(vec![Construction {
+        FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Points(vec![
+            Construction {
                 inputs: vec![ConstructionInput {
                     role: Some(InputRole {
                         subject: Subject::Whole,
@@ -24,19 +20,15 @@ fn point_datum(key: u32) -> Feature {
                     reference: Some(cadmpeg_ir::design::construction::InputReference::Picks(
                         unread,
                     )),
-                    value: None,
-                    reversed: None,
+                    ..ConstructionInput::new()
                 }],
                 after: Vec::new(),
                 solution: None,
                 mode: None,
                 resolved: Some(point(1.0)),
                 resolved_in: BTreeMap::from([(configuration(2), point(2.0))]),
-            }]),
-            link: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-        })),
+            },
+        ])))),
     )
 }
 
@@ -46,8 +38,8 @@ fn switching_exchanges_the_constructions_of_feature_overrides() {
     document.design.features[0] = point_datum(1);
     document.design.spreadsheets.clear();
     let state = FeatureStateOverride {
-        suppressed: None,
         definition: Some(document.design.features[0].definition.clone()),
+        ..FeatureStateOverride::new()
     };
     document.design.configurations[1].overrides.features =
         BTreeMap::from([(feature(1), state.clone())]);

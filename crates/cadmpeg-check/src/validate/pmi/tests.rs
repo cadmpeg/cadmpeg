@@ -369,12 +369,11 @@ fn a_dimension_fit_designation_is_capital_letters_and_a_grade() {
         PmiDimensionKind::Diameter,
         None,
         Some(Tolerance::Fit {
-            fit: LimitsAndFits {
-                form_variance: cadmpeg_core::text::NonBlankString::new("h").unwrap(),
-                zone: FitZone::Shaft,
-                grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
-                source: None,
-            },
+            fit: LimitsAndFits::new(
+                cadmpeg_core::text::NonBlankString::new("h").unwrap(),
+                FitZone::Shaft,
+                cadmpeg_core::text::NonBlankString::new("7").unwrap(),
+            ),
             mate: None,
             deviations: None,
         }),
@@ -518,7 +517,7 @@ fn uniform_linear() -> cadmpeg_ir::products::GeneralTolerance {
         linear: Some(cadmpeg_ir::products::LinearGeneral::Uniform(deviations(
             -0.1, 0.1,
         ))),
-        angular: None,
+        ..cadmpeg_ir::products::GeneralTolerance::new()
     }
 }
 
@@ -548,7 +547,7 @@ fn a_general_dimension_takes_its_contexts_rule() {
             linear: Some(cadmpeg_ir::products::LinearGeneral::Iso2768(
                 cadmpeg_ir::products::LinearGeneralClass::Fine,
             )),
-            angular: None,
+            ..cadmpeg_ir::products::GeneralTolerance::new()
         },
     );
     assert_errors(
@@ -698,11 +697,9 @@ fn point(x: f64, y: f64) -> FiniteVector<2> {
 
 fn display(anchors: Vec<FiniteVector<2>>, negated: Option<bool>) -> PresentationForm {
     PresentationForm::Dimension(DimensionDisplay {
-        number_format: None,
         negated,
-        line_directions: None,
         anchors,
-        line_at: None,
+        ..DimensionDisplay::new()
     })
 }
 
@@ -769,13 +766,14 @@ fn a_view_element_names_a_view_and_states_no_instance() {
         panic!("view");
     };
     curves.curves.push(cadmpeg_ir::drawings::DrawingCurve {
-        geometry: cadmpeg_ir::drawings::DrawingCurveGeometry::Line {
-            start: point(0.0, 0.0),
-            end: point(1.0, 0.0),
-        },
         visibility: Some(cadmpeg_ir::drawings::CurveVisibility::Visible),
-        displayed: None,
         source: Some(cadmpeg_ir::drawings::CurveSource::Cosmetic),
+        ..cadmpeg_ir::drawings::DrawingCurve::new(
+            cadmpeg_ir::drawings::DrawingCurveGeometry::Line {
+                start: point(0.0, 0.0),
+                end: point(1.0, 0.0),
+            },
+        )
     });
     ir.model.drawings[0] = view;
     assert_no_pmi_errors(&mut ir);
@@ -957,14 +955,11 @@ fn negated_or_line_directions_are_refused_on_an_angular_dimension() {
         vec![semantic],
     );
     presentation.form = Some(PresentationForm::Dimension(DimensionDisplay {
-        number_format: None,
-        negated: None,
         line_directions: Some(cadmpeg_ir::pmi::display::LineDirections {
             dimension_line: cadmpeg_ir::scalar::Angle::new(0.0).expect("finite angle"),
             extension_lines: cadmpeg_ir::scalar::Angle::new(1.0).expect("finite angle"),
         }),
-        anchors: Vec::new(),
-        line_at: None,
+        ..DimensionDisplay::new()
     }));
     ir.model.pmi.push(PmiAnnotation::new(
         pmi_id("show"),
@@ -1165,10 +1160,8 @@ fn an_annotation_target_is_a_dimension_that_a_geometric_tolerance_tolerances() {
 
 fn projection(end: Vec<InstanceTarget<PmiTarget>>) -> ToleranceProjection {
     ToleranceProjection {
-        boundaries: Vec::new(),
         end,
-        length: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("positive"),
-        offset: None,
+        ..ToleranceProjection::new(cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("positive"))
     }
 }
 
@@ -1190,8 +1183,8 @@ fn tolerance(
         maximum_upper: None,
         composite_of: None,
         zones: vec![ToleranceZone {
-            form: ToleranceZoneForm::Spherical,
             projections,
+            ..ToleranceZone::new(ToleranceZoneForm::Spherical)
         }],
     };
     PmiAnnotation::new(pmi_id(key), targets, definition)
@@ -1345,7 +1338,12 @@ fn a_datum_target_names_a_datum_and_is_placed_rigidly_in_one_definition() {
     scaled[0][0] = 2.0;
     let scaled = cadmpeg_ir::transform::Transform::affine(scaled);
     let rigid = Some(cadmpeg_ir::transform::Transform::identity());
-    let moves = |direction| Some(Movable { direction });
+    let moves = |direction| {
+        Some(Movable {
+            direction,
+            ..Movable::new()
+        })
+    };
     let up = cadmpeg_ir::units::NonzeroVector::new([0.0, 0.0, 1.0]);
     assert_no_pmi_errors(&mut target(Some("datum"), rigid, moves(up), true, 2));
     assert_no_pmi_errors(&mut target(None, rigid, moves(up), false, 1));

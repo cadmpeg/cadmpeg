@@ -40,11 +40,10 @@ fn named_by_prototype(instance: bool) -> CadIr {
         ir.model.product_definitions[0]
             .instance_bodies
             .push(InstanceBodies {
-                occurrence: OccurrencePath(vec![PathStep {
-                    occurrence: StepRef::Occurrence(occurrence),
-                    configuration: None,
-                }]),
                 bodies: vec![body],
+                ..InstanceBodies::new(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+                    occurrence,
+                ))]))
             });
     }
     ir.design.scopes.push(DesignScope {
@@ -78,7 +77,7 @@ fn named_by_prototype(instance: bool) -> CadIr {
         EntityRef::Face(ir.geometry.faces[0].id.clone()),
         NameEntry {
             name: Some(name),
-            native: None,
+            ..NameEntry::new()
         },
     )]));
     ir
@@ -116,12 +115,9 @@ fn flat_pattern(position: Position) -> CadIr {
         native: None,
     };
     ir.design.features[1].definition.operation =
-        FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::FlatPattern { fixed: Some(fixed) },
-            allowance: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }));
+        FeatureOperation::SheetMetal(Box::new(SheetMetal::new(SheetMetalKind::FlatPattern {
+            fixed: Some(fixed),
+        })));
     let name: TopoName = json::from_value(cadmpeg_core::json!({
         "kind": "generated",
         "value": {"kind": "face", "feature": feature("extrude")},
@@ -131,7 +127,7 @@ fn flat_pattern(position: Position) -> CadIr {
         EntityRef::Face(ir.geometry.faces[0].id.clone()),
         NameEntry {
             name: Some(name),
-            native: None,
+            ..NameEntry::new()
         },
     )]));
     ir

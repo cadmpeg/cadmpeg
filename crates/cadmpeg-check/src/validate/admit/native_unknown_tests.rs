@@ -24,8 +24,8 @@ fn native_unknown_admission_matches_product_projection_without_mutation() {
         &ctx,
         "rhino",
         &[NativeUnknownRecord {
-            id: old_id.try_into().unwrap(),
             links: vec!["test:model:missing#old".try_into().unwrap()],
+            ..NativeUnknownRecord::new(old_id.try_into().unwrap())
         }],
     )
     .unwrap();

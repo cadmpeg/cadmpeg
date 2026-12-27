@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The members of a fillet's transitions.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_ir::test_support::design::{id, parameter};
 
@@ -26,12 +26,11 @@ fn swept(radii: Vec<Dimension<PositiveLength>>) -> CadIr {
         .collect();
     let transition = Transition {
         between,
-        at: None,
         kind: Some(TransitionKind::SweptAround {
             radius: None,
             against: None,
         }),
-        native_options: BTreeMap::new(),
+        ..Transition::new()
     };
     with(fillet(sets, vec![transition]))
 }
@@ -53,12 +52,11 @@ fn a_swept_around_of_three_members_has_one_largest_piece() {
             .collect();
         let transition = Transition {
             between: BTreeSet::from([0, 1, 2]),
-            at: None,
             kind: Some(TransitionKind::SweptAround {
                 radius: None,
                 against: None,
             }),
-            native_options: BTreeMap::new(),
+            ..Transition::new()
         };
         with(fillet(sets, vec![transition]))
     };

@@ -28,13 +28,10 @@ fn a_native_option_frame_is_checked_in_a_nested_list() {
 #[test]
 fn an_operand_an_operation_needs_is_absent_only_on_a_marked_feature() {
     let sized = |size: [Option<Dimension<PositiveLength>>; 3]| {
-        FeatureOperation::Primitive(Box::new(Primitive {
-            shape: PrimitiveShape::Box { size },
-            placement: None,
-            output: solid(),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+        FeatureOperation::Primitive(Box::new(Primitive::new(
+            PrimitiveShape::Box { size },
+            solid(),
+        )))
     };
     let size = || Some(Dimension::Literal(positive(1.0)));
     let absent = "design.operand-absent-feature-not-marked-unstated";
@@ -51,8 +48,8 @@ fn an_operand_an_operation_needs_is_absent_only_on_a_marked_feature() {
     partial.design.configurations[0].overrides.features.insert(
         feature,
         FeatureStateOverride {
-            suppressed: None,
             definition: Some(configured),
+            ..FeatureStateOverride::new()
         },
     );
     assert_finding(&partial, absent);
@@ -87,17 +84,10 @@ fn a_datum_can_state_its_kind_with_an_unread_construction() {
     use cadmpeg_ir::design::construction::{ConstructionInput, InputReference};
     let mut plane = unsolved_construction();
     plane.inputs.push(ConstructionInput {
-        role: None,
         reference: Some(InputReference::Picks(unread())),
-        value: None,
-        reversed: None,
+        ..ConstructionInput::new()
     });
-    let datum = FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Plane(plane),
-        link: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
+    let datum = FeatureOperation::Datum(Box::new(Datum::new(DatumElement::Plane(plane))));
     for rule in [
         "design.construction-no-input-no-step-no",
         "design.construction-input-neither-reference-nor-value",
@@ -112,24 +102,10 @@ fn each_member_of_a_size_is_read_alone() {
     let chamfered = |size| {
         FeatureOperation::Chamfer(Box::new(Chamfer {
             sets: vec![ChamferSet {
-                edges: unread(),
                 size: Some(size),
-                reference: None,
-                flip: None,
-                measure: None,
+                ..ChamferSet::new(unread())
             }],
-            controls: BlendControls {
-                corner_style: None,
-                corners: Vec::new(),
-                limits: Vec::new(),
-                keep: None,
-                transitions: Vec::new(),
-                overflow: None,
-                keep_features: None,
-                round_corners: None,
-            },
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..Chamfer::new(BlendControls::new())
         }))
     };
     let listed = {
@@ -170,27 +146,14 @@ fn each_member_of_a_size_is_read_alone() {
 fn a_text_curve_leaves_its_placement_out_only_on_a_marked_feature() {
     let absent = "design.operand-absent-feature-not-marked-unstated";
     let text = |placement| {
-        FeatureOperation::Curve(Box::new(CurveFeature {
-            definition: CurveDefinition::Text(TextCurve {
-                text: TextContent {
-                    content: cadmpeg_core::nonblank_literal!("plate label"),
-                    font: None,
-                    height: None,
-                    width_factor: None,
-                    angle: None,
-                    horizontal: None,
-                    vertical: None,
-                    horizontal_box: None,
-                    vertical_box: None,
-                    tracking: None,
-                    oblique: None,
-                    filled: None,
-                },
+        FeatureOperation::Curve(Box::new(CurveFeature::new(CurveDefinition::Text(
+            TextCurve {
                 placement,
-            }),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+                ..TextCurve::new(TextContent::new(cadmpeg_core::nonblank_literal!(
+                    "plate label"
+                )))
+            },
+        ))))
     };
     let on_curve = TextPlacement::OnCurve { path: unread() };
     assert_no_finding(&with(text(Some(on_curve))), absent);
@@ -210,17 +173,12 @@ fn a_marked_draft_may_leave_its_sides_unread() {
     let mut drafted = with(FeatureOperation::Draft(Box::new(Draft {
         sets: vec![DraftSet {
             faces: Some(named(vec![entity(NameKind::Face, 1)])),
-            fixed: None,
             angle: Some(DraftAngle::One(Dimension::Literal(
                 cadmpeg_ir::scalar::SlopeAngle::new(0.1).unwrap(),
             ))),
+            ..DraftSet::new()
         }],
-        pull: None,
-        neutral: None,
-        parting: None,
-        steps: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Draft::new()
     })));
     let sides = "design.draft-states-none-neutral-parting-set";
     assert_warning(&drafted, sides);

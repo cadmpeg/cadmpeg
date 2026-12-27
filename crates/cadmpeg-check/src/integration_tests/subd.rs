@@ -13,11 +13,10 @@ use cadmpeg_ir::CadIr;
 #[test]
 fn subd_round_trip_and_directed_ring_validation() {
     let mut ir = CadIr::empty();
-    let surface = SubdSurface {
-        id: SubdId::mint("synthetic:subd:surface#0").expect("valid identity"),
-        scheme: SubdScheme::CatmullClark,
-        source_object: None,
-        cage: cadmpeg_ir::subd::SubdCage::new(
+    let surface = SubdSurface::new(
+        SubdId::mint("synthetic:subd:surface#0").expect("valid identity"),
+        SubdScheme::CatmullClark,
+        cadmpeg_ir::subd::SubdCage::new(
             vec![
                 SubdVertex::new(Point3::new(0.0, 0.0, 0.0), SubdVertexTag::Smooth, None).unwrap(),
                 SubdVertex::new(Point3::new(1.0, 0.0, 0.0), SubdVertexTag::Smooth, None).unwrap(),
@@ -46,7 +45,7 @@ fn subd_round_trip_and_directed_ring_validation() {
             Vec::new(),
         )
         .unwrap(),
-    };
+    );
     ir.geometry.push_cage_object(
         surface,
         BodyId::mint("synthetic:subd:body#0").unwrap(),

@@ -35,19 +35,15 @@ fn side(ir: &CadIr) -> usize {
 #[test]
 fn a_split_piece_pick_lies_in_the_split_targets() {
     let split = |ir: &CadIr, piece: usize| {
-        FeatureOperation::Split(Box::new(Split {
-            mode: SplitMode::ByTools {
-                targets: Some(current(vec![face(ir, bottom(ir))])),
-                tools: SplitTool::Plane(Box::new(unsolved_construction())),
-                method: None,
-                kept: Some(Kept::Pieces {
-                    keep: Some(Box::new(current(vec![face(ir, piece)]))),
-                    remove: None,
-                }),
-            },
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+        FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+            targets: Some(current(vec![face(ir, bottom(ir))])),
+            tools: SplitTool::Plane(Box::new(unsolved_construction())),
+            method: None,
+            kept: Some(Kept::Pieces {
+                keep: Some(Box::new(current(vec![face(ir, piece)]))),
+                remove: None,
+            }),
+        })))
     };
     let rule = "design.piece-pick-outside-split-operands";
     let mut ir = cadmpeg_ir::test_support::design::document();
@@ -70,11 +66,7 @@ fn component(context: Option<PickContext>) -> Picked {
 }
 
 fn named<O: MemberOrder>(picks: Vec<Picked>) -> Selection<O> {
-    Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(picks).unwrap()),
-        native: None,
-    }
+    Selection::new(Anchor::Current, Picks::Named(Members::new(picks).unwrap()))
 }
 
 fn under<O: MemberOrder>(
@@ -87,19 +79,15 @@ fn under<O: MemberOrder>(
 #[test]
 fn a_piece_pick_under_no_participant_is_reported_once() {
     let split = |piece: &[&str]| {
-        FeatureOperation::Split(Box::new(Split {
-            mode: SplitMode::ByTools {
-                targets: None,
-                tools: SplitTool::Plane(Box::new(unsolved_construction())),
-                method: None,
-                kept: Some(Kept::Pieces {
-                    keep: None,
-                    remove: Some(Box::new(under(piece, PickContext::Occurrence))),
-                }),
-            },
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+        FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+            targets: None,
+            tools: SplitTool::Plane(Box::new(unsolved_construction())),
+            method: None,
+            kept: Some(Kept::Pieces {
+                keep: None,
+                remove: Some(Box::new(under(piece, PickContext::Occurrence))),
+            }),
+        })))
     };
     let participant = "design.piece-pick-targets-entity-no-participant";
     let operands = "design.piece-pick-outside-split-operands";
@@ -109,6 +97,7 @@ fn a_piece_pick_under_no_participant_is_reported_once() {
             Some(ContextEffect::Definitions),
             under(&["a"], PickContext::Occurrence),
         )]),
+        ..AssemblyContext::new()
     });
     with(&mut ir, |_| split(&["a", "c"]));
     assert!(ruled(&ir, participant).is_empty());
@@ -124,30 +113,22 @@ fn a_piece_pick_under_no_participant_is_reported_once() {
 #[test]
 fn an_in_context_piece_pick_is_read_through_its_own_place_in_the_assembly() {
     let in_context = |target| PickContext::InContext {
-        assembly: DefinitionRef {
-            definition: id("definition", "assembly"),
-            configuration: None,
-        },
-        own: Some(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(id("occurrence", "p")),
-            configuration: None,
-        }])),
+        assembly: DefinitionRef::new(id("definition", "assembly")),
+        own: Some(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+            id("occurrence", "p"),
+        ))])),
         target: Some(target),
     };
     let split = |piece: &[&str]| {
-        FeatureOperation::Split(Box::new(Split {
-            mode: SplitMode::ByTools {
-                targets: None,
-                tools: SplitTool::Plane(Box::new(unsolved_construction())),
-                method: None,
-                kept: Some(Kept::Pieces {
-                    keep: Some(Box::new(under(piece, in_context))),
-                    remove: None,
-                }),
-            },
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+        FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+            targets: None,
+            tools: SplitTool::Plane(Box::new(unsolved_construction())),
+            method: None,
+            kept: Some(Kept::Pieces {
+                keep: Some(Box::new(under(piece, in_context))),
+                remove: None,
+            }),
+        })))
     };
     let participant = "design.piece-pick-targets-entity-no-participant";
     let mut ir = cadmpeg_ir::test_support::design::document();
@@ -156,6 +137,7 @@ fn an_in_context_piece_pick_is_read_through_its_own_place_in_the_assembly() {
             Some(ContextEffect::Definitions),
             under(&["a"], PickContext::Occurrence),
         )]),
+        ..AssemblyContext::new()
     });
     with(&mut ir, |_| split(&["p", "a", "c"]));
     assert!(ruled(&ir, participant).is_empty());
@@ -168,19 +150,15 @@ fn an_in_context_piece_pick_is_read_through_its_own_place_in_the_assembly() {
 #[test]
 fn a_piece_pick_is_judged_by_its_occurrences_against_every_participant() {
     let split = |piece: Selection<_>| {
-        FeatureOperation::Split(Box::new(Split {
-            mode: SplitMode::ByTools {
-                targets: None,
-                tools: SplitTool::Plane(Box::new(unsolved_construction())),
-                method: None,
-                kept: Some(Kept::Pieces {
-                    keep: Some(Box::new(piece)),
-                    remove: None,
-                }),
-            },
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+        FeatureOperation::Split(Box::new(Split::new(SplitMode::ByTools {
+            targets: None,
+            tools: SplitTool::Plane(Box::new(unsolved_construction())),
+            method: None,
+            kept: Some(Kept::Pieces {
+                keep: Some(Box::new(piece)),
+                remove: None,
+            }),
+        })))
     };
     let participants = |extra: Vec<Picked>| {
         let mut picks = vec![component(Some(PickContext::Occurrence(occurrence_path(
@@ -189,6 +167,7 @@ fn a_piece_pick_is_judged_by_its_occurrences_against_every_participant() {
         picks.extend(extra);
         Some(AssemblyContext {
             participants: BTreeMap::from([(Some(ContextEffect::Definitions), named(picks))]),
+            ..AssemblyContext::new()
         })
     };
     let rule = "design.piece-pick-targets-entity-no-participant";
@@ -202,10 +181,7 @@ fn a_piece_pick_is_judged_by_its_occurrences_against_every_participant() {
     assert!(ruled(&ir, rule).is_empty());
     with(&mut ir, |_| split(under(&["b"], PickContext::Occurrence)));
     assert_eq!(ruled(&ir, rule).len(), 1);
-    let definition = PickContext::Definition(DefinitionRef {
-        definition: id("definition", "part"),
-        configuration: None,
-    });
+    let definition = PickContext::Definition(DefinitionRef::new(id("definition", "part")));
     for unrooted in [Some(definition), None] {
         ir.design.features[0].definition.assembly = participants(vec![component(unrooted)]);
         assert!(ruled(&ir, rule).is_empty());
@@ -216,22 +192,15 @@ fn a_piece_pick_is_judged_by_its_occurrences_against_every_participant() {
 fn a_constrained_mate_first_connector_picks_a_moved_body() {
     let transform = |ir: &CadIr, moved: EntityRef, kind: JointKind| {
         let connector = || JointConnector::Entity(current(vec![face(ir, bottom(ir))]));
-        FeatureOperation::TransformBodies(Box::new(TransformBodies {
-            bodies: current(vec![moved]),
-            transformation: Transformation {
+        FeatureOperation::TransformBodies(Box::new(TransformBodies::new(
+            current(vec![moved]),
+            Transformation {
                 steps: vec![TransformStep::Constrained {
-                    mates: vec![BodyMate {
-                        connectors: [connector(), connector()],
-                        kind,
-                        alignment: None,
-                    }],
+                    mates: vec![BodyMate::new([connector(), connector()], kind)],
                 }],
-                resolved: None,
+                ..Transformation::new()
             },
-            mode: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+        )))
     };
     let rule = "design.constrained-mate-connector-off-moved-body";
     let mut ir = cadmpeg_ir::test_support::design::document();
@@ -256,17 +225,8 @@ fn a_constrained_mate_first_connector_picks_a_moved_body() {
 fn a_federation_seed_is_an_element_of_the_knit() {
     let knit = |ir: &CadIr, seed: usize| {
         FeatureOperation::Knit(Box::new(Knit {
-            elements: current(vec![face(ir, bottom(ir))]),
-            tolerance: None,
-            simplify: None,
-            healing: None,
             federation: Some(current(vec![face(ir, seed)])),
-            output: SheetOutput {
-                solid: None,
-                boolean: None,
-            },
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..Knit::new(current(vec![face(ir, bottom(ir))]), SheetOutput::new())
         }))
     };
     let rule = "design.federation-seed-outside-knit-elements";
@@ -333,8 +293,8 @@ fn a_break_corner_reads_the_sheet_of_its_state_configuration() {
     ir.design.configurations[0].overrides.features.insert(
         cadmpeg_ir::test_support::design::feature("extrude"),
         cadmpeg_ir::design::configuration::FeatureStateOverride {
-            suppressed: None,
             definition: Some(thick),
+            ..cadmpeg_ir::design::configuration::FeatureStateOverride::new()
         },
     );
     assert_eq!(ruled(&ir, rule).len(), 1);

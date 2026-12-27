@@ -44,12 +44,7 @@ fn no_machine_has_two_pockets_holding_one_tool() {
     let mut ir = document();
     ir.process.machines[0].pockets.push(ToolPocket {
         tool: id("tool", "missing"),
-        nc: NcNumbers {
-            number: None,
-            length_offset: None,
-            diameter_offset: None,
-            turret: None,
-        },
+        nc: NcNumbers::new(),
     });
     assert_error(&ir, "process.machine-pocket-holds-no-tool");
 }
@@ -75,15 +70,13 @@ fn machining_features_resolve_and_contain_no_cycle() {
     ir.process.features[0].class = MachiningFeatureClass::Compound {
         members: vec![id("feature", "slot")],
     };
-    ir.process.features.push(MachiningFeature {
-        id: id("feature", "slot"),
-        name: None,
-        class: MachiningFeatureClass::Replicate {
+    ir.process.features.push(MachiningFeature::new(
+        id("feature", "slot"),
+        MachiningFeatureClass::Replicate {
             base: id("feature", "hole"),
         },
-        native_kind: native("slot"),
-        geometry: Vec::new(),
-    });
+        native("slot"),
+    ));
     assert_error(
         &ir,
         "process.machining-feature-contains-itself-through-replicate",
@@ -91,12 +84,7 @@ fn machining_features_resolve_and_contain_no_cycle() {
 }
 
 fn group(key: &str, kind: GroupKind) -> ProcessGroup {
-    ProcessGroup {
-        id: id("group", key),
-        kind,
-        name: None,
-        parent: None,
-    }
+    ProcessGroup::new(id("group", key), kind)
 }
 
 #[test]
@@ -221,9 +209,8 @@ fn process_native_refs_resolve() {
     ir.process.programs[0].steps.push(ProgramStep::Group {
         name: None,
         steps: vec![ProgramStep::Function(FunctionStep {
-            function: NcFunction::Stop,
-            suppressed: None,
             native_ref: Some(cadmpeg_ir::ids::Identity::new(missing).unwrap()),
+            ..FunctionStep::new(NcFunction::Stop)
         })],
     });
     assert_error(&ir, "process.native-ref-does-not-resolve");
@@ -232,9 +219,8 @@ fn process_native_refs_resolve() {
     ir.process.setups[0]
         .steps
         .push(Step::Function(FunctionStep {
-            function: NcFunction::Stop,
-            suppressed: None,
             native_ref: Some(cadmpeg_ir::ids::Identity::new(missing).unwrap()),
+            ..FunctionStep::new(NcFunction::Stop)
         }));
     assert_error(&ir, "process.native-ref-does-not-resolve");
 }
@@ -242,11 +228,10 @@ fn process_native_refs_resolve() {
 #[test]
 fn unresolved_function_refs_are_reported_in_step_order() {
     let function = |key: &str| FunctionStep {
-        function: NcFunction::Stop,
-        suppressed: None,
         native_ref: Some(
             cadmpeg_ir::ids::Identity::new(format!("sldprt:native:setup#{key}")).unwrap(),
         ),
+        ..FunctionStep::new(NcFunction::Stop)
     };
     let mut ir = with_native_record("sldprt:native:setup#0");
     ir.process.setups[0].steps.extend([

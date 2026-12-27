@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::test_support::design::{id, parameter};
@@ -27,8 +26,8 @@ const RADII: &str = "PrimitiveShape::Cone has both radii zero";
 
 fn cone(angle: Dimension<Angle>, top: Dimension<NonNegativeLength>) -> FeatureOperation {
     let bottom = Dimension::Literal(NonNegativeLength::new(0.0).unwrap());
-    FeatureOperation::Primitive(Box::new(Primitive {
-        shape: PrimitiveShape::Cone {
+    FeatureOperation::Primitive(Box::new(Primitive::new(
+        PrimitiveShape::Cone {
             radii: [
                 Some(RadialDimension::Radius(bottom)),
                 Some(RadialDimension::Radius(top)),
@@ -36,11 +35,8 @@ fn cone(angle: Dimension<Angle>, top: Dimension<NonNegativeLength>) -> FeatureOp
             height: Some(Dimension::Literal(positive(1.0))),
             angle: Some(angle),
         },
-        placement: None,
-        output: solid(),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+        solid(),
+    )))
 }
 
 fn literal_angle(value: f64) -> Dimension<Angle> {
@@ -184,8 +180,8 @@ fn a_configuration_reads_the_cache_its_override_states() {
     large_configuration(&mut ir).overrides.parameters.insert(
         id("parameter", "angle"),
         ParameterOverride {
-            expression: None,
             value: Some(number(7.0)),
+            ..ParameterOverride::new()
         },
     );
     let warnings = found(&ir, Severity::Warning, ANGLE);
@@ -209,8 +205,8 @@ fn a_definition_is_read_in_the_configurations_where_it_is_in_force() {
     large_configuration(&mut ir).overrides.features.insert(
         id("feature", "extrude"),
         FeatureStateOverride {
-            suppressed: None,
             definition: Some(definition),
+            ..FeatureStateOverride::new()
         },
     );
     let warnings = found(&ir, Severity::Warning, ANGLE);
@@ -246,17 +242,11 @@ fn a_bound_over_two_values_reads_the_literal_and_the_cache() {
 fn the_angles_of_a_revolve_sum_to_at_most_a_full_turn() {
     let turned = |start: Limit<Angle>, end: Limit<Angle>| {
         with(FeatureOperation::Revolve(Box::new(Revolve {
-            profile: named(vec![sketch_pick()]),
-            loops: None,
-            axis: None,
             span: Some(Span::Between {
                 start: Box::new(start),
                 end: Box::new(end),
             }),
-            fit: None,
-            output: solid(),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..Revolve::new(named(vec![sketch_pick()]), solid())
         })))
     };
     let degrees = |value: f64| Limit::Amount(literal_angle(value.to_radians()));

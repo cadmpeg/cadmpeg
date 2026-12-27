@@ -33,10 +33,7 @@ fn face_on_unknown_surface_validates_clean() {
     ir.set_native_unknowns(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         "synthetic",
-        &[NativeUnknownRecord {
-            id: rec.clone(),
-            links: Vec::new(),
-        }],
+        &[NativeUnknownRecord::new(rec.clone())],
     )
     .unwrap();
     make_first_face_surface_unknown(&mut ir, Some(rec));
@@ -240,11 +237,10 @@ fn cube_with_one_coedge_pcurve(
         })
         .expect("bottom face uses edge #0");
     coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        pcurve: id,
-        isoparametric: None,
         parameter_range: Some(
             cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new(range).unwrap(),
         ),
+        ..cadmpeg_ir::topology::PcurveUse::new(id)
     }];
     ir
 }
@@ -504,14 +500,12 @@ fn subset_edge_domain_findings(range: [f64; 2], cache: Option<SolvedCurveGeometr
 
     let mut ir = unit_cube().unwrap();
     let root = CurveId::mint("test:model:curve#root").unwrap();
-    ir.geometry.curves.push(Curve {
-        id: root.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        root.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)).unwrap(),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     let edge = ir.geometry.edges[0].clone();
     let curve = edge.curve().unwrap().clone();
     let construction = ProceduralCurveId::mint("test:model:construction#subset").unwrap();

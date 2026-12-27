@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::text::NonBlankString;
 
 use cadmpeg_ir::test_support::design::{document, id, parameter};
@@ -55,18 +53,12 @@ fn a_record_that_names_a_missing_record_is_an_error() {
     assert_dangling(
         |ir| {
             ir.design.features[0].definition.operation =
-                FeatureOperation::Mesh(Box::new(MeshFeature {
-                    source: Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Unread,
-                        native: None,
-                    },
-                    kind: MeshKind::Section {
+                FeatureOperation::Mesh(Box::new(MeshFeature::new(
+                    Selection::new(Anchor::Input, Picks::Unread),
+                    MeshKind::Section {
                         sketch: id("sketch", "missing"),
                     },
-                    native_options: BTreeMap::new(),
-                    source_settings: BTreeMap::new(),
-                }));
+                )));
         },
         extrude,
         "test:design:sketch#missing",
@@ -150,7 +142,7 @@ fn a_configuration_and_an_arrangement_name_records_of_the_document() {
                 id("feature", "missing"),
                 FeatureStateOverride {
                     suppressed: Some(true),
-                    definition: None,
+                    ..FeatureStateOverride::new()
                 },
             );
         },
@@ -161,10 +153,9 @@ fn a_configuration_and_an_arrangement_name_records_of_the_document() {
         |ir| {
             ir.design.configurations[0]
                 .materials
-                .push(MaterialOverride {
-                    target: None,
-                    material: MaterialRef::Material(id("material", "missing")),
-                });
+                .push(MaterialOverride::new(MaterialRef::Material(id(
+                    "material", "missing",
+                ))));
         },
         base,
         "test:design:material#missing",
@@ -173,12 +164,11 @@ fn a_configuration_and_an_arrangement_name_records_of_the_document() {
         |ir| {
             let mut display = arrangement("shown", ArrangementKind::Display);
             display.appearances.push(ArrangementAppearance {
-                path: OccurrencePath(Vec::new()),
                 appearance: Some(InstanceAppearance {
                     appearance: id("appearance", "missing"),
                     precedence: AppearancePrecedence::Outer,
                 }),
-                transparency: None,
+                ..ArrangementAppearance::new(OccurrencePath(Vec::new()))
             });
             ir.design.arrangements.push(display);
         },
@@ -191,12 +181,11 @@ fn a_configuration_and_an_arrangement_name_records_of_the_document() {
 fn a_publication_names_a_design_scope() {
     assert_dangling(
         |ir| {
-            ir.design.publications.push(Publication {
-                id: id("publication", "face"),
-                scope: id("definition", "missing"),
-                name: NonBlankString::new("face").unwrap(),
-                target: None,
-            });
+            ir.design.publications.push(Publication::new(
+                id("publication", "face"),
+                id("definition", "missing"),
+                NonBlankString::new("face").unwrap(),
+            ));
         },
         "test:design:publication#face",
         "test:design:definition#missing",

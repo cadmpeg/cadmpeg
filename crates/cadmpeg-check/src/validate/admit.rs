@@ -452,19 +452,16 @@ mod tests {
 
     #[test]
     fn a_new_rule_of_a_listed_family_refuses_no_candidate() {
-        let finding = Finding {
-            check: Check::ShellTopology,
-            rule: cadmpeg_ir::rule_name!("test.added-later"),
-            severity: Severity::Error,
-            message: "a rule added after the route was written".into(),
-            entity: None,
-            related: Vec::new(),
-        };
+        let finding = Finding::new(
+            Check::ShellTopology,
+            cadmpeg_ir::rule_name!("test.added-later"),
+            Severity::Error,
+            "a rule added after the route was written".into(),
+        );
         for allowed in [DRAFT_CORE, RHINO_DRAFT, RHINO_INSTANCE, CATIA_ADMISSION] {
             let report = ValidationReport {
-                coverage: cadmpeg_ir::report::check::ValidationCoverage::default(),
-                entity_counts: std::collections::BTreeMap::new(),
                 findings: vec![finding.clone()],
+                ..ValidationReport::new(cadmpeg_ir::report::check::ValidationCoverage::default())
             };
             assert!(super::filter_rules(report, allowed).is_ok());
         }
@@ -478,14 +475,12 @@ mod tests {
             .cloned()
             .expect("the core route lists a rule");
         for check in [Check::Design, Check::Process] {
-            let finding = Finding {
+            let finding = Finding::new(
                 check,
-                rule: listed.clone(),
-                severity: Severity::Error,
-                message: "resolved state: a listed rule inside a stored state".into(),
-                entity: None,
-                related: Vec::new(),
-            };
+                listed.clone(),
+                Severity::Error,
+                "resolved state: a listed rule inside a stored state".into(),
+            );
             assert!(!DRAFT_CORE.admits(&finding));
         }
     }

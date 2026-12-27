@@ -41,18 +41,15 @@ fn id_strategy() -> impl Strategy<Value = String> {
 fn source_association_is_a_free_carrier_root() {
     let mut ir = CadIr::empty();
     ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("synthetic:source:curve#0").expect("valid identity"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        source_object: Some(SourceObjectAssociation {
-            geometry_role: None,
-            format: cadmpeg_ir::codec_id!("rhino"),
-            object_id: cadmpeg_core::text::NonBlankString::new(
-                "00000000-0000-0000-0000-000000000000",
-            )
-            .expect("nonempty source identity"),
-            instance_path: Vec::new(),
-        }),
+        source_object: Some(SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("rhino"),
+            cadmpeg_core::text::NonBlankString::new("00000000-0000-0000-0000-000000000000")
+                .expect("nonempty source identity"),
+        )),
+        ..Curve::new(
+            CurveId::mint("synthetic:source:curve#0").expect("valid identity"),
+            CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+        )
     });
     cadmpeg_ir::examples::add_document_root(&mut ir);
     let report = validate_neutral(&ir).expect("validate the neutral model");
@@ -98,22 +95,16 @@ fn insert_free_vertex_shell(
 ) {
     draft.insert(point(point_id)).unwrap();
     draft
-        .insert(Vertex {
-            id: VertexId::mint(vertex_id).expect("valid identity"),
-            point: PointId::mint(point_id).expect("valid identity"),
-            tolerance: None,
-        })
+        .insert(Vertex::new(
+            VertexId::mint(vertex_id).expect("valid identity"),
+            PointId::mint(point_id).expect("valid identity"),
+        ))
         .unwrap();
     draft
-        .insert(Body {
-            unstated: None,
-            id: BodyId::mint(body_id).expect("valid identity"),
-            kind: BodyKind::Wire,
-            transform: None,
-            name: None,
-            color: None,
-            visible: None,
-        })
+        .insert(Body::new(
+            BodyId::mint(body_id).expect("valid identity"),
+            BodyKind::Wire,
+        ))
         .unwrap();
     draft
         .insert(Region::new(
@@ -178,11 +169,7 @@ proptest! {
 
         {
             let mut broken = ir.clone();
-            broken.geometry.vertices.push(Vertex {
-                id: "prop:test:vertex#dangling".try_into().expect("valid identity"),
-                point: PointId::mint("x:y:z#missing").expect("valid identity"),
-                tolerance: None,
-            });
+            broken.geometry.vertices.push(Vertex::new("prop:test:vertex#dangling".try_into().expect("valid identity"), PointId::mint("x:y:z#missing").expect("valid identity")));
             broken.finalize();
             let report = validate_neutral(&broken).expect("validate the neutral model");
             prop_assert!(
@@ -210,11 +197,7 @@ proptest! {
         let missing = "x:y:z#missing";
         let mut dangling = ModelDraft::new();
         dangling
-            .insert(Vertex {
-                id: vertex_id.clone().try_into().expect("valid identity"),
-                point: missing.try_into().expect("valid identity"),
-                tolerance: None,
-            })
+            .insert(Vertex::new(vertex_id.clone().try_into().expect("valid identity"), missing.try_into().expect("valid identity")))
             .unwrap();
         let mut base = CadIr::empty();
         let dangling_result = dangling.commit_model(&mut base, &cadmpeg_core::decode::test_support::service_decode_context()).unwrap();

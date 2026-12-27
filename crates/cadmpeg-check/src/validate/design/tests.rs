@@ -886,26 +886,20 @@ fn named_cube() -> CadIr {
         0,
         cadmpeg_ir::products::ProductDefinition { bodies, ..part() },
     );
-    ir.design.scopes[0].current.push(CurrentState {
-        at: from(
-            json!({"kind": "after", "value": {"kind": "feature", "value": key("feature", "b")}}),
-        ),
-        bodies: ir
+    ir.design.scopes[0].current.push(CurrentState { bodies: ir
             .geometry
             .bodies
             .iter()
             .map(|body| body.id.clone())
-            .collect(),
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
-    });
+            .collect(), ..CurrentState::new(from(
+            json!({"kind": "after", "value": {"kind": "feature", "value": key("feature", "b")}}),
+        ), EvaluationStatus::Current) });
     let face = EntityRef::Face(ir.geometry.faces[0].id.clone());
     ir.design.names = NameTable::from(BTreeMap::from([(
         face,
         NameEntry {
             name: Some(generated("face", "a")),
-            native: None,
+            ..NameEntry::new()
         },
     )]));
     cadmpeg_ir::examples::add_document_root(&mut ir);
@@ -930,13 +924,7 @@ fn name_tables_are_checked_in_their_states() {
 
     let mut ir = named_cube();
     let mut entries = ir.design.names.entries().clone();
-    entries.insert(
-        EntityRef::Face(id("face", "missing")),
-        NameEntry {
-            name: None,
-            native: None,
-        },
-    );
+    entries.insert(EntityRef::Face(id("face", "missing")), NameEntry::new());
     ir.design.names = entries.into();
     assert_finding(
         &ir,
@@ -1025,10 +1013,12 @@ fn publishing(target: Option<Picked>) -> CadIr {
     ir.design
         .publications
         .push(cadmpeg_ir::design::configuration::Publication {
-            id: id("publication", "entry"),
-            scope,
-            name: cadmpeg_core::text::NonBlankString::new("entry").unwrap(),
             target,
+            ..cadmpeg_ir::design::configuration::Publication::new(
+                id("publication", "entry"),
+                scope,
+                cadmpeg_core::text::NonBlankString::new("entry").unwrap(),
+            )
         });
     ir
 }
@@ -1062,10 +1052,7 @@ fn a_limit_of_a_publication_target_is_a_pick_of_the_design() {
     assert_finding(
         &limited(PickTarget::SketchRegion {
             sketch: id("sketch", "profile"),
-            region: SketchRegion {
-                outer: Vec::new(),
-                holes: Vec::new(),
-            },
+            region: SketchRegion::new(),
         }),
         Check::Design,
         Severity::Error,
@@ -1201,13 +1188,8 @@ fn a_witness_body_is_closed_over_its_own_references() {
 
 fn witness_body(body: Topology) -> Witness {
     Witness {
-        point: None,
-        direction: None,
-        endpoints: None,
-        frame: None,
-        curves: Vec::new(),
-        surface: None,
         body: Some(Box::new(body)),
+        ..Witness::new()
     }
 }
 
@@ -1430,15 +1412,6 @@ fn an_input_pick_after_a_stateless_feature_resolves_in_the_prior_evaluation() {
     ir.design
         .evaluations
         .push(cadmpeg_ir::design::evaluation::Evaluation {
-            id: id("evaluation", "after-a"),
-            scope,
-            of: cadmpeg_ir::design::refs::Evaluated::State(
-                cadmpeg_ir::design::refs::Position::After(
-                    cadmpeg_ir::design::refs::Member::Feature(id("feature", "a")),
-                ),
-            ),
-            configuration: None,
-            status: EvaluationStatus::Current,
             content: Some(cadmpeg_ir::design::evaluation::StateContent {
                 base: cadmpeg_ir::design::evaluation::StateBase::Empty,
                 delta: cadmpeg_ir::design::evaluation::StateDelta {
@@ -1446,7 +1419,16 @@ fn an_input_pick_after_a_stateless_feature_resolves_in_the_prior_evaluation() {
                     ..cadmpeg_ir::design::evaluation::StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..cadmpeg_ir::design::evaluation::Evaluation::new(
+                id("evaluation", "after-a"),
+                scope,
+                cadmpeg_ir::design::refs::Evaluated::State(
+                    cadmpeg_ir::design::refs::Position::After(
+                        cadmpeg_ir::design::refs::Member::Feature(id("feature", "a")),
+                    ),
+                ),
+                EvaluationStatus::Current,
+            )
         });
     assert_clean(&ir);
 

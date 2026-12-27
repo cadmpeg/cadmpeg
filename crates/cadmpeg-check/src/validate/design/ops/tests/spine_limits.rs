@@ -9,10 +9,7 @@ use cadmpeg_ir::design::ops::swept::PathExtent;
 #[test]
 fn a_spine_limit_picks_a_point_or_a_plane() {
     let limited = |kind: NameKind| {
-        let mut operation = sweep(PathExtent {
-            along: None,
-            against: None,
-        });
+        let mut operation = sweep(PathExtent::new());
         if let FeatureOperation::Sweep(sweep) = &mut operation {
             sweep.limits.start = Some(named(vec![entity(kind, 0)]));
         }

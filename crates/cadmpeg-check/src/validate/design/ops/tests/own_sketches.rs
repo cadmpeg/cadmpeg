@@ -15,10 +15,8 @@ fn a_feature_picks_a_sketch_of_its_own() {
         ir.design.sketches.push(Sketch {
             plane: SketchPlane::Placed(Box::new(Construction {
                 inputs: vec![ConstructionInput {
-                    role: None,
                     reference: Some(InputReference::Picks(picks)),
-                    value: None,
-                    reversed: None,
+                    ..ConstructionInput::new()
                 }],
                 ..unsolved_construction()
             })),
@@ -39,15 +37,13 @@ fn a_record_of_a_sketch_picks_an_entity_of_that_sketch() {
         let mut ir = sketched();
         let mut derived = sketch_entity("derived", PlanarCurve::Point(point(0.0, 0.0)), Vec::new());
         derived.definition = EntityDefinition::Defined {
-            form: Box::new(EntityForm::Derived(Box::new(Derivation {
-                mode: DerivationMode::Include,
-                source: Selection {
+            form: Box::new(EntityForm::Derived(Box::new(Derivation::new(
+                DerivationMode::Include,
+                Selection {
                     at,
                     ..named(vec![sketch_entity_pick("line")])
                 },
-                piece: None,
-                link: None,
-            }))),
+            )))),
             solved: None,
         };
         ir.design.sketch_entities.push(derived);

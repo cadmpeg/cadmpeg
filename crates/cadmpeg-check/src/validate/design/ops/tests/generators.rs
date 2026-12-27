@@ -27,8 +27,8 @@ fn pattern_members_belong_to_its_container_and_to_one_generator() {
             panic!("unexpected branch")
         };
         pattern.instances = PatternInstances::Members(vec![PatternMember {
-            index: InstanceIndex(vec![1]),
             features: vec![feature("copy")],
+            ..PatternMember::new(InstanceIndex(vec![1]))
         }]);
         FeatureOperation::Pattern(pattern)
     };
@@ -67,19 +67,9 @@ fn pattern_members_belong_to_its_container_and_to_one_generator() {
 #[test]
 fn a_template_input_pick_names_an_input_of_its_instance() {
     let instance = TemplateInstance {
-        template: cadmpeg_ir::design::ops::body::Template {
-            name: None,
-            library: None,
-            variant: None,
-        },
-        inputs: vec![TemplateInput {
-            role: None,
-            reference: named(vec![entity(NameKind::Face, 1)]),
-        }],
-        parameters: Vec::new(),
+        inputs: vec![TemplateInput::new(named(vec![entity(NameKind::Face, 1)]))],
         members: vec![feature("fillet")],
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..TemplateInstance::new(cadmpeg_ir::design::ops::body::Template::new())
     };
     let mut ir = with(FeatureOperation::TemplateInstance(Box::new(instance)));
     let input = |input| {
@@ -100,15 +90,13 @@ fn a_template_input_pick_names_an_input_of_its_instance() {
     let plane = |input| {
         SketchPlane::Placed(Box::new(Construction {
             inputs: vec![cadmpeg_ir::design::construction::ConstructionInput {
-                role: None,
                 reference: Some(cadmpeg_ir::design::construction::InputReference::Picks(
                     named(vec![pick(PickTarget::TemplateInput {
                         instance: feature("extrude"),
                         input,
                     })]),
                 )),
-                value: None,
-                reversed: None,
+                ..cadmpeg_ir::design::construction::ConstructionInput::new()
             }],
             after: Vec::new(),
             solution: None,

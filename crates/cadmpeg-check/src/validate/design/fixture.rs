@@ -25,25 +25,20 @@ pub(in crate::validate) fn set_base(ir: &mut CadIr, evaluation: usize, base: Sta
 
 pub(in crate::validate) fn arrangement(key: &str, kind: ArrangementKind) -> Arrangement {
     Arrangement {
-        id: id("arrangement", key),
-        scope: id("definition", "part"),
         name: NonBlankString::new(key.to_owned()),
         kind: Some(kind),
-        configuration: None,
-        overrides: Overrides::default(),
-        appearances: Vec::new(),
-        moves: Vec::new(),
-        nested: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..Arrangement::new(
+            id("arrangement", key),
+            id("definition", "part"),
+            Overrides::default(),
+        )
     }
 }
 
 pub(in crate::validate) fn occurrence_path(keys: &[&str]) -> OccurrencePath {
-    let steps = keys.iter().map(|key| PathStep {
-        occurrence: StepRef::Occurrence(id("occurrence", key)),
-        configuration: None,
-    });
+    let steps = keys
+        .iter()
+        .map(|key| PathStep::new(StepRef::Occurrence(id("occurrence", key))));
     OccurrencePath(steps.collect())
 }
 

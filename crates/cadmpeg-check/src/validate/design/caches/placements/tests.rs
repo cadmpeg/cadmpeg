@@ -74,20 +74,14 @@ fn translation(x: f64, y: f64, z: f64) -> Transform {
 fn moving(steps: Vec<TransformStep>, cached: Option<Transform>) -> CadIr {
     let mut ir = fixture();
     ir.design.features[0].definition.operation =
-        FeatureOperation::TransformBodies(Box::new(TransformBodies {
-            bodies: Selection {
-                at: Anchor::Input,
-                picks: Picks::Unread,
-                native: None,
-            },
-            transformation: Transformation {
+        FeatureOperation::TransformBodies(Box::new(TransformBodies::new(
+            Selection::new(Anchor::Input, Picks::Unread),
+            Transformation {
                 steps,
                 resolved: cached,
+                ..Transformation::new()
             },
-            mode: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }));
+        )));
     ir
 }
 
@@ -166,14 +160,9 @@ fn placed(base: PlacementBase, transform: Transform) -> CadIr {
         Some(transform),
     ));
     ir.design.features[0].definition.operation = FeatureOperation::Place(Box::new(Place {
-        occurrence: id("occurrence", "pin"),
         placement: Some(resolved::<kinds::Frame>(Some(frame_at(2.0)))),
-        scale: None,
         base: Some(base),
-        constraints: Vec::new(),
-        packaged: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Place::new(id("occurrence", "pin"))
     }));
     ir
 }
@@ -217,10 +206,9 @@ fn mirrored(orientation: Option<MirrorOrientation>, result: Transform) -> CadIr 
     ));
     let seed = Picked {
         target: PickTarget::Component,
-        context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
-            occurrence: StepRef::Occurrence(id("occurrence", "seed")),
-            configuration: None,
-        }]))),
+        context: Some(PickContext::Occurrence(OccurrencePath(vec![
+            PathStep::new(StepRef::Occurrence(id("occurrence", "seed"))),
+        ]))),
         native: None,
         domain: None,
         witness: None,
@@ -229,22 +217,21 @@ fn mirrored(orientation: Option<MirrorOrientation>, result: Transform) -> CadIr 
     };
     ir.design.features[0].definition.operation =
         FeatureOperation::MirrorComponents(Box::new(MirrorComponents {
-            seeds: Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(Members::new(vec![seed]).unwrap()),
-                native: None,
-            },
-            plane: resolved::<kinds::Plane>(Some(PlaneValue {
-                origin: point(1.0, 0.0, 0.0),
-                normal: unit(1.0, 0.0, 0.0),
-                x_axis: unit(0.0, 1.0, 0.0),
-            })),
             results: vec![MirrorResult {
-                occurrence: id("occurrence", "image"),
                 orientation,
+                ..MirrorResult::new(id("occurrence", "image"))
             }],
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..MirrorComponents::new(
+                Selection::new(
+                    Anchor::Input,
+                    Picks::Named(Members::new(vec![seed]).unwrap()),
+                ),
+                resolved::<kinds::Plane>(Some(PlaneValue {
+                    origin: point(1.0, 0.0, 0.0),
+                    normal: unit(1.0, 0.0, 0.0),
+                    x_axis: unit(0.0, 1.0, 0.0),
+                })),
+            )
         }));
     ir
 }

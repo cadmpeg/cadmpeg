@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
-
 use crate::validate::design::fixture::{assert_finding, design_findings};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::assembly::PlaceSet;
@@ -33,17 +31,16 @@ fn placed() -> CadIr {
         .push(bolt.clone());
     ir.design.features[1].definition.operation = FeatureOperation::PlaceSet(Box::new(PlaceSet {
         occurrences: vec![bolt],
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..PlaceSet::new()
     }));
     ir
 }
 
 fn bolt_path() -> OccurrencePath {
-    OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(id("occurrence", "bolt")),
-        configuration: None,
-    }])
+    OccurrencePath(vec![PathStep::new(StepRef::Occurrence(id(
+        "occurrence",
+        "bolt",
+    )))])
 }
 
 fn reports(ir: &CadIr, entity: &str, rule: &str) -> bool {

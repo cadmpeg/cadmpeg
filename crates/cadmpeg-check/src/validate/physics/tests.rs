@@ -19,13 +19,12 @@ fn referential_findings(ir: &cadmpeg_ir::CadIr) -> Vec<crate::validate::Finding>
 fn a_collider_names_an_existing_body_and_material() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     let body = ir.geometry.bodies[0].id.clone();
-    ir.model.colliders.push(Collider {
-        id: ColliderId::mint("test:model:collider#0").unwrap(),
-        target: PhysicsTarget::Body { body }.into(),
-        shape: ColliderShape::ConvexHull,
-        enabled: true,
-        material: None,
-    });
+    ir.model.colliders.push(Collider::new(
+        ColliderId::mint("test:model:collider#0").unwrap(),
+        PhysicsTarget::Body { body }.into(),
+        ColliderShape::ConvexHull,
+        true,
+    ));
     assert!(referential_findings(&ir).is_empty());
     ir.model.colliders[0].material =
         Some(PhysicalMaterialId::mint("test:model:material#0").unwrap());
@@ -55,15 +54,16 @@ fn a_solver_setting_names_a_joint_feature() {
         unresolved("hinge", OperationFamily::Joint),
         unresolved("sketch", OperationFamily::Sketch),
     ];
-    let settings = |key: &str| SolverSettings {
-        id: cadmpeg_ir::ids::SolverSettingsId::mint(format!("test:model:solver#{key}")).unwrap(),
-        solver: "physx".to_owned(),
-        schema: "PhysxJointAPI".to_owned(),
-        target: SolverTarget::Joint {
-            joint: feature(key),
-        }
-        .into(),
-        values: std::collections::BTreeMap::new(),
+    let settings = |key: &str| {
+        SolverSettings::new(
+            cadmpeg_ir::ids::SolverSettingsId::mint(format!("test:model:solver#{key}")).unwrap(),
+            "physx".to_owned(),
+            "PhysxJointAPI".to_owned(),
+            SolverTarget::Joint {
+                joint: feature(key),
+            }
+            .into(),
+        )
     };
     ir.model.solver_settings = vec![settings("hinge"), settings("missing"), settings("sketch")];
     let findings: Vec<String> = referential_findings(&ir)
@@ -124,13 +124,12 @@ fn a_primitive_collider_has_a_capsule_axis_and_a_rigid_box_placement() {
             },
         ),
     ] {
-        ir.model.colliders.push(Collider {
-            id: ColliderId::mint(format!("test:model:collider#{key}")).unwrap(),
-            target: PhysicsTarget::Body { body: body.clone() }.into(),
+        ir.model.colliders.push(Collider::new(
+            ColliderId::mint(format!("test:model:collider#{key}")).unwrap(),
+            PhysicsTarget::Body { body: body.clone() }.into(),
             shape,
-            enabled: true,
-            material: None,
-        });
+            true,
+        ));
     }
     let findings: Vec<_> = validate_neutral(&ir)
         .expect("validate the neutral model")

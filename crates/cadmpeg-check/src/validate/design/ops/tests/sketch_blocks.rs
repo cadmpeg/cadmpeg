@@ -15,19 +15,13 @@ fn add_sketch(ir: &mut CadIr, key: &str, owner: &str, plane: SketchPlane) -> Ske
         members.insert(0, Member::Feature(feature(owner)));
     }
     ir.design.sketches.push(Sketch {
-        id: sketch.clone(),
-        owner: feature(owner),
-        name: None,
-        plane,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
         loops: Vec::<SketchLoop>::new(),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+        ..Sketch::new(
+            sketch.clone(),
+            feature(owner),
+            plane,
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     });
     sketch
 }
@@ -39,16 +33,8 @@ fn entity_in(
     roles: Vec<EntityRole<Planar>>,
 ) -> SketchEntity<Planar> {
     SketchEntity {
-        id: id("sketch-entity", key),
-        sketch: sketch.clone(),
-        definition,
         roles,
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+        ..SketchEntity::new(id("sketch-entity", key), sketch.clone(), definition)
     }
 }
 
@@ -101,10 +87,10 @@ fn block_instance_entity(
         key,
         EntityDefinition::Defined {
             form: Box::new(EntityForm::BlockInstance(BlockInstance {
-                block,
                 angle,
                 scale,
                 placement,
+                ..BlockInstance::new(block)
             })),
             solved: None,
         },
@@ -154,19 +140,14 @@ fn add_block_with_lines_circle_and_constraint(
             vec![role("blk-circle", DefiningRole::Center)],
         ),
     ]);
-    ir.design.sketch_constraints.push(SketchConstraint {
-        id: id("sketch-constraint", "blk-perp"),
-        sketch: block.clone(),
-        relation: SketchRelation::Perpendicular {
+    ir.design.sketch_constraints.push(SketchConstraint::new(
+        id("sketch-constraint", "blk-perp"),
+        block.clone(),
+        SketchRelation::Perpendicular {
             a: operand("blk-line-1"),
             b: operand("blk-line-2"),
         },
-        name: None,
-        active: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
+    ));
     block
 }
 

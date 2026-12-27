@@ -49,11 +49,7 @@ fn datum_system_references_resolve_with_precedence() {
     ir.model.pmi.push(annotation(
         "system",
         PmiDefinition::DatumSystem {
-            references: vec![DatumReference {
-                datum: datum_id,
-                precedence: NonZeroU32::MIN,
-                modifiers: Vec::new(),
-            }],
+            references: vec![DatumReference::new(datum_id, NonZeroU32::MIN)],
         },
     ));
     ir.finalize();
@@ -185,11 +181,7 @@ fn datum_references_are_type_checked() {
     ir.model.pmi.push(annotation(
         "system",
         PmiDefinition::DatumSystem {
-            references: vec![DatumReference {
-                datum: dimension_id.clone(),
-                precedence: NonZeroU32::MIN,
-                modifiers: Vec::new(),
-            }],
+            references: vec![DatumReference::new(dimension_id.clone(), NonZeroU32::MIN)],
         },
     ));
     ir.model.pmi.push(annotation(

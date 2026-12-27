@@ -157,11 +157,10 @@ fn membership_covers_instance_bodies() {
     ir.model.product_definitions[0]
         .instance_bodies
         .push(InstanceBodies {
-            occurrence: OccurrencePath(vec![PathStep {
-                occurrence: StepRef::Occurrence(occurrence),
-                configuration: None,
-            }]),
             bodies: vec![body.clone()],
+            ..InstanceBodies::new(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+                occurrence,
+            ))]))
         });
     assert_no_design_finding(&ir);
     ir.design.scopes[0].unproduced.clear();

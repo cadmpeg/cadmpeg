@@ -27,15 +27,12 @@ fn rejected_candidates_keep_the_reusable_admission_facts() {
     use cadmpeg_ir::schema::EntitySchema;
     fn asset(index: usize) -> CadIr {
         let mut candidate = CadIr::empty();
-        candidate.model.assets.push(Asset {
-            id: format!("test:model:asset#{index:08}").try_into().unwrap(),
-            name: None,
-            media_type: None,
-            content: AssetContent::Embedded {
+        candidate.model.assets.push(Asset::new(
+            format!("test:model:asset#{index:08}").try_into().unwrap(),
+            AssetContent::Embedded {
                 data: AssetData::new(vec![1]).unwrap(),
             },
-            native_ref: None,
-        });
+        ));
         candidate
     }
     fn admitted_assets(session: &CommitSession<'_, CadIr>) -> Option<usize> {
@@ -66,11 +63,10 @@ fn rejected_candidates_keep_the_reusable_admission_facts() {
     dangling
         .geometry
         .vertices
-        .push(cadmpeg_ir::topology::Vertex {
-            id: "test:model:vertex#dangling".try_into().unwrap(),
-            point: "test:model:point#missing".try_into().unwrap(),
-            tolerance: None,
-        });
+        .push(cadmpeg_ir::topology::Vertex::new(
+            "test:model:vertex#dangling".try_into().unwrap(),
+            "test:model:point#missing".try_into().unwrap(),
+        ));
     assert_eq!(append(dangling, true), Err(false));
     assert_eq!(append(asset(1), false), Err(true));
     assert_eq!(admitted_assets(&session), Some(1));
@@ -100,19 +96,16 @@ fn native_candidate_admission_does_not_build_an_unread_prefix_index() {
     const COUNT: usize = 16384;
     let mut ir = CadIr::empty();
     for index in 0..COUNT {
-        ir.model.assets.push(Asset {
-            id: format!(
+        ir.model.assets.push(Asset::new(
+            format!(
                 "test:model:asset#existing-native-candidate-owner-with-a-long-prefix-{index:08}"
             )
             .try_into()
             .unwrap(),
-            name: None,
-            media_type: None,
-            content: AssetContent::Embedded {
+            AssetContent::Embedded {
                 data: AssetData::new(vec![1]).unwrap(),
             },
-            native_ref: None,
-        });
+        ));
     }
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();

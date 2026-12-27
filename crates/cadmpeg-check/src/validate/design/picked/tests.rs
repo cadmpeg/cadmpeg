@@ -70,11 +70,7 @@ fn current<O: MemberOrder>(entities: Vec<EntityRef>) -> Selection<O> {
         .enumerate()
         .map(|(key, entity)| pick(u32::try_from(key).unwrap(), entity))
         .collect();
-    Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(picks).unwrap()),
-        native: None,
-    }
+    Selection::new(Anchor::Current, Picks::Named(Members::new(picks).unwrap()))
 }
 
 fn face(ir: &CadIr, index: usize) -> EntityRef {
@@ -109,12 +105,7 @@ fn nonnegative(value: f64) -> Dimension<NonNegativeLength> {
 }
 
 fn sheet(kind: SheetMetalKind) -> FeatureOperation {
-    FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind,
-        allowance: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+    FeatureOperation::SheetMetal(Box::new(SheetMetal::new(kind)))
 }
 
 fn with(ir: &mut CadIr, make: impl FnOnce(&CadIr) -> FeatureOperation) {
@@ -334,14 +325,10 @@ fn a_stiffening_rib_point_is_read_in_its_bend_face_s_frame() {
 #[test]
 fn a_graft_picks_a_solid_body_and_a_sheet() {
     let graft = |ir: &CadIr| {
-        FeatureOperation::Graft(Box::new(Graft {
-            body: current(vec![body(ir)]),
-            sheet: current(vec![body(ir)]),
-            flip: None,
-            simplify: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+        FeatureOperation::Graft(Box::new(Graft::new(
+            current(vec![body(ir)]),
+            current(vec![body(ir)]),
+        )))
     };
     let rule = "design.graft-pick-body-wrong-kind";
     let mut ir = cadmpeg_ir::test_support::design::document();
@@ -362,11 +349,9 @@ fn a_graft_picks_a_solid_body_and_a_sheet() {
 #[test]
 fn unsew_edges_divide_one_sheet_in_two() {
     let unsew = |ir: &CadIr, edges: &[usize]| {
-        FeatureOperation::Unsew(Box::new(Unsew {
-            edges: current(edges.iter().map(|index| edge(ir, *index)).collect()),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+        FeatureOperation::Unsew(Box::new(Unsew::new(current(
+            edges.iter().map(|index| edge(ir, *index)).collect(),
+        ))))
     };
     let shared = "design.unsew-edge-not-shared-sheet";
     let divide = "design.unsew-edges-do-not-divide-sheet";
@@ -383,23 +368,15 @@ fn unsew_edges_divide_one_sheet_in_two() {
 
 fn controls(corners: Vec<Corner>) -> BlendControls {
     BlendControls {
-        corner_style: None,
         corners,
-        limits: Vec::new(),
-        keep: None,
-        transitions: Vec::new(),
-        overflow: None,
-        keep_features: None,
-        round_corners: None,
+        ..BlendControls::new()
     }
 }
 
 fn chamfer(sets: Vec<ChamferSet>, corners: Vec<Corner>) -> FeatureOperation {
     FeatureOperation::Chamfer(Box::new(Chamfer {
         sets,
-        controls: controls(corners),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Chamfer::new(controls(corners))
     }))
 }
 
@@ -407,8 +384,8 @@ fn setbacks(ir: &CadIr, edges: &[usize]) -> Vec<EdgeSetback> {
     edges
         .iter()
         .map(|index| EdgeSetback {
-            edge: current(vec![edge(ir, *index)]),
             distance: Some(nonnegative(1.0)),
+            ..EdgeSetback::new(current(vec![edge(ir, *index)]))
         })
         .collect()
 }
@@ -420,8 +397,8 @@ fn a_corner_setback_edge_ends_at_the_corner_vertex() {
         chamfer(
             Vec::new(),
             vec![Corner {
-                vertex: current(vec![vertex]),
                 setbacks: Some(Setbacks::PerEdge(setbacks(ir, edges))),
+                ..Corner::new(current(vec![vertex]))
             }],
         )
     };
@@ -440,11 +417,8 @@ fn a_corner_setback_edge_ends_at_the_corner_vertex() {
 fn a_vertex_chamfer_edges_meet_at_one_vertex() {
     let vertex_chamfer = |ir: &CadIr, edges: &[usize]| {
         let set = ChamferSet {
-            edges: current(vec![edge(ir, edges[0])]),
             size: Some(ChamferSize::Vertex(setbacks(ir, edges))),
-            reference: None,
-            flip: None,
-            measure: None,
+            ..ChamferSet::new(current(vec![edge(ir, edges[0])]))
         };
         chamfer(vec![set], Vec::new())
     };
@@ -461,19 +435,11 @@ fn a_vertex_chamfer_edges_meet_at_one_vertex() {
 
 fn flange(ir: &CadIr, second: f64) -> FeatureOperation {
     sheet(SheetMetalKind::Flange(Flange {
-        edges: current(vec![edge(ir, 0)]),
-        height: None,
-        angle: None,
         width: Some(FlangeWidth::FromEnds {
             first: Some(nonnegative(4.0)),
             second: Some(nonnegative(second)),
         }),
-        bend: bend(),
-        rule: None,
-        height_datum: None,
-        position: None,
-        corner: None,
-        outline: None,
+        ..Flange::new(current(vec![edge(ir, 0)]), bend())
     }))
 }
 
@@ -493,30 +459,25 @@ fn flange_setbacks_fit_the_edge_of_a_placed_body() {
 }
 
 fn bend() -> BendSpec {
-    BendSpec {
-        radius: None,
-        radius_side: None,
-        relief: None,
-    }
+    BendSpec::new()
 }
 
 #[test]
 fn a_convert_bend_face_is_a_cylindrical_face_of_the_solid() {
     let convert = |ir: &CadIr| {
         sheet(SheetMetalKind::Convert(Convert {
-            body: current(vec![body(ir)]),
-            fixed: current(vec![face(ir, (bottom(ir) + 1) % 6)]),
             thickness: Some(positive(1.0)),
-            from: ConvertFrom::Faces {
-                side: None,
-                bends: vec![ConvertBend::Face {
-                    face: current(vec![face(ir, bottom(ir))]),
-                }],
-            },
-            rips: Vec::new(),
-            bend: bend(),
-            keep_solid: None,
-            rule: None,
+            ..Convert::new(
+                current(vec![body(ir)]),
+                current(vec![face(ir, (bottom(ir) + 1) % 6)]),
+                ConvertFrom::Faces {
+                    side: None,
+                    bends: vec![ConvertBend::Face {
+                        face: current(vec![face(ir, bottom(ir))]),
+                    }],
+                },
+                bend(),
+            )
         }))
     };
     let rule = "design.convert-bend-face-not-cylindrical";
@@ -630,9 +591,8 @@ fn a_contour_flange_profile_is_one_open_chain_bent_where_two_pieces_meet() {
             thickness: None,
             bend: bend(),
             vertex_bends: vec![VertexBend {
-                vertex: current(vec![at]),
                 radius: Some(nonnegative(1.0)),
-                radius_side: None,
+                ..VertexBend::new(current(vec![at]))
             }],
             rule: None,
         })
@@ -657,24 +617,20 @@ fn a_contour_flange_profile_is_one_open_chain_bent_where_two_pieces_meet() {
 fn a_variable_fillet_chain_starts_at_an_end_of_its_chain() {
     let fillet = |ir: &CadIr, chain: &[usize], start: EntityRef| {
         let stations = Stations {
-            points: Vec::new(),
-            law: None,
             chain_start: Some(current(vec![start])),
+            ..Stations::new()
         };
         FeatureOperation::Fillet(Box::new(Fillet {
             sets: vec![FilletSet::Edges {
                 edges: current(edges(ir, chain)),
                 section: FilletSection {
                     size: Some(FilletSize::Variable(stations)),
-                    profile: None,
-                    weight: None,
+                    ..FilletSection::new()
                 },
                 spine: None,
                 hold: [None, None],
             }],
-            controls: controls(Vec::new()),
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..Fillet::new(controls(Vec::new()))
         }))
     };
     let rule = "design.chain-start-not-chain-end";
@@ -692,33 +648,25 @@ fn a_variable_fillet_chain_starts_at_an_end_of_its_chain() {
 }
 
 fn patch(outer: Vec<PatchEdge>) -> FeatureOperation {
-    FeatureOperation::Patch(Box::new(Patch {
-        bounds: PatchBounds::Loops {
+    FeatureOperation::Patch(Box::new(Patch::new(
+        PatchBounds::Loops {
             outer,
             inner: Vec::new(),
         },
-        passing: None,
-        planar: None,
-        simplified: None,
-        output: SheetOutput {
-            solid: None,
-            boolean: None,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+        SheetOutput::new(),
+    )))
 }
 
 #[test]
 fn a_patch_support_face_meets_its_boundary_curve() {
     let supported = |ir: &CadIr, curve: usize, face_index: usize| {
         patch(vec![PatchEdge {
-            curve: current(vec![edge(ir, curve)]),
             condition: Some(SectionCondition::Tangent {
                 support: Some(Support::Faces(current(vec![face(ir, face_index)]))),
                 weight: None,
                 flip: None,
             }),
+            ..PatchEdge::new(current(vec![edge(ir, curve)]))
         }])
     };
     let rule = "design.patch-support-face-off-curve";
@@ -742,12 +690,12 @@ fn top_on_floor() -> (CadIr, usize) {
     let floor = bottom(&ir);
     with(&mut ir, |ir| {
         patch(vec![PatchEdge {
-            curve: current(vec![edge(ir, top)]),
             condition: Some(SectionCondition::Tangent {
                 support: Some(Support::Faces(current(vec![face(ir, floor)]))),
                 weight: None,
                 flip: None,
             }),
+            ..PatchEdge::new(current(vec![edge(ir, top)]))
         }])
     });
     (ir, floor)
@@ -769,12 +717,8 @@ fn a_patch_support_on_a_sphere_meets_its_boundary_curve() {
 fn a_natural_extend_picks_whole_face_loops() {
     let extend = |ir: &CadIr, picked: &[usize]| {
         FeatureOperation::Extend(Box::new(Extend {
-            edges: current(edges(ir, picked)),
             limit: Some(ExtendLimit::Natural),
-            method: None,
-            output: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            ..Extend::new(current(edges(ir, picked)))
         }))
     };
     let rule = "design.natural-extend-edge-not-loop";
@@ -789,10 +733,9 @@ fn a_natural_extend_picks_whole_face_loops() {
 #[test]
 fn a_patch_loop_is_one_closed_chain() {
     let looped = |ir: &CadIr, outer: &[usize]| {
-        let outer = outer.iter().map(|index| PatchEdge {
-            curve: current(vec![edge(ir, *index)]),
-            condition: None,
-        });
+        let outer = outer
+            .iter()
+            .map(|index| PatchEdge::new(current(vec![edge(ir, *index)])));
         patch(outer.collect())
     };
     let rule = "design.patch-loop-not-closed-chain";
@@ -810,34 +753,8 @@ fn a_patch_loop_is_one_closed_chain() {
 fn a_guide_path_is_one_connected_chain() {
     let loft = |ir: &CadIr, path: &[usize]| {
         FeatureOperation::Loft(Box::new(Loft {
-            start: None,
-            sections: Vec::new(),
-            end: None,
-            cross: Vec::new(),
-            spine: None,
-            guides: vec![Guide {
-                path: current(edges(ir, path)),
-                tangency: None,
-                influence: None,
-            }],
-            correspondence: None,
-            shape: LoftShape {
-                style: None,
-                max_degree: None,
-                rebuild: None,
-                ruled: None,
-                closed: None,
-                relimit: None,
-                merge_tangent_faces: None,
-                smoothing: None,
-                section_law: None,
-            },
-            output: SolidOutput {
-                body: None,
-                boolean: None,
-            },
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
+            guides: vec![Guide::new(current(edges(ir, path)))],
+            ..Loft::new(LoftShape::new(), SolidOutput::new())
         }))
     };
     let rule = "design.path-picks-not-one-chain";
@@ -876,11 +793,10 @@ fn a_guide_path_is_one_connected_chain() {
     let FeatureOperation::Loft(loft) = &mut ir.design.features[0].definition.operation else {
         panic!("a loft");
     };
-    loft.guides[0].path = Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(contextual).unwrap()),
-        native: None,
-    };
+    loft.guides[0].path = Selection::new(
+        Anchor::Current,
+        Picks::Named(Members::new(contextual).unwrap()),
+    );
     assert!(ruled(&ir, rule).is_empty());
 }
 
@@ -894,19 +810,13 @@ fn a_thin_wall_side_and_corners_fit_whether_its_profile_closes() {
                 side: Some(side),
             })
         };
-        FeatureOperation::Revolve(Box::new(Revolve {
-            profile: current(edges(ir, profile)),
-            loops: None,
-            axis: None,
-            span: None,
-            fit: None,
-            output: SolidOutput {
+        FeatureOperation::Revolve(Box::new(Revolve::new(
+            current(edges(ir, profile)),
+            SolidOutput {
                 body: Some(BodyForm::Thin(wall)),
-                boolean: None,
+                ..SolidOutput::new()
             },
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+        )))
     };
     let side = "design.wall-side-profile-closure";
     let closed = "design.corner-round-closed-profile";
@@ -938,29 +848,16 @@ fn a_thin_wall_side_and_corners_fit_whether_its_profile_closes() {
 }
 
 fn spine_sweep(ir: &CadIr, path: &[usize], start: EntityRef) -> FeatureOperation {
-    FeatureOperation::Sweep(Box::new(Sweep {
-        section: SweepSection::Profile(current(vec![face(ir, bottom(ir))])),
-        path: current(edges(ir, path)),
-        controls: SweepControls {
-            orientation: None,
-            twist: None,
-            scaling: None,
-        },
-        guides: Vec::new(),
-        extent: None,
-        placement: None,
-        limits: SpineLimits {
+    FeatureOperation::Sweep(Box::new(Sweep::new(
+        SweepSection::Profile(current(vec![face(ir, bottom(ir))])),
+        current(edges(ir, path)),
+        SweepControls::new(),
+        SpineLimits {
             start: Some(current(vec![start])),
-            end: None,
+            ..SpineLimits::new()
         },
-        transition: None,
-        output: SolidOutput {
-            body: None,
-            boolean: None,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+        SolidOutput::new(),
+    )))
 }
 
 #[test]
@@ -1062,22 +959,14 @@ fn a_curved_spine_limit_off_the_spine_is_reported_once() {
 #[test]
 fn a_spine_limit_without_a_spine_resolves_to_a_point_or_a_plane() {
     let spineless = |start: EntityRef| {
-        FeatureOperation::ImplicitSweep(Box::new(ImplicitSweep {
-            section: ImplicitSection::Native(NonBlankString::new("section").unwrap()),
-            spine: None,
-            limits: SpineLimits {
+        FeatureOperation::ImplicitSweep(Box::new(ImplicitSweep::new(
+            ImplicitSection::Native(NonBlankString::new("section").unwrap()),
+            SpineLimits {
                 start: Some(current(vec![start])),
-                end: None,
+                ..SpineLimits::new()
             },
-            solution: None,
-            corner: None,
-            output: SolidOutput {
-                body: None,
-                boolean: None,
-            },
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }))
+            SolidOutput::new(),
+        )))
     };
     let rule = "design.spine-limit-resolves-no-point-or-plane";
     let mut ir = cadmpeg_ir::test_support::design::document();
@@ -1106,11 +995,10 @@ fn a_spine_limit_pick_of_a_stated_kind_leaves_the_target_s_other_picks_judged() 
         let FeatureOperation::Sweep(sweep) = &mut operation else {
             panic!("spine_sweep builds a sweep")
         };
-        sweep.limits.start = Some(Selection {
-            at: Anchor::Current,
-            picks: Picks::Named(Members::new(vec![stated, pick(0, edge(ir, three[1]))]).unwrap()),
-            native: None,
-        });
+        sweep.limits.start = Some(Selection::new(
+            Anchor::Current,
+            Picks::Named(Members::new(vec![stated, pick(0, edge(ir, three[1]))]).unwrap()),
+        ));
         operation
     });
     assert_eq!(

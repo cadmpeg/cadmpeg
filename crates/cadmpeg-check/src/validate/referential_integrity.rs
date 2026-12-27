@@ -155,7 +155,7 @@ fn check_typed_references_impl<'s, 'a: 's>(
             evaluations
                 .entry(cadmpeg_ir::design::refs::StateRef {
                     configuration: evaluation.configuration.clone(),
-                    of: evaluation.of.clone(),
+                    ..cadmpeg_ir::design::refs::StateRef::new(evaluation.of.clone())
                 })
                 .or_insert(evaluation.id.as_str());
         }
@@ -482,11 +482,6 @@ mod tests {
         let body = geometry.bodies[0].id.clone();
         let of = Evaluated::Tool("test:state:feature#1".try_into().unwrap());
         ir.design.evaluations.push(Evaluation {
-            id: "test:state:evaluation#1".try_into().unwrap(),
-            scope: "test:state:product#1".try_into().unwrap(),
-            configuration: None,
-            of: of.clone(),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta: StateDelta {
@@ -494,17 +489,19 @@ mod tests {
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                "test:state:evaluation#1".try_into().unwrap(),
+                "test:state:product#1".try_into().unwrap(),
+                of.clone(),
+                EvaluationStatus::Current,
+            )
         });
         let binding = AppearanceBinding {
             id: "test:state:appearance-binding#1".try_into().unwrap(),
             target: InstanceTarget {
                 entity: AppearanceTarget::Body(body.clone()),
                 path: None,
-                state: Some(StateRef {
-                    configuration: None,
-                    of,
-                }),
+                state: Some(StateRef::new(of)),
             },
             appearance: "test:state:appearance#1".try_into().unwrap(),
             precedence: None,
@@ -602,9 +599,8 @@ mod tests {
         )
         .expect("valid tessellation")
         .with_texture_assignments(vec![TessellationTextureAssignment {
-            source_id: None,
-            texture: missing.clone(),
             triangles: vec![0],
+            ..TessellationTextureAssignment::new(missing.clone())
         }])
         .expect("valid local texture assignment");
         let owner = tessellation.id.clone();
@@ -678,11 +674,10 @@ mod tests {
         use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
         use cadmpeg_core::CodecError;
         let mut ir = cadmpeg_ir::CadIr::empty();
-        ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex {
-            id: "test:model:vertex#owner".try_into().unwrap(),
-            point: "test:model:point#missing".try_into().unwrap(),
-            tolerance: None,
-        });
+        ir.geometry.vertices.push(cadmpeg_ir::topology::Vertex::new(
+            "test:model:vertex#owner".try_into().unwrap(),
+            "test:model:point#missing".try_into().unwrap(),
+        ));
         let identities = cadmpeg_ir::index::identities::BorrowedIdentities::<()>::new();
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
@@ -765,11 +760,10 @@ mod tests {
                     format!("test:model:point#ok_{i}")
                 };
                 let vertex_id = format!("test:model:vertex#v{}", i % 64);
-                cadmpeg_ir::topology::Vertex {
-                    id: vertex_id.as_str().try_into().unwrap(),
-                    point: point.try_into().unwrap(),
-                    tolerance: None,
-                }
+                cadmpeg_ir::topology::Vertex::new(
+                    vertex_id.as_str().try_into().unwrap(),
+                    point.try_into().unwrap(),
+                )
             })
             .collect();
         let identities = cadmpeg_ir::index::identities::BorrowedIdentities::build(|add| {

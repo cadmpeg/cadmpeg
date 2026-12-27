@@ -223,11 +223,9 @@ fn reversed_curve_on_a_symmetric_interval_meets_its_contract() {
             IntcurveSupportSide {
                 surface: Some(ir.geometry.surfaces[0].id.clone()),
                 pcurve: Some(SupportPcurve::new(pcurve, None)),
+                ..IntcurveSupportSide::new()
             },
-            IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            },
+            IntcurveSupportSide::new(),
         ],
         [-1.0, 1.0],
         std::array::from_fn(|_| Vec::new()),

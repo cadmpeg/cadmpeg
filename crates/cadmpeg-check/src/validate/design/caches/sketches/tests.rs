@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::validate::design::fixture::{line, point2};
-use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_2;
 
 use crate::validate::design::fixture::design_findings;
@@ -28,16 +27,12 @@ const MISSES: &str = "design.solved-sketch-geometry-misses-constraint";
 
 fn entity(key: &str, curve: PlanarCurve, roles: Vec<EntityRole<Planar>>) -> SketchEntity<Planar> {
     SketchEntity {
-        id: id("sketch-entity", key),
-        sketch: id("sketch", "profile"),
-        definition: EntityDefinition::Free(curve),
         roles,
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+        ..SketchEntity::new(
+            id("sketch-entity", key),
+            id("sketch", "profile"),
+            EntityDefinition::Free(curve),
+        )
     }
 }
 
@@ -52,33 +47,21 @@ fn sketched(
     let mut ir = document();
     ir.tolerances.linear = PositiveLength::new(LINEAR).unwrap();
     ir.tolerances.angular = PositiveAngle::new(ANGULAR).unwrap();
-    ir.design.sketches.push(Sketch {
-        loops: Vec::new(),
-        id: id("sketch", "profile"),
-        owner: id("feature", "extrude"),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
+    ir.design.sketches.push(Sketch::new(
+        id("sketch", "profile"),
+        id("feature", "extrude"),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    ));
     ir.design.sketch_entities = entities;
     ir.design.sketch_constraints = relation
         .into_iter()
-        .map(|relation| SketchConstraint {
-            id: id("sketch-constraint", "c"),
-            sketch: id("sketch", "profile"),
-            relation,
-            name: None,
-            active: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
+        .map(|relation| {
+            SketchConstraint::new(
+                id("sketch-constraint", "c"),
+                id("sketch", "profile"),
+                relation,
+            )
         })
         .collect();
     ir
@@ -300,50 +283,33 @@ fn spatial_constraints_check_current_active_geometry() {
     use cadmpeg_ir::units::FinitePoint3;
 
     let mut ir = document();
-    ir.design.spatial_sketches.push(SpatialSketch {
-        id: id("spatial-sketch", "s"),
-        owner: id("feature", "extrude"),
-        name: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
-    let entity = |key, x| SketchEntity::<Spatial> {
-        id: id("spatial-sketch-entity", key),
-        sketch: id("spatial-sketch", "s"),
-        definition: EntityDefinition::Free(SpatialCurve::Point(
-            FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap(),
-        )),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+    ir.design.spatial_sketches.push(SpatialSketch::new(
+        id("spatial-sketch", "s"),
+        id("feature", "extrude"),
+        SketchSolve::new(EvaluationStatus::Current),
+    ));
+    let entity = |key, x| {
+        SketchEntity::<Spatial>::new(
+            id("spatial-sketch-entity", key),
+            id("spatial-sketch", "s"),
+            EntityDefinition::Free(SpatialCurve::Point(
+                FinitePoint3::new(Point3::new(x, 0.0, 0.0)).unwrap(),
+            )),
+        )
     };
     ir.design
         .spatial_sketch_entities
         .extend([entity("a", 0.0), entity("b", 1.0)]);
     ir.design
         .spatial_sketch_constraints
-        .push(SketchConstraint::<Spatial> {
-            id: id("spatial-sketch-constraint", "c"),
-            sketch: id("spatial-sketch", "s"),
-            relation: SketchRelation::Coincident {
+        .push(SketchConstraint::<Spatial>::new(
+            id("spatial-sketch-constraint", "c"),
+            id("spatial-sketch", "s"),
+            SketchRelation::Coincident {
                 a: Operand::Entity(id("spatial-sketch-entity", "a")),
                 b: Operand::Entity(id("spatial-sketch-entity", "b")),
             },
-            name: None,
-            active: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
-        });
+        ));
     let warnings = |ir: &CadIr| {
         design_findings(ir)
             .iter()
@@ -366,11 +332,11 @@ fn spatial_constraints_check_current_active_geometry() {
     ir.design.spatial_sketches[0].solve.status = EvaluationStatus::Current;
     ir.design.spatial_sketch_entities[0].definition =
         EntityDefinition::Free(SpatialCurve::Bounded(BoundedCurve {
-            carrier: InlineCurve::Line(
+            range: Some(IncreasingParameterInterval::new([0.0, 2.0]).unwrap()),
+            ..BoundedCurve::new(InlineCurve::Line(
                 LineCurve::try_new(Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0))
                     .unwrap(),
-            ),
-            range: Some(IncreasingParameterInterval::new([0.0, 2.0]).unwrap()),
+            ))
         }));
     ir.design.spatial_sketch_constraints[0].relation = SketchRelation::Length {
         of: vec![id("spatial-sketch-entity", "a")],
@@ -383,30 +349,25 @@ fn spatial_constraints_check_current_active_geometry() {
     };
     assert_eq!(warnings(&ir), 0);
 
-    let line = |key, along_y: bool| SketchEntity::<Spatial> {
-        id: id("spatial-sketch-entity", key),
-        sketch: id("spatial-sketch", "s"),
-        definition: EntityDefinition::Free(SpatialCurve::Bounded(BoundedCurve {
-            carrier: InlineCurve::Line(
-                LineCurve::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    if along_y {
-                        Vector3::new(0.0, 1.0, 0.0)
-                    } else {
-                        Vector3::new(1.0, 0.0, 0.0)
-                    },
-                )
-                .unwrap(),
-            ),
-            range: Some(IncreasingParameterInterval::new([0.0, 2.0]).unwrap()),
-        })),
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+    let line = |key, along_y: bool| {
+        SketchEntity::<Spatial>::new(
+            id("spatial-sketch-entity", key),
+            id("spatial-sketch", "s"),
+            EntityDefinition::Free(SpatialCurve::Bounded(BoundedCurve {
+                range: Some(IncreasingParameterInterval::new([0.0, 2.0]).unwrap()),
+                ..BoundedCurve::new(InlineCurve::Line(
+                    LineCurve::try_new(
+                        Point3::new(0.0, 0.0, 0.0),
+                        if along_y {
+                            Vector3::new(0.0, 1.0, 0.0)
+                        } else {
+                            Vector3::new(1.0, 0.0, 0.0)
+                        },
+                    )
+                    .unwrap(),
+                ))
+            })),
+        )
     };
     ir.design.spatial_sketch_entities = vec![line("a", false), line("b", true)];
     ir.design.spatial_sketch_constraints[0].relation = SketchRelation::Parallel {
@@ -438,8 +399,8 @@ fn spatial_constraints_check_current_active_geometry() {
     ir.design.configurations[0].overrides.parameters.insert(
         id("parameter", "span"),
         cadmpeg_ir::design::configuration::ParameterOverride {
-            expression: None,
             value: Some(ParameterValue::Number(FiniteReal::new(1.0).unwrap())),
+            ..cadmpeg_ir::design::configuration::ParameterOverride::new()
         },
     );
     assert_eq!(warnings(&ir), 0);
@@ -538,25 +499,20 @@ fn a_length_is_the_sum_of_its_lines() {
 
 #[test]
 fn a_block_instance_placement_agrees_with_its_insertion_and_resolved_operands() {
-    let instance = |angle: Option<f64>, scale: Option<f64>, placement: Transform2| SketchEntity {
-        id: id("sketch-entity", "inst"),
-        sketch: id("sketch", "profile"),
-        definition: EntityDefinition::Defined {
-            form: Box::new(EntityForm::BlockInstance(BlockInstance {
-                block: id("sketch", "block"),
-                angle: angle.map(|value| Dimension::Literal(Angle::new(value).unwrap())),
-                scale: scale.map(|value| Dimension::Literal(FiniteReal::new(value).unwrap())),
-                placement: Some(placement),
-            })),
-            solved: None,
-        },
-        roles: Vec::new(),
-        construction: None,
-        centerline: None,
-        native: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+    let instance = |angle: Option<f64>, scale: Option<f64>, placement: Transform2| {
+        SketchEntity::new(
+            id("sketch-entity", "inst"),
+            id("sketch", "profile"),
+            EntityDefinition::Defined {
+                form: Box::new(EntityForm::BlockInstance(BlockInstance {
+                    angle: angle.map(|value| Dimension::Literal(Angle::new(value).unwrap())),
+                    scale: scale.map(|value| Dimension::Literal(FiniteReal::new(value).unwrap())),
+                    placement: Some(placement),
+                    ..BlockInstance::new(id("sketch", "block"))
+                })),
+                solved: None,
+            },
+        )
     };
     let insertion = |u: f64, v: f64| {
         entity(

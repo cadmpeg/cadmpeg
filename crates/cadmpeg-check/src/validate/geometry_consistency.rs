@@ -651,11 +651,9 @@ mod parallel_tests {
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
             });
         let mut coedge = ir.geometry.coedges[0].clone();
-        coedge.pcurves.push(cadmpeg_ir::topology::PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range: None,
-        });
+        coedge
+            .pcurves
+            .push(cadmpeg_ir::topology::PcurveUse::new(id));
         ir.geometry.coedges = vec![coedge; 260];
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         let run = |workers, depth| {

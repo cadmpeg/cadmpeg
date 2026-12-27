@@ -37,8 +37,8 @@ fn a_member_of_a_pattern_has_no_driver() {
         panic!("unexpected branch")
     };
     pattern.instances = PatternInstances::Members(vec![PatternMember {
-        index: InstanceIndex(vec![1]),
         features: vec![feature("copy")],
+        ..PatternMember::new(InstanceIndex(vec![1]))
     }]);
     ir.design.features[0].definition.operation = FeatureOperation::Pattern(pattern);
     let mut copy = cadmpeg_ir::test_support::design::unresolved("copy", OperationFamily::Fillet);

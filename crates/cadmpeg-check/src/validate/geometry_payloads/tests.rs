@@ -20,11 +20,6 @@ fn tessellation_body_is_checked_in_its_named_state() {
     let face = geometry.faces[0].id.clone();
     let of = Evaluated::Tool("test:state:feature#1".try_into().unwrap());
     ir.design.evaluations.push(Evaluation {
-        id: "test:state:evaluation#1".try_into().unwrap(),
-        scope: "test:state:product#1".try_into().unwrap(),
-        configuration: None,
-        of: of.clone(),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -32,7 +27,12 @@ fn tessellation_body_is_checked_in_its_named_state() {
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            "test:state:evaluation#1".try_into().unwrap(),
+            "test:state:product#1".try_into().unwrap(),
+            of.clone(),
+            EvaluationStatus::Current,
+        )
     });
     let mut mesh = Tessellation::new(
         "test:state:tessellation#1".try_into().unwrap(),
@@ -47,10 +47,7 @@ fn tessellation_body_is_checked_in_its_named_state() {
         body,
         faces: vec![face],
     });
-    mesh.state = Some(StateRef {
-        configuration: None,
-        of,
-    });
+    mesh.state = Some(StateRef::new(of));
     ir.model.tessellations.push(mesh);
     ir.geometry = cadmpeg_ir::document::Topology::default();
     let mut findings = Vec::new();
@@ -121,13 +118,13 @@ fn tessellation_triangle_groups_and_texture_assignments_validate() {
     .with_texture_assignments(vec![
         TessellationTextureAssignment {
             source_id: Some("texture-resource-a".into()),
-            texture: texture.clone(),
             triangles: vec![0],
+            ..TessellationTextureAssignment::new(texture.clone())
         },
         TessellationTextureAssignment {
             source_id: Some("texture-resource-b".into()),
-            texture: texture.clone(),
             triangles: vec![1],
+            ..TessellationTextureAssignment::new(texture.clone())
         },
     ])
     .expect("valid texture assignments");
@@ -135,8 +132,10 @@ fn tessellation_triangle_groups_and_texture_assignments_validate() {
         .clone()
         .with_texture_assignments(vec![TessellationTextureAssignment {
             source_id: Some("texture-resource-a".into()),
-            texture: AssetId::mint("synthetic:test:asset#missing").expect("identity grammar"),
             triangles: vec![0],
+            ..TessellationTextureAssignment::new(
+                AssetId::mint("synthetic:test:asset#missing").expect("identity grammar"),
+            )
         }])
         .expect("valid local texture assignment");
     invalid_texture.id = "synthetic:test:tessellation#missing-texture"
@@ -389,12 +388,11 @@ fn a_pmi_mesh_names_an_annotation_and_an_unresolved_one_states_no_state() {
 
     ir.model.tessellations[0].of = Meshed::Unresolved;
     assert_eq!(tessellation_errors(&mut ir), Vec::<String>::new());
-    ir.model.tessellations[0].state = Some(cadmpeg_ir::design::refs::StateRef {
-        configuration: None,
-        of: cadmpeg_ir::design::refs::Evaluated::Tool(
+    ir.model.tessellations[0].state = Some(cadmpeg_ir::design::refs::StateRef::new(
+        cadmpeg_ir::design::refs::Evaluated::Tool(
             cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#3").unwrap(),
         ),
-    });
+    ));
     assert_eq!(
         tessellation_errors(&mut ir),
         ["states a state on an unresolved tessellation"]

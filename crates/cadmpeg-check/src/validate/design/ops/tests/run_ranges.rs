@@ -76,21 +76,19 @@ fn a_sketch_pattern_instance_lies_in_its_runs() {
             "pattern",
             SketchRelation::Pattern(Box::new(SketchPattern {
                 seeds: vec![id("sketch-entity", "line")],
-                layout: SketchPatternLayout::Linear {
+                instances: vec![SketchPatternInstance {
+                    entities: vec![id("sketch-entity", "copy")],
+                    ..SketchPatternInstance::new(InstanceIndex(vec![coordinate]))
+                }],
+                ..SketchPattern::new(SketchPatternLayout::Linear {
                     directions: vec![SketchPatternAxis {
-                        direction: None,
-                        spacing: Spacing::Pitch {
+                        sides: Some(sides.clone()),
+                        ..SketchPatternAxis::new(Spacing::Pitch {
                             count: Some(Dimension::Literal(2)),
                             pitch: Some(Dimension::Literal(length(1.0))),
-                        },
-                        sides: Some(sides.clone()),
+                        })
                     }],
-                },
-                instances: vec![SketchPatternInstance {
-                    index: InstanceIndex(vec![coordinate]),
-                    entities: vec![id("sketch-entity", "copy")],
-                    suppressed: None,
-                }],
+                })
             })),
         ));
         ir

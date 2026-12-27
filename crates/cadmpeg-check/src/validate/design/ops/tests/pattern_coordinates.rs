@@ -20,7 +20,7 @@ fn a_scale_layout_or_stage_has_one_coordinate() {
     let scale = || ScaleLayout {
         factor: Some(Dimension::Literal(PositiveReal::new(2.0).unwrap())),
         count: Some(Dimension::Literal(2)),
-        center: Locus::Centroid,
+        ..ScaleLayout::new(Locus::Centroid)
     };
     let composite =
         || PatternLayout::Composite(vec![linear_stage(2), CompositeStage::Scale(scale())]);
@@ -67,7 +67,7 @@ fn a_composite_scale_stage_divides_the_instances_before_it() {
         CompositeStage::Scale(ScaleLayout {
             factor: Some(Dimension::Literal(PositiveReal::new(2.0).unwrap())),
             count: Some(Dimension::Literal(count)),
-            center: Locus::Centroid,
+            ..ScaleLayout::new(Locus::Centroid)
         })
     };
     let refused = "design.scale-stage-count-does-not-divide";

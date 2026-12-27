@@ -170,7 +170,7 @@ mod tests {
     fn aligned() -> StockPlacement {
         let side = BoxAlignment {
             side: Some(BoxSide::Center),
-            offset: None,
+            ..BoxAlignment::new()
         };
         StockPlacement::Aligned([side.clone(), side.clone(), side])
     }
@@ -220,8 +220,8 @@ mod tests {
     fn an_unread_technology_member_is_absent_only_on_a_marked_record() {
         let mut ir = document();
         ir.process.operations[2].technology.finishing_stepdown = Some(FinishingSteps {
-            count: None,
             step: Some(lit(length(0.2))),
+            ..FinishingSteps::new()
         });
         assert!(absent(&ir, "FinishingSteps.count"));
         ir.process.operations[2].unstated = Some(Unstated::Members);
@@ -230,13 +230,14 @@ mod tests {
         let mut ir = document();
         ir.process.presets[0].technology.chamfer = Some(ChamferCut {
             width: Some(lit(length(0.0))),
-            tip_offset: None,
+            ..ChamferCut::new()
         });
         ir.process.presets[0].technology.tabs = Some(Tabs {
-            height: None,
             width: Some(lit(length(1.0))),
-            shape: constant(TabShape::Rectangular),
-            placement: TabPlacement::PerContour(lit(2)),
+            ..Tabs::new(
+                constant(TabShape::Rectangular),
+                TabPlacement::PerContour(lit(2)),
+            )
         });
         assert!(absent(&ir, "ChamferCut.tip_offset"));
         assert!(absent(&ir, "Tabs.height"));
@@ -261,16 +262,10 @@ mod tests {
         let mut ir = document();
         ir.process.operations[2].leads = Some(Leads {
             entry: Some(Lead {
-                enabled: None,
-                arc_radius: None,
-                arc_sweep: None,
-                line_length: None,
-                vertical_radius: None,
                 line_turn: Some(constant(turn)),
-                from_axis: None,
-                helical: None,
+                ..Lead::new(None, None, None, None)
             }),
-            exit: None,
+            ..Leads::new()
         });
         assert!(absent(&ir, "LineTurn::Angle.angle"));
         ir.process.operations[2].unstated = Some(Unstated::Members);

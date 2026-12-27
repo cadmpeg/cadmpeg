@@ -86,8 +86,8 @@ fn a_body_listed_once_or_by_instance_bodies_breaks_no_rule() {
     ir.model.product_definitions[0]
         .instance_bodies
         .push(InstanceBodies {
-            occurrence: OccurrencePath(Vec::new()),
             bodies: vec![body],
+            ..InstanceBodies::new(OccurrencePath(Vec::new()))
         });
     assert!(owner_findings(&ir).is_empty());
 
@@ -105,8 +105,8 @@ fn a_body_an_instance_bodies_entry_shows_is_listed_by_no_definition() {
     ir.model.product_definitions[0]
         .instance_bodies
         .push(InstanceBodies {
-            occurrence: OccurrencePath(Vec::new()),
             bodies: vec![body.clone()],
+            ..InstanceBodies::new(OccurrencePath(Vec::new()))
         });
     let found = owner_findings(&ir);
     assert_eq!(found.len(), 1, "{found:?}");

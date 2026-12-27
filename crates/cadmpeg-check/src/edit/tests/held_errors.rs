@@ -176,12 +176,8 @@ fn an_edit_that_adds_an_error_to_a_document_that_holds_one_is_refused() {
 
 fn finding(rule: RuleName, severity: Severity, entity: Option<&str>, message: &str) -> Finding {
     Finding {
-        check: Check::Design,
-        rule,
-        severity,
-        message: message.to_owned(),
         entity: entity.map(str::to_owned),
-        related: Vec::new(),
+        ..Finding::new(Check::Design, rule, severity, message.to_owned())
     }
 }
 

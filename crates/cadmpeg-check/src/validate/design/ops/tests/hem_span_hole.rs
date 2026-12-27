@@ -3,7 +3,7 @@
 //! `FlatOrOpen`) and #3570 (`Span::Symmetric.limit` and
 //! `HolePositions::PointsAndPlaced`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
@@ -42,48 +42,39 @@ fn non_negative(value: f64) -> NonNegativeLength {
 
 fn sheet_rule(id_key: &str, thickness: f64) -> SheetMetalRule {
     SheetMetalRule {
-        id: id::<SheetMetalRuleId>("sheet-metal-rule", id_key),
-        scope: id("definition", "part"),
         name: Some(NonBlankString::new(id_key.to_owned()).unwrap()),
         thickness: Some(Dimension::Literal(positive(thickness))),
-        bend: bend(),
         allowance: Some(BendAllowance::KFactor(Dimension::Literal(
             FiniteReal::new(0.44).unwrap(),
         ))),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+        ..SheetMetalRule::new(
+            id::<SheetMetalRuleId>("sheet-metal-rule", id_key),
+            id("definition", "part"),
+            bend(),
+        )
     }
 }
 
 fn hem_design(thickness: f64, form: HemForm) -> CadIr {
     let rule = sheet_rule("sheet", thickness);
     let rule_id = rule.id.clone();
-    let mut ir = with(FeatureOperation::SheetMetal(Box::new(SheetMetal {
-        kind: SheetMetalKind::Wall {
+    let mut ir = with(FeatureOperation::SheetMetal(Box::new(SheetMetal::new(
+        SheetMetalKind::Wall {
             profile: unread(),
             thickness: None,
             side: Some(NormalSide::Along),
             rule: Some(rule_id.clone()),
         },
-        allowance: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    })));
+    ))));
     ir.design.sheet_metal_rules.push(rule);
     if let Some(Feature { definition, .. }) = ir.design.features.get_mut(1) {
-        definition.operation = FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: SheetMetalKind::Hem(Hem {
-                edges: unread(),
-                form,
+        definition.operation =
+            FeatureOperation::SheetMetal(Box::new(SheetMetal::new(SheetMetalKind::Hem(Hem {
                 side: Some(HemSide::SelectedEdgeFace),
                 position: Some(BendPosition::AtEdge),
                 rule: Some(rule_id),
-            }),
-            allowance: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-        }));
+                ..Hem::new(unread(), form)
+            }))));
     }
     ir
 }
@@ -255,24 +246,19 @@ fn base_with_internal_sketch(plane_origin: [f64; 3]) -> CadIr {
 fn cut_design(span: Span<Length>, plane_origin: [f64; 3]) -> CadIr {
     let mut ir = base_with_internal_sketch(plane_origin);
     let cut = Extrude {
-        profile: named(vec![sketch_pick()]),
-        loops: None,
         direction: Some(ExtrudeDirection::ProfileNormal { reversed: None }),
         origin: Some(ExtrudeOrigin::ProfilePlane),
         span: Some(span),
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: None,
-            boolean: Some(Boolean::Apply {
-                op: BooleanOp::Cut,
-                targets: Some(Targets::All {}),
-            }),
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Extrude::new(
+            named(vec![sketch_pick()]),
+            SolidOutput {
+                boolean: Some(Boolean::Apply {
+                    op: BooleanOp::Cut,
+                    targets: Some(Targets::All {}),
+                }),
+                ..SolidOutput::new()
+            },
+        )
     };
     ir.design.features[1].definition.operation = FeatureOperation::Extrude(Box::new(cut));
     ir

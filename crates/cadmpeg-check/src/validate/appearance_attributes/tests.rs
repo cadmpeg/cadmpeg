@@ -20,10 +20,12 @@ const BINDING: &str = "test:model:appearance-binding#1";
 
 fn attribute(target: AttributeTarget, values: Vec<Option<AttributeValue>>) -> SourceAttribute {
     SourceAttribute {
-        id: AttributeId::mint(ATTRIBUTE).unwrap(),
-        target: target.into(),
-        name: "Property".into(),
         values,
+        ..SourceAttribute::new(
+            AttributeId::mint(ATTRIBUTE).unwrap(),
+            target.into(),
+            "Property".into(),
+        )
     }
 }
 
@@ -147,12 +149,11 @@ fn an_unresolved_binding_states_what_the_decoder_read_and_no_instance() {
     );
     assert_eq!(
         findings(&|binding| {
-            binding.target.state = Some(cadmpeg_ir::design::refs::StateRef {
-                configuration: None,
-                of: cadmpeg_ir::design::refs::Evaluated::Tool(
+            binding.target.state = Some(cadmpeg_ir::design::refs::StateRef::new(
+                cadmpeg_ir::design::refs::Evaluated::Tool(
                     cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#1").unwrap(),
                 ),
-            });
+            ));
         }),
         ["an unresolved target states a path or a state"]
     );
@@ -223,12 +224,11 @@ fn precedence_findings(
     let mut stated = binding(target);
     if path {
         stated.target.path = Some(cadmpeg_ir::design::selection::OccurrencePath(vec![
-            cadmpeg_ir::design::selection::PathStep {
-                occurrence: cadmpeg_ir::design::selection::StepRef::Occurrence(
+            cadmpeg_ir::design::selection::PathStep::new(
+                cadmpeg_ir::design::selection::StepRef::Occurrence(
                     "test:model:occurrence#part".try_into().unwrap(),
                 ),
-                configuration: None,
-            },
+            ),
         ]));
     }
     stated.precedence = precedence;

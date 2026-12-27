@@ -68,9 +68,9 @@ fn check_pcurves(ir: &CadIr, findings: &mut Vec<Finding>) {
 }
 
 fn plane_surface(id: SurfaceId, normal: Vector3) -> Surface {
-    Surface {
+    Surface::new(
         id,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 normal,
@@ -78,8 +78,7 @@ fn plane_surface(id: SurfaceId, normal: Vector3) -> Surface {
             )
             .unwrap(),
         )),
-        source_object: None,
-    }
+    )
 }
 
 fn add_charted_intersection(
@@ -89,18 +88,16 @@ fn add_charted_intersection(
     range: [f64; 2],
 ) {
     let curve = CurveId::mint("test:model:curve#intersection").expect("valid identity");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curve(
             &curve,
@@ -141,11 +138,7 @@ fn assert_bottom_pcurve_misses_by_nan(geometry: PcurveGeometry) {
             coedge.id.as_str().contains("bottom") && coedge.edge.as_str() == "synthetic:cube:edge#0"
         })
         .expect("bottom face uses edge #0");
-    coedge.pcurves = vec![PcurveUse {
-        pcurve: id,
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    coedge.pcurves = vec![PcurveUse::new(id)];
     let coedge_id = coedge.id.as_str().to_owned();
     let mut findings = Vec::new();
     check_pcurves(&ir, &mut findings);
@@ -226,10 +219,7 @@ fn a_surface_curve_that_states_both_fit_homes_is_a_geometric_finding() {
                 [None, None],
             )
             .expect("finite surface curve tail"),
-            flags: ParametricSurfaceCurveFlags {
-                flag: false,
-                second_flag: None,
-            },
+            flags: ParametricSurfaceCurveFlags::new(false),
         });
     });
     let mut findings = Vec::new();
@@ -263,21 +253,19 @@ fn mapped_surface_curve_with_pcurve(pcurve: PcurveGeometry, mapping: [f64; 2]) -
     let curve = CurveId::mint("test:model:curve#curve".to_string()).expect("valid identity");
     let surface =
         SurfaceId::mint("test:model:surface#surface".to_string()).expect("valid identity");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(2.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
-    ir.geometry.surfaces.push(Surface {
-        id: surface.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    ));
+    ir.geometry.surfaces.push(Surface::new(
+        surface.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -285,24 +273,17 @@ fn mapped_surface_curve_with_pcurve(pcurve: PcurveGeometry, mapping: [f64; 2]) -
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let construction = procedural_curve! {
        id: ProceduralCurveId::mint("test:model:entity#surface-curve".to_string()).expect("valid identity"),
        definition: ProceduralCurveDefinition::SurfaceCurve {
            family: SurfaceCurveFamily::Parametric {
                context: IntcurveSupportContext::try_new([
-                   IntcurveSupportSide {
-                       surface: Some(surface),
-                       pcurve: Some(SupportPcurve::new(
+                   IntcurveSupportSide { surface: Some(surface), pcurve: Some(SupportPcurve::new(
                            pcurve,
                            Some(DirectedParameterRange::new(mapping).unwrap()),
-                       )),
-                   },
-                   IntcurveSupportSide {
-                       surface: None,
-                       pcurve: None,
-                   },
+                       )), ..IntcurveSupportSide::new() },
+                   IntcurveSupportSide::new(),
                ], [0.0, 1.0], std::array::from_fn(|_| Vec::new())).unwrap(),
                tail: None,
            },
@@ -329,18 +310,16 @@ fn mapped_surface_offset() -> CadIr {
         )
         .unwrap(),
     );
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: base.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        base.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let ProceduralCurveDefinition::SurfaceCurve { family, .. } =
         ir.geometry.procedural_curves[0].definition()
     else {
@@ -383,29 +362,26 @@ fn untrimmed_surface_curve() -> CadIr {
         ),
     ]);
     ir.geometry.vertices.extend([
-        Vertex {
-            id: "test:model:vertex#vertex-start"
+        Vertex::new(
+            "test:model:vertex#vertex-start"
                 .try_into()
                 .expect("valid identity"),
-            point: "test:model:point#point-start"
+            "test:model:point#point-start"
                 .try_into()
                 .expect("valid identity"),
-            tolerance: None,
-        },
-        Vertex {
-            id: "test:model:vertex#vertex-end"
+        ),
+        Vertex::new(
+            "test:model:vertex#vertex-end"
                 .try_into()
                 .expect("valid identity"),
-            point: "test:model:point#point-end"
+            "test:model:point#point-end"
                 .try_into()
                 .expect("valid identity"),
-            tolerance: None,
-        },
+        ),
     ]);
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: "test:model:curve#curve".try_into().expect("valid identity"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    ir.geometry.curves.push(Curve::new(
+        "test:model:curve#curve".try_into().expect("valid identity"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -414,13 +390,8 @@ fn untrimmed_surface_curve() -> CadIr {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry.edges.push(Edge {
-        id: "test:model:edge#edge".try_into().expect("valid identity"),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(
-            "test:model:curve#curve".try_into().expect("valid identity"),
-        )),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             "test:model:vertex#vertex-start"
                 .try_into()
@@ -429,13 +400,18 @@ fn untrimmed_surface_curve() -> CadIr {
                 .try_into()
                 .expect("valid identity"),
         )),
-        tolerance: None,
+        ..Edge::new(
+            "test:model:edge#edge".try_into().expect("valid identity"),
+            cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(
+                "test:model:curve#curve".try_into().expect("valid identity"),
+            )),
+        )
     });
-    ir.geometry.surfaces.push(Surface {
-        id: "test:model:surface#surface"
+    ir.geometry.surfaces.push(Surface::new(
+        "test:model:surface#surface"
             .try_into()
             .expect("valid identity"),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -443,8 +419,7 @@ fn untrimmed_surface_curve() -> CadIr {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     ir.geometry.pcurves.push(Pcurve {
         id: "test:model:pcurve#pcurve"
             .try_into()
@@ -461,23 +436,22 @@ fn untrimmed_surface_curve() -> CadIr {
         metadata: PcurveMetadata::default(),
     });
     ir.geometry.coedges.push(Coedge {
-        id: "test:model:coedge#coedge"
-            .try_into()
-            .expect("valid identity"),
-        owner_loop: "test:model:loop#loop".try_into().expect("valid identity"),
-        edge: "test:model:edge#edge".try_into().expect("valid identity"),
-        radial_next: "test:model:coedge#coedge"
-            .try_into()
-            .expect("valid identity"),
-        sense: Sense::Forward,
-        pcurves: vec![PcurveUse {
-            pcurve: "test:model:pcurve#pcurve"
+        pcurves: vec![PcurveUse::new(
+            "test:model:pcurve#pcurve"
                 .try_into()
                 .expect("valid identity"),
-            isoparametric: None,
-            parameter_range: None,
-        }],
-        use_curve: None,
+        )],
+        ..Coedge::new(
+            "test:model:coedge#coedge"
+                .try_into()
+                .expect("valid identity"),
+            "test:model:loop#loop".try_into().expect("valid identity"),
+            "test:model:edge#edge".try_into().expect("valid identity"),
+            "test:model:coedge#coedge"
+                .try_into()
+                .expect("valid identity"),
+            Sense::Forward,
+        )
     });
     ir.geometry.loops.push(Loop {
         id: "test:model:loop#loop".try_into().expect("valid identity"),
@@ -492,20 +466,17 @@ fn untrimmed_surface_curve() -> CadIr {
             .expect("valid loop ring"),
         ),
     });
-    ir.geometry.faces.push(Face {
-        id: "test:model:face#face".try_into().expect("valid identity"),
-        shell: "test:model:shell#shell".try_into().expect("valid identity"),
-        surface: "test:model:surface#surface"
+    ir.geometry.faces.push(Face::new(
+        "test:model:face#face".try_into().expect("valid identity"),
+        "test:model:shell#shell".try_into().expect("valid identity"),
+        "test:model:surface#surface"
             .try_into()
             .expect("valid identity"),
-        sense: Sense::Forward,
-        loops: cadmpeg_ir::topology::FaceLoops::unspecified(vec!["test:model:loop#loop"
+        Sense::Forward,
+        cadmpeg_ir::topology::FaceLoops::unspecified(vec!["test:model:loop#loop"
             .try_into()
             .expect("valid identity")]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+    ));
     ir
 }
 
@@ -659,13 +630,12 @@ fn trimmed_surface_pcurve_uses_the_local_parameterization_for_validation() {
     let base_id = SurfaceId::mint("test:model:entity#base-surface").expect("valid identity");
     let base_geometry = ir.geometry.surfaces[0].geometry.clone();
     ir.geometry.surfaces[0].id = base_id.clone();
-    ir.geometry.surfaces.push(Surface {
-        id: "test:model:surface#surface"
+    ir.geometry.surfaces.push(Surface::new(
+        "test:model:surface#surface"
             .try_into()
             .expect("valid identity"),
-        geometry: base_geometry,
-        source_object: None,
-    });
+        base_geometry,
+    ));
     let construction = procedural_surface! {
         id: ProceduralSurfaceId::mint("test:model:entity#trimmed-surface").expect("valid identity"),
         definition: ProceduralSurfaceDefinition::Subset(cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction::try_new(base_id, [[2.0, 0.0], [0.0, 2.0]], Some(false), Some(true), None).unwrap()),
@@ -898,10 +868,7 @@ fn edge_endpoint_mismatch_is_flagged() {
     let procedural = procedural_curve! {
         id: ProceduralCurveId::mint("synthetic:cube:curve-cache#0").expect("valid identity"),
         definition: ProceduralCurveDefinition::Intersection {
-            context: cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(std::array::from_fn(|_| cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                    surface: None,
-                    pcurve: None,
-                }), ir.geometry.edges[0].param_range().expect("cube edge range").get(), std::array::from_fn(|_| Vec::new())).unwrap(),
+            context: cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(std::array::from_fn(|_| cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide::new()), ir.geometry.edges[0].param_range().expect("cube edge range").get(), std::array::from_fn(|_| Vec::new())).unwrap(),
             asm: None,
             cache: None,
         },
@@ -956,10 +923,7 @@ fn an_edge_end_within_the_sum_of_tolerance_and_cache_fit_agrees() {
     let procedural = procedural_curve! {
         id: ProceduralCurveId::mint("synthetic:cube:curve-cache#0").expect("valid identity"),
         definition: ProceduralCurveDefinition::Intersection {
-            context: cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(std::array::from_fn(|_| cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
-                    surface: None,
-                    pcurve: None,
-                }), ir.geometry.edges[0].param_range().expect("cube edge range").get(), std::array::from_fn(|_| Vec::new())).unwrap(),
+            context: cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(std::array::from_fn(|_| cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide::new()), ir.geometry.edges[0].param_range().expect("cube edge range").get(), std::array::from_fn(|_| Vec::new())).unwrap(),
             asm: None,
             cache: None,
         },
@@ -1024,12 +988,9 @@ fn pcurve_surface_mismatch_is_flagged() {
                     && coedge.edge.as_str() == "synthetic:cube:edge#0"
             })
             .expect("bottom face uses edge #0");
-        coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-            pcurve: cadmpeg_ir::ids::PcurveId::mint("synthetic:cube:pcurve#0")
-                .expect("valid identity"),
-            isoparametric: None,
-            parameter_range: None,
-        }];
+        coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse::new(
+            cadmpeg_ir::ids::PcurveId::mint("synthetic:cube:pcurve#0").expect("valid identity"),
+        )];
         validate_neutral(&ir).expect("validate the neutral model")
     };
 
@@ -1093,12 +1054,10 @@ fn pcurve_surface_mismatch_is_flagged() {
             coedge.id.as_str().contains("bottom") && coedge.edge.as_str() == "synthetic:cube:edge#0"
         })
         .expect("bottom face uses edge #0");
-    coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        pcurve: cadmpeg_ir::ids::PcurveId::mint("synthetic:cube:pcurve#procedural")
+    coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse::new(
+        cadmpeg_ir::ids::PcurveId::mint("synthetic:cube:pcurve#procedural")
             .expect("valid identity"),
-        isoparametric: None,
-        parameter_range: None,
-    }];
+    )];
     let owner_loop = coedge.owner_loop.clone();
     let surface = procedural
         .geometry
@@ -1183,13 +1142,14 @@ fn pcurve_surface_mismatch_is_flagged() {
         })
         .expect("bottom face uses edge #0");
     coedge.pcurves = vec![cadmpeg_ir::topology::PcurveUse {
-        pcurve: cadmpeg_ir::ids::PcurveId::mint("synthetic:cube:pcurve#negative")
-            .expect("valid identity"),
-        isoparametric: None,
         parameter_range: Some(
             cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::new([-10.0, 0.0])
                 .unwrap(),
         ),
+        ..cadmpeg_ir::topology::PcurveUse::new(
+            cadmpeg_ir::ids::PcurveId::mint("synthetic:cube:pcurve#negative")
+                .expect("valid identity"),
+        )
     }];
     let ranged_coedge_id = coedge.id.clone();
     let negative =

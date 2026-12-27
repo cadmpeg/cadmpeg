@@ -255,11 +255,7 @@ mod tests {
     fn listing(names: &[&str]) -> Vec<Placed> {
         names
             .iter()
-            .map(|name| Placed {
-                drawing: drawing_id(name),
-                position: None,
-                rotation: None,
-            })
+            .map(|name| Placed::new(drawing_id(name)))
             .collect()
     }
 
@@ -281,7 +277,7 @@ mod tests {
     fn clip(items: &[&str]) -> DrawingDefinition {
         DrawingDefinition::Clip(Clip {
             items: listing(items),
-            size: None,
+            ..Clip::new()
         })
     }
 
@@ -326,10 +322,7 @@ mod tests {
             projected("unread"),
             DrawingDefinition::Set(DrawingSet {
                 sheets: ["page", "unread"]
-                    .map(|name| SetSheet {
-                        sheet: drawing_id(name),
-                        number: None,
-                    })
+                    .map(|name| SetSheet::new(drawing_id(name)))
                     .to_vec(),
                 ..DrawingSet::default()
             }),
@@ -345,10 +338,7 @@ mod tests {
             clip(&["page"]),
             projected("page"),
             DrawingDefinition::Set(DrawingSet {
-                sheets: vec![SetSheet {
-                    sheet: drawing_id("view"),
-                    number: None,
-                }],
+                sheets: vec![SetSheet::new(drawing_id("view"))],
                 ..DrawingSet::default()
             }),
             DrawingDefinition::Sheet(Sheet {
@@ -370,12 +360,7 @@ mod tests {
         };
         let view = |radii| {
             DrawingDefinition::View(Box::new(View {
-                curves: vec![DrawingCurve {
-                    geometry: ellipse(radii),
-                    visibility: None,
-                    displayed: None,
-                    source: None,
-                }],
+                curves: vec![DrawingCurve::new(ellipse(radii))],
                 ..View::default()
             }))
         };
@@ -383,7 +368,7 @@ mod tests {
             DrawingDefinition::Template(Template {
                 geometry: Some(TemplateGeometry {
                     curves: vec![ellipse(radii)],
-                    texts: Vec::new(),
+                    ..TemplateGeometry::new()
                 }),
                 ..Template::default()
             })
@@ -496,15 +481,16 @@ mod tests {
                     value: "Bracket".to_owned(),
                 }],
                 geometry: Some(TemplateGeometry {
-                    curves: Vec::new(),
                     texts: vec![cadmpeg_ir::drawings::TemplateText {
-                        text: "Bracket".to_owned(),
-                        position: FiniteVector::new([1.0, 2.0]).unwrap(),
-                        height: None,
                         field: shown.map(|name| {
                             cadmpeg_core::text::NonBlankString::new(name.to_owned()).unwrap()
                         }),
+                        ..cadmpeg_ir::drawings::TemplateText::new(
+                            "Bracket".to_owned(),
+                            FiniteVector::new([1.0, 2.0]).unwrap(),
+                        )
                     }],
+                    ..TemplateGeometry::new()
                 }),
                 ..Template::default()
             })

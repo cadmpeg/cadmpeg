@@ -34,12 +34,11 @@ fn removing_a_feature_takes_it_out_of_the_representations_that_list_it() {
     let mut document = timeline();
     let mut definition = product_definition(&[2]);
     definition.representations = Some(vec![Representation {
-        name: NonBlankString::new("shown").unwrap(),
         content: Some(RepresentationContent::Listed(ListedContent {
-            bodies: Vec::new(),
             features: vec![feature(1), feature(2)],
-            occurrences: Vec::new(),
+            ..ListedContent::new()
         })),
+        ..Representation::new(NonBlankString::new("shown").unwrap())
     }]);
     document.model.product_definitions.push(definition);
 
@@ -74,12 +73,11 @@ fn removing_a_feature_takes_the_bodies_only_its_state_held_out_of_the_lists() {
     let mut document = timeline();
     let mut definition = product_definition(&[]);
     definition.representations = Some(vec![Representation {
-        name: NonBlankString::new("shown").unwrap(),
         content: Some(RepresentationContent::Listed(ListedContent {
             bodies: vec![body(2), body(7), body(9)],
-            features: Vec::new(),
-            occurrences: Vec::new(),
+            ..ListedContent::new()
         })),
+        ..Representation::new(NonBlankString::new("shown").unwrap())
     }]);
     document.model.product_definitions.push(definition);
     document.design.evaluations.push(evaluation(

@@ -8,7 +8,6 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::CadIr;
-use std::collections::BTreeMap;
 
 fn unstated(document: &mut CadIr) {
     let Container::Ordered { rollback, .. } = &mut document.design.containers[0] else {
@@ -74,13 +73,7 @@ fn the_current_state_at_an_unstated_rollback_is_after_every_member() {
 }
 
 fn current_at(at: Position) -> CurrentState {
-    CurrentState {
-        at,
-        bodies: Vec::new(),
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
-    }
+    CurrentState::new(at, EvaluationStatus::Current)
 }
 
 #[test]

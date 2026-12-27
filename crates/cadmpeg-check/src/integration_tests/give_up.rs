@@ -875,7 +875,7 @@ fn an_override_keyed_by_a_given_up_record_is_released() {
             length.id.clone(),
             ParameterOverride {
                 expression: Some(Expression::Neutral(Neutral(Node::Boolean(true)))),
-                value: None,
+                ..ParameterOverride::new()
             },
         )]
         .into_iter()
@@ -886,17 +886,13 @@ fn an_override_keyed_by_a_given_up_record_is_released() {
         configuration.overrides = overrides();
     }
     ir.design.arrangements.push(Arrangement {
-        id: id("arrangement", "shown"),
-        scope: id("definition", "part"),
         name: cadmpeg_core::text::NonBlankString::new("shown".to_owned()),
         kind: Some(ArrangementKind::Display),
-        configuration: None,
-        overrides: overrides(),
-        appearances: Vec::new(),
-        moves: Vec::new(),
-        nested: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..Arrangement::new(
+            id("arrangement", "shown"),
+            id("definition", "part"),
+            overrides(),
+        )
     });
     ir.design.parameters.push(length.clone());
     ir.finalize();
@@ -1163,10 +1159,7 @@ fn a_member_entry_of_a_given_up_definition_drops_the_state() {
         .push(ProductDefinition::new(other.clone(), Storage::Embedded));
     let base = ir.geometry.bodies[0].id.clone();
     let occurrence: OccurrenceId = id("occurrence", "member");
-    let path = OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(occurrence.clone()),
-        configuration: None,
-    }]);
+    let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(occurrence.clone()))]);
     let stored = &mut ir.design.evaluations[0]
         .content
         .as_mut()

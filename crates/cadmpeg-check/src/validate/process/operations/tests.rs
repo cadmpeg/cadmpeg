@@ -59,11 +59,7 @@ fn turning_settings_are_stated_only_on_turning_operations() {
     let mut ir = document();
     ir.process.operations[2].axial = BTreeMap::from([(
         AxialRole::Front,
-        AxialLimit {
-            base: constant(AxialFrom::ModelFront),
-            offset: None,
-            point: None,
-        },
+        AxialLimit::new(constant(AxialFrom::ModelFront)),
     )]);
     assert_error(&ir, "process.operation-states-class-does-not-admit");
     turning(&mut ir);
@@ -81,10 +77,8 @@ fn radius(base: RadiusFrom) -> cadmpeg_ir::process::Choice<RadialLimit> {
 
 fn reference(slot: &str, source: GeometrySource) -> ProcessGeometry {
     ProcessGeometry {
-        role: GeometryRole::Reference,
-        source,
         slot: Some(text(slot)),
-        combine: None,
+        ..ProcessGeometry::new(GeometryRole::Reference, source)
     }
 }
 
@@ -173,7 +167,7 @@ fn heights_measured_from_geometry_need_it() {
         HeightRole::Top,
         Height {
             from: Some(constant(HeightFrom::Selection(text("top")))),
-            offset: None,
+            ..Height::new()
         },
     );
     assert_error(&ir, "process.slot-names-no-geometry-operation");
@@ -188,14 +182,8 @@ fn lead(turn: LineTurn, arc: Option<f64>) -> Lead {
 
 fn lead_on(turn: LineTurn, arc: ProcessDimension<Length>) -> Lead {
     Lead {
-        enabled: None,
-        arc_radius: Some(arc),
-        arc_sweep: None,
-        line_length: None,
-        vertical_radius: None,
         line_turn: Some(constant(turn)),
-        from_axis: None,
-        helical: None,
+        ..Lead::new(Some(arc), None, None, None)
     }
 }
 
@@ -212,12 +200,13 @@ fn lead_angles() {
     let mut ir = document();
     ir.process.operations[2].leads = Some(Leads {
         entry: Some(lead(angle_turn(45.0, None), Some(0.0))),
-        exit: None,
+        ..Leads::new()
     });
     assert_no_process_finding(&ir);
     ir.process.operations[2].leads = Some(Leads {
         entry: Some(lead(angle_turn(120.0, None), None)),
         exit: Some(lead(angle_turn(45.0, None), Some(2.0))),
+        ..Leads::new()
     });
     assert_error(&ir, "process.literal-lead-angle-lies-outside-0");
     assert_error(&ir, "process.lead-arc-states-lineturn-angle");
@@ -229,7 +218,7 @@ fn lead_angles() {
             angle_turn(45.0, None),
             Dimension::Parameter(ParamRef::Process(id("parameter", "depth"))),
         )),
-        exit: None,
+        ..Leads::new()
     });
     assert_no_process_finding(&ir);
     ir.process.parameters[0].value = None;
@@ -239,7 +228,7 @@ fn lead_angles() {
             angle_turn(45.0, None),
             Dimension::Parameter(ParamRef::Process(id("parameter", "missing"))),
         )),
-        exit: None,
+        ..Leads::new()
     });
     assert_error(&ir, "process.lead-arc-states-lineturn-angle");
 
@@ -253,7 +242,7 @@ fn lead_angles() {
             angle_turn(45.0, None),
             Dimension::Parameter(width_through("pin")),
         )),
-        exit: None,
+        ..Leads::new()
     });
     assert_error(&ir, "process.lead-arc-states-lineturn-angle");
 
@@ -263,7 +252,7 @@ fn lead_angles() {
             angle_turn(45.0, Some(LeadAngleFrom::SpindleAxis)),
             None,
         )),
-        exit: None,
+        ..Leads::new()
     });
     assert_error(&ir, "process.lead-angle-measured-spindle-axis-operation");
     turning(&mut ir);
@@ -283,24 +272,21 @@ fn a_through_arc_radius_reads_the_occurrences_cache() {
                 angle_turn(45.0, None),
                 Dimension::Parameter(width_through("pin")),
             )),
-            exit: None,
+            ..Leads::new()
         });
     };
     let pin = || cadmpeg_ir::test_support::design::id::<OccurrenceId>("occurrence", "pin");
     let width = || cadmpeg_ir::test_support::design::id::<ParameterId>("parameter", "width");
     let override_width = |ir: &mut CadIr, value: f64| {
         let state = OccurrenceDesign {
-            configuration: None,
-            arrangements: Vec::new(),
-            grounded: None,
-            flexible: None,
             parameters: BTreeMap::from([(
                 width(),
                 ParameterOverride {
-                    expression: None,
                     value: number(value),
+                    ..ParameterOverride::new()
                 },
             )]),
+            ..OccurrenceDesign::new()
         };
         ir.design.scopes[0].occurrences.insert(pin(), state);
     };
@@ -325,8 +311,8 @@ fn a_through_arc_radius_reads_the_occurrences_cache() {
     small.overrides.parameters.insert(
         width(),
         ParameterOverride {
-            expression: None,
             value: number(0.0),
+            ..ParameterOverride::new()
         },
     );
     ir.design.configurations.push(small);
@@ -349,36 +335,22 @@ fn plunge_and_linking() {
     let mut ir = document();
     ir.process.operations[2].plunge = Some(PlungeStrategy {
         kind: Some(constant(PlungeKind::Ramp)),
-        angle: None,
-        helix_diameter: None,
-        helix_taper: Some(lit(Angle::new(0.1).unwrap())),
-        start_above: None,
+        ..PlungeStrategy::new(None, None, Some(lit(Angle::new(0.1).unwrap())), None)
     });
     assert_error(&ir, "process.plunge-helix-taper-stated-plunge-kind");
 
     let mut ir = document();
-    ir.process.operations[2].linking = Some(Linking {
-        stay_down: None,
-        stay_down_distance: None,
-        lift: Some(lit(length(-1.0))),
-        retract: None,
-        pull_out: None,
-        pass_clearance: None,
-    });
+    ir.process.operations[2].linking = Some(Linking::new(None, Some(lit(length(-1.0))), None));
     assert_error(&ir, "process.literal-linking-lift-negative-lift-raises");
 
     let mut ir = document();
     turning(&mut ir);
     ir.process.operations[2].linking = Some(Linking {
-        stay_down: None,
-        stay_down_distance: None,
-        lift: None,
-        retract: None,
-        pull_out: None,
         pass_clearance: Some(PassClearance {
             radial: None,
             axial: None,
         }),
+        ..Linking::new(None, None, None)
     });
     assert_error(&ir, "process.pass-clearance-states-neither-radial-nor");
 }
@@ -449,8 +421,8 @@ fn a_frame_origin_needs_a_frame_orientation() {
     ir.process.setups[0].wcs.origin = Some(constant(WcsOrigin::FrameOrigin));
     assert_error(&ir, "process.wcs-origin-frame-origin-stated-without");
     ir.process.setups[0].wcs.orientation = Some(Choice {
-        value: None,
         parameters: BTreeSet::from([id("parameter", "depth")]),
+        ..Choice::new()
     });
     assert_error(&ir, "process.wcs-origin-frame-origin-stated-without");
 }
@@ -464,8 +436,10 @@ fn technology_literals_and_rules() {
     technology.tabs = Some(Tabs {
         height: Some(lit(length(0.0))),
         width: Some(lit(length(2.0))),
-        shape: constant(TabShape::Rectangular),
-        placement: TabPlacement::AtPoints(Vec::new()),
+        ..Tabs::new(
+            constant(TabShape::Rectangular),
+            TabPlacement::AtPoints(Vec::new()),
+        )
     });
     technology.stepdown_rule = Some(constant(StepRule::ConstantEngagement));
     technology.jet_cut = Some(constant(JetCut::Through));
@@ -520,31 +494,15 @@ fn a_jet_cut_states_no_tool_only_where_the_tool_is_not_read() {
 }
 
 fn cycle(kind: CycleKind) -> Cycle {
-    Cycle {
+    Cycle::new(
         kind,
-        at: FinitePoint3::new(Point3 {
+        FinitePoint3::new(Point3 {
             x: 0.0,
             y: 0.0,
             z: -5.0,
         })
         .unwrap(),
-        clearance: None,
-        retract: None,
-        stock: None,
-        depth: None,
-        feeds: BTreeMap::new(),
-        dwell: None,
-        increment: None,
-        increment_reduction: None,
-        minimum_increment: None,
-        full_retract_after: None,
-        chip_break_retract: None,
-        return_to: None,
-        probe_clearance: None,
-        probe_overtravel: None,
-        parameters: BTreeMap::new(),
-        expansion: None,
-    }
+    )
 }
 
 #[test]
@@ -567,29 +525,26 @@ fn motion_cycles() {
 }
 
 fn profile(carrier: InlineCurve, range: Option<[f64; 2]>) -> ProcessGeometry {
-    ProcessGeometry {
-        role: GeometryRole::Machine,
-        source: GeometrySource::Profile(cadmpeg_ir::process::operation::ProfileGeometry {
-            workpiece: None,
-            plane: Construction {
+    ProcessGeometry::new(
+        GeometryRole::Machine,
+        GeometrySource::Profile(cadmpeg_ir::process::operation::ProfileGeometry {
+            curves: vec![ProfileCurve {
+                geometry: Some(BoundedCurve {
+                    range: range.and_then(IncreasingParameterInterval::new),
+                    ..BoundedCurve::new(carrier)
+                }),
+                ..ProfileCurve::new()
+            }],
+            ..cadmpeg_ir::process::operation::ProfileGeometry::new(Construction {
                 inputs: Vec::new(),
                 after: Vec::new(),
                 solution: None,
                 mode: None,
                 resolved: None,
                 resolved_in: BTreeMap::new(),
-            },
-            curves: vec![ProfileCurve {
-                geometry: Some(BoundedCurve {
-                    carrier,
-                    range: range.and_then(IncreasingParameterInterval::new),
-                }),
-                source: None,
-            }],
+            })
         }),
-        slot: None,
-        combine: None,
-    }
+    )
 }
 
 fn line() -> InlineCurve {
@@ -712,13 +667,15 @@ fn tool_dimensions_and_insert_designation_are_checked() {
         relief: Some('Z'),
         tolerance: Some('b'),
         cross_section: Some('2'),
-        inscribed_diameter: Some(lit(length(-1.0))),
-        thickness: None,
-        corner_radius: Some(lit(length(0.0))),
-        width: None,
-        tip_angle: None,
-        thread_pitch: None,
-        relief_angle: None,
+        ..TurningInsert::new(
+            Some(lit(length(-1.0))),
+            None,
+            Some(lit(length(0.0))),
+            None,
+            None,
+            None,
+            None,
+        )
     });
     ir.process.tools.push(cutting);
     let findings = process_findings(&ir);

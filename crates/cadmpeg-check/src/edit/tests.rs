@@ -22,7 +22,6 @@ use cadmpeg_ir::design::expr::{
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::names::{NameEntry, NameKind, TopoName};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
-use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::parameter::{
     DesignParameter, Deviations, FitDeviations, ParameterDefinition, ParameterOwner,
     ParameterValue, Tolerance,
@@ -304,35 +303,31 @@ fn set_dimension_marks_dependents_and_recomputes_caches() {
         })),
     });
     document.design.configurations.push(DesignConfiguration {
-        id: configuration(1),
-        scope: definition(),
         name: NonBlankString::new("Other".to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides {
-            parameters: BTreeMap::from([
-                (
-                    parameter_id(1),
-                    ParameterOverride {
-                        expression: None,
-                        value: Some(ParameterValue::Number(real(12.0))),
-                    },
-                ),
-                (
-                    parameter_id(2),
-                    ParameterOverride {
-                        expression: Some(neutral("$0 * 3", &[reference(1)], &[])),
-                        value: Some(ParameterValue::Number(real(36.0))),
-                    },
-                ),
-            ]),
-            ..Overrides::default()
-        },
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(
+            configuration(1),
+            definition(),
+            Overrides {
+                parameters: BTreeMap::from([
+                    (
+                        parameter_id(1),
+                        ParameterOverride {
+                            value: Some(ParameterValue::Number(real(12.0))),
+                            ..ParameterOverride::new()
+                        },
+                    ),
+                    (
+                        parameter_id(2),
+                        ParameterOverride {
+                            expression: Some(neutral("$0 * 3", &[reference(1)], &[])),
+                            value: Some(ParameterValue::Number(real(36.0))),
+                            ..ParameterOverride::new()
+                        },
+                    ),
+                ]),
+                ..Overrides::default()
+            },
+        )
     });
     with_base(&mut document);
 
@@ -473,20 +468,15 @@ fn an_occurrence_value_resolves_through_the_arrangement_in_force() {
     ];
     document.design.scopes[0].active_arrangements = BTreeSet::from([id("arrangement", 1)]);
     document.design.configurations.push(DesignConfiguration {
-        id: configuration(1),
-        scope: definition(),
         name: NonBlankString::new("Seven".to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides {
-            parameters: BTreeMap::from([(parameter_id(1), length_override("7[mm]", &[], 7.0))]),
-            ..Overrides::default()
-        },
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(
+            configuration(1),
+            definition(),
+            Overrides {
+                parameters: BTreeMap::from([(parameter_id(1), length_override("7[mm]", &[], 7.0))]),
+                ..Overrides::default()
+            },
+        )
     });
     with_base(&mut document);
     let doubled = BTreeMap::from([(
@@ -522,11 +512,8 @@ fn an_occurrence_value_resolves_through_the_arrangement_in_force() {
         (
             occurrence(1),
             OccurrenceDesign {
-                configuration: None,
-                arrangements: Vec::new(),
-                grounded: None,
-                flexible: None,
                 parameters: doubled.clone(),
+                ..OccurrenceDesign::new()
             },
         ),
         (
@@ -534,9 +521,8 @@ fn an_occurrence_value_resolves_through_the_arrangement_in_force() {
             OccurrenceDesign {
                 configuration: Some(ConfigurationRef::Local(configuration(1))),
                 arrangements: vec![ArrangementRef::Local(id("arrangement", 2))],
-                grounded: None,
-                flexible: None,
                 parameters: doubled,
+                ..OccurrenceDesign::new()
             },
         ),
     ]);
@@ -815,27 +801,22 @@ fn removing_a_member_rebases_and_retargets() {
         ..length(5, neutral("3[mm]", &[], &[]), Some(3.0))
     });
     document.design.configurations.push(DesignConfiguration {
-        id: configuration(1),
-        scope: definition(),
         name: NonBlankString::new("Only".to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides {
-            parameters: BTreeMap::from([(parameter_id(5), length_override("4[mm]", &[], 4.0))]),
-            features: BTreeMap::from([(
-                feature(2),
-                FeatureStateOverride {
-                    suppressed: None,
-                    definition: Some(unresolved(2).definition),
-                },
-            )]),
-            ..Overrides::default()
-        },
-        active_arrangements: BTreeSet::new(),
-        materials: Vec::new(),
-        native_ref: None,
-        unstated: None,
+        ..DesignConfiguration::new(
+            configuration(1),
+            definition(),
+            Overrides {
+                parameters: BTreeMap::from([(parameter_id(5), length_override("4[mm]", &[], 4.0))]),
+                features: BTreeMap::from([(
+                    feature(2),
+                    FeatureStateOverride {
+                        definition: Some(unresolved(2).definition),
+                        ..FeatureStateOverride::new()
+                    },
+                )]),
+                ..Overrides::default()
+            },
+        )
     });
     document.design.scopes[0].active_configuration = Some(configuration(1));
     for evaluation in &mut document.design.evaluations {
@@ -973,7 +954,7 @@ fn removal_strips_the_names_that_mention_a_deleted_feature() {
             EntityRef::Body(id("body", 7)),
             Some(NameEntry {
                 name: Some(generated_by(2)),
-                native: None,
+                ..NameEntry::new()
             }),
         ),
     ]);
@@ -1015,15 +996,13 @@ fn removal_keeps_a_pick_whose_name_mentions_the_deleted_feature() {
         resolved: None,
         resolution: None,
     };
-    let lost = Measure {
-        kind: MeasureKind::Length,
-        of: MeasureTarget::Selection(Selection {
-            at: Anchor::Current,
-            picks: Picks::Named(Members::new(vec![picked]).unwrap()),
-            native: None,
-        }),
-        cached: None,
-    };
+    let lost = Measure::new(
+        MeasureKind::Length,
+        MeasureTarget::Selection(Selection::new(
+            Anchor::Current,
+            Picks::Named(Members::new(vec![picked]).unwrap()),
+        )),
+    );
     document
         .design
         .parameters
@@ -1057,18 +1036,12 @@ fn removing_an_unordered_member_removes_its_own_result() {
             id("body", key),
         ))
     };
-    document.model.attributes = vec![cadmpeg_ir::attributes::SourceAttribute {
-        id: id("attribute", 2),
-        target: body_target(2),
-        name: "on two".to_owned(),
-        values: Vec::new(),
-    }];
+    document.model.attributes = vec![cadmpeg_ir::attributes::SourceAttribute::new(
+        id("attribute", 2),
+        body_target(2),
+        "on two".to_owned(),
+    )];
     document.model.presentation_layers = vec![cadmpeg_ir::presentation::PresentationLayer {
-        id: id("layer", 1),
-        name: "Layer".to_owned(),
-        parent: None,
-        description: None,
-        visible: None,
         items: [1, 2]
             .into_iter()
             .map(|key| {
@@ -1079,7 +1052,7 @@ fn removing_an_unordered_member_removes_its_own_result() {
                 )
             })
             .collect(),
-        native_ref: None,
+        ..cadmpeg_ir::presentation::PresentationLayer::new(id("layer", 1), "Layer".to_owned())
     }];
     let resolved = document.resolved(&id("evaluation", 5)).unwrap();
 

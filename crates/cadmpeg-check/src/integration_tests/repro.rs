@@ -133,11 +133,7 @@ fn repro_edge_closure_keeps_pcurves_and_use_curve_carriers() {
         curve,
         parameter_range: ParameterInterval::new([0.0, 10.0]).unwrap(),
     });
-    coedge.pcurves.push(PcurveUse {
-        pcurve,
-        isoparametric: None,
-        parameter_range: None,
-    });
+    coedge.pcurves.push(PcurveUse::new(pcurve));
     document.finalize();
     let bundle = cut(&document, &finding, &CutOptions::default()).unwrap();
     assert_eq!(bundle.document.geometry.pcurves.len(), 1);

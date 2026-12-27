@@ -83,12 +83,13 @@ fn record_finding(
 ) {
     let entity = entity.map(str::to_owned);
     findings.push(Finding {
-        related: Vec::new(),
-        check,
-        rule: message.rule.clone(),
-        severity,
-        message: std::fmt::format(message.message),
         entity,
+        ..Finding::new(
+            check,
+            message.rule.clone(),
+            severity,
+            std::fmt::format(message.message),
+        )
     });
 }
 
@@ -101,12 +102,13 @@ fn record_related_finding(
     message: Ruled<'_>,
 ) {
     let mut finding = Finding {
-        check,
-        rule: message.rule.clone(),
-        severity,
-        message: std::fmt::format(message.message),
         entity: Some(entity.to_owned()),
-        related: Vec::new(),
+        ..Finding::new(
+            check,
+            message.rule.clone(),
+            severity,
+            std::fmt::format(message.message),
+        )
     };
     for &id in related {
         if id != entity && !finding.related.iter().any(|previous| previous == id) {
@@ -674,9 +676,9 @@ fn validate_model_with_index<'ir>(
     let findings = validate_model_findings_with_index(ctx, ir, ids, scope)?;
 
     Ok(ValidationReport {
-        coverage: ValidationCoverage::for_document(ir),
         entity_counts: cadmpeg_ir::document::census::count(ids.native_view()),
         findings,
+        ..ValidationReport::new(ValidationCoverage::for_document(ir))
     })
 }
 

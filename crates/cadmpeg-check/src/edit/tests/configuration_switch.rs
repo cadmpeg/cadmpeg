@@ -132,10 +132,9 @@ fn switching_configurations_exchanges_instance_body_entries() {
         .retain(|evaluation| evaluation.id != id("evaluation", 6));
     let occurrence_id: OccurrenceId = id("occurrence", 1);
     let prototype: ProductDefinitionId = id("product-definition", 2);
-    let path = OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(occurrence_id.clone()),
-        configuration: None,
-    }]);
+    let path = OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+        occurrence_id.clone(),
+    ))]);
     document.model.occurrences.push(Occurrence::new(
         occurrence_id.clone(),
         prototype.clone(),
@@ -149,8 +148,8 @@ fn switching_configurations_exchanges_instance_body_entries() {
     document.model.product_definitions[0]
         .instance_bodies
         .push(InstanceBodies {
-            occurrence: path.clone(),
             bodies: vec![id("body", 1), id("body", 9)],
+            ..InstanceBodies::new(path.clone())
         });
     document
         .model
@@ -226,11 +225,11 @@ fn switching_configurations_retargets_model_objects_and_tessellations() {
         .retain(|evaluation| evaluation.id != id("evaluation", 6));
     let incoming = StateRef {
         configuration: Some(configuration(2)),
-        of: Evaluated::State(after(3)),
+        ..StateRef::new(Evaluated::State(after(3)))
     };
     let outgoing = StateRef {
         configuration: Some(configuration(1)),
-        of: Evaluated::State(after(3)),
+        ..StateRef::new(Evaluated::State(after(3)))
     };
     let appearance: Appearance =
         json::from_value(json!({"id": "test:edit:appearance#1", "properties": {}, "textures": []}))
@@ -481,11 +480,8 @@ fn switching_exchanges_every_current_state_of_the_scope() {
     document.design.scopes[0].roots.push(id("container", 2));
     document.design.features.push(unresolved(4));
     document.design.scopes[0].current.push(CurrentState {
-        at: after(4),
         bodies: vec![id("body", 3)],
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(after(4), EvaluationStatus::Current)
     });
     document.design.evaluations.push(evaluation(
         7,

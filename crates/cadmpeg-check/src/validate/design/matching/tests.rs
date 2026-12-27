@@ -52,7 +52,7 @@ fn named() -> CadIr {
                 EntityRef::Face(face.id.clone()),
                 NameEntry {
                     name: Some(face_name(at, None)),
-                    native: None,
+                    ..NameEntry::new()
                 },
             )
         })
@@ -310,7 +310,7 @@ fn ends_narrow_after_indexes_on_a_bounded_name() {
                     ends: BTreeSet::new(),
                     index: Some(u32::try_from(index).unwrap()),
                 }),
-                native: None,
+                ..NameEntry::new()
             },
         );
     }

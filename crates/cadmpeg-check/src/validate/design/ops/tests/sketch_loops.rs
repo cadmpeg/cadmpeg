@@ -33,12 +33,12 @@ fn whole(key: &str, reversed: bool) -> BoundaryUse {
 
 fn piece(key: &str, index: u32, ends: [[f64; 2]; 2], reversed: bool) -> BoundaryUse {
     BoundaryUse {
-        entity: entity(key),
         fragment: Some(Fragment {
             ends: Some(ends.map(|[x, y]| point(x, y))),
             ..Fragment::of(index, 2)
         }),
         reversed: Some(reversed),
+        ..BoundaryUse::new(entity(key))
     }
 }
 

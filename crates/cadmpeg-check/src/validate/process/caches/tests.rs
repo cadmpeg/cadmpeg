@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
-
 use crate::validate::process::fixture::process_findings;
 use cadmpeg_ir::design::construction::FrameAxis;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
@@ -44,24 +42,12 @@ fn warnings(ir: &CadIr, rule: &str) -> usize {
 fn drill(kind: CycleKind, stock: f64, bottom: f64, depth: f64) -> Motion {
     let length = |value: f64| Some(Length::new(value).unwrap());
     Motion::Cycle(Box::new(Cycle {
-        kind,
-        at: FinitePoint3::new(Point3::new(1.0, 2.0, bottom)).unwrap(),
-        clearance: None,
-        retract: None,
         stock: length(stock),
         depth: length(depth),
-        feeds: BTreeMap::new(),
-        dwell: None,
-        increment: None,
-        increment_reduction: None,
-        minimum_increment: None,
-        full_retract_after: None,
-        chip_break_retract: None,
-        return_to: None,
-        probe_clearance: None,
-        probe_overtravel: None,
-        parameters: BTreeMap::new(),
-        expansion: None,
+        ..Cycle::new(
+            kind,
+            FinitePoint3::new(Point3::new(1.0, 2.0, bottom)).unwrap(),
+        )
     }))
 }
 

@@ -44,7 +44,7 @@ fn named() -> CadIr {
         EntityRef::Body(ir.geometry.bodies[0].id.clone()),
         NameEntry {
             name: Some(root()),
-            native: None,
+            ..NameEntry::new()
         },
     )]));
     ir

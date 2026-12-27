@@ -53,7 +53,7 @@ fn an_offset_relates_curves() {
         let pair = [source, result].map(|key| id("sketch-entity", key));
         let mut ir = related(SketchRelation::Offset(SketchOffset {
             pairs: vec![pair],
-            distance: Dimension::Literal(length(1.0)),
+            ..SketchOffset::new(Dimension::Literal(length(1.0)))
         }));
         let line = PlanarCurve::Line {
             start: point(0.0, 1.0),

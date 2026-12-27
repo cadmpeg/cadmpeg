@@ -54,16 +54,15 @@ fn each_breach_of_the_scope_is_its_own_finding() {
     let mut ir = document();
     ir.model
         .solver_settings
-        .push(cadmpeg_ir::physics::solver::SolverSettings {
-            id: cadmpeg_ir::ids::SolverSettingsId::mint("test:model:solver#hinge").unwrap(),
-            solver: "physx".to_owned(),
-            schema: "PhysxJointAPI".to_owned(),
-            target: cadmpeg_ir::physics::solver::SolverTarget::Joint {
+        .push(cadmpeg_ir::physics::solver::SolverSettings::new(
+            cadmpeg_ir::ids::SolverSettingsId::mint("test:model:solver#hinge").unwrap(),
+            "physx".to_owned(),
+            "PhysxJointAPI".to_owned(),
+            cadmpeg_ir::physics::solver::SolverTarget::Joint {
                 joint: id("feature", "hinge"),
             }
             .into(),
-            values: BTreeMap::new(),
-        });
+        ));
     ir.set_scope(ContentScope::geometry());
     let violations = ir.scope_violations();
     let mut expected = populated(&[
@@ -151,7 +150,11 @@ fn linked_datum(record: &str, link: &str) -> Feature {
     let mut datum = unresolved("datum", OperationFamily::Datum);
     datum.native_ref = Some(cadmpeg_ir::ids::Identity::new(record).unwrap());
     datum.definition.operation = FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Axis(Construction {
+        link: Some(Link {
+            native_ref: Some(cadmpeg_ir::ids::Identity::new(link).unwrap()),
+            ..Link::new()
+        }),
+        ..Datum::new(DatumElement::Axis(Construction {
             inputs: Vec::new(),
             after: Vec::new(),
             solution: None,
@@ -166,18 +169,7 @@ fn linked_datum(record: &str, link: &str) -> Feature {
                 direction: UnitVector3::Z_AXIS,
             }),
             resolved_in: BTreeMap::new(),
-        }),
-        link: Some(Link {
-            source: None,
-            document: None,
-            transform: None,
-            scale: None,
-            associative: None,
-            state: None,
-            native_ref: Some(cadmpeg_ir::ids::Identity::new(link).unwrap()),
-        }),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        }))
     }));
     datum
 }

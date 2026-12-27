@@ -71,7 +71,7 @@ pub(super) fn check_tessellations_with(
             evaluations
                 .entry(cadmpeg_ir::design::refs::StateRef {
                     configuration: evaluation.configuration.clone(),
-                    of: evaluation.of.clone(),
+                    ..cadmpeg_ir::design::refs::StateRef::new(evaluation.of.clone())
                 })
                 .or_insert(evaluation.id.as_str());
         }

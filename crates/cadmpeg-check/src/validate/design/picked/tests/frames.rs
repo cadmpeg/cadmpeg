@@ -117,8 +117,7 @@ fn on_vertex(vertex: EntityRef, at: Point3) -> Construction<kinds::Point> {
                 relation: Relation::Coincident,
             }),
             reference: Some(InputReference::Picks(current(vec![vertex]))),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         }],
         after: Vec::new(),
         solution: None,
@@ -239,22 +238,15 @@ fn a_container_of_a_definition_that_an_occurrence_places_reads_the_definition_s_
     );
     ir.geometry.bodies[0].transform = None;
     let part = ir.design.scopes[0].definition.clone();
-    ir.model.occurrences.push(Occurrence {
-        id: cadmpeg_ir::test_support::design::id("occurrence", "link"),
-        prototype: part,
-        transform: Transform::affine([
+    ir.model.occurrences.push(Occurrence::new(
+        cadmpeg_ir::test_support::design::id("occurrence", "link"),
+        part,
+        Transform::affine([
             [1.0, 0.0, 0.0, 0.0],
             [0.0, 1.0, 0.0, 0.0],
             [0.0, 0.0, 1.0, 100.0],
         ]),
-        suppressed: None,
-        visible: None,
-        excluded_from_bom: None,
-        representation: None,
-        overrides: Vec::new(),
-        name: None,
-        native_ref: None,
-    });
+    ));
     with(&mut ir, |ir| hole(ir, 0.0));
     assert!(ruled(&ir, PLACEMENT).is_empty());
     assert!(ruled(&ir, CENTER).is_empty());
@@ -281,13 +273,11 @@ fn on_origin(active: f64, large: f64, context: Option<PickContext>) -> Construct
                 subject: Subject::Whole,
                 relation: Relation::Coincident,
             }),
-            reference: Some(InputReference::Picks(Selection {
-                at: Anchor::Current,
-                picks: Picks::Named(Members::new(vec![origin]).unwrap()),
-                native: None,
-            })),
-            value: None,
-            reversed: None,
+            reference: Some(InputReference::Picks(Selection::new(
+                Anchor::Current,
+                Picks::Named(Members::new(vec![origin]).unwrap()),
+            ))),
+            ..ConstructionInput::new()
         }],
         after: Vec::new(),
         solution: None,
@@ -331,10 +321,9 @@ fn a_value_in_a_configuration_reads_the_placement_resolved_in_it() {
 
 #[test]
 fn a_principal_entity_of_another_definition_is_not_read_in_the_construction_s_frame() {
-    let elsewhere = PickContext::Definition(DefinitionRef {
-        definition: cadmpeg_ir::test_support::design::id("definition", "elsewhere"),
-        configuration: None,
-    });
+    let elsewhere = PickContext::Definition(DefinitionRef::new(
+        cadmpeg_ir::test_support::design::id("definition", "elsewhere"),
+    ));
     for (context, judged) in [(None, true), (Some(elsewhere), false)] {
         let mut ir = cadmpeg_ir::test_support::design::document();
         contained(&mut ir, Some(frame([0.0, 0.0, 0.0], 1.0)), [0.0, 0.0, 0.0]);

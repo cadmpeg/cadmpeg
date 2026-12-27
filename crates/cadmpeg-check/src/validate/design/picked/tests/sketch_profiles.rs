@@ -2,7 +2,6 @@
 //! The chain rules on profiles that pick the curves of a sketch.
 
 use crate::validate::design::fixture::{line, point2};
-use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, PI};
 
 use cadmpeg_ir::test_support::design::id;
@@ -57,37 +56,23 @@ where
     curves
         .into_iter()
         .enumerate()
-        .map(|(at, curve)| SketchEntity {
-            id: id(kind, &format!("c{at}")),
-            sketch: sketch.clone(),
-            definition: EntityDefinition::Free(curve),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
-            native_options: BTreeMap::new(),
-            source_settings: BTreeMap::new(),
-            native_ref: None,
+        .map(|(at, curve)| {
+            SketchEntity::new(
+                id(kind, &format!("c{at}")),
+                sketch.clone(),
+                EntityDefinition::Free(curve),
+            )
         })
         .collect()
 }
 
 fn sketched(ir: &mut CadIr, curves: Vec<PlanarCurve>) -> Vec<SketchEntityId> {
-    ir.design.sketches = vec![Sketch {
-        loops: Vec::new(),
-        id: id("sketch", "profile"),
-        owner: cadmpeg_ir::test_support::design::feature("extrude"),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    }];
+    ir.design.sketches = vec![Sketch::new(
+        id("sketch", "profile"),
+        cadmpeg_ir::test_support::design::feature("extrude"),
+        SketchPlane::Block,
+        SketchSolve::new(EvaluationStatus::Current),
+    )];
     ir.design.sketch_entities = free_entities("sketch-entity", &id("sketch", "profile"), curves);
     ir.design
         .sketch_entities
@@ -98,11 +83,7 @@ fn sketched(ir: &mut CadIr, curves: Vec<PlanarCurve>) -> Vec<SketchEntityId> {
 
 fn selection<O: MemberOrder>(targets: Vec<PickTarget>) -> Selection<O> {
     let picks = targets.into_iter().map(Picked::new).collect();
-    Selection {
-        at: Anchor::Input,
-        picks: Picks::Named(Members::new(picks).unwrap()),
-        native: None,
-    }
+    Selection::new(Anchor::Input, Picks::Named(Members::new(picks).unwrap()))
 }
 
 fn curves<O: MemberOrder>(ids: &[SketchEntityId]) -> Selection<O> {
@@ -118,7 +99,7 @@ fn region<O: MemberOrder>(ids: &[SketchEntityId]) -> Selection<O> {
         sketch: id("sketch", "profile"),
         region: SketchRegion {
             outer,
-            holes: Vec::new(),
+            ..SketchRegion::new()
         },
     }])
 }
@@ -135,19 +116,13 @@ fn revolve(
             side: Some(side),
         })
     };
-    FeatureOperation::Revolve(Box::new(Revolve {
+    FeatureOperation::Revolve(Box::new(Revolve::new(
         profile,
-        loops: None,
-        axis: None,
-        span: None,
-        fit: None,
-        output: SolidOutput {
+        SolidOutput {
             body: Some(BodyForm::Thin(wall)),
-            boolean: None,
+            ..SolidOutput::new()
         },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+    )))
 }
 
 #[test]
@@ -235,10 +210,7 @@ fn spline(points: [Point2; 3]) -> PlanarCurve {
 }
 
 fn spatial(carrier: InlineCurve) -> PlanarCurve {
-    PlanarCurve::Spatial(SpatialCurve::Bounded(BoundedCurve {
-        carrier,
-        range: None,
-    }))
+    PlanarCurve::Spatial(SpatialCurve::Bounded(BoundedCurve::new(carrier)))
 }
 
 fn spatial_spline(points: [Point3; 3]) -> PlanarCurve {
@@ -302,18 +274,11 @@ fn a_profile_chain_reads_the_ends_of_splines_and_elliptical_arcs() {
 }
 
 fn spatially_sketched(ir: &mut CadIr, pieces: Vec<BoundedCurve>) -> Vec<PickTarget> {
-    ir.design.spatial_sketches = vec![SpatialSketch {
-        id: id("spatial-sketch", "path"),
-        owner: cadmpeg_ir::test_support::design::feature("extrude"),
-        name: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    }];
+    ir.design.spatial_sketches = vec![SpatialSketch::new(
+        id("spatial-sketch", "path"),
+        cadmpeg_ir::test_support::design::feature("extrude"),
+        SketchSolve::new(EvaluationStatus::Current),
+    )];
     ir.design.spatial_sketch_entities = free_entities(
         "spatial-sketch-entity",
         &id("spatial-sketch", "path"),
@@ -330,8 +295,8 @@ fn spatially_sketched(ir: &mut CadIr, pieces: Vec<BoundedCurve>) -> Vec<PickTarg
 fn a_profile_chain_reads_the_pieces_of_a_spatial_sketch() {
     let side = "design.wall-side-profile-closure";
     let segment = |carrier, range| BoundedCurve {
-        carrier,
         range: Some(IncreasingParameterInterval::new(range).unwrap()),
+        ..BoundedCurve::new(carrier)
     };
     let half = CircleCurve::try_new(
         Point3::new(10.0, 5.0, 1.0),
@@ -352,19 +317,16 @@ fn a_profile_chain_reads_the_pieces_of_a_spatial_sketch() {
     let pieces = vec![
         segment(along([0.0, 0.0], [1.0, 0.0]), [0.0, 10.0]),
         segment(InlineCurve::Circle(half), [0.0, PI]),
-        BoundedCurve {
-            carrier: InlineCurve::Nurbs(
-                NurbsCurve::from_lanes(
-                    1,
-                    vec![0.0, 0.0, 1.0, 1.0],
-                    vec![Point3::new(10.0, 10.0, 1.0), Point3::new(0.0, 10.0, 1.0)],
-                    None,
-                    false,
-                )
-                .unwrap(),
-            ),
-            range: None,
-        },
+        BoundedCurve::new(InlineCurve::Nurbs(
+            NurbsCurve::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![Point3::new(10.0, 10.0, 1.0), Point3::new(0.0, 10.0, 1.0)],
+                None,
+                false,
+            )
+            .unwrap(),
+        )),
         segment(along([0.0, -5.0], [0.0, 1.0]), [5.0, 15.0]),
     ];
     let mut ir = cadmpeg_ir::test_support::design::document();

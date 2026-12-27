@@ -33,10 +33,7 @@ fn a_state_reads_none_of_the_changes_of_a_state_on_the_same_base() {
     delta.removed.push(RecordRef::Point(corner));
     delta.names.insert(
         EntityRef::Face(id("face", "missing")),
-        Some(NameEntry {
-            name: None,
-            native: None,
-        }),
+        Some(NameEntry::new()),
     );
     let findings = design_findings(&ir);
     let of = |step: &str| -> Vec<&str> {

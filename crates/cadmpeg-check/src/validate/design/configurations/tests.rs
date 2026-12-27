@@ -67,20 +67,12 @@ fn overrides_name_what_they_override_and_state_a_field() {
         .parameters
         .push(parameter("driven", ValueKind::Quantity(Quantity::LENGTH)));
     let overrides = &mut ir.design.configurations[1].overrides;
-    overrides.parameters.insert(
-        id("parameter", "driven"),
-        ParameterOverride {
-            expression: None,
-            value: None,
-        },
-    );
-    overrides.features.insert(
-        feature("extrude"),
-        FeatureStateOverride {
-            suppressed: None,
-            definition: None,
-        },
-    );
+    overrides
+        .parameters
+        .insert(id("parameter", "driven"), ParameterOverride::new());
+    overrides
+        .features
+        .insert(feature("extrude"), FeatureStateOverride::new());
     overrides
         .definitions
         .insert(id("definition", "part"), DefinitionOverride::default());
@@ -94,7 +86,7 @@ fn overrides_name_what_they_override_and_state_a_field() {
         feature("extrude"),
         FeatureStateOverride {
             suppressed: Some(false),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
     assert_finding(
@@ -139,7 +131,7 @@ fn arrangements_follow_their_kind_and_configuration() {
         feature("extrude"),
         FeatureStateOverride {
             suppressed: Some(true),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
     ir.design.arrangements.push(explode);
@@ -172,10 +164,12 @@ fn parameter_tolerances_need_a_quantity() {
     let mut angle = parameter("angle", ValueKind::Quantity(Quantity::ANGLE));
     angle.tolerance = Some(Tolerance::Fit {
         fit: LimitsAndFits {
-            form_variance: cadmpeg_core::text::NonBlankString::new("H").unwrap(),
-            zone: cadmpeg_ir::pmi::FitZone::Hole,
-            grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
             source: Some(cadmpeg_ir::pmi::FitStandard::Iso286),
+            ..LimitsAndFits::new(
+                cadmpeg_core::text::NonBlankString::new("H").unwrap(),
+                cadmpeg_ir::pmi::FitZone::Hole,
+                cadmpeg_core::text::NonBlankString::new("7").unwrap(),
+            )
         },
         mate: None,
         deviations: None,
@@ -350,13 +344,7 @@ fn a_fusion_root_component_spans_the_components_its_root_occurrences_place() {
 }
 
 fn unchanged() -> OccurrenceDesign {
-    OccurrenceDesign {
-        configuration: None,
-        arrangements: Vec::new(),
-        grounded: None,
-        flexible: None,
-        parameters: std::collections::BTreeMap::new(),
-    }
+    OccurrenceDesign::new()
 }
 
 #[test]
@@ -398,8 +386,8 @@ fn parameter_override_values_follow_the_parameter_kind() {
     ir.design.configurations[0].overrides.parameters.insert(
         id("parameter", "length"),
         ParameterOverride {
-            expression: None,
             value: Some(ParameterValue::Integer(1)),
+            ..ParameterOverride::new()
         },
     );
     let has_mismatch = |ir: &CadIr| {
@@ -420,8 +408,8 @@ fn parameter_override_values_follow_the_parameter_kind() {
     occurrence.parameters.insert(
         id("parameter", "length"),
         ParameterOverride {
-            expression: None,
             value: Some(ParameterValue::Integer(1)),
+            ..ParameterOverride::new()
         },
     );
     ir.design.scopes[0]
@@ -441,8 +429,8 @@ fn parameter_override_values_follow_the_parameter_kind() {
     shown.overrides.parameters.insert(
         id("parameter", "length"),
         ParameterOverride {
-            expression: None,
             value: Some(ParameterValue::Integer(1)),
+            ..ParameterOverride::new()
         },
     );
     ir.design.arrangements.push(shown);

@@ -57,27 +57,15 @@ fn rollback_and_folders_stay_within_the_container() {
         panic!("unexpected branch")
     };
     *rollback = Some(Rollback::Before(Member::Feature(feature("missing"))));
-    folders.push(Folder {
-        name: None,
-        first: 0,
-        last: 2,
-    });
+    folders.push(Folder::new(0, 2));
     assert_finding(&ir, "design.rollback-names-no-member-container");
     assert_finding(&ir, "design.folder-no-run-container-members");
     let mut ir = document();
     let Container::Ordered { folders, .. } = &mut ir.design.containers[0] else {
         panic!("unexpected branch")
     };
-    folders.push(Folder {
-        name: None,
-        first: 0,
-        last: 0,
-    });
-    folders.push(Folder {
-        name: None,
-        first: 0,
-        last: 1,
-    });
+    folders.push(Folder::new(0, 0));
+    folders.push(Folder::new(0, 1));
     assert!(design_findings(&ir).is_empty());
     let mut ir = document();
     ir.design.containers[0] = Container::Ordered {
@@ -89,18 +77,7 @@ fn rollback_and_folders_stay_within_the_container() {
             Member::Feature(feature("fillet")),
             Member::Feature(feature("hole")),
         ],
-        folders: vec![
-            Folder {
-                name: None,
-                first: 0,
-                last: 1,
-            },
-            Folder {
-                name: None,
-                first: 1,
-                last: 2,
-            },
-        ],
+        folders: vec![Folder::new(0, 1), Folder::new(1, 2)],
         rollback: Some(Rollback::Before(Member::Feature(feature("hole")))),
         placement: None,
     };

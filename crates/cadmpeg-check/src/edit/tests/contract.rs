@@ -25,8 +25,8 @@ fn removal_clears_only_pick_caches_that_name_deleted_geometry() {
     };
     let unresolved = |candidates| {
         Some(PickResolution::Unresolved(UnresolvedPick {
-            reason: UnresolvedPickReason::MultipleCandidates,
             candidates,
+            ..UnresolvedPick::new(UnresolvedPickReason::MultipleCandidates)
         }))
     };
     let volume = |deleted: bool| {
@@ -55,15 +55,13 @@ fn removal_clears_only_pick_caches_that_name_deleted_geometry() {
                 unresolved(Some(vec![body(1), body(3)])),
             ),
         ];
-        let measure = Measure {
-            kind: MeasureKind::Volume,
-            of: MeasureTarget::Selection(Selection {
-                at: Anchor::Current,
-                picks: Picks::Named(Members::new(picks).unwrap()),
-                native: None,
-            }),
-            cached: None,
-        };
+        let measure = Measure::new(
+            MeasureKind::Volume,
+            MeasureTarget::Selection(Selection::new(
+                Anchor::Current,
+                Picks::Named(Members::new(picks).unwrap()),
+            )),
+        );
         ParameterDefinition::Expression(neutral("@0", &[], &[measure]))
     };
     document.design.parameters.push(parameter(

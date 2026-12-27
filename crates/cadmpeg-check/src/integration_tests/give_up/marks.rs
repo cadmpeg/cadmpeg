@@ -261,7 +261,7 @@ fn a_preset_loses_its_tool() {
     ir.process.tools[0].class = ToolClass::JetCutter;
     let jet = cadmpeg_ir::process::Choice {
         value: Some(JetCut::Through),
-        parameters: BTreeSet::new(),
+        ..cadmpeg_ir::process::Choice::new()
     };
     ir.process.presets[0].technology.jet_cut = Some(jet.clone());
     ir.process.operations[2].technology.jet_cut = Some(jet);
@@ -288,9 +288,8 @@ fn a_step_that_binds_a_lost_parameter_goes() {
     let held = document();
     let active: cadmpeg_ir::design::ids::ProcessParameterId = process_id("parameter", "active");
     let stop = FunctionStep {
-        function: NcFunction::Stop,
         suppressed: Some(Dimension::Negated(ParamRef::Process(active.clone()))),
-        native_ref: None,
+        ..FunctionStep::new(NcFunction::Stop)
     };
     let mut ir = held.clone();
     ir.process.setups[0]

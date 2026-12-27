@@ -32,10 +32,7 @@ fn resolved_state_entries_name_what_the_state_holds() {
     let delta = &mut ir.design.evaluations[0].content.as_mut().unwrap().delta;
     delta.names.insert(
         EntityRef::Face(id("face", "missing")),
-        Some(NameEntry {
-            name: None,
-            native: None,
-        }),
+        Some(NameEntry::new()),
     );
     delta
         .owners
@@ -85,19 +82,14 @@ fn stored_override(configuration: usize, bodies: Vec<BodyId>) -> CadIr {
         .insert(
             feature("fillet"),
             FeatureStateOverride {
-                suppressed: None,
-                definition: Some(FeatureDefinition {
-                    operation: FeatureOperation::Stored {
-                        bodies: Some(bodies),
-                        tessellations: Vec::new(),
-                        origin: StoredOrigin::Base {},
-                        native_options: BTreeMap::new(),
-                        source_settings: BTreeMap::new(),
-                    },
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                }),
+                definition: Some(FeatureDefinition::new(FeatureOperation::Stored {
+                    bodies: Some(bodies),
+                    tessellations: Vec::new(),
+                    origin: StoredOrigin::Base {},
+                    native_options: BTreeMap::new(),
+                    source_settings: BTreeMap::new(),
+                })),
+                ..FeatureStateOverride::new()
             },
         );
     ir
@@ -122,14 +114,8 @@ fn a_stored_definition_override_names_bodies_of_the_state_after_it() {
 #[test]
 fn the_current_geometry_names_its_own_entities() {
     let mut ir = document();
-    ir.design.names = BTreeMap::from([(
-        EntityRef::Edge(id("edge", "missing")),
-        NameEntry {
-            name: None,
-            native: None,
-        },
-    )])
-    .into();
+    ir.design.names =
+        BTreeMap::from([(EntityRef::Edge(id("edge", "missing")), NameEntry::new())]).into();
     assert_finding(&ir, "design.name-entry-names-no-record-current");
 }
 

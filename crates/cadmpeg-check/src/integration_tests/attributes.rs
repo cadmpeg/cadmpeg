@@ -10,16 +10,20 @@ fn a_configuration_target_and_a_parameter_value_name_design_records() {
     ir.model
         .attributes
         .push(cadmpeg_ir::attributes::SourceAttribute {
-            id: cadmpeg_ir::ids::AttributeId::mint("test:model:attribute#part-number").unwrap(),
-            target: AttributeTarget::Configuration(
-                cadmpeg_ir::design::ids::ConfigurationId::mint("test:design:configuration#large")
-                    .unwrap(),
-            )
-            .into(),
-            name: "Part Number".into(),
             values: vec![Some(cadmpeg_ir::attributes::AttributeValue::Parameter(
                 cadmpeg_ir::design::ids::ParameterId::mint("test:design:parameter#mass").unwrap(),
             ))],
+            ..cadmpeg_ir::attributes::SourceAttribute::new(
+                cadmpeg_ir::ids::AttributeId::mint("test:model:attribute#part-number").unwrap(),
+                AttributeTarget::Configuration(
+                    cadmpeg_ir::design::ids::ConfigurationId::mint(
+                        "test:design:configuration#large",
+                    )
+                    .unwrap(),
+                )
+                .into(),
+                "Part Number".into(),
+            )
         });
     let report = crate::validate::validate_neutral(&ir).unwrap();
     let missing = report

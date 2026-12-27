@@ -95,11 +95,6 @@ fn rolled_back(pick: &Value) -> CadIr {
     ir.design
         .evaluations
         .push(cadmpeg_ir::design::evaluation::Evaluation {
-            id: id("evaluation", "after_a"),
-            scope: id("product_definition", "part"),
-            configuration: None,
-            of: from(json!({"kind": "state", "value": after_feature("a")})),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: from(json!({"kind": "empty"})),
                 delta: StateDelta {
@@ -108,13 +103,18 @@ fn rolled_back(pick: &Value) -> CadIr {
                         face,
                         Some(NameEntry {
                             name: Some(generated("face", "a")),
-                            native: None,
+                            ..NameEntry::new()
                         }),
                     )]),
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..cadmpeg_ir::design::evaluation::Evaluation::new(
+                id("evaluation", "after_a"),
+                id("product_definition", "part"),
+                from(json!({"kind": "state", "value": after_feature("a")})),
+                EvaluationStatus::Current,
+            )
         });
     ir
 }
@@ -654,11 +654,6 @@ fn a_pick_resolution_enforces_alias_and_unresolved_invariants() {
         .design
         .evaluations
         .push(cadmpeg_ir::design::evaluation::Evaluation {
-            id: id("evaluation", "after_a"),
-            scope: stored.design.scopes[0].definition.clone(),
-            configuration: None,
-            of: from(json!({"kind": "state", "value": after_feature("a")})),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: from(json!({"kind": "empty"})),
                 delta: StateDelta {
@@ -666,7 +661,12 @@ fn a_pick_resolution_enforces_alias_and_unresolved_invariants() {
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..cadmpeg_ir::design::evaluation::Evaluation::new(
+                id("evaluation", "after_a"),
+                stored.design.scopes[0].definition.clone(),
+                from(json!({"kind": "state", "value": after_feature("a")})),
+                EvaluationStatus::Current,
+            )
         });
     let canonical = json!({
         "target": {"kind": "feature", "value": key("feature", "a")},

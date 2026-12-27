@@ -49,13 +49,10 @@ fn a_state_base_after_a_member_with_no_result_in_any_configuration_is_an_error()
     ir.design.configurations[1].overrides.features.insert(
         feature("fillet"),
         FeatureStateOverride {
-            suppressed: None,
-            definition: Some(FeatureDefinition {
-                operation: FeatureOperation::unresolved(OperationFamily::Fillet),
-                assembly: None,
-                refine: None,
-                fuzzy_tolerance: None,
-            }),
+            definition: Some(FeatureDefinition::new(FeatureOperation::unresolved(
+                OperationFamily::Fillet,
+            ))),
+            ..FeatureStateOverride::new()
         },
     );
     assert_no_finding(&ir, "design.position-after-member-without-result");

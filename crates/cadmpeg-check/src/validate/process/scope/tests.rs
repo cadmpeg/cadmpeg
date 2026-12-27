@@ -37,12 +37,10 @@ fn workpiece_indices_index_their_setups_workpieces() {
     assert_error(&ir, "process.workpiece-indexes-none-workpieces-setup");
 
     let mut ir = document();
-    ir.process.features[0].geometry = vec![ProcessGeometry {
-        role: GeometryRole::Machine,
-        source: GeometrySource::Selection(vec![workpiece_selection(Some(3))]),
-        slot: None,
-        combine: None,
-    }];
+    ir.process.features[0].geometry = vec![ProcessGeometry::new(
+        GeometryRole::Machine,
+        GeometrySource::Selection(vec![workpiece_selection(Some(3))]),
+    )];
     assert_error(&ir, "process.workpiece-indexes-none-workpieces-setup");
 }
 
@@ -51,12 +49,10 @@ fn a_list_holds_one_selection_of_unplaced_entities() {
     let mut ir = document();
     let geometry = &mut ir.process.operations[2].geometry;
     geometry[0].source = GeometrySource::Selection(vec![workpiece_selection(None)]);
-    geometry.push(ProcessGeometry {
-        role: GeometryRole::Exclude,
-        source: GeometrySource::Selection(vec![workpiece_selection(None)]),
-        slot: None,
-        combine: None,
-    });
+    geometry.push(ProcessGeometry::new(
+        GeometryRole::Exclude,
+        GeometrySource::Selection(vec![workpiece_selection(None)]),
+    ));
     assert_no_process_finding(&ir);
 
     ir.process.operations[2].geometry[0].source =
@@ -66,24 +62,21 @@ fn a_list_holds_one_selection_of_unplaced_entities() {
 
 #[test]
 fn an_operation_holds_several_fixed_points() {
-    let point = |x| ProcessConstruction {
-        workpiece: None,
-        construction: Construction::<kinds::Point> {
+    let point = |x| {
+        ProcessConstruction::new(Construction::<kinds::Point> {
             inputs: Vec::new(),
             after: Vec::new(),
             solution: None,
             mode: None,
             resolved: FinitePoint3::new(Point3::new(x, 0.0, 0.0)),
             resolved_in: BTreeMap::new(),
-        },
+        })
     };
     let mut ir = document();
-    ir.process.operations[2].geometry.push(ProcessGeometry {
-        role: GeometryRole::Machine,
-        source: GeometrySource::Points(vec![point(1.0), point(2.0)]),
-        slot: None,
-        combine: None,
-    });
+    ir.process.operations[2].geometry.push(ProcessGeometry::new(
+        GeometryRole::Machine,
+        GeometrySource::Points(vec![point(1.0), point(2.0)]),
+    ));
     assert_no_process_finding(&ir);
 }
 
@@ -93,15 +86,16 @@ fn a_profile_plane_indexes_its_setup_workpiece() {
     ir.process.operations[2].geometry[0].source =
         GeometrySource::Profile(cadmpeg_ir::process::operation::ProfileGeometry {
             workpiece: Some(1),
-            plane: cadmpeg_ir::design::construction::Construction {
-                inputs: Vec::new(),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: None,
-                resolved_in: BTreeMap::new(),
-            },
-            curves: Vec::new(),
+            ..cadmpeg_ir::process::operation::ProfileGeometry::new(
+                cadmpeg_ir::design::construction::Construction {
+                    inputs: Vec::new(),
+                    after: Vec::new(),
+                    solution: None,
+                    mode: None,
+                    resolved: None,
+                    resolved_in: BTreeMap::new(),
+                },
+            )
         });
     assert_error(&ir, "process.workpiece-indexes-none-workpieces-setup");
 }
@@ -142,12 +136,10 @@ fn a_process_selection_is_anchored_current_or_pinned_in_the_scope() {
 fn a_record_no_setup_uses_holds_no_selection() {
     let mut ir = document();
     ir.process.operations[2].features.clear();
-    ir.process.features[0].geometry = vec![ProcessGeometry {
-        role: GeometryRole::Machine,
-        source: GeometrySource::Selection(vec![workpiece_selection(None)]),
-        slot: None,
-        combine: None,
-    }];
+    ir.process.features[0].geometry = vec![ProcessGeometry::new(
+        GeometryRole::Machine,
+        GeometrySource::Selection(vec![workpiece_selection(None)]),
+    )];
     assert_error(&ir, "process.no-setup-uses-record-holds-no");
 }
 
@@ -254,15 +246,14 @@ fn picking(pick: Picked) -> CadIr {
         face,
         NameEntry {
             name: Some(face_of("extrude")),
-            native: None,
+            ..NameEntry::new()
         },
     )]));
     let mut selection = workpiece_selection(Some(0));
-    selection.selection = Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(vec![pick]).unwrap()),
-        native: None,
-    };
+    selection.selection = Selection::new(
+        Anchor::Current,
+        Picks::Named(Members::new(vec![pick]).unwrap()),
+    );
     ir.process.operations[2].geometry[0].source = GeometrySource::Selection(vec![selection]);
     ir
 }
@@ -308,18 +299,18 @@ fn resolved_process_faces_must_belong_to_the_selected_workpiece() {
         resolved: Some(vec![EntityRef::Body(body)]),
         resolution: None,
     };
-    let selection = |body| Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(vec![pick(body)]).unwrap()),
-        native: None,
+    let selection = |body| {
+        Selection::new(
+            Anchor::Current,
+            Picks::Named(Members::new(vec![pick(body)]).unwrap()),
+        )
     };
     ir.process.setups[0].workpieces[0].workpiece = selection(other_body);
     let mut selected = workpiece_selection(Some(0));
-    selected.selection = Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(vec![named("extrude", Some(vec![face]))]).unwrap()),
-        native: None,
-    };
+    selected.selection = Selection::new(
+        Anchor::Current,
+        Picks::Named(Members::new(vec![named("extrude", Some(vec![face]))]).unwrap()),
+    );
     ir.process.operations[2].geometry[0].source = GeometrySource::Selection(vec![selected]);
     let outside = |ir: &CadIr| {
         process_findings(ir)
@@ -334,18 +325,20 @@ fn resolved_process_faces_must_belong_to_the_selected_workpiece() {
     ir.process.operations[2].geometry[0].source =
         GeometrySource::Profile(cadmpeg_ir::process::operation::ProfileGeometry {
             workpiece: Some(0),
-            plane: cadmpeg_ir::design::construction::Construction {
-                inputs: Vec::new(),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: None,
-                resolved_in: BTreeMap::new(),
-            },
             curves: vec![cadmpeg_ir::process::operation::ProfileCurve {
-                geometry: None,
                 source: Some(source),
+                ..cadmpeg_ir::process::operation::ProfileCurve::new()
             }],
+            ..cadmpeg_ir::process::operation::ProfileGeometry::new(
+                cadmpeg_ir::design::construction::Construction {
+                    inputs: Vec::new(),
+                    after: Vec::new(),
+                    solution: None,
+                    mode: None,
+                    resolved: None,
+                    resolved_in: BTreeMap::new(),
+                },
+            )
         });
     assert!(outside(&ir));
     let pinned = Anchor::Pinned(cadmpeg_ir::test_support::design::after("extrude"));
@@ -392,32 +385,30 @@ fn a_setup_wcs_pick_resolves_to_an_entity_of_the_selected_workpiece() {
         resolved: Some(vec![EntityRef::Body(id)]),
         resolution: None,
     };
-    let bodies = |id| Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(Members::new(vec![body(id)]).unwrap()),
-        native: None,
+    let bodies = |id| {
+        Selection::new(
+            Anchor::Current,
+            Picks::Named(Members::new(vec![body(id)]).unwrap()),
+        )
     };
     ir.process.setups[0].workpieces[0].workpiece = bodies(other_body.clone());
     let face_pick = named("extrude", Some(vec![face]));
     let frame = |workpiece| ProcessConstruction {
         workpiece,
-        construction: Construction {
+        ..ProcessConstruction::new(Construction {
             inputs: vec![ConstructionInput {
-                role: None,
-                reference: Some(InputReference::Picks(Selection {
-                    at: Anchor::Current,
-                    picks: Picks::Named(Members::new(vec![face_pick.clone()]).unwrap()),
-                    native: None,
-                })),
-                value: None,
-                reversed: None,
+                reference: Some(InputReference::Picks(Selection::new(
+                    Anchor::Current,
+                    Picks::Named(Members::new(vec![face_pick.clone()]).unwrap()),
+                ))),
+                ..ConstructionInput::new()
             }],
             after: Vec::new(),
             solution: None,
             mode: None,
             resolved: None,
             resolved_in: BTreeMap::new(),
-        },
+        })
     };
     ir.process.setups[0].wcs.orientation = Some(constant(WcsOrientation::Frame(frame(Some(0)))));
     let outside = |ir: &CadIr| {
@@ -462,20 +453,20 @@ fn names_can_establish_that_a_pick_is_outside_the_workpiece() {
             EntityRef::Face(ir.geometry.faces[0].id.clone()),
             NameEntry {
                 name: Some(face_of("extrude")),
-                native: None,
+                ..NameEntry::new()
             },
         ),
         (
             EntityRef::Body(other_body),
             NameEntry {
                 name: Some(body_name.clone()),
-                native: None,
+                ..NameEntry::new()
             },
         ),
     ]));
-    ir.process.setups[0].workpieces[0].workpiece = Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(
+    ir.process.setups[0].workpieces[0].workpiece = Selection::new(
+        Anchor::Current,
+        Picks::Named(
             Members::new(vec![Picked {
                 target: PickTarget::Entity(body_name),
                 context: None,
@@ -487,8 +478,7 @@ fn names_can_establish_that_a_pick_is_outside_the_workpiece() {
             }])
             .unwrap(),
         ),
-        native: None,
-    };
+    );
     let findings = process_findings(&ir);
     assert!(
         findings
@@ -508,9 +498,9 @@ fn asserts_rule(ir: &CadIr, rule: &str) {
 }
 
 fn body_selection(body: cadmpeg_ir::ids::BodyId) -> SetSelection {
-    Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(
+    Selection::new(
+        Anchor::Current,
+        Picks::Named(
             Members::new(vec![Picked {
                 target: PickTarget::Native { within: None },
                 context: None,
@@ -522,8 +512,7 @@ fn body_selection(body: cadmpeg_ir::ids::BodyId) -> SetSelection {
             }])
             .unwrap(),
         ),
-        native: None,
-    }
+    )
 }
 
 fn shared_feature(first: impl Fn(&CadIr) -> cadmpeg_ir::ids::BodyId, second_body: bool) -> CadIr {
@@ -539,12 +528,10 @@ fn shared_feature(first: impl Fn(&CadIr) -> cadmpeg_ir::ids::BodyId, second_body
             .push(other_body.clone());
         ir.design.scopes[0].current[0].bodies.push(other_body);
     }
-    ir.process.features[0].geometry = vec![ProcessGeometry {
-        role: GeometryRole::Machine,
-        source: GeometrySource::Selection(vec![workpiece_selection(Some(0))]),
-        slot: None,
-        combine: None,
-    }];
+    ir.process.features[0].geometry = vec![ProcessGeometry::new(
+        GeometryRole::Machine,
+        GeometrySource::Selection(vec![workpiece_selection(Some(0))]),
+    )];
     let mut operation = ir.process.operations[2].clone();
     operation.id = id("operation", "second");
     operation.geometry.clear();
@@ -574,11 +561,7 @@ fn setups_that_share_a_machining_feature_list_the_same_workpiece() {
 }
 
 fn unread_selection() -> SetSelection {
-    Selection {
-        at: Anchor::Current,
-        picks: Picks::Unread,
-        native: None,
-    }
+    Selection::new(Anchor::Current, Picks::Unread)
 }
 
 #[test]
@@ -609,22 +592,22 @@ fn a_name_that_matches_inside_and_outside_reports_the_outside_body() {
             EntityRef::Body(first_body.clone()),
             NameEntry {
                 name: Some(body_name.clone()),
-                native: None,
+                ..NameEntry::new()
             },
         ),
         (
             EntityRef::Body(other_body.clone()),
             NameEntry {
                 name: Some(body_name.clone()),
-                native: None,
+                ..NameEntry::new()
             },
         ),
     ]));
     ir.process.setups[0].workpieces[0].workpiece = body_selection(first_body);
     let mut selected = workpiece_selection(Some(0));
-    selected.selection = Selection {
-        at: Anchor::Current,
-        picks: Picks::Named(
+    selected.selection = Selection::new(
+        Anchor::Current,
+        Picks::Named(
             Members::new(vec![Picked {
                 target: PickTarget::Entity(body_name),
                 context: None,
@@ -636,8 +619,7 @@ fn a_name_that_matches_inside_and_outside_reports_the_outside_body() {
             }])
             .unwrap(),
         ),
-        native: None,
-    };
+    );
     ir.process.operations[2].geometry[0].source = GeometrySource::Selection(vec![selected]);
     let findings = process_findings(&ir);
     assert!(

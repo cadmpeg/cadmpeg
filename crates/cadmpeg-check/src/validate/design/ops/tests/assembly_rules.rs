@@ -36,14 +36,9 @@ fn add_definition(ir: &mut CadIr, key: &str) {
 
 fn place(key: &str, base: PlacementBase) -> FeatureOperation {
     FeatureOperation::Place(Box::new(Place {
-        occurrence: id("occurrence", key),
         placement: Some(unsolved_construction()),
-        scale: None,
         base: Some(base),
-        constraints: Vec::new(),
-        packaged: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Place::new(id("occurrence", key))
     }))
 }
 
@@ -65,8 +60,7 @@ fn placed_twice(ordered: bool) -> CadIr {
     own_occurrences(&mut ir, &["a", "b"]);
     let set = FeatureOperation::PlaceSet(Box::new(PlaceSet {
         occurrences: vec![id("occurrence", "a"), id("occurrence", "b")],
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..PlaceSet::new()
     }));
     if ordered {
         ir.design.features[1].definition.operation = set;
@@ -208,6 +202,7 @@ fn driven(prototype: &str) -> CadIr {
             Some(ContextEffect::Definitions),
             named(vec![participant("a")]),
         )]),
+        ..AssemblyContext::new()
     });
     ir.design.features.push(cut);
     ir.design.containers.push(Container::Ordered {

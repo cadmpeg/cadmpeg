@@ -15,16 +15,13 @@ use cadmpeg_ir::test_support::process::{document, id};
 fn every_choice_parameter_resolves_and_a_choice_without_one_has_a_value() {
     let mut ir = document();
     ir.process.setups[0].job = Some(Choice {
-        value: None,
         parameters: BTreeSet::from([id("parameter", "missing")]),
+        ..Choice::new()
     });
     assert_error(&ir, "process.choice-names-no-process-parameter");
 
     let mut ir = document();
-    ir.process.setups[0].job = Some(Choice::<JobKind> {
-        value: None,
-        parameters: BTreeSet::new(),
-    });
+    ir.process.setups[0].job = Some(Choice::<JobKind>::new());
     assert_error(&ir, "process.choice-names-no-parameter-states-no");
 }
 
@@ -37,11 +34,9 @@ fn every_param_ref_resolves() {
     assert_error(&ir, "process.reference-names-no-process-parameter");
 
     let mut ir = document();
-    ir.process.operations[2].technology.stepover =
-        Some(Dimension::Negated(ParamRef::Design(ParameterRef {
-            target: RefTarget::Parameter(id("parameter", "missing")),
-            through: None,
-        })));
+    ir.process.operations[2].technology.stepover = Some(Dimension::Negated(ParamRef::Design(
+        ParameterRef::new(RefTarget::Parameter(id("parameter", "missing"))),
+    )));
     assert_error(&ir, "process.reference-names-no-design-parameter");
 }
 

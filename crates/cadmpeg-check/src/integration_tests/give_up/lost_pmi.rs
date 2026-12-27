@@ -194,11 +194,10 @@ fn a_lost_datum_drops_the_system_that_names_it() {
         PmiId::mint("test:model:pmi#system").unwrap(),
         Vec::new(),
         PmiDefinition::DatumSystem {
-            references: vec![DatumReference {
-                datum: datum.id.clone(),
-                precedence: NonZeroU32::new(1).unwrap(),
-                modifiers: Vec::new(),
-            }],
+            references: vec![DatumReference::new(
+                datum.id.clone(),
+                NonZeroU32::new(1).unwrap(),
+            )],
         },
     );
     let datum_id = datum.id.as_str().to_owned();
@@ -245,13 +244,11 @@ fn a_lost_datum_leaves_its_target_and_a_lost_dimension_its_tolerance() {
         maximum_upper: None,
         composite_of: None,
         zones: vec![ToleranceZone {
-            form: ToleranceZoneForm::Spherical,
             projections: vec![ToleranceProjection {
-                boundaries: Vec::new(),
                 end: vec![PmiTarget::Face { face: face.clone() }.into()],
-                length: cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap(),
-                offset: None,
+                ..ToleranceProjection::new(cadmpeg_ir::scalar::PositiveLength::new(1.0).unwrap())
             }],
+            ..ToleranceZone::new(ToleranceZoneForm::Spherical)
         }],
     };
     let on_dimension = PmiTarget::Annotation {

@@ -94,15 +94,10 @@ mod tests {
     #[test]
     fn a_nest_reads_the_file_keys_of_the_document_that_holds_it() {
         let topology = cadmpeg_ir::document::Topology {
-            bodies: vec![cadmpeg_ir::topology::Body {
-                unstated: None,
-                id: "f3d:member.f3d@brep:entity#1".try_into().unwrap(),
-                kind: cadmpeg_ir::topology::BodyKind::Solid,
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-            }],
+            bodies: vec![cadmpeg_ir::topology::Body::new(
+                "f3d:member.f3d@brep:entity#1".try_into().unwrap(),
+                cadmpeg_ir::topology::BodyKind::Solid,
+            )],
             ..cadmpeg_ir::document::Topology::default()
         };
         let ctx = cadmpeg_core::decode::test_support::service_decode_context();

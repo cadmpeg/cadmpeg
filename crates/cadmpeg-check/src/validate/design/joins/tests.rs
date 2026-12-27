@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! An `Apply` with `Join` needs a body to join in its stored input state.
 
-use std::collections::BTreeMap;
-
 use crate::validate::design::fixture::{assert_finding, design_findings, set_base};
 use cadmpeg_ir::design::evaluation::StateBase;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -16,27 +14,14 @@ use cadmpeg_ir::topology::{BodyKind, Unstated};
 
 fn extruding(boolean: Boolean) -> CadIr {
     let mut ir = document();
-    ir.design.features[1].definition.operation = FeatureOperation::Extrude(Box::new(Extrude {
-        profile: Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        },
-        loops: None,
-        direction: None,
-        origin: None,
-        span: None,
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
+    ir.design.features[1].definition.operation = FeatureOperation::Extrude(Box::new(Extrude::new(
+        Selection::new(Anchor::Input, Picks::Unread),
+        SolidOutput {
             body: Some(BodyForm::Solid),
             boolean: Some(boolean),
+            ..SolidOutput::new()
         },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
+    )));
     ir
 }
 

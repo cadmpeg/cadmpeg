@@ -49,10 +49,7 @@ use cadmpeg_ir::test_support::design::{document, feature, id, parameter, unresol
 const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
 
 fn reference(key: &str) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(id("parameter", key)),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(id("parameter", key)))
 }
 
 fn neutral(text: &str, refs: &[ParameterRef]) -> Neutral {
@@ -143,19 +140,14 @@ fn a_cell_parameter_states_no_position() {
 }
 
 fn bind_weight(ir: &mut CadIr, key: &str, value: fn(ParameterId) -> Dimension<PositiveReal>) {
-    ir.design.sketch_constraints.push(SketchConstraint {
-        id: id("sketch-constraint", key),
-        sketch: id("sketch", "profile"),
-        relation: SketchRelation::Weight {
+    ir.design.sketch_constraints.push(SketchConstraint::new(
+        id("sketch-constraint", key),
+        id("sketch", "profile"),
+        SketchRelation::Weight {
             pole: id("sketch-entity", "pole"),
             value: value(id("parameter", key)),
         },
-        name: None,
-        active: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
-    });
+    ));
 }
 
 #[test]
@@ -272,15 +264,10 @@ fn expressions_type_check_and_resolve() {
 #[test]
 fn measures_are_anchored_and_sized() {
     let mut ir = with_width();
-    let measure = Measure {
-        kind: MeasureKind::Distance,
-        of: MeasureTarget::Selection(Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        }),
-        cached: None,
-    };
+    let measure = Measure::new(
+        MeasureKind::Distance,
+        MeasureTarget::Selection(Selection::new(Anchor::Input, Picks::Unread)),
+    );
     ir.design.parameters[0].definition = ParameterDefinition::Expression(Expression::Neutral(
         Neutral(parse("@0", &[], &[measure]).unwrap()),
     ));
@@ -337,28 +324,14 @@ fn extruding(depth: Dimension<Length>) -> CadIr {
     flag.value = Some(ParameterValue::Boolean(false));
     ir.design.parameters.push(flag);
     ir.design.features[0].definition.operation = FeatureOperation::Extrude(Box::new(Extrude {
-        profile: Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        },
-        loops: None,
-        direction: None,
-        origin: None,
         span: Some(Span::Between {
             start: Box::new(Limit::AtOrigin),
             end: Box::new(Limit::Amount(depth)),
         }),
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: None,
-            boolean: None,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
+        ..Extrude::new(
+            Selection::new(Anchor::Input, Picks::Unread),
+            SolidOutput::new(),
+        )
     }));
     ir
 }
@@ -425,7 +398,7 @@ fn a_general_parameter_needs_its_definitions_rule_and_an_entry() {
         .expect("part");
     part.general_tolerance = Some(GeneralTolerance {
         linear: Some(LinearGeneral::Iso2768(LinearGeneralClass::Fine)),
-        angular: None,
+        ..GeneralTolerance::new()
     });
     assert_no_design_finding(&ir);
 
@@ -455,6 +428,7 @@ fn a_general_parameter_needs_its_definitions_rule_and_an_entry() {
             lower: FiniteReal::new(0.1).unwrap(),
             upper: FiniteReal::new(0.1).unwrap(),
         })),
+        ..GeneralTolerance::new()
     });
     assert_finding(
         &ir,
@@ -467,10 +441,7 @@ fn a_general_parameter_needs_its_definitions_rule_and_an_entry() {
         .iter_mut()
         .find(|definition| definition.id == part_id)
         .expect("part");
-    part.general_tolerance = Some(GeneralTolerance {
-        linear: None,
-        angular: None,
-    });
+    part.general_tolerance = Some(GeneralTolerance::new());
     assert_finding(&ir, "design.general-tolerance-states-neither-linear-nor");
 }
 
@@ -491,16 +462,13 @@ fn a_general_tolerance_is_checked_without_a_design() {
     };
     let linear = |linear| GeneralTolerance {
         linear: Some(linear),
-        angular: None,
+        ..GeneralTolerance::new()
     };
     assert_no_design_finding(&with(linear(LinearGeneral::ByDecimals(BTreeMap::from([
         (1, symmetric(0.1)),
     ])))));
     assert_finding(
-        &with(GeneralTolerance {
-            linear: None,
-            angular: None,
-        }),
+        &with(GeneralTolerance::new()),
         "design.general-tolerance-states-neither-linear-nor",
     );
     assert_finding(
@@ -514,17 +482,14 @@ fn a_general_tolerance_is_checked_without_a_design() {
 }
 
 fn assigning(mut ir: CadIr, key: &str, target: ParameterRef) -> CadIr {
-    ir.design.programs.push(ParameterProgram {
-        id: id("program", key),
-        scope: id("definition", "part"),
-        owner: None,
-        stage: None,
-        name: None,
-        body: ProgramBody::Neutral(vec![Statement::Assign {
+    ir.design.programs.push(ParameterProgram::new(
+        id("program", key),
+        id("definition", "part"),
+        ProgramBody::Neutral(vec![Statement::Assign {
             target,
             value: neutral("1[mm]", &[]),
         }]),
-    });
+    ));
     ir
 }
 
@@ -550,12 +515,11 @@ fn a_neutral_program_assigns_no_parameter_the_document_does_not_hold() {
 fn fit_designations_are_capital_letters_and_a_grade() {
     let mut ir = with_width();
     ir.design.parameters[0].tolerance = Some(Tolerance::Fit {
-        fit: LimitsAndFits {
-            form_variance: cadmpeg_core::text::NonBlankString::new("h").unwrap(),
-            zone: FitZone::Shaft,
-            grade: cadmpeg_core::text::NonBlankString::new("7").unwrap(),
-            source: None,
-        },
+        fit: LimitsAndFits::new(
+            cadmpeg_core::text::NonBlankString::new("h").unwrap(),
+            FitZone::Shaft,
+            cadmpeg_core::text::NonBlankString::new("7").unwrap(),
+        ),
         mate: None,
         deviations: None,
     });
@@ -565,13 +529,10 @@ fn fit_designations_are_capital_letters_and_a_grade() {
 #[test]
 fn names_of_documents_and_external_parameters_need_storage() {
     let mut ir = with_width();
-    let external = ParameterRef {
-        target: RefTarget::External {
-            definition: id("definition", "part"),
-            name: NonBlankString::new("d0").unwrap(),
-        },
-        through: None,
-    };
+    let external = ParameterRef::new(RefTarget::External {
+        definition: id("definition", "part"),
+        name: NonBlankString::new("d0").unwrap(),
+    });
     ir.design.parameters[0].definition = expression("$0", &[external]);
     assert_finding(
         &ir,
@@ -655,25 +616,21 @@ fn equation_curve(x: &str) -> FeatureOperation {
             parse::<ParameterRef>(text, &[], &[]).unwrap(),
         )))
     };
-    FeatureOperation::Curve(Box::new(CurveFeature {
-        definition: CurveDefinition::Equation {
-            frame: Construction {
-                inputs: Vec::new(),
-                after: Vec::new(),
-                solution: None,
-                mode: None,
-                resolved: None,
-                resolved_in: BTreeMap::new(),
-            },
-            coordinates: EquationCoordinates::Cartesian {
-                x: law(x),
-                y: law("0[mm]"),
-                z: law("0[mm]"),
-            },
+    FeatureOperation::Curve(Box::new(CurveFeature::new(CurveDefinition::Equation {
+        frame: Construction {
+            inputs: Vec::new(),
+            after: Vec::new(),
+            solution: None,
+            mode: None,
+            resolved: None,
+            resolved_in: BTreeMap::new(),
         },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+        coordinates: EquationCoordinates::Cartesian {
+            x: law(x),
+            y: law("0[mm]"),
+            z: law("0[mm]"),
+        },
+    })))
 }
 
 #[test]
@@ -734,11 +691,10 @@ fn a_through_path_resolves_from_the_referencing_scope() {
         bolt.scope = pin;
         ir.design.parameters.push(bolt);
         let reference = ParameterRef {
-            target: RefTarget::Parameter(id("parameter", "bolt")),
-            through: Some(OccurrencePath(vec![PathStep {
-                occurrence: StepRef::Occurrence(id("occurrence", first)),
-                configuration: None,
-            }])),
+            through: Some(OccurrencePath(vec![PathStep::new(StepRef::Occurrence(
+                id("occurrence", first),
+            ))])),
+            ..ParameterRef::new(RefTarget::Parameter(id("parameter", "bolt")))
         };
         ir.design.parameters[0].definition = expression("$0", &[reference]);
         ir.design
@@ -800,13 +756,10 @@ fn with_library() -> (CadIr, ParameterRef) {
     ir.model
         .product_definitions
         .sort_by(|left, right| left.id.cmp(&right.id));
-    let reference = ParameterRef {
-        target: RefTarget::External {
-            definition: library,
-            name: NonBlankString::new("size").unwrap(),
-        },
-        through: None,
-    };
+    let reference = ParameterRef::new(RefTarget::External {
+        definition: library,
+        name: NonBlankString::new("size").unwrap(),
+    });
     (ir, reference)
 }
 
@@ -840,18 +793,7 @@ fn parameters_naming_one_external_parameter_have_one_kind() {
 
 fn bend_rule(yields: BendQuantity, value: &str) -> SheetMetalRule {
     SheetMetalRule {
-        id: id("sheet-metal-rule", "gauge"),
-        scope: id("definition", "part"),
-        name: None,
-        thickness: None,
-        bend: BendSpec {
-            radius: None,
-            radius_side: None,
-            relief: None,
-        },
         allowance: Some(BendAllowance::Equations(BendEquations {
-            yields,
-            angle: BendTableAngle::Deflection,
             ranges: vec![AngleRange {
                 from: Angle::new(0.0).unwrap(),
                 from_inclusive: true,
@@ -859,10 +801,13 @@ fn bend_rule(yields: BendQuantity, value: &str) -> SheetMetalRule {
                 to_inclusive: true,
                 value: Expression::Neutral(neutral(value, &[])),
             }],
+            ..BendEquations::new(yields, BendTableAngle::Deflection)
         })),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-        native_ref: None,
+        ..SheetMetalRule::new(
+            id("sheet-metal-rule", "gauge"),
+            id("definition", "part"),
+            BendSpec::new(),
+        )
     }
 }
 

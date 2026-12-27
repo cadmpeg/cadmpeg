@@ -3,7 +3,6 @@
 //! geometry of the pattern's seeds.
 
 use crate::validate::design::fixture::occurrence_path;
-use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
 
@@ -29,26 +28,21 @@ fn pin(path: &[&str]) -> Construction<kinds::Axis> {
 fn through(picked: Picked) -> Construction<kinds::Axis> {
     Construction {
         inputs: vec![ConstructionInput {
-            role: None,
             reference: Some(InputReference::Picks(named(vec![picked]))),
-            value: None,
-            reversed: None,
+            ..ConstructionInput::new()
         }],
         ..unsolved_construction()
     }
 }
 
 fn chain(links: ChainLinks) -> FeatureOperation {
-    FeatureOperation::ComponentPattern(Box::new(ComponentPattern {
-        seeds: named(vec![under(pick(PickTarget::Component), &["a"])]),
-        layout: PatternLayout::Chain(ChainLayout {
+    FeatureOperation::ComponentPattern(Box::new(ComponentPattern::new(
+        named(vec![under(pick(PickTarget::Component), &["a"])]),
+        PatternLayout::Chain(ChainLayout {
             path: named(Vec::new()),
             links,
         }),
-        instances: Vec::new(),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+    )))
 }
 
 #[test]
@@ -78,10 +72,7 @@ fn an_in_context_pin_is_judged_through_its_own_place_in_the_assembly() {
     let in_context = |own: Option<&[&str]>, keys: &[&str]| {
         let mut picked = entity(NameKind::Edge, 1);
         picked.context = Some(PickContext::InContext {
-            assembly: DefinitionRef {
-                definition: id("definition", "assembly"),
-                configuration: None,
-            },
+            assembly: DefinitionRef::new(id("definition", "assembly")),
             own: own.map(occurrence_path),
             target: Some(occurrence_path(keys)),
         });

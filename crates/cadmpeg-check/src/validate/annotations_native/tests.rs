@@ -52,8 +52,10 @@ fn unresolved_unknown_record_link_is_reported_once() {
         &cadmpeg_core::decode::test_support::service_decode_context(),
         "test",
         &[cadmpeg_ir::NativeUnknownRecord {
-            id: cadmpeg_ir::ids::UnknownId::mint("test:model:unknown#0").expect("valid identity"),
             links: vec!["test:model:missing#0".try_into().unwrap()],
+            ..cadmpeg_ir::NativeUnknownRecord::new(
+                cadmpeg_ir::ids::UnknownId::mint("test:model:unknown#0").expect("valid identity"),
+            )
         }],
     )
     .expect("store unknown record");
@@ -291,13 +293,6 @@ fn cube_with_vertex_state() -> (cadmpeg_ir::CadIr, cadmpeg_ir::design::ids::Eval
     let mut records = cadmpeg_ir::document::Topology::default();
     records.vertices.push(ir.geometry.vertices[0].clone());
     ir.design.evaluations.push(Evaluation {
-        id: id.clone(),
-        scope: cadmpeg_ir::ids::ProductDefinitionId::mint("test:model:definition#1").unwrap(),
-        configuration: None,
-        of: cadmpeg_ir::design::refs::Evaluated::Tool(
-            cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#1").unwrap(),
-        ),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -305,7 +300,14 @@ fn cube_with_vertex_state() -> (cadmpeg_ir::CadIr, cadmpeg_ir::design::ids::Eval
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            id.clone(),
+            cadmpeg_ir::ids::ProductDefinitionId::mint("test:model:definition#1").unwrap(),
+            cadmpeg_ir::design::refs::Evaluated::Tool(
+                cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#1").unwrap(),
+            ),
+            EvaluationStatus::Current,
+        )
     });
     (ir, id)
 }
@@ -491,13 +493,6 @@ fn validate_annotations_streams_deltas_with_identical_findings_and_charges() {
             records.vertices.push(duplicate);
         }
         ir.design.evaluations.push(Evaluation {
-            id: id.clone(),
-            scope: cadmpeg_ir::ids::ProductDefinitionId::mint("test:model:definition#1").unwrap(),
-            configuration: None,
-            of: cadmpeg_ir::design::refs::Evaluated::Tool(
-                cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#1").unwrap(),
-            ),
-            status: EvaluationStatus::Current,
             content: Some(StateContent {
                 base: StateBase::Empty,
                 delta: StateDelta {
@@ -505,7 +500,14 @@ fn validate_annotations_streams_deltas_with_identical_findings_and_charges() {
                     ..StateDelta::default()
                 },
             }),
-            native_ref: None,
+            ..Evaluation::new(
+                id.clone(),
+                cadmpeg_ir::ids::ProductDefinitionId::mint("test:model:definition#1").unwrap(),
+                cadmpeg_ir::design::refs::Evaluated::Tool(
+                    cadmpeg_ir::design::ids::FeatureId::mint("test:design:feature#1").unwrap(),
+                ),
+                EvaluationStatus::Current,
+            )
         });
         eval_ids.push(id);
     }

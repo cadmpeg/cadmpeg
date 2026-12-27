@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use cadmpeg_core::decode::ContentScope;
 
 use crate::validate::validate_neutral;
@@ -27,46 +25,33 @@ fn missing(home: Home) -> Vec<String> {
             ir.design
                 .parameters
                 .push(cadmpeg_ir::design::parameter::DesignParameter {
-                    id: parameter.clone(),
-                    scope: scope.clone(),
-                    owner: None,
-                    position: None,
-                    name: None,
                     kind: Some(cadmpeg_ir::design::units::ValueKind::Text),
-                    unit: None,
-                    definition: cadmpeg_ir::design::parameter::ParameterDefinition::Driven,
-                    value: None,
-                    display: None,
-                    tolerance: None,
-                    decimals: None,
-                    comment: None,
-                    native_options: BTreeMap::new(),
-                    source_settings: BTreeMap::new(),
-                    native_ref: None,
+                    ..cadmpeg_ir::design::parameter::DesignParameter::new(
+                        parameter.clone(),
+                        scope.clone(),
+                        cadmpeg_ir::design::parameter::ParameterDefinition::Driven,
+                    )
                 });
             ir.design
                 .configurations
                 .push(cadmpeg_ir::design::configuration::DesignConfiguration {
-                    id: configuration.clone(),
-                    scope,
                     name: cadmpeg_core::text::NonBlankString::new("Large".to_owned()),
-                    position: None,
-                    parent: None,
-                    comment: None,
-                    overrides: cadmpeg_ir::design::configuration::Overrides::default(),
-                    active_arrangements: BTreeSet::new(),
-                    materials: Vec::new(),
-                    native_ref: None,
-                    unstated: None,
+                    ..cadmpeg_ir::design::configuration::DesignConfiguration::new(
+                        configuration.clone(),
+                        scope,
+                        cadmpeg_ir::design::configuration::Overrides::default(),
+                    )
                 });
         }
         Home::Neither => {}
     }
     ir.model.attributes.push(SourceAttribute {
-        id: AttributeId::mint("test:model:attribute#part-number").unwrap(),
-        target: AttributeTarget::Configuration(configuration).into(),
-        name: "Part Number".into(),
         values: vec![Some(AttributeValue::Parameter(parameter))],
+        ..SourceAttribute::new(
+            AttributeId::mint("test:model:attribute#part-number").unwrap(),
+            AttributeTarget::Configuration(configuration).into(),
+            "Part Number".into(),
+        )
     });
     validate_neutral(&ir)
         .unwrap()
@@ -102,11 +87,6 @@ fn missing_state_face(stated: bool) -> Vec<String> {
     let face = geometry.faces[0].id.clone();
     let of = Evaluated::Tool("test:state:feature#1".try_into().unwrap());
     ir.design.evaluations.push(Evaluation {
-        id: "test:state:evaluation#1".try_into().unwrap(),
-        scope: "test:state:product#1".try_into().unwrap(),
-        configuration: None,
-        of: of.clone(),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -114,20 +94,24 @@ fn missing_state_face(stated: bool) -> Vec<String> {
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            "test:state:evaluation#1".try_into().unwrap(),
+            "test:state:product#1".try_into().unwrap(),
+            of.clone(),
+            EvaluationStatus::Current,
+        )
     });
     ir.model.attributes.push(SourceAttribute {
-        id: AttributeId::mint("test:model:attribute#colour").unwrap(),
-        target: InstanceTarget {
-            entity: AttributeTarget::Face(face),
-            path: None,
-            state: stated.then_some(StateRef {
-                configuration: None,
-                of,
-            }),
-        },
-        name: "Colour".into(),
         values: vec![Some(AttributeValue::Integer(1))],
+        ..SourceAttribute::new(
+            AttributeId::mint("test:model:attribute#colour").unwrap(),
+            InstanceTarget {
+                entity: AttributeTarget::Face(face),
+                path: None,
+                state: stated.then_some(StateRef::new(of)),
+            },
+            "Colour".into(),
+        )
     });
     validate_neutral(&ir)
         .unwrap()

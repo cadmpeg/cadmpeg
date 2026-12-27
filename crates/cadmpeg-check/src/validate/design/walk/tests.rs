@@ -73,11 +73,10 @@ fn opt_map(keys: &[&str], region: Option<(&str, &str)>) -> NativeOptions {
     let mut map = NativeOptions::new();
     for key in keys {
         let val = match region {
-            Some((sketch, ent)) if *key == "sel" => NativeOption::OrderedSelection(Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(Members::new(vec![region_pick(sketch, ent)]).unwrap()),
-                native: None,
-            }),
+            Some((sketch, ent)) if *key == "sel" => NativeOption::OrderedSelection(Selection::new(
+                Anchor::Input,
+                Picks::Named(Members::new(vec![region_pick(sketch, ent)]).unwrap()),
+            )),
             _ => NativeOption::Bool(Dimension::Literal(true)),
         };
         map.insert(CodecName::new(&codec(), key).unwrap(), val);
@@ -94,7 +93,7 @@ fn region_pick(sketch: &str, ent: &str) -> Picked {
                     fragment: Some(Fragment::of(0, 1)),
                     ..BoundaryUse::whole(id(ent))
                 }],
-                holes: Vec::new(),
+                ..SketchRegion::new()
             },
         },
         context: None,
@@ -107,15 +106,13 @@ fn region_pick(sketch: &str, ent: &str) -> Picked {
 }
 
 fn measure_region(sketch: &str, ent: &str) -> Measure {
-    Measure {
-        kind: MeasureKind::Length,
-        of: MeasureTarget::Selection(Selection {
-            at: Anchor::Current,
-            picks: Picks::Named(Members::new(vec![region_pick(sketch, ent)]).unwrap()),
-            native: None,
-        }),
-        cached: None,
-    }
+    Measure::new(
+        MeasureKind::Length,
+        MeasureTarget::Selection(Selection::new(
+            Anchor::Current,
+            Picks::Named(Members::new(vec![region_pick(sketch, ent)]).unwrap()),
+        )),
+    )
 }
 
 fn json_checks(
@@ -235,24 +232,6 @@ fn walk_reaches_each_native_key_and_region_of_the_json() {
     });
 
     let extrude = FeatureOperation::Extrude(Box::new(Extrude {
-        profile: Selection {
-            at: Anchor::Input,
-            picks: Picks::Rule {
-                terms: vec![RuleTerm {
-                    rule: SelectionRule::Explicit,
-                    seeds: Members::new(vec![limit_pick]).unwrap(),
-                    propagation: None,
-                }],
-                excluded: vec![RuleTerm {
-                    rule: SelectionRule::Explicit,
-                    seeds: Members::new(vec![region_pick("sk_excl", "bad_e4")]).unwrap(),
-                    propagation: None,
-                }],
-                resolved: Some(Members::new(vec![region_pick("sk_res", "bad_e5")]).unwrap()),
-            },
-            native: None,
-        },
-        loops: None,
         direction: Some(ExtrudeDirection::ProfileNormal { reversed: None }),
         origin: Some(ExtrudeOrigin::ProfilePlane),
         span: Some(Span::Symmetric {
@@ -260,119 +239,82 @@ fn walk_reaches_each_native_key_and_region_of_the_json() {
             measure: None,
             limit: None,
         }),
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: None,
-            boolean: None,
-        },
         native_options: opt_map(&["z_dup", "a_dup"], None),
         source_settings: opt_map(&["a_dup", "z_dup"], None),
+        ..Extrude::new(
+            Selection::new(
+                Anchor::Input,
+                Picks::Rule {
+                    terms: vec![RuleTerm::new(
+                        SelectionRule::Explicit,
+                        Members::new(vec![limit_pick]).unwrap(),
+                    )],
+                    excluded: vec![RuleTerm::new(
+                        SelectionRule::Explicit,
+                        Members::new(vec![region_pick("sk_excl", "bad_e4")]).unwrap(),
+                    )],
+                    resolved: Some(Members::new(vec![region_pick("sk_res", "bad_e5")]).unwrap()),
+                },
+            ),
+            SolidOutput::new(),
+        )
     }));
 
     ir.design.features.push(Feature {
-        unstated: None,
-        id: fid.clone(),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: extrude,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
         placement: Some(Box::new(Construction {
             inputs: vec![ConstructionInput {
                 role: Some(InputRole {
                     subject: Subject::Whole,
                     relation: Relation::Coincident,
                 }),
-                reference: Some(InputReference::Picks(Selection {
-                    at: Anchor::Input,
-                    picks: Picks::Named(
-                        Members::new(vec![region_pick("sk_place", "bad_e6")]).unwrap(),
-                    ),
-                    native: None,
-                })),
-                value: None,
-                reversed: None,
+                reference: Some(InputReference::Picks(Selection::new(
+                    Anchor::Input,
+                    Picks::Named(Members::new(vec![region_pick("sk_place", "bad_e6")]).unwrap()),
+                ))),
+                ..ConstructionInput::new()
             }],
             after: Vec::new(),
             solution: None,
             mode: Some(SourceMode {
-                codec: codec(),
-                method: NativeNameValue::Text(NonBlankString::new("m").unwrap()),
                 native_options: opt_map(&["mode_dup"], None),
                 source_settings: opt_map(&["mode_dup"], None),
+                ..SourceMode::new(
+                    codec(),
+                    NativeNameValue::Text(NonBlankString::new("m").unwrap()),
+                )
             }),
             resolved: None,
             resolved_in: BTreeMap::new(),
         })),
-        component: None,
-        driven_by: None,
-        native_ref: None,
+        ..Feature::new(fid.clone(), FeatureDefinition::new(extrude))
     });
 
-    ir.design.features.push(Feature {
-        unstated: None,
-        id: fid2.clone(),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Native {
-                kind: CodecName::new(&codec(), "custom").unwrap(),
-                marker: None,
-                native_options: opt_map(&["sel", "nat_dup"], Some(("sk_nat", "bad_e7"))),
-                source_settings: opt_map(&["nat_dup"], None),
-            },
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    });
+    ir.design.features.push(Feature::new(
+        fid2.clone(),
+        FeatureDefinition::new(FeatureOperation::Native {
+            kind: CodecName::new(&codec(), "custom").unwrap(),
+            marker: None,
+            native_options: opt_map(&["sel", "nat_dup"], Some(("sk_nat", "bad_e7"))),
+            source_settings: opt_map(&["nat_dup"], None),
+        }),
+    ));
 
-    ir.design.features.push(Feature {
-        unstated: None,
-        id: id("f_stored"),
-        name: None,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation: FeatureOperation::Stored {
-                bodies: Some(Vec::new()),
-                tessellations: Vec::new(),
-                origin: StoredOrigin::Linked(Box::new(Link {
-                    source: Some(Selection {
-                        at: Anchor::Input,
-                        picks: Picks::Named(
-                            Members::new(vec![region_pick("sk_link", "bad_link")]).unwrap(),
-                        ),
-                        native: None,
-                    }),
-                    document: None,
-                    transform: None,
-                    scale: None,
-                    associative: None,
-                    state: None,
-                    native_ref: None,
-                })),
-                native_options: opt_map(&["sel", "st_dup"], Some(("sk_st_nat", "bad_st_nat"))),
-                source_settings: opt_map(&["sel", "st_dup"], Some(("sk_st_set", "bad_st_set"))),
-            },
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
-    });
+    ir.design.features.push(Feature::new(
+        id("f_stored"),
+        FeatureDefinition::new(FeatureOperation::Stored {
+            bodies: Some(Vec::new()),
+            tessellations: Vec::new(),
+            origin: StoredOrigin::Linked(Box::new(Link {
+                source: Some(Selection::new(
+                    Anchor::Input,
+                    Picks::Named(Members::new(vec![region_pick("sk_link", "bad_link")]).unwrap()),
+                )),
+                ..Link::new()
+            })),
+            native_options: opt_map(&["sel", "st_dup"], Some(("sk_st_nat", "bad_st_nat"))),
+            source_settings: opt_map(&["sel", "st_dup"], Some(("sk_st_set", "bad_st_set"))),
+        }),
+    ));
 
     ir.design.containers.push(Container::Ordered {
         name: None,
@@ -386,10 +328,12 @@ fn walk_reaches_each_native_key_and_region_of_the_json() {
             after: Vec::new(),
             solution: None,
             mode: Some(SourceMode {
-                codec: codec(),
-                method: NativeNameValue::Text(NonBlankString::new("cm").unwrap()),
                 native_options: opt_map(&["c_dup"], None),
                 source_settings: opt_map(&["c_dup"], None),
+                ..SourceMode::new(
+                    codec(),
+                    NativeNameValue::Text(NonBlankString::new("cm").unwrap()),
+                )
             }),
             resolved: None,
             resolved_in: BTreeMap::new(),
@@ -403,218 +347,166 @@ fn walk_reaches_each_native_key_and_region_of_the_json() {
     });
 
     ir.design.parameters.push(DesignParameter {
-        id: pid.clone(),
-        scope: def_id.clone(),
-        owner: None,
-        position: None,
-        name: None,
         kind: Some(ValueKind::Integer),
-        unit: None,
-        definition: ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Binary {
-            op: BinaryOp::Equal,
-            left: Box::new(Node::Measure(Box::new(measure_region("sk_m1", "bad_m1")))),
-            right: Box::new(Node::Measure(Box::new(measure_region("sk_m2", "bad_m2")))),
-        }))),
-        value: None,
-        display: None,
-        tolerance: None,
-        decimals: None,
-        comment: None,
         native_options: opt_map(&["p_dup"], None),
         source_settings: opt_map(&["p_dup"], None),
-        native_ref: None,
+        ..DesignParameter::new(
+            pid.clone(),
+            def_id.clone(),
+            ParameterDefinition::Expression(Expression::Neutral(Neutral(Node::Binary {
+                op: BinaryOp::Equal,
+                left: Box::new(Node::Measure(Box::new(measure_region("sk_m1", "bad_m1")))),
+                right: Box::new(Node::Measure(Box::new(measure_region("sk_m2", "bad_m2")))),
+            }))),
+        )
     });
 
     ir.design.configurations.push(DesignConfiguration {
-        id: id::<ConfigurationId>("cfg1"),
-        scope: def_id.clone(),
         name: NonBlankString::new("C".to_owned()),
-        position: None,
-        parent: None,
-        comment: None,
-        overrides: Overrides {
-            parameters: BTreeMap::from([(
-                pid.clone(),
-                ParameterOverride {
-                    expression: Some(Expression::Neutral(Neutral(Node::Measure(Box::new(
-                        measure_region("sk_cfg_param", "bad_cp"),
-                    ))))),
-                    value: None,
-                },
-            )]),
-            features: BTreeMap::from([(
-                fid.clone(),
-                FeatureStateOverride {
-                    suppressed: None,
-                    definition: Some(FeatureDefinition {
-                        operation: FeatureOperation::Native {
+        materials: vec![MaterialOverride {
+            target: Some(Selection::new(
+                Anchor::Current,
+                Picks::Named(Members::new(vec![region_pick("sk_mat", "bad_mat")]).unwrap()),
+            )),
+            ..MaterialOverride::new(MaterialRef::Named(NonBlankString::new("Steel").unwrap()))
+        }],
+        ..DesignConfiguration::new(
+            id::<ConfigurationId>("cfg1"),
+            def_id.clone(),
+            Overrides {
+                parameters: BTreeMap::from([(
+                    pid.clone(),
+                    ParameterOverride {
+                        expression: Some(Expression::Neutral(Neutral(Node::Measure(Box::new(
+                            measure_region("sk_cfg_param", "bad_cp"),
+                        ))))),
+                        ..ParameterOverride::new()
+                    },
+                )]),
+                features: BTreeMap::from([(
+                    fid.clone(),
+                    FeatureStateOverride {
+                        definition: Some(FeatureDefinition::new(FeatureOperation::Native {
                             kind: CodecName::new(&codec(), "ov").unwrap(),
                             marker: None,
                             native_options: opt_map(&["cfg_ov_dup"], None),
                             source_settings: opt_map(&["cfg_ov_dup"], None),
-                        },
-                        assembly: None,
-                        refine: None,
-                        fuzzy_tolerance: None,
-                    }),
-                },
-            )]),
-            occurrences: BTreeMap::new(),
-            definitions: BTreeMap::new(),
-        },
-        active_arrangements: BTreeSet::new(),
-        materials: vec![MaterialOverride {
-            target: Some(Selection {
-                at: Anchor::Current,
-                picks: Picks::Named(Members::new(vec![region_pick("sk_mat", "bad_mat")]).unwrap()),
-                native: None,
-            }),
-            material: MaterialRef::Named(NonBlankString::new("Steel").unwrap()),
-        }],
-        native_ref: None,
-        unstated: None,
+                        })),
+                        ..FeatureStateOverride::new()
+                    },
+                )]),
+                ..Overrides::new()
+            },
+        )
     });
 
     ir.design.arrangements.push(Arrangement {
-        id: id::<ArrangementId>("arr1"),
-        scope: def_id.clone(),
         name: NonBlankString::new("A".to_owned()),
         kind: Some(ArrangementKind::Positional),
-        configuration: None,
-        overrides: Overrides {
-            parameters: BTreeMap::new(),
-            features: BTreeMap::from([(
-                fid.clone(),
-                FeatureStateOverride {
-                    suppressed: None,
-                    definition: Some(FeatureDefinition {
-                        operation: FeatureOperation::Native {
+        ..Arrangement::new(
+            id::<ArrangementId>("arr1"),
+            def_id.clone(),
+            Overrides {
+                features: BTreeMap::from([(
+                    fid.clone(),
+                    FeatureStateOverride {
+                        definition: Some(FeatureDefinition::new(FeatureOperation::Native {
                             kind: CodecName::new(&codec(), "arr_ov").unwrap(),
                             marker: None,
                             native_options: opt_map(&["arr_ov_dup"], None),
                             source_settings: opt_map(&["arr_ov_dup"], None),
-                        },
-                        assembly: None,
-                        refine: None,
-                        fuzzy_tolerance: None,
-                    }),
-                },
-            )]),
-            occurrences: BTreeMap::new(),
-            definitions: BTreeMap::new(),
-        },
-        appearances: Vec::new(),
-        moves: Vec::new(),
-        nested: Vec::new(),
-        native_ref: None,
-        unstated: None,
+                        })),
+                        ..FeatureStateOverride::new()
+                    },
+                )]),
+                ..Overrides::new()
+            },
+        )
     });
 
     ir.design.sheet_metal_rules.push(SheetMetalRule {
-        id: id::<SheetMetalRuleId>("smr1"),
-        scope: def_id.clone(),
-        name: None,
-        thickness: None,
-        bend: BendSpec {
-            radius: None,
-            radius_side: None,
-            relief: None,
-        },
-        allowance: None,
         native_options: opt_map(&["smr_dup"], None),
         source_settings: opt_map(&["smr_dup"], None),
-        native_ref: None,
+        ..SheetMetalRule::new(
+            id::<SheetMetalRuleId>("smr1"),
+            def_id.clone(),
+            BendSpec::new(),
+        )
     });
 
     ir.design.sketches.push(Sketch {
-        loops: Vec::new(),
-        id: id::<SketchId>("sk1"),
-        owner: fid.clone(),
-        name: None,
-        plane: SketchPlane::Block,
-        origin: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
         native_options: opt_map(&["sk_dup"], None),
         source_settings: opt_map(&["sk_dup"], None),
-        native_ref: None,
+        ..Sketch::new(
+            id::<SketchId>("sk1"),
+            fid.clone(),
+            SketchPlane::Block,
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     });
 
     ir.design.sketch_entities.push(SketchEntity {
-        id: id::<SketchEntityId>("se1"),
-        sketch: id::<SketchId>("sk1"),
-        definition: EntityDefinition::Free(PlanarCurve::Point(
-            FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
-        )),
-        roles: Vec::new(),
         construction: Some(false),
-        centerline: None,
-        native: None,
         native_options: opt_map(&["se_dup"], None),
         source_settings: opt_map(&["se_dup"], None),
-        native_ref: None,
+        ..SketchEntity::new(
+            id::<SketchEntityId>("se1"),
+            id::<SketchId>("sk1"),
+            EntityDefinition::Free(PlanarCurve::Point(
+                FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+            )),
+        )
     });
 
     ir.design.sketch_constraints.push(SketchConstraint {
-        id: id::<SketchConstraintId>("sc1"),
-        sketch: id::<SketchId>("sk1"),
-        relation: SketchRelation::Fixed {
-            of: Operand::Model(Box::new(Selection {
-                at: Anchor::Input,
-                picks: Picks::Named(Members::new(vec![region_pick("sk_con", "bad_con")]).unwrap()),
-                native: None,
-            })),
-        },
-        name: None,
-        active: None,
         native_options: opt_map(&["sc_dup"], None),
         source_settings: opt_map(&["sc_dup"], None),
-        native_ref: None,
+        ..SketchConstraint::new(
+            id::<SketchConstraintId>("sc1"),
+            id::<SketchId>("sk1"),
+            SketchRelation::Fixed {
+                of: Operand::Model(Box::new(Selection::new(
+                    Anchor::Input,
+                    Picks::Named(Members::new(vec![region_pick("sk_con", "bad_con")]).unwrap()),
+                ))),
+            },
+        )
     });
 
     ir.design.spatial_sketches.push(SpatialSketch {
-        id: id::<SpatialSketchId>("ssk1"),
-        owner: fid.clone(),
-        name: None,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
         native_options: opt_map(&["ssk_dup"], None),
         source_settings: opt_map(&["ssk_dup"], None),
-        native_ref: None,
+        ..SpatialSketch::new(
+            id::<SpatialSketchId>("ssk1"),
+            fid.clone(),
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     });
 
     ir.design
         .spatial_sketch_entities
         .push(SketchEntity::<Spatial> {
-            id: id::<SpatialSketchEntityId>("sse1"),
-            sketch: id::<SpatialSketchId>("ssk1"),
-            definition: EntityDefinition::Free(SpatialCurve::Point(
-                FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
-            )),
-            roles: Vec::new(),
-            construction: None,
-            centerline: None,
-            native: None,
             native_options: opt_map(&["sse_dup"], None),
             source_settings: opt_map(&["sse_dup"], None),
-            native_ref: None,
+            ..SketchEntity::<Spatial>::new(
+                id::<SpatialSketchEntityId>("sse1"),
+                id::<SpatialSketchId>("ssk1"),
+                EntityDefinition::Free(SpatialCurve::Point(
+                    FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+                )),
+            )
         });
 
     ir.design
         .spatial_sketch_constraints
         .push(SketchConstraint::<Spatial> {
-            id: id::<SpatialSketchConstraintId>("ssc1"),
-            sketch: id::<SpatialSketchId>("ssk1"),
-            relation: SketchRelation::FixedLength { of: Vec::new() },
-            name: None,
-            active: None,
             native_options: opt_map(&["ssc_dup"], None),
             source_settings: opt_map(&["ssc_dup"], None),
-            native_ref: None,
+            ..SketchConstraint::<Spatial>::new(
+                id::<SpatialSketchConstraintId>("ssc1"),
+                id::<SpatialSketchId>("ssk1"),
+                SketchRelation::FixedLength { of: Vec::new() },
+            )
         });
 
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();

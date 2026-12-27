@@ -5,11 +5,7 @@ use super::*;
 use cadmpeg_ir::design::ops::body::ReverseBodies;
 
 fn reverse_of(pick: Picked) -> FeatureOperation {
-    FeatureOperation::ReverseBodies(Box::new(ReverseBodies {
-        bodies: named(vec![pick]),
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }))
+    FeatureOperation::ReverseBodies(Box::new(ReverseBodies::new(named(vec![pick]))))
 }
 
 #[test]

@@ -113,7 +113,7 @@ fn a_stateless_feature_has_no_evaluation() {
         feature("extrude"),
         FeatureStateOverride {
             suppressed: Some(true),
-            definition: None,
+            ..FeatureStateOverride::new()
         },
     );
     assert_finding(
@@ -152,7 +152,7 @@ fn suppressed_by_override(cached: bool, overridden: bool) -> CadIr {
         id("parameter", "flag"),
         ParameterOverride {
             expression: Some(literal(overridden)),
-            value: None,
+            ..ParameterOverride::new()
         },
     );
     ir.design.evaluations.push(evaluation(
@@ -186,16 +186,13 @@ fn suppressed_by_text(text: &str) -> CadIr {
         unplaced: Vec::new(),
     });
     ir.design.parameters.push(undecided);
-    let other = ParameterRef {
-        target: RefTarget::Parameter(id("parameter", "other")),
-        through: None,
-    };
+    let other = ParameterRef::new(RefTarget::Parameter(id("parameter", "other")));
     let node = parse(text, &[other], &[]).unwrap();
     ir.design.configurations[1].overrides.parameters.insert(
         id("parameter", "flag"),
         ParameterOverride {
             expression: Some(Expression::Neutral(Neutral(node))),
-            value: None,
+            ..ParameterOverride::new()
         },
     );
     ir
@@ -252,7 +249,7 @@ fn suppressed_by_cache(definition: ParameterDefinition, differs: bool) -> CadIr 
             feature("fillet"),
             FeatureStateOverride {
                 suppressed: Some(false),
-                definition: None,
+                ..FeatureStateOverride::new()
             },
         );
     }
@@ -266,13 +263,14 @@ fn a_cache_that_reads_a_measure_or_the_geometry_holds_only_where_nothing_differs
     use cadmpeg_ir::scalar::FiniteReal;
 
     let measured = Measure {
-        kind: MeasureKind::Length,
-        of: MeasureTarget::Selection(Selection {
-            at: Anchor::Pinned(after("extrude")),
-            picks: Picks::Unread,
-            native: None,
-        }),
         cached: Some(FiniteReal::new(2.0).unwrap()),
+        ..Measure::new(
+            MeasureKind::Length,
+            MeasureTarget::Selection(Selection::new(
+                Anchor::Pinned(after("extrude")),
+                Picks::Unread,
+            )),
+        )
     };
     let reads_measure = || {
         ParameterDefinition::Expression(Expression::Neutral(Neutral(
@@ -527,13 +525,9 @@ fn nested_body(rollback: Option<Rollback>, at: Position) -> CadIr {
     ir.design
         .features
         .push(unresolved("pad", OperationFamily::Extrude));
-    ir.design.scopes[0].current.push(CurrentState {
-        at,
-        bodies: Vec::new(),
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
-    });
+    ir.design.scopes[0]
+        .current
+        .push(CurrentState::new(at, EvaluationStatus::Current));
     ir
 }
 
