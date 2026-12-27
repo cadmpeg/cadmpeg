@@ -554,10 +554,7 @@ impl<'surface, 'ctx, 'arena> Support<'surface, 'ctx, 'arena> {
                 }
             }));
         }
-        let Some((geometry, solved)) = self
-            .geometry
-            .and_then(|geometry| Some((geometry, geometry.solved()?)))
-        else {
+        let Some(solved) = self.geometry.and_then(|geometry| geometry.solved()) else {
             return Ok(None);
         };
         let parameters = self.parameters.or_else(|| {
