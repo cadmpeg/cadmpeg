@@ -7,15 +7,15 @@
 
 use std::collections::BTreeSet;
 
-use super::records::{OwnerKey, ProcessRecords};
 use super::walk::Walked;
 use crate::design::dimension::{ParamRef, ParameterRef};
 use crate::design::selection::{Anchor, OccurrencePath, PickContext};
+use crate::queries::design::{MemberKey, PositionKey};
+use crate::queries::process::{OwnerKey, ProcessRecords};
 use crate::report::check::Finding;
 use crate::validate::design::evaluations::{check_position, check_resulting_position};
 use crate::validate::design::index::DesignIndex;
 use crate::validate::design::matching::Matchers;
-use crate::validate::design::records::{MemberKey, PositionKey};
 use crate::validate::design::selections::{self, ProcessPick};
 
 pub(super) fn check_scope<'a>(

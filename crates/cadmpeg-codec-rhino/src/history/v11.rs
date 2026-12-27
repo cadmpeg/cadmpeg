@@ -28,18 +28,18 @@ use super::{
     HistoryPolyEdge, HistoryRecord, ObjectReference, SubdEdgeChain, Value,
 };
 use crate::chunks::ArchiveVersion;
-use crate::curves::{DecodedGeometry, GeometryError};
+use crate::curves::DecodedGeometry;
+use crate::geometry_error::GeometryError;
 use crate::loss::RhinoLossCode;
 use crate::mesh::MeshExpand;
 use crate::settings::MillimeterScale;
 use crate::surfaces::DecodedSurface;
-use crate::wire::Uuid;
+use crate::wire::{is_unset, Uuid};
 
 mod objects;
 pub(crate) mod options;
 
 pub(crate) use objects::{NativeObject, PendingNative};
-pub(crate) use options::is_unset;
 
 use options::{boolean, codec_name, integer, pick, real_list, scalar, unset, uuid, Options, Space};
 
@@ -106,11 +106,11 @@ pub(crate) fn project(
             produced.sort();
             produced.dedup();
             current.push(CurrentState {
-                at: Position::After(Member::Feature(id.clone())),
                 bodies: produced,
-                poses: BTreeMap::default(),
-                status: EvaluationStatus::Current,
-                native_ref: None,
+                ..CurrentState::new(
+                    Position::After(Member::Feature(id.clone())),
+                    EvaluationStatus::Current,
+                )
             });
             members.insert(Member::Feature(id.clone()));
             let mut values = Values {
@@ -276,10 +276,7 @@ pub(super) fn producers(records: &[HistoryRecord]) -> HashMap<&Uuid, Option<usiz
     let mut producers = HashMap::new();
     for (index, record) in records.iter().enumerate() {
         for descendant in distinct(&record.descendants) {
-            producers
-                .entry(descendant)
-                .and_modify(|producer| *producer = None)
-                .or_insert(Some(index));
+            cadmpeg_core::decode::insert_unique(&mut producers, descendant, index);
         }
     }
     producers
@@ -350,11 +347,10 @@ impl History<'_> {
                 self.pick(object)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(NativeOption::Selection(Selection {
+        Ok(NativeOption::Selection(Selection::new(
             at,
-            picks: Picks::Named(Members::new(picks).map_err(CodecError::malformed)?),
-            native: None,
-        }))
+            Picks::Named(Members::new(picks).map_err(CodecError::malformed)?),
+        )))
     }
 }
 
@@ -588,7 +584,7 @@ impl Values<'_, '_, '_, '_> {
                 self.unread.unformed += 1;
                 Ok(())
             }
-            Err(GeometryError::Codec(error)) => Err(error),
+            Err(GeometryError::Codec(error @ CodecError::ResourceLimit(_))) => Err(error),
             Err(_) => {
                 self.unread.failed += 1;
                 Ok(())
@@ -656,7 +652,7 @@ impl Values<'_, '_, '_, '_> {
             DecodedGeometry::Curve { curve } => options
                 .curve(prefix, &curve, Space::Model)
                 .map(|()| Stated::Whole),
-            DecodedGeometry::Surface { surface } => options
+            DecodedGeometry::Surface { surface, .. } => options
                 .surface(prefix, &surface, scale)
                 .map(|()| surface_stated(value.class_id, &surface)),
         }
@@ -738,19 +734,9 @@ fn native_feature(
 ) -> Feature {
     Feature {
         unstated,
-        id,
         name,
-        suppressed: None,
-        definition: FeatureDefinition {
-            operation,
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
         native_ref: cadmpeg_ir::native::native_record_id(native_ref),
+        ..Feature::new(id, FeatureDefinition::new(operation))
     }
 }
 

@@ -500,10 +500,7 @@ fn a_surface_curve_with_one_support_slot_and_no_tail_reads_back() {
                 };
                 edit::replace(context, |previous| {
                     let mut sides = previous.sides().clone();
-                    sides[empty] = IntcurveSupportSide {
-                        surface: None,
-                        pcurve: None,
-                    };
+                    sides[empty] = IntcurveSupportSide::new();
                     let occupied = sides[1 - empty].pcurve.as_mut().expect("occupied slot");
                     occupied.parameter_range = interval;
                     IntcurveSupportContext::try_new(

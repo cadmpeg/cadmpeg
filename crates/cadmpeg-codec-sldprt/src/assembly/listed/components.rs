@@ -24,8 +24,9 @@ use crate::layout::listed_entry_name_tail_short as short_name_tail;
 use crate::layout::listed_root_tail as root_tail;
 use crate::layout::listed_root_tail_short as short_root_tail;
 use crate::layout::mfc_new_class_header as header;
+use crate::stored::NATIVE_TO_IR;
 
-use super::super::{EPS_PLACEMENT_SIMILARITY, METRES_TO_MILLIMETRES};
+use super::super::EPS_PLACEMENT_SIMILARITY;
 
 const NAME_CLASS: &str = "moNodeName_c";
 /// What stands between the configuration name and the number of a flexible
@@ -342,7 +343,7 @@ fn placement(payload: &[u8], at: usize) -> Option<(Option<Transform>, usize)> {
         for (j, cell) in row.iter_mut().take(3).enumerate() {
             *cell = rotation[j * 3 + i];
         }
-        row[3] = translation[i] * METRES_TO_MILLIMETRES;
+        row[3] = translation[i] * NATIVE_TO_IR;
     }
     let one = scale.to_bits() == 1.0_f64.to_bits();
     let placed = Transform::affine(rows)

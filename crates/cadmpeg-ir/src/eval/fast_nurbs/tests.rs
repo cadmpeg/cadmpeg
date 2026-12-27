@@ -899,11 +899,11 @@ fn polynomial_grid_keeps_unit_weight_rounding_and_charges() {
                 lanes.second.map(|x| x.1),
             )
         };
-        let polynomial = super::grid_lanes::<_, false, ORDER, S, L, 4, true, SurfaceJetLanes>(
+        let polynomial = super::grid_lanes::<_, false, ORDER, S, L, 4, 3, true, SurfaceJetLanes>(
             rows, &bases, true, None,
         )
         .unwrap();
-        let weighted = super::grid_lanes::<_, true, ORDER, S, L, 4, true, SurfaceJetLanes>(
+        let weighted = super::grid_lanes::<_, true, ORDER, S, L, 4, 3, true, SurfaceJetLanes>(
             rows, &bases, true, None,
         )
         .unwrap();

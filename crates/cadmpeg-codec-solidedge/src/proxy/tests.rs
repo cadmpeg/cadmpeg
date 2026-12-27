@@ -9,6 +9,7 @@ fn proxy(len: usize, start: [f64; 3], direction: [f64; 3], length: f64) -> Vec<u
     const IDENTIFIER_AT: usize = 104;
     let tail = [0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02];
     let mut bytes = vec![0_u8; len];
+    bytes[IDENTIFIER_AT - 9..IDENTIFIER_AT - 5].copy_from_slice(&1_u32.to_le_bytes());
     bytes[IDENTIFIER_AT + 6..IDENTIFIER_AT + 16].copy_from_slice(&tail);
     bytes[IDENTIFIER_AT + 16] = 3;
     let mut put = |at: usize, values: &[f64]| {
@@ -66,6 +67,7 @@ fn picks_of(bytes: &[u8]) -> (Vec<cadmpeg_ir::design::selection::Picked>, bool) 
 #[test]
 fn each_geometry_record_of_an_edge_proxy_is_one_pick() {
     let mut bytes = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010);
+    bytes[95..99].copy_from_slice(&3_u32.to_le_bytes());
     bytes.extend(&proxy(185, [0.010, 0.0, 0.0], [0.0, 1.0, 0.0], 0.020)[104..]);
     bytes.extend(analytic(16));
     let (picks, read) = picks_of(&bytes);
@@ -102,8 +104,10 @@ fn each_edge_record_that_does_not_read_is_a_named_pick() {
 
 #[test]
 fn a_repeated_edge_record_is_one_pick() {
-    let record = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010);
-    let (picks, read) = picks_of(&[record.clone(), record].concat());
+    let mut record = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010);
+    let second = record.clone();
+    record[95..99].copy_from_slice(&2_u32.to_le_bytes());
+    let (picks, read) = picks_of(&[record, second].concat());
     assert!(read);
     assert_eq!(picks.len(), 1);
 }
@@ -442,7 +446,7 @@ fn edge_picks_omit_monikers_when_counts_tags_or_indices_disagree() {
     ] {
         let bytes = framed_edge_proxy(false, &body, stated, &geom_two);
         let (picks, read) = picks_of(&bytes);
-        assert!(read);
+        assert_eq!(read, stated == 2);
         assert_eq!(picks.len(), 2);
         assert!(picks.iter().all(|pick| pick.native.is_none()));
     }
@@ -573,7 +577,13 @@ fn dressup_edge_selection_emits_g1_rule_for_smooth_edge_seq_and_keeps_others_nam
         .unwrap()
         .checked_sub(super::GEOMETRY_CLASS_BYTES)
         .unwrap();
-    assert!(super::monikers::smooth_edge_seq_monikers(&one_edge, first_class_at, 1).is_none());
+    assert!(super::monikers::monikers(
+        &one_edge,
+        first_class_at,
+        1,
+        super::monikers::MonikerQuery::SmoothEdgeSeq,
+    )
+    .is_none());
 
     let mut bad_flags = wrap_selector(b"SEGetSmoothEdgeSeq\0", &m0);
     let flag_pos = 4 + 4 + b"SEGetSmoothEdgeSeq\0".len();
@@ -607,4 +617,103 @@ fn dressup_edge_selection_emits_g1_rule_for_smooth_edge_seq_and_keeps_others_nam
             .iter()
             .all(|pick| pick.native.is_none() && pick.witness.is_some()));
     }
+}
+
+/// A `SEGetSmoothEdgeSeq` proxy with one start edge and two straight edges,
+/// where the second has the length `second` in metres.
+fn smooth_edge_seq_proxy(second: f64) -> Vec<u8> {
+    let start = edge_moniker(0x42, &[[0x77; 16]], &[(0, 1)], &[(0, 2)]);
+    let geometry = [
+        proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010)[104..].to_vec(),
+        proxy(185, [0.010, 0.0, 0.0], [0.0, 1.0, 0.0], second)[104..].to_vec(),
+    ]
+    .concat();
+    framed_edge_proxy(
+        false,
+        &wrap_selector(b"SEGetSmoothEdgeSeq\0", &start),
+        2,
+        &geometry,
+    )
+}
+
+#[test]
+fn a_smooth_edge_seq_chamfer_with_an_unread_edge_states_no_propagation() {
+    use crate::test_support::{decode, dressup_document, Dress, Slot};
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::selection::{Continuity, Picks, Propagation};
+    let picks = |edges: fn() -> Vec<u8>| {
+        let result = decode(dressup_document(
+            "JMChamferFunction",
+            None,
+            &[
+                (68, Dress::Value(Slot::Double(41.0))),
+                (128, Dress::Proxied(edges)),
+                (156, Dress::Value(Slot::Dim(0.003))),
+            ],
+        ));
+        let unread = result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "feature.selection-unread");
+        let picks = result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find_map(|feature| match &feature.definition.operation {
+                FeatureOperation::Chamfer(chamfer) => Some(chamfer.sets[0].edges.picks.clone()),
+                _ => None,
+            })
+            .unwrap();
+        (picks, unread)
+    };
+
+    let (read, unread) = picks(|| smooth_edge_seq_proxy(0.020));
+    assert!(!unread);
+    let Picks::Rule { terms, .. } = read else {
+        panic!("expected a rule selection, found {read:?}");
+    };
+    assert_eq!(
+        terms[0].propagation,
+        Some(Propagation::Connected {
+            continuity: Some(Continuity::G1),
+            angle: None,
+            gap: None,
+        })
+    );
+
+    let (partly, unread) = picks(|| smooth_edge_seq_proxy(0.0));
+    assert!(unread);
+    let Picks::Named(members) = partly else {
+        panic!("expected named picks, found {partly:?}");
+    };
+    assert_eq!(members.as_slice().len(), 2);
+}
+
+#[test]
+fn face_selection_keeps_readable_faces_when_another_record_has_unknown_class() {
+    let plane = analytic(14);
+    let mut unknown_class = analytic(14);
+    unknown_class[..6].copy_from_slice(&[0xde, 0xad, 0xbe, 0xef, 0x00, 0x01]);
+    let combined = [plane, unknown_class].concat();
+    let (count, complete) = faces_of(2, &combined);
+    assert!(
+        count >= 1,
+        "readable face pick must be retained alongside unknown-class record"
+    );
+    assert!(!complete);
+}
+
+#[test]
+fn edge_selection_checks_stated_record_count() {
+    let mut bytes = proxy(185, [0.0; 3], [1.0, 0.0, 0.0], 0.010);
+    // Record count is 9 bytes before the first geometry class identifier at 104.
+    bytes[95..99].copy_from_slice(&2_u32.to_le_bytes());
+    let (picks, complete) = picks_of(&bytes);
+    assert_eq!(picks.len(), 1);
+    assert!(
+        !complete,
+        "edge selection with stated count 2 and 1 parsed record must not be complete"
+    );
 }

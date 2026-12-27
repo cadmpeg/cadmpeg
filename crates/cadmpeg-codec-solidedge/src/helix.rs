@@ -9,8 +9,6 @@
 //! `feature.extent-unread`. Stored lengths are metres; the design states
 //! millimetres.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
@@ -23,20 +21,23 @@ use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
+use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
 
 use cadmpeg_ir::design::names::CodecName;
 
 use crate::extents::{
-    axis_at, axis_length_at, double_slot, is, measure_slot, named, optional_double_slot,
-    optional_slot, output, profile_of_selection, real_at, slot, Profile, KIND_FINITE, MM_PER_M,
+    axis_at, axis_length_at, output, positive_length, profile_of_selection, slot, FeatureSlots,
+    Profile, KIND_FINITE, KIND_FROM_TO,
 };
-use crate::features::{feature_id, feature_indices, part_functions, Listed};
+use crate::feature_list::{project_part_functions, Listed};
 use crate::layout::{helix_options, sweep_list_header};
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, Object, TypeTable};
 use crate::sketches::{HELIX_CUTOUT_FUNCTION, HELIX_FUNCTION};
+use crate::slots::ScalarSlot::{Double, Measure};
+use crate::slots::{is, named, real_at};
+use crate::units::MM_PER_M;
 use cadmpeg_core::decode::View;
 
 fn pitch_increment(pitch: f64, ratio: f64, turns: f64) -> f64 {
@@ -91,12 +92,6 @@ const HAND_RIGHT: f64 = 2.0;
 
 const EPS_LAW: f64 = 1e-6;
 const EPS_OFF_AXIS: f64 = 1e-9;
-
-fn positive_length(metres: f64, what: &str) -> Result<Dimension<PositiveLength>, String> {
-    PositiveLength::new(metres * MM_PER_M)
-        .map(Dimension::Literal)
-        .ok_or_else(|| format!("the {what} {metres} is not a positive length"))
-}
 
 fn centre(profile: &Profile) -> Option<Vector3> {
     let samples = profile.samples();
@@ -165,15 +160,9 @@ fn helix(
     profile: &Profile,
     mode: HelixMode,
 ) -> Result<(FeatureOperation, TaperSide, bool, Vec<&'static str>), HelixError> {
-    let kind = double_slot(
-        cluster,
-        types,
-        object,
-        end,
-        helix_options::EXTENT_KIND,
-        "extent kind",
-    )?;
-    if is(kind, 15.0) {
+    let slots = FeatureSlots::new(cluster, types, object, end);
+    let kind = slots.scalar(helix_options::EXTENT_KIND, "extent kind", Double)?;
+    if is(kind, KIND_FROM_TO) {
         return Err(HelixError::FromTo("From/To limits remain native: the reverse-side parallel plane sets the extent; turns follow the extent at the stored pitch. The normal-side plane gives no body".to_owned()));
     }
     if !is(kind, KIND_FINITE) {
@@ -181,14 +170,7 @@ fn helix(
             "the extent kind {kind} of a helix is not 13"
         )));
     }
-    let from = double_slot(
-        cluster,
-        types,
-        object,
-        end,
-        helix_options::START_END,
-        "start end",
-    )?;
+    let from = slots.scalar(helix_options::START_END, "start end", Double)?;
     let reversed = if is(from, FROM_START) {
         false
     } else if is(from, FROM_END) {
@@ -198,7 +180,7 @@ fn helix(
             "the start-end value {from} is not 29 or 30"
         )));
     };
-    let hand = double_slot(cluster, types, object, end, helix_options::HAND, "hand")?;
+    let hand = slots.scalar(helix_options::HAND, "hand", Double)?;
     let (hand, hand_assumed) = if is(hand, HAND_RIGHT) {
         (Hand::Right, false)
     } else if is(hand, HAND_LEFT) {
@@ -208,16 +190,9 @@ fn helix(
             "the hand value {hand} is not 1 or 2"
         )));
     };
-    let mut height = double_slot(cluster, types, object, end, helix_options::HEIGHT, "height")?;
-    let mut pitch = double_slot(cluster, types, object, end, helix_options::PITCH, "pitch")?;
-    let mut turns = double_slot(
-        cluster,
-        types,
-        object,
-        end,
-        helix_options::TURNS,
-        "revolutions",
-    )?;
+    let mut height = slots.scalar(helix_options::HEIGHT, "height", Double)?;
+    let mut pitch = slots.scalar(helix_options::PITCH, "pitch", Double)?;
+    let mut turns = slots.scalar(helix_options::TURNS, "revolutions", Double)?;
     if height == 0.0 {
         if let Some(axis_length) = axis_length_at(cluster, types, object, end, helix_options::AXIS)
         {
@@ -236,7 +211,7 @@ fn helix(
     }
     let mut law = [None; LAW_SLOTS.len()];
     for ((after, what), stored) in LAW_SLOTS.into_iter().zip(&mut law) {
-        *stored = optional_double_slot(cluster, types, object, end, after, what)?;
+        *stored = slots.optional_scalar(after, what, Double)?;
     }
     let [angle, end_pitch, delta_pitch, start_radius, end_radius] =
         law.map(|value| value.unwrap_or(0.0));
@@ -370,22 +345,24 @@ fn helix(
         }
     };
     let operation = FeatureOperation::HelicalSweep(Box::new(HelicalSweep {
-        section: HelicalSection::Profile(mode.section),
-        helix: Helix {
-            placement: Construction::<kinds::Frame> {
-                resolved: Some(placement),
-                ..Construction::default()
-            },
-            start: None,
-            shape: HelixShape::Helix {
-                law: Some(law),
-                taper,
-            },
-            hand: Some(Dimension::Literal(hand)),
-        },
-        output: output(mode.cut),
         native_options,
-        source_settings: BTreeMap::new(),
+        ..HelicalSweep::new(
+            HelicalSection::Profile(mode.section),
+            Helix {
+                hand: Some(Dimension::Literal(hand)),
+                ..Helix::new(
+                    Construction::<kinds::Frame> {
+                        resolved: Some(placement),
+                        ..Construction::default()
+                    },
+                    HelixShape::Helix {
+                        law: Some(law),
+                        taper,
+                    },
+                )
+            },
+            output(mode.cut),
+        )
     }));
     Ok((operation, taper_side, hand_assumed, unread_thin_wall))
 }
@@ -406,11 +383,14 @@ fn taper_side(
     object: &Object<'_>,
     end: usize,
 ) -> Result<Option<FiniteReal>, String> {
-    let after = helix_options::TAPER_SIDE;
-    let Some(_id) = optional_slot(object, end, after)? else {
+    let Some(value) = FeatureSlots::new(cluster, types, object, end).optional_scalar(
+        helix_options::TAPER_SIDE,
+        "taper side",
+        Double,
+    )?
+    else {
         return Ok(None);
     };
-    let value = double_slot(cluster, types, object, end, after, "taper side")?;
     FiniteReal::new(value)
         .map(Some)
         .ok_or_else(|| "the taper side is not finite".to_owned())
@@ -462,43 +442,38 @@ pub(crate) fn project(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    let feature_indices = feature_indices(&ir.design.features);
-    for (object_id, function, object, end) in part_functions(cluster, types, listed, |function| {
-        matches!(function, HELIX_FUNCTION | HELIX_CUTOUT_FUNCTION)
-    }) {
-        let id = feature_id(object_id);
-        let cut = function == HELIX_CUTOUT_FUNCTION;
-        let thin_wall_present = has_thin_wall_list(&object, end);
-        let mut members_unread = false;
-        let mut thin_wall = [None; THIN_WALL_SLOTS.len()];
-        if thin_wall_present {
-            for ((after, name), slot_val) in THIN_WALL_SLOTS.into_iter().zip(&mut thin_wall) {
-                match slot(&object, end, after) {
-                    Ok(0) => {}
-                    Ok(_) => match measure_slot(cluster, types, &object, end, after, name) {
-                        Ok(value) => *slot_val = Some(value),
+    project_part_functions(
+        cluster,
+        types,
+        listed,
+        |function| matches!(function, HELIX_FUNCTION | HELIX_CUTOUT_FUNCTION),
+        ir,
+        losses,
+        |feature, function, object, end, ir, losses| {
+            let object_id = object.id;
+            let id = &feature.id;
+            let cut = function == HELIX_CUTOUT_FUNCTION;
+            let slots = FeatureSlots::new(cluster, types, object, end);
+            let thin_wall_present = has_thin_wall_list(object, end);
+            let mut members_unread = false;
+            let mut thin_wall = [None; THIN_WALL_SLOTS.len()];
+            if thin_wall_present {
+                for ((after, name), slot_val) in THIN_WALL_SLOTS.into_iter().zip(&mut thin_wall) {
+                    match slots.optional_nonzero_scalar(after, name, Measure) {
+                        Ok(value) => *slot_val = value,
                         Err(reason) => {
                             members_unread = true;
                             losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                                "the {name} of feature object {object_id:#x} does not read: {reason}"
-                            )));
-                        }
-                    },
-                    Err(reason) => {
-                        members_unread = true;
-                        losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
                             "the {name} of feature object {object_id:#x} does not read: {reason}"
                         )));
+                        }
                     }
                 }
             }
-        }
-        let selector = {
-            let (after, name) = OPTION_SELECTOR;
-            match slot(&object, end, after) {
-                Ok(0) => None,
-                Ok(_) => match double_slot(cluster, types, &object, end, after, name) {
-                    Ok(value) => Some(value),
+            let selector = {
+                let (after, name) = OPTION_SELECTOR;
+                match slots.optional_nonzero_scalar(after, name, Double) {
+                    Ok(value) => value,
                     Err(reason) => {
                         members_unread = true;
                         losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
@@ -506,157 +481,155 @@ pub(crate) fn project(
                         )));
                         None
                     }
-                },
-                Err(reason) => {
-                    members_unread = true;
-                    losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                        "the {name} of feature object {object_id:#x} does not read: {reason}"
-                    )));
-                    None
                 }
-            }
-        };
-        let read = slot(&object, end, helix_options::PROFILE)
-            .map_err(|_| "the profile is not a stated sketch".to_owned())
-            .and_then(|profile_id| {
-                let sketch = crate::sketches::stated_sketch(ir, &id, profile_id, "helix")?;
-                let section = crate::sketches::profiles_selection(
-                    ir,
-                    cluster,
-                    types,
-                    &id,
-                    &[profile_id],
-                    false,
-                    "helix",
-                )?;
-                Ok((sketch, section))
-            })
-            .map_err(HelixError::Unread)
-            .and_then(|(sketch, section)| {
-                let profile = profile_of_selection(ir, &sketch, &section).ok_or_else(|| {
-                    HelixError::Unread("the profile is not a stated sketch".to_owned())
-                })?;
-                helix(
-                    cluster,
-                    types,
-                    &object,
-                    end,
-                    &profile,
-                    HelixMode {
-                        cut,
-                        thin_wall_present,
-                        section,
-                        selector,
-                        thin_wall,
-                    },
-                )
-            });
-        let is_from_to = matches!(read, Err(HelixError::FromTo(_)));
-        match read {
-            Ok((operation, taper_side, hand_assumed, unread_thin_wall)) => {
-                if cut {
-                    losses.push(SolidEdgeLossCode::FeatureHelixCutoutAssumed.note(format!(
+            };
+            let read = slot(object, end, helix_options::PROFILE)
+                .map_err(|_| "the profile is not a stated sketch".to_owned())
+                .and_then(|profile_id| {
+                    let sketch = crate::sketches::stated_sketch(ir, id, profile_id, "helix")?;
+                    let section = crate::sketches::profiles_selection(
+                        ir,
+                        cluster,
+                        types,
+                        id,
+                        &[profile_id],
+                        false,
+                        "helix",
+                    )?;
+                    Ok((sketch, section))
+                })
+                .map_err(HelixError::Unread)
+                .and_then(|(sketch, section)| {
+                    let profile = profile_of_selection(ir, &sketch, &section).ok_or_else(|| {
+                        HelixError::Unread("the profile is not a stated sketch".to_owned())
+                    })?;
+                    helix(
+                        cluster,
+                        types,
+                        object,
+                        end,
+                        &profile,
+                        HelixMode {
+                            cut,
+                            thin_wall_present,
+                            section,
+                            selector,
+                            thin_wall,
+                        },
+                    )
+                });
+            let unread = |reason: &str| {
+                format!(
+                "the helix of feature object {object_id:#x} ({function}) does not read: {reason}; the \
+                 feature stays unresolved"
+            )
+            };
+            match read {
+                Ok((operation, taper_side, hand_assumed, unread_thin_wall)) => {
+                    if cut {
+                        losses.push(SolidEdgeLossCode::FeatureHelixCutoutAssumed.note(format!(
                         "feature object {object_id:#x}: the helical cutout uses the slots and axis-length height fallback of a helical protrusion with a cut boolean; unstated cutout options could differ"
                     )));
-                }
-                if hand_assumed {
-                    losses.push(SolidEdgeLossCode::FeatureHelixHandAssumed.note(format!(
+                    }
+                    if hand_assumed {
+                        losses.push(SolidEdgeLossCode::FeatureHelixHandAssumed.note(format!(
                         "feature object {object_id:#x}: helix hand value 1 is assumed to be left-handed by symmetry with value 2 (right-handed)"
                     )));
-                }
-                match taper_side {
-                    TaperSide::Absent | TaperSide::Kept => {}
-                    TaperSide::Assumed => {
-                        losses.push(SolidEdgeLossCode::FeatureHelixTaperSideAssumed.note(format!(
+                    }
+                    match taper_side {
+                        TaperSide::Absent | TaperSide::Kept => {}
+                        TaperSide::Assumed => {
+                            losses.push(SolidEdgeLossCode::FeatureHelixTaperSideAssumed.note(format!(
                             "feature object {object_id:#x}: the helix taper applies without a side; the stored taper side remains the native option taper_side."
                         )));
-                    }
-                    TaperSide::Unread(reason) => {
-                        members_unread = true;
-                        losses.push(SolidEdgeLossCode::FeatureHelixTaperSideUnread.note(format!(
+                        }
+                        TaperSide::Unread(reason) => {
+                            members_unread = true;
+                            losses.push(SolidEdgeLossCode::FeatureHelixTaperSideUnread.note(format!(
                             "the taper side of feature object {object_id:#x} ({function}) does not read: \
                              {reason}; the helix has no taper_side option"
                         )));
-                    }
-                }
-                for name in unread_thin_wall {
-                    members_unread = true;
-                    losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                        "the {name} of feature object {object_id:#x} is not finite after unit conversion"
-                    )));
-                }
-                if thin_wall_present && thin_wall.iter().any(Option::is_some) {
-                    losses.push(SolidEdgeLossCode::FeatureHelixThinWallNative.note(format!(
-                        "feature object {object_id:#x}: helix thin-wall enabled, end caps, remove-inside, thickness and side remain native; the helical sweep has no thin-wall fields."
-                    )));
-                }
-                if let Some(feature) = feature_indices
-                    .get(&id)
-                    .and_then(|&i| ir.design.features.get_mut(i))
-                {
-                    feature.definition.operation = operation;
-                    if members_unread {
-                        feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-                    }
-                }
-            }
-            Err(err) => {
-                let (code, reason) = match err {
-                    HelixError::InvalidPitch(reason) => {
-                        (SolidEdgeLossCode::FeatureHelixPitchInvalid, reason)
-                    }
-                    HelixError::Unread(reason) | HelixError::FromTo(reason) => {
-                        (SolidEdgeLossCode::FeatureExtentUnread, reason)
-                    }
-                };
-                losses.push(code.note(format!(
-                    "the helix of feature object {object_id:#x} ({function}) does not read: {reason}; the \
-                 feature stays unresolved"
-                )));
-            }
-        }
-        if is_from_to {
-            if let Some(feature) = feature_indices
-                .get(&id)
-                .and_then(|&i| ir.design.features.get_mut(i))
-            {
-                let Some(native_options) = feature.definition.operation.native_options_mut() else {
-                    continue;
-                };
-                for (after, name) in [
-                    (helix_options::FIRST_LIMIT, "first_limit"),
-                    (helix_options::SECOND_LIMIT, "second_limit"),
-                ] {
-                    let Ok(target) = slot(&object, end, after) else {
-                        continue;
-                    };
-                    let Ok((limit, "ReferencePlaneObject")) = named(cluster, types, target, name)
-                    else {
-                        continue;
-                    };
-                    insert(
-                        native_options,
-                        name,
-                        NativeOption::Integer(Dimension::Literal(i64::from(target))),
-                    );
-                    if after != helix_options::FIRST_LIMIT {
-                        continue;
-                    }
-                    match first_limit_offset(&limit) {
-                        Ok(offset) => insert(
-                            native_options,
-                            "first_limit_offset",
-                            NativeOption::Length(Dimension::Literal(offset)),
-                        ),
-                        Err(reason) => {
-                            losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
-                                "the first limit plane of feature object {object_id:#x} ({function}) \
-                                 does not read: {reason}"
-                            )));
                         }
                     }
+                    for name in unread_thin_wall {
+                        members_unread = true;
+                        losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                        "the {name} of feature object {object_id:#x} is not finite after unit conversion"
+                    )));
+                    }
+                    if thin_wall_present && thin_wall.iter().any(Option::is_some) {
+                        losses.push(SolidEdgeLossCode::FeatureHelixThinWallNative.note(format!(
+                        "feature object {object_id:#x}: helix thin-wall enabled, end caps, remove-inside, thickness and side remain native; the helical sweep has no thin-wall fields."
+                    )));
+                    }
+                    Ok((operation, members_unread))
+                }
+                Err(HelixError::InvalidPitch(reason)) => {
+                    Err((SolidEdgeLossCode::FeatureHelixPitchInvalid, unread(&reason)))
+                }
+                Err(HelixError::Unread(reason)) => {
+                    Err((SolidEdgeLossCode::FeatureExtentUnread, unread(&reason)))
+                }
+                Err(HelixError::FromTo(reason)) => {
+                    losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(unread(&reason)));
+                    let mut operation = feature.definition.operation.clone();
+                    if let Some(native_options) = operation.native_options_mut() {
+                        state_limits(
+                            cluster,
+                            types,
+                            object,
+                            end,
+                            function,
+                            native_options,
+                            losses,
+                        );
+                    }
+                    Ok((operation, true))
                 }
             }
+        },
+    );
+}
+
+/// States the two limit planes of a from-to helix as native options.
+fn state_limits(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    object: &Object<'_>,
+    end: usize,
+    function: &str,
+    native_options: &mut NativeOptions,
+    losses: &mut Vec<LossNote>,
+) {
+    for (after, name) in [
+        (helix_options::FIRST_LIMIT, "first_limit"),
+        (helix_options::SECOND_LIMIT, "second_limit"),
+    ] {
+        let Ok(target) = slot(object, end, after) else {
+            continue;
+        };
+        let Ok((limit, "ReferencePlaneObject")) = named(cluster, types, target, name) else {
+            continue;
+        };
+        insert(
+            native_options,
+            name,
+            NativeOption::Integer(Dimension::Literal(i64::from(target))),
+        );
+        if after != helix_options::FIRST_LIMIT {
+            continue;
+        }
+        match first_limit_offset(&limit) {
+            Ok(offset) => insert(
+                native_options,
+                "first_limit_offset",
+                NativeOption::Length(Dimension::Literal(offset)),
+            ),
+            Err(reason) => losses.push(SolidEdgeLossCode::FeatureExtentUnread.note(format!(
+                "the first limit plane of feature object {:#x} ({function}) does not read: \
+                 {reason}",
+                object.id
+            ))),
         }
     }
 }

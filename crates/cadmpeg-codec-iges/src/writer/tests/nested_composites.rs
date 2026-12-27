@@ -37,12 +37,9 @@ fn chain(depth: usize) -> CadIr {
                 self_intersect: None,
             }
         };
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: curve_id(at),
-            geometry: CurveGeometry::Solved(geometry),
-            source_object: None,
-        });
+        ir.geometry
+            .curves
+            .push(Curve::new(curve_id(at), CurveGeometry::Solved(geometry)));
     }
     ir.finalize();
     ir

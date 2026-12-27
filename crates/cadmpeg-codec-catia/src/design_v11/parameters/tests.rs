@@ -42,10 +42,7 @@ fn parameter<'a>(result: &'a EditableDecodeResult, name: &str) -> &'a DesignPara
 }
 
 fn reference(id: &ParameterId) -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(id.clone()),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(id.clone()))
 }
 
 fn neutral(text: &str, refs: &[ParameterRef]) -> ParameterDefinition {

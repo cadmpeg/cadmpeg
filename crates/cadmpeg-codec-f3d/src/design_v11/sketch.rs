@@ -13,7 +13,9 @@
 //! names each point of a curve where two such point entities tie. A relation
 //! on such a point of a curve names that point entity, else a point entity
 //! minted there. The stored sketch origin point is the operand
-//! `Frame(Origin)` and no entity (§6.1). A native relation states each
+//! `Frame(Origin)` and no entity (§6.1); a line whose middle is the origin
+//! names the point entity that a coincidence holds there, else one minted
+//! there with its coincidence. A native relation states each
 //! operand its record holds. A dimension that binds no parameter of its scope states the value
 //! that its parameter record stores, and a reference dimension binds a
 //! `Driven` parameter minted for it. Text states its frame, path, or anchor.
@@ -648,10 +650,8 @@ impl Incidence {
         let mut source = super::read::record(derived.source);
         source.at = at.clone();
         Some(Derivation {
-            mode: derived.mode.clone(),
-            source,
             piece: derived.piece,
-            link: None,
+            ..Derivation::new(derived.mode.clone(), source)
         })
     }
 
@@ -829,6 +829,7 @@ fn restate(
 ) -> Result<(), ResourceLimit> {
     let record = held.sketch;
     let mut derived = DerivedEntities::default();
+    let before = out.entities.len();
     let mut layouts = text::Layouts::new(held);
     let mut points = Points::new(
         scope.ctx,
@@ -874,20 +875,15 @@ fn restate(
             }
         };
         out.entities.push(SketchEntity {
-            id: entity.id().clone(),
-            sketch: record.id.clone(),
-            definition,
             roles: points.roles(entity.id()),
             construction: if entity.construction {
                 Some(true)
             } else {
                 scope.incidence.construction(entity.native_ref.as_deref())
             },
-            centerline: None,
-            native: None,
             native_options,
-            source_settings: NativeOptions::new(),
             native_ref: entity.native_ref.clone().and_then(native_record_id),
+            ..SketchEntity::new(entity.id().clone(), record.id.clone(), definition)
         });
     }
     derived.charge(&record.id.to_string(), losses);
@@ -900,6 +896,7 @@ fn restate(
         points.locate(scope.ctx, &stated.places())?;
     }
     out.entities.extend(points.minted(&record.id));
+    points.hold_origin(out.entities.get(before..).unwrap_or_default(), &stated);
     for (constraint, (name, stated)) in held.constraints.iter().zip(&stated) {
         if layouts.consumed(&constraint.id) {
             continue;
@@ -953,39 +950,29 @@ fn restate(
         );
     }
     out.records.push(Sketch {
-        loops: Vec::new(),
-        id: record.id.clone(),
-        owner: owner.clone(),
         name: record.name.clone(),
-        plane: SketchPlane::Placed(Box::new(Construction {
-            inputs: vec![ConstructionInput {
-                role: None,
-                reference: Some(InputReference::Picks(Selection {
-                    at: anchor,
-                    picks: Picks::Unread,
-                    native: None,
-                })),
-                value: None,
-                reversed: None,
-            }],
-            resolved: FrameValue::from_normal_and_u_axis(
-                record.frame.origin,
-                record.frame.normal,
-                record.frame.u_axis,
-            ),
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved_in: BTreeMap::new(),
-        })),
         origin: record.origin,
-        solve: SketchSolve {
-            state: None,
-            status: EvaluationStatus::Current,
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
         native_ref: record.native_ref.clone().and_then(native_record_id),
+        ..Sketch::new(
+            record.id.clone(),
+            owner.clone(),
+            SketchPlane::Placed(Box::new(Construction {
+                inputs: vec![ConstructionInput {
+                    reference: Some(InputReference::Picks(Selection::new(anchor, Picks::Unread))),
+                    ..ConstructionInput::new()
+                }],
+                resolved: FrameValue::from_normal_and_u_axis(
+                    record.frame.origin,
+                    record.frame.normal,
+                    record.frame.u_axis,
+                ),
+                after: Vec::new(),
+                solution: None,
+                mode: None,
+                resolved_in: BTreeMap::new(),
+            })),
+            SketchSolve::new(EvaluationStatus::Current),
+        )
     });
     Ok(())
 }
@@ -1137,6 +1124,7 @@ fn relation(
     let statement = stated
         .typed(points, value.as_ref(), reference)
         .or_else(|| relations::compound(kind, value.as_ref(), points))
+        .or_else(|| points.origin_midpoint(stated, &constraint.sketch, &mut out.entities))
         .unwrap_or_else(|| {
             let stored = relations::stored(kind, points, at);
             let values = value.into_iter().collect();

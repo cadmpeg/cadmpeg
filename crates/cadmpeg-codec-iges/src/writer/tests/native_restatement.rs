@@ -34,8 +34,7 @@ fn decode(file: &[u8]) -> CadIr {
 
 fn dispositions(ir: &CadIr, version: IgesVersion) -> NativeDispositions {
     crate::test_support::with_desktop_context(|ctx| {
-        let recovered =
-            cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(ir, ctx).unwrap();
+        let recovered = cadmpeg_lower::edge_recovery::recover_edge_curves(ir, ctx).unwrap();
         crate::writer::target::synthesis_and_dispositions(
             ctx,
             cadmpeg_ir::codec::Codec::native_token(&crate::IgesCodec),

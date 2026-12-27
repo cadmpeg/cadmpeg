@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::test_lookups::coedge_by_id;
+use crate::test_support::test_owned::owned_spec;
 use crate::test_support::{
     assert_resolution_bracket, code_count, decode, mentions, reported_count, reports_text,
     source_tag,
@@ -502,9 +503,9 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
     let curve_id = CurveId::mint("test:model:curve#curve").expect("identity grammar");
     let surface_id = SurfaceId::mint("test:model:surface#surface").expect("identity grammar");
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(0.0, 0.0, 1.0),
@@ -512,43 +513,38 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ));
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let candidates = [
         Edge {
-            id: EdgeId::mint("test:model:edge#wrong-occurrence").expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                Some(curve_id.clone()),
-                Some([1.0, 2.0]),
-            )
-            .unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint("test:model:vertex#wrong-start").expect("identity grammar"),
                 VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint("test:model:edge#wrong-occurrence").expect("identity grammar"),
+                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id.clone()), Some([1.0, 2.0]))
+                    .unwrap(),
+            )
         },
         Edge {
-            id: EdgeId::mint("test:model:edge#matching-occurrence").expect("identity grammar"),
-            carrier: cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some([0.0, 2.0]))
-                .unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 VertexId::mint("test:model:vertex#matching-start").expect("identity grammar"),
                 VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
             )),
-            tolerance: None,
+            ..Edge::new(
+                EdgeId::mint("test:model:edge#matching-occurrence").expect("identity grammar"),
+                cadmpeg_ir::topology::EdgeCarrier::new(Some(curve_id), Some([0.0, 2.0])).unwrap(),
+            )
         },
     ];
     ir.geometry.points.extend([
@@ -578,27 +574,22 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
         ),
     ]);
     ir.geometry.vertices.extend([
-        Vertex {
-            id: VertexId::mint("test:model:vertex#wrong-start").expect("identity grammar"),
-            point: PointId::mint("test:model:point#wrong-point-start").expect("identity grammar"),
-            tolerance: None,
-        },
-        Vertex {
-            id: VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
-            point: PointId::mint("test:model:point#wrong-point-end").expect("identity grammar"),
-            tolerance: None,
-        },
-        Vertex {
-            id: VertexId::mint("test:model:vertex#matching-start").expect("identity grammar"),
-            point: PointId::mint("test:model:point#matching-point-start")
-                .expect("identity grammar"),
-            tolerance: None,
-        },
-        Vertex {
-            id: VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
-            point: PointId::mint("test:model:point#matching-point-end").expect("identity grammar"),
-            tolerance: None,
-        },
+        Vertex::new(
+            VertexId::mint("test:model:vertex#wrong-start").expect("identity grammar"),
+            PointId::mint("test:model:point#wrong-point-start").expect("identity grammar"),
+        ),
+        Vertex::new(
+            VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
+            PointId::mint("test:model:point#wrong-point-end").expect("identity grammar"),
+        ),
+        Vertex::new(
+            VertexId::mint("test:model:vertex#matching-start").expect("identity grammar"),
+            PointId::mint("test:model:point#matching-point-start").expect("identity grammar"),
+        ),
+        Vertex::new(
+            VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
+            PointId::mint("test:model:point#matching-point-end").expect("identity grammar"),
+        ),
     ]);
 
     let pcurves = vec![(
@@ -654,17 +645,18 @@ fn boundary_edge_selection_uses_the_unique_pcurve_endpoint_match() {
     assert_eq!(pcurve_direction, super::PcurveDirection::Traversal);
 
     let duplicate = |name: &str, range| Edge {
-        id: EdgeId::mint(format!("test:model:edge#{name}")).expect("identity grammar"),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-            Some(CurveId::mint("test:model:curve#curve").expect("identity grammar")),
-            Some(range),
-        )
-        .unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             VertexId::mint("test:model:vertex#matching-start").expect("identity grammar"),
             VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
         )),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint(format!("test:model:edge#{name}")).expect("identity grammar"),
+            cadmpeg_ir::topology::EdgeCarrier::new(
+                Some(CurveId::mint("test:model:curve#curve").expect("identity grammar")),
+                Some(range),
+            )
+            .unwrap(),
+        )
     };
     let select = |duplicate: &Edge| {
         super::select_boundary_edge(
@@ -710,17 +702,16 @@ fn mapped_pcurve_ends_keep_the_resource_refusal_of_the_surface() {
     )
     .unwrap();
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
             cadmpeg_ir::geometry::PlacedSurface::try_new(
                 Box::new(SolvedSurfaceGeometry::Plane(plane)),
                 cadmpeg_ir::transform::Transform::identity(),
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let line = PcurveGeometry::Line(
         cadmpeg_ir::geometry::pcurve::LinePcurve::try_new(
             Point2::new(0.0, 0.0),
@@ -744,9 +735,9 @@ fn a_reversed_closed_boundary_takes_the_direction_of_its_pcurve() {
     let surface_id = SurfaceId::mint("test:model:surface#plane").expect("identity grammar");
     let (normal, u_axis) = (Vector3::new(0.0, 0.0, 1.0), Vector3::new(1.0, 0.0, 0.0));
     let mut ir = CadIr::empty();
-    ir.geometry.surfaces.push(Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
             cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 normal,
@@ -754,12 +745,10 @@ fn a_reversed_closed_boundary_takes_the_direction_of_its_pcurve() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    ));
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 normal,
@@ -768,18 +757,18 @@ fn a_reversed_closed_boundary_takes_the_direction_of_its_pcurve() {
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let vertex = VertexId::mint("test:model:vertex#seam").expect("identity grammar");
     let edge = Edge {
-        id: EdgeId::mint("test:model:edge#circle").expect("identity grammar"),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-            Some(curve_id),
-            Some([0.0, std::f64::consts::TAU]),
-        )
-        .unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:model:edge#circle").expect("identity grammar"),
+            cadmpeg_ir::topology::EdgeCarrier::new(
+                Some(curve_id),
+                Some([0.0, std::f64::consts::TAU]),
+            )
+            .unwrap(),
+        )
     };
     let seam = cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0)).unwrap();
     let index = cadmpeg_ir::index::ModelIndex::build(&ir);
@@ -1425,4 +1414,29 @@ fn boundary_vertex_clustering_rejects_non_transitive_tolerance_neighborhoods() {
             BoundaryVertexClusterError::NonTransitive
         ))
     ));
+}
+
+#[test]
+fn a_boundary_that_crosses_itself_is_refused_with_a_joint_within_the_resolution() {
+    for joint in ["1,1", "1.0005,1"] {
+        let result = decode(owned_spec(&format!(
+            "PLANE@00010000 108,0,0,1,0,0,0,0,0,0;
+EDGE1@00010000 110,0,0,0,1,1,0;
+EDGE2@00010000 110,{joint},0,1,0,0;
+EDGE3@00010000 110,1,0,0,0,1,0;
+EDGE4@00010000 110,0,1,0,0,0,0;
+BOUNDARY@00010000 141,0,1,1,4,3,1,0,5,1,0,7,1,0,9,1,0;
+BOUNDED 143,0,1,1,11;"
+        )));
+        assert!(result.ir().geometry.faces.is_empty(), "{joint}");
+        assert!(
+            reports_text(
+                result.report(),
+                IgesLossCode::GeometryNotProjected,
+                "boundary loop is not a simple closed carrier"
+            ),
+            "{joint}: {:#?}",
+            result.report().losses
+        );
+    }
 }

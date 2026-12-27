@@ -287,9 +287,14 @@ fn subtype_references_follow_archive_byte_order_across_revisions() {
             Token::Long(reference),
             Token::SubtypeClose,
         ];
-        let surface = cadmpeg_asm::nurbs::core::surface_cache_resolving_refs(&ctx, &tokens, &table)
-            .unwrap()
-            .unwrap();
+        let surface = cadmpeg_asm::nurbs::core::surface_cache_resolving_refs(
+            &ctx,
+            &tokens,
+            &table,
+            cadmpeg_asm::nurbs::core::SurfaceCacheFit::OnConstruction,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(surface.pole(0, 0).unwrap().get().z, expected_z);
     }
 }

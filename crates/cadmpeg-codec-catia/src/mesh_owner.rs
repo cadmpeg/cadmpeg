@@ -14,8 +14,10 @@ use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::Annotations;
 
 use crate::display_mesh::TopologyIndex;
+use crate::face_carrier::points_on_carrier;
 use crate::face_carrier::{Carriers, FaceCarrier};
 use crate::surface_distance::{point_box, vertex_rounding};
+use crate::surfacic_mesh::group_vertices;
 use crate::surfacic_mesh::{MeshIndex, INCIDENCE_MM, INDEX_CELL_MM};
 
 const SEARCH_SAMPLES: [usize; 2] = [4, 16];
@@ -34,13 +36,6 @@ struct FaceOutline<'a> {
     surface_id: &'a SurfaceId,
     surface: &'a SurfaceGeometry,
     corners: BTreeSet<usize>,
-}
-
-pub(crate) fn group_vertices(triangles: impl Iterator<Item = [usize; 3]>) -> Vec<usize> {
-    let mut vertices = triangles.flatten().collect::<Vec<_>>();
-    vertices.sort_unstable();
-    vertices.dedup();
-    vertices
 }
 
 type ShownBody = (BodyId, Vec<FaceId>);
@@ -305,22 +300,6 @@ fn group_on_carrier(
     points_on_carrier(ctx, carrier, points, sag)
 }
 
-pub(crate) fn points_on_carrier(
-    ctx: &DecodeContext<'_>,
-    carrier: &FaceCarrier<'_>,
-    points: impl IntoIterator<Item = Point3>,
-    sag: f64,
-) -> Result<bool, ResourceLimit> {
-    let mut parameters = None;
-    for point in points {
-        let allowance = sag + vertex_rounding(point);
-        if !carrier.holds(ctx, point, allowance, &mut parameters)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::bind;
@@ -429,7 +408,8 @@ mod tests {
         let topology = TopologyIndex::new(&ir);
         let samples = super::SEARCH_SAMPLES[0];
         let count = 3 * samples;
-        let group = super::group_vertices((2..count).map(|last| [last - 2, last - 1, last]));
+        let group =
+            crate::surfacic_mesh::group_vertices((2..count).map(|last| [last - 2, last - 1, last]));
         let strip = (0_u32..)
             .take(count)
             .map(|index| {

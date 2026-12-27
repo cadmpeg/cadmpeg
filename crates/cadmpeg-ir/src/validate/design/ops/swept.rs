@@ -20,7 +20,7 @@ use crate::design::options::{
 use crate::report::check::Finding;
 use crate::scalar::Angle;
 
-use super::super::records::DesignRecords;
+use crate::queries::design::DesignRecords;
 
 pub(super) fn check_extrude(
     index: &DesignRecords<'_>,

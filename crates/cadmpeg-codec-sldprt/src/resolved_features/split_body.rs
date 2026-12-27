@@ -11,11 +11,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::scalars::FeatureObjects;
-use crate::carchive::word::CLASS_TAG_BIT;
 use crate::framed_string::MARKER as STRING_MARKER;
 use crate::layout::split_body_single_input_head as head;
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureHistory, FeatureInputClass, FeatureInputLane};
+use crate::word::CLASS_TAG_BIT;
 
 #[cfg(test)]
 mod tests;

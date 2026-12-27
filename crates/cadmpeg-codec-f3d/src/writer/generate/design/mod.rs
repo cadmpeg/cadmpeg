@@ -49,13 +49,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::ResourceLimits;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::codec::write::lowering::{lowering_report, FreezeCut};
 use cadmpeg_ir::codec::write::{
     evaluation_missing, evaluation_stale, value_unwritable, ArenaDisposition,
     DesignArenaDispositions, MissingStateForm,
 };
 use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
-use cadmpeg_ir::design::edit::state_view::{ResolvedState, StateResolutionError};
 use cadmpeg_ir::design::evaluation::{CurrentState, Evaluation, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
@@ -71,8 +69,11 @@ use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::native::NativeToken;
+use cadmpeg_ir::queries::state_view::{ResolvedState, StateResolutionError};
 use cadmpeg_ir::report::export::LoweringReport;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_lower::freeze::{Effect, FreezeCut, Step, Timeline};
+use cadmpeg_lower::lowering::lowering_report;
 
 use super::presentation::GeneratedDesignRegistry;
 use super::records::ParameterRecords;
@@ -763,11 +764,7 @@ pub(super) fn plan_with_expressions<'a>(
         .collect::<Vec<_>>();
     let freeze = if base_feature.has_item() && item.items().is_empty() {
         let end = stated_rollback(target, scope, &features).unwrap_or(features.len());
-        let held = features[..end]
-            .iter()
-            .filter_map(|id| records.get(id))
-            .filter(|feature| !names.contains_key(&feature.id));
-        held_by_base_feature(target, held, &item)
+        held_by_base_feature(target, scope, &features[..end], &names, &item)
     } else {
         None
     };
@@ -820,37 +817,42 @@ fn item_names<'a>(
     names
 }
 
-fn held_by_base_feature<'a>(
+/// The freeze that the Base Feature writes: Fusion builds no feature on its
+/// stored bodies here, so it stands behind the whole timeline.
+fn held_by_base_feature(
     target: &CadIr,
-    held: impl Iterator<Item = &'a &'a Feature>,
+    scope: &DesignScope,
+    features: &[&FeatureId],
+    names: &BTreeMap<&FeatureId, Vec<NonBlankString>>,
     decision: &Decision<'_>,
 ) -> Option<FreezeCut> {
-    let frozen = held
-        .filter(|feature| {
-            !feature.definition.operation.places_occurrences() && !is_stateless(target, &feature.id)
+    let steps = features
+        .iter()
+        .map(|&feature| Step {
+            feature,
+            effect: if names.contains_key(feature) {
+                Effect::Stated
+            } else {
+                Effect::of(target, feature, None)
+            },
         })
-        .map(|feature| feature.id.clone())
         .collect::<Vec<_>>();
     let cause = match decision {
         Decision::BaseFeature { cause, .. } => *cause,
         Decision::None | Decision::Items(_) => None,
     };
-    let trigger = cause
-        .or_else(|| {
-            frozen
-                .iter()
-                .find(|feature| item::carries(target, feature, true).is_err())
-        })
-        .or_else(|| frozen.first())?
-        .clone();
-    Some(FreezeCut {
-        targets: NonBlankString::new(base_feature::ITEM_NAME)
-            .into_iter()
-            .collect(),
-        trigger,
-        frozen,
-        downstream: Vec::new(),
-    })
+    let refused = steps.iter().position(|step| match cause {
+        Some(cause) => step.feature == cause,
+        None => step.effect == Effect::Builds && item::carries(target, step.feature, true).is_err(),
+    });
+    let boundary = Timeline::new(target, &scope.definition, None, steps).at_end(refused)?;
+    Some(
+        boundary.written_as(
+            NonBlankString::new(base_feature::ITEM_NAME)
+                .into_iter()
+                .collect(),
+        ),
+    )
 }
 
 fn rolled_back_items<'a>(
@@ -1044,7 +1046,6 @@ pub(in crate::writer::generate) fn state_at_marker(
         return Ok(None);
     };
     root.current = vec![CurrentState {
-        at: at.clone(),
         bodies: state
             .records()
             .bodies
@@ -1052,8 +1053,7 @@ pub(in crate::writer::generate) fn state_at_marker(
             .map(|body| body.id.clone())
             .collect(),
         poses: state.poses().clone(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(at.clone(), EvaluationStatus::Current)
     }];
     staged
         .design
@@ -1110,14 +1110,15 @@ pub(super) fn held_state(
     let after = kept.last()?.feature();
     Some(HeldState {
         state: CurrentState {
-            at: Position::After(Member::Feature(after.clone())),
             bodies: kept
                 .iter()
                 .filter_map(|item| item.body().cloned())
                 .collect(),
             poses: current.poses.clone(),
-            status: current.status,
-            native_ref: None,
+            ..CurrentState::new(
+                Position::After(Member::Feature(after.clone())),
+                current.status,
+            )
         },
         before: before.clone(),
     })
@@ -1403,14 +1404,9 @@ fn states(target: &CadIr, restated: &BTreeSet<&EvaluationId>) -> Vec<LossNote> {
         let definition = &scope.definition;
         for state in &scope.current {
             let at = position(&state.at);
-            match state.status {
-                EvaluationStatus::Current => {}
-                EvaluationStatus::Stale => {
-                    stale.push(format!("{definition} current state {at} (stale)"));
-                }
-                EvaluationStatus::Failed => {
-                    stale.push(format!("{definition} current state {at} (failed)"));
-                }
+            if state.status != EvaluationStatus::Current {
+                let status = state.status.as_str();
+                stale.push(format!("{definition} current state {at} ({status})"));
             }
             poses.extend(state.poses.keys().map(|path| {
                 let steps = path
@@ -1442,8 +1438,7 @@ fn states(target: &CadIr, restated: &BTreeSet<&EvaluationId>) -> Vec<LossNote> {
         match evaluation.status {
             EvaluationStatus::Current if restated.contains(&evaluation.id) => {}
             EvaluationStatus::Current => evaluations.push(entry),
-            EvaluationStatus::Stale => stale.push(format!("{entry} (stale)")),
-            EvaluationStatus::Failed => stale.push(format!("{entry} (failed)")),
+            status => stale.push(format!("{entry} ({})", status.as_str())),
         }
     }
     let mut losses = Vec::new();
@@ -1487,10 +1482,7 @@ fn restated<'a>(
         {
             return None;
         }
-        match &evaluation.of {
-            Evaluated::State(Position::After(Member::Feature(feature))) => written.get(feature),
-            _ => None,
-        }
+        written.get(evaluation.of.state()?.feature()?)
     };
     let mut restated = BTreeMap::new();
     let limits = ResourceLimits::default();

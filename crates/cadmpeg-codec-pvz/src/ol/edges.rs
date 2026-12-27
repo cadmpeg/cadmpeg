@@ -5,12 +5,12 @@
 use cadmpeg_core::decode::{index_from_u32, DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use super::tlv;
 use super::MemberResidue;
 use crate::layout::{
     edge_tessellation_header as edge_header, token, vertex_block_head as vertex_block,
 };
 use crate::read::{at, f32x3, record};
+use crate::tlv;
 
 /// Tag of the edge header that opens an edge group (§7.2); the singular-use
 /// record of the exact stream (§8.13) has the same tag.

@@ -34,7 +34,6 @@ use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
-use cadmpeg_ir::design::edit::{EditError, ExtentIndex};
 use cadmpeg_ir::design::evaluation::{BaseChain, Evaluation, StateBase, StateContent, StateDelta};
 use cadmpeg_ir::design::feature::{builds_tool_body, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
@@ -49,12 +48,13 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
     BodyId, EdgeId, FaceId, ProceduralCurveId, ProceduralSurfaceId, ProductDefinitionId, ShellId,
     VertexId,
 };
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::queries::{EditError, ExtentIndex};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::schema::ArenaRecord;
@@ -167,12 +167,9 @@ impl Design {
             if current.is_none() && *kind == OrderedKind::Body {
                 continue;
             }
-            let tip = match current.map(|current| &scope.current[current].at) {
-                Some(Position::After(Member::Feature(feature))) => {
-                    members.iter().position(|member| member == feature)
-                }
-                _ => None,
-            };
+            let tip = current
+                .and_then(|current| scope.current[current].at.feature())
+                .and_then(|feature| members.iter().position(|member| member == feature));
             for (index, member) in members.iter().enumerate() {
                 member_of.insert(member.clone(), (bodies.len(), index));
             }
@@ -218,7 +215,7 @@ pub(crate) struct NameSources<'a> {
     pub(crate) objects: &'a [ObjectRecord],
     pub(crate) properties: &'a [PropertyRecord],
     pub(crate) element_maps: &'a [crate::native::element_map::ElementMapRecord],
-    pub(crate) occurrences: &'a [crate::topology_transfer::TopologyOccurrence],
+    pub(crate) occurrences: &'a [crate::brep::topology_transfer::TopologyOccurrence],
 }
 
 pub(crate) fn state(
@@ -352,7 +349,7 @@ pub(crate) fn state(
         .map(|map| (map.property.as_str(), map))
         .collect::<HashMap<_, _>>();
     let mut occurrences_by_property =
-        HashMap::<&str, Vec<&crate::topology_transfer::TopologyOccurrence>>::default();
+        HashMap::<&str, Vec<&crate::brep::topology_transfer::TopologyOccurrence>>::default();
     for occurrence in occurrences {
         occurrences_by_property
             .entry(occurrence.property.as_str())
@@ -420,9 +417,7 @@ pub(crate) fn state(
                     &current.bodies,
                 )?))
             };
-            let mut base = if current
-                .is_some_and(|current| matches!(current.at, Position::After(Member::Feature(_))))
-            {
+            let mut base = if current.is_some_and(|current| current.at.feature().is_some()) {
                 None
             } else {
                 current_base()?
@@ -704,7 +699,7 @@ fn name_occurrence(
     entries: &mut BTreeMap<EntityRef, NameEntry>,
     held: &EntityIds<'_>,
     map: &crate::native::element_map::ElementMapRecord,
-    occurrence: &crate::topology_transfer::TopologyOccurrence,
+    occurrence: &crate::brep::topology_transfer::TopologyOccurrence,
     id: &str,
 ) -> Result<(), CodecError> {
     let holds = match occurrence.indexed_name {
@@ -739,7 +734,7 @@ fn name_occurrence(
 fn populate_current_names(
     ir: &mut CadIr,
     element_maps: &[crate::native::element_map::ElementMapRecord],
-    occurrences: &[crate::topology_transfer::TopologyOccurrence],
+    occurrences: &[crate::brep::topology_transfer::TopologyOccurrence],
 ) -> Result<(), CodecError> {
     if ir.design.scopes.is_empty() || element_maps.is_empty() {
         return Ok(());
@@ -793,7 +788,7 @@ fn current_state_names(ir: &CadIr, records: &Topology) -> BTreeMap<EntityRef, Na
 fn element_names_for_state(
     property: &str,
     maps: &HashMap<&str, &crate::native::element_map::ElementMapRecord>,
-    occurrences: &HashMap<&str, Vec<&crate::topology_transfer::TopologyOccurrence>>,
+    occurrences: &HashMap<&str, Vec<&crate::brep::topology_transfer::TopologyOccurrence>>,
     id_map: &IdMap,
     records: &Topology,
 ) -> Result<BTreeMap<EntityRef, NameEntry>, CodecError> {

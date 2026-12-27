@@ -5,13 +5,13 @@ use super::binding_histories::{
     history_state_indexes, scope_index as build_scope_index, visit_histories_with_topology,
 };
 use super::body_closures::{bodies_touching_faces, stable_ref};
-use super::body_index::CompleteBodyIndex;
 use super::brep_source::{active_brep_face_matches_source, historical_brep_source};
 use super::face_boundaries::face_changes_across_state_chain;
 use super::{finalized_documents, projection_was_finalized, selection};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::decode::extend_unique;
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::history_records::body_index::CompleteBodyIndex;
 use cadmpeg_f3d_native::history_records::fast_map::FastMap;
 use cadmpeg_f3d_native::history_records::states::{
     effective_scope_previous_history_state_id, unique_history_state_pair,
@@ -413,10 +413,11 @@ fn build_design_link_index(topology: &AsmHistoricalTopology) -> DesignLinkIndex<
         if topology.bodies.binary_search(&link.body).is_err() {
             continue;
         }
-        index
-            .entry((link.design_id.as_str(), link.design_reference))
-            .and_modify(|body| *body = None)
-            .or_insert(Some((link.body, link.length_assumed)));
+        cadmpeg_core::decode::insert_unique(
+            &mut index,
+            (link.design_id.as_str(), link.design_reference),
+            (link.body, link.length_assumed),
+        );
     }
     index
 }

@@ -10,7 +10,9 @@ use crate::report::{
 };
 use crate::schema::{ArenaRecord, EntitySchema};
 
-fn design_identities(ir: &CadIr) -> std::collections::HashSet<&str, crate::index::FastBuildHasher> {
+fn design_identities(
+    ir: &CadIr,
+) -> std::collections::HashSet<&str, crate::identity_hash::FastBuildHasher> {
     macro_rules! collect {
         (@arena $ids:ident, design, $field:ident) => {
             $ids.extend(ir.design.$field.iter().map(ArenaRecord::record_identity));
@@ -103,7 +105,7 @@ fn check_typed_references_impl<'s, 'a: 's>(
     let design = design_identities(ir);
     let mut state_targets: Vec<(String, String, String, crate::design::refs::StateRef)> =
         Vec::new();
-    crate::design::normalize::states::each_target_entity(&ir.model, |owner, entity, _, state| {
+    crate::normalize::states::each_target_entity(&ir.model, |owner, entity, _, state| {
         if let (Some((arena, id)), Some(state)) = (topology_target(entity), state) {
             state_targets.push((
                 owner.to_owned(),
@@ -134,13 +136,13 @@ fn check_typed_references_impl<'s, 'a: 's>(
             }
         }
     }
-    let mut seen: std::collections::HashSet<_, crate::index::FastBuildHasher> =
+    let mut seen: std::collections::HashSet<_, crate::identity_hash::FastBuildHasher> =
         std::collections::HashSet::default();
     state_targets.retain(|target| seen.insert(target.clone()));
     let mut resolved: std::collections::HashMap<
         String,
-        std::collections::HashSet<String, crate::index::FastBuildHasher>,
-        crate::index::FastBuildHasher,
+        std::collections::HashSet<String, crate::identity_hash::FastBuildHasher>,
+        crate::identity_hash::FastBuildHasher,
     > = std::collections::HashMap::default();
     if !state_targets.is_empty() {
         let states = states();
@@ -212,11 +214,11 @@ fn check_typed_references_impl<'s, 'a: 's>(
 }
 
 struct ReferenceTargets<'a> {
-    design: &'a std::collections::HashSet<&'a str, crate::index::FastBuildHasher>,
+    design: &'a std::collections::HashSet<&'a str, crate::identity_hash::FastBuildHasher>,
     resolved: &'a std::collections::HashMap<
         String,
-        std::collections::HashSet<String, crate::index::FastBuildHasher>,
-        crate::index::FastBuildHasher,
+        std::collections::HashSet<String, crate::identity_hash::FastBuildHasher>,
+        crate::identity_hash::FastBuildHasher,
     >,
     index: &'a dyn IdentitySet,
     sync_index: Option<&'a (dyn IdentitySet + Sync)>,

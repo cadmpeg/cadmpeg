@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, HashMap};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::ParameterOverride;
-use cadmpeg_ir::design::edit::{cache_value, evaluate, kind_value, Value};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, Neutral, Node};
+use cadmpeg_ir::design::expr_eval::{cache_value, evaluate, kind_value, Value};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterValue};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
@@ -260,6 +260,7 @@ fn cell(text: &str, unit: Option<&str>, kind: &ValueKind) -> Option<ParameterOve
     Some(ParameterOverride {
         expression: Some(expression),
         value: Some(value),
+        ..ParameterOverride::new()
     })
 }
 

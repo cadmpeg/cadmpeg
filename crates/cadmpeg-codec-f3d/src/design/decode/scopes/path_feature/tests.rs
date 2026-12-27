@@ -153,21 +153,14 @@ fn six_lane_sweep_bytes(prologue: &[(usize, u8)]) -> (Vec<u8>, Vec<u64>) {
     }
     let mut value_offsets = Vec::new();
     for (ordinal, record_index) in (91u32..97).enumerate() {
-        let scalar_start = bytes.len();
-        let mut scalar = vec![0; 100];
-        scalar[0..4].copy_from_slice(&3u32.to_le_bytes());
-        scalar[4..7].copy_from_slice(b"311");
-        scalar[7..11].copy_from_slice(&record_index.to_le_bytes());
-        scalar[19..24].copy_from_slice(&[1, 1, 0, 0, 0]);
-        scalar[24] = 1;
-        scalar[25..29].copy_from_slice(&90u32.to_le_bytes());
-        scalar[35] = u8::try_from(ordinal).expect("u8 ordinal");
-        scalar[40..48].copy_from_slice(&1.0f64.to_le_bytes());
-        scalar.extend_from_slice(&3u32.to_le_bytes());
-        scalar.extend_from_slice(b"263");
-        scalar.extend_from_slice(&record_index.to_le_bytes());
-        value_offsets.push(u64_from_index(scalar_start) + 40);
-        bytes.extend_from_slice(&scalar);
+        let ordinal = u8::try_from(ordinal).expect("u8 ordinal");
+        value_offsets.push(super::super::tests::push_fixed_scalar(
+            &mut bytes,
+            record_index,
+            90,
+            ordinal,
+            1.0,
+        ));
     }
     (bytes, value_offsets)
 }

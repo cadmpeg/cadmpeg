@@ -134,6 +134,7 @@ pub(crate) fn kind_document(
             // The geometry class identifier ends at object offset 119 and
             // the geometry kind byte of a straight edge is at offset 120
             // (§7.6).
+            proxy[104 - 8 - 9..104 - 8 - 5].copy_from_slice(&1_u32.to_le_bytes());
             proxy[110 - 8..120 - 8]
                 .copy_from_slice(&[0xce, 0x11, 0x9a, 0x5e, 0x08, 0x00, 0x36, 0x9b, 0x41, 0x02]);
             proxy[120 - 8] = 3;

@@ -23,6 +23,7 @@ mod assembly;
 mod build;
 mod coverage;
 mod curve_expressions;
+mod drawing;
 mod expanded;
 mod feature_history;
 mod feature_record;
@@ -41,7 +42,7 @@ mod sketch_transfer;
 mod source_carriers;
 mod surfaces;
 mod sweep;
-pub(crate) mod uniqueness;
+mod uniqueness;
 
 use crate::decode::build::ir::{build_container_ir, build_ir, BuiltIr};
 use crate::decode::build::report::build_report;
@@ -66,7 +67,7 @@ pub(crate) fn decode(
     let mut scan = container::scan_bytes(ctx, root.window())?;
     surfaces::cap_envelopes::withhold_unresolved_cap_envelopes(ctx, &mut scan)?;
     surfaces::cone_origins::withhold_unresolved_cone_origins(ctx, &mut scan)?;
-    scan.plane_candidates = analytic::planes::PlaneCandidateMemo::on();
+    scan.plane_candidates = crate::plane::PlaneCandidateMemo::on();
     let classification = crate::dialect::classify(&scan)?;
     ctx.charge_entities(
         cadmpeg_core::decode::u64_from_index(scan.framing.sections.len()),
@@ -103,19 +104,16 @@ pub(crate) fn decode(
             .framing
             .principal_unit
             .and_then(crate::legacy::PrincipalUnitSystem::length_unit)
-            .map(|length| cadmpeg_ir::design::units::UnitSystem {
-                length,
-                angle: None,
-                mass: None,
-                time: None,
-            });
-        definition.kind.get_or_insert(
-            if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
-                cadmpeg_ir::products::ProductDefinitionKind::Assembly
-            } else {
-                cadmpeg_ir::products::ProductDefinitionKind::Part
-            },
-        );
+            .map(cadmpeg_ir::design::units::UnitSystem::new);
+        if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
+            definition
+                .kind
+                .get_or_insert(cadmpeg_ir::products::ProductDefinitionKind::Assembly);
+        } else if !crate::drawing::declares_drawing(&scan.framing.version_line) {
+            definition
+                .kind
+                .get_or_insert(cadmpeg_ir::products::ProductDefinitionKind::Part);
+        }
         let (general_tolerance, unstated) = crate::general_tolerance::state(
             scan.framing.general_tolerance.as_ref(),
             scan.framing
@@ -163,7 +161,7 @@ fn root_definition<'ir>(
 fn give_up_unexpanded_section(
     ctx: &DecodeContext<'_>,
     scan: &container::ContainerScan<'_>,
-    expansion: &container::SectionExpansionLoss,
+    expansion: &crate::compress::SectionExpansionLoss,
 ) -> Result<GivenUpPart, CodecError> {
     let bytes = scan
         .framing

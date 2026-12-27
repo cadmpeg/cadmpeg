@@ -20,9 +20,10 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 
-use super::sheet_metal::{native_position, note, position, typed, MM_PER_M};
+use super::sheet_metal::{native_position, note, position, typed};
 use crate::loss::SldprtLossCode;
 use crate::resolved_features::corner_reliefs::{CornerRelief, Cut};
+use crate::stored::NATIVE_TO_IR;
 
 /// Type each native corner relief of `features` whose cut the object stream
 /// states.
@@ -71,7 +72,7 @@ pub(super) fn project(features: &mut [Feature], reliefs: &[CornerRelief]) -> Vec
 
 /// The relief that the cut `stated` in metres makes, in millimetres.
 fn cut(stated: Cut) -> Option<Relief> {
-    let size = |metres: f64| PositiveLength::new(metres * MM_PER_M).map(Dimension::Literal);
+    let size = |metres: f64| PositiveLength::new(metres * NATIVE_TO_IR).map(Dimension::Literal);
     Some(match stated {
         Cut::Round(radius) => Relief::Round {
             diameter: Some(size(2.0 * radius)?),

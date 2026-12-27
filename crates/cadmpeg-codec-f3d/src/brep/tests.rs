@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{body_link_groups, persistent_subentity_tags, Brep};
+use super::{body_link_groups, persistent_subentity_tags, tracked_pick, Brep};
 use cadmpeg_asm::brep::annotations::AnnotationRecord;
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_asm::brep::AsmBrep;
@@ -10,8 +10,7 @@ use cadmpeg_f3d_native::records::sketch_links::{
     PersistentDesignLink, PersistentSubentityTag, SketchCurveLink,
 };
 use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
-use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::ids::{FaceId, RegionId};
+use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId, RegionId};
 use cadmpeg_ir::topology::{Body, BodyKind, Region};
 use std::collections::HashSet;
 
@@ -37,9 +36,6 @@ fn generic_tag_attribute(
     groups: Vec<AttributeValue>,
 ) -> SourceAttribute {
     SourceAttribute {
-        id: "f3d:brep:attribute#1".try_into().expect("valid identity"),
-        target: target.into(),
-        name: "ATTRIB_CUSTOM-attrib".into(),
         values: [
             AttributeValue::String("generic_tag_attrib_def".into()),
             AttributeValue::Integer(versions.0),
@@ -52,7 +48,83 @@ fn generic_tag_attribute(
         .chain(groups)
         .map(Some)
         .collect(),
+        ..SourceAttribute::new(
+            "f3d:brep:attribute#1".try_into().expect("valid identity"),
+            target.into(),
+            "ATTRIB_CUSTOM-attrib".into(),
+        )
     }
+}
+
+/// An attribute of `target` that stores the pick values `values`.
+fn tracking_attribute(target: AttributeTarget, values: &[i64]) -> SourceAttribute {
+    SourceAttribute {
+        values: std::iter::once(AttributeValue::String("FPM_tracked_attrib_def".into()))
+            .chain(values.iter().copied().map(AttributeValue::Integer))
+            .map(Some)
+            .collect(),
+        ..SourceAttribute::new(
+            "f3d:brep:attribute#1".try_into().expect("valid identity"),
+            target.into(),
+            "ATTRIB_CUSTOM-attrib".into(),
+        )
+    }
+}
+
+#[test]
+fn a_tracking_attribute_stores_the_record_index_of_one_pick() {
+    for (values, pick) in [
+        (&[1, 52][..], Some(52)),
+        (&[2, 52][..], None),
+        (&[1, -1][..], None),
+        (&[1][..], None),
+        (&[1, 52, 0][..], None),
+    ] {
+        let face = AttributeTarget::Face(FaceId::mint("f3d:test:face#1").unwrap());
+        assert_eq!(tracked_pick(&tracking_attribute(face, values)), pick);
+    }
+}
+
+#[test]
+fn a_state_lists_the_picks_of_its_faces_and_edges_by_entity() {
+    use cadmpeg_f3d_native::history_records::AsmHistoricalPickTags;
+    use cadmpeg_f3d_native::records::topology::body_recipe::AsmHistoricalEntityKind;
+
+    let face =
+        |slot: i64| AttributeTarget::Face(FaceId::mint(format!("f3d:brep:entity#{slot}")).unwrap());
+    let edge =
+        |slot: i64| AttributeTarget::Edge(EdgeId::mint(format!("f3d:brep:entity#{slot}")).unwrap());
+    let body = AttributeTarget::Body(BodyId::mint("f3d:brep:entity#1").unwrap());
+    let asm = AsmBrep {
+        attributes: [
+            (face(7), 52),
+            (edge(3), 60),
+            (face(7), 41),
+            (body, 9),
+            (face(5), 52),
+        ]
+        .into_iter()
+        .map(|(target, pick)| tracking_attribute(target, &[1, pick]))
+        .collect(),
+        ..AsmBrep::default()
+    };
+    let topology =
+        crate::history::topology_rows::historical_topology_with_tags(&Brep::from_asm(asm).unwrap())
+            .unwrap()
+            .unwrap();
+    let row = |entity_ref, entity_kind, picks: &[u32]| AsmHistoricalPickTags {
+        entity_ref,
+        entity_kind,
+        picks: picks.to_vec(),
+    };
+    assert_eq!(
+        topology.pick_tags,
+        vec![
+            row(3, AsmHistoricalEntityKind::Edge, &[60]),
+            row(5, AsmHistoricalEntityKind::Face, &[52]),
+            row(7, AsmHistoricalEntityKind::Face, &[41, 52]),
+        ]
+    );
 }
 
 #[test]
@@ -159,15 +231,7 @@ fn brep_qualification_rewrites_owned_ids_and_cross_references() {
     let region = RegionId::mint("f3d:brep:entity#2").expect("identity grammar");
     let mut brep = Brep {
         asm: AsmBrep {
-            bodies: vec![Body {
-                id: body.clone(),
-                kind: BodyKind::default(),
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                unstated: None,
-            }],
+            bodies: vec![Body::new(body.clone(), BodyKind::default())],
             regions: vec![Region::new(region, body.clone(), Vec::new())],
 
             body_native_keys: vec![BodyNativeKey {
@@ -219,14 +283,11 @@ fn brep_qualification_rewrites_owned_ids_and_cross_references() {
 
 #[test]
 fn body_key_retention_keeps_only_the_selected_connected_graph() {
-    let body = |index| Body {
-        id: BodyId::mint(format!("f3d:brep:entity#{index}")).expect("identity grammar"),
-        kind: BodyKind::default(),
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
+    let body = |index| {
+        Body::new(
+            BodyId::mint(format!("f3d:brep:entity#{index}")).expect("identity grammar"),
+            BodyKind::default(),
+        )
     };
     let native_key = |index, key| BodyNativeKey {
         source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
@@ -286,14 +347,11 @@ fn body_key_retention_keeps_only_the_selected_connected_graph() {
 
 #[test]
 fn body_key_retention_preserves_derived_links_for_reachable_targets() {
-    let body = |index| Body {
-        id: BodyId::mint(format!("f3d:brep:entity#{index}")).expect("identity grammar"),
-        kind: BodyKind::default(),
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
+    let body = |index| {
+        Body::new(
+            BodyId::mint(format!("f3d:brep:entity#{index}")).expect("identity grammar"),
+            BodyKind::default(),
+        )
     };
     let native_key = |index, key| BodyNativeKey {
         source_namespace: cadmpeg_asm::brep::records::identity::NativeRecordNamespace::new(
@@ -394,6 +452,7 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
         ],
         sketch_region_bodies_omitted: crate::loss::named_records::NamedRecords::default(),
         ordinal_blobs: std::collections::BTreeSet::new(),
+        contested_selectors: crate::loss::named_records::NamedRecords::default(),
     };
 
     let past = with_context(|ctx| {

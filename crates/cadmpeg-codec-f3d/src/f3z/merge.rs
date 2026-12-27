@@ -1132,16 +1132,17 @@ fn place_member_boundary_poses_cached(
 }
 
 struct MemberPoseIndex {
-    records: std::collections::HashMap<String, u64, cadmpeg_ir::index::FastBuildHasher>,
+    records: std::collections::HashMap<String, u64, cadmpeg_ir::identity_hash::FastBuildHasher>,
     index: std::collections::HashMap<
         cadmpeg_ir::ids::OccurrenceId,
         usize,
-        cadmpeg_ir::index::FastBuildHasher,
+        cadmpeg_ir::identity_hash::FastBuildHasher,
     >,
     tree: InstanceTree,
-    children: std::collections::HashMap<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
+    children:
+        std::collections::HashMap<usize, Vec<usize>, cadmpeg_ir::identity_hash::FastBuildHasher>,
     by_native_ref:
-        std::collections::HashMap<String, Vec<usize>, cadmpeg_ir::index::FastBuildHasher>,
+        std::collections::HashMap<String, Vec<usize>, cadmpeg_ir::identity_hash::FastBuildHasher>,
     own_placed: Vec<OwnPlaced>,
     posed: std::collections::BTreeSet<cadmpeg_ir::ids::OccurrenceId>,
 }
@@ -1156,7 +1157,7 @@ impl MemberPoseIndex {
         use std::collections::HashMap;
         let mut records = cadmpeg_f3d_native::native::iter_component_occurrences(ctx, namespace)
             .map(|carrier| carrier.map(|carrier| (carrier.id, u64::from(carrier.record_index))))
-            .collect::<Result<HashMap<_, _, cadmpeg_ir::index::FastBuildHasher>, _>>()?;
+            .collect::<Result<HashMap<_, _, cadmpeg_ir::identity_hash::FastBuildHasher>, _>>()?;
         for reference in cadmpeg_f3d_native::native::iter_xref_references(ctx, namespace) {
             let reference = reference?;
             if let Some(source) = &reference.placement_source {
@@ -1165,10 +1166,13 @@ impl MemberPoseIndex {
         }
         let mut index = HashMap::with_capacity_and_hasher(
             ir.model.occurrences.len(),
-            cadmpeg_ir::index::FastBuildHasher::default(),
+            cadmpeg_ir::identity_hash::FastBuildHasher::default(),
         );
-        let mut by_native_ref: HashMap<String, Vec<usize>, cadmpeg_ir::index::FastBuildHasher> =
-            HashMap::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
+        let mut by_native_ref: HashMap<
+            String,
+            Vec<usize>,
+            cadmpeg_ir::identity_hash::FastBuildHasher,
+        > = HashMap::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default());
         for (position, occurrence) in ir.model.occurrences.iter().enumerate() {
             index.insert(occurrence.id.clone(), position);
             if let Some(native_ref) = &occurrence.native_ref {
@@ -1183,8 +1187,8 @@ impl MemberPoseIndex {
             &ir.model.occurrences,
             instance_scopes,
         );
-        let mut children: HashMap<usize, Vec<usize>, cadmpeg_ir::index::FastBuildHasher> =
-            HashMap::with_hasher(cadmpeg_ir::index::FastBuildHasher::default());
+        let mut children: HashMap<usize, Vec<usize>, cadmpeg_ir::identity_hash::FastBuildHasher> =
+            HashMap::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default());
         for position in 0..ir.model.occurrences.len() {
             if let Some(parent) = tree.parent(position) {
                 children.entry(parent).or_default().push(position);
@@ -1531,12 +1535,9 @@ fn place_contained_poses_in_members_cached(
                 else {
                     continue;
                 };
-                let Some(stored) =
-                    crate::design::components::neutral_affine(pose.transform.map_or(
-                        crate::xref::IDENTITY_ROWS,
-                        cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-                    ))
-                else {
+                let Some(stored) = crate::design::components::neutral_affine(
+                    crate::xref::pose_rows(pose.transform),
+                ) else {
                     continue;
                 };
                 let mut stored = source_world
@@ -1557,12 +1558,9 @@ fn place_contained_poses_in_members_cached(
                             )
                         })
                 {
-                    if let Some(source) =
-                        crate::design::components::neutral_affine(reference.transform.map_or(
-                            crate::xref::IDENTITY_ROWS,
-                            cadmpeg_f3d_native::records::xref::XrefPlacementTransform::rows,
-                        ))
-                    {
+                    if let Some(source) = crate::design::components::neutral_affine(
+                        crate::xref::pose_rows(reference.transform),
+                    ) {
                         let source_pose = source_world
                             .compose(source)
                             .and_then(|source| source.compose(*below))
@@ -1953,12 +1951,33 @@ pub(super) fn rescope(text: &str, occurrence: &str) -> Option<String> {
     cadmpeg_f3d_native::ids::qualify(text, occurrence)
 }
 
+/// The ranges of `text` that stand in double quotes. A message prints text of
+/// the file with `{:?}`, so that [`rescope_text`] changes the identities of the
+/// decoder and not the text of the file.
+fn quoted(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut open = None;
+    let mut escaped = false;
+    for (at, byte) in text.bytes().enumerate() {
+        match byte {
+            b'\\' if open.is_some() => escaped = !escaped,
+            b'"' if !escaped => match open.take() {
+                Some(start) => ranges.push(start..at),
+                None => open = Some(at),
+            },
+            _ => escaped = false,
+        }
+    }
+    ranges
+}
+
 fn rescope_text(text: &str, occurrence: &str) -> String {
     use cadmpeg_f3d_native::ids::{ARCHIVE_PRODUCT_DEFINITION_ID, SCHEME_PREFIX};
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
+    let quoted = quoted(text);
     for (at, _) in text.match_indices(SCHEME_PREFIX) {
-        if at < last {
+        if at < last || quoted.iter().any(|range| range.contains(&at)) {
             continue;
         }
         out.push_str(&text[last..at]);

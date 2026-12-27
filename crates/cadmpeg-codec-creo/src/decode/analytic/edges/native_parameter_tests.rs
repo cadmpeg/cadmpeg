@@ -11,7 +11,7 @@ use crate::decode::analytic::pcurves::{
     NativePcurveCandidates,
 };
 use crate::decode::surfaces::intersection_resolve::{
-    curve_contains_points, select_unique_curve_candidate,
+    curve_contains_points, resolve_curve_candidates,
 };
 use crate::decode::surfaces::transfer_curves::analytic_curve_branches;
 use crate::decode::with_service_context;
@@ -430,7 +430,7 @@ fn solved_endpoints_select_one_hyperbola_branch() {
         evaluated(&branches[1].0, -1.0),
         evaluated(&branches[1].0, 2.0),
     ];
-    let selected = select_unique_curve_candidate(branches, points).expect("one branch");
+    let selected = resolve_curve_candidates(branches, Some(points)).expect("one branch");
     let CurveGeometry::Solved(SolvedCurveGeometry::Hyperbola(hyperbola_curve)) = selected.0 else {
         panic!("hyperbola branch");
     };
@@ -475,11 +475,12 @@ fn adjacent_face_pcurves_must_select_the_same_circle_arc() {
         .expect("valid CylinderSurface fixture"),
     ));
     let surfaces = [10, 11]
-        .map(|face| Surface {
-            id: SurfaceId::mint(format!("creo:visibgeom:surface#{face}"))
-                .expect("identity grammar"),
-            geometry: surface_geometry.clone(),
-            source_object: None,
+        .map(|face| {
+            Surface::new(
+                SurfaceId::mint(format!("creo:visibgeom:surface#{face}"))
+                    .expect("identity grammar"),
+                surface_geometry.clone(),
+            )
         })
         .to_vec();
     let points = [[2.0, 0.0, 0.0], [0.0, 2.0, 0.0]];

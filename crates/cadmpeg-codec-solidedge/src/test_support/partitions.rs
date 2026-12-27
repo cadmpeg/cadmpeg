@@ -15,6 +15,20 @@ pub(crate) fn sphere_partition() -> Vec<u8> {
     bytes
 }
 
+/// Wraps the node stream `body` in the header of a partition.
+pub(crate) fn carrier_partition(body: Vec<u8>) -> Vec<u8> {
+    let mut bytes = b"PS".to_vec();
+    for text in [
+        b": TRANSMIT FILE (partition)".as_slice(),
+        b"SCH_999_999_13006",
+    ] {
+        bytes.extend_from_slice(&u32::try_from(text.len()).unwrap().to_be_bytes());
+        bytes.extend_from_slice(text);
+    }
+    bytes.extend(body);
+    bytes
+}
+
 pub(crate) fn two_sphere_bodies_partition() -> Vec<u8> {
     let mut bytes = sphere_partition();
     bytes.truncate(bytes.len() - 4);
@@ -526,6 +540,63 @@ fn ring_face_partition(swept: Option<f64>) -> Vec<u8> {
     bytes
 }
 
+/// `partition` with each `(node, field)` set to a node index, followed by `nodes`.
+pub(crate) fn relinked(
+    mut partition: Vec<u8>,
+    fields: &[(u32, &str, u16)],
+    nodes: &cadmpeg_parasolid::test_support::xt_nodes::XtNodes,
+) -> Vec<u8> {
+    let ranges: Vec<_> = {
+        let records = cadmpeg_parasolid::records::PrimaryRecords::read(&partition)
+            .unwrap()
+            .unwrap();
+        fields
+            .iter()
+            .map(|(index, field, value)| {
+                let node = records.nodes().find(|node| node.index() == *index).unwrap();
+                (node.field_range(field).unwrap(), *value)
+            })
+            .collect()
+    };
+    for (range, value) in ranges {
+        partition[range].copy_from_slice(&value.to_be_bytes());
+    }
+    let terminator = 4;
+    partition.truncate(partition.len() - terminator);
+    partition.extend(nodes.plain_nodes());
+    partition
+}
+
+/// The model and the losses of the partition stream `bytes`.
+pub(crate) fn project_partition(
+    bytes: &[u8],
+) -> (cadmpeg_ir::CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    let records = cadmpeg_parasolid::records::PrimaryRecords::read(bytes)
+        .unwrap()
+        .unwrap();
+    let nodes: crate::carrier::Nodes<'_> =
+        records.nodes().map(|node| (node.index(), node)).collect();
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
+    let mut losses = Vec::new();
+    let projected = crate::brep::project(
+        &ctx,
+        crate::brep::Partition {
+            nodes: &nodes,
+            terminated: records.is_terminated(),
+        },
+        0,
+        &crate::brep::Origin::new(cadmpeg_ir::stream_name!("solidedge:test"), 0),
+        &std::collections::BTreeMap::new(),
+        false,
+        &mut losses,
+    )
+    .unwrap();
+    (projected.ir, losses)
+}
+
 fn wire_id(base: u16, index: usize) -> u16 {
     base + u16::try_from(index).unwrap()
 }
@@ -810,15 +881,7 @@ pub(crate) fn edge_sp_partition(cylinder: bool, trimmed: bool) -> Vec<u8> {
         nodes.trimmed_curve(31, 30, [[0.0; 3]; 2], [0.75, 0.25]);
     }
     nodes.edge(40, 1, if trimmed { 31 } else { 30 });
-    let description = b": TRANSMIT FILE (partition)";
-    let schema = b"SCH_999_999_13006";
-    let mut bytes = b"PS".to_vec();
-    bytes.extend_from_slice(&u32::try_from(description.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(description);
-    bytes.extend_from_slice(&u32::try_from(schema.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(schema);
-    bytes.extend(nodes.stream_body());
-    bytes
+    carrier_partition(nodes.stream_body())
 }
 
 pub(crate) fn spun_partition(arc: bool, profile: u16) -> Vec<u8> {

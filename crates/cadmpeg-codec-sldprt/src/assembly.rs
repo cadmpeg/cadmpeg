@@ -38,10 +38,13 @@ use cadmpeg_ir::CadIr;
 use cadmpeg_core::bytes::contains;
 
 use crate::container::{
-    active_configuration_index, is_embedded_document, unwrapped_name, virtual_component_key,
-    xml_text, ContainerScan,
+    active_configuration_index, is_embedded_document, section_payload, unwrapped_name,
+    virtual_component_key, xml_text, ContainerScan,
 };
+use crate::dialect::walk_version;
 use crate::loss::{named, SldprtLossCode};
+use crate::sole::{sole, unanimous};
+use crate::stored::NATIVE_TO_IR;
 
 use self::native::{
     NativeAssembly, NativeDefinition, NativePlacement, NativePrototype, TreeSection,
@@ -62,7 +65,6 @@ const MATE_CLASS_TOKEN: &[u8] = b"moMate";
 const KEYWORDS_SECTION: &str = "swXmlContents/KeyWords";
 const CONFIG_PREFIX: &str = "Contents/Config-";
 const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
-const METRES_TO_MILLIMETRES: f64 = 1000.0;
 const EPS_HOMOGENEOUS_COLUMN: f64 = 1e-9;
 const EPS_PLACEMENT_SIMILARITY: f64 = 1e-6;
 
@@ -448,14 +450,12 @@ fn keep_payload<'a>(payloads: &mut NamedPayloads<'a>, name: &str, payload: &'a [
 
 fn mirror_streams<'a>(payloads: &NamedPayloads<'a>, index: Option<usize>) -> mirror::Streams<'a> {
     let index = index.or_else(|| {
-        let mut stored = payloads.keys().filter_map(|name| {
+        sole(payloads.keys().filter_map(|name| {
             name.strip_prefix(CONFIG_PREFIX)?
                 .strip_suffix(RESOLVED_FEATURES_SUFFIX)?
                 .parse::<usize>()
                 .ok()
-        });
-        let first = stored.next()?;
-        stored.next().is_none().then_some(first)
+        }))
     });
     let Some(index) = index else {
         return mirror::Streams::default();
@@ -696,17 +696,16 @@ fn sole_assembly_stream<'a>(
     scan: &ContainerScan<'_>,
     payloads: &NamedPayloads<'a>,
 ) -> Option<(usize, &'a [u8])> {
-    let mut streams = payloads.iter().filter_map(|(name, payload)| {
+    let (index, payload) = sole(payloads.iter().filter_map(|(name, payload)| {
         let index = decimal_number::<usize>(name.strip_prefix(CONFIG_PREFIX)?)?;
         Some((index, *payload))
-    });
-    let (index, payload) = streams.next()?;
+    }))?;
     let active = match crate::container::active_configuration_index(scan) {
         Some(active) => active == index,
         None => !crate::container::has_manifest_configuration_rows(scan),
     };
     let payload = payload.filter(|payload| active && listed::is_assembly_stream(payload))?;
-    streams.next().is_none().then_some((index, payload))
+    Some((index, payload))
 }
 
 /// The components of the document from its only configuration stream.
@@ -718,11 +717,7 @@ fn read_listed(
     payloads: &NamedPayloads<'_>,
     virtual_sections: &BTreeMap<String, Option<String>>,
 ) -> Result<Option<NativeAssembly>, CodecError> {
-    let Some(version) = crate::carchive::walk_version(
-        crate::container::declared_sw_version(scan),
-        configuration,
-        crate::container::storage_sw_version(scan),
-    ) else {
+    let Some(version) = walk_version(scan, configuration) else {
         return Ok(None);
     };
     let sections = listed::Sections {
@@ -759,9 +754,7 @@ fn read_listed(
 }
 
 fn sole_index(sections: &[(u32, &[u8])]) -> Option<u32> {
-    let mut indices = sections.iter().map(|(index, _)| *index);
-    let first = indices.next()?;
-    indices.all(|index| index == first).then_some(first)
+    unanimous(sections.iter().map(|(index, _)| *index))
 }
 
 fn project_joints(
@@ -894,29 +887,14 @@ fn walk_mate_list(
     index: u32,
     payload: &[u8],
 ) -> Result<Option<crate::carchive::MateWalk>, CodecError> {
-    let section = |wanted: &str| {
-        scan.sections().find_map(|other| {
-            other
-                .name()
-                .filter(|name| {
-                    unwrapped_name(name)
-                        .replace('\\', "/")
-                        .eq_ignore_ascii_case(wanted)
-                })
-                .map(|_| other.payload())
-        })
-    };
     let stem = format!("Contents/Config-{index}");
-    let (Some(config), Some(resolved)) =
-        (section(&stem), section(&format!("{stem}-ResolvedFeatures")))
-    else {
+    let (Some(config), Some(resolved)) = (
+        section_payload(scan, &stem),
+        section_payload(scan, &format!("{stem}-ResolvedFeatures")),
+    ) else {
         return Ok(None);
     };
-    let Some(version) = crate::carchive::walk_version(
-        crate::container::declared_sw_version(scan),
-        config,
-        crate::container::storage_sw_version(scan),
-    ) else {
+    let Some(version) = walk_version(scan, config) else {
         return Ok(None);
     };
     let read = crate::carchive::configuration_map(ctx, config, resolved, Some(version))?;
@@ -1767,9 +1745,16 @@ pub(crate) fn placement(text: &str) -> Option<Transform> {
         for (j, cell) in row.iter_mut().take(3).enumerate() {
             *cell = values[j * 4 + i];
         }
-        row[3] = values[12 + i] * METRES_TO_MILLIMETRES;
+        row[3] = values[12 + i] * NATIVE_TO_IR;
     }
     Transform::affine(rows)?.component_placement(EPS_PLACEMENT_SIMILARITY)
+}
+
+pub(crate) fn root_definition_id() -> ProductDefinitionId {
+    ProductDefinitionId::compose(
+        &cadmpeg_ir::identity_namespace!("sldprt", "model", "product-definition"),
+        cadmpeg_ir::identity_key!("root"),
+    )
 }
 
 #[cfg(test)]

@@ -1883,3 +1883,110 @@ fn object_xy_on_profile_feature_with_matching_placement_resolves_profile_sketch_
     assert_eq!(op_losses.len(), 1, "{op_losses:?}");
     assert!(op_losses[0].contains("#LCS_Shifted"), "{op_losses:?}");
 }
+
+#[test]
+fn inertial_cs_states_origin_centroid_only_when_frame_matches_edge_inertia() {
+    // Two orthogonal unit-weight line segments forming a symmetric T in XY:
+    //   (-10, 0, 0) -> (10, 0, 0)  (length 20, midpoint (0, 0, 0))
+    //   (0, 0, 0)   -> (0, 10, 0)  (length 10, midpoint (0, 5, 0))
+    // Total length = 30, centroid = (0, 50/30, 0) = (0, 5/3, 0).
+    // Principal axes are X, Y, Z.
+    let t_brep = "CASCADE Topology V1, (c) Matra-Datavision
+Locations 0
+Curve2ds 0
+Curves 2
+1 -10 0 0 1 0 0
+1 0 0 0 0 1 0
+Polygon3D 0
+PolygonOnTriangulations 0
+Surfaces 0
+Triangulations 0
+TShapes 7
+Ve 0.001 -10 0 0 0 0 1001000 *
+Ve 0.001 10 0 0 0 0 1001000 *
+Ve 0.001 0 0 0 0 0 1001000 *
+Ve 0.001 0 10 0 0 0 1001000 *
+Ed 0.001 1 1 0 1 1 0 0 20 0 1001000 +7 0 -6 0 *
+Ed 0.001 1 1 0 1 2 0 0 10 0 1001000 +5 0 -4 0 *
+Co 1001000 +3 0 +2 0 *
++1 0 *";
+    let cy = 5.0_f64 / 3.0;
+    let document = format!(
+        r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="4">
+ <Object type="Sketcher::SketchObject" name="Support" id="1"/>
+ <Object type="Sketcher::SketchObject" name="Aligned" id="2"/>
+ <Object type="Sketcher::SketchObject" name="Shifted" id="3"/>
+ <Object type="Sketcher::SketchObject" name="Tilted" id="4"/>
+</Objects>
+<ObjectData Count="4">
+ <Object name="Support"><Properties Count="3">
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+  <Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Support.brp"/></Property>
+ </Properties></Object>
+ <Object name="Aligned"><Properties Count="4">
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="{cy:.16}" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+  <Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Support" sub=""/></LinkSubList></Property>
+  <Property name="MapMode" type="App::PropertyEnumeration"><Integer value="45"/></Property>
+  <Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>
+ </Properties></Object>
+ <Object name="Shifted"><Properties Count="4">
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="5" Pz="0" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+  <Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Support" sub=""/></LinkSubList></Property>
+  <Property name="MapMode" type="App::PropertyEnumeration"><Integer value="45"/></Property>
+  <Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>
+ </Properties></Object>
+ <Object name="Tilted"><Properties Count="4">
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="{cy:.16}" Pz="0" Q0="0.3826834323650898" Q1="0" Q2="0" Q3="0.9238795325112867"/></Property>
+  <Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Support" sub=""/></LinkSubList></Property>
+  <Property name="MapMode" type="App::PropertyEnumeration"><Integer value="45"/></Property>
+  <Property name="Geometry" type="Part::PropertyGeometryList"><GeometryList count="0"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#
+    );
+    let archive = crate::test_support::test_archive::archive_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Support.brp", t_brep.as_bytes()),
+    ]);
+    let decoded = cadmpeg_ir::codec::Codec::decode(
+        &crate::FcstdCodec,
+        &mut std::io::Cursor::new(archive),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+    )
+    .unwrap();
+    crate::test_support::test_archive::assert_valid_document(decoded.ir());
+    let sketch_role = |name: &str| {
+        let sketch = decoded
+            .ir()
+            .design
+            .sketches
+            .iter()
+            .find(|s| s.id.as_str() == format!("fcstd:design:sketch#{name}"))
+            .unwrap();
+        let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(frame) = &sketch.plane else {
+            panic!("{name}")
+        };
+        assert_eq!(frame.inputs.len(), 1);
+        frame.inputs[0].role.clone()
+    };
+    assert_eq!(
+        sketch_role("Aligned"),
+        Some(cadmpeg_ir::design::construction::InputRole {
+            subject: Subject::Origin,
+            relation: Relation::Centroid,
+        })
+    );
+    assert_eq!(sketch_role("Shifted"), None);
+    assert_eq!(sketch_role("Tilted"), None);
+    let unread: Vec<&str> = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code.local_code() == "design.sketch-support-unread")
+        .map(|loss| loss.message.as_str())
+        .collect();
+    assert_eq!(unread.len(), 2, "{unread:?}");
+    assert!(unread.iter().any(|m| m.contains("#Shifted")), "{unread:?}");
+    assert!(unread.iter().any(|m| m.contains("#Tilted")), "{unread:?}");
+}

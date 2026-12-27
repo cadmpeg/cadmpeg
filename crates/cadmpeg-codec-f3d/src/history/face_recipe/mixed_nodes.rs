@@ -2,7 +2,8 @@
 //! Parse and match counted bounded-face recipes with a node that names its
 //! edge or one face alone.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::decode::{BudgetExhausted, WorkBudget};
 
@@ -409,7 +410,7 @@ fn open_fan(index: &FaceRecipeIndex, vertex: i64) -> Option<Vec<i64>> {
     if corners.is_empty() || !index.corners_cover_vertex_edges(vertex, corners) {
         return None;
     }
-    let mut incidence = HashMap::<i64, Vec<usize>>::new();
+    let mut incidence = FastMap::<i64, Vec<usize>>::default();
     for (idx, corner) in corners.iter().enumerate() {
         if corner.edges[0] == corner.edges[1] {
             return None;
@@ -422,16 +423,21 @@ fn open_fan(index: &FaceRecipeIndex, vertex: i64) -> Option<Vec<i64>> {
         .iter()
         .filter(|(_, uses)| uses.len() == 1)
         .map(|(&edge, _)| edge);
-    let start_edge = boundary_edges.next()?;
-    let end_edge = boundary_edges.next()?;
+    let first_edge = boundary_edges.next()?;
+    let second_edge = boundary_edges.next()?;
     if boundary_edges.next().is_some()
         || incidence.values().any(|uses| !matches!(uses.len(), 1 | 2))
     {
         return None;
     }
+    let (start_edge, end_edge) = if first_edge <= second_edge {
+        (first_edge, second_edge)
+    } else {
+        (second_edge, first_edge)
+    };
     let mut current_edge = start_edge;
     let mut previous = None;
-    let mut visited = HashSet::new();
+    let mut visited = FastSet::default();
     let mut fan = Vec::with_capacity(corners.len());
     loop {
         let mut matches = corners

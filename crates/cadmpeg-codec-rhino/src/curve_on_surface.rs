@@ -6,8 +6,9 @@ use cadmpeg_core::decode::DecodeContext;
 use std::ops::Range;
 
 use crate::chunks::{ArchiveVersion, BoundedReader};
-use crate::curves::{DecodedCurve, DecodedGeometry, GeometryError};
-use crate::objects::next_class_wrapper;
+use crate::class_wrapper::next_class_wrapper;
+use crate::curves::{DecodedCurve, DecodedGeometry};
+use crate::geometry_error::GeometryError;
 use crate::settings::MillimeterScale;
 use crate::surfaces::DecodedSurface;
 use crate::wire::Uuid;
@@ -98,7 +99,7 @@ pub(crate) fn decode(
             "curve-on-surface support is not a surface",
         ));
     }
-    let surface = crate::surfaces::decode(
+    let (surface, mut surface_warnings) = crate::surfaces::decode(
         ctx,
         data,
         support.class_uuid,
@@ -107,6 +108,7 @@ pub(crate) fn decode(
         archive,
         depth,
     )?;
+    warnings.append(&mut surface_warnings);
     reader.skip_remaining()?;
     Ok(CurveOnSurface {
         source_range: range,
@@ -133,7 +135,7 @@ mod tests {
         scale: crate::settings::MillimeterScale,
         archive: ArchiveVersion,
         depth: usize,
-    ) -> Result<super::CurveOnSurface, crate::curves::GeometryError> {
+    ) -> Result<super::CurveOnSurface, crate::geometry_error::GeometryError> {
         let arena = cadmpeg_core::decode::DecodeArena::new();
         let policy = cadmpeg_core::decode::DecodePolicy::service();
         let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(data, &arena, &policy)

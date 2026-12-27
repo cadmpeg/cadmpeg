@@ -21,7 +21,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::ids::ProductDefinitionId;
 
-use crate::carchive::declaration::declaration_at;
+use crate::declaration::declaration_at;
 use crate::loss::{named, SldprtLossCode};
 use classes::Kind;
 use components::{Entry, Placed};

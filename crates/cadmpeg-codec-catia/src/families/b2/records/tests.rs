@@ -103,7 +103,7 @@ fn fixed_owner_boundary_requires_one_simple_four_edge_cycle() {
             slot,
             distance: 1,
             target_pos,
-            target_class: crate::native::CatiaOwnerIdentityClass::Edge,
+            target_class: crate::families::b2::records::CatiaOwnerIdentityClass::Edge,
         })
         .collect::<Vec<_>>();
     let endpoints = HashMap::from([
@@ -123,7 +123,7 @@ fn fixed_owner_boundary_requires_one_simple_four_edge_cycle() {
     assert!(b2_closed_owner_boundary_edges(&targets, &open).is_none());
 
     let mut mixed_classes = targets.clone();
-    mixed_classes[0].target_class = crate::native::CatiaOwnerIdentityClass::Vertex;
+    mixed_classes[0].target_class = crate::families::b2::records::CatiaOwnerIdentityClass::Vertex;
     assert!(b2_closed_owner_boundary_edges(&mixed_classes, &endpoints).is_none());
 
     let mut duplicate = endpoints;

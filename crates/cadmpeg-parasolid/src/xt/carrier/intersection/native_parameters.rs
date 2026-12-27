@@ -20,6 +20,7 @@ use std::sync::Arc;
 use cadmpeg_core::decode::{u64_from_index, ResourceLimit};
 use cadmpeg_ir::eval::foot::FootJet;
 use cadmpeg_ir::eval::normal_pair::NormalPair;
+use cadmpeg_ir::eval::swept::{offset_base, SweepMotion};
 use cadmpeg_ir::eval::{analytic_surface_parameters_solved, finite_or_refusal};
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use cadmpeg_ir::geometry::nurbs::NurbsPoles3;
@@ -59,9 +60,6 @@ const DIFFERENCE_SHARE: f64 = 1.0e-4;
 /// Blends that one support may nest.
 // resource-cap: MAX_NESTED_BLENDS = 4
 const MAX_NESTED_BLENDS: usize = 4;
-/// Offsets that one support may nest.
-// resource-cap: MAX_NESTED_OFFSETS = 4
-const MAX_NESTED_OFFSETS: usize = 8;
 /// Searches allowed for one foot, each from the foot before.
 // resource-cap: MAX_FOOT_SEARCHES = 4
 const MAX_FOOT_SEARCHES: usize = 8;
@@ -306,7 +304,7 @@ pub(crate) fn solve_shared_chart_batch<'a, T: Sync>(
         let mut committed = 0usize;
         let mut inserted_keys: std::collections::HashSet<
             CompactInputKey,
-            cadmpeg_ir::index::FastBuildHasher,
+            cadmpeg_ir::identity_hash::FastBuildHasher,
         > = std::collections::HashSet::default();
         for fork in forks {
             let work_used = fork.value.work_used;
@@ -758,7 +756,7 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
         axis: usize,
         step: f64,
     ) -> Found<Vector3> {
-        let domain = self.domain(surface)?;
+        let domain = self.domain(surface);
         let moved = |steps: f64| {
             let mut at = at;
             if axis == 0 {
@@ -792,7 +790,7 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
 
     /// The point, the first partials and the unit normal of `surface` at `at`.
     fn frame(&self, surface: &SurfaceId, at: Point2) -> Found<(Point3, [Vector3; 2], Vector3)> {
-        let domain = self.domain(surface)?;
+        let domain = self.domain(surface);
         let jet = some!(self.jet(surface, at, domain)?);
         let [du, dv] = some!(jet.partials).map(FiniteVector3::get);
         Ok(du
@@ -877,9 +875,8 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
         for end in some!(self.directrix_ends(surface)) {
             let jet = some!(self.jet(surface, Point2::new(end, 0.0), None)?);
             let [_, ruling] = some!(jet.partials).map(FiniteVector3::get);
-            let way = target.vector_from(jet.point.get());
-            let along = way.dot(ruling) / ruling.dot(ruling);
-            let miss = (way - ruling.scale(along)).norm();
+            let (miss, along) = SweepMotion::Line(ruling).reach(jet.point.get(), target);
+            let along = some!(along);
             if nearest.is_none_or(|(least, _)| miss < least) {
                 nearest = Some((miss, Point2::new(end, along)));
             }
@@ -935,18 +932,17 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
                 place: Place::Surface(exact, partials),
             }));
         }
-        let domain = self.domain(surface)?;
+        let domain = self.domain(surface);
         let mut last = None::<Foot>;
         for _ in 0..MAX_FOOT_SEARCHES {
-            let (parameters, _) = some!(model_surface_foot_by(
+            let foot = some!(model_surface_foot_by(
                 target,
                 at,
                 domain,
-                0.0,
                 self.budget,
                 |at| self.jet(surface, at, domain),
             )?);
-            at = parameters;
+            at = Point2::new(foot.parameters[0].get(), foot.parameters[1].get());
             let (point, partials, normal) = some!(self.frame(surface, at)?);
             let settled = last
                 .as_ref()
@@ -982,35 +978,23 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
 
     /// The parameters that bound `surface`. An offset that extends its support
     /// linearly has no bounds.
-    fn domain(&self, surface: &SurfaceId) -> Found<[[f64; 2]; 2]> {
+    fn domain(&self, surface: &SurfaceId) -> Option<[[f64; 2]; 2]> {
         if let Some(ProceduralSurfaceDefinition::Offset(offset)) = self.definition(surface) {
             if offset.linear_support_extension() == Some(true) {
-                return Ok(None);
+                return None;
             }
         }
-        surface_parameter_domain_with_index(self.index, surface, self.budget.ctx)
+        surface_parameter_domain_with_index(self.index, surface)
     }
 
     /// Where a search for the foot of `target` on `surface`, about `distance`
     /// away, starts. An offset has the feet of its support.
     fn start(&self, surface: &SurfaceId, target: Point3, distance: f64) -> Found<Point2> {
-        let mut base = surface;
-        let mut reach = distance;
-        for _ in 0..MAX_NESTED_OFFSETS {
-            let Some(ProceduralSurfaceDefinition::Offset(offset)) = self.definition(base) else {
-                break;
-            };
-            reach += offset.distance().get().abs();
-            base = offset.support();
-        }
-        let carrier = some!(self.index.surfaces(base.as_str(), StandardIndex));
+        let (carrier, offset) = some!(offset_base(self.index, surface));
+        let (base, reach) = (&carrier.id, distance + offset.abs());
         let start = match &carrier.geometry {
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(_)) => {
-                let domain = some!(surface_parameter_domain_with_index(
-                    self.index,
-                    base,
-                    self.budget.ctx
-                )?);
+                let domain = some!(surface_parameter_domain_with_index(self.index, base));
                 coarse_model_surface_parameters(self.index, base, target, domain, self.budget)?
             }
             SurfaceGeometry::Solved(solved) => {
@@ -1184,8 +1168,8 @@ impl<'a, 'm> SupportTangents<'a, 'm> {
 fn extended_jet(jet: &FootJet<2>, past: f64) -> Option<FootJet<2>> {
     let along = jet.partials?[0].get();
     Some(FootJet {
-        point: FinitePoint3::new(jet.point.get().translated(along, past))?,
         partials: jet.partials,
+        ..FootJet::new(FinitePoint3::new(jet.point.get().translated(along, past))?)
     })
 }
 

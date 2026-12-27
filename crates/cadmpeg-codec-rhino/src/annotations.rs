@@ -14,12 +14,15 @@ use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use serde::Serialize;
 
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader, FramingError};
+use crate::class_wrapper::{userdata_records, ClassUserdata, UserdataSource};
 use crate::container::Scan;
 use crate::loss::RhinoLossCode;
-use crate::objects::{ClassUserdata, ObjectDescriptor, UserdataDescriptor};
-use crate::settings::{utf16_retained, CoordinateLane, MillimeterScale, Plane, UnitBinding};
+use crate::objects::ObjectDescriptor;
+use crate::settings::{
+    scaled_coordinate, utf16_retained, CoordinateLane, MillimeterScale, Plane, UnitBinding,
+};
 use crate::views::layouts::{Layouts, Space};
-use crate::wire::{scaled_coordinate, uuid, Uuid};
+use crate::wire::{uuid, Uuid};
 
 const ANONYMOUS: u32 = 0x4000_8000;
 pub(crate) const TEXT: Uuid = Uuid::from_canonical([
@@ -751,13 +754,13 @@ pub(crate) fn install(
             class,
             AnnotationClass::Modern { leader: false } | AnnotationClass::Legacy { leader: false }
         ) {
-            if let Some(extra) = object
-                .userdata
-                .iter()
-                .filter_map(UserdataDescriptor::known)
-                .find(|userdata| {
-                    userdata.class_uuid == V5_TEXT_EXTRA && userdata.item_uuid == V5_TEXT_EXTRA
-                })
+            if let Some(extra) = userdata_records(
+                &object.userdata,
+                V5_TEXT_EXTRA,
+                V5_TEXT_EXTRA,
+                UserdataSource::Any,
+            )
+            .next()
             {
                 match parse_v5_text_extra(scan.data, extra, scan.archive) {
                     Ok(value) => v5_text_extra = Some(value),

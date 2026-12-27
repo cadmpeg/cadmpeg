@@ -69,8 +69,10 @@ use cadmpeg_ir::design::selection::{
 use cadmpeg_ir::design::stated_relation::Statement;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
+use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::string_values::string_values;
 use cadmpeg_ir::topology::Sense;
 use cadmpeg_ir::units::FinitePoint2;
 
@@ -92,15 +94,15 @@ pub(super) use helpers::{
     LeftOut, Repeated,
 };
 use points::curve_points;
-use records::{first, only, Records};
+use records::{first, Records};
 use relations::{native_name, native_options, Minted, Relations};
 
 use crate::design_read::nodes::{Node, Profile, Role};
 use crate::design_read::sketches::{self, SketchGeometryDefinition as Geometry};
 use crate::design_read::spatial_sketches;
+use crate::frame::Frame;
 use crate::history::project::sketch::{BlockInPlane, BlockPlane};
 use crate::loss::SldprtLossCode;
-use crate::resolved_features::transforms::Frame;
 use crate::resolved_features::RELATION_INSTANCE_ID_PREFIX;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
@@ -342,18 +344,16 @@ pub(super) fn project(
         }
         preceding.insert(feature.id.clone());
     }
-    let mut enclosed = HashMap::new();
-    for feature in features.iter() {
-        if let Some(record) = enclosed_profile(feature, context.records) {
-            *enclosed.entry(&record.id).or_insert(0usize) += 1;
-        }
-    }
+    let enclosed = cadmpeg_core::decode::unique_keys(
+        features
+            .iter()
+            .filter_map(|feature| Some(&enclosed_profile(feature, context.records)?.id)),
+    );
     for feature in features.iter() {
         let Some(record) = enclosed_profile(feature, context.records) else {
             continue;
         };
-        if enclosed.get(&record.id) == Some(&1)
-            && !out.records.iter().any(|sketch| sketch.id == record.id)
+        if enclosed.contains(&record.id) && !out.records.iter().any(|sketch| sketch.id == record.id)
         {
             restate(
                 &feature.id,
@@ -418,7 +418,7 @@ fn block_instances(records: &Records<'_>, out: &mut Sketches) {
                 .enumerate()
                 .map(|(position, entity)| (entity.id.as_str(), position)),
         ),
-        points: only(
+        points: cadmpeg_core::decode::unique_entries(
             out.entities
                 .iter()
                 .filter(|entity| point_of(entity).is_some())
@@ -944,7 +944,7 @@ fn restate(
                 .zip(&forms)
                 .filter_map(|(entity, form)| Some((entity.id(), form.as_ref()?))),
         ),
-        records: only(
+        records: cadmpeg_core::decode::unique_entries(
             entities
                 .iter()
                 .filter_map(|entity| Some((entity.native_ref.as_deref()?, entity.id()))),
@@ -1354,11 +1354,11 @@ fn one_carrier(candidates: &[(&sketches::SketchEntity, ([f64; 2], f64))]) -> Opt
 }
 
 fn same_carrier((a, a_radius): ([f64; 2], f64), (b, b_radius): ([f64; 2], f64)) -> bool {
-    near(a, b) && (a_radius - b_radius).abs() <= LINEAR_RESOLUTION_MM
-}
-
-fn near(a: [f64; 2], b: [f64; 2]) -> bool {
-    (a[0] - b[0]).hypot(a[1] - b[1]) <= LINEAR_RESOLUTION_MM
+    same_circle(
+        (a.into(), a_radius),
+        (b.into(), b_radius),
+        LINEAR_RESOLUTION_MM,
+    )
 }
 
 fn passes_through(geometry: &sketches::SketchGeometry, point: [f64; 2]) -> bool {
@@ -1448,35 +1448,21 @@ impl RelationNames {
     }
 
     fn refresh(&mut self, at: usize, relation: &SketchRelation<Planar>) {
-        fn collect(value: serde_json::Value, strings: &mut HashSet<String>) {
-            match value {
-                serde_json::Value::String(text) => {
-                    strings.insert(text);
-                }
-                serde_json::Value::Array(items) => {
-                    for item in items {
-                        collect(item, strings);
-                    }
-                }
-                serde_json::Value::Object(fields) => {
-                    for (_, field) in fields {
-                        collect(field, strings);
-                    }
-                }
-                _ => {}
-            }
-        }
         for old in self.strings[at].drain() {
             if let Some(found) = self.positions.get_mut(&old) {
                 found.remove(&at);
             }
         }
-        let Ok(value) = cadmpeg_core::serde_erase::to_json_value(relation) else {
+        let strings = &mut self.strings[at];
+        let read = string_values(relation, &mut |text| {
+            strings.insert(text.to_owned());
+        });
+        if read.is_err() {
+            self.strings[at].clear();
             self.unknown.insert(at);
             return;
-        };
+        }
         self.unknown.remove(&at);
-        collect(value, &mut self.strings[at]);
         for text in &self.strings[at] {
             self.positions.entry(text.clone()).or_default().insert(at);
         }

@@ -69,7 +69,7 @@ fn a_sketch_pattern_projects_stated_point_picks_and_a_resolved_reference() {
     )
     .unwrap();
     let datums = crate::resolved_features::datums::Datums::default();
-    let mut nodes = crate::design_read::nodes::read(
+    let mut nodes = crate::node_read::read(
         &native.feature_histories,
         &datums,
         &native.feature_input_lanes,
