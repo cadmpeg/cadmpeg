@@ -4,8 +4,8 @@
 
 use super::state_at;
 use cadmpeg_asm::history::{
-    frame_state_records, snapshot_revision_ids, BulletinBoardItem, DeltaStateHeader,
-    DeltaStateView, StateRecords,
+    frame_state_records, BulletinBoardItem, DeltaStateHeader, DeltaStateView, SnapshotBinding,
+    SnapshotCensus, StateRecords,
 };
 use cadmpeg_asm::kernel_header::RefWidth;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, Forked};
@@ -90,8 +90,7 @@ pub(super) fn read_states_compact(
         });
         let beside = active_range.map(|(start, limit)| {
             move |local: &DecodeContext<'_>| {
-                cadmpeg_asm::sab::frame_parallel(local, bytes, start, limit, width, None, workers)
-                    .ok()
+                cadmpeg_asm::sab::frame_parallel(local, bytes, start, limit, width, workers).ok()
             }
         });
         let (forks, active_fork) = ctx.fork_each_beside(
@@ -120,9 +119,7 @@ pub(super) fn read_states_compact(
     let mut frames = Vec::with_capacity(spans.len());
     let mut errors = Vec::new();
     let mut edges = Vec::new();
-    let mut count = 0;
-    let mut boundary = false;
-    let mut only_boundaries = true;
+    let mut census = SnapshotCensus::default();
     for Span {
         header,
         view,
@@ -142,8 +139,7 @@ pub(super) fn read_states_compact(
         match &records {
             StateRecords::Empty => (),
             StateRecords::Unframed { error, .. } => {
-                count += 1;
-                only_boundaries = false;
+                census.count_unframed();
                 if bind {
                     errors.push(error.clone());
                     edges.push((0, 0));
@@ -151,17 +147,12 @@ pub(super) fn read_states_compact(
             }
             StateRecords::Framed(rows) => {
                 for row in rows {
-                    let end = row.name == "End-of-ASM-data";
-                    if !end {
-                        count += 1;
-                    }
-                    boundary = true;
-                    only_boundaries &= end || row.name == "End-of-ASM-History-Section";
+                    census.count(&row.name);
                     if bind {
                         edges.push((
                             u64_from_index(row.index),
                             if row.name == "edge" {
-                                u64_from_index(count)
+                                u64_from_index(census.snapshots())
                             } else {
                                 0
                             },
@@ -172,12 +163,10 @@ pub(super) fn read_states_compact(
         }
         frames.push(records);
     }
-    let ids = snapshot_revision_ids(views.iter().flat_map(|v| v.changes.iter().copied()), count);
-    let active_count = match &ids {
-        Some(ids) => usize::try_from(ids.start).ok().filter(|n| *n > 0),
-        None if boundary && only_boundaries => cadmpeg_asm::history::inserted_record_count(&views),
-        None => None,
-    };
+    let SnapshotBinding {
+        ids,
+        active: active_count,
+    } = census.bind(views.iter().flat_map(|view| view.changes.iter().copied()));
     for (_, revision) in &mut edges {
         if *revision != 0 {
             *revision = ids

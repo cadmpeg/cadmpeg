@@ -1448,6 +1448,7 @@ fn jt9_topology_packets_retain_decoded_primal_values() {
             &container,
             &elements,
             &[],
+            &mut super::DisplayJtUnreadReasons::default(),
         )
         .expect("compute the display JT topology packet sequences")
     })
@@ -1823,6 +1824,95 @@ fn display_jt_uninflated_sibling_does_not_drop_valid_scene_records() {
         namespace.arenas()["display_jt_string_property_atoms"].len(),
         1
     );
+}
+
+#[test]
+fn jt9_topology_packets_skip_single_bad_element_and_keep_valid_sibling() {
+    use super::{display_jt_topology_packet_sequences, DisplayJtShapeLodElement};
+
+    let build_element_body = |component_count: u8| {
+        let mut representation = vec![0; 24 * 4];
+        push_fields(
+            &mut representation,
+            "u32:0x12345678 u64:10 18 0d 10 08 u32:1 u32:1",
+        );
+        // Unique vertex count = 1, component_count, 3 * (min f32, max f32, bits u8)
+        representation.extend_from_slice(&1_u32.to_le_bytes());
+        representation.push(component_count);
+        for _ in 0..3 {
+            representation.extend_from_slice(&0.0_f32.to_le_bytes());
+            representation.extend_from_slice(&1.0_f32.to_le_bytes());
+            representation.push(0x18);
+        }
+        let mut body = Vec::new();
+        push_fields(&mut body, "u16:1 u16:1 u64:10 u16:1 u32:7 u16:1");
+        body.extend_from_slice(&representation);
+        body
+    };
+    let good_body = build_element_body(3);
+    let bad_body = build_element_body(2);
+    let mut data = vec![0; 64 + 25];
+    data.extend_from_slice(&good_body);
+    let bad_offset = cadmpeg_core::decode::u64_from_index(data.len() - 25);
+    data.extend_from_slice(&[0; 25]);
+    data.extend_from_slice(&bad_body);
+    let data_len = cadmpeg_core::decode::u64_from_index(data.len());
+    let container = crate::container::Container {
+        data: data.into(),
+        layout: crate::container::test_modern_layout(1),
+        entries: vec![crate::container::DirEntry {
+            name: "/Root/UG_PART/DisplayJT".to_string(),
+            region: crate::container::Region::Header,
+            body: crate::container::DirEntryBody::File {
+                offset: 0,
+                len: data_len,
+            },
+        }],
+        fastload_table: None,
+        indexed_section_layouts: std::sync::OnceLock::new(),
+        om_section_cache: std::sync::OnceLock::new(),
+    };
+    let shape_type = [
+        0xab, 0x10, 0xdd, 0x10, 0xc8, 0x2a, 0xd1, 0x11, 0x9b, 0x6b, 0x00, 0x80, 0xc7, 0xbb, 0x59,
+        0x97,
+    ];
+    let elements = [
+        DisplayJtShapeLodElement {
+            id: "good-lod".into(),
+            segment: "segment".into(),
+            ordinal: 0,
+            object_type_id: shape_type.into(),
+            object_id: 1,
+            body_byte_len: u32::try_from(good_body.len()).unwrap(),
+            body_sha256: Sha256Digest::digest(&[]),
+            source_offset: 64,
+        },
+        DisplayJtShapeLodElement {
+            id: "bad-lod".into(),
+            segment: "segment".into(),
+            ordinal: 1,
+            object_type_id: shape_type.into(),
+            object_id: 2,
+            body_byte_len: u32::try_from(bad_body.len()).unwrap(),
+            body_sha256: Sha256Digest::digest(&[]),
+            source_offset: bad_offset,
+        },
+    ];
+    let mut unread = super::DisplayJtUnreadReasons::default();
+    let arrays = crate::test_support::with_decode_context(|ctx| {
+        display_jt_topology_packet_sequences(
+            ctx,
+            &cadmpeg_jt::packets::ArithmeticWorkBound::default(),
+            &container,
+            &elements,
+            &[],
+            &mut unread,
+        )
+        .expect("compute display JT topology packet sequences")
+    });
+    assert_eq!(arrays.sequences.len(), 1);
+    assert_eq!(arrays.sequences[0].element, "good-lod");
+    assert_eq!(unread.losses().len(), 1);
 }
 
 mod scene_admission;
