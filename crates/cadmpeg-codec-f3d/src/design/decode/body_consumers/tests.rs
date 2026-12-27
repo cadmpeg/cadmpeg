@@ -378,27 +378,30 @@ fn a_linked_scope_that_repeats_an_item_consumes_as_a_timeline_item() {
 
 #[test]
 fn an_extrude_that_two_rows_register_has_no_version_and_consumes_once() {
-    let runs = Runs {
-        prologue: JOIN_PROLOGUE,
-        created: &[],
-        consumed: &[30],
-        typed: false,
-    };
-    let (mut bytes, mut meta) = extrude_source(EXTRUDE_TYPE_VERSION, &runs, false);
-    select(&mut bytes, &mut meta, &[(17, 31, 40)]);
-    let bodies = |meta: &MetaStream| {
-        let mut nodes = consumed_nodes(View::over_retained(&bytes), meta, |_| false)
+    let bodies = |version, consumed, registered_again| {
+        let runs = Runs {
+            prologue: JOIN_PROLOGUE,
+            created: &[],
+            consumed,
+            typed: false,
+        };
+        let (mut bytes, mut meta) = extrude_source(version, &runs, false);
+        select(&mut bytes, &mut meta, &[(17, 30, 40), (16, 31, 40)]);
+        if registered_again {
+            meta.types
+                .push(design_type(EXTRUDE_TYPE_GUID, None, 6, "Fusion", vec![40]));
+        }
+        consumed_nodes(View::over_retained(&bytes), &meta, |_| false)
             .unwrap()
             .into_iter()
             .map(|node| (node.extrude, node.entity))
-            .collect::<Vec<_>>();
-        nodes.sort_unstable();
-        nodes
+            .collect::<Vec<_>>()
     };
-    assert_eq!(bodies(&meta), [(true, 50), (true, 51)]);
-    meta.types
-        .push(design_type(EXTRUDE_TYPE_GUID, None, 7, "Fusion", vec![40]));
-    assert_eq!(bodies(&meta), [(true, 50)]);
+    let run: &[u64] = &[30];
+    assert_eq!(bodies(7, run, false), [(true, 50)]);
+    assert_eq!(bodies(7, run, true), [(true, 50)]);
+    assert_eq!(bodies(EXTRUDE_TYPE_VERSION, &[], false), [(true, 50)]);
+    assert!(bodies(EXTRUDE_TYPE_VERSION, &[], true).is_empty());
 }
 
 #[test]
@@ -413,7 +416,7 @@ fn a_component_record_that_its_row_lists_twice_still_creates_its_component() {
         .unwrap();
     row.entities =
         cadmpeg_f3d_native::records::identity::ReferenceRun::unlocated(vec![811, 811, 812]);
-    assert_eq!(read.0, HashMap::from([(50, BTreeSet::from([11]))]));
+    assert_eq!(read.0, HashMap::from([(50, BTreeSet::from([11, 41]))]));
     assert_eq!(consumption(&bytes, &meta), read);
 }
 
