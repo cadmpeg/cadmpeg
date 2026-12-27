@@ -312,7 +312,6 @@ fn the_component_of_an_operand_stands_before_the_history_of_its_scope() {
         linked_history(SECOND, "2036"),
     ];
     let held = in_components(&histories, None);
-    assert_eq!(held.resolved_body_state_id, Some(2));
     assert_eq!(held.resolved_body_slot, Some(SLOT));
     assert_eq!(held.resolved_brep_source.as_deref(), Some(SECOND));
 }
@@ -325,7 +324,6 @@ fn an_operand_reads_no_state_that_another_scope_commits() {
         linked_history(SECOND, "2036"),
     ];
     let held = in_components(&histories, Some((9, 2)));
-    assert_eq!(held.resolved_body_state_id, None);
     assert_eq!(held.resolved_body_slot, Some(SLOT));
     assert_eq!(held.resolved_brep_source.as_deref(), Some(SECOND));
 

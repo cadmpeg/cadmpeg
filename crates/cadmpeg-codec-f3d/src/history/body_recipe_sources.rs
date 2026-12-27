@@ -47,13 +47,13 @@ pub(crate) fn bind(
             continue;
         }
         match body_recipe_operand_state_indexes(operand, &scopes_by_key, naming_spaces, histories) {
-            Some((history, _, _)) => read.push((position, history)),
+            Some((history, _, _)) => read.push((position, history, true)),
             None => copies.push(position),
         }
     }
     if !copies.is_empty() {
         let mut by_identity = HashMap::new();
-        for &(position, history) in &read {
+        for &(position, history, _) in &read {
             let operand = &operands[position];
             if operand.resolved_body_slot.is_none() {
                 continue;
@@ -69,11 +69,15 @@ pub(crate) fn bind(
         }
         read.extend(copies.into_iter().filter_map(|position| {
             let identity = recipe_identity(&operands[position], &recipes)?;
-            Some((position, by_identity.get(&identity).copied().flatten()?))
+            Some((
+                position,
+                by_identity.get(&identity).copied().flatten()?,
+                false,
+            ))
         }));
     }
     let links = std::cell::OnceCell::new();
-    for (position, history) in read {
+    for (position, history, by_state) in read {
         let operand = &mut operands[position];
         let scope = scopes_by_key
             .get(&(native_stream(&operand.id), operand.scope_record_index))
@@ -89,9 +93,7 @@ pub(crate) fn bind(
         let Some(source) = historical_brep_source(own).filter(|source| *source != bound) else {
             continue;
         };
-        if operand.resolved_body_state_id.is_some()
-            && commits_state(scopes, scope, own, scope_histories)
-        {
+        if by_state && commits_state(scopes, scope, own, scope_histories) {
             let linked = links
                 .get_or_init(|| LastBodyLinks::new(histories))
                 .select_in(history, operand, &recipes)

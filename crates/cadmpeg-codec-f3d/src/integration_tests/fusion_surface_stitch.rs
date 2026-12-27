@@ -84,15 +84,15 @@ fn a_stitch_of_surfaces_in_two_components_leaves_one_body() {
     let streams = selected
         .iter()
         .map(|body| crate::history::brep_source::entity_brep_source(body).unwrap())
-        .collect::<Vec<_>>();
+        .collect::<BTreeSet<_>>();
     assert_eq!(selected.len(), 2);
-    assert_eq!(BTreeSet::from_iter(streams), consumed);
+    assert_eq!(streams, consumed);
     let inputs = rows(&ir["design"]["features"])
         .iter()
         .filter(|maker| maker["name"] == "Extrude1")
         .flat_map(|maker| bodies_after(&ir, maker))
         .collect::<BTreeSet<_>>();
-    assert_eq!(BTreeSet::from_iter(selected.iter().cloned()), inputs);
+    assert_eq!(selected.into_iter().collect::<BTreeSet<_>>(), inputs);
     for code in [
         "design.consumed-body-end-assumed",
         "history.state-body-consumer-unresolved",
