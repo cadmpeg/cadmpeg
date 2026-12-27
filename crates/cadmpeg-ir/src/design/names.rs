@@ -121,11 +121,14 @@ impl JsonSchema for CodecName {
     }
 
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        // Unicode White_Space matches char::is_whitespace; ECMAScript \s does not.
+        let pattern = format!(
+            r"^[a-z0-9]+:[\s\S]*[^{}]",
+            cadmpeg_core::text::UNICODE_WHITESPACE_CLASS
+        );
         schemars::json_schema!({
             "description": "A codec id, `:`, and a name that holds a character that is not white space.",
             "type": "string",
-            "pattern": r"^[a-z0-9]+:[\s\S]*[^\u0009-\u000d\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]"
+            "pattern": pattern
         })
     }
 }

@@ -7,6 +7,9 @@ pub mod carrier;
 pub mod sab;
 
 #[cfg(test)]
+pub(crate) mod variable_blend;
+
+#[cfg(test)]
 use crate::stream_error::{StreamError, StreamFailure};
 #[cfg(test)]
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
