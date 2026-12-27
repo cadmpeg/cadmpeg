@@ -319,18 +319,35 @@ fn scan_zip_ignores_a_fake_end_record_inside_a_comment() {
 
 #[test]
 fn scan_zip_rejects_two_valid_directories() {
-    use crate::layout::end_record;
-    use cadmpeg_test_support::bytes::put_u16;
+    use crate::layout::{central_header, end_record};
+    use cadmpeg_test_support::bytes::{put_u16, put_u32};
     use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
     let mut source = archive(&[RawEntry::stored("listing", b"feature rows")]);
     let end = source.len() - end_record::LEN;
-    let trailing = source[end..].to_vec();
+    let cd_start = usize::try_from(
+        View::u32_le_at(&source[end..], end_record::DIRECTORY_POSITION).expect("cd pos"),
+    )
+    .expect("cd pos fits");
+    let cd_size = View::u32_le_at(&source[end..], end_record::DIRECTORY_SIZE).expect("cd size");
+    let mut inner = vec![0_u8; end_record::LEN];
+    inner[..4].copy_from_slice(b"PK\x05\x06");
     put_u16(
-        &mut source,
-        end + end_record::COMMENT_LENGTH,
+        &mut inner,
+        end_record::COMMENT_LENGTH,
         u16::try_from(end_record::LEN).expect("comment len"),
     );
-    source.extend_from_slice(&trailing);
+    put_u16(
+        &mut source,
+        cd_start + central_header::COMMENT_LENGTH,
+        u16::try_from(inner.len()).expect("comment len"),
+    );
+    source.splice(end..end, inner);
+    let new_end = end + end_record::LEN;
+    put_u32(
+        &mut source,
+        new_end + end_record::DIRECTORY_SIZE,
+        cd_size + u32::try_from(end_record::LEN).expect("inner len"),
+    );
     let clock = ManualClock::default();
     let budget = ScanBudget::new(ScanLimits::default(), &clock);
     assert!(matches!(

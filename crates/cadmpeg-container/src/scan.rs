@@ -13,7 +13,7 @@ use crate::archive::locate::{
     FOOTER_WINDOW,
 };
 use crate::archive::records::{CentralHeader, LocalHeader, MemberExtent};
-use crate::layout::{central_header, local_header};
+use crate::layout::{central_header, end_record, local_header, zip64_locator};
 use crate::ZipCompression;
 
 /// ZIP directory entry available to a feature-list selector.
@@ -39,13 +39,15 @@ fn malformed(what: &str) -> StopReason {
 struct ScanBytes<'a, 'b> {
     reader: ScanReader<'a, 'b>,
     budget: &'b ScanBudget<'b>,
+    window: &'a [u8],
     start: usize,
     length: u64,
-    tail: Option<(u64, &'a [u8])>,
+    tail_start: u64,
 }
 
 impl<'a, 'b> ScanBytes<'a, 'b> {
     fn new(source: View<'a>, budget: &'b ScanBudget<'b>, physical: bool) -> Self {
+        let length = u64_from_index(source.window().len());
         Self {
             reader: if physical {
                 ScanReader::source(source, budget)
@@ -53,9 +55,10 @@ impl<'a, 'b> ScanBytes<'a, 'b> {
                 ScanReader::retained(source, budget)
             },
             budget,
+            window: source.window(),
             start: source.start(),
-            length: u64_from_index(source.window().len()),
-            tail: None,
+            length,
+            tail_start: length,
         }
     }
 
@@ -68,11 +71,26 @@ impl<'a, 'b> ScanBytes<'a, 'b> {
         Ok(self.reader.take(length)?.window())
     }
 
-    /// The last `length` bytes, or all of a shorter ZIP, and their offset.
+    fn extend_tail(&mut self, new_start: u64) -> Result<(u64, &'a [u8]), StopReason> {
+        let new_start = new_start.min(self.length);
+        if new_start < self.tail_start {
+            let need = usize::try_from(self.tail_start - new_start)
+                .map_err(|_| StopReason::SourceBytes)?;
+            self.take(new_start, need)?;
+            self.tail_start = new_start;
+        }
+        Ok(self.tail_slice())
+    }
+
+    fn tail_slice(&self) -> (u64, &'a [u8]) {
+        let offset = usize::try_from(self.tail_start).unwrap_or(self.window.len());
+        (self.tail_start, self.window.get(offset..).unwrap_or(&[]))
+    }
+
+    /// The last `length` bytes, or all of a shorter ZIP, charging only unread bytes.
     fn tail(&mut self, length: usize) -> Result<(u64, &'a [u8]), StopReason> {
         let length = usize::try_from(self.length).map_or(length, |whole| whole.min(length));
-        let start = self.length - u64_from_index(length);
-        Ok((start, self.take(start, length)?))
+        self.extend_tail(self.length - u64_from_index(length))
     }
 }
 
@@ -80,19 +98,22 @@ impl ZipBytes for ScanBytes<'_, '_> {
     type Error = StopReason;
 
     fn read(&mut self, start: u64, length: usize) -> Result<Cow<'_, [u8]>, StopReason> {
-        if let Some((tail_start, tail)) = self.tail {
-            if let Some(offset) = start
-                .checked_sub(tail_start)
-                .and_then(|offset| usize::try_from(offset).ok())
-            {
-                if let Some(slice) = offset
-                    .checked_add(length)
-                    .and_then(|end| tail.get(offset..end))
-                {
-                    self.budget.check()?;
-                    return Ok(Cow::Borrowed(slice));
-                }
-            }
+        let end = start
+            .checked_add(u64_from_index(length))
+            .ok_or(StopReason::SourceBytes)?;
+        if end >= self.tail_start
+            && start <= self.length
+            && self.tail_start.saturating_sub(start) <= u64_from_index(FOOTER_WINDOW)
+        {
+            let (tail_start, tail) = self.extend_tail(start)?;
+            let offset =
+                usize::try_from(start - tail_start).map_err(|_| StopReason::SourceBytes)?;
+            let slice = offset
+                .checked_add(length)
+                .and_then(|stop| tail.get(offset..stop))
+                .ok_or(StopReason::SourceBytes)?;
+            self.budget.check()?;
+            return Ok(Cow::Borrowed(slice));
         }
         self.take(start, length).map(Cow::Borrowed)
     }
@@ -105,7 +126,10 @@ struct Directory {
 }
 
 /// ZIP reader whose directory and selected payloads share the scan meter.
-/// Does not perform local-header recovery; damaged directories are refused.
+/// Reads the exact-EOF end record first and widens to `FOOTER_WINDOW` only when
+/// no valid directory stands there; ambiguity checks use already-read tail bytes
+/// so member payloads remain unread. Does not perform local-header recovery;
+/// damaged directories are refused.
 pub struct ScanZip<'a, 'b> {
     bytes: ScanBytes<'a, 'b>,
     budget: &'b ScanBudget<'b>,
@@ -121,21 +145,53 @@ impl<'a, 'b> ScanZip<'a, 'b> {
     ) -> Result<Self, StopReason> {
         budget.check()?;
         let mut bytes = ScanBytes::new(source, budget, physical);
-        let (tail_start, tail) = bytes.tail(FOOTER_WINDOW)?;
-        bytes.tail = Some((tail_start, tail));
-        let (ends, mut records) = candidates(tail, tail_start);
-        let directory = sole(&ends, |end| {
-            let directory = match end.claim(&mut bytes, &mut records)? {
-                Some(claim) => Directory::read(&mut bytes, budget, &claim),
-                None => Err(malformed("ZIP64 end record")),
-            };
-            match directory {
-                Err(reason @ (StopReason::Malformed(_) | StopReason::Truncated(_))) => {
-                    Ok(Err(reason))
+        let (eof_start, eof_tail) = bytes.tail(end_record::LEN)?;
+        let (mut ends, mut records) = if eof_tail.starts_with(b"PK\x05\x06") {
+            let (start, tail) = bytes.tail(zip64_locator::LEN + end_record::LEN)?;
+            candidates(tail, start)
+        } else {
+            candidates(eof_tail, eof_start)
+        };
+        ends.retain(|end| end.end + u64_from_index(end_record::LEN) == bytes.length);
+        let mut directory = if ends.is_empty() {
+            Sole::Absent(None)
+        } else {
+            Self::read_candidates(&mut bytes, budget, &ends, &mut records)?
+        };
+        if let Sole::Absent(eof_reason) = directory {
+            directory = if bytes.tail_start > 0 {
+                let (tail_start, tail) = bytes.tail(FOOTER_WINDOW)?;
+                (ends, records) = candidates(tail, tail_start);
+                ends.retain(|end| end.end + u64_from_index(end_record::LEN) != bytes.length);
+                match Self::read_candidates(&mut bytes, budget, &ends, &mut records)? {
+                    Sole::Absent(None) => Sole::Absent(eof_reason),
+                    other => other,
                 }
-                directory => directory.map(Ok),
+            } else {
+                Sole::Absent(eof_reason)
+            };
+        } else if matches!(directory, Sole::One(_)) {
+            let (tail_start, tail) = bytes.tail_slice();
+            let (all_ends, mut all_records) = candidates(tail, tail_start);
+            for other in all_ends {
+                if other.end + u64_from_index(end_record::LEN) == bytes.length {
+                    continue;
+                }
+                match other.claim(&mut bytes, &mut all_records) {
+                    Ok(Some(claim)) => match Directory::read(&mut bytes, budget, &claim) {
+                        Ok(_) => return Err(malformed("two ZIP directories")),
+                        Err(reason @ (StopReason::Cancelled | StopReason::ElapsedTime)) => {
+                            return Err(reason);
+                        }
+                        Err(_) => {}
+                    },
+                    Err(reason @ (StopReason::Cancelled | StopReason::ElapsedTime)) => {
+                        return Err(reason);
+                    }
+                    Ok(None) | Err(_) => {}
+                }
             }
-        })?;
+        }
         match directory {
             Sole::One(directory) => Ok(Self {
                 bytes,
@@ -147,6 +203,26 @@ impl<'a, 'b> ScanZip<'a, 'b> {
             }
             Sole::Ambiguous => Err(malformed("two ZIP directories")),
         }
+    }
+
+    fn read_candidates(
+        bytes: &mut ScanBytes<'a, 'b>,
+        budget: &'b ScanBudget<'b>,
+        ends: &[crate::archive::locate::Candidate],
+        records: &mut crate::archive::locate::Zip64Records,
+    ) -> Result<Sole<Directory, StopReason>, StopReason> {
+        sole(ends, |end| {
+            let directory = match end.claim(bytes, records)? {
+                Some(claim) => Directory::read(bytes, budget, &claim),
+                None => Err(malformed("ZIP64 end record")),
+            };
+            match directory {
+                Err(reason @ (StopReason::Malformed(_) | StopReason::Truncated(_))) => {
+                    Ok(Err(reason))
+                }
+                directory => directory.map(Ok),
+            }
+        })
     }
 
     /// Lists directory entries in source order.
