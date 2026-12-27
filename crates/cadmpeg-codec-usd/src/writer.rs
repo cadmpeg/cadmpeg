@@ -420,10 +420,7 @@ fn root_prim(ir: &CadIr) -> Option<Occurrence> {
         })?;
     let id = OccurrenceId::mint(format!("{}:root-prim", definition.id.as_str())).ok()?;
     let mut occurrence = Occurrence::new(id, definition.id.clone(), None);
-    occurrence.name = definition
-        .label
-        .clone()
-        .or_else(|| definition.source_name.clone());
+    occurrence.name = definition.name().map(str::to_owned);
     Some(occurrence)
 }
 

@@ -167,12 +167,9 @@ impl Design {
             if current.is_none() && *kind == OrderedKind::Body {
                 continue;
             }
-            let tip = match current.map(|current| &scope.current[current].at) {
-                Some(Position::After(Member::Feature(feature))) => {
-                    members.iter().position(|member| member == feature)
-                }
-                _ => None,
-            };
+            let tip = current
+                .and_then(|current| scope.current[current].at.feature())
+                .and_then(|feature| members.iter().position(|member| member == feature));
             for (index, member) in members.iter().enumerate() {
                 member_of.insert(member.clone(), (bodies.len(), index));
             }
@@ -420,9 +417,7 @@ pub(crate) fn state(
                     &current.bodies,
                 )?))
             };
-            let mut base = if current
-                .is_some_and(|current| matches!(current.at, Position::After(Member::Feature(_))))
-            {
+            let mut base = if current.is_some_and(|current| current.at.feature().is_some()) {
                 None
             } else {
                 current_base()?

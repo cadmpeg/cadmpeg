@@ -53,7 +53,7 @@ cadmpeg_core::named_optional_field!(deserialize_trigger_feature, String, "trigge
 
 /// Lenient `export.lowering`: absent lists are empty and unknown keys are ignored.
 #[derive(Default, Deserialize)]
-struct LoweringProbe {
+pub(super) struct LoweringProbe {
     #[serde(default)]
     features: Vec<FeatureProbe>,
     #[serde(default)]

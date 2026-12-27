@@ -608,14 +608,14 @@ pub(super) fn identity_state(
     scope: &ProductDefinitionId,
     configuration: Option<&ConfigurationId>,
     position: &Position,
+    limits: &ResourceLimits,
 ) -> Option<ResolvedState> {
     let evaluation = ir.design.evaluations.iter().find(|e| {
         &e.scope == scope
             && e.configuration.as_ref() == configuration
             && e.of == Evaluated::State(position.clone())
     })?;
-    ir.resolved_evaluation_state(&evaluation.id, &ResourceLimits::default())
-        .ok()
+    ir.resolved_evaluation_state(&evaluation.id, limits).ok()
 }
 
 #[cfg(test)]

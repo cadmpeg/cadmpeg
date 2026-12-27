@@ -68,13 +68,14 @@ use crate::brep::topology::intcurve_recovery::{
     RecoveredCurve,
 };
 use crate::brep::{
-    count_kind, ApproximatedProceduralCurveEdge, AsmBrep, Carriers, FastMap, ProceduralCurveSource,
-    Stats, UnboundedFace, UndecodedProceduralCurveEdge,
+    count_kind, ApproximatedProceduralCurveEdge, AsmBrep, Carriers, ProceduralCurveSource, Stats,
+    UnboundedFace, UndecodedProceduralCurveEdge,
 };
+use crate::fast_hash::FastMap;
 use crate::nurbs;
-use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::nurbs::toks::SubtypeTable;
 use crate::sab::{Record, Token};
+use crate::units::{millimetres, LEN_TO_MM};
 
 // ---------------------------------------------------------------------------
 // Subphase 1: Point, Vertex, Surface, RawPcurve
@@ -1922,7 +1923,7 @@ pub(super) fn compute_pcurve_restate(
     ctx: &DecodeContext<'_>,
     raw_pcurve: &Arc<Pcurve>,
     referencing_coedges: &[(i64, &CoedgeUnitResult)],
-    resabs: Option<f64>,
+    resabs: Option<PositiveLength>,
     lookups: &impl PcurveRestateLookup,
 ) -> Result<PcurveRestateOutput, CodecError> {
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -1937,7 +1938,7 @@ fn compute_pcurve_restate_inner(
     ctx: &DecodeContext<'_>,
     raw_pcurve: &Arc<Pcurve>,
     referencing_coedges: &[(i64, &CoedgeUnitResult)],
-    resabs: Option<f64>,
+    resabs: Option<PositiveLength>,
     lookups: &impl PcurveRestateLookup,
 ) -> Result<PcurveRestateOutput, CodecError> {
     let empty_trace = ctx
@@ -1966,7 +1967,6 @@ fn compute_pcurve_restate_inner(
         });
     };
     let linear = resabs
-        .and_then(|value| PositiveLength::new(value * 10.0))
         .filter(|linear| linear.get() > COINCIDENCE_TOLERANCE)
         .unwrap_or(floor);
 

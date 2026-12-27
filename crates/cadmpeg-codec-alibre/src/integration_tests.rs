@@ -1053,6 +1053,26 @@ fn a_header_tolerance_that_is_not_positive_is_charged_and_left_at_its_default() 
 }
 
 #[test]
+fn unreadable_sab_header_product_fields_charge_metadata_loss() {
+    let unresolved = AlibreLossCode::HeaderMetadataUnresolved.kind();
+    assert!(!loss_kinds(&decode(BOX)).contains(&unresolved));
+    let mut cursor = 31; // ACIS BinaryFile fixed words; docs/layouts/asm.toml.
+    for field in 0..3 {
+        let mut field_len = 0usize;
+        let patched = with_sab(BOX, |stream| {
+            assert_eq!(stream[cursor], 0x07, "string tag for field {field}");
+            field_len = usize::from(stream[cursor + 1]);
+            assert!(field_len > 0, "non-empty product field {field}");
+            stream[cursor + 2] = 0xff;
+        });
+        let result = decode(&patched);
+        assert!(result.report().geometry_transferred());
+        assert!(loss_kinds(&result).contains(&unresolved), "field {field}");
+        cursor += 2 + field_len;
+    }
+}
+
+#[test]
 fn a_stream_whose_geometry_classes_are_unknown_decodes_no_carriers() {
     let patched = with_sab(BOX, |stream| {
         for name in ["face", "plane", "point"] {

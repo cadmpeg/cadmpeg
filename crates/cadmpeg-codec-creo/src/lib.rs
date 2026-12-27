@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read-only decoder for PTC Creo Parametric and Pro/ENGINEER `.prt` files
-//! stored in the PSB container (`#UGC:1` and `#UGC:2`).
+//! Read-only decoder for PTC Creo Parametric and Pro/ENGINEER `.prt`, `.asm`,
+//! and `.drw` files stored in the PSB container (`#UGC:1` and `#UGC:2`).
 //!
 //! [`CreoCodec`] implements [`cadmpeg_ir::codec::Codec`]: it detects the UGC
-//! signature (distinguishing Creo `.prt` files from Siemens NX `.prt` files),
-//! enumerates named sections, and decodes supported geometry, topology,
-//! sketches, and design records into [`cadmpeg_ir::document::CadIr`].
+//! signature (distinguishing Creo `.prt` files from Siemens NX `.prt` files
+//! and Creo `.asm` files from Solid Edge `.asm` files), enumerates named
+//! sections, and decodes supported geometry, topology, sketches, assembly
+//! structures, drawing sheet metadata, and design records into
+//! [`cadmpeg_ir::document::CadIr`].
 //!
 //! <!-- generated: capability creo -->
 //! Support: L1 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#creo-parametric-prt)).
@@ -59,6 +61,7 @@ mod datum;
 mod decode;
 mod dialect;
 mod double_xar;
+mod drawing;
 mod feature;
 mod general_tolerance;
 mod identity;
@@ -101,7 +104,7 @@ fn capture_refusal<T>(
     result.map_err(|error| *refusal = Some(error)).ok()
 }
 
-/// Codec for Creo Parametric and Pro/ENGINEER PSB `.prt` files.
+/// Codec for Creo Parametric and Pro/ENGINEER PSB `.prt`, `.asm`, and `.drw` files.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CreoCodec;
 
@@ -115,7 +118,8 @@ impl CodecBackend for CreoCodec {
     ) -> Result<Confidence, cadmpeg_core::CodecError> {
         let prefix = prefix.window();
         // UGC signatures identify the Creo/Pro-E PSB container and
-        // distinguish it from a Siemens NX `.prt` sharing the extension.
+        // distinguish it from a Siemens NX `.prt` or Solid Edge `.asm`
+        // sharing the extension.
         if container::looks_like_creo(prefix) {
             Ok(Confidence::High)
         } else {

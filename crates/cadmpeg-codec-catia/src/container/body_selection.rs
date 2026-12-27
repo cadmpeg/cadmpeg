@@ -4,7 +4,7 @@
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 
-use super::{reconstruct_logical_stream, ContainerScan, Descriptor};
+use super::{ContainerScan, Descriptor};
 use crate::layout::visible_body_list_prefix as prefix;
 use crate::wire::records::SourceExtent;
 
@@ -74,42 +74,32 @@ pub(crate) fn shown(
     else {
         return Ok(None);
     };
-    slots(
-        ctx,
-        &reconstruct_logical_stream(&scan.data, selection, directory.inner),
-    )
+    let Some(extents) = selection.logical_extents(directory.inner, scan.data.len()) else {
+        return Ok(None);
+    };
+    let bytes = extents.read(ctx, &scan.data, "CATIA visible body list")?;
+    slots(ctx, &bytes)
 }
 
 pub(crate) fn bind(
     scan: &ContainerScan<'_>,
     sources: &[Vec<SourceExtent>],
     allocation_ends: Option<Vec<usize>>,
-) -> Result<Option<BodySelection>, CodecError> {
-    let (Some(allocation_ends), Some(geometry)) = (allocation_ends, declared(scan, "CGMGeom"))
-    else {
-        return Ok(None);
-    };
-    let mut extents = Vec::new();
-    for extent in &geometry.extents {
-        let start = usize::try_from(extent.phys_off)
-            .map_err(|_| CodecError::malformed("CATIA geometry extent exceeds usize"))?;
-        let length = usize::try_from(extent.phys_len)
-            .map_err(|_| CodecError::malformed("CATIA geometry length exceeds usize"))?;
-        let Some(end) = start.checked_add(length) else {
-            return Ok(None);
-        };
-        let Some(extent) = SourceExtent::within(&scan.data, start, end) else {
-            return Ok(None);
-        };
-        extents.push(extent);
-    }
-    let Some(source) = sources.iter().position(|source| source == &extents) else {
-        return Ok(None);
-    };
-    Ok(Some(BodySelection {
+) -> Option<BodySelection> {
+    let allocation_ends = allocation_ends?;
+    let extents = declared(scan, "CGMGeom")?
+        .extents
+        .iter()
+        .map(|extent| {
+            let range = extent.range(0)?;
+            SourceExtent::within(&scan.data, range.start, range.end)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let source = sources.iter().position(|source| source == &extents)?;
+    Some(BodySelection {
         source,
         allocation_ends,
-    }))
+    })
 }
 
 #[cfg(test)]
