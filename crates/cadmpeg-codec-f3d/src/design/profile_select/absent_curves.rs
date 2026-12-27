@@ -775,7 +775,7 @@ pub(super) fn from_rings(
     let profile = later_curves::profile(
         &stored,
         &held,
-        selection.curve_identities,
+        selection.paths.curve_identities,
         ScopedExtrudeProfileResolution {
             profile_work: &work,
             ..resolution
