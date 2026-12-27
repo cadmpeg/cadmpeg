@@ -30,7 +30,7 @@ type WholeCurve = (SketchEntityId, f64);
 pub(super) struct RingNames {
     named: Vec<(SketchEntityId, PlanarSegment)>,
     omitted: FastSet<SketchEntityId>,
-    /// The curves of each stored hole ring that no exterior ring repeats.
+    /// The curves of each stored hole ring in which no exterior ring picks a part.
     holes: Vec<Vec<WholeCurve>>,
     /// How much of a curve the rings name with the picked area on its left and
     /// on its right.
@@ -115,7 +115,7 @@ impl RingNames {
             .into_iter()
             .filter_map(|(name, shares)| Some((whole_curve(name)?.0, shares)))
             .collect();
-        let holes = hole_rings(&stored)
+        let holes = hole_rings(&stored, |name| whole_curve(name).is_some())
             .into_iter()
             .filter_map(|ring| ring.into_iter().map(whole_curve).collect())
             .collect();
@@ -227,9 +227,13 @@ fn named_shares(regions: &[StoredRegion]) -> BTreeMap<(u64, u64), [f64; 2]> {
     shares
 }
 
-/// The curves of each hole ring around the picked area. A ring that is also an
-/// exterior ring bounds a picked region and is left out.
-fn hole_rings(regions: &[StoredRegion]) -> Vec<BTreeSet<(u64, u64)>> {
+/// The curves of each hole ring around the picked area. An exterior ring that
+/// has a curve of the hole ring, and beside its curves only ones that the Sketch
+/// no longer holds, bounds a picked part of the hole. That hole ring is left out.
+fn hole_rings(
+    regions: &[StoredRegion],
+    is_held: impl Fn((u64, u64)) -> bool,
+) -> Vec<BTreeSet<(u64, u64)>> {
     let curves = |ring: &Loop| {
         let names = ring.entries.iter().map(Entry::identity);
         names.collect::<BTreeSet<_>>()
@@ -240,12 +244,20 @@ fn hole_rings(regions: &[StoredRegion]) -> Vec<BTreeSet<(u64, u64)>> {
         .filter(|ring| ring.outer)
         .map(curves)
         .collect::<Vec<_>>();
+    let is_picked = |hole: &BTreeSet<(u64, u64)>| {
+        exteriors.iter().any(|ring| {
+            !ring.is_disjoint(hole)
+                && ring
+                    .iter()
+                    .all(|name| hole.contains(name) || !is_held(*name))
+        })
+    };
     regions
         .iter()
         .flat_map(|region| &region.first)
         .filter(|ring| !ring.outer)
         .map(curves)
-        .filter(|ring| !ring.is_empty() && !exteriors.contains(ring))
+        .filter(|ring| !ring.is_empty() && !is_picked(ring))
         .collect()
 }
 
