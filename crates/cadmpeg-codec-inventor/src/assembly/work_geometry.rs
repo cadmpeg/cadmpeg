@@ -13,7 +13,7 @@
 //! identity values, are the origin items; the rest are user items. Participants
 //! after the end marker are below it.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -72,7 +72,7 @@ pub(crate) fn nodes(
             .or_default()
             .push(root.record_ordinal);
     }
-    let mut datum_counts: HashMap<&str, usize> = HashMap::new();
+    let mut datum_counts: BTreeMap<&str, usize> = BTreeMap::new();
     for token in planes
         .keys()
         .chain(axes.keys())
@@ -188,6 +188,13 @@ pub(crate) fn nodes(
                 shown: None,
                 kind,
             });
+        }
+    }
+    for (token, count) in datum_counts {
+        if count != 0 && !walked.contains(token) {
+            losses.push(InventorLossCode::DesignRecordsNotStated.note(format!(
+                "{count} assembly work-geometry record(s) in segment {token} remain native because the segment has no browser root."
+            )));
         }
     }
     Ok(nodes)
@@ -401,5 +408,23 @@ mod tests {
         for node in &nodes[..7] {
             assert_eq!(node.holder, WorkGeometryHolder::OriginFolder);
         }
+    }
+
+    #[test]
+    fn segment_without_browser_root_reports_loss() {
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
+        let mut design = inventory();
+        design.roots.clear();
+        let mut losses = Vec::new();
+        let nodes = nodes(&ctx, &design, &mut losses).expect("datum nodes");
+        assert!(nodes.is_empty());
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            InventorLossCode::DesignRecordsNotStated.kind()
+        );
+        assert!(losses[0].message.contains("no browser root"));
     }
 }

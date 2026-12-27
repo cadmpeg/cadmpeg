@@ -1323,20 +1323,15 @@ fn frame_value(
     y_axis: [f64; 3],
     z_axis: [f64; 3],
 ) -> Result<FrameValue, String> {
-    let origin = FinitePoint3::new(point_mm(&origin))
-        .ok_or_else(|| "the frame origin is not finite".to_owned())?;
+    let origin = finite_point_mm(origin, "frame origin")?;
     if !orthonormal(x_axis, y_axis, z_axis) {
         return Err("the frame axes are not a right-handed orthonormal frame".to_owned());
     }
-    let axis = |vector: [f64; 3]| {
-        UnitVector3::normalized(Vector3::new(vector[0], vector[1], vector[2]))
-            .ok_or_else(|| "the frame axis is zero or not finite".to_owned())
-    };
     Ok(FrameValue {
         origin,
-        x_axis: axis(x_axis)?,
-        y_axis: axis(y_axis)?,
-        z_axis: axis(z_axis)?,
+        x_axis: unit_vector(x_axis, "frame axis")?,
+        y_axis: unit_vector(y_axis, "frame axis")?,
+        z_axis: unit_vector(z_axis, "frame axis")?,
     })
 }
 

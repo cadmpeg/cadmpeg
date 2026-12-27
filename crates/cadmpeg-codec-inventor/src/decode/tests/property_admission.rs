@@ -134,7 +134,7 @@ fn preview_with_unknown_image_type_reports_loss() {
 }
 
 #[test]
-fn conflicting_model_information_unit_codes_are_withheld_and_reported() {
+fn conflicting_model_information_unit_codes_keep_the_first_and_report_loss() {
     let model_info =
         known_property_set_fmtid("_Private Model Information").expect("model information fmtid");
     let unit_section = |code: i64| PropertySection {
@@ -177,13 +177,10 @@ fn conflicting_model_information_unit_codes_are_withheld_and_reported() {
     )
     .expect("unit conflict decode");
     assert!(
-        decoded
-            .body
-            .losses
-            .iter()
-            .any(|loss| loss.code
-                == crate::loss::InventorLossCode::ParameterDisplayUnitConflict.kind()),
-        "expected ParameterDisplayUnitConflict loss, got: {:#?}",
+        decoded.body.losses.iter().any(|loss| loss.code
+            == crate::loss::InventorLossCode::ParameterDisplayUnitConflict.kind()
+            && loss.message.contains("kept the first")),
+        "expected ParameterDisplayUnitConflict loss keeping first code, got: {:#?}",
         decoded.body.losses
     );
 }

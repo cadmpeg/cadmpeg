@@ -402,32 +402,64 @@ pub(super) fn generated_name(
     })
 }
 
+struct EdgeNameLabels {
+    label: &'static str,
+    leading: &'static str,
+    flag: &'static str,
+    near_count: &'static str,
+    near_context: &'static str,
+    near_key: &'static str,
+    near_role: &'static str,
+}
+
+const EDGE_NAME_LABELS: EdgeNameLabels = EdgeNameLabels {
+    label: "edge-name",
+    leading: "edge-name leading pairs",
+    flag: "edge-name flag",
+    near_count: "edge-name near count",
+    near_context: "edge-name near context",
+    near_key: "edge-name near key",
+    near_role: "edge-name near role",
+};
+
+const EDGE_SKETCH_NAME_LABELS: EdgeNameLabels = EdgeNameLabels {
+    label: "edge-sketch-name",
+    leading: "edge-sketch-name leading pairs",
+    flag: "edge-sketch-name flag",
+    near_count: "edge-sketch-name near count",
+    near_context: "edge-sketch-name near context",
+    near_key: "edge-sketch-name near key",
+    near_role: "edge-sketch-name near role",
+};
+
 fn edge_name_prefix<'a>(
     payload: View<'a>,
-    label: &str,
+    labels: &EdgeNameLabels,
 ) -> Result<(Cursor<'a>, Vec<(i64, i64)>), CodecError> {
     let mut cursor = Cursor::new(payload);
     name_prefix(&mut cursor, EDGE_FORM)?;
-    cursor.u32_array::<4>("edge-name leading pairs")?;
-    cursor.u8("edge-name flag")?;
+    cursor.u32_array::<4>(labels.leading)?;
+    cursor.u8(labels.flag)?;
     let makers = pair_list(&mut cursor)?;
-    let near = usize::try_from(cursor.u32("edge-name near count")?)
-        .map_err(|_| CodecError::malformed(format!("Inventor {label} near count is too large")))?;
+    let near = usize::try_from(cursor.u32(labels.near_count)?).map_err(|_| {
+        CodecError::malformed(format!("Inventor {} near count is too large", labels.label))
+    })?;
     if near > cursor.remaining() / 9 {
         return Err(CodecError::malformed(format!(
-            "Inventor {label} near count exceeds the record"
+            "Inventor {} near count exceeds the record",
+            labels.label
         )));
     }
     for _ in 0..near {
-        cursor.reference("edge-name near context")?;
-        cursor.u32("edge-name near key")?;
-        cursor.u8("edge-name near role")?;
+        cursor.reference(labels.near_context)?;
+        cursor.u32(labels.near_key)?;
+        cursor.u8(labels.near_role)?;
     }
     Ok((cursor, makers))
 }
 
 pub(super) fn edge_name(payload: View<'_>) -> Result<Option<[u32; 2]>, CodecError> {
-    let (mut cursor, _) = edge_name_prefix(payload, "edge-name")?;
+    let (mut cursor, _) = edge_name_prefix(payload, &EDGE_NAME_LABELS)?;
     if cursor.u32("edge-name face count")? != 2 {
         return Ok(None);
     }
@@ -462,7 +494,7 @@ impl EdgeSketchName {
 }
 
 pub(super) fn edge_sketch_name(payload: View<'_>) -> Result<EdgeSketchName, CodecError> {
-    let (mut cursor, makers) = edge_name_prefix(payload, "edge-sketch-name")?;
+    let (mut cursor, makers) = edge_name_prefix(payload, &EDGE_SKETCH_NAME_LABELS)?;
     pair_list(&mut cursor)?;
     cursor.reference("edge-sketch-name context")?;
     cursor.u32("edge-sketch-name word")?;

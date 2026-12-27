@@ -188,16 +188,22 @@ fn decode_container<'a>(
                                 _ => None,
                             };
                             match (property.id, code) {
-                                (8, Some(code)) => observe_unit_code(
-                                    &mut length_unit_code,
-                                    &mut length_unit_conflict,
-                                    code,
-                                ),
-                                (9, Some(code)) => observe_unit_code(
-                                    &mut angle_unit_code,
-                                    &mut angle_unit_conflict,
-                                    code,
-                                ),
+                                (8, Some(code)) => {
+                                    length_unit_conflict |= observe_first(
+                                        &mut length_unit_code,
+                                        length_unit_conflict,
+                                        code,
+                                        |value| value,
+                                    );
+                                }
+                                (9, Some(code)) => {
+                                    angle_unit_conflict |= observe_first(
+                                        &mut angle_unit_code,
+                                        angle_unit_conflict,
+                                        code,
+                                        |value| value,
+                                    );
+                                }
                                 _ => {}
                             }
                         }
@@ -1724,7 +1730,7 @@ fn decode_container<'a>(
         if length_unit_conflict || angle_unit_conflict {
             losses.push(
                 InventorLossCode::ParameterDisplayUnitConflict.note(
-                    "Conflicting _Private Model Information display unit codes were withheld.",
+                    "Conflicting _Private Model Information display unit codes were found; kept the first stated code.",
                 ),
             );
         }
@@ -3463,17 +3469,26 @@ fn apply_kernel_header(
     );
 }
 
-fn observe_unit_code(slot: &mut Option<i64>, conflict: &mut bool, code: i64) {
-    if *conflict {
-        return;
+/// Keeps the first stated value; returns `true` only on the first disagreement.
+fn observe_first<T, U>(
+    slot: &mut Option<T>,
+    already_conflicted: bool,
+    value: U,
+    to_owned: impl FnOnce(U) -> T,
+) -> bool
+where
+    T: PartialEq<U>,
+{
+    if already_conflicted {
+        return false;
     }
-    match *slot {
-        Some(existing) if existing != code => {
-            *slot = None;
-            *conflict = true;
+    match slot {
+        Some(existing) if existing == &value => false,
+        Some(_) => true,
+        None => {
+            *slot = Some(to_owned(value));
+            false
         }
-        Some(_) => {}
-        None => *slot = Some(code),
     }
 }
 
@@ -3636,13 +3651,11 @@ impl MetadataProjection {
                 return;
             }
         };
-        observe_unique(
-            slot,
-            &mut self.conflicts,
-            conflict,
-            text,
-            &mut self.unmapped,
-        );
+        let already_conflicted = (self.conflicts & conflict) != 0;
+        if observe_first(slot, already_conflicted, text, str::to_owned) {
+            self.conflicts |= conflict;
+            self.unmapped += 1;
+        }
     }
 
     fn observe_named(
@@ -3693,27 +3706,6 @@ fn is_section_parameter(property_id: u32) -> bool {
 
 fn is_control_identifier(fmtid: &[u8; 16], property_id: u32) -> bool {
     fmtid == &FMTID_DESIGN_TRACKING_CONTROL && matches!(property_id, 18 | 21)
-}
-
-fn observe_unique(
-    slot: &mut Option<String>,
-    conflicts: &mut u8,
-    bit: u8,
-    value: &str,
-    unmapped: &mut usize,
-) {
-    if (*conflicts & bit) != 0 {
-        return;
-    }
-    match slot {
-        Some(existing) if existing == value => {}
-        Some(_) => {
-            *slot = None;
-            *conflicts |= bit;
-            *unmapped += 1;
-        }
-        None => *slot = Some(value.to_owned()),
-    }
 }
 
 fn normalize_property_name(name: &str) -> String {
