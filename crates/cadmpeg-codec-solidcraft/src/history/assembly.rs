@@ -237,6 +237,7 @@ fn relation(record: &Value) -> Option<Relation> {
                 y: Some(make::length(lateral[1])?),
                 z: Some(make::length(number("offset"))?),
                 angle: Some(make::angle(number("angle"))?),
+                ..JointOffset::new()
             },
             limits,
             drives: Vec::new(),
@@ -364,13 +365,7 @@ impl Assembly<'_, '_> {
             }
             let storage = if component_id == 0 {
                 Storage::File {
-                    document: ExternalDocument {
-                        path: None,
-                        document_id: None,
-                        version: None,
-                        stamp: None,
-                        object: None,
-                    },
+                    document: ExternalDocument::new(),
                     source: None,
                 }
             } else {
@@ -380,10 +375,12 @@ impl Assembly<'_, '_> {
             let id = make::product_id(&key);
             if let Some(color) = color {
                 self.ir.model.attributes.push(SourceAttribute {
-                    id: make::attribute_id(&key),
-                    target: AttributeTarget::ProductDefinition(id.clone()).into(),
-                    name: "identification_color_index".to_owned(),
                     values: vec![Some(AttributeValue::Integer(color))],
+                    ..SourceAttribute::new(
+                        make::attribute_id(&key),
+                        AttributeTarget::ProductDefinition(id.clone()).into(),
+                        "identification_color_index".to_owned(),
+                    )
                 });
             }
             self.ir.model.product_definitions.push(ProductDefinition {
@@ -436,16 +433,9 @@ impl Assembly<'_, '_> {
             .unwrap_or_default();
         self.ctx
             .charge_entities(u64_from_index(occurrences.len()), "solidcraft occurrences")?;
-        let mut hidden_by_root = BTreeMap::new();
-        for path in &hidden {
-            if let Some(&root) = path.first() {
-                hidden_by_root
-                    .entry(root)
-                    .or_insert_with(Vec::new)
-                    .push(path);
-            }
-        }
-        let mut placed = BTreeSet::new();
+        // The place of each occurrence in the model, and the component in which
+        // it stands and that it places.
+        let mut placed = BTreeMap::new();
         let mut owner: BTreeMap<u64, Vec<OccurrenceId>> = BTreeMap::new();
         let mut places: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
         let mut nameless = 0_usize;
@@ -475,50 +465,54 @@ impl Assembly<'_, '_> {
                 unplaced += 1;
                 continue;
             };
-            if !placed.insert(occurrence_id) {
+            if placed.contains_key(&occurrence_id) {
                 repeated += 1;
                 continue;
             }
+            placed.insert(
+                occurrence_id,
+                (self.ir.model.occurrences.len(), parent, target),
+            );
             let id = make::occurrence_id(&occurrence_id.to_string());
             let transform = occurrence.get("transform").and_then(matrix_transform);
             if transform.is_none() {
                 unread += 1;
             }
-            let mut visible = None;
-            let mut overrides = Vec::new();
-            for path in hidden_by_root.get(&occurrence_id).into_iter().flatten() {
-                if path.len() == 1 {
-                    visible = Some(false);
-                } else {
-                    overrides.push(NestedOverride {
-                        path: path[1..]
-                            .iter()
-                            .map(|step| make::occurrence_id(&step.to_string()))
-                            .collect(),
-                        transform: None,
-                        suppressed: None,
-                        visible: Some(false),
-                        representation: None,
-                    });
-                }
-            }
             self.ir.model.occurrences.push(Occurrence {
-                id: id.clone(),
-                prototype: make::product_id(&target.to_string()),
-                transform,
-                suppressed: None,
-                visible,
-                excluded_from_bom: None,
-                representation: None,
-                overrides,
                 name: occurrence
                     .get("name")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
-                native_ref: None,
+                ..Occurrence::new(id.clone(), make::product_id(&target.to_string()), transform)
             });
             places.entry(parent).or_default().insert(target);
             owner.entry(parent).or_default().push(id);
+        }
+        let mut lost_paths = 0_usize;
+        for path in &hidden {
+            let steps: Option<Vec<_>> = path.iter().map(|step| placed.get(step)).collect();
+            let Some((&&(root, ..), inner)) = steps
+                .as_deref()
+                .filter(|steps| steps.windows(2).all(|pair| pair[0].2 == pair[1].1))
+                .and_then(<[_]>::split_first)
+            else {
+                lost_paths += 1;
+                continue;
+            };
+            let root = &mut self.ir.model.occurrences[root];
+            if inner.is_empty() {
+                root.visible = Some(false);
+            } else {
+                root.overrides.push(NestedOverride {
+                    visible: Some(false),
+                    ..NestedOverride::new(
+                        path[1..]
+                            .iter()
+                            .map(|step| make::occurrence_id(&step.to_string()))
+                            .collect(),
+                    )
+                });
+            }
         }
         let owners: BTreeMap<_, _> = owner
             .into_iter()
@@ -529,7 +523,15 @@ impl Assembly<'_, '_> {
                 definition.occurrences.clone_from(ids);
             }
         }
-        outcome.unread_occurrences = nameless + unplaced + repeated + unread > 0;
+        outcome.unread_occurrences = nameless + unplaced + repeated + unread + lost_paths > 0;
+        if lost_paths > 0 {
+            outcome
+                .losses
+                .push(SolidcraftLossCode::AssemblyOccurrenceUnplaced.note(format!(
+                    "{lost_paths} hidden occurrences have a path that names no placed \
+                     occurrence, so they are not hidden"
+                )));
+        }
         if nameless > 0 {
             outcome
                 .losses
@@ -647,7 +649,6 @@ impl Assembly<'_, '_> {
                 Alignment::Aligned
             };
             outcome.joints.push(Feature {
-                id: make::feature_id(&format!("joint:{joint_id}")),
                 name: joint
                     .get("name")
                     .and_then(Value::as_str)
@@ -656,23 +657,14 @@ impl Assembly<'_, '_> {
                 suppressed: Some(Dimension::Literal(
                     joint.get("suppressed").and_then(Value::as_bool) == Some(true),
                 )),
-                definition: FeatureDefinition {
-                    operation: FeatureOperation::Joint(Box::new(Joint {
-                        connectors: [a, b],
-                        kind: relation.kind,
+                ..Feature::new(
+                    make::feature_id(&format!("joint:{joint_id}")),
+                    FeatureDefinition::new(FeatureOperation::Joint(Box::new(Joint {
                         alignment: Some(alignment),
                         native_options: relation.coordinates,
-                        source_settings: NativeOptions::new(),
-                    })),
-                    assembly: None,
-                    refine: None,
-                    fuzzy_tolerance: None,
-                },
-                placement: None,
-                component: None,
-                driven_by: None,
-                unstated: None,
-                native_ref: None,
+                        ..Joint::new([a, b], relation.kind)
+                    }))),
+                )
             });
         }
         for occurrence in list(document, "occurrences") {

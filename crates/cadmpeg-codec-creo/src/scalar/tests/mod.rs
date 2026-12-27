@@ -45,7 +45,7 @@ fn inline_explicit_frame_refuses_recursive_depth_before_absent_candidate() {
     let bytes = [0xe4];
     let decode = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
         super::decode_inline_non_plane_local_system_prefix(ctx, &bytes, &ScalarCache::default())
-            .map(std::iter::Iterator::count)
+            .map(|found| found.explicit.len())
     };
     assert_depth_refusal(&bytes, "creo inline explicit frame depth", decode);
 }
@@ -55,7 +55,7 @@ fn inline_origin_refuses_recursive_depth_before_absent_candidate() {
     let bytes = [0x18];
     let decode = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
         super::decode_inline_non_plane_origin_prefix(ctx, &bytes, 0, 0.0, &ScalarCache::default())
-            .map(std::iter::Iterator::count)
+            .map(|origins| origins.readings.len())
     };
     assert_depth_refusal(&bytes, "creo inline origin depth", decode);
 }
@@ -265,22 +265,19 @@ fn compact_frames_carry_a_right_handed_orthonormal_basis() {
 fn a_scalar_body_whose_values_start_past_the_payload_is_refused() {
     let payload = [0x8au8, 0x02, 0x03, 0x10, 0x11, 0x12];
 
-    assert_eq!(
-        admitted_scalar_body(&payload, 2, payload.len() + 1, 1),
-        None
-    );
-    assert_eq!(admitted_scalar_body(&payload, 2, usize::MAX, 1), None);
+    assert_eq!(admitted_scalar_body(&payload, payload.len() + 1, 1), None);
+    assert_eq!(admitted_scalar_body(&payload, usize::MAX, 1), None);
 
     assert_eq!(
-        admitted_scalar_body(&payload, 2, payload.len(), 0),
+        admitted_scalar_body(&payload, payload.len(), 0),
         Some(&payload[payload.len()..])
     );
     assert_eq!(
-        admitted_scalar_body(&payload, 2, payload.len(), POSITIONAL_SLOT_TABLE_WIDTH),
+        admitted_scalar_body(&payload, payload.len(), POSITIONAL_SLOT_TABLE_WIDTH),
         Some(&payload[payload.len()..])
     );
     assert_eq!(
-        admitted_scalar_body(&payload, 2, payload.len(), POSITIONAL_SLOT_TABLE_WIDTH + 1),
+        admitted_scalar_body(&payload, payload.len(), POSITIONAL_SLOT_TABLE_WIDTH + 1),
         None
     );
 }

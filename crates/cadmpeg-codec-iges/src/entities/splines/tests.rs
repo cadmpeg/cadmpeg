@@ -118,7 +118,7 @@ fn decode_uses_global_resolution_for_spline_position_continuity() {
         ("0.001", 1_000.000_999, true),
         ("0.001", 1_000.001_000_000_000_2, false),
         ("0", 1_000.0, true),
-        ("0", 1_000.000_000_000_000_1, false),
+        ("0", 1_000.000_01, false),
     ] {
         let terminal_x = second_start + 1000.0;
         let parameters = type_112_parameters(
@@ -399,5 +399,81 @@ fn coefficient_surface_requires_actual_patches_at_their_declared_grid_positions(
                     IgesLossCode::GeometryNotProjected
                 )));
         }
+    }
+}
+
+fn global_with_resolution(resolution: &str) -> String {
+    format!(
+        "1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,6,308,15,0H,1.0,2,2HMM,1,1.0,15H20260714.000000,{resolution},10000.0,6Hauthor,3Horg,11,0,0H,0H;"
+    )
+}
+
+fn decode_with_resolution(
+    entity_type: i64,
+    fields: impl Iterator<Item = f64>,
+    resolution: &str,
+) -> cadmpeg_ir::codec::DecodeResult {
+    let fields: Vec<String> = fields.map(|value| value.to_string()).collect();
+    decode(
+        crate::test_support::test_owned::owned_test_file_with_global(
+            &[crate::test_support::test_owned::OwnedTestEntity::new(
+                entity_type,
+                0,
+                "SPLINE",
+                "00000000",
+                format!("{};", fields.join(",")),
+            )],
+            global_with_resolution(resolution).as_bytes(),
+        ),
+    )
+}
+
+#[test]
+fn spline_surface_patches_meet_within_the_global_resolution() {
+    for (resolution, first, second, decoded) in [
+        ("0.001", [0.0, 1.0, 0.0, 0.0], 1.000_5, true),
+        ("0.001", [0.0, 1.0, 0.0, 0.0], 1.001_5, false),
+        ("0", [1000.0, 1.0, 0.0, 0.0], 1001.0, true),
+        ("0", [1000.0, 1.0, 0.0, 0.0], 1_001.000_01, false),
+        // 0.1 + 0.2 + 0.3 rounds to the double after 0.6.
+        ("0", [0.0, 0.1, 0.2, 0.3], 0.6, true),
+    ] {
+        let patch = |x: [f64; 4]| {
+            let mut coefficients = [0.0; 48];
+            coefficients[..4].copy_from_slice(&x);
+            coefficients[20] = 1.0;
+            coefficients
+        };
+        let fields = [114.0, 3.0, 1.0, 2.0, 1.0, 0.0, 1.0, 2.0, 0.0, 1.0]
+            .into_iter()
+            .chain(patch(first))
+            .chain([0.0; 48])
+            .chain(patch([second, 1.0, 0.0, 0.0]));
+        let result = decode_with_resolution(114, fields, resolution);
+        assert_eq!(
+            result.ir().geometry.surfaces.len(),
+            usize::from(decoded),
+            "{resolution} {first:?} {second}"
+        );
+    }
+}
+
+#[test]
+fn spline_curve_segments_meet_within_the_rounding_of_their_sum() {
+    for (second, decoded) in [(0.6, true), (0.600_000_01, false)] {
+        let fields = [112.0, 3.0, 0.0, 3.0, 2.0, 0.0, 1.0, 2.0]
+            .into_iter()
+            .chain([0.0, 0.1, 0.2, 0.3])
+            .chain([0.0; 8])
+            .chain([second, 1.0, 0.0, 0.0])
+            .chain([0.0; 8])
+            .chain([second + 1.0, 1.0, 0.0, 0.0])
+            .chain([0.0; 8]);
+        let result = decode_with_resolution(112, fields, "0");
+        assert_eq!(
+            result.ir().geometry.curves.len(),
+            usize::from(decoded),
+            "{second}"
+        );
     }
 }

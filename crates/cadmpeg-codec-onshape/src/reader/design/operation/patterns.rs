@@ -16,10 +16,10 @@ use cadmpeg_ir::design::selection::Picked;
 pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     let seeds = match source
         .tag("patternType")
-        .ok_or_else(|| super::Refusal::form("patternType is absent"))?
+        .ok_or_else(|| absent("patternType"))?
     {
         "PART" => {
-            match source.tag("operationType").ok_or_else(|| super::Refusal::form("operationType is absent"))? {
+            match source.tag("operationType").ok_or_else(|| absent("operationType"))? {
                 "NEW" => {},
                 "ADD" if empty_merge_scope(source) => {
                     source.usage.account(&["defaultScope", "booleanScope"]);
@@ -81,9 +81,7 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             .axis(source.record, "axis")?;
         source.usage.account(&["axis"]);
         let angle = source.quantity("angle", Angle::new)?;
-        features::parameter(source.record, "equalSpace")
-            .map_err(|_| super::Refusal::form("equalSpace is absent"))?;
-        let equal = source.flag("equalSpace")?;
+        let equal = source.required_flag("equalSpace")?;
         let count = count(source, "instanceCount")?;
         if source.flag("isCentered")? {
             return Err(super::Refusal::form(
@@ -115,6 +113,10 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         layout,
         PatternInstances::Implicit(Vec::new()),
     ))))
+}
+
+fn absent(key: &str) -> super::Refusal {
+    super::Refusal::new(super::Cause::Absent, format!("{key} is absent"))
 }
 
 fn empty_merge_scope(source: &Source<'_>) -> bool {

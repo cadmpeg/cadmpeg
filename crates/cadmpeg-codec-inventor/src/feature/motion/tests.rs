@@ -11,7 +11,6 @@ use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::PmDcTransformPayload;
 use crate::test_support::reference_list::{counted_list, reference_list_bytes};
 use crate::test_support::test_fixtures::{content_at, parse};
-use cadmpeg_core::decode::unique_index;
 use cadmpeg_test_support::ids::mint;
 
 fn reference(index: u32) -> PmDcReference {
@@ -112,18 +111,8 @@ fn decode_fixture<'a>(
     properties: &'a [PmDcFeatureProperty],
     transforms: &[PmDcTransform],
 ) -> Option<Motion<'a>> {
-    let properties = unique_index(properties.iter().map(|r| {
-        (
-            (r.identity.segment_token.as_str(), r.identity.record_ordinal),
-            r,
-        )
-    }));
-    let transforms = unique_index(transforms.iter().map(|r| {
-        (
-            (r.identity.segment_token.as_str(), r.identity.record_ordinal),
-            r,
-        )
-    }));
+    let properties = crate::record_identity::record_index(properties);
+    let transforms = crate::record_identity::record_index(transforms);
     decode(source, &properties, &transforms)
 }
 

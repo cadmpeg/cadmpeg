@@ -11,9 +11,9 @@ use cadmpeg_core::decode::View;
 use super::component_paths::is_profile_feature_object;
 use super::lane_objects::{declared, from_object};
 use super::selections::{compact_component_reference_list, component_vector_markers};
-use super::sheet_classes::{BEND_CLASS, HEM_CLASS};
 use super::terminations::compact_surface_selection_value;
 use crate::records::{Feature, FeatureHistory, FeatureInputLane};
+use crate::sheet_classes::{BEND_CLASS, HEM_CLASS};
 
 const CHAIN_CLASS: &str = "moHemEdgeChain_c";
 const ELEMENT_CLASS: &str = "moHemEdgeChainElement_c";

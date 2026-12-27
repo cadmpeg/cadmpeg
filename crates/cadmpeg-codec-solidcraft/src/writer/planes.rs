@@ -8,8 +8,9 @@
 //! The plane then follows the face. An unread offset
 //! parent is recovered when the resolved frame is that offset of one principal
 //! plane and the offset's number agrees. A mirror plane that the source names
-//! only by a native record, or that belongs to another component, keeps its
-//! resolved frame, and a loss reports the link. An offset plane whose parent
+//! only by a native record, that is the frame of a sketch or one part of a
+//! datum, or that belongs to another component, keeps its resolved frame, and
+//! a loss reports the link. An offset plane whose parent
 //! belongs to another component stays live where the parent, read in the
 //! component of the plane, gives the resolved frame, and a loss reports the
 //! component. Anything else is refused. A parameterized plane is never frozen
@@ -103,7 +104,13 @@ fn unlinked_plane(plane: &Construction<kinds::Plane>) -> Option<&PlaneValue> {
     let [pick] = picks.as_slice() else {
         return None;
     };
-    let unlinked = (pick.context.is_some() || matches!(pick.target, PickTarget::Native { .. }))
+    let unwritable = matches!(
+        pick.target,
+        PickTarget::Native { .. }
+            | PickTarget::SketchFrame { .. }
+            | PickTarget::Datum { part: Some(_), .. }
+    );
+    let unlinked = (pick.context.is_some() || unwritable)
         && pick.domain.is_none()
         && selection.at == Anchor::Input;
     let coincident = role.subject == Subject::Whole
@@ -462,20 +469,20 @@ mod tests {
                     subject: Subject::Whole,
                     relation: Relation::Coincident,
                 }),
-                reversed: None,
-                value: None,
+                ..ConstructionInput::new()
             }],
             after: vec![],
             solution: None,
             mode: Some(SourceMode {
-                codec: cadmpeg_ir::codec_id!("test"),
-                method: NativeNameValue::Integers(vec![1]),
-                native_options: BTreeMap::new(),
                 source_settings: [(
                     cadmpeg_ir::codec_name!("test:display"),
                     NativeOption::Bool(Dimension::Literal(true)),
                 )]
                 .into(),
+                ..SourceMode::new(
+                    cadmpeg_ir::codec_id!("test"),
+                    NativeNameValue::Integers(vec![1]),
+                )
             }),
             resolved: Some(PlaneValue {
                 origin: design::frame(UnitVector3::Z_AXIS).origin,
@@ -543,20 +550,18 @@ mod tests {
             x_axis: UnitVector3::X_AXIS,
         };
         let pick = Picked {
-            context: Some(PickContext::Definition(DefinitionRef {
-                definition: ir.design.scopes[0].definition.clone(),
-                configuration: None,
-            })),
+            context: Some(PickContext::Definition(DefinitionRef::new(
+                ir.design.scopes[0].definition.clone(),
+            ))),
             ..Picked::new(PickTarget::Principal {
                 entity: PrincipalEntity::XyPlane,
                 container: None,
             })
         };
-        let selection = Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(Members::new(vec![pick]).unwrap()),
-            native: None,
-        };
+        let selection = Selection::new(
+            Anchor::Input,
+            Picks::Named(Members::new(vec![pick]).unwrap()),
+        );
         let plane = Construction::new(vec![ConstructionInput::coincident(selection)], Some(value));
         assert_eq!(
             mirror_plane_ref(&ir, &plane, &lineage, "Mirror").unwrap()["type"],
@@ -574,10 +579,9 @@ mod tests {
         let ir = design::cube();
         let offset_plane = |height: f64, resolved: bool| {
             let pick = Picked {
-                context: Some(PickContext::Definition(DefinitionRef {
-                    definition: ir.design.scopes[0].definition.clone(),
-                    configuration: None,
-                })),
+                context: Some(PickContext::Definition(DefinitionRef::new(
+                    ir.design.scopes[0].definition.clone(),
+                ))),
                 ..Picked::new(PickTarget::Principal {
                     entity: PrincipalEntity::XyPlane,
                     container: None,
@@ -592,10 +596,10 @@ mod tests {
                     subject: Subject::Whole,
                     relation: Relation::Offset,
                 }),
-                reversed: None,
                 value: Some(ScalarDimension::Length(Dimension::Literal(
                     Length::new(7.0).unwrap(),
                 ))),
+                ..ConstructionInput::new()
             };
             let value = PlaneValue {
                 origin: FinitePoint3::new(Point3::new(0.0, 0.0, height)).unwrap(),

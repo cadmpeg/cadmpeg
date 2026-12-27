@@ -48,9 +48,8 @@ fn with_line_pcurves(mut ir: CadIr, arc: usize, swept: [Line; 2], meridian: [Lin
             .unwrap()
             .pcurves
             .push(PcurveUse {
-                pcurve: id,
                 isoparametric: Some(true),
-                parameter_range: None,
+                ..PcurveUse::new(id)
             });
     }
     ir.finalize();

@@ -93,14 +93,7 @@ fn a_vertex_use_in_a_coedge_ring_is_left_out() {
     let coedges = ir.geometry.loops[0].coedges().to_vec();
     let after = coedges[0].clone();
     ir.geometry.loops[0]
-        .replace_ring(
-            coedges.clone(),
-            vec![AnchoredVertexUse {
-                vertex,
-                after,
-                pcurves: Vec::new(),
-            }],
-        )
+        .replace_ring(coedges.clone(), vec![AnchoredVertexUse::new(vertex, after)])
         .expect("a ring");
     let (smaller, _) = without_vertex_uses(&ir, IgesVersion::V4_0)
         .expect("the ring bounds the face")
@@ -139,9 +132,8 @@ fn a_parameter_curve_along_a_pole_follows_the_coedge_before_it() {
         .replace_ring(
             coedges,
             vec![AnchoredVertexUse {
-                vertex,
-                after: after.clone(),
                 pcurves: vec![use_.clone()],
+                ..AnchoredVertexUse::new(vertex, after.clone())
             }],
         )
         .expect("a ring");

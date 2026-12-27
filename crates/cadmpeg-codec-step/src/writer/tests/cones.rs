@@ -191,15 +191,13 @@ fn point_edge_ring_is_written_as_vertex_loop() {
         .points
         .retain(|point| point.id.as_str() != "test:model:point#p1");
     let point_curve = CurveId::mint("test:model:curve#point").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: point_curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
+    ir.geometry.curves.push(Curve::new(
+        point_curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
             cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(Point3::new(0.0, 0.0, 0.0))
                 .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     let edge = &mut ir.geometry.edges[0];
     edge.carrier = cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(point_curve));
     edge.ends.as_mut().unwrap().end = edge.ends.as_ref().unwrap().start.clone();
@@ -471,4 +469,225 @@ fn an_elliptical_cone_face_that_reaches_the_apex_is_written_as_an_exact_net() {
         origin_height,
         "a face that reaches the apex is not reduced",
     );
+}
+
+fn elliptical_cone() -> SurfaceGeometry {
+    let cone = ConeSurface::try_new(
+        Point3::new(0.0, 0.0, 0.0),
+        Vector3::new(0.0, 0.0, 1.0),
+        Vector3::new(1.0, 0.0, 0.0),
+        10.0,
+        0.5,
+        0.3,
+    );
+    SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone.expect("elliptical cone")))
+}
+
+/// Moves the surface `on` to a construction over an elliptical cone that no
+/// face lies on.
+fn construct_over_an_elliptical_cone(
+    ir: &mut CadIr,
+    on: usize,
+    definition: impl FnOnce(cadmpeg_ir::ids::SurfaceId) -> ProceduralSurfaceDefinition,
+) {
+    use cadmpeg_ir::geometry::{ProceduralSurface, Surface};
+    use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
+
+    let cone = SurfaceId::mint("test:model:surface#cone").expect("identity grammar");
+    let construction =
+        ProceduralSurfaceId::mint("test:model:construction#over").expect("identity grammar");
+    ir.geometry.surfaces[on].geometry = SurfaceGeometry::Procedural {
+        construction: construction.clone(),
+        cache: None,
+    };
+    ir.geometry
+        .surfaces
+        .push(Surface::new(cone.clone(), elliptical_cone()));
+    let over = ProceduralSurface::new(construction, definition(cone), None);
+    ir.geometry.procedural_surfaces.push(over);
+}
+
+fn part_of(support: cadmpeg_ir::ids::SurfaceId) -> ProceduralSurfaceDefinition {
+    part_over([0.2, 1.4], true, support)
+}
+
+fn part_over(
+    angles: [f64; 2],
+    forward: bool,
+    support: cadmpeg_ir::ids::SurfaceId,
+) -> ProceduralSurfaceDefinition {
+    use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
+    let ranges = [angles, [-1.0, 12.0]];
+    ProceduralSurfaceDefinition::Subset(
+        SubsetSurfaceConstruction::try_new(support, ranges, Some(forward), Some(true), None)
+            .expect("a part of the cone"),
+    )
+}
+
+/// The angles between the ends of the one trim in `text`, which must run in the
+/// direction that its sense states.
+fn directed_trim(text: &str) -> f64 {
+    let trim = text
+        .lines()
+        .find(|line| line.contains("RECTANGULAR_TRIMMED_SURFACE("))
+        .expect("a trim");
+    let fields = trim.split(',').collect::<Vec<_>>();
+    let [from, to] = [fields[2], fields[3]].map(|value| value.parse::<f64>().expect("a value"));
+    let forward = match fields[6] {
+        ".T." => true,
+        ".F." => false,
+        sense => panic!("{sense} in {trim}"),
+    };
+    assert_eq!(to > from, forward, "{trim}");
+    (to - from).abs()
+}
+
+#[test]
+fn a_trim_over_an_elliptical_cone_net_runs_in_the_direction_of_its_sense() {
+    let parts = [
+        ([0.2, 1.4], true),
+        ([0.1, 3.0], true),
+        ([0.4, 0.6], true),
+        ([1.0, 5.0], true),
+        ([2.0, 3.0], true),
+        ([5.0, 7.0], true),
+        ([0.1, 6.3], true),
+        ([5.0, 1.0], true),
+        ([1.4, 0.2], false),
+        ([1.0, 5.0], false),
+    ];
+    for (angles, forward) in parts {
+        let mut ir = unit_cube().expect("unit cube fixture is admitted");
+        construct_over_an_elliptical_cone(&mut ir, 0, |support| {
+            part_over(angles, forward, support)
+        });
+        let (text, _) = written_step(&ir, StepSchema::Ap214);
+        let stated = if forward {
+            angles[1] - angles[0]
+        } else {
+            angles[0] - angles[1]
+        };
+        let stated = stated.rem_euclid(std::f64::consts::TAU);
+        let written = directed_trim(&text);
+        assert!(
+            (written - stated).abs() < 0.2,
+            "{angles:?} {forward}: {written} for {stated}"
+        );
+    }
+}
+
+#[test]
+fn an_elliptical_cone_that_only_supports_a_face_surface_is_written_as_an_exact_net() {
+    use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
+    use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_ir::transform::Transform;
+
+    let offset = |support| {
+        ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+            support,
+            FiniteReal::new(1.0).expect("finite distance"),
+        ))
+    };
+    let replica = |source| ProceduralSurfaceDefinition::Replica {
+        source,
+        transform: Transform::affine([
+            [1.0, 0.0, 0.0, 3.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 4.0],
+        ])
+        .expect("a translation"),
+    };
+    let over: [(&str, fn(_) -> _); 3] = [
+        ("RECTANGULAR_TRIMMED_SURFACE(", part_of),
+        ("OFFSET_SURFACE(", offset),
+        ("SURFACE_REPLICA(", replica),
+    ];
+    for (entity, definition) in over {
+        let mut ir = unit_cube().expect("unit cube fixture is admitted");
+        construct_over_an_elliptical_cone(&mut ir, 0, definition);
+        let (text, report) = written_step(&ir, StepSchema::Ap214);
+        assert!(text.contains(entity), "{entity}: {text}");
+        assert!(text.contains("RATIONAL_B_SPLINE_SURFACE("), "{entity}");
+        assert_no_cone_reduction(&report, &text);
+    }
+}
+
+#[test]
+fn a_pcurve_on_a_part_of_an_elliptical_cone_net_is_left_out() {
+    let mut ir = decode_source(include_bytes!("../../../tests/fixtures/ap214_sheet.p21"))
+        .into_parts()
+        .0;
+    let on = &ir.geometry.faces[0].surface;
+    let surfaces = ir.geometry.surfaces.iter();
+    let on = surfaces.map(|surface| &surface.id).position(|id| id == on);
+    construct_over_an_elliptical_cone(&mut ir, on.expect("face surface"), part_of);
+
+    let (text, report) = written_step(&ir, StepSchema::Ap214);
+    assert!(directed_trim(&text) > 1.0, "{text}");
+    assert!(!text.contains("PCURVE("), "{text}");
+    assert!(
+        has_loss(
+            &report.losses,
+            StepLossCode::PcurveOnEllipticalConeNet.kind(),
+            &[]
+        ),
+        "{:?}",
+        report.losses
+    );
+}
+
+#[test]
+fn an_elliptical_cone_net_holds_the_peak_of_a_spline_edge() {
+    use cadmpeg_ir::geometry::nurbs::NurbsCurve;
+    use cadmpeg_ir::topology::EdgeCarrier;
+
+    const PEAK: f64 = 9.0;
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let bottom = ir.geometry.surfaces.iter_mut();
+    let mut bottom = bottom.filter(|surface| surface.id.as_str().ends_with("#bottom"));
+    bottom.next().expect("the bottom face").geometry = elliptical_cone();
+    let edge = ir
+        .geometry
+        .edges
+        .iter()
+        .position(|edge| {
+            let mut ends = edge.vertices().map(|id| {
+                let vertex = ir.geometry.vertices.iter().find(|vertex| vertex.id == *id);
+                let point = &vertex.expect("edge vertex").point;
+                let points = &mut ir.geometry.points.iter();
+                points.find(|at| at.id == *point).expect("vertex point")
+            });
+            ends.all(|point| {
+                let at = point.position().get();
+                at.y == 0.0 && at.z == 0.0
+            })
+        })
+        .expect("the front edge of the bottom face");
+    let curve = CurveId::mint("test:model:curve#peak").expect("identity grammar");
+    let poles = [(0.0, 0.0), (1.25, PEAK), (2.0, 0.0), (10.0, 0.0)];
+    let spline = NurbsCurve::from_lanes(
+        1,
+        vec![0.0, 0.0, 0.125, 0.2, 1.0, 1.0],
+        poles.map(|(x, z)| Point3::new(x, 0.0, z)).to_vec(),
+        None,
+        false,
+    )
+    .expect("a spline with a peak");
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(spline)),
+    ));
+    ir.geometry.edges[edge].carrier =
+        EdgeCarrier::new(Some(curve), Some([0.0, 1.0])).expect("a bounded edge");
+
+    let (_, _, decoded) = written_and_decoded(&ir, StepSchema::Ap214);
+    let mut surfaces = decoded.geometry.surfaces.iter();
+    let net = surfaces.find_map(|surface| match surface.geometry.solved() {
+        Some(SolvedSurfaceGeometry::Nurbs(net)) => Some(net),
+        _ => None,
+    });
+    let poles = net.expect("the net of the cone").poles();
+    let heights = poles.iter().map(|pole| pole.get().z);
+    let top = heights.fold(f64::MIN, f64::max);
+    assert!(top >= PEAK, "the net ends at {top}");
 }

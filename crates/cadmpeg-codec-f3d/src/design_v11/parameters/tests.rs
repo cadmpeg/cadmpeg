@@ -25,10 +25,7 @@ fn projected(parameters: &[Parameter]) -> Vec<DesignParameter> {
 }
 
 fn width() -> ParameterRef {
-    ParameterRef {
-        target: RefTarget::Parameter(parameter_id("Width")),
-        through: None,
-    }
+    ParameterRef::new(RefTarget::Parameter(parameter_id("Width")))
 }
 
 #[test]

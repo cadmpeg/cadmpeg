@@ -95,24 +95,21 @@ impl Builder {
         sense: Sense,
         uses: &[(String, Sense)],
     ) {
-        self.ir.geometry.surfaces.push(Surface {
-            id: id(SurfaceId::mint, "surface", key),
-            geometry: SurfaceGeometry::Solved(carrier),
-            source_object: None,
-        });
+        self.ir.geometry.surfaces.push(Surface::new(
+            id(SurfaceId::mint, "surface", key),
+            SurfaceGeometry::Solved(carrier),
+        ));
         let mut ring = Vec::with_capacity(uses.len());
         for (edge, use_sense) in uses {
             let coedge = format!("{key}-{edge}");
             ring.push(id(CoedgeId::mint, "coedge", &coedge));
-            self.ir.geometry.coedges.push(Coedge {
-                id: id(CoedgeId::mint, "coedge", &coedge),
-                owner_loop: id(LoopId::mint, "loop", key),
-                edge: id(EdgeId::mint, "edge", edge),
-                radial_next: id(CoedgeId::mint, "coedge", &coedge),
-                sense: *use_sense,
-                pcurves: Vec::new(),
-                use_curve: None,
-            });
+            self.ir.geometry.coedges.push(Coedge::new(
+                id(CoedgeId::mint, "coedge", &coedge),
+                id(LoopId::mint, "loop", key),
+                id(EdgeId::mint, "edge", edge),
+                id(CoedgeId::mint, "coedge", &coedge),
+                *use_sense,
+            ));
         }
         self.ir.geometry.loops.push(Loop {
             id: id(LoopId::mint, "loop", key),
@@ -120,14 +117,14 @@ impl Builder {
             boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).expect("non-empty ring")),
         });
         self.ir.geometry.faces.push(Face {
-            id: id(FaceId::mint, "face", key),
-            shell: id(ShellId::mint, "shell", "wedge"),
-            surface: id(SurfaceId::mint, "surface", key),
-            sense,
-            loops: FaceLoops::classified(id(LoopId::mint, "loop", key), Vec::new()),
             name: Some(key.to_owned()),
-            color: None,
-            tolerance: None,
+            ..Face::new(
+                id(FaceId::mint, "face", key),
+                id(ShellId::mint, "shell", "wedge"),
+                id(SurfaceId::mint, "surface", key),
+                sense,
+                FaceLoops::classified(id(LoopId::mint, "loop", key), Vec::new()),
+            )
         });
     }
 
@@ -180,13 +177,8 @@ impl Builder {
             vec![id(ShellId::mint, "shell", "wedge")],
         ));
         self.ir.geometry.bodies.push(Body {
-            id: id(BodyId::mint, "body", "wedge"),
-            kind: BodyKind::Solid,
-            transform: None,
             name: Some("wedge".into()),
-            color: None,
-            visible: None,
-            unstated: None,
+            ..Body::new(id(BodyId::mint, "body", "wedge"), BodyKind::Solid)
         });
     }
 }

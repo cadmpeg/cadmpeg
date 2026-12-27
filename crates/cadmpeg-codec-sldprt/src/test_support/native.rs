@@ -45,8 +45,7 @@ pub(crate) fn configuration_read(
     ir: &cadmpeg_ir::CadIr,
 ) -> Vec<crate::design_read::configurations::Configuration> {
     let native = crate::test_support::native::sldprt_native(ir);
-    let mut configurations =
-        crate::design_read::configurations::read(&native.feature_histories).unwrap();
+    let mut configurations = crate::configuration::read(&native.feature_histories).unwrap();
     let active = ir.design.scopes[0].active_configuration.as_ref().unwrap();
     let current = configurations
         .iter_mut()

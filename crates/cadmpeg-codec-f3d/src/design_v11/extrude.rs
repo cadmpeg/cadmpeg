@@ -256,18 +256,12 @@ pub(super) fn extrude(
     let targets = targets(prologue.operation(), source);
     let direction = reversed.map(|reversed| travel(&profile, reversed, source.read));
     Some(FeatureOperation::Extrude(Box::new(Extrude {
-        profile,
-        loops: None,
         direction,
         origin,
         span,
         draft,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: output(prologue.operation(), body, targets),
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Extrude::new(profile, output(prologue.operation(), body, targets))
     })))
 }
 
@@ -330,8 +324,9 @@ fn walls_behind_opaque_word(
 
 fn type_version(source: &Source<'_>) -> Option<u32> {
     let scope = source.scope;
-    let stream = cadmpeg_f3d_native::ids::native_stream(&scope.id)?.strip_prefix("f3d:")?;
-    let entry = cadmpeg_core::text::percent_decoded(stream)?;
+    let entry = cadmpeg_f3d_native::ids::stream_entry_name(
+        cadmpeg_f3d_native::ids::native_stream(&scope.id)?,
+    )?;
     let record = u64::from(scope.record_index);
     let row = bulk_stream_types(source.read.index.design_types, &entry).find(|row| {
         row.is_type(EXTRUDE_TYPE_GUID) && row.entities.values().any(|entity| *entity == record)
@@ -1441,12 +1436,12 @@ pub(super) fn resolve_symmetric_measures(
     ir: &mut cadmpeg_ir::CadIr,
     records: &super::records::Records,
     projected_scope: Option<&cadmpeg_ir::ids::ProductDefinitionId>,
+    limits: &cadmpeg_core::decode::ResourceLimits,
     marks: &mut Vec<super::exactness::Mark>,
     losses: &mut Vec<LossNote>,
 ) {
     use std::collections::{HashMap, HashSet};
 
-    use cadmpeg_core::decode::ResourceLimits;
     use cadmpeg_ir::design::container::Container;
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::ops::shared::Span;
@@ -1455,7 +1450,6 @@ pub(super) fn resolve_symmetric_measures(
     use cadmpeg_ir::identity_hash::FastBuildHasher;
     use cadmpeg_ir::Exactness;
 
-    let limits = ResourceLimits::desktop();
     let empty_start_features: std::collections::BTreeSet<_> = records
         .design_parameter_scopes
         .iter()
@@ -1523,7 +1517,7 @@ pub(super) fn resolve_symmetric_measures(
         return;
     }
 
-    let resolved = ir.resolve_symmetric_extrude_measures_with_policy(&requests, &limits);
+    let resolved = ir.resolve_symmetric_extrude_measures_with_policy(&requests, limits);
     let mut updates = Vec::new();
     for ((feature_idx, fid), measured) in candidates.into_iter().zip(resolved) {
         if let Some(measured) = measured {

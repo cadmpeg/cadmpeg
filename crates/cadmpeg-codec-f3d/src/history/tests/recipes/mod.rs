@@ -125,13 +125,11 @@ fn direct_body_fixture() -> (
         )
         .unwrap();
     let body = Body {
-        id: BodyId::mint("f3d:brep:body#1").expect("identity grammar"),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
         visible: Some(true),
-        unstated: None,
+        ..Body::new(
+            BodyId::mint("f3d:brep:body#1").expect("identity grammar"),
+            BodyKind::Solid,
+        )
     };
     let region = Region::new(
         RegionId::mint("test:model:region#1").expect("identity grammar"),
