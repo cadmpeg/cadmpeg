@@ -1826,9 +1826,7 @@ fn body_presentation_versions(
         .types
         .iter()
         .filter(|row| {
-            row.type_guid.as_str().eq_ignore_ascii_case(
-                cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID,
-            )
+            row.is_type(cadmpeg_f3d_native::records::presentation::BODY_PRESENTATION_TYPE_GUID)
         })
         .flat_map(|row| {
             let version = row.version;
@@ -1851,9 +1849,7 @@ fn collect_body_appearances(
         .types
         .iter()
         .filter(|row| {
-            row.type_guid.as_str().eq_ignore_ascii_case(
-                cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID,
-            )
+            row.is_type(cadmpeg_f3d_native::records::presentation::BREP_CONTAINER_TYPE_GUID)
         })
         .flat_map(|row| row.entities.values().copied())
         .collect::<BTreeSet<u64>>();
@@ -2824,12 +2820,9 @@ fn resolve_body_physical_materials(
             materials_by_id
                 .entry(material_id.clone())
                 .or_insert_with(|| PhysicalMaterial {
-                    id: material_id.clone(),
                     name: phys_def.name.clone(),
                     density: phys_def.density,
-                    static_friction: None,
-                    dynamic_friction: None,
-                    restitution: None,
+                    ..PhysicalMaterial::new(material_id.clone())
                 });
             let mass_id = cadmpeg_f3d_native::ids::body_mass_properties_id(&body);
             mass_by_body

@@ -396,8 +396,8 @@ fn offset_search(
             )?;
             let on = partials.point.get().translated(*normal.as_raw(), offset);
             Some(FootJet {
-                point: FinitePoint3::new(on)?,
                 partials: Some([partials.du, partials.dv]),
+                ..FootJet::new(FinitePoint3::new(on)?)
             })
         }))
     })?;

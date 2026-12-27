@@ -3,6 +3,7 @@
 //! (f3d.md §3.1): the persistent-id table, the linked-scope table, and the
 //! result owners that list sketches.
 
+use crate::design::decode::scopes::shared_frames::zero_run_end;
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::container::ContainerRole;
@@ -105,12 +106,8 @@ impl<'a> Fields<'a> {
     }
 
     pub(super) fn zeros(&mut self, len: usize) -> Option<()> {
-        let end = self.at.checked_add(len)?;
-        self.bytes
-            .get(self.at..end)?
-            .iter()
-            .all(|byte| *byte == 0)
-            .then(|| self.at = end)
+        self.at = zero_run_end(self.bytes, self.at, len)?;
+        Some(())
     }
 
     pub(super) fn byte(&mut self) -> Option<u8> {
@@ -315,7 +312,7 @@ fn segment_tables(meta: &MetaStream, bytes: &[u8]) -> Result<SegmentTables, Code
                     RESULT_OWNER_TYPE,
                 ]
                 .iter()
-                .any(|guid| row.type_guid.as_str().eq_ignore_ascii_case(guid))
+                .any(|guid| row.is_type(guid))
         })
         .collect::<Vec<_>>();
     if rows.is_empty() {

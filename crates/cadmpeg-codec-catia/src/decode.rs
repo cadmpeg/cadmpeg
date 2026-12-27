@@ -557,6 +557,11 @@ fn finish_decode(
         crate::display_mesh::charge_exhausted(&mut report);
     }
     crate::mesh_owner::bind_and_orient(ctx, &mut ir, &mut annotations)?;
+    crate::families::freeform::surface_caches::complete_rolling_balls(
+        ctx,
+        &mut ir,
+        &mut annotations,
+    )?;
     crate::edge_sections::complete(ctx, &mut ir, &mut annotations, &mut report.losses)?;
     crate::families::freeform::surface_caches::complete(
         ctx,

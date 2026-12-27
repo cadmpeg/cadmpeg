@@ -1113,7 +1113,11 @@ pub(crate) fn read(part: &Part21) -> Result<Option<History>, CodecError> {
         .values()
         .filter(|instance| instance.name == "PARAMETERTABLE")
     {
-        for parameter in table.arg(0).and_then(Value::refs).unwrap_or_default() {
+        let parameters = table
+            .arg(0)
+            .and_then(Value::refs)
+            .ok_or_else(|| bad("a PARAMETERTABLE has no list of references"))?;
+        for parameter in parameters {
             reader.parameter(parameter)?;
         }
     }
@@ -1412,13 +1416,13 @@ impl<'a> Reader<'a> {
                 }
             }
             "FILLETOPERATION" => {
-                let list = |index: usize| {
-                    operation
-                        .arg(index)
-                        .and_then(Value::refs)
-                        .unwrap_or_default()
+                let list = |index: usize| match operation.arg(index) {
+                    None | Some(Value::Null) => Some(Vec::new()),
+                    Some(value) => value.refs(),
                 };
-                let (start, end) = (list(3), list(4));
+                let (Some(start), Some(end)) = (list(3), list(4)) else {
+                    return Err(bad("a fillet radius list holds a non-reference"));
+                };
                 let radii = match (
                     operation.arg(2).and_then(Value::as_ref),
                     &start[..],
@@ -1436,20 +1440,29 @@ impl<'a> Reader<'a> {
                         &name,
                     ),
                     Some((radius, end_radius)) => {
-                        let mut signatures = Vec::new();
-                        for edge in operation.arg(1).and_then(Value::refs).unwrap_or_default() {
+                        let edges = operation
+                            .arg(1)
+                            .and_then(Value::refs)
+                            .ok_or_else(|| bad("a fillet has no edge list"))?;
+                        let mut signatures = Vec::with_capacity(edges.len());
+                        for edge in edges {
                             let proxy = self.get(
                                 edge,
                                 "OPERATIONTARGETPROXY",
                                 "a fillet edge is not an OPERATIONTARGETPROXY",
                             )?;
-                            let target =
-                                self.get_any(reference(proxy, 1, "a proxy has no target")?)?;
-                            if target.name == "TOPOLOGYSIGNATURE" {
-                                signatures.extend(
-                                    target.arg(0).and_then(Value::as_str).map(str::to_owned),
-                                );
-                            }
+                            let target = self.get(
+                                reference(proxy, 1, "a proxy has no target")?,
+                                "TOPOLOGYSIGNATURE",
+                                "a fillet target is not a TOPOLOGYSIGNATURE",
+                            )?;
+                            signatures.push(
+                                target
+                                    .arg(0)
+                                    .and_then(Value::as_str)
+                                    .ok_or_else(|| bad("a fillet signature has no text"))?
+                                    .to_owned(),
+                            );
                         }
                         Operation::Fillet {
                             radius,
@@ -1471,8 +1484,12 @@ impl<'a> Reader<'a> {
                     .and_then(Value::as_ref)
                     .map(|id| self.parameter(id))
                     .transpose()?;
-                let mut edge_signatures = Vec::new();
-                for edge in operation.arg(1).and_then(Value::refs).unwrap_or_default() {
+                let edges = operation
+                    .arg(1)
+                    .and_then(Value::refs)
+                    .ok_or_else(|| bad("a chamfer has no edge list"))?;
+                let mut edge_signatures = Vec::with_capacity(edges.len());
+                for edge in edges {
                     let proxy = self.get(
                         edge,
                         "OPERATIONTARGETPROXY",
@@ -1660,8 +1677,17 @@ impl<'a> Reader<'a> {
     }
 
     fn dimension_annotations(&mut self, operation: &Instance, state: &str, profile: Option<usize>) {
-        let Some(dimensions) = operation.arg(0).and_then(Value::as_list) else {
-            return;
+        let dimensions = match operation.arg(0) {
+            None | Some(Value::Null) => return,
+            Some(Value::List(dimensions)) => dimensions,
+            Some(_) => {
+                self.history.losses.push(
+                    AlibreLossCode::HistoryDimensionAnnotationUnmapped.note(format!(
+                        "state {state}: dimension record unread: the operation dimension list is not a list"
+                    )),
+                );
+                return;
+            }
         };
         for dimension in dimensions {
             let result = dimension
@@ -1950,6 +1976,123 @@ ENDSEC;";
         assert_eq!(
             charged_as(&reader.history, AlibreLossCode::HistoryHoleShapeAssumed).len(),
             1
+        );
+    }
+
+    #[test]
+    fn fillet_and_chamfer_refuse_malformed_edge_and_radius_lists() {
+        for (name, body, expected) in [
+            (
+                "fillet_non_signature_target",
+                "#8=DESIGNSTATE('F',1,#9);
+#9=FILLETOPERATION((),(#10),#4,$,$,.F.,.F.);
+#10=OPERATIONTARGETPROXY($,#11,0,0,3,0);
+#11=OTHERENTITY('#0');",
+                "TOPOLOGYSIGNATURE",
+            ),
+            (
+                "fillet_missing_signature_text",
+                "#8=DESIGNSTATE('F',1,#9);
+#9=FILLETOPERATION((),(#10),#4,$,$,.F.,.F.);
+#10=OPERATIONTARGETPROXY($,#11,0,0,3,0);
+#11=TOPOLOGYSIGNATURE($);",
+                "no text",
+            ),
+            (
+                "fillet_missing_edge_list",
+                "#8=DESIGNSTATE('F',1,#9);
+#9=FILLETOPERATION((),$,#4,$,$,.F.,.F.);",
+                "no edge list",
+            ),
+            (
+                "fillet_non_list_radius_slot",
+                "#8=DESIGNSTATE('F',1,#9);
+#9=FILLETOPERATION((),(),#4,5,$,.F.,.F.);",
+                "radius list holds a non-reference",
+            ),
+            (
+                "fillet_non_ref_in_radius_list",
+                "#8=DESIGNSTATE('F',1,#9);
+#9=FILLETOPERATION((),(),#4,(5),$,.F.,.F.);",
+                "radius list holds a non-reference",
+            ),
+            (
+                "chamfer_missing_edge_list",
+                "#8=DESIGNSTATE('C',1,#9);
+#9=CHAMFERDDOPERATION((),$,#4,$,$,.F.,.F.,0);",
+                "no edge list",
+            ),
+        ] {
+            let text = format!(
+                "DATA;\n#4=DOUBLEPARAMETER('r','','',$,$,0,$,$,$,$,$,0.5);\n{body}\nENDSEC;"
+            );
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::service();
+            let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+            let part = crate::part21::parse(&ctx, text.as_bytes()).unwrap();
+            let mut reader = Reader {
+                part: &part,
+                parameter_at: BTreeMap::new(),
+                sketch_at: BTreeMap::new(),
+                plane_at: BTreeMap::new(),
+                axis_at: BTreeMap::new(),
+                history: History::default(),
+            };
+            let error = reader.state(8).unwrap_err();
+            assert!(
+                error.to_string().contains(expected),
+                "{name}: unexpected error {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn parameter_table_refuses_malformed_list() {
+        let text = b"HEADER;
+FILE_SCHEMA (('ALIBRE_SCHEMA'));
+ENDSEC;
+DATA;
+#1=DESIGNPARTSTATECONTEXT((),$);
+#2=PARAMETERTABLE((42));
+ENDSEC;";
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let part = crate::part21::parse(&ctx, text).unwrap();
+        let error = read(&part).unwrap_err();
+        assert!(
+            error.to_string().contains("PARAMETERTABLE"),
+            "unexpected error {error}"
+        );
+    }
+
+    #[test]
+    fn malformed_dimension_list_reports_loss_instead_of_dropping() {
+        let text = b"DATA;
+#1=EXTRUDESKETCHOPERATION(42,0,#2,#3,$,$,$,2,$,.F.);
+ENDSEC;";
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let ctx = DecodeContext::for_loaded_input(&arena, &policy, 0).unwrap();
+        let part = crate::part21::parse(&ctx, text).unwrap();
+        let mut reader = Reader {
+            part: &part,
+            parameter_at: BTreeMap::new(),
+            sketch_at: BTreeMap::new(),
+            plane_at: BTreeMap::new(),
+            axis_at: BTreeMap::new(),
+            history: History::default(),
+        };
+        reader.dimension_annotations(part.get(1).unwrap(), "E1", None);
+        let notes = charged_as(
+            &reader.history,
+            AlibreLossCode::HistoryDimensionAnnotationUnmapped,
+        );
+        assert_eq!(notes.len(), 1);
+        assert!(
+            notes[0].message.contains("is not a list"),
+            "{}",
+            notes[0].message
         );
     }
 }

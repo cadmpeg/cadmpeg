@@ -10,8 +10,8 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::selection::{MemberOrder, Picked, Picks, Selection, Witness};
 use cadmpeg_ir::design::walk::{Visit, VisitMut, Walk, WalkMut};
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId};
-use cadmpeg_ir::index::FastBuildHasher;
 use cadmpeg_ir::topology::body_reach::{BodyIndex, UsedRecord};
 
 use super::chamfer_side::EdgeUses;

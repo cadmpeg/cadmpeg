@@ -188,3 +188,85 @@ fn an_incomplete_plane_row_withholds_a_symmetric_ambiguous_rotation() {
         .message
         .contains("multiple angular rotation sign assignments reproduce the envelope extrema"));
 }
+
+#[test]
+fn a_plane_row_with_a_positional_and_a_named_extent_has_one_envelope() {
+    let mut payload = vec![7, 0x22, 4, 0x01, 0, 0];
+    push_fields(&mut payload, "18 18 0f 0f 18 18 18 0f 0f 18 e3");
+    payload.extend_from_slice(b"\xe0\x02outline\0\xf9\x02\x03");
+    push_fields(&mut payload, "18 18 18 0f 0f 18");
+
+    let envelopes = super::with_decode_ctx(&payload, |ctx| {
+        crate::surface::plane_envelopes_with_losses(ctx, &payload, &mut Vec::new())
+    });
+
+    assert_eq!(envelopes.len(), 1);
+    assert!(matches!(
+        envelopes[0].envelope,
+        PlaneEnvelope::Standard {
+            bounds_2d: [[Some(_), Some(_)], [Some(_), Some(_)]],
+            ..
+        }
+    ));
+}
+
+#[test]
+fn an_oblique_frame_admits_corners_within_the_envelope_tolerance() {
+    let (sine, cosine) = (0.6, 0.8);
+    let frame = plane_frame(
+        &[
+            1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, cosine, sine, 0.0, 0.0, 0.0,
+        ]
+        .map(Some),
+    );
+    let record = |difference: f64| {
+        let v = frame
+            .normal()
+            .map(|normal| crate::vecmath::cross(normal, frame.u_axis().expect("chart axis")))
+            .expect("oblique frame");
+        envelope_record(
+            PlaneEnvelope::Standard {
+                bounds_2d: [[Some(0.0), Some(0.0)], [Some(1.0), Some(1.0)]],
+                corners_3d: [
+                    [Some(0.0), Some(v[1].min(0.0)), Some(v[2].min(0.0))],
+                    [
+                        Some(1.0 + difference),
+                        Some(v[1].max(0.0)),
+                        Some(v[2].max(0.0)),
+                    ],
+                ],
+            },
+            [Some(false); 3],
+        )
+    };
+
+    assert!(crate::surface::envelope_bounds_match_frame(
+        &record(5.0e-10),
+        &frame
+    ));
+    assert!(!crate::surface::envelope_bounds_match_frame(
+        &record(1.0e-8),
+        &frame
+    ));
+}
+
+#[test]
+fn decode_reports_a_plane_envelope_that_no_reading_reconciles_with_its_frame() {
+    let mut payload = b"srf_array\0\xf8\x01".to_vec();
+    payload.extend_from_slice(&[7, 0x22, 4, 0x01, 0, 0]);
+    let envelope = [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 2.0, 1.0, 1.0, 2.0];
+    let frame = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4.0];
+    for fields in [envelope.as_slice(), frame.as_slice()] {
+        for value in fields {
+            crate::test_support::push_generated_scalar(&mut payload, *value);
+        }
+        payload.push(0xe3);
+    }
+    payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
+
+    let result = crate::test_support::decode_section("ND:0:VisibGeom:0", payload);
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == crate::loss::CreoLossCode::PlaneEnvelopeUnresolved.kind()
+            && loss.message.contains("Plane 7 ")
+    }));
+}

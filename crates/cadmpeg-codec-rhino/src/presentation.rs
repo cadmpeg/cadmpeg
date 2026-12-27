@@ -20,12 +20,13 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, direct_checksum_note, ArchiveVersion, BoundedReader,
-    FramingError,
+    checked_count_bytes, chunk_at, direct_checksum_note, warn_checksum, warn_direct_checksum,
+    ArchiveVersion, BoundedReader, Chunk, FramingError,
 };
 use crate::class_wrapper::{
-    parse_class_wrapper, parse_class_wrapper_with_userdata, AttributeUserdataDescriptor,
-    ClassDescriptor, ClassUserdata, UserdataDescriptor,
+    parse_class_wrapper, parse_class_wrapper_with_userdata, userdata_records,
+    AttributeUserdataDescriptor, ClassDescriptor, ClassUserdata, UserdataDescriptor,
+    UserdataSource,
 };
 use crate::container::{give_up_table_record, NativeInstall, Scan};
 use crate::loss::RhinoLossCode;
@@ -175,6 +176,8 @@ struct MaterialRecord {
     transparency: FiniteReal,
     #[serde(flatten, serialize_with = "serialize_material_textures")]
     textures: Vec<TextureRecord>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    channels: Vec<MaterialChannelRecord>,
     shareable: bool,
     disable_lighting: bool,
     #[serde(flatten)]
@@ -183,6 +186,12 @@ struct MaterialRecord {
     diffuse_texture_alpha_transparency: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     physically_based: Option<PhysicallyBasedMaterialRecord>,
+}
+
+#[derive(Debug, Serialize)]
+struct MaterialChannelRecord {
+    source_uuid: String,
+    channel: i32,
 }
 
 #[derive(Debug)]
@@ -1265,11 +1274,14 @@ fn first_user_string_records(
     source_offset: usize,
     losses: &mut Vec<LossNote>,
 ) -> Result<(Vec<UserStringRecord>, Vec<UserStringRecord>), CodecError> {
-    let geometry_range = class_userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .find(|value| value.class_uuid == USER_STRING_LIST && value.item_uuid == USER_STRING_LIST)
-        .map(|value| value.payload_range.clone());
+    let geometry_range = userdata_records(
+        class_userdata,
+        USER_STRING_LIST,
+        USER_STRING_LIST,
+        UserdataSource::Any,
+    )
+    .next()
+    .map(|value| value.payload_range.clone());
     let geometry = read_user_string_records(
         ctx,
         data,
@@ -1279,11 +1291,14 @@ fn first_user_string_records(
         "object user-string userdata",
         losses,
     )?;
-    let attributes_range = attribute_userdata
-        .iter()
-        .filter_map(AttributeUserdataDescriptor::known)
-        .find(|value| value.class_uuid == USER_STRING_LIST && value.item_uuid == USER_STRING_LIST)
-        .map(|value| value.payload_range.clone());
+    let attributes_range = userdata_records(
+        attribute_userdata,
+        USER_STRING_LIST,
+        USER_STRING_LIST,
+        UserdataSource::Any,
+    )
+    .next()
+    .map(|value| value.payload_range.clone());
     let mut attributes = read_user_string_records(
         ctx,
         data,
@@ -1435,11 +1450,32 @@ fn finite3(reader: &mut BoundedReader<'_>, label: &str) -> Result<[FiniteReal; 3
     Ok([x, y, z])
 }
 
+fn push_integrity_warnings(
+    losses: &mut Vec<LossNote>,
+    warnings: Diagnostics,
+    label: &str,
+    source_offset: usize,
+) -> bool {
+    let mut failed = false;
+    for warning in warnings {
+        let code = warning.code.unwrap_or(RhinoLossCode::IntegrityFailure);
+        if code == RhinoLossCode::IntegrityFailure {
+            failed = true;
+        }
+        push_presentation_loss(
+            losses,
+            code,
+            format_args!("{label} at offset {source_offset}: {}", warning.message),
+        );
+    }
+    failed
+}
+
 fn anonymous(
     data: &[u8],
     range: Range<usize>,
     archive: ArchiveVersion,
-) -> Result<(BoundedReader<'_>, (i32, i32)), FramingError> {
+) -> Result<(Chunk, BoundedReader<'_>, (i32, i32)), FramingError> {
     let chunk = chunk_at(data, range.start, range.end, archive, false)?;
     if chunk.typecode != ANONYMOUS || chunk.short() {
         return Err(FramingError::structural(
@@ -1449,7 +1485,7 @@ fn anonymous(
     }
     let mut reader = BoundedReader::new(data, chunk.body().start, chunk.body().end)?;
     let version = (reader.i32()?, reader.i32()?);
-    Ok((reader, version))
+    Ok((chunk, reader, version))
 }
 
 fn component(
@@ -1457,7 +1493,8 @@ fn component(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
-) -> Result<Component, FramingError> {
+    warnings: &mut Diagnostics,
+) -> Result<(Component, Range<usize>), FramingError> {
     let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
     if !matches!(chunk.typecode, MODEL_ATTRIBUTES | ANONYMOUS) || chunk.short() {
         return Err(FramingError::structural(
@@ -1497,8 +1534,9 @@ fn component(
             value.skip(8)?;
         }
         value.skip_remaining()?;
+        warn_checksum(data, &chunk, "model-component attributes", warnings)?;
         reader.skip(chunk.next_offset() - reader.position())?;
-        return Ok(Component { index, id, name });
+        return Ok((Component { index, id, name }, chunk.range()));
     }
     match value.u8()? {
         0 | 2 => {}
@@ -1526,16 +1564,18 @@ fn component(
         _ => String::new(),
     };
     value.skip_remaining()?;
+    warn_checksum(data, &chunk, "model-component attributes", warnings)?;
     reader.skip(chunk.next_offset() - reader.position())?;
-    Ok(Component { index, id, name })
+    Ok((Component { index, id, name }, chunk.range()))
 }
 
 fn parse_physically_based_material(
     data: &[u8],
     payload_range: Range<usize>,
     archive: ArchiveVersion,
+    warnings: &mut Diagnostics,
 ) -> Result<PhysicallyBasedMaterialRecord, FramingError> {
-    let (mut reader, (major, version)) = anonymous(data, payload_range, archive)?;
+    let (chunk, mut reader, (major, version)) = anonymous(data, payload_range, archive)?;
     if major != 1 || !matches!(version, 1 | 2) {
         return Err(FramingError::unsupported(
             reader.position(),
@@ -1569,6 +1609,7 @@ fn parse_physically_based_material(
         PhysicallyBasedMaterialRevision::V1
     };
     reader.skip_remaining()?;
+    warn_checksum(data, &chunk, "physically based material", warnings)?;
     Ok(PhysicallyBasedMaterialRecord {
         revision,
         base_color,
@@ -1704,15 +1745,12 @@ fn classify_rdk_material_payload(
 fn rdk_material_records(
     userdata: &[UserdataDescriptor],
 ) -> impl DoubleEndedIterator<Item = &ClassUserdata> {
-    userdata
-        .iter()
-        .filter_map(UserdataDescriptor::known)
-        .filter(|value| {
-            value.class_uuid == RDK_CLASS
-                && value.item_uuid == RDK_USERDATA
-                && (value.application_uuid.is_none()
-                    || value.application_uuid == Some(RDK_APPLICATION))
-        })
+    userdata_records(
+        userdata,
+        RDK_CLASS,
+        RDK_USERDATA,
+        UserdataSource::StatedOrNone(RDK_APPLICATION),
+    )
 }
 
 fn legacy_rdk_material_instance_id(
@@ -1749,7 +1787,8 @@ fn wide_string(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
-) -> Result<String, FramingError> {
+    warnings: &mut Diagnostics,
+) -> Result<(String, Range<usize>), FramingError> {
     let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
     if chunk.typecode != UTF8_STRING_CHUNK || chunk.short() {
         return Err(FramingError::structural(
@@ -1775,8 +1814,9 @@ fn wide_string(
             ))
         }
     };
+    warn_checksum(data, &chunk, "wide string", warnings)?;
     reader.skip(chunk.next_offset() - reader.position())?;
-    Ok(result)
+    Ok((result, chunk.range()))
 }
 
 fn class_data(
@@ -2065,7 +2105,7 @@ fn parse_texture(
     source_offset: usize,
     losses: &mut Vec<LossNote>,
 ) -> Result<TextureRecord, FramingError> {
-    let (mut reader, version) = anonymous(data, range, archive)?;
+    let (chunk, mut reader, version) = anonymous(data, range, archive)?;
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
             reader.position(),
@@ -2104,6 +2144,7 @@ fn parse_texture(
         read_finite(&mut reader, "RGB blend coefficient")?,
     ];
     let blend_order = reader.i32()?;
+    let mut file_reference_range = None;
     let file_reference = if version.1 >= 1 {
         let mut diagnostics = Diagnostics::new();
         let value = match crate::instances::file_reference(
@@ -2122,6 +2163,7 @@ fn parse_texture(
                 return Err(error);
             }
         };
+        file_reference_range = Some(value.source_range.clone());
         append_file_reference_diagnostics(losses, diagnostics, value.source_range.start);
         Some(TextureFileReference {
             full_path: value.full_path,
@@ -2140,6 +2182,15 @@ fn parse_texture(
     let legacy_file_path = legacy_file_path.admit(ctx, "Rhino texture legacy path")?;
     let treat_as_linear = (version.1 >= 2).then(|| reader.bool()).transpose()?;
     reader.skip_remaining()?;
+    let mut warnings = Diagnostics::new();
+    warn_direct_checksum(
+        data,
+        &chunk,
+        file_reference_range.as_slice(),
+        "texture",
+        &mut warnings,
+    )?;
+    push_integrity_warnings(losses, warnings, "texture", source_offset);
     Ok(TextureRecord {
         source_offset: cadmpeg_core::decode::u64_from_index(source_offset),
         source_uuid: (!id.is_nil()).then(|| format!("{id}")),
@@ -2171,7 +2222,8 @@ fn texture_array(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<TextureRecord>, FramingError> {
+    warnings: &mut Diagnostics,
+) -> Result<(Vec<TextureRecord>, Range<usize>), FramingError> {
     let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
     if chunk.typecode != ANONYMOUS || chunk.short() {
         return Err(FramingError::structural(
@@ -2197,6 +2249,7 @@ fn texture_array(
         ));
     }
     let mut textures = Vec::new();
+    let mut item_ranges = Vec::new();
     for _ in 0..count {
         let object = chunk_at(data, values.position(), values.end(), archive, false)?;
         if object.short() {
@@ -2209,7 +2262,7 @@ fn texture_array(
             data,
             object.header_start..object.next_offset(),
             archive,
-            &mut Diagnostics::new(),
+            warnings,
         )?;
         if class.class_uuid != TEXTURE {
             return Err(FramingError::structural(
@@ -2217,6 +2270,7 @@ fn texture_array(
                 "texture array item has the wrong class",
             ));
         }
+        item_ranges.push(object.range());
         textures.push(parse_texture(
             ctx,
             data,
@@ -2228,8 +2282,9 @@ fn texture_array(
         values.skip(object.next_offset() - values.position())?;
     }
     values.skip_remaining()?;
+    warn_direct_checksum(data, &chunk, &item_ranges, "texture array", warnings)?;
     reader.skip(chunk.next_offset() - reader.position())?;
-    Ok(textures)
+    Ok((textures, chunk.range()))
 }
 
 #[derive(Clone, Copy)]
@@ -2416,6 +2471,7 @@ fn parse_v2_v3_material(
         shine,
         transparency,
         textures,
+        channels: Vec::new(),
         shareable: false,
         disable_lighting: false,
         fresnel: MaterialFresnelSlot(None),
@@ -2450,16 +2506,25 @@ fn parse_material(
         return parse_v2_v3_material(ctx, data, range, source_offset, physically_based);
     }
     let framed = data.get(range.start).copied() == Some(0);
-    let (mut reader, component, minor, modern) = if framed {
-        let (mut reader, version) = anonymous(data, range, archive)?;
+    let mut warnings = Diagnostics::new();
+    let (mut reader, outer_chunk, component, minor, modern, component_range) = if framed {
+        let (chunk, mut reader, version) = anonymous(data, range, archive)?;
         if version.0 != 1 || version.1 < 0 {
             return Err(FramingError::unsupported(
                 reader.position(),
                 "material version is unsupported",
             ));
         }
-        let component = component(ctx, data, &mut reader, archive)?;
-        (reader, component, 6, true)
+        let (component, component_range) =
+            component(ctx, data, &mut reader, archive, &mut warnings)?;
+        (
+            reader,
+            Some(chunk),
+            component,
+            6,
+            true,
+            Some(component_range),
+        )
     } else {
         let mut outer = BoundedReader::new(data, range.start, range.end)?;
         if outer.u8()? != 0x20 {
@@ -2482,6 +2547,7 @@ fn parse_material(
         let name = crate::settings::utf16_retained(ctx, &mut reader, "Rhino material name")?;
         (
             reader,
+            None,
             Component {
                 index: Some(index),
                 id,
@@ -2489,6 +2555,7 @@ fn parse_material(
             },
             version.1,
             false,
+            None,
         )
     };
     let plugin = uuid(&mut reader)?;
@@ -2514,10 +2581,12 @@ fn parse_material(
     let reflectivity = read_finite(&mut reader, "reflectivity")?;
     let shine = read_finite(&mut reader, "shine")?;
     let transparency = read_finite(&mut reader, "transparency")?;
-    let textures = texture_array(ctx, data, &mut reader, archive, losses)?;
+    let (textures, textures_range) =
+        texture_array(ctx, data, &mut reader, archive, losses, &mut warnings)?;
     if !modern && minor >= 1 {
         crate::settings::utf16_deferred(&mut reader)?;
     }
+    let mut channels = Vec::new();
     if minor >= 2 || modern {
         let count = reader.i32()?;
         let bytes = crate::chunks::checked_count_bytes(
@@ -2527,7 +2596,12 @@ fn parse_material(
             1 << 16,
             reader.position(),
         )?;
-        reader.skip(bytes)?;
+        for _ in 0..bytes / 20 {
+            channels.push(MaterialChannelRecord {
+                source_uuid: uuid(&mut reader)?.to_string(),
+                channel: reader.i32()?,
+            });
+        }
     }
     let shareable = if minor >= 3 || modern {
         reader.bool_with_writer_version(writer_version)?
@@ -2560,6 +2634,15 @@ fn parse_material(
         None
     };
     reader.skip_remaining()?;
+    if let Some(outer_chunk) = outer_chunk {
+        let mut excluded = Vec::new();
+        if let Some(component_range) = component_range {
+            excluded.push(component_range);
+        }
+        excluded.push(textures_range);
+        warn_direct_checksum(data, &outer_chunk, &excluded, "material", &mut warnings)?;
+    }
+    push_integrity_warnings(losses, warnings, "material", source_offset);
     Ok(MaterialRecord {
         id: if component.id.is_nil() {
             format!("rhino:presentation:material#record-{source_offset}")
@@ -2582,6 +2665,7 @@ fn parse_material(
         shine,
         transparency,
         textures,
+        channels,
         shareable,
         disable_lighting,
         fresnel: MaterialFresnelSlot(fresnel),
@@ -2771,10 +2855,12 @@ fn parse_linetype(
     archive: ArchiveVersion,
     binding: UnitBinding,
     source_offset: usize,
+    warnings: &mut Diagnostics,
 ) -> Result<LinetypeRecord, PatternTransferError> {
-    let (mut reader, version) = anonymous(data, range, archive)?;
+    let (chunk, mut reader, version) = anonymous(data, range, archive)?;
     let mut style = settings::LinetypeStyle::default();
     let mut taper = Vec::new();
+    let mut component_range = None;
     let (component, values) = if version.0 == 1 && version.1 >= 0 {
         let index = reader.i32()?;
         let name = crate::settings::utf16_retained(ctx, &mut reader, "Rhino legacy linetype name")?;
@@ -2793,7 +2879,8 @@ fn parse_linetype(
             values,
         )
     } else if version.0 == 2 && version.1 >= 0 {
-        let component = component(ctx, data, &mut reader, archive)?;
+        let (component, range) = component(ctx, data, &mut reader, archive, warnings)?;
+        component_range = Some(range);
         let values = segments(&mut reader)?;
         let mut finite = true;
         style = settings::read_linetype_style(&mut reader, version.1, |[first, second]| {
@@ -2818,6 +2905,13 @@ fn parse_linetype(
         .into());
     };
     reader.skip_remaining()?;
+    warn_direct_checksum(
+        data,
+        &chunk,
+        component_range.as_slice(),
+        "linetype",
+        warnings,
+    )?;
     let mut segments = Vec::new();
     for segment in values {
         let length_millimeters = if style.always_model_distance {
@@ -2945,11 +3039,12 @@ fn parse_hatch_pattern(
     archive: ArchiveVersion,
     binding: UnitBinding,
     source_offset: usize,
+    warnings: &mut Diagnostics,
 ) -> Result<HatchPatternRecord, PatternTransferError> {
     let modern = data.get(range.start).copied() == Some(0);
     let mut distance_settings = None;
     let (component, fill_type, description, lines) = if modern {
-        let (mut reader, version) = anonymous(data, range, archive)?;
+        let (outer_chunk, mut reader, version) = anonymous(data, range, archive)?;
         if version.0 != 1 || version.1 < 0 {
             return Err(FramingError::unsupported(
                 reader.position(),
@@ -2957,7 +3052,7 @@ fn parse_hatch_pattern(
             )
             .into());
         }
-        let component = component(ctx, data, &mut reader, archive)?;
+        let (component, component_range) = component(ctx, data, &mut reader, archive, warnings)?;
         let fill_type = reader.i32()?;
         let description =
             crate::settings::utf16_retained(ctx, &mut reader, "Rhino hatch description")?;
@@ -2975,6 +3070,7 @@ fn parse_hatch_pattern(
             .into());
         }
         let mut lines = Vec::new();
+        let mut line_ranges = Vec::new();
         for _ in 0..count {
             let line = chunk_at(
                 data,
@@ -2994,9 +3090,12 @@ fn parse_hatch_pattern(
             }
             lines.push(hatch_line_fields(&mut payload)?);
             payload.skip_remaining()?;
+            warn_checksum(data, &line, "hatch line", warnings)?;
+            line_ranges.push(line.range());
             line_reader.skip(line.next_offset() - line_reader.position())?;
         }
         line_reader.skip_remaining()?;
+        warn_direct_checksum(data, &chunk, &line_ranges, "hatch lines", warnings)?;
         reader.skip(chunk.next_offset() - reader.position())?;
         if archive.value() >= 90 {
             distance_settings = Some(HatchPatternDistanceSettings {
@@ -3005,6 +3104,13 @@ fn parse_hatch_pattern(
             });
         }
         reader.skip_remaining()?;
+        warn_direct_checksum(
+            data,
+            &outer_chunk,
+            &[component_range, chunk.range()],
+            "hatch pattern",
+            warnings,
+        )?;
         (component, fill_type, description, lines)
     } else {
         let mut reader = BoundedReader::new(data, range.start, range.end)?;
@@ -3098,7 +3204,7 @@ fn named_child(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
-) -> Result<serde_json::Value, FramingError> {
+) -> Result<(serde_json::Value, Range<usize>), FramingError> {
     let offset = reader.position();
     let chunk = chunk_at(data, offset, reader.end(), archive, false)?;
     if chunk.typecode != ANONYMOUS || chunk.short() {
@@ -3108,11 +3214,14 @@ fn named_child(
         ));
     }
     reader.skip(chunk.next_offset() - offset)?;
-    Ok(cadmpeg_core::json!({
-        "offset": offset,
-        "byte_len": chunk.next_offset() - offset,
-        "sha256": lower_hex(&cadmpeg_ir::hash::sha256(&data[offset..chunk.next_offset()])),
-    }))
+    Ok((
+        cadmpeg_core::json!({
+            "offset": offset,
+            "byte_len": chunk.next_offset() - offset,
+            "sha256": lower_hex(&cadmpeg_ir::hash::sha256(&data[offset..chunk.next_offset()])),
+        }),
+        chunk.range(),
+    ))
 }
 
 fn dimension_style_controls(
@@ -3121,6 +3230,7 @@ fn dimension_style_controls(
     archive: ArchiveVersion,
     scale: MillimeterScale,
     minor: i32,
+    child_ranges: &mut Vec<Range<usize>>,
 ) -> Result<DimensionControlEntries, FramingError> {
     let mut values = DimensionControlEntries::default();
     macro_rules! put {
@@ -3258,14 +3368,20 @@ fn dimension_style_controls(
         put!("obsolete_leader_horizontal_alignment", reader.u32()?);
         put!("draw_forward", reader.bool()?);
         put!("signed_ordinate", reader.bool()?);
-        put!("scale_value", named_child(data, reader, archive)?);
+        let (scale_value, range) = named_child(data, reader, archive)?;
+        child_ranges.push(range);
+        put!("scale_value", scale_value);
         put!("unit_system", reader.u32()?);
     }
     if minor >= 2 {
-        put!("font_characteristics", named_child(data, reader, archive)?);
+        let (font_characteristics, range) = named_child(data, reader, archive)?;
+        child_ranges.push(range);
+        put!("font_characteristics", font_characteristics);
     }
     if minor >= 3 {
-        put!("text_mask", named_child(data, reader, archive)?);
+        let (text_mask, range) = named_child(data, reader, archive)?;
+        child_ranges.push(range);
+        put!("text_mask", text_mask);
     }
     if minor >= 4 {
         for name in [
@@ -3320,8 +3436,9 @@ fn parse_v5_dimension_style_extra(
     extra: &ClassUserdata,
     archive: ArchiveVersion,
     scale: MillimeterScale,
+    warnings: &mut Diagnostics,
 ) -> Result<V5DimensionStyleExtraRecord, FramingError> {
-    let (mut reader, version) = anonymous(data, extra.payload_range.clone(), archive)?;
+    let (chunk, mut reader, version) = anonymous(data, extra.payload_range.clone(), archive)?;
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
             reader.position() - 8,
@@ -3364,6 +3481,7 @@ fn parse_v5_dimension_style_extra(
         Uuid::nil()
     };
     reader.skip_remaining()?;
+    warn_checksum(data, &chunk, "V5 dimension-style extra", warnings)?;
     Ok(V5DimensionStyleExtraRecord {
         parent_style_uuid: (!parent_style_uuid.is_nil()).then(|| format!("{parent_style_uuid}")),
         valid_fields,
@@ -3571,15 +3689,16 @@ fn parse_dimension_style(
     archive: ArchiveVersion,
     scale: MillimeterScale,
     source_offset: usize,
+    warnings: &mut Diagnostics,
 ) -> Result<DimensionStyleRecord, FramingError> {
-    let (mut reader, version) = anonymous(data, range, archive)?;
+    let (chunk, mut reader, version) = anonymous(data, range, archive)?;
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
             reader.position(),
             "dimension-style version is unsupported",
         ));
     }
-    let component = component(ctx, data, &mut reader, archive)?;
+    let (component, component_range) = component(ctx, data, &mut reader, archive, warnings)?;
     let extension_line_extension_mm =
         scaled_length(&mut reader, scale, "extension-line extension")?;
     let extension_line_offset_mm = scaled_length(&mut reader, scale, "extension-line offset")?;
@@ -3610,7 +3729,16 @@ fn parse_dimension_style(
     let suppress_extension_line_1 = reader.bool()?;
     let suppress_extension_line_2 = reader.bool()?;
     let parent = uuid(&mut reader)?;
-    let controls = dimension_style_controls(data, &mut reader, archive, scale, version.1)?;
+    let mut child_ranges = vec![component_range];
+    let controls = dimension_style_controls(
+        data,
+        &mut reader,
+        archive,
+        scale,
+        version.1,
+        &mut child_ranges,
+    )?;
+    warn_direct_checksum(data, &chunk, &child_ranges, "dimension style", warnings)?;
     Ok(DimensionStyleRecord {
         id: if component.id.is_nil() {
             format!("rhino:presentation:dimension_style#record-{source_offset}")
@@ -3945,8 +4073,9 @@ fn parse_texture_mapping(
     range: Range<usize>,
     archive: ArchiveVersion,
     source_offset: usize,
+    warnings: &mut Diagnostics,
 ) -> Result<ParsedTextureMapping, FramingError> {
-    let (mut reader, version) = anonymous(data, range, archive)?;
+    let (chunk, mut reader, version) = anonymous(data, range, archive)?;
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
             reader.position(),
@@ -3963,24 +4092,28 @@ fn parse_texture_mapping(
     let (primitive_class_uuid, cache_requires_opaque) = if object.short() {
         (None, false)
     } else {
-        let mut warnings = Diagnostics::new();
         let (value, userdata) =
-            parse_class_wrapper_with_userdata(data, object.range(), archive, &mut warnings)?;
-        let cache_requires_opaque =
-            userdata
-                .iter()
-                .filter_map(UserdataDescriptor::known)
-                .any(|value| {
-                    value.class_uuid == MAPPING_CRC_CACHE
-                        && value.item_uuid == MAPPING_CRC_CACHE
-                        && parse_mapping_crc_cache(data, value.payload_range.clone()).is_err()
-                });
+            parse_class_wrapper_with_userdata(data, object.range(), archive, warnings)?;
+        let cache_requires_opaque = userdata_records(
+            &userdata,
+            MAPPING_CRC_CACHE,
+            MAPPING_CRC_CACHE,
+            UserdataSource::Any,
+        )
+        .any(|value| parse_mapping_crc_cache(data, value.payload_range.clone()).is_err());
         (Some(format!("{}", value.class_uuid)), cache_requires_opaque)
     };
     reader.skip(object.next_offset() - reader.position())?;
     let texture_space = if version.1 >= 1 { reader.u32()? } else { 0 };
     let capped = version.1 >= 1 && reader.bool()?;
     reader.skip_remaining()?;
+    warn_direct_checksum(
+        data,
+        &chunk,
+        std::slice::from_ref(&object.range()),
+        "texture mapping",
+        warnings,
+    )?;
     Ok(ParsedTextureMapping {
         value: TextureMappingRecord {
             id: if id.is_nil() {
@@ -4053,7 +4186,8 @@ fn parse_font(
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
     writer_version: Option<i64>,
-) -> Result<FontRecord, FramingError> {
+    warnings: &mut Diagnostics,
+) -> Result<(FontRecord, Range<usize>), FramingError> {
     let chunk = chunk_at(data, reader.position(), reader.end(), archive, false)?;
     if chunk.typecode != ANONYMOUS || chunk.short() {
         return Err(FramingError::structural(
@@ -4069,9 +4203,13 @@ fn parse_font(
             "font version is unsupported",
         ));
     }
+    let characteristics = value.u32()?;
+    let (windows_logfont_name, logfont_name_range) =
+        wide_string(data, &mut value, archive, warnings)?;
+    let mut child_ranges = vec![logfont_name_range];
     let mut font = FontRecord {
-        characteristics: value.u32()?,
-        windows_logfont_name: wide_string(data, &mut value, archive)?,
+        characteristics,
+        windows_logfont_name,
         postscript_name: crate::settings::utf16_retained(
             ctx,
             &mut value,
@@ -4136,14 +4274,17 @@ fn parse_font(
             ));
         }
         font.panose = Some(bytes.array()?.into());
+        warn_checksum(data, &panose, "font PANOSE", warnings)?;
+        child_ranges.push(panose.range());
         value.skip(panose.next_offset() - value.position())?;
     }
     if minor >= 6 {
         font.quartet_member = Some(value.u8()?);
     }
     value.skip_remaining()?;
+    warn_direct_checksum(data, &chunk, &child_ranges, "font", warnings)?;
     reader.skip(chunk.next_offset() - reader.position())?;
-    Ok(font)
+    Ok((font, chunk.range()))
 }
 
 struct TextStyleParseInput {
@@ -4235,23 +4376,32 @@ fn parse_text_style(
         });
     }
 
-    let (mut reader, version) = anonymous(data, range, archive)?;
+    let mut warnings = Diagnostics::new();
+    let (chunk, mut reader, version) = anonymous(data, range, archive)?;
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
             reader.position(),
             "text-style version is unsupported",
         ));
     }
-    let component = component(ctx, data, &mut reader, archive)?;
+    let (component, component_range) = component(ctx, data, &mut reader, archive, &mut warnings)?;
     let font_description = if reader.bool_with_writer_version(writer_version)? {
         crate::settings::utf16_retained(ctx, &mut reader, "Rhino text style font description")?
     } else {
         String::new()
     };
-    let font = if reader.bool_with_writer_version(writer_version)? {
-        parse_font(ctx, data, &mut reader, archive, writer_version)?
+    let (font, font_range) = if reader.bool_with_writer_version(writer_version)? {
+        let (font, range) = parse_font(
+            ctx,
+            data,
+            &mut reader,
+            archive,
+            writer_version,
+            &mut warnings,
+        )?;
+        (font, Some(range))
     } else {
-        FontRecord::default()
+        (FontRecord::default(), None)
     };
     let (id, name) = if version.1 >= 1 {
         (
@@ -4262,6 +4412,12 @@ fn parse_text_style(
         (component.id, component.name)
     };
     reader.skip_remaining()?;
+    let mut excluded = vec![component_range];
+    if let Some(font_range) = font_range {
+        excluded.push(font_range);
+    }
+    warn_direct_checksum(data, &chunk, &excluded, "text style", &mut warnings)?;
+    push_integrity_warnings(losses, warnings, "text style", source_offset);
     let index = component.index;
     Ok(TextStyleRecord {
         id: if id.is_nil() {
@@ -4292,11 +4448,39 @@ fn unbound_presentation_text(record: &Record, binding: UnitBinding, kind: &str) 
     )
 }
 
-pub(crate) fn layer_record_key(layer: &settings::LayerRecord, unique_id: bool) -> String {
-    match layer.id.filter(|_| unique_id) {
-        Some(id) => format!("{id}"),
-        None => format!("index-{}-offset-{}", layer.index, layer.source.range.start),
+/// A stored name, where it is not blank.
+pub(crate) fn named(name: &str) -> Option<String> {
+    (!name.trim().is_empty()).then(|| name.to_owned())
+}
+
+pub(crate) struct LayerKey {
+    /// The UUID of the layer, where no other layer has it.
+    pub(crate) uuid: Option<Uuid>,
+    pub(crate) key: String,
+}
+
+impl LayerKey {
+    pub(crate) fn record_id(&self) -> String {
+        format!("rhino:presentation:layer#{}", self.key)
     }
+}
+
+pub(crate) fn layer_keys(layers: &[settings::LayerRecord]) -> Vec<LayerKey> {
+    let mut counts = HashMap::<Uuid, usize>::new();
+    for id in layers.iter().filter_map(|layer| layer.id) {
+        *counts.entry(id).or_default() += 1;
+    }
+    layers
+        .iter()
+        .map(|layer| {
+            let uuid = layer.id.filter(|id| counts[id] == 1);
+            let key = uuid.map_or_else(
+                || format!("index-{}-offset-{}", layer.index, layer.source.range.start),
+                |id| id.to_string(),
+            );
+            LayerKey { uuid, key }
+        })
+        .collect()
 }
 
 pub(crate) fn install(
@@ -4372,21 +4556,32 @@ pub(crate) fn install(
                             record.range.start
                         ));
                     }
-                    let physically_based = if let Some(value) = userdata
-                        .iter()
-                        .filter_map(UserdataDescriptor::known)
-                        .find(|value| {
-                            value.class_uuid == PHYSICALLY_BASED_MATERIAL_USERDATA
-                                && value.item_uuid == PHYSICALLY_BASED_MATERIAL_USERDATA
-                                && (value.application_uuid.is_none()
-                                    || value.application_uuid == Some(OPENNURBS6_APPLICATION))
-                        }) {
+                    let physically_based = if let Some(value) = userdata_records(
+                        &userdata,
+                        PHYSICALLY_BASED_MATERIAL_USERDATA,
+                        PHYSICALLY_BASED_MATERIAL_USERDATA,
+                        UserdataSource::StatedOrNone(OPENNURBS6_APPLICATION),
+                    )
+                    .next()
+                    {
+                        let mut warnings = Diagnostics::new();
                         match parse_physically_based_material(
                             scan.data,
                             value.payload_range.clone(),
                             scan.archive,
+                            &mut warnings,
                         ) {
-                            Ok(material) => Some(material),
+                            Ok(material) => {
+                                if push_integrity_warnings(
+                                    &mut losses,
+                                    warnings,
+                                    "physically based material",
+                                    record.range.start,
+                                ) {
+                                    material_requires_opaque = true;
+                                }
+                                Some(material)
+                            }
                             Err(error) => {
                                 material_requires_opaque = true;
                                 push_presentation_loss( &mut losses, RhinoLossCode::PresentationRecordDropped, format_args!(
@@ -4418,7 +4613,11 @@ pub(crate) fn install(
                             }
 
                             materials.push(material);
-                            if material_requires_opaque {
+                            if material_requires_opaque
+                                || losses[record_losses..]
+                                    .iter()
+                                    .any(|loss| loss.code == RhinoLossCode::IntegrityFailure.kind())
+                            {
                                 push_opaque_record(&mut opaque_records, table.typecode, record);
                             }
                             parsed = true;
@@ -4489,6 +4688,7 @@ pub(crate) fn install(
                     &mut failure,
                     class_data(scan.data, record, scan.archive, LINETYPE),
                 )? {
+                    let mut warnings = Diagnostics::new();
                     match parse_linetype(
                         ctx,
                         scan.data,
@@ -4496,8 +4696,17 @@ pub(crate) fn install(
                         scan.archive,
                         binding,
                         record.range.start,
+                        &mut warnings,
                     ) {
                         Ok(value) => {
+                            if push_integrity_warnings(
+                                &mut losses,
+                                warnings,
+                                "linetype",
+                                record.range.start,
+                            ) {
+                                push_opaque_record(&mut opaque_records, table.typecode, record);
+                            }
                             linetypes.push(value);
                         }
                         Err(PatternTransferError::Framing(FramingError::Resource(limit))) => {
@@ -4525,6 +4734,7 @@ pub(crate) fn install(
                     &mut failure,
                     class_data(scan.data, record, scan.archive, HATCH_PATTERN),
                 )? {
+                    let mut warnings = Diagnostics::new();
                     match parse_hatch_pattern(
                         ctx,
                         scan.data,
@@ -4532,8 +4742,17 @@ pub(crate) fn install(
                         scan.archive,
                         binding,
                         record.range.start,
+                        &mut warnings,
                     ) {
                         Ok(value) => {
+                            if push_integrity_warnings(
+                                &mut losses,
+                                warnings,
+                                "hatch pattern",
+                                record.range.start,
+                            ) {
+                                push_opaque_record(&mut opaque_records, table.typecode, record);
+                            }
                             hatch_patterns.push(value);
                         }
                         Err(PatternTransferError::Framing(FramingError::Resource(limit))) => {
@@ -4574,34 +4793,47 @@ pub(crate) fn install(
                         &mut failure,
                         class_data_with_userdata(scan.data, record, scan.archive, V5_DIMSTYLE),
                     )? {
-                        let extra =
-                            userdata
-                                .iter()
-                                .filter_map(UserdataDescriptor::known)
-                                .find(|value| {
-                                    value.class_uuid == DIMSTYLE_EXTRA
-                                        && value.item_uuid == DIMSTYLE_EXTRA
-                                });
+                        let extra = userdata_records(
+                            &userdata,
+                            DIMSTYLE_EXTRA,
+                            DIMSTYLE_EXTRA,
+                            UserdataSource::Any,
+                        )
+                        .next();
                         let extra = match extra {
-                            Some(value) => match parse_v5_dimension_style_extra(
-                                scan.data,
-                                value,
-                                scan.archive,
-                                scale,
-                            ) {
-                                Ok(extra) => Some(extra),
-                                Err(FramingError::Resource(limit)) => {
-                                    return Err(CodecError::ResourceLimit(limit));
+                            Some(value) => {
+                                let mut warnings = Diagnostics::new();
+                                match parse_v5_dimension_style_extra(
+                                    scan.data,
+                                    value,
+                                    scan.archive,
+                                    scale,
+                                    &mut warnings,
+                                ) {
+                                    Ok(extra) => {
+                                        if push_integrity_warnings(
+                                            &mut losses,
+                                            warnings,
+                                            "V5 dimension-style userdata",
+                                            record.range.start,
+                                        ) {
+                                            extra_requires_opaque = true;
+                                        }
+                                        Some(extra)
+                                    }
+                                    Err(FramingError::Resource(limit)) => {
+                                        return Err(CodecError::ResourceLimit(limit));
+                                    }
+                                    Err(error) => {
+                                        extra_requires_opaque = true;
+                                        push_presentation_loss( &mut losses, RhinoLossCode::PresentationRecordDropped, format_args!(
+                                                "V5 dimension-style userdata at offset {} could not be transferred: {error}",
+                                                record.range.start
+                                            ));
+                                        None
+                                    }
                                 }
-                                Err(error) => {
-                                    extra_requires_opaque = true;
-                                    push_presentation_loss( &mut losses, RhinoLossCode::PresentationRecordDropped, format_args!(
-                                            "V5 dimension-style userdata at offset {} could not be transferred: {error}",
-                                            record.range.start
-                                        ));
-                                    None
-                                }
-                            },
+                            }
                             None => None,
                         };
                         if let Some(value) = optional_malformed(
@@ -4626,6 +4858,7 @@ pub(crate) fn install(
                     &mut failure,
                     class_data(scan.data, record, scan.archive, DIMSTYLE),
                 )? {
+                    let mut warnings = Diagnostics::new();
                     match parse_dimension_style(
                         ctx,
                         scan.data,
@@ -4633,8 +4866,17 @@ pub(crate) fn install(
                         scan.archive,
                         scale,
                         record.range.start,
+                        &mut warnings,
                     ) {
                         Ok(value) => {
+                            if push_integrity_warnings(
+                                &mut losses,
+                                warnings,
+                                "dimension style",
+                                record.range.start,
+                            ) {
+                                push_opaque_record(&mut opaque_records, table.typecode, record);
+                            }
                             dimension_styles.push(value);
                             parsed = true;
                         }
@@ -4698,6 +4940,7 @@ pub(crate) fn install(
                     &mut failure,
                     class_data(scan.data, record, scan.archive, TEXTURE_MAPPING),
                 )? {
+                    let mut warnings = Diagnostics::new();
                     if let Some(value) = optional_malformed(
                         &mut failure,
                         parse_texture_mapping(
@@ -4706,18 +4949,27 @@ pub(crate) fn install(
                             range,
                             scan.archive,
                             record.range.start,
+                            &mut warnings,
                         ),
                     )? {
+                        let integrity_failed = push_integrity_warnings(
+                            &mut losses,
+                            warnings,
+                            "texture mapping",
+                            record.range.start,
+                        );
                         texture_mappings.push(value.value);
-                        if value.cache_requires_opaque {
-                            push_presentation_loss(
-                                &mut losses,
-                                RhinoLossCode::PresentationRecordDropped,
-                                format_args!(
-                                "MappingCRCCache userdata at offset {} could not be transferred",
-                                record.range.start
-                            ),
-                            );
+                        if value.cache_requires_opaque || integrity_failed {
+                            if value.cache_requires_opaque {
+                                push_presentation_loss(
+                                    &mut losses,
+                                    RhinoLossCode::PresentationRecordDropped,
+                                    format_args!(
+                                    "MappingCRCCache userdata at offset {} could not be transferred",
+                                    record.range.start
+                                ),
+                                );
+                            }
                             push_opaque_record(&mut opaque_records, table.typecode, record);
                         }
                         parsed = true;
@@ -4752,6 +5004,12 @@ pub(crate) fn install(
                         &mut losses,
                     ) {
                         Ok(value) => {
+                            if losses[record_losses..]
+                                .iter()
+                                .any(|loss| loss.code == RhinoLossCode::IntegrityFailure.kind())
+                            {
+                                push_opaque_record(&mut opaque_records, table.typecode, record);
+                            }
                             text_styles.push(value);
                             parsed = true;
                         }
@@ -4861,18 +5119,12 @@ pub(crate) fn install(
             });
         }
     }
-    let mut layer_id_counts = HashMap::<Uuid, usize>::new();
-
-    for layer in &scan.metadata.layers {
-        if let Some(id) = layer.id {
-            if let Some(count) = layer_id_counts.get_mut(&id) {
-                *count += 1;
-            } else {
-                layer_id_counts.insert(id, 1);
-            }
-        }
-    }
-    for layer in &scan.metadata.layers {
+    for (layer, key) in scan
+        .metadata
+        .layers
+        .iter()
+        .zip(layer_keys(&scan.metadata.layers))
+    {
         let rendering = match rendering_attributes(layer.rendering.as_ref()) {
             Ok(rendering) => rendering,
             Err(error) => {
@@ -4891,15 +5143,7 @@ pub(crate) fn install(
         per_viewport_settings.extend_from_slice(&layer.per_viewport_settings);
 
         layers.push(LayerPresentationRecord {
-            id: format!(
-                "rhino:presentation:layer#{}",
-                layer_record_key(
-                    layer,
-                    layer
-                        .id
-                        .is_some_and(|id| layer_id_counts.get(&id).copied() == Some(1)),
-                )
-            ),
+            id: key.record_id(),
             source_offset: cadmpeg_core::decode::u64_from_index(layer.source.range.start),
             archive_index: layer.index,
             source_uuid: layer.id.map(|id| format!("{id}")),

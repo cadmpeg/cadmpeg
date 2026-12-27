@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parse typed Design body-presentation and browser-node records.
 
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::text::is_decimal_digits;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
@@ -12,11 +13,8 @@ use cadmpeg_core::CodecError;
 
 use crate::container::ContainerScan;
 use crate::design::decode::external_derive::EXTERNAL_DERIVE_TYPE;
-#[cfg(test)]
-use crate::design::decode::meta::typed_primary_frames;
 use crate::design::decode::meta::{
-    scan_design_primary_frames, scan_typed_primary_frames, typed_primary_frames_from,
-    TypedPrimaryFrame,
+    scan_design_primary_frames, DesignPrimaryFrame, TypedPrimaryFrame,
 };
 use crate::design::decode::sketch::{
     parse_genesis_entity_header, parse_settled_entity_header, NamedEntityHeader,
@@ -34,6 +32,7 @@ use cadmpeg_f3d_native::records::presentation::{
     BROWSER_NODE_BASE_TYPE_GUID, BROWSER_NODE_TYPE_GUID, BROWSER_NODE_TYPE_VERSION, GUID_LEN,
     MODERN_APPEARANCE_LIBRARY_IDS, PHYSICAL_MATERIAL_LIBRARY_ID, PROTEIN_ASSET_MANAGER_TYPE_GUID,
 };
+use cadmpeg_ir::report::loss::LossNote;
 
 // resource-cap: MAX_ENVELOPE_GAP = 1
 const MAX_ENVELOPE_GAP: usize = 8;
@@ -79,32 +78,79 @@ pub(crate) enum BodyPresentationOwner {
     Bare,
 }
 
-/// Decode every browser node whose dynamic class resolves to the registered
-/// browser-node type. The record body is ten zero bytes, an LP-UTF16 GUID, the
-/// hidden flag, `01 01`, and the owning Design entity suffix.
-#[cfg(test)]
-pub(super) fn browser_node_records(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<Vec<BrowserNodeRecord>, CodecError> {
-    let frames = typed_primary_frames(bytes, meta, BROWSER_NODE_TYPE_GUID, "browser-node")?;
-    browser_node_records_from_frames(bytes, &frames)
+/// The primary frame of each entity that `type_guid` registers. An entity
+/// that has a record but no Design frame is given up with the primary records.
+fn registered_frames<'a>(
+    meta: &'a crate::metastream::MetaStream,
+    primary_frames: &[DesignPrimaryFrame<'a>],
+    type_guid: &'a str,
+) -> impl Iterator<Item = (u64, Option<TypedPrimaryFrame<'a>>)> {
+    let mut frames = HashMap::new();
+    for frame in primary_frames {
+        frames.insert(
+            frame.entity_id,
+            TypedPrimaryFrame {
+                entity_id: frame.entity_id,
+                start: frame.start,
+                end: frame.end,
+                design_type: frame.design_type,
+            },
+        );
+    }
+    let recorded = meta
+        .records
+        .iter()
+        .map(|record| record.entity_id)
+        .collect::<std::collections::HashSet<_>>();
+    meta.types
+        .iter()
+        .filter(move |row| row.is_type(type_guid))
+        .flat_map(|row| row.entities.values().copied())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .filter_map(move |entity| match frames.get(&entity) {
+            Some(frame) => Some((entity, Some(*frame))),
+            None => (!recorded.contains(&entity)).then_some((entity, None)),
+        })
 }
 
-pub(super) fn scan_browser_node_records(
-    scan: &ContainerScan,
-    entry_name: &str,
+/// Read each registered `kind` record. One loss names the records that do not
+/// read.
+fn read_registered<'a, T>(
+    meta: &'a crate::metastream::MetaStream,
+    primary_frames: &[DesignPrimaryFrame<'a>],
+    (type_guid, kind): (&'a str, &str),
+    losses: &mut Vec<LossNote>,
+    mut read: impl FnMut(&TypedPrimaryFrame<'a>) -> Result<Option<T>, CodecError>,
+) -> Result<Vec<T>, CodecError> {
+    super::record::recover_each(
+        registered_frames(meta, primary_frames, type_guid),
+        losses,
+        crate::loss::F3dLossCode::BodyPresentationUnread,
+        kind,
+        |frame| {
+            let frame =
+                frame.ok_or_else(|| CodecError::malformed("the entity has no primary record"))?;
+            read(&frame)
+        },
+    )
+}
+
+/// Decode every browser node whose dynamic class resolves to the registered
+/// browser-node type. [`parse_browser_node_payload`] states the record body.
+pub(super) fn browser_nodes(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
+    primary_frames: &[DesignPrimaryFrame<'_>],
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<BrowserNodeRecord>, CodecError> {
-    let frames = scan_typed_primary_frames(
-        scan,
-        entry_name,
+    read_registered(
         meta,
-        BROWSER_NODE_TYPE_GUID,
-        "browser-node",
-    )?;
-    browser_node_records_from_frames(bytes, &frames)
+        primary_frames,
+        (BROWSER_NODE_TYPE_GUID, "browser-node"),
+        losses,
+        |frame| browser_node(bytes, frame),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,62 +215,53 @@ pub(crate) fn parse_browser_node_payload(record: &[u8]) -> Option<BrowserNodePay
     parse_browser_node_from_guid(record, node_prefix::GUID_CODE_UNIT_COUNT)
 }
 
-fn browser_node_records_from_frames(
+fn browser_node(
     bytes: &[u8],
-    frames: &[TypedPrimaryFrame<'_>],
-) -> Result<Vec<BrowserNodeRecord>, CodecError> {
-    let mut out = Vec::new();
-    for frame in frames {
-        if frame.design_type.version != BROWSER_NODE_TYPE_VERSION {
-            continue;
-        }
-        if frame.design_type.module != DESIGN_MODULE_FUSION
-            || !frame
-                .design_type
-                .base_type_guid
-                .value()
-                .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
-                .is_some_and(|base| base.eq_ignore_ascii_case(BROWSER_NODE_BASE_TYPE_GUID))
-        {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "F3D Design browser-node entity {} has incompatible registration metadata",
-                frame.entity_id
-            )));
-        }
-        let record = &bytes[frame.start..frame.end];
-        let record_index = View::u32_le_at(record, 7).ok_or_else(|| {
-            crate::design::text::malformed_design(format_args!(
-                "F3D Design browser-node entity {} has a truncated record index",
-                frame.entity_id
-            ))
-        })?;
-        if u64::from(record_index) != frame.entity_id || record.get(11..21) != Some(&[0; 10]) {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "F3D Design browser-node entity {} has an invalid header",
-                frame.entity_id
-            )));
-        }
-        let Some(payload) = parse_browser_node_payload(record) else {
-            if let Some((guid, after_guid)) = browser_node_guid(record) {
-                if is_guid_prefix(&guid) && record.get(after_guid).is_some_and(|&flag| flag > 1) {
-                    return Err(crate::design::text::malformed_design(format_args!(
-                        "F3D Design browser-node entity {} has an invalid hidden flag",
-                        frame.entity_id
-                    )));
-                }
-            }
-            continue;
-        };
-
-        out.push(BrowserNodeRecord {
-            record_index,
-            guid: payload.guid,
-            entity_suffix: payload.entity_suffix,
-            hidden_offset: u64_from_index(frame.start + payload.hidden_offset),
-            hidden: payload.hidden,
-        });
+    frame: &TypedPrimaryFrame<'_>,
+) -> Result<Option<BrowserNodeRecord>, CodecError> {
+    let version = frame.design_type.version;
+    if version != BROWSER_NODE_TYPE_VERSION {
+        return Err(CodecError::NotImplemented(format!(
+            "browser-node version {version} is not read"
+        )));
     }
-    Ok(out)
+    frame.require_registration(
+        "browser-node",
+        DESIGN_MODULE_FUSION,
+        BROWSER_NODE_BASE_TYPE_GUID,
+    )?;
+    let record = &bytes[frame.start..frame.end];
+    let record_index = View::u32_le_at(record, 7).ok_or_else(|| {
+        crate::design::text::malformed_design(format_args!(
+            "F3D Design browser-node entity {} has a truncated record index",
+            frame.entity_id
+        ))
+    })?;
+    if u64::from(record_index) != frame.entity_id || record.get(11..21) != Some(&[0; 10]) {
+        return Err(crate::design::text::malformed_design(format_args!(
+            "F3D Design browser-node entity {} has an invalid header",
+            frame.entity_id
+        )));
+    }
+    let Some(payload) = parse_browser_node_payload(record) else {
+        if browser_node_guid(record).is_some_and(|(guid, after_guid)| {
+            is_guid_prefix(&guid) && record.get(after_guid).is_some_and(|&flag| flag > 1)
+        }) {
+            return Err(crate::design::text::malformed_design(format_args!(
+                "F3D Design browser-node entity {} has an invalid hidden flag",
+                frame.entity_id
+            )));
+        }
+        return Ok(None);
+    };
+
+    Ok(Some(BrowserNodeRecord {
+        record_index,
+        guid: payload.guid,
+        entity_suffix: payload.entity_suffix,
+        hidden_offset: u64_from_index(frame.start + payload.hidden_offset),
+        hidden: payload.hidden,
+    }))
 }
 
 /// The LP-UTF16 GUID that a browser-node record stores after its ten zero
@@ -239,22 +276,10 @@ pub(super) fn scan_presentation_scene_node_guids(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
 ) -> Result<HashMap<u64, String>, CodecError> {
-    let frames = scan_typed_primary_frames(
-        scan,
-        entry_name,
-        meta,
-        BODY_PRESENTATION_TYPE_GUID,
-        "body-presentation",
-    )?;
-    presentation_scene_node_guids_from_frames(bytes, &frames)
-}
-
-fn presentation_scene_node_guids_from_frames(
-    bytes: &[u8],
-    frames: &[TypedPrimaryFrame<'_>],
-) -> Result<HashMap<u64, String>, CodecError> {
+    let primary_frames = scan_design_primary_frames(scan, entry_name, meta)?;
     let mut out = HashMap::new();
-    for frame in frames {
+    for (_, frame) in registered_frames(meta, &primary_frames, BODY_PRESENTATION_TYPE_GUID) {
+        let Some(frame) = frame else { continue };
         if frame.design_type.version != BODY_PRESENTATION_TYPE_VERSION {
             continue;
         }
@@ -352,43 +377,20 @@ fn scene_node_guid(bytes: &[u8], start: usize, end: usize) -> Result<Option<Stri
     Ok(found)
 }
 
-#[cfg(test)]
 pub(super) fn browser_node_suffixes(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
-) -> Result<HashMap<String, Option<u64>>, CodecError> {
-    let typed_frames = typed_primary_frames(bytes, meta, BROWSER_NODE_TYPE_GUID, "browser-node")?;
-    browser_node_suffixes_from_frames(bytes, &typed_frames)
-}
-
-pub(super) fn scan_browser_node_suffixes(
-    scan: &ContainerScan,
-    entry_name: &str,
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<HashMap<String, Option<u64>>, CodecError> {
-    let typed_frames = scan_typed_primary_frames(
-        scan,
-        entry_name,
-        meta,
-        BROWSER_NODE_TYPE_GUID,
-        "browser-node",
-    )?;
-    browser_node_suffixes_from_frames(bytes, &typed_frames)
-}
-
-fn browser_node_suffixes_from_frames(
-    bytes: &[u8],
-    typed_frames: &[TypedPrimaryFrame<'_>],
+    primary_frames: &[DesignPrimaryFrame<'_>],
 ) -> Result<HashMap<String, Option<u64>>, CodecError> {
     let mut frames = HashMap::<String, usize>::new();
-    for frame in typed_frames {
-        let Some((guid, _)) = browser_node_guid(&bytes[frame.start..frame.end]) else {
+    for (_, frame) in registered_frames(meta, primary_frames, BROWSER_NODE_TYPE_GUID) {
+        let guid = frame.and_then(|frame| browser_node_guid(&bytes[frame.start..frame.end]));
+        let Some((guid, _)) = guid else {
             return Ok(HashMap::new());
         };
         *frames.entry(guid.to_ascii_lowercase()).or_default() += 1;
     }
-    Ok(browser_node_records_from_frames(bytes, typed_frames)?
+    Ok(browser_nodes(bytes, meta, primary_frames, &mut Vec::new())?
         .into_iter()
         .map(|node| {
             let guid = node.guid.to_ascii_lowercase();
@@ -398,169 +400,160 @@ fn browser_node_suffixes_from_frames(
         .collect())
 }
 
-#[cfg(test)]
-pub(crate) fn body_presentations(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-) -> Result<Vec<BodyPresentation>, CodecError> {
-    let nodes = browser_node_records(bytes, meta)?;
-    let frames = typed_primary_frames(
-        bytes,
-        meta,
-        BODY_PRESENTATION_TYPE_GUID,
-        "body-presentation",
-    )?;
-    body_presentations_from_frames(bytes, meta, &nodes, &frames)
-}
-
+/// The body presentations of a stream whose unread records the model body
+/// selection reports.
 pub(crate) fn scan_body_presentations(
     scan: &ContainerScan,
     entry_name: &str,
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
 ) -> Result<Vec<BodyPresentation>, CodecError> {
-    let primary_frames = scan_design_primary_frames(scan, entry_name, meta)?;
-    let node_frames = typed_primary_frames_from(
-        &primary_frames,
-        meta,
-        BROWSER_NODE_TYPE_GUID,
-        "browser-node",
-    )?;
-    let nodes = browser_node_records_from_frames(bytes, &node_frames)?;
-    let frames = typed_primary_frames_from(
-        &primary_frames,
-        meta,
-        BODY_PRESENTATION_TYPE_GUID,
-        "body-presentation",
-    )?;
-    body_presentations_from_frames(bytes, meta, &nodes, &frames)
+    let frames = scan_design_primary_frames(scan, entry_name, meta)?;
+    let nodes = browser_nodes(bytes, meta, &frames, &mut Vec::new())?;
+    body_presentations(bytes, meta, &nodes, &frames, &mut Vec::new())
 }
 
-fn body_presentations_from_frames(
+/// The body presentations of the current type version. The material reader
+/// takes the appearance of a record of another version.
+pub(super) fn body_presentations(
     bytes: &[u8],
     meta: &crate::metastream::MetaStream,
     nodes: &[BrowserNodeRecord],
-    frames: &[TypedPrimaryFrame<'_>],
+    primary_frames: &[DesignPrimaryFrame<'_>],
+    losses: &mut Vec<LossNote>,
 ) -> Result<Vec<BodyPresentation>, CodecError> {
-    let entity_types = entity_types(meta)?;
+    let entity_types = entity_types(meta);
+    let mut materials = Vec::new();
+    let read = read_registered(
+        meta,
+        primary_frames,
+        (BODY_PRESENTATION_TYPE_GUID, "body-presentation"),
+        losses,
+        |frame| body_presentation(bytes, frame, nodes, &entity_types, &mut materials),
+    );
+    losses.append(&mut materials);
+    read
+}
 
-    let mut out = Vec::new();
-    for frame in frames {
-        if frame.design_type.version != BODY_PRESENTATION_TYPE_VERSION {
-            continue;
-        }
-        if frame.design_type.module != DESIGN_MODULE_BODY
-            || !frame
-                .design_type
-                .base_type_guid
-                .value()
-                .map(cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText::as_str)
-                .is_some_and(|base| base.eq_ignore_ascii_case(BODY_PRESENTATION_BASE_TYPE_GUID))
-        {
+fn body_presentation(
+    bytes: &[u8],
+    frame: &TypedPrimaryFrame<'_>,
+    nodes: &[BrowserNodeRecord],
+    entity_types: &HashMap<u64, (&str, u32)>,
+    losses: &mut Vec<LossNote>,
+) -> Result<Option<BodyPresentation>, CodecError> {
+    if frame.design_type.version != BODY_PRESENTATION_TYPE_VERSION {
+        return Ok(None);
+    }
+    frame.require_registration(
+        "body-presentation",
+        DESIGN_MODULE_BODY,
+        BODY_PRESENTATION_BASE_TYPE_GUID,
+    )?;
+    let framed_bytes = &bytes[..frame.end];
+    let mut one_material = |read| {
+        super::record::recover_partial(
+            read,
+            losses,
+            crate::loss::F3dLossCode::BodyPresentationUnread,
+            format_args!("the material of body entity {}", frame.entity_id),
+        )
+        .map(Option::flatten)
+    };
+    let named_header = match parse_settled_entity_header(framed_bytes, frame.start) {
+        Some(header) => Some(header),
+        None => parse_genesis_entity_header(framed_bytes, frame.start),
+    };
+    let (entity_suffix, name, owner, material) = if let Some(NamedEntityHeader {
+        entity_id,
+        entity_id_offset,
+        end: header_end,
+        ..
+    }) = named_header
+    {
+        let entity_suffix = entity_id.suffix();
+        if entity_suffix != frame.entity_id {
             return Err(crate::design::text::malformed_design(format_args!(
-                "F3D Design body-presentation entity {} has incompatible registration metadata",
-                frame.entity_id
-            )));
-        }
-        let framed_bytes = &bytes[..frame.end];
-        let named_header = match parse_settled_entity_header(framed_bytes, frame.start) {
-            Some(header) => Some(header),
-            None => parse_genesis_entity_header(framed_bytes, frame.start),
-        };
-        let (entity_suffix, name, owner, material) = if let Some(NamedEntityHeader {
-            entity_id,
-            entity_id_offset,
-            end: header_end,
-            ..
-        }) = named_header
-        {
-            let entity_suffix = entity_id.suffix();
-            if entity_suffix != frame.entity_id {
-                return Err(crate::design::text::malformed_design(format_args!(
                     "F3D Design body-presentation entity {} disagrees with its named header entity {entity_suffix}",
                     frame.entity_id
                 )));
-            }
-            let material = presentation_material(
-                framed_bytes,
-                header_end,
-                frame.end,
-                entity_suffix,
-                &entity_types,
-                nodes,
-            )?;
-            let name = material.as_ref().and_then(|m| m.body_name.clone());
-            (
-                entity_suffix,
-                name,
-                BodyPresentationOwner::Named {
-                    entity_id,
-                    entity_id_offset: u64_from_index(entity_id_offset),
-                },
-                material,
-            )
-        } else {
-            let entity_suffix =
-                View::u64_le_at(framed_bytes, frame.start + 7).ok_or_else(|| {
-                    crate::design::text::malformed_design(format_args!(
-                        "F3D Design bare body-presentation entity {} has a truncated head",
-                        frame.entity_id
-                    ))
-                })?;
-            if entity_suffix == 0 || entity_suffix != frame.entity_id {
-                return Err(crate::design::text::malformed_design(format_args!(
-                    "F3D Design bare body-presentation entity {} has head entity {entity_suffix}",
-                    frame.entity_id
-                )));
-            }
-            let material = match bare_presentation_material(
-                framed_bytes,
-                frame.start + 15,
-                frame.end,
-                entity_suffix,
-                &entity_types,
-                nodes,
-            )? {
-                Some(material) => material,
-                None => {
-                    let Some(material) = presentation_material(
-                        framed_bytes,
-                        frame.start + 15,
-                        frame.end,
-                        entity_suffix,
-                        &entity_types,
-                        nodes,
-                    )?
-                    else {
-                        continue;
-                    };
-                    material
-                }
-            };
-            let name = material.body_name.clone();
-            (
-                entity_suffix,
-                name,
-                BodyPresentationOwner::Bare,
-                Some(material),
-            )
-        };
-        let browser_node = material
-            .as_ref()
-            .and_then(|material| {
-                matching_browser_node(nodes, entity_suffix, material.node_guid.as_deref())
-            })
-            .cloned();
-        out.push(BodyPresentation {
-            byte_offset: u64_from_index(frame.start),
+        }
+        let material = one_material(presentation_material(
+            framed_bytes,
+            header_end,
+            frame.end,
+            entity_suffix,
+            entity_types,
+            nodes,
+        ))?;
+        let name = material.as_ref().and_then(|m| m.body_name.clone());
+        (
             entity_suffix,
             name,
-            owner,
-            browser_node,
+            BodyPresentationOwner::Named {
+                entity_id,
+                entity_id_offset: u64_from_index(entity_id_offset),
+            },
             material,
-        });
-    }
-    Ok(out)
+        )
+    } else {
+        let entity_suffix = View::u64_le_at(framed_bytes, frame.start + 7).ok_or_else(|| {
+            crate::design::text::malformed_design(format_args!(
+                "F3D Design bare body-presentation entity {} has a truncated head",
+                frame.entity_id
+            ))
+        })?;
+        if entity_suffix == 0 || entity_suffix != frame.entity_id {
+            return Err(crate::design::text::malformed_design(format_args!(
+                "F3D Design bare body-presentation entity {} has head entity {entity_suffix}",
+                frame.entity_id
+            )));
+        }
+        let start = frame.start + 15;
+        let bare = bare_presentation_material(
+            framed_bytes,
+            start,
+            frame.end,
+            entity_suffix,
+            entity_types,
+            nodes,
+        );
+        let material = one_material(bare.and_then(|bare| match bare {
+            Some(material) => Ok(Some(material)),
+            None => presentation_material(
+                framed_bytes,
+                start,
+                frame.end,
+                entity_suffix,
+                entity_types,
+                nodes,
+            ),
+        }))?;
+        let Some(material) = material else {
+            return Ok(None);
+        };
+        let name = material.body_name.clone();
+        (
+            entity_suffix,
+            name,
+            BodyPresentationOwner::Bare,
+            Some(material),
+        )
+    };
+    let browser_node = material
+        .as_ref()
+        .and_then(|material| {
+            matching_browser_node(nodes, entity_suffix, material.node_guid.as_deref())
+        })
+        .cloned();
+    Ok(Some(BodyPresentation {
+        byte_offset: u64_from_index(frame.start),
+        entity_suffix,
+        name,
+        owner,
+        browser_node,
+        material,
+    }))
 }
 
 fn matching_browser_node<'a>(
@@ -590,25 +583,12 @@ fn valid_body_scene_node(
             == Some(scene_node_entity)
 }
 
-fn entity_types(
-    meta: &crate::metastream::MetaStream,
-) -> Result<HashMap<u64, (&str, u32)>, CodecError> {
-    let mut out = HashMap::new();
-    for design_type in &meta.types {
-        for &entity_id in design_type.entities.values() {
-            if out.contains_key(&entity_id) {
-                return Err(crate::design::text::malformed_design(format_args!(
-                    "F3D Design entity {entity_id} has multiple registered types"
-                )));
-            }
-
-            out.insert(
-                entity_id,
-                (design_type.type_guid.as_str(), design_type.version),
-            );
-        }
-    }
-    Ok(out)
+fn entity_types(meta: &crate::metastream::MetaStream) -> HashMap<u64, (&str, u32)> {
+    cadmpeg_core::decode::unique_entries(meta.types.iter().flat_map(|row| {
+        row.entities
+            .values()
+            .map(move |entity| (*entity, (row.type_guid.as_str(), row.version)))
+    }))
 }
 
 fn presentation_material(
@@ -708,7 +688,9 @@ fn presentation_material(
             None
         };
         if candidate.is_some() {
-            return Ok(None);
+            return Err(crate::design::text::malformed_design(format_args!(
+                "F3D Design body-presentation entity {entity_suffix} has two materials"
+            )));
         }
         candidate = Some(PresentationMaterial {
             node_guid: prefix.node_guid,
@@ -829,7 +811,9 @@ fn bare_presentation_material(
             continue;
         }
         if candidate.is_some() {
-            return Ok(None);
+            return Err(crate::design::text::malformed_design(format_args!(
+                "F3D Design body-presentation entity {entity_suffix} has two materials"
+            )));
         }
         candidate = Some(PresentationMaterial {
             node_guid: Some(node_guid),
@@ -909,30 +893,16 @@ pub(crate) fn scan_names_without_material(
     meta: &crate::metastream::MetaStream,
     presentations: &[BodyPresentation],
 ) -> Result<Vec<(u64, Option<String>)>, CodecError> {
-    let frames = scan_typed_primary_frames(
-        scan,
-        entry_name,
-        meta,
-        BODY_PRESENTATION_TYPE_GUID,
-        "body-presentation",
-    )?;
-    names_without_material(bytes, meta, &frames, presentations)
-}
-
-fn names_without_material(
-    bytes: &[u8],
-    meta: &crate::metastream::MetaStream,
-    frames: &[TypedPrimaryFrame<'_>],
-    presentations: &[BodyPresentation],
-) -> Result<Vec<(u64, Option<String>)>, CodecError> {
-    let entity_types = entity_types(meta)?;
+    let primary_frames = scan_design_primary_frames(scan, entry_name, meta)?;
+    let entity_types = entity_types(meta);
     let read = presentations
         .iter()
         .filter(|presentation| presentation.material.is_some())
         .map(|presentation| presentation.entity_suffix)
         .collect::<std::collections::HashSet<_>>();
     let mut out = Vec::new();
-    for frame in frames {
+    for (_, frame) in registered_frames(meta, &primary_frames, BODY_PRESENTATION_TYPE_GUID) {
+        let Some(frame) = frame else { continue };
         if frame.design_type.version != BODY_PRESENTATION_TYPE_VERSION
             || read.contains(&frame.entity_id)
         {
@@ -1059,11 +1029,7 @@ fn preceding_lp_utf16(bytes: &[u8], start: usize, marker_at: usize) -> Option<(u
         let Some(end) = marker_at.checked_sub(gap) else {
             continue;
         };
-        if end < start
-            || bytes
-                .get(end..marker_at)
-                .is_none_or(|padding| padding.iter().any(|byte| *byte != 0))
-        {
+        if end < start || !zeros_in(bytes, end..marker_at) {
             continue;
         }
         for at in (start..end).rev().take(4 + 256 * 2).rev() {
@@ -1130,8 +1096,10 @@ pub(crate) fn collect_body_presentation_names(
 mod tests {
     use std::collections::HashMap;
 
-    use super::{body_presentations, BodyPresentationOwner};
+    use super::{BodyPresentation, BodyPresentationOwner};
+    use crate::design::decode::meta::design_primary_frames;
     use crate::design::test_support::{design_type, primary_record};
+    use crate::loss::F3dLossCode;
     use crate::metastream::{MetaStream, RecordIndexEntry};
     use crate::test_support::{lp_ascii, lp_utf16, push_reference_u64};
     use cadmpeg_f3d_native::bytes::lp_utf16_bytes;
@@ -1148,6 +1116,21 @@ mod tests {
     };
 
     const SCENE_NODE_TAIL: [u8; 11] = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    /// The presentations of a stream and the codes of its losses.
+    fn read_presentations(
+        bytes: &[u8],
+        meta: &MetaStream,
+    ) -> (
+        Vec<BodyPresentation>,
+        Vec<cadmpeg_ir::report::loss::LossKind>,
+    ) {
+        let mut losses = Vec::new();
+        let frames = design_primary_frames(bytes, meta).unwrap();
+        let nodes = super::browser_nodes(bytes, meta, &frames, &mut losses).unwrap();
+        let read = super::body_presentations(bytes, meta, &nodes, &frames, &mut losses).unwrap();
+        (read, losses.into_iter().map(|loss| loss.code).collect())
+    }
 
     fn bare_presentation_material(
         bytes: &[u8],
@@ -1284,6 +1267,44 @@ mod tests {
     }
 
     #[test]
+    fn an_unread_browser_node_is_one_loss_and_keeps_the_other_node() {
+        const GUID: &str = "11111111-2222-8333-A444-555555555555";
+        for (hidden, version) in [
+            (2, BROWSER_NODE_TYPE_VERSION),
+            (0, BROWSER_NODE_TYPE_VERSION + 1),
+        ] {
+            let mut bytes = Vec::new();
+            push_browser_node(&mut bytes, "256", 43, GUID, [0, 1, 1], 42);
+            let second = bytes.len();
+            push_browser_node(&mut bytes, "257", 44, GUID, [hidden, 1, 1], 45);
+            let meta = meta_of(
+                vec![
+                    browser_node_type(BROWSER_NODE_TYPE_VERSION, vec![43]),
+                    browser_node_type(version, vec![44]),
+                ],
+                vec![primary_record(43, 0), primary_record(44, second)],
+            );
+            let mut losses = Vec::new();
+            let frames = design_primary_frames(&bytes, &meta).unwrap();
+            let nodes = super::browser_nodes(&bytes, &meta, &frames, &mut losses).unwrap();
+            assert_eq!(nodes.len(), 1);
+            assert_eq!(nodes[0].entity_suffix, 42);
+            assert_eq!(losses.len(), 1);
+            assert_eq!(losses[0].code, F3dLossCode::BodyPresentationUnread.kind());
+        }
+    }
+
+    #[test]
+    fn a_body_presentation_of_an_earlier_version_is_left_to_the_material_reader() {
+        let mut bytes = Vec::new();
+        push_browser_node(&mut bytes, "256", 42, "short", [0, 1, 1], 0);
+        let mut row = presentation_type(42);
+        row.version = BODY_PRESENTATION_TYPE_VERSION - 1;
+        let meta = meta_of(vec![row], vec![primary_record(42, 0)]);
+        assert_eq!(read_presentations(&bytes, &meta), (Vec::new(), Vec::new()));
+    }
+
+    #[test]
     fn a_browser_node_guid_that_two_frames_store_joins_no_suffix() {
         const GUID: &str = "11111111-2222-8333-A444-555555555555";
         let suffixes = |second: Option<(&str, [u8; 3], u32)>| {
@@ -1302,10 +1323,14 @@ mod tests {
                 }
             }
             let meta = meta_of(types, records);
-            super::browser_node_suffixes(&bytes, &meta)
-                .unwrap()
-                .get(&GUID.to_ascii_lowercase())
-                .copied()
+            super::browser_node_suffixes(
+                &bytes,
+                &meta,
+                &design_primary_frames(&bytes, &meta).unwrap(),
+            )
+            .unwrap()
+            .get(&GUID.to_ascii_lowercase())
+            .copied()
         };
         let lower = GUID.to_ascii_lowercase();
         let other = "66666666-2222-8333-A444-555555555555";
@@ -1362,7 +1387,7 @@ mod tests {
         );
         meta.records.push(primary_record(99, next_start));
 
-        let presentations = body_presentations(&bytes, &meta).expect("exact body frame");
+        let presentations = read_presentations(&bytes, &meta).0;
         let [presentation] = presentations.as_slice() else {
             panic!("one body presentation expected")
         };
@@ -1419,6 +1444,19 @@ mod tests {
 
         let node_start = bytes.len();
         assert!(bare_presentation_material(&bytes, 15, node_start, entity).is_some());
+        let twice = [&bytes[..], &bytes[15..]].concat();
+        assert!(
+            super::bare_presentation_material(
+                &twice,
+                15,
+                twice.len(),
+                entity,
+                &HashMap::new(),
+                &[]
+            )
+            .is_err(),
+            "two materials are not read as none"
+        );
         let trailer_len = lp_utf16_bytes(MODERN_APPEARANCE_LIBRARY_IDS[1])
             .expect("fixture UTF-16 code-unit count fits u32")
             .len();
@@ -1441,7 +1479,7 @@ mod tests {
                 primary_record(u64::from(node_record), node_start),
             ],
         );
-        let presentations = body_presentations(&bytes, &meta).expect("exact primary owner frame");
+        let presentations = read_presentations(&bytes, &meta).0;
         let [presentation] = presentations.as_slice() else {
             panic!("one bare body presentation expected")
         };
@@ -1469,7 +1507,7 @@ mod tests {
         push_node_material(&mut bytes, node_guid, visual_guid, entity + 1, "Bottom");
 
         let meta = presentation_meta(entity, entity + 1);
-        let presentations = body_presentations(&bytes, &meta).expect("named presentation frame");
+        let presentations = read_presentations(&bytes, &meta).0;
         assert_eq!(presentations.len(), 1);
         assert_eq!(presentations[0].name.as_deref(), Some("Bottom"));
         assert_eq!(
@@ -1496,10 +1534,11 @@ mod tests {
         }
 
         let meta = presentation_meta(entity, entity + 1);
-        let presentations = body_presentations(&bytes, &meta).expect("named presentation frame");
+        let (presentations, losses) = read_presentations(&bytes, &meta);
         assert_eq!(presentations.len(), 1);
         assert_eq!(presentations[0].material, None);
         assert_eq!(presentations[0].name, None);
+        assert_eq!(losses, [F3dLossCode::BodyPresentationUnread.kind()]);
     }
 
     #[test]
@@ -1521,7 +1560,7 @@ mod tests {
         lp_utf16(&mut bytes, "Prism-256");
 
         let meta = presentation_meta(entity, entity + 1);
-        let presentations = body_presentations(&bytes, &meta).expect("RGBA named presentation");
+        let presentations = read_presentations(&bytes, &meta).0;
         assert_eq!(presentations.len(), 1);
         let presentation = &presentations[0];
         assert_eq!(presentation.name.as_deref(), Some("Chassis"));
@@ -1560,7 +1599,7 @@ mod tests {
         lp_utf16(&mut bytes, APPEARANCE_LIBRARY_ID);
 
         let meta = presentation_meta(entity, entity + 1);
-        let presentations = body_presentations(&bytes, &meta).expect("invalid RGBA presentation");
+        let presentations = read_presentations(&bytes, &meta).0;
         assert_eq!(presentations.len(), 1);
         assert_eq!(presentations[0].material, None);
         assert_eq!(presentations[0].name, None);
@@ -1580,7 +1619,11 @@ mod tests {
             vec![browser_node_type(BROWSER_NODE_TYPE_VERSION, vec![43])],
             vec![primary_record(43, 0)],
         );
-        let nodes = super::browser_node_records(&bytes, &meta).expect("valid browser node");
+        let mut losses = Vec::new();
+        let frames = design_primary_frames(&bytes, &meta).unwrap();
+        let nodes =
+            super::browser_nodes(&bytes, &meta, &frames, &mut losses).expect("valid browser node");
+        assert_eq!(losses, Vec::new());
         assert_eq!(nodes.len(), 1);
         assert!(nodes[0].hidden);
         assert_eq!(nodes[0].entity_suffix, 42);
@@ -1600,7 +1643,11 @@ mod tests {
             vec![browser_node_type(BROWSER_NODE_TYPE_VERSION, vec![43])],
             vec![primary_record(43, 0)],
         );
-        let nodes = super::browser_node_records(&bytes, &meta).expect("valid browser node");
+        let mut losses = Vec::new();
+        let frames = design_primary_frames(&bytes, &meta).unwrap();
+        let nodes =
+            super::browser_nodes(&bytes, &meta, &frames, &mut losses).expect("valid browser node");
+        assert_eq!(losses, Vec::new());
         assert_eq!(nodes.len(), 1);
         assert!(nodes[0].hidden);
         assert_eq!(nodes[0].entity_suffix, 42);

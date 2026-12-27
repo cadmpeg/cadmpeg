@@ -16,9 +16,10 @@ use crate::layout::{
 };
 use crate::metastream::IndexedRecordOffsets;
 use cadmpeg_f3d_native::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
+use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::entity_header::SegmentType;
 use cadmpeg_f3d_native::records::feature::occurrence_transfer::{
-    DesignPasteOwner, COMPONENT_TYPE, CONTEXT_TYPE, OWNER_TYPE,
+    DesignPasteOwner, CONTEXT_TYPE, OWNER_TYPE,
 };
 use cadmpeg_f3d_native::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
@@ -80,7 +81,7 @@ pub(super) fn context_owner(
         is(collection, OWNER_TYPE).then_some((collection, tail))
     })?;
     let component = u32::try_from(paired_owner(bytes, paired, context)?).ok()?;
-    (is(component, COMPONENT_TYPE)
+    (is(component, COMPONENT_GUID)
         && records.offsets(collection).first().copied() == paired.checked_add(tail))
     .then_some(DesignPasteOwner {
         collection,
