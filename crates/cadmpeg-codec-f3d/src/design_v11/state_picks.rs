@@ -24,7 +24,7 @@ use cadmpeg_core::decode::unique_index;
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
-use cadmpeg_f3d_native::ids::{encoded_identity_key_component_matches, native_stream};
+use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::datum_input::{
     DesignDatumEntity, DesignDatumEntityKind, DesignDatumInput,
 };
@@ -3068,7 +3068,7 @@ fn entity_matches_slot(id: &str, prefix: &str, brep_source: Option<&str>, slot: 
         return false;
     };
     brep_source.is_none_or(|expected| {
-        source == expected || encoded_identity_key_component_matches(expected, source)
+        source == expected || cadmpeg_core::text::percent_decodes_to(expected, source)
     })
 }
 
