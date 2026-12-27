@@ -362,6 +362,12 @@ mod tests {
         );
         let along = stated([1.0, 2.0], [0.6, 0.8], [0.0, 5.0]);
         assert_eq!(along.point(5.0), [4.0, 6.0]);
+        assert_eq!(line(&[0x00], &[5.0, 0.0, 1.0, 2.0, 0.6, 0.8]), None);
+        assert_eq!(line(&[0x08], &[5.0, 1.0, 2.0, 0.6, 0.8]), None);
+    }
+
+    #[test]
+    fn a_line_direction_may_have_any_length_but_zero() {
         let long = |range| Some(stated([1.0, 2.0], [3.0, 4.0], range));
         assert_eq!(
             [
@@ -372,8 +378,6 @@ mod tests {
             ],
             [long([0.0, 5.0]), long([0.0, 5.0]), long([-5.0, 5.0]), None]
         );
-        assert_eq!(line(&[0x00], &[5.0, 0.0, 1.0, 2.0, 0.6, 0.8]), None);
-        assert_eq!(line(&[0x08], &[5.0, 1.0, 2.0, 0.6, 0.8]), None);
     }
 
     #[test]
