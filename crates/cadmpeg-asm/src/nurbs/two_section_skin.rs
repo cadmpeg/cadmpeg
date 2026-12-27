@@ -168,3 +168,76 @@ fn distance_to_line(at: Point3, start: Point3, end: Point3) -> f64 {
     ];
     cross[0].hypot(cross[1]).hypot(cross[2]) / length
 }
+
+#[cfg(test)]
+mod tests {
+    use super::ruled_two_section_skin;
+    use crate::sab::Token;
+
+    #[test]
+    fn degenerate_straight_section_rejects_curved_boundary_row() {
+        let mut scope = vec![
+            Token::SubtypeOpen,
+            Token::Ident("skinsur".into()),
+            Token::Ident("FALSE".into()),
+            Token::Ident("ISO".into()),
+            Token::Ident("SKIN".into()),
+            Token::Long(2),
+        ];
+        // Two straight sections with zero direction and bounds [0.0, 1.0], so
+        // line.over succeeds with start == end.
+        for parameter in [0.0, 1.0] {
+            for value in [-1.0, -1.0, -1.0, -1.0, parameter] {
+                scope.push(Token::Double(value));
+            }
+            scope.extend([
+                Token::Ident("straight".into()),
+                Token::Position([0.0, 0.0, parameter]),
+                Token::Vector3([0.0, 0.0, 0.0]),
+                Token::True,
+                Token::Double(0.0),
+                Token::True,
+                Token::Double(1.0),
+                Token::Vector3([0.0, 0.0, 0.0]),
+                Token::Ident("null_surface".into()),
+                Token::Double(0.0),
+                Token::String("null_law".into()),
+            ]);
+        }
+        // Degree-2 u, degree-1 v Bezier surface whose first boundary row bulges
+        // to (100, 0, 0) between identical endpoints (0, 0, 0).
+        scope.extend([
+            Token::Long(0),
+            Token::Enum(0),
+            Token::Ident("nubs".into()),
+            Token::Long(2),
+            Token::Long(1),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Enum(0),
+            Token::Long(2),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(2),
+            Token::Double(1.0),
+            Token::Long(2),
+            Token::Double(0.0),
+            Token::Long(1),
+            Token::Double(1.0),
+            Token::Long(1),
+            Token::Position([0.0, 0.0, 0.0]),
+            Token::Position([10.0, 0.0, 0.0]),
+            Token::Position([0.0, 0.0, 0.0]),
+            Token::Position([0.0, 0.0, 1.0]),
+            Token::Position([0.0, 0.0, 1.0]),
+            Token::Position([0.0, 0.0, 1.0]),
+            Token::Double(0.001),
+        ]);
+        for _ in 0..6 {
+            scope.push(Token::Long(0));
+        }
+        scope.push(Token::SubtypeClose);
+        assert!(ruled_two_section_skin(&scope).is_none());
+    }
+}
