@@ -5,11 +5,11 @@ use super::super::feature_history::axes::revolution_axis_for_transfer;
 use super::super::sketch::intersect::section_point_in_model;
 use super::super::sketch_ids::model_sketch_id;
 use super::super::uniqueness::{
-    unique_feature_definition_for_transform, unique_feature_section_transform,
+    unique_feature_definition_for_transform, unique_section_transforms,
 };
 use super::pcurves::{
     add_extrusion_pcurve, revolution_face_sense, revolution_profile_boundary_pcurve,
-    revolved_brep_surface, PcurveAdmission, RevolutionBoundary,
+    revolved_brep_surface, RevolutionBoundary, SweptPcurve,
 };
 use super::profiles::{extrusion_profile_signed_area, resolved_sketch_profiles};
 use super::surfaces::revolved_section_circle;
@@ -72,16 +72,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<usize, cadmpeg_core::CodecError> {
     let mut transferred = 0;
-    for transform in &scan.features.section_transforms {
-        if unique_feature_section_transform(
-            &scan.features.section_transforms,
-            transform.definition_id,
-            transform.offset,
-        )
-        .is_none()
-        {
-            continue;
-        }
+    for transform in unique_section_transforms(&scan.features.section_transforms) {
         let Some(feature_id) = transform.feature_id else {
             continue;
         };
@@ -92,14 +83,23 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             || current_additive_feature_recipe(&scan.features.operations, feature_id)
                 != Some(crate::feature::operations::FeatureRecipeKind::Revolve)
             || !feature_is_first_material_operation(scan, feature_id)
-            || unique_feature_revolution_extent(&scan.features.revolution_extents, feature_id)
-                .is_none()
         {
+            continue;
+        }
+        let body_id: BodyId = revolution_identity(feature_id, "body")?;
+        if ir.geometry.bodies.iter().any(|body| body.id == body_id) {
+            continue;
+        }
+        let mut skip = |stem| push_revolution_loss(losses, feature_id, stem, &[]);
+        if unique_feature_revolution_extent(&scan.features.revolution_extents, feature_id).is_none()
+        {
+            skip("has no single angular extent; its B-rep was skipped");
             continue;
         }
         let Some(definition) =
             unique_feature_definition_for_transform(&scan.features.definitions, transform)
         else {
+            skip("has no single definition for its placed section; its B-rep was skipped");
             continue;
         };
         let extent = feature_revolution_extent(scan, feature_id);
@@ -113,25 +113,24 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             extent,
         )?
         else {
+            skip("has no resolved axis; its B-rep was skipped");
             continue;
         };
         let Some(sketch_id) = model_sketch_id(scan, definition) else {
+            skip("has no sketch of its section; its B-rep was skipped");
             continue;
         };
         let Some(mut profiles) = resolved_sketch_profiles(ctx, source_carriers, &sketch_id, 2)?
         else {
+            skip("has a section profile that is not a closed chain of resolved curves; its B-rep was skipped");
             continue;
         };
         let [profile] = profiles.as_mut_slice() else {
-            push_revolution_loss(
-                losses,
-                feature_id,
-                "has a section of several closed profiles; its B-rep was skipped",
-                &[],
-            );
+            skip("has a section of several closed profiles; its B-rep was skipped");
             continue;
         };
         let Some(area) = extrusion_profile_signed_area(profile) else {
+            skip("has a section profile that encloses no area; its B-rep was skipped");
             continue;
         };
         let vertex_curves = profile
@@ -272,10 +271,6 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             );
             continue;
         };
-        let body_id: BodyId = revolution_identity(feature_id, "body")?;
-        if ir.geometry.bodies.iter().any(|body| body.id == body_id) {
-            continue;
-        }
         let region_id: RegionId = revolution_identity(feature_id, "region")?;
         let shell_id: ShellId = revolution_identity(feature_id, "shell")?;
         let count = profile.len();
@@ -297,47 +292,31 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             let edge_id: EdgeId =
                 revolution_identity(feature_id, format_args!("edge:vertex:{index}"))?;
             let position = section_point_in_model(transform, entity.start());
-            ctx.charge_entities(1, "admit Creo model curves")?;
-            source_carriers.admit_curve(
-                ctx,
-                ir,
-                Curve {
-                    parameter_range: None,
-                    id: curve_id.clone(),
-                    geometry: curve_geometry,
-                    source_object: None,
-                },
-            )?;
+            source_carriers.admit_curve(ctx, ir, Curve::new(curve_id.clone(), curve_geometry))?;
             let finite_position = cadmpeg_ir::units::FinitePoint3::new(Point3::from(position))
                 .ok_or(Point::NON_FINITE_POSITION)
                 .map_err(cadmpeg_core::CodecError::malformed)?;
             ctx.charge_entities(1, "admit Creo model points")?;
             source_carriers.admit_point(ir, Point::new(point_id.clone(), finite_position, None))?;
             ctx.charge_entities(1, "admit Creo model vertices")?;
-            source_carriers.admit_vertex(
-                ir,
-                Vertex {
-                    id: vertex_id.clone(),
-                    point: point_id,
-                    tolerance: None,
-                },
-            )?;
+            source_carriers.admit_vertex(ir, Vertex::new(vertex_id.clone(), point_id))?;
             ctx.charge_entities(1, "admit Creo model edges")?;
             source_carriers.admit_edge(
                 ctx,
                 ir,
                 Edge {
-                    id: edge_id.clone(),
-                    carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-                        Some(curve_id),
-                        Some([0.0, std::f64::consts::TAU]),
-                    )
-                    .map_err(cadmpeg_core::CodecError::malformed)?,
                     ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                         vertex_id.clone(),
                         vertex_id,
                     )),
-                    tolerance: None,
+                    ..Edge::new(
+                        edge_id.clone(),
+                        cadmpeg_ir::topology::EdgeCarrier::new(
+                            Some(curve_id),
+                            Some([0.0, std::f64::consts::TAU]),
+                        )
+                        .map_err(cadmpeg_core::CodecError::malformed)?,
+                    )
                 },
             )?;
             edges[index] = Some(edge_id);
@@ -353,15 +332,10 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             let surface_id: SurfaceId =
                 revolution_identity(feature_id, format_args!("surface:{index}"))?;
             let face_id: FaceId = revolution_identity(feature_id, format_args!("face:{index}"))?;
-            ctx.charge_entities(1, "admit Creo model surfaces")?;
             source_carriers.admit_surface(
                 ctx,
                 ir,
-                Surface {
-                    id: surface_id.clone(),
-                    geometry: surface_geometry,
-                    source_object: None,
-                },
+                Surface::new(surface_id.clone(), surface_geometry),
             )?;
             let mut loops = Vec::new();
             for PrevalidatedRevolutionBoundary {
@@ -395,13 +369,16 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                     ctx,
                     ir,
                     annotations,
-                    PcurveAdmission::Existing(source_carriers, &surface_id),
-                    revolution_identity::<PcurveId>(
-                        feature_id,
-                        format_args!("pcurve:{index}:{boundary_key}"),
-                    )?,
-                    transform.offset,
-                    pcurve_geometry,
+                    source_carriers,
+                    &surface_id,
+                    SweptPcurve {
+                        id: revolution_identity::<PcurveId>(
+                            feature_id,
+                            format_args!("pcurve:{index}:{boundary_key}"),
+                        )?,
+                        source_offset: transform.offset,
+                        geometry: pcurve_geometry,
+                    },
                 )?;
                 let ring_coedges = vec![coedge_id.clone()];
                 ctx.charge_entities(1, "admit Creo model loops")?;
@@ -413,26 +390,23 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                             .map_err(cadmpeg_core::CodecError::malformed)?,
                     ),
                 });
-                let pcurve_uses = vec![PcurveUse {
-                    pcurve,
-                    isoparametric: None,
-                    parameter_range: None,
-                }];
+                let pcurve_uses = vec![PcurveUse::new(pcurve)];
                 ctx.charge_entities(1, "admit Creo model coedges")?;
                 source_carriers.admit_coedge(
                     ctx,
                     ir,
                     Coedge {
-                        id: coedge_id.clone(),
-                        owner_loop: loop_id.clone(),
-                        edge: edge_id,
-                        radial_next: revolution_identity::<CoedgeId>(
-                            feature_id,
-                            format_args!("coedge:{radial_index}:{radial_boundary}"),
-                        )?,
-                        sense,
                         pcurves: pcurve_uses,
-                        use_curve: None,
+                        ..Coedge::new(
+                            coedge_id.clone(),
+                            loop_id.clone(),
+                            edge_id,
+                            revolution_identity::<CoedgeId>(
+                                feature_id,
+                                format_args!("coedge:{radial_index}:{radial_boundary}"),
+                            )?,
+                            sense,
+                        )
                     },
                 )?;
                 loops.push(loop_id);
@@ -440,16 +414,13 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             ctx.charge_entities(1, "admit Creo model faces")?;
             source_carriers.admit_face(
                 ir,
-                Face {
-                    id: face_id.clone(),
-                    shell: shell_id.clone(),
-                    surface: surface_id,
-                    sense: face_sense,
-                    loops: cadmpeg_ir::topology::FaceLoops::unspecified(loops),
-                    name: None,
-                    color: None,
-                    tolerance: None,
-                },
+                Face::new(
+                    face_id.clone(),
+                    shell_id.clone(),
+                    surface_id,
+                    face_sense,
+                    cadmpeg_ir::topology::FaceLoops::unspecified(loops),
+                ),
             )?;
             faces.push(face_id);
         }
@@ -467,18 +438,7 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
             region_shells,
         ));
         ctx.charge_entities(1, "admit Creo model bodies")?;
-        source_carriers.admit_body(
-            ir,
-            Body {
-                id: body_id,
-                kind: BodyKind::Solid,
-                transform: None,
-                name: None,
-                color: None,
-                visible: None,
-                unstated: None,
-            },
-        )?;
+        source_carriers.admit_body(ir, Body::new(body_id, BodyKind::Solid))?;
         transferred += 1;
     }
     Ok(transferred)

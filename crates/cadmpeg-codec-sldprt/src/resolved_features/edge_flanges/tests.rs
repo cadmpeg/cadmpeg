@@ -1,3 +1,6 @@
+use crate::layout::identity_reference_header::MARKER_VALUE;
+use crate::sheet_classes::BEND_CLASS;
+use crate::sheet_classes::EDGE_FLANGE_CLASS;
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::classed_feature;
 use crate::test_support::records::{input_class, input_name};
@@ -55,7 +58,7 @@ fn put_block(payload: &mut [u8], at: usize, angle: f64, length: f64, words: &[(u
 }
 
 fn put_mark(payload: &mut [u8], at: usize) {
-    payload[at..at + REFERENCE_MARK.len()].copy_from_slice(&REFERENCE_MARK);
+    payload[at..at + MARKER_VALUE.len()].copy_from_slice(&MARKER_VALUE);
 }
 
 fn lane(position: u32, datum: u32) -> FeatureInputLane {

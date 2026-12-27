@@ -14,10 +14,11 @@ use cadmpeg_ir::scalar::{Angle, Length};
 
 use super::origin_proxy;
 use super::{constraint_id, MemberOutcome, PointKind, RelationCtx};
-use crate::extents::MM_PER_M;
+use crate::counted_span;
 use crate::layout::{sketch_dim_header, sketch_dim_operand};
 use crate::proxy::PROXY_CLASS;
 use crate::psm::Object;
+use crate::units::MM_PER_M;
 
 const DIM_CLASS: &str = "CLSID_JDim";
 
@@ -66,21 +67,16 @@ fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'st
     };
     let mut missing_reason = None;
     for base in OPERAND_BASES {
-        let Some(raw_count) = View::u32_le_at(bytes, base) else {
+        let Some((rows, _)) = counted_span(bytes, base, sketch_dim_operand::LEN) else {
             continue;
         };
-        let Ok(count) = usize::try_from(raw_count) else {
-            continue;
-        };
+        let count = rows.len() / sketch_dim_operand::LEN;
         if count == 0 || count > MAX_OPERANDS {
             continue;
         }
-        let Some(span) = count.checked_mul(sketch_dim_operand::LEN) else {
-            continue;
-        };
         let Some(val_off) = base
             .checked_add(VALUE_HEADER_BYTES)
-            .and_then(|n| n.checked_add(span))
+            .and_then(|n| n.checked_add(rows.len()))
         else {
             continue;
         };
@@ -92,11 +88,10 @@ fn parse_dim(rctx: &RelationCtx<'_, '_>, bytes: &[u8]) -> Result<ParsedDim, &'st
         let mut all_exist = true;
         let mut in_sketch = 0usize;
         let mut proxy_count = 0usize;
-        for index in 0..count {
-            let entry_at = base + 4 + index * sketch_dim_operand::LEN;
+        for row in rows.chunks_exact(sketch_dim_operand::LEN) {
             let (Some(entity), Some(selector)) = (
-                View::u32_le_at(bytes, entry_at + sketch_dim_operand::ENTITY),
-                View::u32_le_at(bytes, entry_at + sketch_dim_operand::SELECTOR),
+                View::u32_le_at(row, sketch_dim_operand::ENTITY),
+                View::u32_le_at(row, sketch_dim_operand::SELECTOR),
             ) else {
                 all_exist = false;
                 break;
@@ -241,7 +236,7 @@ fn project_linear(
             rctx.cluster,
             rctx.types,
             rctx.listed_index,
-            rctx.sketch.owner_object,
+            rctx.sketch.user_object,
             &rctx.sketch.frame,
             proxy_op.entity,
         ) {
@@ -427,7 +422,7 @@ fn project_radial(
     let id = id.clone();
     let (measure, target_mm) = if diameter {
         let diam_mm =
-            if let Some((tail, _)) = crate::variables::parse_jdim_tail(rctx.ctx, object.bytes) {
+            if let Some((tail, _)) = crate::dimension::parse_jdim_tail(rctx.ctx, object.bytes) {
                 if !tail.is_finite() || tail <= 0.0 {
                     return Ok(MemberOutcome::Unread("invalid dimension value"));
                 }

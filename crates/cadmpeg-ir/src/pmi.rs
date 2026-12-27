@@ -42,6 +42,7 @@ use zones::ToleranceZone;
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PmiTarget {
     /// Entire shape body.
     Body {
@@ -143,6 +144,7 @@ pub enum PmiTarget {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum ViewElementRef {
     /// The curve at this index of the view's `curves`.
     Curve(u32),
@@ -180,6 +182,9 @@ impl PmiTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct PmiValue {
     /// Numeric value in millimeters, square millimeters, radians, or a unitless
     /// ratio, as selected by `quantity`.
@@ -211,6 +216,9 @@ impl PmiValue {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct PmiMagnitude(PmiValue);
 
 impl PmiMagnitude {
@@ -245,6 +253,7 @@ impl<'de> Deserialize<'de> for PmiMagnitude {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PmiQuantity {
     /// Length in millimeters.
     Length,
@@ -261,6 +270,7 @@ pub enum PmiQuantity {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PmiDimensionKind {
     /// Size of one shape aspect.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -331,6 +341,7 @@ pub enum PmiDimensionKind {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum MeasuredIn {
     /// Model geometry.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -350,6 +361,7 @@ pub enum MeasuredIn {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum MeasuredAlong {
     /// The sheet's horizontal axis.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -365,6 +377,9 @@ pub enum MeasuredAlong {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum AngleSelection {
     /// The smaller angle.
     Small,
@@ -428,6 +443,7 @@ impl PmiDimensionKind {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum DimensionModifier {
     /// A dimension given for information only.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -459,6 +475,7 @@ pub enum DimensionModifier {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum DatumTargetForm {
     /// Point target.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -521,9 +538,10 @@ pub enum DatumTargetForm {
 }
 
 /// A datum target that moves.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Movable {
     /// The direction in which it moves, in the coordinates of the context
     /// definition of the datum target. Absent where the source states none.
@@ -540,6 +558,7 @@ pub struct Movable {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum GeometricToleranceKind {
     /// Straightness.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -591,9 +610,10 @@ pub enum GeometricToleranceKind {
 }
 
 /// One datum in an ordered datum system.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct DatumReference {
     /// Referenced datum annotation.
     pub datum: PmiId,
@@ -606,9 +626,10 @@ pub struct DatumReference {
 }
 
 /// A limits-and-fits designation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct LimitsAndFits {
     /// The fundamental deviation's letter, stored in capitals.
     pub form_variance: cadmpeg_core::text::NonBlankString,
@@ -641,6 +662,7 @@ impl LimitsAndFits {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum FitZone {
     /// A hole.
     Hole,
@@ -652,6 +674,7 @@ pub enum FitZone {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum FitStandard {
     /// ISO 286.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -668,6 +691,7 @@ pub enum FitStandard {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PmiDimension {
     /// The dimensional characteristic, which gives the dimension's quantity.
     pub dimension: PmiDimensionKind,
@@ -782,6 +806,7 @@ impl PmiDimension {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct Presentation {
     /// What the presentation shows.
     #[serde(
@@ -858,6 +883,7 @@ impl Presentation {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PresentationForm {
     /// A note.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -898,10 +924,11 @@ pub enum PresentationForm {
 }
 
 /// How a dimension is drawn.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "PmiDimensionDisplay"))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct DimensionDisplay {
     /// The format of the number. Its `decimals` is the places shown.
     #[serde(
@@ -944,6 +971,7 @@ pub struct DimensionDisplay {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::Identities)]
 pub enum Placement {
     /// A point in model space, with no stated orientation.
     Point(FinitePoint3),
@@ -1030,6 +1058,9 @@ impl Placement {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct TextAnchor {
     /// The point along the lines.
     pub horizontal: HorizontalAnchor,
@@ -1049,6 +1080,7 @@ impl TextAnchor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HorizontalAnchor {
     /// The left end.
     Left,
@@ -1062,6 +1094,7 @@ pub enum HorizontalAnchor {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum VerticalAnchor {
     /// The top.
     Top,
@@ -1076,10 +1109,11 @@ pub enum VerticalAnchor {
 /// The stored size and family of a presentation's text.
 ///
 /// States a height or a font family. A style that states neither does not read.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, cadmpeg_derive::New)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(extend("minProperties" = 1)))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct TextStyle {
     /// The height of a capital letter: on a drawing in sheet millimetres,
     /// and elsewhere in millimetres of the model.
@@ -1127,6 +1161,7 @@ impl<'de> Deserialize<'de> for TextStyle {
 #[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum PmiDefinition {
     /// Datum identification attached to a datum feature.
     Datum {
@@ -1272,6 +1307,7 @@ pub enum PmiDefinition {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub struct PmiAnnotation {
     /// Stable annotation identity.
     pub id: PmiId,
@@ -1316,6 +1352,8 @@ pub struct PmiAnnotation {
     #[serde(deserialize_with = "cadmpeg_core::distinct_keys::btree_map")]
     pub source_settings: NativeOptions,
 }
+
+entity_schema!(PmiAnnotation, PmiAnnotation);
 
 impl PmiAnnotation {
     /// An annotation with no name, visibility, native record, or native
@@ -1409,5 +1447,3 @@ cadmpeg_core::named_optional_field!(deserialize_at, FiniteVector<2>, "at");
 cadmpeg_core::named_optional_field!(deserialize_rotation, Angle, "rotation");
 cadmpeg_core::named_optional_field!(deserialize_text_height, PositiveLength, "height");
 cadmpeg_core::named_optional_field!(deserialize_font_family, String, "font_family");
-
-mod identity_rewrite;

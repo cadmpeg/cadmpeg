@@ -2,7 +2,7 @@
 
 use cadmpeg_test_support::design::bare_feature;
 use cadmpeg_test_support::ids::mint;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::json;
@@ -14,10 +14,11 @@ use cadmpeg_ir::design::evaluation::{
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
-use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
+use cadmpeg_ir::design::ids::{ConfigurationId, ContainerId, FeatureId};
 use cadmpeg_ir::design::names::{NameEntry, NativeNameValue};
 use cadmpeg_ir::design::ops::sheet_metal::{CornerBreak, SheetMetalKind};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
+use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -99,8 +100,8 @@ fn merged_cube(faces: &[(&str, Vec<Vec<u32>>)]) -> (HeldState, Vec<NativeIdentit
             continue;
         };
         let entry = NameEntry {
-            name: None,
             native: Some(native(&lists.concat())),
+            ..NameEntry::new()
         };
         names.insert(EntityRef::Face(face.id.clone()), entry);
         identities.extend(lists.iter().map(|values| NativeIdentity {
@@ -108,7 +109,13 @@ fn merged_cube(faces: &[(&str, Vec<Vec<u32>>)]) -> (HeldState, Vec<NativeIdentit
             values: values.clone(),
         }));
     }
-    (HeldState { records, names }, identities)
+    (
+        HeldState {
+            names,
+            ..HeldState::new(records)
+        },
+        identities,
+    )
 }
 
 const FACES: [(&str, u32); 6] = [
@@ -701,13 +708,14 @@ fn a_suppressed_feature_and_the_feature_after_it_resolve_in_the_same_state() {
 fn picks_whose_state_another_configuration_stores_do_not_resolve() {
     let a = feature("a", dome(&[1]));
     let stored = |configuration: Option<&ConfigurationId>, content| Evaluation {
-        id: mint::<EvaluationId>("sldprt:model:evaluation#stored"),
-        scope: mint::<ProductDefinitionId>("sldprt:model:product-definition#root"),
         configuration: configuration.cloned(),
-        of: after(&a),
-        status: EvaluationStatus::Current,
         content,
-        native_ref: None,
+        ..Evaluation::new(
+            mint::<EvaluationId>("sldprt:model:evaluation#stored"),
+            mint::<ProductDefinitionId>("sldprt:model:product-definition#root"),
+            after(&a),
+            EvaluationStatus::Current,
+        )
     };
     let content = || {
         Some(StateContent {
@@ -715,7 +723,7 @@ fn picks_whose_state_another_configuration_stores_do_not_resolve() {
             delta: StateDelta::default(),
         })
     };
-    let kept = |stored: Evaluation| {
+    let kept = |stored: Evaluation, inputs: &HashSet<FeatureId>| {
         let mut between = Between {
             resolved: vec![Resolved {
                 feature: mint::<FeatureId>("sldprt:model:feature#b"),
@@ -726,16 +734,66 @@ fn picks_whose_state_another_configuration_stores_do_not_resolve() {
             }],
             ..Between::default()
         };
-        between.settle(None, &[stored]);
+        between.settle(None, &[stored], inputs);
         (
             between.resolved.len(),
             between.annotations.exactness().len(),
         )
     };
     let other = mint::<ConfigurationId>("sldprt:model:configuration#other");
-    assert_eq!(kept(stored(None, content())), (1, 1));
-    assert_eq!(kept(stored(Some(&other), None)), (1, 1));
-    assert_eq!(kept(stored(Some(&other), content())), (0, 0));
+    let none = HashSet::new();
+    assert_eq!(kept(stored(None, content()), &none), (1, 1));
+    assert_eq!(kept(stored(Some(&other), None), &none), (1, 1));
+    assert_eq!(kept(stored(Some(&other), content()), &none), (0, 0));
+    // The input state of the feature stands elsewhere in the other configuration.
+    let inputs = HashSet::from([mint::<FeatureId>("sldprt:model:feature#b")]);
+    assert_eq!(kept(stored(None, content()), &inputs), (0, 0));
+
+    // The regions of a profile come from the state after the feature.
+    let b = mint::<FeatureId>("sldprt:model:feature#b");
+    let settled = |at: &Feature| {
+        let regions = super::super::Regions {
+            feature: b.clone(),
+            picks: Selection::new(Anchor::Input, Picks::Unread),
+            at: after(at),
+        };
+        let starts = super::super::HoleStartCarriers {
+            feature: b.clone(),
+            faces: Vec::new(),
+            at: after(at),
+        };
+        let mut between = Between {
+            regions: vec![regions],
+            hole_start_carriers: vec![starts],
+            ..Between::default()
+        };
+        between.settle(None, &[stored(Some(&other), content())], &inputs);
+        assert!(between.hole_start_carriers.is_empty());
+        assert_eq!(between.stored_elsewhere, inputs);
+        between.regions.len()
+    };
+    let c = feature("c", dome(&[1]));
+    assert_eq!([settled(&a), settled(&c)], [0, 1]);
+}
+
+/// A suppressed feature changes no state, so a later feature takes its input from before it.
+#[test]
+fn the_input_state_of_a_feature_leaves_out_the_stateless_ones() {
+    let timeline = mint::<ContainerId>("sldprt:model:container#timeline");
+    let ids = ["a", "b", "c", "d"].map(|key| feature(key, dome(&[1])).id);
+    let [a, b, c, d] = &ids;
+    let state =
+        |feature: &FeatureId| Evaluated::State(Position::After(Member::Feature(feature.clone())));
+    let inputs = |suppressed: bool, stored: &Evaluated| {
+        let features = [(a, false), (b, suppressed), (c, suppressed), (d, false)];
+        let states = HashSet::from([stored]);
+        super::super::stored_inputs(&timeline, &features, &states).collect::<Vec<_>>()
+    };
+    assert_eq!(inputs(false, &state(a)), [b]);
+    assert_eq!(inputs(true, &state(a)), [b, c, d]);
+    assert!(inputs(true, &state(c)).is_empty());
+    let start = Evaluated::State(Position::Start(timeline.clone()));
+    assert_eq!(inputs(true, &start), [a]);
 }
 
 fn configuration_state(
@@ -744,15 +802,7 @@ fn configuration_state(
     state: &HeldState,
 ) -> Evaluation {
     Evaluation {
-        id: EvaluationId::mint(format!(
-            "sldprt:model:evaluation#{}",
-            configuration.as_str().rsplit('#').next().unwrap()
-        ))
-        .unwrap(),
-        scope: mint::<ProductDefinitionId>("test:model:product-definition#document"),
         configuration: Some(configuration.clone()),
-        of: after(feature),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base: StateBase::Empty,
             delta: StateDelta {
@@ -761,7 +811,16 @@ fn configuration_state(
                 ..StateDelta::default()
             },
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            EvaluationId::mint(format!(
+                "sldprt:model:evaluation#{}",
+                configuration.as_str().rsplit('#').next().unwrap()
+            ))
+            .unwrap(),
+            mint::<ProductDefinitionId>("test:model:product-definition#document"),
+            after(feature),
+            EvaluationStatus::Current,
+        )
     }
 }
 
@@ -864,7 +923,7 @@ fn shared_configuration_states_keep_the_active_blend_witness() {
                     EntityRef::Edge(edge.id.clone()),
                     NameEntry {
                         name: Some(name.clone()),
-                        native: None,
+                        ..NameEntry::new()
                     },
                 );
             }
@@ -888,6 +947,7 @@ fn shared_configuration_states_keep_the_active_blend_witness() {
             between.settle(
                 Some(&active),
                 &[configuration_state(&other, &features[0], inactive)],
+                &HashSet::new(),
             );
             let [kept] = between.resolved.as_slice() else {
                 panic!("the active configuration's edge geometry must survive settlement")
@@ -961,26 +1021,18 @@ fn assert_clean_settlement(
     let scope = &mut ir.design.scopes[0];
     scope.active_configuration = Some(active.clone());
     scope.current.push(CurrentState {
-        at: Position::After(Member::Feature(features[1].id.clone())),
         bodies,
-        poses: BTreeMap::new(),
-        status: EvaluationStatus::Current,
-        native_ref: None,
+        ..CurrentState::new(
+            Position::After(Member::Feature(features[1].id.clone())),
+            EvaluationStatus::Current,
+        )
     });
     for configuration in [active, other] {
-        ir.design.configurations.push(DesignConfiguration {
-            id: configuration.clone(),
-            scope: scope.definition.clone(),
-            name: None,
-            position: None,
-            parent: None,
-            comment: None,
-            overrides: Overrides::default(),
-            active_arrangements: BTreeSet::default(),
-            materials: Vec::new(),
-            unstated: None,
-            native_ref: None,
-        });
+        ir.design.configurations.push(DesignConfiguration::new(
+            configuration.clone(),
+            scope.definition.clone(),
+            Overrides::default(),
+        ));
     }
     for (configuration, state) in [(active, state), (other, inactive)] {
         let mut evaluation = configuration_state(configuration, &features[0], state);
@@ -1040,6 +1092,7 @@ fn shared_states_keep_the_active_failure_reason() {
     between.settle(
         None,
         &[configuration_state(&other, &features[0], &larger_cube())],
+        &HashSet::new(),
     );
     let [entry] = between.blend_unavailable.as_slice() else {
         panic!("the active failure must survive settlement")
@@ -1067,7 +1120,7 @@ fn one_configuration_keeps_the_resolved_operation_byte_for_byte() {
         resolved: found,
         ..Between::default()
     };
-    between.settle(None, &[]);
+    between.settle(None, &[], &HashSet::new());
     assert_eq!(
         json::to_value(&between.resolved[0].operation)
             .unwrap()
@@ -1275,7 +1328,7 @@ fn settled_from(
     }
     let current = current.map(carriers);
     between.prove_corners(&stated, current.as_deref(), &[]);
-    between.settle(None, &[]);
+    between.settle(None, &[], &HashSet::new());
     let operation = between.resolved.first().map(|resolved| {
         assert_eq!(resolved.derived.len(), 2);
         json::to_value(&resolved.operation).unwrap()["value"]["kind"]["value"].clone()

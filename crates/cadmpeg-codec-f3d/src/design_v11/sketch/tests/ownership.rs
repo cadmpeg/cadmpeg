@@ -198,10 +198,10 @@ fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
         placement: None,
     });
     let mut feature = unresolved_sketch(consumer.as_str());
-    feature.definition.operation = FeatureOperation::Extrude(Box::new(Extrude {
-        profile: Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(
+    feature.definition.operation = FeatureOperation::Extrude(Box::new(Extrude::new(
+        Selection::new(
+            Anchor::Input,
+            Picks::Named(
                 Members::new(vec![Picked {
                     target: PickTarget::Sketch(SketchId::mint(SKETCH).unwrap()),
                     context: None,
@@ -213,23 +213,9 @@ fn an_unlisted_sketch_owner_precedes_an_extrude_profile_pick() {
                 }])
                 .unwrap(),
             ),
-            native: None,
-        },
-        loops: None,
-        direction: None,
-        origin: None,
-        span: None,
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: None,
-            boolean: None,
-        },
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    }));
+        ),
+        SolidOutput::new(),
+    )));
     projected.features.push(feature);
     crate::test_support::with_decode_context(|ctx| {
         hold(
@@ -395,4 +381,25 @@ fn the_feature_that_holds_a_sketch_is_found_by_the_entity_of_the_sketch() {
     };
     assert!(of_first(&[listed], unresolved_sketch(FIRST)));
     assert!(!of_first(&[sketch_feature()], unresolved_sketch(FIRST)));
+}
+
+#[test]
+fn entities_and_relations_of_absent_sketches_are_charged_once() {
+    let mut model = model();
+    for spatial in [false, true] {
+        if spatial {
+            model.spatial_entities = spatial_length(None).0.spatial_entities;
+            model.spatial_constraints = spatial_length(None).0.spatial_constraints;
+        } else {
+            model.planar.clear();
+        }
+        let mut losses = Vec::new();
+        let records = super::super::Records::new(&model, &[], &mut losses);
+        assert!(records.planar.is_empty());
+        assert!(records.spatial.is_empty());
+        assert_eq!(
+            crate::test_support::loss_codes(&losses),
+            [F3dLossCode::SketchPlacementUnprojected.kind()]
+        );
+    }
 }

@@ -413,6 +413,36 @@ fn an_older_entry_states_the_role_that_the_role_string_omits() {
 }
 
 #[test]
+fn a_body_with_conflicting_entries_states_no_display() {
+    use crate::loss::SolidEdgeLossCode::BodyDisplayUnread;
+    let read = |second: &str| {
+        let partition = test_support::role_partition_with_identifier(
+            "MONIKER/BODY_ID_ATTRIB",
+            "SE 7.0.0.1",
+            Some(7.0),
+        );
+        let entries = [
+            test_support::body_entry(0x0030_0803, 1, 7, "Body_A"),
+            test_support::body_entry(0x0030_0803, 1, 7, second),
+        ];
+        test_support::decode(test_support::document(&[
+            ("PARASOLID/STREAM0.P_B", partition),
+            ("PartsLiteData", entries.concat()),
+        ]))
+    };
+    let repeated = read("Body_A");
+    assert!(!charged(&repeated, BodyDisplayUnread));
+    assert_eq!(
+        repeated.ir().geometry.bodies[0].name.as_deref(),
+        Some("Body_A")
+    );
+    let conflicting = read("Body_B");
+    assert!(charged(&conflicting, BodyDisplayUnread));
+    assert!(conflicting.ir().geometry.bodies[0].name.is_none());
+    assert!(conflicting.ir().geometry.bodies[0].visible.is_none());
+}
+
+#[test]
 fn unreadable_partition_preserves_another_partition() {
     let bytes =
         test_support::with_partitions(&[b"broken".to_vec(), test_support::sphere_partition()]);
@@ -452,13 +482,26 @@ fn unreadable_partition_preserves_another_partition() {
     assert_eq!(retained.data(), Some(stream.as_slice()));
 }
 
+/// Two sphere partitions, of which the sector chain of the first is broken.
+fn decode_with_a_broken_partition() -> cadmpeg_ir::codec::DecodeResult {
+    let sphere = test_support::sphere_partition();
+    let mut bytes = test_support::with_partitions(&[sphere.clone(), sphere]);
+    put_u32(&mut bytes, 19 * 512 + 4 * 4, 3);
+    test_support::decode(bytes)
+}
+
+#[test]
+fn a_given_up_partition_is_not_charged_as_a_container_deviation_too() {
+    assert!(!charged(
+        &decode_with_a_broken_partition(),
+        crate::loss::SolidEdgeLossCode::ContainerNoncanonical
+    ));
+}
+
 #[test]
 fn a_partition_with_a_broken_sector_chain_leaves_a_stub_with_the_digest_of_its_sectors() {
     let broken = test_support::sphere_partition();
-    let mut bytes =
-        test_support::with_partitions(&[broken.clone(), test_support::sphere_partition()]);
-    put_u32(&mut bytes, 19 * 512 + 4 * 4, 3);
-    let result = test_support::decode(bytes);
+    let result = decode_with_a_broken_partition();
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     let given_up: Vec<_> = result
         .report()

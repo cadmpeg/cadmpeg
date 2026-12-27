@@ -28,6 +28,7 @@ pub(crate) fn design_metastream_with_records(
 
 pub(crate) fn design_metastream_with_magic(
     types: &[(&str, &str, u32, &str, &[u64])],
+    records: &[(u64, u64)],
     magic: u32,
 ) -> Vec<u8> {
     segment_metastream(
@@ -35,7 +36,7 @@ pub(crate) fn design_metastream_with_magic(
         "FusionDesignSegmentType",
         "Fusion",
         types,
-        &[],
+        records,
         magic,
     )
 }
@@ -739,6 +740,7 @@ pub(crate) fn generated_design_bulkstream() -> (Vec<u8>, Vec<(u64, u64)>) {
     lp_utf16(&mut out, node_guid);
     out.extend_from_slice(&[0, 1, 1]);
     out.extend_from_slice(&985u64.to_le_bytes());
+    out.extend_from_slice(&[0, 0]);
     records.push((
         277,
         u64::try_from(out.len()).expect("synthetic Design record offset"),

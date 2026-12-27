@@ -8,7 +8,7 @@ use super::{
     is_class_token, scalar_header_end, CLASS_MARKER, COMPACT_SCALAR_HEADER, NAME_MARKER,
     SCALAR_HEADER, VALUE_ONLY_SCALAR_HEADER,
 };
-use crate::carchive::declaration::schema_one_declarations;
+use crate::declaration::schema_one_declarations;
 use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, FeatureInputOperand,
     FeatureInputOperandKind, FeatureInputScalar,
@@ -26,6 +26,9 @@ use crate::layout::feature_input_padded_sketch_trailer as padded_sketch;
 use crate::records::ObjectId;
 use crate::sole::unanimous;
 
+/// The start of a counted UTF-16 string.
+const STRING_MARKER: &[u8] = &[0xff, 0xfe, 0xff];
+
 pub(crate) fn named_scalars(
     payload: &[u8],
     parent: &str,
@@ -42,6 +45,13 @@ pub(crate) fn named_scalars(
         let Some(value_offset) = scalar_value_offset(payload, name_offset, padded) else {
             continue;
         };
+        // The value of a string parameter is a string, which no dimension holds.
+        if payload
+            .get(value_offset..)
+            .is_some_and(|value| value.starts_with(STRING_MARKER))
+        {
+            continue;
+        }
         let count = count_cell(payload, value_offset).filter(|&cell| {
             !(dimension_class_token(payload, name)
                 .is_some_and(|token| short_classes.contains(&token))
@@ -539,19 +549,14 @@ impl<'a> FeatureObjectNames<'a> {
                             });
                     })
                     .or_insert(Some(name));
-                by_source
-                    .entry(source)
-                    .and_modify(|value| *value = None)
-                    .or_insert(Some(name));
-                by_both
-                    .entry((source, name.value.as_str()))
-                    .and_modify(|value| *value = None)
-                    .or_insert(Some(name));
+                cadmpeg_core::decode::insert_unique(&mut by_source, source, name);
+                cadmpeg_core::decode::insert_unique(
+                    &mut by_both,
+                    (source, name.value.as_str()),
+                    name,
+                );
             }
-            by_value
-                .entry(name.value.as_str())
-                .and_modify(|value| *value = None)
-                .or_insert(Some(name));
+            cadmpeg_core::decode::insert_unique(&mut by_value, name.value.as_str(), name);
         }
         let last_repeat = repeats
             .into_iter()
@@ -733,31 +738,14 @@ impl<'a> LaneObjects<'a> {
     }
 }
 
-pub(crate) fn feature_object_name<'a>(
-    feature: &Feature,
-    lane: &'a FeatureInputLane,
-) -> Option<&'a FeatureInputName> {
-    if let Some(source_id) = feature.source_value() {
-        let mut matches = lane
-            .names
-            .iter()
-            .filter(|name| name.object_id.and_then(ObjectId::value) == Some(source_id));
-        if let Some(first) = matches.next() {
-            let others = matches.collect::<Vec<_>>();
-            if others.is_empty() {
-                return Some(first);
-            }
-            let mut named = std::iter::once(first)
-                .chain(others)
-                .filter(|name| name.value == feature.name);
-            let found = named.next()?;
-            return named.next().is_none().then_some(found);
-        }
-    }
-    let mut matches = lane.names.iter().filter(|name| name.value == feature.name);
-    let first = matches.next()?;
-    matches.next().is_none().then_some(first)
-}
+/// A stream with the index of its object names.
+pub(crate) type NamedLane<'a> = (&'a FeatureInputLane, FeatureObjectNames<'a>);
 
+pub(crate) fn named_lanes(lanes: &[FeatureInputLane]) -> Vec<NamedLane<'_>> {
+    lanes
+        .iter()
+        .map(|lane| (lane, FeatureObjectNames::new(&lane.names)))
+        .collect()
+}
 #[cfg(test)]
 mod scalars_tests;

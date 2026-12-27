@@ -446,3 +446,43 @@ fn a_mesh_with_quads_states_its_triangles_and_quad_numbers() {
     let without = &include_bytes!("../../../../corpus/f3d/tessellate_one_body.f3d")[..];
     assert_eq!(tessellation(without).quads, Some(false));
 }
+
+#[test]
+fn a_tessellate_field_of_another_form_is_named_in_a_loss() {
+    const DESIGN: &str = "FusionAssetName[Active]/FusionDesignSegmentType1/BulkStream.dat";
+    let archive = &include_bytes!("../../../../corpus/f3d/tessellate_one_body.f3d")[..];
+    let design = crate::test_support::zip_fixture::with_scan(archive, |scan| {
+        scan.entry_bytes(DESIGN).unwrap().to_vec()
+    });
+    let run = |count: u8, quads: u8| {
+        let mut bytes = vec![count, 0, 0, 0];
+        bytes.extend(crate::test_support::mesh_feature::reference(315));
+        bytes.extend([quads, 1, 0, 0, 0, 0]);
+        bytes
+    };
+    for (count, quads, field) in [
+        (1, 1, None),
+        (1, 7, Some("tessellate-tail-byte:0")),
+        (2, 1, Some("tessellate operand reference")),
+    ] {
+        let design = super::fusion_feature_owners::edited(&design, &run(1, 1), &run(count, quads));
+        let archive = super::configuration_wire::replaced(archive, DESIGN, &design);
+        let result = F3dCodec
+            .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+            .expect("decode");
+        let named = |field: &str| {
+            result.report().losses.iter().any(|loss| {
+                loss.code == crate::loss::F3dLossCode::FeatureNativeValueOmitted.kind()
+                    && loss.message.contains(field)
+            })
+        };
+        assert_eq!(
+            named("tessellate-tail-byte:0"),
+            field == Some("tessellate-tail-byte:0")
+        );
+        assert_eq!(
+            named("tessellate operand reference"),
+            field == Some("tessellate operand reference")
+        );
+    }
+}

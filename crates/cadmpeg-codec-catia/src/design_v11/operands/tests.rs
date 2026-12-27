@@ -1582,3 +1582,49 @@ fn a_list_that_too_many_features_share_leaves_them_without_operands() {
         assert_eq!(stored(&result, &pad_op["span"]["start"]["value"]), "2[mm]");
     }
 }
+
+#[test]
+fn a_split_by_a_settled_plane_has_no_assumed_surface_side() {
+    for split_type in [0, 1] {
+        let result = user(
+            NamedEntity::new(USER, "Split")
+                .one("SplitPlane", PLANE)
+                .property("SplitType", Property::Integer(split_type)),
+            Vec::new(),
+        );
+        let split = operation(result.ir(), USER);
+        assert_eq!(split["mode"]["kept"]["kind"], "side");
+        assert_eq!(split["mode"]["kept"]["value"]["side"]["kind"], "literal");
+        assert_eq!(
+            split["mode"]["kept"]["value"]["side"]["value"],
+            split_type == 1
+        );
+        assert!(!has_loss(
+            &result,
+            CatiaLossCode::DesignSurfaceSideAssumed,
+            ""
+        ));
+    }
+    let unplaced_plane = user(
+        NamedEntity::new(USER, "Split")
+            .one("SplitPlane", 22)
+            .property("SplitType", Property::Integer(0)),
+        vec![NamedEntity::new(22, "GSMPlane")],
+    );
+    assert!(has_loss(
+        &unplaced_plane,
+        CatiaLossCode::DesignSurfaceSideAssumed,
+        ""
+    ));
+    let surface_tool = user(
+        NamedEntity::new(USER, "Split")
+            .one("SplitPlane", 22)
+            .property("SplitType", Property::Integer(0)),
+        vec![NamedEntity::new(22, "GSMFill")],
+    );
+    assert!(has_loss(
+        &surface_tool,
+        CatiaLossCode::DesignSurfaceSideAssumed,
+        ""
+    ));
+}

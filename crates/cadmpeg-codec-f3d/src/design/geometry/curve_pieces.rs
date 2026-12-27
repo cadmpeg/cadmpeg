@@ -30,7 +30,7 @@ impl CurvePieces {
             });
         }
         let range = sketch_geometry_parameter_range(&entity.geometry)?;
-        let speed = sketch_geometry_speed_bound(&entity.geometry, range)?;
+        let speed = sketch_geometry_speed_bound(&entity.geometry)?;
         let parameters = split_parameters(&entity.geometry, range, cuts, tolerance)?;
         Some(Self {
             ranges: windows(&parameters),
@@ -155,8 +155,7 @@ pub(super) fn split_parameters(
         ((left - range[0]) / (range[1] - range[0]))
             .total_cmp(&((right - range[0]) / (range[1] - range[0])))
     });
-    let parameter_tolerance =
-        tolerance / sketch_geometry_speed_bound(geometry, range)?.max(tolerance);
+    let parameter_tolerance = tolerance / sketch_geometry_speed_bound(geometry)?.max(tolerance);
     parameters.dedup_by(|left, right| (*left - *right).abs() <= parameter_tolerance);
     (parameters.len() >= 2).then_some(parameters)
 }

@@ -11,11 +11,13 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::deltas::replay::{MainLineError, MarkLine};
 use cadmpeg_parasolid::records::DeltasRecords;
 
+use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::carchive::reader::MarkOwner;
-use crate::container::{contains_ascii_case_insensitive, ContainerScan};
+use crate::container::{section_payload, section_stem, ContainerScan};
 use crate::layout::pmark_record_head as head;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureInputLane;
+use crate::sole::sole;
 
 #[cfg(test)]
 mod tests;
@@ -293,21 +295,12 @@ fn site_marks<'s>(
     chain: &MarkChain,
     owners: &MarkOwners,
 ) -> Result<Result<SiteMarks<'s>, Unread>, CodecError> {
-    let Some(configuration) = configuration_stream(partition) else {
+    let Some(configuration) = section_stem(partition, PARTITION_SUFFIX) else {
         return Ok(Err(Unread::NoFeatureStreams));
     };
-    let section = |name: &str| {
-        scan.sections()
-            .find(|section| {
-                section
-                    .name()
-                    .is_some_and(|other| other.replace('\\', "/").eq_ignore_ascii_case(name))
-            })
-            .map(crate::container::Section::payload)
-    };
     let (Some(config), Some(resolved)) = (
-        section(&configuration),
-        section(&format!("{configuration}{RESOLVED_FEATURES_SUFFIX}")),
+        section_payload(scan, &configuration),
+        section_payload(scan, &format!("{configuration}{RESOLVED_FEATURES_SUFFIX}")),
     ) else {
         return Ok(Err(Unread::NoFeatureStreams));
     };
@@ -352,13 +345,6 @@ pub(crate) fn mark_class_inferred(configuration: &str) -> LossNote {
         "The {MARK_CLASS} class of {configuration} is the class token whose records name the \
          most main-line marks; the configuration's class map gives no such index."
     ))
-}
-
-fn configuration_stream(partition: &str) -> Option<String> {
-    let normalized = partition.replace('\\', "/");
-    let stem = normalized.len().checked_sub(PARTITION_SUFFIX.len())?;
-    (normalized.is_char_boundary(stem) && normalized[stem..].eq_ignore_ascii_case(PARTITION_SUFFIX))
-        .then(|| normalized[..stem].to_owned())
 }
 
 fn mark_chain(records: &DeltasRecords<'_>) -> Option<MarkChain> {
@@ -432,14 +418,12 @@ fn token_naming_marks(stream: &[u8], count: Option<u32>, chain: &MarkChain) -> O
     }
     named.retain(|_, named| 2 * named.heads_on_main > named.heads);
     let most = named.values().map(|named| named.marks.len()).max()?;
-    let mut leaders = named
-        .iter()
-        .filter(|(_, named)| named.marks.len() == most)
-        .map(|(index, _)| *index);
-    match (leaders.next(), leaders.next()) {
-        (Some(index), None) => Some(index),
-        _ => None,
-    }
+    sole(
+        named
+            .iter()
+            .filter(|(_, named)| named.marks.len() == most)
+            .map(|(index, _)| *index),
+    )
 }
 
 #[derive(Default)]

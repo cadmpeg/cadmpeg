@@ -3,7 +3,7 @@
 
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
@@ -12,10 +12,8 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::families::a5a8::records::A5GuideCurve;
 use crate::wire::bytes::{allocation_reference, AllocationReference};
 
-use super::super::rolling_ball_patch::fit_bezier_lanes;
-
-const RULED_FIT_ERROR_MM: f64 = 0.0005;
-const DEGREE: u32 = 5;
+use super::super::standard_carriers::{guide_curves, surface_between};
+use crate::nurbs::DOMAIN_TOLERANCE;
 
 pub(in crate::families::freeform) struct Ruled {
     guides: [SolvedCurveGeometry; 2],
@@ -31,25 +29,8 @@ impl Ruled {
             [*knots.first()?, *knots.last()?],
             [f64::NEG_INFINITY, f64::INFINITY],
         ];
-        let (knots, poles) = guide.bspline()?;
-        let build = |i| {
-            NurbsCurve::from_lanes(
-                DEGREE,
-                knots.clone(),
-                poles
-                    .iter()
-                    .map(|p| {
-                        let p = p.get();
-                        Point3::new(p[i], p[i + 1], p[i + 2])
-                    })
-                    .collect(),
-                None,
-                false,
-            )
-            .ok()
-        };
         Some(Self {
-            guides: [build(0)?, build(3)?].map(SolvedCurveGeometry::Nurbs),
+            guides: guide_curves(guide)?.map(SolvedCurveGeometry::Nurbs),
             bounds,
             guide_v,
             offset: 0.0,
@@ -96,35 +77,24 @@ impl Ruled {
     }
 
     pub(in crate::families::freeform) fn fit(&self, [u, v]: [[f64; 2]; 2]) -> Option<NurbsSurface> {
+        let [SolvedCurveGeometry::Nurbs(first), SolvedCurveGeometry::Nurbs(second)] = &self.guides
+        else {
+            return None;
+        };
         if self.offset != 0.0 {
-            let SolvedCurveGeometry::Nurbs(guide) = &self.guides[0] else {
-                return None;
-            };
-            return super::surface_fit::bounded(guide.knots().iter().copied(), [u, v], |u, v| {
+            return super::surface_fit::bounded(first.knots().iter().copied(), [u, v], |u, v| {
                 self.point(u, v)
             });
         }
-        let (knots, poles) = fit_bezier_lanes(
-            u,
-            |t| {
-                let a = self.point(t, v[0])?;
-                let b = self.point(t, v[1])?;
-                Some([a.x, a.y, a.z, b.x, b.y, b.z])
-            },
-            RULED_FIT_ERROR_MM,
-        )?;
-        NurbsSurface::new(
-            NurbsSurfaceAxis::new(DEGREE, knots, false),
-            NurbsSurfaceAxis::new(1, vec![v[0], v[0], v[1], v[1]], false),
-            NurbsPoleGrid::Polynomial {
-                rows: poles
-                    .into_iter()
-                    .map(|[a, b, c, d, e, f]| vec![Point3::new(a, b, c), Point3::new(d, e, f)])
-                    .collect(),
-            },
-            false,
-        )
-        .ok()
+        let [first, second] = [first, second].map(|guide| {
+            let guide = guide.clone();
+            guide.restricted(u, DOMAIN_TOLERANCE).ok()
+        });
+        surface_between([&first?, &second?], self.guide_v, v)
+    }
+
+    pub(super) fn is_offset(&self) -> bool {
+        self.offset != 0.0
     }
 }
 
@@ -154,27 +124,31 @@ mod tests {
     use crate::wire::records::consolidated_records;
 
     #[test]
-    fn offset_ruled_chart_retains_guide_knots_beyond_result_range() {
+    fn a_ruled_chart_keeps_guide_knots_beyond_the_result_range_and_is_exact_without_offset() {
         let bytes = a5_guide_curve_stream();
         let records = consolidated_records(&bytes);
         let guide = a5_guide_curves_from_records(&bytes, &[], &records)
             .pop()
             .expect("synthetic guide");
         let result_bounds = [[0.25, 0.75], [0.0, 1.0]];
-        let chart =
+        let offset =
             Ruled::offset(&guide, [0.0, 1.0], result_bounds, 0.5).expect("offset ruled chart");
-        assert_eq!(chart.bounds, [[0.0, 1.0], [0.0, 1.0]]);
-        let patch = chart
-            .fit([[0.1, 0.9], [0.0, 1.0]])
-            .expect("fit a trim inside the guide domain");
-        for u in [0.1, 0.5, 0.9] {
-            for v in [0.0, 0.5, 1.0] {
+        assert_eq!(offset.bounds, [[0.0, 1.0], [0.0, 1.0]]);
+        let ruled = Ruled::new(&guide, [0.0, 1.0]).expect("ruled chart");
+        for (chart, error) in [(offset, 0.0005), (ruled, 1.0e-12)] {
+            let patch = chart
+                .fit([[0.1, 0.9], [0.0, 1.0]])
+                .expect("fit a trim inside the guide domain");
+            for (u, v) in [0.1, 0.5, 0.9]
+                .into_iter()
+                .flat_map(|u| [0.0, 0.5, 1.0].map(|v| (u, v)))
+            {
                 let expected = chart.point(u, v).expect("offset guide point");
                 let actual =
                     eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, &patch, u, v)
                         .expect("fitted chart point")
                         .get();
-                assert!(actual.distance(expected) <= RULED_FIT_ERROR_MM);
+                assert!(actual.distance(expected) <= error);
             }
         }
     }

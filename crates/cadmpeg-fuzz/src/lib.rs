@@ -23,6 +23,9 @@ pub fn check_ir_canonical_roundtrip(
 }
 
 #[cfg(test)]
+mod seed_reach;
+
+#[cfg(test)]
 mod tests {
     use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
 
@@ -38,15 +41,12 @@ mod tests {
             .contains("cannot be reparsed"));
 
         let mut changed = cadmpeg_ir::CadIr::empty();
-        changed.model.assets.push(Asset {
-            id: AssetId::mint("test:model:asset#changed").unwrap(),
-            name: None,
-            media_type: None,
-            content: AssetContent::Embedded {
+        changed.model.assets.push(Asset::new(
+            AssetId::mint("test:model:asset#changed").unwrap(),
+            AssetContent::Embedded {
                 data: AssetData::new(vec![1, 2, 3]).unwrap(),
             },
-            native_ref: None,
-        });
+        ));
         let changed_canonical = changed.to_canonical_json().unwrap();
         assert!(check_ir_canonical_roundtrip(changed, &changed_canonical).is_ok());
         assert!(check_ir_canonical_roundtrip(original, &changed_canonical)

@@ -9,7 +9,7 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::{effects_after_first, targets_of};
-use crate::features::{feature_id, Listed};
+use crate::feature_list::{feature_id, Listed};
 use crate::loss::SolidEdgeLossCode;
 
 fn unread(targets: &Targets) -> bool {

@@ -66,11 +66,9 @@ fn a_vertex_loop_is_written_as_the_sole_fin_of_its_loop() {
         FinitePoint3::new(centre).unwrap(),
         None,
     ));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
-        tolerance: None,
-    });
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex.clone(), point));
     ir.geometry.loops.push(Loop {
         id: pole_loop.clone(),
         face: face.id.clone(),

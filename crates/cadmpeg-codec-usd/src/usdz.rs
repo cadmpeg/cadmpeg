@@ -2,7 +2,7 @@
 //! USDZ packages (spec §1): a ZIP archive whose first member is the root
 //! layer.
 
-use cadmpeg_container::ArchiveSnapshot;
+use cadmpeg_container::{ArchiveSnapshot, PackageEvidence};
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
@@ -40,9 +40,7 @@ pub(crate) fn open<'a>(
 ) -> Result<Package<'a>, CodecError> {
     let snapshot = ArchiveSnapshot::new(ctx, archive)?;
     let first = snapshot
-        .entries()
-        .iter()
-        .min_by_key(|entry| entry.header_start)
+        .first_member()
         .ok_or_else(|| CodecError::malformed("the USDZ package has no member"))?;
     if !is_layer_name(&first.name) {
         return Err(CodecError::WrongFormat(format!(
@@ -59,19 +57,16 @@ pub(crate) fn open<'a>(
     })
 }
 
-pub(crate) fn detect(ctx: &DecodeContext<'_>, prefix: &[u8]) -> Result<bool, CodecError> {
-    if !is_archive(prefix) {
-        return Ok(false);
+pub(crate) fn detect(
+    ctx: &DecodeContext<'_>,
+    prefix: &[u8],
+) -> Result<PackageEvidence, CodecError> {
+    if crate::detect::header(prefix).is_some() {
+        return Ok(PackageEvidence::None);
     }
-    match ArchiveSnapshot::new(ctx, View::over_retained(prefix)) {
-        Ok(snapshot) => Ok(snapshot
-            .entries()
-            .iter()
-            .min_by_key(|entry| entry.header_start)
-            .is_some_and(|entry| is_layer_name(&entry.name))),
-        Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-        Err(_) => Ok(false),
-    }
+    PackageEvidence::read_first(ctx, prefix, is_layer_name, |head| {
+        crate::detect::header(head).is_some()
+    })
 }
 
 pub(crate) fn member_name(root_name: &str, asset: &str) -> Option<String> {
@@ -177,7 +172,7 @@ fn package_layer_by(
     }
     let root = std::str::from_utf8(root).map_or_else(
         |_| root.to_vec(),
-        |text| crate::writer::text::without_assets(text, &left_out).into_bytes(),
+        |text| crate::asset_path::without_assets(text, &left_out).into_bytes(),
     );
     let kept: Vec<(&str, &[u8])> = std::iter::once((ROOT_MEMBER, root.as_slice()))
         .chain(

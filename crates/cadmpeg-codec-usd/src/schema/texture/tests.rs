@@ -269,6 +269,40 @@ fn coordinate_nodes_of_materialx_compose_to_one_transform() {
 }
 
 #[test]
+fn the_place_and_transform_nodes_of_materialx_are_read() {
+    let image = "uniform token info:id = \"ND_image_color3\"";
+    let set = "    def Shader \"Set\"\n    {\n        uniform token info:id = \"ND_geompropvalue_vector2\"\n        string inputs:geomprop = \"uv1\"\n        float2 outputs:out\n    }\n";
+    let turn = "float2 inputs:scale = (2, 3)\nfloat inputs:rotation = 90\nfloat2 inputs:translation = (0.5, 0)";
+    let usd = node("Last", "ND_UsdTransform2d", "in", "Set", turn) + set;
+    with_network(image, &usd, |texture| {
+        assert!(texture.mapped);
+        assert_eq!(texture.coordinates.as_deref(), Some("uv1"));
+        for [s, t] in [[0.0, 0.0], [1.0, 0.0], [0.25, 0.75]] {
+            assert_close(texture.transform.apply([s, t]), [0.5 - 3.0 * t, 2.0 * s]);
+        }
+    });
+    let place = "float2 inputs:pivot = (0.5, 0.25)\nfloat2 inputs:scale = (2, 2)\nfloat inputs:rotate = 90\nfloat2 inputs:offset = (0.125, 1)";
+    let translate_first = format!("{place}\nint inputs:operationorder = 1");
+    // The amount turns clockwise: (x, y) becomes (y, -x).
+    for (inputs, translates_first) in [(place, false), (translate_first.as_str(), true)] {
+        let nodes = node("Last", "ND_place2d_vector2", "texcoord", "Set", inputs) + set;
+        with_network(image, &nodes, |texture| {
+            assert!(texture.mapped);
+            assert_eq!(texture.coordinates.as_deref(), Some("uv1"));
+            for [s, t] in [[0.0, 0.0], [1.0, 0.0], [0.25, 0.75]] {
+                let [x, y] = [s - 0.5, t - 0.25];
+                let expected = if translates_first {
+                    [(y - 1.0) / 2.0 + 0.5, -(x - 0.125) / 2.0 + 0.25]
+                } else {
+                    [y / 2.0 - 0.125 + 0.5, -x / 2.0 - 1.0 + 0.25]
+                };
+                assert_close(texture.transform.apply([s, t]), expected);
+            }
+        });
+    }
+}
+
+#[test]
 fn a_coordinate_node_takes_the_unauthored_value_of_its_second_input() {
     let image = "uniform token info:id = \"ND_image_color3\"";
     for id in ["ND_multiply_vector2", "ND_add_vector2"] {

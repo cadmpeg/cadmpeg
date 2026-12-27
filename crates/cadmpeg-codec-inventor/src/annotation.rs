@@ -39,9 +39,8 @@ use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::Unstated;
 
 use crate::design::PmDcParameter;
-use crate::feature::{
-    PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
-};
+use crate::feature::{PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily};
+use crate::label::PmDcFeatureLabel;
 use crate::loss::InventorLossCode;
 use crate::pmdc::PmDcReference;
 use crate::rse::{RseInventory, SegmentKind};
@@ -1132,12 +1131,11 @@ fn designation(class: &str, zone: FitZone) -> Option<LimitsAndFits> {
     if !valid_letters || !grade.chars().all(|character| character.is_ascii_digit()) {
         return None;
     }
-    Some(LimitsAndFits {
-        form_variance: cadmpeg_core::text::NonBlankString::new(letters.to_ascii_uppercase())?,
+    Some(LimitsAndFits::new(
+        cadmpeg_core::text::NonBlankString::new(letters.to_ascii_uppercase())?,
         zone,
-        grade: cadmpeg_core::text::NonBlankString::new(grade)?,
-        source: None,
-    })
+        cadmpeg_core::text::NonBlankString::new(grade)?,
+    ))
 }
 
 fn datums(
@@ -1262,14 +1260,10 @@ fn decode_zone_modifiers(
     }
     let zones = match zone_modifiers[0] {
         0 => Vec::new(),
-        ZONE_SHAPE_CYLINDRICAL => vec![ToleranceZone {
-            form: ToleranceZoneForm::CylindricalOrCircular,
-            projections: Vec::new(),
-        }],
-        ZONE_SHAPE_SPHERICAL => vec![ToleranceZone {
-            form: ToleranceZoneForm::Spherical,
-            projections: Vec::new(),
-        }],
+        ZONE_SHAPE_CYLINDRICAL => {
+            vec![ToleranceZone::new(ToleranceZoneForm::CylindricalOrCircular)]
+        }
+        ZONE_SHAPE_SPHERICAL => vec![ToleranceZone::new(ToleranceZoneForm::Spherical)],
         _ => return None,
     };
     let mut modifiers = Vec::new();
@@ -1340,9 +1334,11 @@ fn datum_references(
             .map(|((datum, material_code), precedence)| {
                 let modifiers = v28_datum_modifier(material_code)?;
                 Some(DatumReference {
-                    datum: datum_ids.get(&datum)?.clone(),
-                    precedence: std::num::NonZeroU32::new(precedence)?,
                     modifiers,
+                    ..DatumReference::new(
+                        datum_ids.get(&datum)?.clone(),
+                        std::num::NonZeroU32::new(precedence)?,
+                    )
                 })
             })
             .collect();
@@ -1354,9 +1350,11 @@ fn datum_references(
     for ((first, second), precedence) in compartments.iter().zip(1_u32..) {
         for slot in std::iter::once(first).chain(second) {
             references.push(DatumReference {
-                datum: datum_ids.get(&slot.datum)?.clone(),
-                precedence: std::num::NonZeroU32::new(precedence)?,
                 modifiers: v25_datum_modifier(slot.material)?,
+                ..DatumReference::new(
+                    datum_ids.get(&slot.datum)?.clone(),
+                    std::num::NonZeroU32::new(precedence)?,
+                )
             });
         }
     }

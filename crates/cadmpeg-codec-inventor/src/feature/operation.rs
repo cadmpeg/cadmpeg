@@ -385,6 +385,11 @@ pub(crate) enum Operation {
         plate: Option<operands::UnattachedPlate>,
         controls: Option<operands::BendControls>,
     },
+    UnchangedBend {
+        plate: operands::UnattachedPlate,
+        inside_radius: NonNegativeLength,
+        controls: Option<operands::BendControls>,
+    },
     AttachedPlate {
         profile: ProfileRead,
         thickness: PositiveLength,
@@ -596,6 +601,7 @@ impl Operation {
             | Self::Wall { .. }
             | Self::WallWithUnreadAttachment { .. }
             | Self::BendWithUnreadLine { .. }
+            | Self::UnchangedBend { .. }
             | Self::AttachedPlate { .. }
             | Self::Bend(_)
             | Self::CornerSeam { .. }
@@ -637,6 +643,7 @@ impl Operation {
             Self::Wall { .. }
             | Self::WallWithUnreadAttachment { .. }
             | Self::BendWithUnreadLine { .. }
+            | Self::UnchangedBend { .. }
             | Self::AttachedPlate { .. }
             | Self::Bend(_)
             | Self::CornerSeam { .. }
@@ -764,7 +771,9 @@ impl Operation {
             Self::Thread { .. } => "thread",
             Self::Wall { .. } | Self::WallWithUnreadAttachment { .. } => "sheet_metal_face",
             Self::AttachedPlate { .. } => "sheet_metal_attached_plate",
-            Self::Bend(_) | Self::BendWithUnreadLine { .. } => "sheet_metal_bend",
+            Self::Bend(_) | Self::BendWithUnreadLine { .. } | Self::UnchangedBend { .. } => {
+                "sheet_metal_bend"
+            }
             Self::CornerSeam { .. } => "sheet_metal_corner_seam",
             Self::Corner { .. } => "sheet_metal_corner",
             Self::Unfold { .. } => "sheet_metal_unfold",

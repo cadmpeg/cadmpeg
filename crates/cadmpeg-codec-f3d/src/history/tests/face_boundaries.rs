@@ -557,46 +557,47 @@ fn state_chain_change_walkers_aggregate_consistent_intervals() {
     use crate::history::face_boundaries::{
         edge_changes_across_state_chain, face_changes_across_state_chain, EdgeChanges,
     };
-    use std::collections::HashSet;
+    use cadmpeg_f3d_native::history_records::fast_map::FastSet;
 
+    let set = |items: &[i64]| -> FastSet<i64> { items.iter().copied().collect() };
     let history = state_change_chain_fixture();
     let newest = &history.states()[0];
     let middle = &history.states()[1];
     assert_eq!(
         face_changes_across_state_chain(&history, newest, 1),
-        Some(HashSet::from([10, 11]))
+        Some(set(&[10, 11]))
     );
     assert_eq!(
         face_changes_across_state_chain(&history, newest, 2),
-        Some(HashSet::from([11]))
+        Some(set(&[11]))
     );
     assert_eq!(
         face_changes_across_state_chain(&history, middle, 1),
-        Some(HashSet::from([10]))
+        Some(set(&[10]))
     );
     assert_eq!(
         face_changes_across_state_chain(&history, middle, 2),
-        Some(HashSet::new())
+        Some(FastSet::default())
     );
     assert_eq!(
         edge_changes_across_state_chain(&history, newest, 1),
         Some(EdgeChanges {
-            deleted: HashSet::from([21]),
-            updated: HashSet::from([20]),
+            deleted: set(&[21]),
+            updated: set(&[20]),
         })
     );
     assert_eq!(
         edge_changes_across_state_chain(&history, newest, 2),
         Some(EdgeChanges {
-            deleted: HashSet::from([21]),
-            updated: HashSet::new(),
+            deleted: set(&[21]),
+            updated: FastSet::default(),
         })
     );
     assert_eq!(
         edge_changes_across_state_chain(&history, middle, 2),
         Some(EdgeChanges {
-            deleted: HashSet::new(),
-            updated: HashSet::new(),
+            deleted: FastSet::default(),
+            updated: FastSet::default(),
         })
     );
 }

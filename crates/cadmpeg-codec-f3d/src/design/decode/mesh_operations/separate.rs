@@ -1,4 +1,5 @@
 use super::{MeshOperationFraming, MeshOperationRecords, ScopeCursor, SourceRecord};
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::layout::mesh_operation_scope_prefix as prefix;
 use crate::layout::mesh_separate_common_envelope as envelope;
 use crate::layout::mesh_separate_scope_tail as tail;
@@ -354,11 +355,7 @@ impl<'a> MeshOperationRecords<'a> {
         };
         let mut cursor = ScopeCursor(frame);
         let read = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
-            if frame
-                .window()
-                .get(prefix::ZERO_RUN_9..prefix::FLAG + 1)
-                .is_none_or(|bytes| bytes.iter().any(|byte| *byte != 0))
-            {
+            if !zeros_in(frame.window(), prefix::ZERO_RUN_9..prefix::FLAG + 1) {
                 return Ok(Err(MeshOperationFraming("Separate source prefix")));
             }
             if cursor.0.seek(frame.start() + prefix::FLAG + 1).is_none() {
@@ -430,11 +427,7 @@ fn read_scope<'a>(
     };
     let mut cursor = ScopeCursor(frame);
     let read = (|| -> Result<Result<(), MeshOperationFraming>, CodecError> {
-        if frame
-            .window()
-            .get(prefix::ZERO_RUN_9..prefix::FLAG)
-            .is_none_or(|bytes| bytes.iter().any(|byte| *byte != 0))
-        {
+        if !zeros_in(frame.window(), prefix::ZERO_RUN_9..prefix::FLAG) {
             return Ok(Err(MeshOperationFraming("Separate scope prefix")));
         }
         if cursor.0.seek(frame.start() + prefix::FLAG).is_none() {

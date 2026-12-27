@@ -2,10 +2,11 @@
 //! Copious point, linear-path, and presentation tuple projection.
 
 use super::free_edge::{FreeEdge, FreeSpan};
-use super::geometry::entry_transform;
+use super::geometry::{entry_transform, points_coincide};
 use super::push_attributed_loss;
 use cadmpeg_ir::unknown::part::Cause;
 
+use crate::copious_form::expected_interpretation;
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::parameter::ParameterRecord;
@@ -78,15 +79,6 @@ impl CopiousProjectionOutcome {
     }
 }
 
-pub(crate) fn expected_interpretation(form: i64) -> Option<i64> {
-    match form {
-        1 | 11 | 20 | 21 | 31..=38 | 40 | 63 => Some(1),
-        2 | 12 => Some(2),
-        3 | 13 => Some(3),
-        _ => None,
-    }
-}
-
 fn presentation_form(form: i64) -> bool {
     matches!(form, 20 | 21 | 31..=38 | 40)
 }
@@ -97,11 +89,6 @@ pub(crate) fn geometry_form(form: i64) -> bool {
 
 fn presentation_use_flag_valid(form: i64, use_flag: Option<UseFlag>) -> bool {
     !presentation_form(form) || use_flag == Some(UseFlag::Annotation)
-}
-
-fn points_coincident(left: Point3, right: Point3, resolution: f64) -> bool {
-    let distance = left.distance(right);
-    distance == 0.0 || distance < resolution
 }
 
 fn has_forbidden_form_63_duplicate(points: &[Point3], resolution: f64) -> bool {
@@ -165,7 +152,7 @@ fn has_forbidden_form_63_duplicate(points: &[Point3], resolution: f64) -> bool {
                     let Some(&(previous, previous_point)) = cells.get(&neighbor) else {
                         continue;
                     };
-                    if points_coincident(point, previous_point, resolution)
+                    if points_coincide(point, previous_point, resolution)
                         && !allowed_endpoint_pair(previous, index)
                     {
                         return true;
@@ -462,11 +449,9 @@ pub(super) fn project(
                     .push(Point::new(point.clone(), position, None));
 
                 ctx.charge_entities(1, "iges_geometry_copious")?;
-                ir.geometry.vertices.push(Vertex {
-                    id: vertex.clone(),
-                    point,
-                    tolerance: None,
-                });
+                ir.geometry
+                    .vertices
+                    .push(Vertex::new(vertex.clone(), point));
 
                 free_vertices.push(vertex);
             }
@@ -475,7 +460,7 @@ pub(super) fn project(
         }
         let points: Vec<_> = positions.iter().map(|position| position.get()).collect();
         let resolution = global.minimum_resolution_mm();
-        if entry.form == 63 && !points_coincident(points[0], points[points.len() - 1], resolution) {
+        if entry.form == 63 && !points_coincide(points[0], points[points.len() - 1], resolution) {
             let cause = if resolution > 0.0 {
                 Cause::Unreadable
             } else {

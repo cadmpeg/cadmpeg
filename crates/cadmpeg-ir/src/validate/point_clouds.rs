@@ -12,6 +12,9 @@ use super::record_finding;
 
 pub(super) fn check_point_clouds(ir: &CadIr, findings: &mut Vec<Finding>) {
     let model = &ir.model;
+    if model.point_clouds.is_empty() {
+        return;
+    }
     let definitions: BTreeMap<&str, &Storage> = model
         .product_definitions
         .iter()

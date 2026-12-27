@@ -2,9 +2,11 @@
 
 use super::axes::{line_blocks, without_rounding};
 use super::scalars::{FeatureObjects, LaneObjects};
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
+use crate::records::classify;
 use crate::records::{indexed_features, FeatureInputLane};
-use crate::sole::sole;
+use crate::sole::{sole, unanimous_by};
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
@@ -136,12 +138,6 @@ pub(super) fn move_body_translation_record(
     candidate
 }
 
-pub(super) fn move_body_selection_at(payload: &[u8], offset: usize) -> Option<Vec<u32>> {
-    move_body_translation_record(payload, offset, payload.len(), u64_from_index(offset))
-        .filter(|record| record.selection_offset == offset)
-        .map(|record| record.local_body_ids)
-}
-
 pub(crate) fn enrich_history_move_face_translations(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
@@ -219,23 +215,17 @@ pub(crate) fn move_face_directions(
     }
     let mut directions = BTreeMap::new();
     for ((history_index, feature_index), candidates) in candidates {
-        let Some((&Some(first), rest)) = candidates.split_first() else {
+        let same = |left: &Option<UnitVector3>, right: &Option<UnitVector3>| {
+            left.zip(*right).is_some_and(|(left, right)| {
+                let apart = *left.as_raw() - *right.as_raw();
+                [apart.x, apart.y, apart.z].iter().all(|part| {
+                    part.abs() <= EPS_DIRECT_EDITS_ENRICH_HISTORY_MOVE_FACE_TRANSLATIONS_E12
+                })
+            })
+        };
+        let Some(Some(first)) = unanimous_by(candidates, same) else {
             continue;
         };
-        if rest.iter().any(|candidate| {
-            candidate.is_none_or(|candidate| {
-                let candidate = candidate.as_raw();
-                let first = first.as_raw();
-                (candidate.x - first.x).abs()
-                    > EPS_DIRECT_EDITS_ENRICH_HISTORY_MOVE_FACE_TRANSLATIONS_E12
-                    || (candidate.y - first.y).abs()
-                        > EPS_DIRECT_EDITS_ENRICH_HISTORY_MOVE_FACE_TRANSLATIONS_E12
-                    || (candidate.z - first.z).abs()
-                        > EPS_DIRECT_EDITS_ENRICH_HISTORY_MOVE_FACE_TRANSLATIONS_E12
-            })
-        }) {
-            continue;
-        }
         let feature = &histories[history_index].features[feature_index];
         directions.insert(feature.id.clone(), first);
     }
@@ -278,7 +268,7 @@ pub(crate) fn move_body_translations(
         move_body_translation_record(&lane.native_payload, object.start, object.end, data.offset)
             .map(|record| record.translation_m)
     };
-    let millimetres = |metres: f64| Length::new(metres * 1000.0);
+    let millimetres = |metres: f64| Length::new(metres * NATIVE_TO_IR);
     histories
         .iter()
         .flat_map(|history| &history.features)

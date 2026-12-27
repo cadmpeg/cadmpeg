@@ -483,8 +483,11 @@ pcurve replaces the preceding representation for the same surface identity and n
 The replacement supplies its own curve references and parameter range. A native location has an
 ordered chain of elementary-location identities and integer powers; equal affine matrices do not
 establish equal native locations. A surface and location with no later replacement keep their
-representation. Face access selects the restored representation on its surface and relative
-native location. A closed-surface representation supplies its second pcurve when the edge use is
+representation. When no representation matches the face's native location chain and exactly one
+representation for that surface has an equal matrix and a reduced chain equal to the face's after
+removing exact-identity elementary locations, that representation supplies the pcurve references
+and range. Face access selects the restored representation on its surface and relative native
+location. A closed-surface representation supplies its second pcurve when the edge use is
 reversed. A primary and secondary pcurve in one closed-surface representation are one paired edge
 representation, not duplicate matching pcurves for one face use. Polygon carriers are separate
 representation families and are not implied by pcurve multiplicity. The
@@ -937,6 +940,7 @@ and vertex are placed by the `Placement` of the object that stores the shape.
 | `TwoPointLine` (index 29) | one whole origin axis, one whole datum line, or one straight edge; alternatively two vertices in stored order | of a whole datum line, or of the Z axis of another attached frame: `Coincident` with the line, or one `Coincident` input for each vertex |
 | `NormalToEdge` | one edge on a line, a circle, an ellipse, a parabola, a hyperbola, or a B-spline | `AtParameter` the edge, with ratio `MapPathParameter`; `Perpendicular` to the edge |
 | `TangentPlane` | a cylindrical face, then a vertex on the face | `Tangent` to the face; `Coincident` with the vertex |
+| `InertialCS` (index 45) | one whole object whose stored shape holds only straight edges and no faces | of the frame's `Origin`: `Centroid` of the reference |
 
 FreeCAD's public user documentation for Part EditAttachment defines `TwoPointLine` as a line
 through two vertices or along one straight edge. A stored link to a whole origin axis has an empty
@@ -978,6 +982,14 @@ the `Perpendicular` input is reversed; the decoder reads this sense from each st
 normal is along the outward normal of the face, so the `Tangent` input is not reversed. The object
 that owns the vertex comes after the plane in the `Group` of the Body. The input picks the vertex by
 its name within that object, as each element of a reference.
+
+For `InertialCS`, the decoder reads a single whole reference whose stored shape contains only
+straight edges (no faces, and at least one edge of finite positive length). It computes the exact
+length-weighted centroid and the analytical inertia tensor of those segments in the reference's
+placed frame, and states `Origin` `Centroid` only when the attached frame's origin agrees with the
+centroid within the linear tolerance and its normal is a principal axis of inertia (residual within
+the angular tolerance times the trace of the inertia tensor). Shapes with faces, curved edges,
+ambiguous occurrences, or disagreeing frames keep the single unread input with the loss below.
 
 Where the frame does not agree, or a reference is of another kind, the support is one input with no
 role. The loss `feature.operand-not-transferred`, or `design.sketch-support-unread` for a sketch,
@@ -2419,7 +2431,13 @@ they do not require persistent element names. An element-map group can name only
 indexed subelements, or describe ranges through child maps, so its direct name count is not the
 shape's subelement count.
 A list counts placed subelements: a face record that a shell uses at two locations is two Face
-subelements, so the number of stored face records can be less than the list length.
+subelements, so the number of stored face records can be less than the list length. When a list has
+more than one entry, its length differs from the mapped subelement count, and the mapped subelement
+count is nonzero, a uniform list in which every entry is identical applies uniformly to the whole
+shape (`ShapeAppearance` to each body of the shape, and `DiffuseColor`, `LineColorArray`, or
+`PointColorArray` to each mapped subelement). A list whose entries differ and whose length does not
+match, or a list of several entries on a shape with no mapped subelement, stays native with
+`appearance.topology-color-count-mismatch`.
 
 Topology-color and multi-material association uses the application property named `Shape` and its
 exact-shape payload. Other exact-shape properties on the same object have independent subelement
@@ -3747,12 +3765,22 @@ tolerances or display overrides; XY-plane sketches with one simple closed loop o
 lines or circles, consistent construction geometry, and supported planar constraints
 (excluding `DistanceAxis::Along`, non-positive Euclidean distances, self-constraints,
 and frame-axis unary orientations); and one-sided, positive, blind, profile-normal
-solid `NewBody` pads or single-resolved-target `Cut` pockets. Where the design history is
-outside these admission limits, topology synthesis writes the bodies and the product
-structure, and `fcstd/writer.history-omitted` states that the file holds no history and why.
+solid `NewBody` pads or single-resolved-target `Cut` pockets. Where one feature is outside
+these admission limits, the writer takes the first usable state that the document stores at
+or after that feature, provided that the state is one solid body with flat faces and that
+the features behind it are within the limits. A `Part::Feature` named `StoredGeometry` holds
+the shape of the state. The `BaseFeature` of the `PartDesign::Body` links to it, a
+`PartDesign::FeatureBase` is the first member of the Body, and the later features build on
+that member. `fcstd/writer.history-frozen` names the features that the shape replaces and
+the reason. Without such a state, and where the design history as a whole is outside the
+limits, topology synthesis writes the bodies and the product structure, and
+`fcstd/writer.history-omitted` states that the file holds no history and why.
 An edited input with a retained archive graph does not take this fallback.
 `export:evaluation.stale` names each stale or failed current state whose bodies are
-written. Topology synthesis leaves out each face whose surface, boundary, or edge curve
+written. In the B-rep text, an empty line follows the record of a face without a
+triangulation, because Open CASCADE reads that line in the search for one. Each `App::Part`
+has an `App::Origin`, without which FreeCAD cannot recompute it. Topology synthesis leaves
+out each face whose surface, boundary, or edge curve
 has no B-rep text form, each wire edge, free vertex, and subdivision cage of a shell, and
 each body of which no face remains. `fcstd/writer.record-omitted` names the record and the
 reason. The region of an omitted face is written as a compound of shells, not as a solid;

@@ -10,8 +10,6 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
-
 pub(crate) fn u8(view: &mut View<'_>, field: &'static str) -> Result<u8, CodecError> {
     Ok(view.req_u8().map_err(|error| error.during(field))?)
 }
@@ -66,14 +64,6 @@ pub(crate) fn u32_array<const N: usize>(
         *value = u32(view, field)?;
     }
     Ok(values)
-}
-
-pub(crate) fn pmdc_reference(
-    view: &mut View<'_>,
-    field: &'static str,
-) -> Result<PmDcReference, CodecError> {
-    let value = u32(view, field)?;
-    Ok(PmDcReference::from_packed(value))
 }
 
 pub(crate) fn take<'a>(
@@ -166,7 +156,7 @@ pub(crate) fn at<'a>(
 // resource-cap: MAX_TEXT_UNITS = 2
 const MAX_TEXT_UNITS: usize = 1_048_576;
 
-type ListWords<'a, M> = fn(&mut Cursor<'a>, &'static str) -> Result<M, CodecError>;
+pub(crate) type ListWords<'a, M> = fn(&mut Cursor<'a>, &'static str) -> Result<M, CodecError>;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Cursor<'a> {
@@ -276,10 +266,6 @@ impl<'a> Cursor<'a> {
         u32_array(&mut self.view, field)
     }
 
-    pub(crate) fn reference(&mut self, field: &'static str) -> Result<PmDcReference, CodecError> {
-        pmdc_reference(&mut self.view, field)
-    }
-
     pub(crate) fn f64(&mut self, field: &'static str) -> Result<FiniteReal, CodecError> {
         let value = self
             .view
@@ -377,24 +363,6 @@ impl<'a> Cursor<'a> {
                 ))
             })?;
         Ok((count.get(), metadata))
-    }
-
-    pub(crate) fn paired_reference_list<M>(
-        &mut self,
-        kind: u16,
-        field: &'static str,
-        words: ListWords<'a, M>,
-    ) -> Result<PmDcPairedReferenceList<M>, CodecError> {
-        let (count, metadata) = self.list_head(kind, 4, field, words)?;
-        let references = (0..count)
-            .map(|_| self.reference(field))
-            .collect::<Result<_, _>>()?;
-        PmDcPairedReferenceList::new(metadata, references).ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "{} {field} metadata disagrees with length",
-                self.scope
-            ))
-        })
     }
 
     /// The words of a type-2 list, without its metadata.

@@ -19,14 +19,18 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, PositiveLength};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
-use super::record::{ProfileMarks, SketchCurve, SketchProjection, SketchRecord, SketchSpline};
 use super::SketchRecords;
 use crate::checked::RelaxedUnitVector2;
+use crate::classes::{EARLY_SKETCH, SKETCH_SUPPORTS};
+use crate::classes::{ELEMENT_PREFIX, FIT_POINT_CLASS, PROJECTED_CLASSES};
 use crate::design_feature::DesignFeatureTransfer;
-use crate::design_v11::classes::{EARLY_SKETCH, SKETCH_SUPPORTS};
 use crate::ids::neutral_history_id;
 use crate::native::entity_record::CatiaEntityRecord;
 use crate::native::named_records::{NamedRecord, NamedRecords};
+use crate::sketch_record::{
+    ProfileMarks, SketchCurve, SketchProjection, SketchRecord, SketchSpline,
+};
+use crate::sketch_record::{CENTERLINE_MARK, CONSTRUCTION_MARK};
 
 const CHORD_PARAMETER_REL: f64 = 1.0e-6;
 const FULL_TURN: f64 = std::f64::consts::TAU;
@@ -155,12 +159,6 @@ fn is_element(class: &str, early: bool) -> bool {
         || projection_mode(class).is_some())
 }
 
-pub(crate) fn is_drawn_class(class: &str) -> bool {
-    class.starts_with(ELEMENT_PREFIX)
-        || matches!(class, "Point" | "Line" | "Circle" | "Ellipse")
-        || PROJECTED_CLASSES.contains(&class)
-}
-
 pub(crate) fn projection_mode(class: &str) -> Option<DerivationMode> {
     Some(match class {
         "R21ProjectedGeometrySet"
@@ -180,13 +178,6 @@ pub(crate) fn projection_mode(class: &str) -> Option<DerivationMode> {
         _ => return None,
     })
 }
-
-pub(crate) const PROJECTED_CLASSES: [&str; 4] = [
-    "R7Imported3DGeometry",
-    "Imported3DGeometry",
-    "ImportedGeometry",
-    "Imported3DArc",
-];
 
 #[derive(Default)]
 struct Projected {
@@ -267,8 +258,6 @@ fn projected_curve(record: &NamedRecord<'_>) -> Option<PlanarCurve> {
     }
 }
 
-pub(crate) const CONSTRUCTION_MARK: u8 = 0x02;
-pub(crate) const CENTERLINE_MARK: u8 = 0x01;
 const KNOWN_PROFILE_MARKS: u8 = CONSTRUCTION_MARK | CENTERLINE_MARK | 0x08 | 0x40;
 
 pub(crate) fn has_unread_mark(octets: &[u8], curve: &PlanarCurve) -> bool {
@@ -307,8 +296,6 @@ fn fit_points<'n, 'a>(
 }
 
 const SPLINE_CLASS: &str = "2DSplineCurve";
-pub(crate) const FIT_POINT_CLASS: &str = "2DCstPoint";
-const ELEMENT_PREFIX: &str = "2D";
 
 fn sketch_curve(sketch: &SketchId, record: &NamedRecord<'_>) -> Option<SketchCurve> {
     let entity = record.entity;
@@ -381,12 +368,11 @@ pub(crate) fn circle_of(scalars: [FiniteReal; 7]) -> Option<PlanarCurve> {
 pub(crate) fn ellipse_of(scalars: [FiniteReal; 8]) -> Option<PlanarCurve> {
     let [center_u, center_v, rotation, radius0, radius1, bound0, bound1, sense] = scalars;
     let axes = EllipseAxes {
-        angle: rotation.get(),
-        radii: [radius0.get(), radius1.get()],
         range: match turn(bound0, bound1, sense)? {
             Turn::Full => None,
             Turn::Range(range) => Some(range),
         },
+        ..EllipseAxes::new(rotation.get(), [radius0.get(), radius1.get()])
     }
     .major_first();
     let (sin, cos) = axes.angle.portable_sin_cos();

@@ -14,7 +14,9 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, bail, Context, Result};
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, Spool};
+use cadmpeg_core::decode::{
+    DecodeArena, DecodeContext, DecodeDepth, DecodePolicy, ResourceLimits, Spool,
+};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{ExportPlan, PlannedOutput};
 use cadmpeg_ir::hash::digest::Sha256Digest;
@@ -31,7 +33,7 @@ use super::refusal::ApplicationError;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FileDestination {
     pub(crate) path: PathBuf,
-    pub(super) overwrite: bool,
+    pub(crate) overwrite: bool,
 }
 
 impl FileDestination {
@@ -212,18 +214,25 @@ pub(crate) fn read_error(path: &Path, error: CodecError) -> anyhow::Error {
     }
 }
 
-pub(crate) fn read_bounded_text(path: &Path, max_bytes: u64) -> Result<String, CodecError> {
+/// Reads the whole file, and stops at the input ceiling of `limits`.
+pub(crate) fn read_bounded(path: &Path, limits: ResourceLimits) -> Result<Vec<u8>, CodecError> {
     let mut file = File::open(path)?;
     let arena = DecodeArena::new();
-    let mut policy = DecodePolicy::default();
-    policy.limits.max_input_bytes = max_bytes;
+    let policy = DecodePolicy { limits };
     let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
     let mut bytes = Vec::new();
     ctx.complete_input(&mut file, &mut bytes)?;
-    let text =
-        String::from_utf8(bytes).map_err(|_| CodecError::Malformed("input is not UTF-8".into()))?;
     ctx.finish_session()?;
-    Ok(text)
+    Ok(bytes)
+}
+
+pub(crate) fn read_bounded_text(path: &Path, max_bytes: u64) -> Result<String, CodecError> {
+    let limits = ResourceLimits {
+        max_input_bytes: max_bytes,
+        ..ResourceLimits::default()
+    };
+    String::from_utf8(read_bounded(path, limits)?)
+        .map_err(|_| CodecError::Malformed("input is not UTF-8".into()))
 }
 
 #[derive(Debug)]
@@ -682,7 +691,7 @@ fn parent_dir(output: &Path) -> &Path {
         .unwrap_or_else(|| Path::new("."))
 }
 
-pub(super) fn write_plan_atomic(
+pub(crate) fn write_plan_atomic(
     output: &Path,
     plan: ExportPlan,
     spool: Option<PayloadSpool>,
@@ -761,7 +770,7 @@ pub(super) fn write_plan_atomic(
     Ok((report, vec![written]))
 }
 
-pub(super) fn persist_decode_sidecar(
+pub(crate) fn persist_decode_sidecar(
     cadir_path: &Path,
     cadir_sha256: &Sha256Digest,
     origin: &LoadOrigin,

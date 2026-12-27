@@ -938,7 +938,6 @@ fn decode_sketch_text_at(
         304,
         7,
     )
-    .unwrap()
 }
 
 fn decode_sketch_text(

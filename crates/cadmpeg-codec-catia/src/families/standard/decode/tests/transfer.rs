@@ -115,13 +115,8 @@ fn standard_population_scope_preserves_a_body_name_that_spells_its_identity() {
     use cadmpeg_ir::topology::{Body, BodyKind};
     let source_id = "catia:standard:body#source";
     let body = Body {
-        id: BodyId::mint(source_id).unwrap(),
-        kind: BodyKind::Solid,
-        transform: None,
         name: Some(source_id.into()),
-        color: None,
-        visible: None,
-        unstated: None,
+        ..Body::new(BodyId::mint(source_id).unwrap(), BodyKind::Solid)
     };
     let scoped = crate::test_support::with_service_context(|ctx| {
         StandardPopulationMergeScope {

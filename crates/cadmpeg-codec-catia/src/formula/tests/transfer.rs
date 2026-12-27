@@ -406,7 +406,11 @@ fn decode_transfers_a_closed_formula_with_bare_symbols() {
     assert_eq!(inputs(output).as_slice(), std::slice::from_ref(&input.id));
 
     let excluded = crate::test_support::with_service_context(|ctx| {
-        transfer(ctx, &bytes, &crate::decode::ModelingGraphScope::Unresolved)
+        transfer(
+            ctx,
+            &bytes,
+            &crate::object_graph::ModelingGraphScope::Unresolved,
+        )
     })
     .expect("valid exactness fields");
     assert!(excluded.parameters.is_empty());
@@ -416,7 +420,7 @@ fn decode_transfers_a_closed_formula_with_bare_symbols() {
 fn transfer(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
-    scope: &crate::decode::ModelingGraphScope,
+    scope: &crate::object_graph::ModelingGraphScope,
 ) -> Result<crate::formula::FormulaTransfer, cadmpeg_core::CodecError> {
     let native = crate::native::CatiaNative::decode(bytes);
     crate::formula::transfer_parameters(
@@ -447,9 +451,11 @@ fn entity_refusal(max_entities: u64) -> cadmpeg_core::decode::ResourceLimit {
     policy.limits.max_entities = max_entities;
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&bytes, &arena, &policy)
         .expect("formula input fits service input limit");
-    let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) =
-        transfer(&ctx, &bytes, &crate::decode::ModelingGraphScope::Unscoped)
-    else {
+    let Err(cadmpeg_core::CodecError::ResourceLimit(limit)) = transfer(
+        &ctx,
+        &bytes,
+        &crate::object_graph::ModelingGraphScope::Unscoped,
+    ) else {
         panic!("the formula must exceed {max_entities} entities");
     };
     assert_eq!(
@@ -641,7 +647,11 @@ fn formula_output_expression_charges_its_retained_text() {
     );
     let at = |limit: u64| {
         crate::test_support::with_retained_limit(limit, |ctx| {
-            transfer(ctx, &bytes, &crate::decode::ModelingGraphScope::Unscoped)
+            transfer(
+                ctx,
+                &bytes,
+                &crate::object_graph::ModelingGraphScope::Unscoped,
+            )
         })
     };
     let signature = "(#1_ : #In LENGTH) : LENGTH";

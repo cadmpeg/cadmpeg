@@ -2,6 +2,7 @@
 
 use super::super::super::own_rings::{group_regions, resolve_group, Coincident};
 use super::*;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use cadmpeg_ir::scalar::Angle;
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -194,7 +195,7 @@ fn read_regions(
         PlanarProfileRef::SketchRegions { regions, .. } => regions.to_vec(),
         other => panic!("sketch regions: {other:?}"),
     });
-    (regions, work.coincident_direction_assumed())
+    (regions, work.assumed().holds(ProfileNotes::COINCIDENT))
 }
 
 const WHOLE_SIDES: [(u64, [u32; 3]); 4] = [

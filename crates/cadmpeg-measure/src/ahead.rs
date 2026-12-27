@@ -22,7 +22,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::thread::Scope;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeCheckpoint, DecodeTrace};
-use cadmpeg_ir::index::{FastBuildHasher, ModelIndex};
+use cadmpeg_ir::identity_hash::FastBuildHasher;
+use cadmpeg_ir::index::ModelIndex;
 
 use crate::boundary::piece::{Piece, Sample};
 use crate::budget::{idle_threads, Memo, PassAllowance, Record};
@@ -32,11 +33,11 @@ use crate::failure::Measure;
 use crate::quadrature::{gauss_kronrod_nodes, integrate_ahead, Ahead, Integral, Target};
 use crate::{fast_map, FastMap};
 
-const SPLITS_IN_ORDER: usize = 64;
+const SPLITS_IN_ORDER: usize = 16;
 
-const CANAL_SPLITS_IN_ORDER: usize = 2;
+const CANAL_SPLITS_IN_ORDER: usize = 1;
 
-const NODES_PER_THREAD: usize = 8;
+const NODES_PER_THREAD: usize = 4;
 
 const WORKER_STACK_BYTES: usize = 8 << 20;
 

@@ -1,6 +1,7 @@
 //! Sketch-frame, dimensioned-circle, and nested-profile tests.
 
 use super::marker;
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
 use crate::design_read::relations::{SketchConstraint, SketchConstraintDefinitionInput};
@@ -12,8 +13,7 @@ use crate::records::FeatureSource;
 use crate::records::ObjectId;
 use crate::records::{
     Feature as NativeFeature, FeatureInputLane, FeatureInputName, FeatureInputOperand,
-    FeatureInputOperandKind, FeatureInputReference, FeatureInputRelationFamily,
-    FeatureInputRelationInstance, SketchInputKind,
+    FeatureInputOperandKind, FeatureInputReference, FeatureInputRelationInstance, SketchInputKind,
 };
 use crate::resolved_features::profiles::bind_sketch_profiles;
 use crate::resolved_features::transforms::sketch_frame_marker_transform;

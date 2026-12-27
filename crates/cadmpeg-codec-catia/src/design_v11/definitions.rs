@@ -12,10 +12,10 @@ use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
-use super::classes;
-use super::dimensions::degrees_to_radians;
 use super::operands::{value, Reader, Value};
 use super::placements::{against, definition_record, second_axis, settled_definition, FACES};
+use crate::classes;
+use crate::math::degrees_to_radians;
 use crate::native::named_records::NamedRecord;
 use crate::operation::{Definition, Input, Operands, Operation, Pick, Reference, ScalarKind};
 

@@ -3,10 +3,12 @@
 //! parameter segment.
 use cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan;
 use cadmpeg_ir::geometry::nurbs::homogeneous::HomogeneousSpline;
+use cadmpeg_ir::math::minimum::{narrowed, Minimum};
 
-const NEAREST_ITERATIONS: usize = 80;
-const DISTANCE_ITERATIONS: usize = 44;
-const INVERSE_GOLDEN_RATIO: f64 = 0.618_033_988_749_894_8;
+const NEAREST_ITERATIONS: u32 = 80;
+const DISTANCE_ITERATIONS: u32 = 44;
+/// No squared distance is this small, so a search runs all its steps.
+const NEVER_ENOUGH: f64 = -1.0;
 const REMOVAL_CHECKS: usize = 8;
 
 type SeedSamples<const N: usize> = ([f64; 2], f64, Vec<(f64, [f64; N])>, bool);
@@ -79,7 +81,7 @@ impl<const N: usize> OwnedSeeds<N> {
             &self.curve,
             target,
             bracket,
-            self.infallible.then_some(limit),
+            limit_sq_lo.unwrap_or(NEVER_ENOUGH),
         )
         .is_some_and(|gap| gap <= limit)
     }
@@ -215,41 +217,16 @@ fn bracket_points<const N: usize>(
 fn distance_from_bracket_curve<const N: usize>(
     curve: &Nurbs<N>,
     target: [f64; N],
-    ((_, mut least), [mut left, mut right]): ((f64, f64), [f64; 2]),
-    limit: Option<f64>,
+    ((parameter, value), bracket): ((f64, f64), [f64; 2]),
+    enough: f64,
 ) -> Option<f64> {
     let mut cache = SpanPointCache::new(curve);
-    let mut first = right - INVERSE_GOLDEN_RATIO * (right - left);
-    let mut second = left + INVERSE_GOLDEN_RATIO * (right - left);
-    let (mut at_first, mut at_second) = (
-        squared_distance(cache.point_at(first)?, target),
-        squared_distance(cache.point_at(second)?, target),
-    );
-    let limit_bounds = limit.filter(|l| *l >= 0.0).map(|l| {
-        let lo = (l * (1.0 - 4.0 * f64::EPSILON)).max(0.0);
-        let hi = l * (1.0 + 4.0 * f64::EPSILON);
-        (l, lo * lo, hi * hi)
+    let sample = Minimum { parameter, value };
+    let least = narrowed(bracket, sample, DISTANCE_ITERATIONS, enough, |t| {
+        let point = cache.point_at(t).ok_or(())?;
+        Ok::<_, ()>(squared_distance(point, target))
     });
-    for _ in 0..DISTANCE_ITERATIONS {
-        least = least.min(at_first).min(at_second);
-        if let Some((limit, limit_sq_lo, limit_sq_hi)) = limit_bounds {
-            if within_squared(least, limit, limit_sq_lo, limit_sq_hi) {
-                return Some(least.sqrt());
-            }
-        } else if limit.is_some_and(|limit| least.sqrt() <= limit) {
-            return Some(least.sqrt());
-        }
-        if at_first <= at_second {
-            (right, second, at_second) = (second, first, at_first);
-            first = right - INVERSE_GOLDEN_RATIO * (right - left);
-            at_first = squared_distance(cache.point_at(first)?, target);
-        } else {
-            (left, first, at_first) = (first, second, at_second);
-            second = left + INVERSE_GOLDEN_RATIO * (right - left);
-            at_second = squared_distance(cache.point_at(second)?, target);
-        }
-    }
-    Some(least.min(at_first).min(at_second).sqrt())
+    least.ok().map(|least| least.value.sqrt())
 }
 
 struct ActiveSpan<const N: usize> {
@@ -410,15 +387,16 @@ fn within_points<const N: usize>(
 ) -> bool {
     let bracket = bracket_points(domain, step, points, target);
     let ((_, least), _) = bracket;
+    let mut enough = NEVER_ENOUGH;
     if infallible && limit >= 0.0 {
         let limit_lo = (limit * (1.0 - 4.0 * f64::EPSILON)).max(0.0);
         let limit_hi = limit * (1.0 + 4.0 * f64::EPSILON);
-        if within_squared(least, limit, limit_lo * limit_lo, limit_hi * limit_hi) {
+        enough = limit_lo * limit_lo;
+        if within_squared(least, limit, enough, limit_hi * limit_hi) {
             return true;
         }
     }
-    distance_from_bracket_curve(curve, target, bracket, infallible.then_some(limit))
-        .is_some_and(|gap| gap <= limit)
+    distance_from_bracket_curve(curve, target, bracket, enough).is_some_and(|gap| gap <= limit)
 }
 
 impl<const N: usize> Seeds<'_, N> {
@@ -440,27 +418,18 @@ impl<const N: usize> Seeds<'_, N> {
     }
 
     pub(crate) fn nearest(&self, target: [f64; N]) -> Option<f64> {
-        let distance = |t: f64| {
-            self.curve
-                .point_at(t)
-                .map(|point| squared_distance(point, target))
-        };
-        let (_, [mut left, mut right]) = self.bracket(target);
-        for _ in 0..NEAREST_ITERATIONS {
-            let first = left + (right - left) / 3.0;
-            let second = right - (right - left) / 3.0;
-            if distance(first)? <= distance(second)? {
-                right = second;
-            } else {
-                left = first;
-            }
-        }
-        Some(f64::midpoint(left, right))
+        let ((parameter, value), bracket) = self.bracket(target);
+        let sample = Minimum { parameter, value };
+        let least = narrowed(bracket, sample, NEAREST_ITERATIONS, 0.0, |t| {
+            let point = self.curve.point_at(t).ok_or(())?;
+            Ok::<_, ()>(squared_distance(point, target))
+        });
+        least.ok().map(|least| least.parameter)
     }
 
     #[cfg(test)]
     pub(crate) fn distance(&self, target: [f64; N]) -> Option<f64> {
-        distance_from_bracket_curve(self.curve, target, self.bracket(target), None)
+        distance_from_bracket_curve(self.curve, target, self.bracket(target), NEVER_ENOUGH)
     }
 }
 

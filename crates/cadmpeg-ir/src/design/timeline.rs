@@ -10,7 +10,7 @@ use super::ids::{ContainerId, FeatureId};
 use super::refs::Member;
 use super::scope::DesignScope;
 use crate::document::Design;
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 
 /// The containers of a design, by their ids, from which the timeline of each
 /// scope is read.
@@ -23,7 +23,7 @@ pub struct Timelines<'a>(HashMap<&'a ContainerId, &'a Container, FastBuildHasher
 ///
 /// The timeline states what the containers state and decides nothing: a
 /// reader that needs an order asks the containers around each feature for it.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, cadmpeg_derive::New)]
 pub struct ScopeTimeline<'a> {
     /// The containers, each before its members.
     pub containers: Vec<TimelineContainer<'a>>,
@@ -34,7 +34,7 @@ pub struct ScopeTimeline<'a> {
 }
 
 /// A container at its place in the timeline of a scope.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, cadmpeg_derive::New)]
 pub struct TimelineContainer<'a> {
     /// The container.
     pub container: &'a Container,

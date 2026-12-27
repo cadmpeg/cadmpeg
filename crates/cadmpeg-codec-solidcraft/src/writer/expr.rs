@@ -2,13 +2,14 @@
 //! Translation of neutral expressions to `SolidCraft` expressions.
 
 use std::collections::BTreeMap;
+use std::f64::consts::TAU;
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
-use cadmpeg_ir::design::edit::{evaluate, Value};
 use cadmpeg_ir::design::expr::{
     AddOp, BinaryOp, Constant, Expression, ExpressionToken, MulOp, Node, UnaryOp, WriterExpression,
 };
+use cadmpeg_ir::design::expr_eval::{evaluate, Value};
 use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
 
@@ -175,9 +176,43 @@ fn canonical_literal(node: &Node<ParameterRef>) -> Result<String, String> {
 }
 
 const FULL_TURN_ROUNDING: f64 = 1.0e-9;
+// Degrees. SolidCraft rejects zero angular spans up to this limit.
+const MIN_SPAN_DEG: f64 = 1.0e-9;
+// Degrees. SolidCraft divides a full turn by the count instead of count minus one.
+const FULL_TURN_BAND_DEG: f64 = 1.0e-9;
+// SolidCraft rejects a pattern step from this length on.
+const STEP_BOUND_MM: f64 = 1.0e9;
 
-pub(super) fn is_full_turn(angle: f64) -> bool {
-    (angle.abs() - std::f64::consts::TAU).abs() <= FULL_TURN_ROUNDING
+fn is_full_turn(angle: f64) -> bool {
+    (angle.abs() - TAU).abs() <= FULL_TURN_ROUNDING
+}
+
+/// A literal angle, in radians, with a full turn made exact. `SolidCraft`
+/// evaluates a bound angle itself, so only [`turn_degrees`] says how it reads
+/// one.
+pub(super) fn rounded_turn(angle: f64) -> f64 {
+    if is_full_turn(angle) {
+        TAU.copysign(angle)
+    } else {
+        angle
+    }
+}
+
+/// The degrees of `angle`, in radians, over which a circular pattern spreads
+/// its copies: 360 or -360 for a full turn. `None` for no turn and for more
+/// than one.
+pub(super) fn turn_degrees(angle: f64) -> Option<f64> {
+    let degrees = angle.to_degrees();
+    if (degrees.abs() - 360.0).abs() < FULL_TURN_BAND_DEG {
+        return Some(360.0_f64.copysign(degrees));
+    }
+    (degrees.abs() > MIN_SPAN_DEG && degrees.abs() < 360.0).then_some(degrees)
+}
+
+/// Whether a linear pattern of `count` copies `step` millimetres apart, or
+/// over `step`, puts its copies on places of their own.
+pub(super) fn parts_copies(count: Option<u32>, step: f64) -> bool {
+    (step != 0.0 || count == Some(1)) && step.abs() < STEP_BOUND_MM
 }
 
 /// The total angle, in radians, that the record of a circular pattern states
@@ -238,8 +273,17 @@ mod tests {
     use cadmpeg_ir::design::expr::{parse, ExpressionDialect, Neutral};
 
     #[test]
+    fn a_literal_near_a_full_turn_is_one_and_a_bound_angle_there_is_not() {
+        let near = TAU - 2.0e-10;
+        assert_eq!(turn_degrees(rounded_turn(near)), Some(360.0));
+        assert_eq!(turn_degrees(rounded_turn(-near)), Some(-360.0));
+        assert!(turn_degrees(near).unwrap() < 360.0);
+        assert_eq!(turn_degrees(rounded_turn(7.0)), None);
+    }
+
+    #[test]
     fn a_pitch_becomes_the_total_that_the_record_divides() {
-        use std::f64::consts::{FRAC_PI_2, TAU};
+        use std::f64::consts::FRAC_PI_2;
         // Three steps to the last of four copies, of which a fourth would
         // close the circle.
         assert_eq!(pitch_total((4, None), (FRAC_PI_2, None)), Some((TAU, None)));
@@ -291,10 +335,7 @@ mod tests {
     #[test]
     fn renames_a_bare_source_reference() {
         let id: ParameterId = "test:lower:parameter#1".try_into().unwrap();
-        let reference = ParameterRef {
-            target: RefTarget::Parameter(id.clone()),
-            through: None,
-        };
+        let reference = ParameterRef::new(RefTarget::Parameter(id.clone()));
         let expression = Expression::Source {
             dialect: ExpressionDialect::Native(NonBlankString::new("solidcraft").unwrap()),
             tokens: vec![ExpressionToken::Text("D1".into())],
@@ -313,10 +354,7 @@ mod tests {
     #[test]
     fn own_tokens_follow_target_names_but_unplaced_dependencies_do_not() {
         let id: ParameterId = "test:lower:parameter#1".try_into().unwrap();
-        let reference = ParameterRef {
-            target: RefTarget::Parameter(id.clone()),
-            through: None,
-        };
+        let reference = ParameterRef::new(RefTarget::Parameter(id.clone()));
         let original = Names::from([(id.clone(), "width".into())]);
         let names = Names::from([(id, "width_2".into())]);
         let source = |tokens, unplaced| Expression::Source {
@@ -344,10 +382,7 @@ mod tests {
     fn foreign_tokens_and_names_are_not_a_formula() {
         let id: ParameterId = "test:lower:parameter#1".try_into().unwrap();
         let names = Names::from([(id.clone(), "w".into())]);
-        let reference = ParameterRef {
-            target: RefTarget::Parameter(id),
-            through: None,
-        };
+        let reference = ParameterRef::new(RefTarget::Parameter(id));
         for token in [
             ExpressionToken::Text("w".into()),
             ExpressionToken::Reference(reference),

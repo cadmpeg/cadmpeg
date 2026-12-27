@@ -5,6 +5,7 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use cadmpeg_core::decode::WorkBudget;
+use cadmpeg_ir::design::regions::linear_form::Side;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
 use cadmpeg_ir::math::planar::ray_crosses;
@@ -15,7 +16,7 @@ use cadmpeg_ir::topology::{Face, Sense};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint2;
 
-use crate::resolved_features::transforms::Frame;
+use crate::frame::Frame;
 
 const EPS_CARRIER_DISTANCE: f64 = 1.0e-6;
 const EPS_BOUNDARY_DISTANCE: f64 = 1.0e-4;
@@ -257,15 +258,8 @@ fn verdict(swept: &Swept, witness: &Witness, work: &WorkBudget) -> Option<bool> 
         .reversed_join()
         .then(|| witness.solid.span(swept.origin, normal))
         .flatten()
-        .and_then(|(lowest, highest)| {
-            if lowest >= -EPS_SOLID_SIDE && highest > EPS_SOLID_SIDE {
-                Some(false)
-            } else if highest <= EPS_SOLID_SIDE && lowest < -EPS_SOLID_SIDE {
-                Some(true)
-            } else {
-                None
-            }
-        });
+        .and_then(|(lowest, highest)| Side::of([lowest, highest], EPS_SOLID_SIDE).positive())
+        .map(|ahead| !ahead);
     if let Some(holds) = side {
         return work.charge().then_some(holds);
     }

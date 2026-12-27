@@ -496,10 +496,7 @@ pub(super) fn boolean_offset_store_resolution(
         .iter()
         .filter(|block| block.role == DataBlockRole::Column)
     {
-        columns
-            .entry(block.block_ordinal)
-            .and_modify(|entry| *entry = None)
-            .or_insert(Some(block));
+        cadmpeg_core::decode::insert_unique(&mut columns, block.block_ordinal, block);
     }
     let mut complete = BTreeMap::new();
     for object_index in participants {
@@ -778,14 +775,14 @@ mod tests {
 
     fn with_scanned_part<T>(
         file: &[u8],
-        f: impl FnOnce(&DecodeContext<'_>, crate::decode::Scan<'_>) -> T,
+        f: impl FnOnce(&DecodeContext<'_>, crate::scan::Scan<'_>) -> T,
     ) -> T {
         with_decode_context_over(
             file,
             |_| {},
             |ctx| {
                 let root = cadmpeg_core::decode::View::over_retained(file);
-                let scan = crate::decode::scan(ctx, root).expect("valid segment container");
+                let scan = crate::scan::scan(ctx, root).expect("valid segment container");
                 f(ctx, scan)
             },
         )

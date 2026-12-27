@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::classification::PrincipalPlane;
-use crate::design_read::nodes::{self, Plane as NodePlane, PlaneReference, Role};
+use crate::design_read::nodes::{Plane as NodePlane, PlaneReference, Role};
 use crate::records::FeatureInputLane;
 use crate::resolved_features::curves::lane_sketch_plane_frames;
-use crate::resolved_features::datums::{Plane, PlaneFace, PlaneFaceIdentity};
-use crate::resolved_features::holes::coplanar_plane_frames;
+use crate::resolved_features::datums::same_plane;
+use crate::resolved_features::datums::{Plane, PlaneFace};
 use crate::test_support::datums::{frame, placed, plane_record};
 use crate::test_support::history::bare_lane;
 use crate::test_support::history::history;
@@ -30,7 +30,7 @@ fn front_offset_pair(distance: f64) {
             ..Plane::default()
         };
         let datums = placed(&histories, [("sldprt:history:feature#0:offset", plane)]);
-        let nodes = nodes::read(&histories, &datums, &[]).expect("synthetic history");
+        let nodes = crate::node_read::read(&histories, &datums, &[]).expect("synthetic history");
         assert!(matches!(
             nodes[0].role,
             Role::Plane(NodePlane::Principal(PrincipalPlane::Front))
@@ -54,8 +54,8 @@ fn front_offset_pair(distance: f64) {
         assert_eq!(front.1.dot(offset.1), 1.0);
         let translated_front = (front.0.translated(front.1, distance), front.1, front.2);
         let opposite = (Point3::new(0.0, 0.0, -distance), front.1, front.2);
-        assert!(coplanar_plane_frames(translated_front, offset));
-        assert!(!coplanar_plane_frames(opposite, offset));
+        assert!(same_plane(translated_front, offset));
+        assert!(!same_plane(opposite, offset));
     }
 }
 
@@ -89,7 +89,8 @@ fn serialized_support_offset_preserves_model_frame_and_polarity() {
         };
         let histories = [history(vec![front, offset, top, right])];
         let datums = placed(&histories, [("sldprt:history:feature#0:offset", plane)]);
-        let nodes = nodes::read(&histories, &datums, &[]).expect("synthetic support frame");
+        let nodes =
+            crate::node_read::read(&histories, &datums, &[]).expect("synthetic support frame");
         assert!(matches!(
             &nodes[1].role,
             Role::Plane(NodePlane::Offset {
@@ -112,12 +113,12 @@ fn serialized_support_offset_preserves_model_frame_and_polarity() {
             Vector3::new(1.0, 0.0, 0.0),
         );
         assert_eq!(result, expected);
-        assert!(coplanar_plane_frames(result, expected));
+        assert!(same_plane(result, expected));
         let front = frames.get(&2).expect("Front frame").as_tuple();
         let front_offset = (front.0.translated(front.1, distance), front.1, front.2);
-        assert!(!coplanar_plane_frames(result, front_offset));
+        assert!(!same_plane(result, front_offset));
         let mirrored = (Point3::new(0.0, -distance, 0.0), result.1, result.2);
-        assert!(!coplanar_plane_frames(result, mirrored));
+        assert!(!same_plane(result, mirrored));
     }
 }
 
@@ -129,7 +130,7 @@ fn offset_plane_stating(plane: Plane) -> (f64, Vec<cadmpeg_ir::report::loss::Los
         plane_record("sldprt:history:feature#0:offset", 7, 3, Some("6mm")),
     ])];
     let datums = placed(&histories, [("sldprt:history:feature#0:offset", plane)]);
-    let nodes = nodes::read(&histories, &datums, &[]).expect("synthetic offset plane");
+    let nodes = crate::node_read::read(&histories, &datums, &[]).expect("synthetic offset plane");
     let Role::Plane(NodePlane::Offset { distance, .. }) = &nodes[3].role else {
         panic!("offset plane");
     };
@@ -168,13 +169,9 @@ fn offset_plane_without_a_side_stating_frame_reports_its_side() {
 fn offset_plane_from_a_face_with_an_unread_plane_reports_its_side() {
     let (distance, codes) = offset_plane_stating(Plane {
         head: Some((Point3::new(0.0, 0.0, -6.0), Vector3::new(0.0, 0.0, 1.0))),
-        face: Some(PlaneFace {
-            lane: "lane".into(),
-            at: 120,
-            identity: PlaneFaceIdentity::Alias {
-                identity: 0x4c41_ac95,
-                owner: 31,
-            },
+        face: Some(PlaneFace::Alias {
+            identity: 0x4c41_ac95,
+            owner: 31,
         }),
         ..Plane::default()
     });

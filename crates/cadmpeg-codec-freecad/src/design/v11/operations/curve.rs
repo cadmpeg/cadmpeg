@@ -249,7 +249,7 @@ fn input(
         role: Some(InputRole { subject, relation }),
         reference,
         value,
-        reversed: None,
+        ..ConstructionInput::new()
     }
 }
 
@@ -275,9 +275,8 @@ fn identity() -> Construction<kinds::Frame> {
 
 fn curve(definition: CurveDefinition, native_options: NativeOptions) -> FeatureOperation {
     FeatureOperation::Curve(Box::new(CurveFeature {
-        definition,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..CurveFeature::new(definition)
     }))
 }
 
@@ -342,7 +341,6 @@ pub(super) fn helix(
         );
     }
     let definition = CurveDefinition::Helix(Helix {
-        placement: stating.frame(losses).unwrap_or_else(identity),
         start: Some(HelixStart::Radius {
             radius: Some(RadialDimension::Radius(stating.dimension(
                 "Radius",
@@ -351,8 +349,8 @@ pub(super) fn helix(
             ))),
             angle: Some(Dimension::Literal(Angle::ZERO)),
         }),
-        shape,
         hand: Some(Dimension::Literal(hand)),
+        ..Helix::new(stating.frame(losses).unwrap_or_else(identity), shape)
     });
     (curve(definition, native_options), unstated)
 }

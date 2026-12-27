@@ -10,9 +10,9 @@ use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::CadIr;
 
-pub(crate) fn curve_bounded_sample(
-    implicit_outer: bool,
-) -> (CadIr, BTreeMap<String, (SolvedSurfaceGeometry, f64)>) {
+use crate::checked_fit::CheckedFit;
+
+pub(crate) fn curve_bounded_sample(implicit_outer: bool) -> (CadIr, BTreeMap<String, CheckedFit>) {
     let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
     let support = SurfaceId::mint("test:model:surface#support").unwrap();
     let ruled = ProceduralSurfaceId::mint("test:model:construction#ruled").unwrap();
@@ -26,14 +26,13 @@ pub(crate) fn curve_bounded_sample(
         },
         None,
     ));
-    ir.geometry.surfaces.push(Surface {
-        id: support.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    ir.geometry.surfaces.push(Surface::new(
+        support.clone(),
+        SurfaceGeometry::Procedural {
             construction: ruled,
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
         bounded.clone(),
         ProceduralSurfaceDefinition::CurveBounded {
@@ -72,7 +71,7 @@ pub(crate) fn curve_bounded_sample(
         ir,
         BTreeMap::from([(
             surface.as_str().to_owned(),
-            (SolvedSurfaceGeometry::Nurbs(sample), 0.0),
+            CheckedFit::stated(SolvedSurfaceGeometry::Nurbs(sample), 0.0),
         )]),
     )
 }

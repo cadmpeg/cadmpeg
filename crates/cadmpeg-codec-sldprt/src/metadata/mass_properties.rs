@@ -296,10 +296,12 @@ mod tests {
 
     fn attribute(name: &str, value: &str) -> SourceAttribute {
         SourceAttribute {
-            id: mint::<AttributeId>("sldprt:metadata:default_property#1:18:SW-MassProp-Config-0"),
-            target: AttributeTarget::Document.into(),
-            name: name.to_owned(),
             values: vec![Some(AttributeValue::String(value.to_owned()))],
+            ..SourceAttribute::new(
+                mint::<AttributeId>("sldprt:metadata:default_property#1:18:SW-MassProp-Config-0"),
+                AttributeTarget::Document.into(),
+                name.to_owned(),
+            )
         }
     }
 

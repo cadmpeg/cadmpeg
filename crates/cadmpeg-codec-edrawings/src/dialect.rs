@@ -5,11 +5,10 @@
 //! The discriminant is the stream version that the `eModel` comment line
 //! declares (docs/formats/edrawings.md section 2). [`classify`] pins one
 //! registry row per known version. A version outside the table is
-//! `edrawings:unknown`, and its stream is walked with the rules of
-//! `edrawings:hsf-19-10` using its parsed `(major, minor)` version pair (open
-//! item EDR-04). An `eModel` member whose comment line does not read is
-//! `edrawings:unknown` without a declared stream grammar and defaults to
-//! `19.10`. Both are charged [`EdrawingsLossCode::SourceDialectUnverified`].
+//! `edrawings:unknown`, and its stream is walked with the record rules of its
+//! parsed `(major, minor)` version pair (open item EDR-04). An `eModel` member
+//! whose comment line does not read is `edrawings:unknown` without a declared
+//! stream grammar and defaults to `19.10`. Both are charged [`EdrawingsLossCode::SourceDialectUnverified`].
 
 use cadmpeg_core::dialect::{self, DialectMatch};
 use cadmpeg_ir::report::loss::LossNote;
@@ -91,7 +90,7 @@ pub(crate) fn classify(version: Option<&StreamVersion>) -> Classification {
             ),
             Some(EdrawingsLossCode::SourceDialectUnverified.note(format!(
                 "the eModel member declares the unknown stream version {}; its stream is read \
-                 with the rules of version {VERSION_19_10}",
+                 with the record rules of that version",
                 version.text()
             ))),
         ),
@@ -123,7 +122,7 @@ mod tests {
     }
 
     #[test]
-    fn another_version_or_no_version_is_unknown_and_charged() {
+    fn an_unknown_version_is_charged_with_the_rules_that_read_its_stream() {
         let other = version("21.00");
         let borrowed = Admission::Unverified {
             using: cadmpeg_core::dialect::Grammar::of(&EDRAWINGS_HSF_19_10),
@@ -133,7 +132,7 @@ mod tests {
                 Some(&other),
                 Grammar::new(21, 0),
                 borrowed,
-                "with the rules of version 19.10",
+                "with the record rules of that version",
             ),
             (
                 None,

@@ -80,10 +80,8 @@ fn extract(
         )
     });
     let operation = FeatureOperation::Extract(Box::new(Extract {
-        source,
         reversed,
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Extract::new(source)
     }));
     (operation, false)
 }
@@ -174,14 +172,12 @@ pub(super) fn binder(
         let stored = stating.context.source.property(stating.object, "BindMode");
         StoredOrigin::Linked(Box::new(Link {
             source: linked.map(|(source, _)| source),
-            document: None,
             transform,
-            scale: None,
             associative: mode
                 .filter(|_| stored.is_some())
                 .map(|mode| mode == ReadBindMode::Synchronized),
-            state: None,
             native_ref: native_record_id(stating.object.to_owned()),
+            ..Link::new()
         }))
     };
     if !omitted.is_empty() {
@@ -207,12 +203,9 @@ pub(super) fn clone(
     }
     let origin = StoredOrigin::Linked(Box::new(Link {
         source,
-        document: None,
         transform: Some(read.moved).filter(|moved| *moved != Transform::identity()),
-        scale: None,
-        associative: None,
-        state: None,
         native_ref: native_record_id(stating.object.to_owned()),
+        ..Link::new()
     }));
     let operation = stored(feature, origin, NativeOptions::new(), NativeOptions::new());
     (operation, unstated)
