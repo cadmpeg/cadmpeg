@@ -616,10 +616,7 @@ fn the_ends_of_an_extrude_lie_on_the_sides_that_its_flags_state() {
         });
         let result = decode(&bytes);
         let extrude = &design_operation(result.ir(), "Plate")["value"];
-        assert_eq!(
-            extrude["direction"]["value"]["reversed"]["value"],
-            json!(reversed)
-        );
+        assert_eq!(extrude["direction"]["reversed"]["value"], json!(reversed));
         assert_eq!(
             amount(&extrude["span"]["start"]),
             start,
