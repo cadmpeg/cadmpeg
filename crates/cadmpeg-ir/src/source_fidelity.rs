@@ -2060,6 +2060,7 @@ mod tests {
     fn stream_writer_matches_plain_serialization_with_extra_annotations_and_trailing_fields() {
         use super::RetainedBytes;
         use cadmpeg_core::finite_json::{render_pretty_at, JsonFloats};
+        use serde::Serialize;
         use std::collections::BTreeMap;
 
         #[derive(Serialize)]
