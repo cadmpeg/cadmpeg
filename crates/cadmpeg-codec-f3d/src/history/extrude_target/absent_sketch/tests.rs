@@ -273,9 +273,12 @@ fn one(case: Case, before: &[Face], after: &[Face]) -> Option<CapProfile> {
     read_all(&[case], before, after).pop()
 }
 
+/// The corners of one loop in sketch coordinates.
+type Ring = Vec<(f64, f64)>;
+
 /// The height of the profile plane, and for each region the corners of its
 /// loops in sketch coordinates.
-fn corners(read: &CapProfile) -> (f64, Vec<Vec<Vec<(f64, f64)>>>) {
+fn corners(read: &CapProfile) -> (f64, Vec<Vec<Ring>>) {
     let profile = &read.profile;
     let v_axis = profile.normal.cross(profile.u_axis);
     let regions = profile
