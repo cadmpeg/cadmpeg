@@ -176,7 +176,7 @@ pub(crate) fn project(
                     .map(|seam| (corner, seam))
                     .ok_or_else(|| "the closure code does not read".to_owned())
             });
-            let (operation, left) = match stated {
+            let (operation, code, message) = match stated {
                 Ok((corner, (seam, relief, left))) => {
                     let kind = SheetMetalKind::CornerSeam {
                         corners: vec![corner],
@@ -188,20 +188,25 @@ pub(crate) fn project(
                         native_options: options,
                         ..SheetMetal::new(kind)
                     }));
-                    let left =
+                    let message =
                         format!("the design does not state {left}, which stay native options");
-                    (operation, left)
+                    (
+                        operation,
+                        SolidEdgeLossCode::SheetMetalCornerUnstated,
+                        message,
+                    )
                 }
                 Err(reason) => {
                     let mut operation = feature.definition.operation.clone();
                     if let FeatureOperation::Native { native_options, .. } = &mut operation {
                         native_options.extend(options);
                     }
-                    (operation, format!("it stays a native operation: {reason}"))
+                    let message = format!("it stays a native operation: {reason}");
+                    (operation, SolidEdgeLossCode::FeatureKindUnknown, message)
                 }
             };
-            losses.push(SolidEdgeLossCode::SheetMetalCornerUnstated.note(format!(
-                "the close corner of feature object {entry:#x}: {left}"
+            losses.push(code.note(format!(
+                "the close corner of feature object {entry:#x}: {message}"
             )));
             Ok((operation, incomplete))
         },

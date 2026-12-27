@@ -5006,12 +5006,13 @@ field tells a butt seam from an open one. Treatment `105` is an absent relief,
 `107` a round one and `222` a square one. Whether the relief size is the
 diameter or the radius of the round cut, or the width of the square one, is not
 known, so the relief states no size. Each other treatment is a native relief.
-With another selection the feature stays a native operation.
+With another selection the feature stays a native operation and adds
+`feature.kind-unknown`.
 
 The codes, the relief size, the gap and the overlap ratio are also native
 options. Each one that does not read adds `sheet-metal.corner-field-unread`.
-Each close corner adds `sheet-metal.corner-unstated`, which names what the
-design does not state.
+Each corner seam adds `sheet-metal.corner-unstated`, which names what the design
+does not state.
 
 Lengths are metres.
 
