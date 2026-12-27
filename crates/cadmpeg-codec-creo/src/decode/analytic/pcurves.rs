@@ -69,14 +69,11 @@ const MODEL_SURFACE_PREFIXES: [&str; 3] = [
 ];
 
 fn unique_model_surface(surfaces: &[Surface], face_id: u32) -> Option<&Surface> {
-    surfaces.get(unique_model_surface_position(surfaces, face_id)?)
-}
-
-fn unique_model_surface_position(surfaces: &[Surface], face_id: u32) -> Option<usize> {
-    MODEL_SURFACE_PREFIXES
+    let position = MODEL_SURFACE_PREFIXES
         .into_iter()
         .find_map(|prefix| NamedSurfaces::find(surfaces, prefix, face_id))?
-        .unique()
+        .unique()?;
+    surfaces.get(position)
 }
 
 pub(in crate::decode) struct ModelSurfaceIndex<'a> {
@@ -597,8 +594,6 @@ struct MappedPcurvePath {
 }
 
 type IndexedPcurvePath = (usize, (Option<NonZeroU32>, [[f64; 2]; 2]));
-type SupportConePlaneWitness = ([[f64; 2]; 2], PlaneEquation);
-
 struct MappedPcurvePaths {
     mapped: Vec<MappedPcurvePath>,
     missing_surfaces: usize,
@@ -760,185 +755,6 @@ fn pcurve_endpoint_carrier_status(
     } else {
         PcurveCarrierStatus::Rejected
     })
-}
-
-fn mirrored_support_apex_cone(geometry: &SurfaceGeometry) -> Option<SurfaceGeometry> {
-    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone_surface)) = geometry else {
-        return None;
-    };
-    let radius = cone_surface.radius().get();
-    let ratio = cone_surface.ratio().get();
-    let half_angle = cone_surface.half_angle().get();
-    if radius != 0.0
-        || (ratio - 1.0).abs() > EPS_NEAR_ZERO
-        || crate::surface::ApexConeHalfAngle::new(half_angle).is_none()
-    {
-        return None;
-    }
-    let origin = cone_surface.origin().negated();
-    let mut frame = *cone_surface.frame();
-    frame.reverse_axis();
-    Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
-        cadmpeg_ir::geometry::analytic::ConeSurface::new(
-            origin,
-            frame,
-            cone_surface.radius(),
-            cone_surface.ratio(),
-            cone_surface.half_angle(),
-        ),
-    )))
-}
-
-fn support_cone_witness_matches(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    geometry: &SurfaceGeometry,
-    endpoints: [[f64; 2]; 2],
-    plane: PlaneEquation,
-) -> Result<bool, cadmpeg_core::CodecError> {
-    for uv in endpoints {
-        let Some(point) =
-            cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::decode::outer_refusal(
-                cadmpeg_ir::eval::decode::surface_point(ctx, geometry, uv[0], uv[1]),
-            )?)?
-        else {
-            return Ok(false);
-        };
-        if !point_on_carrier([point.x, point.y, point.z], CarrierEquation::Plane(plane)) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn collect_support_cone_plane_witness(
-    witnesses: &mut BTreeMap<u32, Vec<SupportConePlaneWitness>>,
-    planes: &BTreeMap<u32, PlaneEquation>,
-    faces: [Option<NonZeroU32>; 2],
-    endpoint_sets: [Option<[[f64; 2]; 2]>; 2],
-) {
-    let [Some(first), Some(second)] = faces else {
-        return;
-    };
-    let faces = [first.get(), second.get()];
-    for face_index in 0..2 {
-        let Some(endpoints) = endpoint_sets[face_index] else {
-            continue;
-        };
-        let Some(plane) = planes.get(&faces[1 - face_index]).copied() else {
-            continue;
-        };
-        match witnesses.entry(faces[face_index]) {
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                entry.get_mut().push((endpoints, plane));
-            }
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                let values = vec![(endpoints, plane)];
-                entry.insert(values);
-            }
-        }
-    }
-}
-
-fn unique_model_surface_mut(surfaces: &mut [Surface], face_id: u32) -> Option<&mut Surface> {
-    let position = unique_model_surface_position(surfaces, face_id)?;
-    surfaces.get_mut(position)
-}
-
-pub(in crate::decode) fn reconcile_support_apex_cone_parameter_branches(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
-    ir: &mut CadIr,
-    annotations: &mut AnnotationBuilder,
-    source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
-) -> Result<usize, cadmpeg_core::CodecError> {
-    let planes = super::planes::placed_planes(scan)?;
-    if planes.is_empty() {
-        return Ok(0);
-    }
-    let mut witnesses = BTreeMap::<u32, Vec<SupportConePlaneWitness>>::new();
-    for pcurve in &scan.curves.pcurves {
-        let endpoint_sets = canonicalized_pcurve_endpoints(
-            scan,
-            pcurve.faces,
-            pcurve.face_0_endpoints,
-            pcurve.face_1_endpoints,
-        );
-        collect_support_cone_plane_witness(
-            &mut witnesses,
-            &planes,
-            pcurve.faces,
-            endpoint_sets.map(Some),
-        );
-    }
-    for pcurve in &scan.curves.bound_prototype_pcurves {
-        let endpoint_sets = canonicalized_pcurve_endpoints(
-            scan,
-            pcurve.faces,
-            pcurve.face_0_endpoints,
-            pcurve.face_1_endpoints,
-        );
-        collect_support_cone_plane_witness(
-            &mut witnesses,
-            &planes,
-            pcurve.faces,
-            endpoint_sets.map(Some),
-        );
-    }
-    let model_surfaces = ModelSurfaceIndex::new(&ir.geometry.surfaces);
-    for pcurve in &scan.curves.two_chart_pcurves {
-        let faces = pcurve.faces.map(NonZeroU32::new);
-        let mapping =
-            map_two_chart_endpoint_sets(ctx, scan, &model_surfaces, pcurve, source_carriers)?;
-        let TwoChartMapping::Mapped {
-            endpoint_sets: Some(endpoint_sets),
-            ..
-        } = mapping
-        else {
-            continue;
-        };
-        collect_support_cone_plane_witness(&mut witnesses, &planes, faces, endpoint_sets.paths());
-    }
-
-    let mut reconciled = 0;
-    for (face_id, face_witnesses) in witnesses {
-        let Some(surface) = unique_model_surface_mut(&mut ir.geometry.surfaces, face_id) else {
-            continue;
-        };
-        let source_geometry = source_carriers.surface_geometry(surface);
-        let Some(mirrored) = mirrored_support_apex_cone(source_geometry) else {
-            continue;
-        };
-        let mut current_matches = true;
-        for (endpoints, plane) in &face_witnesses {
-            if !support_cone_witness_matches(ctx, source_geometry, *endpoints, *plane)? {
-                current_matches = false;
-                break;
-            }
-        }
-        let mut mirrored_matches = true;
-        for (endpoints, plane) in &face_witnesses {
-            if !support_cone_witness_matches(ctx, &mirrored, *endpoints, *plane)? {
-                mirrored_matches = false;
-                break;
-            }
-        }
-        if current_matches || !mirrored_matches {
-            continue;
-        }
-        source_carriers.replace_surface_geometry(ctx, surface, mirrored)?;
-        reconciled += 1;
-        if let Some(row) = crate::surface::unique_surface_row(&scan.surfaces.rows, face_id) {
-            annotate(
-                annotations,
-                &surface.id,
-                "VisibGeom",
-                cadmpeg_core::decode::u64_from_index(row.offset),
-                "support_apex_cone_pcurve_branch",
-                Exactness::Derived,
-            )?;
-        }
-    }
-    Ok(reconciled)
 }
 
 fn map_pcurve_paths(

@@ -1743,17 +1743,12 @@ square-radial invariants do not also hold. If both the single-diameter and
 square-radial forms satisfy their invariants, neither form defines the carrier.
 
 Cylinder prototype local systems are parameter templates; their terminal
-triples do not establish model-space origins. A named cone prototype whose
-`local_sys` field contains the complete support-apex body and whose
-`half_angle` field contains exactly one positive angle is different. Its
-support directions, apex coordinate, axis sign, reference direction, and
-half-angle have the same model-space semantics as the positional cone suffix
-below. The named prototype therefore defines the carrier of its uniquely
-associated first surface row. A standard named cone prototype with a complete
-twelve-slot `local_sys f9 04 03` body also defines that carrier: columns zero,
+triples do not establish model-space origins. A named cone prototype with a
+complete twelve-slot `local_sys f9 04 03` body and exactly one `half_angle`
+defines the carrier of its uniquely associated first surface row: columns zero,
 one, and two are the reference, transverse, and signed axis directions of a
 right-handed orthonormal frame, slots nine through eleven are the apex, and the
-unique positive finite `half_angle` in `(0, pi/2)` is the cone half-angle.
+positive finite `half_angle` in `(0, pi/2)` is the cone half-angle.
 Other cylinder and cone prototypes require a positional construction or feature
 placement.
 
@@ -1779,15 +1774,10 @@ complete admitted construction. An unresolved origin image does not select
 model zero or a point on a principal axis. Multiple distinct complete
 constructions do not define one carrier.
 
-A support-apex cone operand stores nine support scalar slots, one signed
-axis-coordinate scalar, one complete model-reference image, three opaque
-bytes, one seven-byte positive-DICT half-angle in radians, and `e3`, in that
-order. The half-angle terminates this operand, not necessarily the surface
-row. Scalar and reference images own any `e3` within their payloads. A scalar
-immediately before `e3` does not select this production without all preceding
-operand fields. The complete support and apex construction must define one
-placed carrier. Distinct complete readings must agree on that carrier; angle
-agreement alone does not establish it.
+The half-angle terminates the local-system operand, not necessarily the
+surface row. A scalar immediately before `e3` is no half-angle without all
+preceding operand fields. The axis sense is the stored third direction; the
+sign of an apex coordinate does not select it.
 
 A planar-envelope positional cone has an axis parallel to model Y and a
 reference direction along positive model X. It stores positive outer and inner

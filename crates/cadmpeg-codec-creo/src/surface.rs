@@ -50,9 +50,6 @@ const EPS_FRAME_AGREEMENT: f64 = 1.0e-10;
 const EPS_AXIS_COMPONENT_NONZERO: f64 = 1.0e-9;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
 const EPS_SUPPORT_ORTHOGONALITY: f64 = 1.0e-9;
-const EPS_CONE_OPERAND_POSITION: f64 = 1.0e-12;
-const EPS_CONE_OPERAND_DIRECTION: f64 = 1.0e-12;
-const EPS_CONE_OPERAND_ANGLE: f64 = 1.0e-12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SurfaceKind {
@@ -1006,31 +1003,6 @@ struct ConeHalfAngleLayout {
     value: ApexConeHalfAngle,
     start: usize,
     end: usize,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct SupportApexConeOperand {
-    frame: PositionalConeFrame,
-    start: usize,
-    reference_start: usize,
-    reference_end: usize,
-    angle: ConeHalfAngleLayout,
-}
-
-impl SupportApexConeOperand {
-    fn scalar_end_at(self, offset: usize) -> Option<usize> {
-        if (self.start..self.reference_start).contains(&offset) {
-            Some(self.reference_start)
-        } else if (self.reference_start..self.reference_end).contains(&offset) {
-            Some(self.reference_end)
-        } else if (self.reference_end..self.angle.start).contains(&offset) {
-            Some(self.angle.start)
-        } else if (self.angle.start..self.angle.end).contains(&offset) {
-            Some(self.angle.end)
-        } else {
-            None
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -4816,30 +4788,6 @@ fn legacy_inline_surface_body(
     cache: &scalar::ScalarCache,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Option<InlineSurfaceBody>, CodecError> {
-    if kind == SurfaceKind::Cone {
-        let operands = bounded_support_apex_cone_operands(body, cache);
-        let mut terminal_close: Option<usize> = None;
-        for operand in operands {
-            if terminal_close.is_some_and(|previous| previous.checked_add(1) != Some(operand.start))
-            {
-                break;
-            }
-            terminal_close = Some(operand.angle.end);
-        }
-        if let Some(terminal_close) =
-            terminal_close.filter(|close| body.get(*close) == Some(&psb::token::COMPOUND_CLOSE))
-        {
-            return Ok(Some(InlineSurfaceBody {
-                rotation_frame: false,
-                terminal_close: Some(terminal_close),
-                matrix_frame: false,
-                carrier: decode_positional_cone_frame(body, cache).map(InlineSurfaceCarrier::Cone),
-                rotation_cylinder: false,
-                type26_minor_radius: InlineType26MinorRadius::Absent,
-                withheld_cone_origin_start: None,
-            }));
-        }
-    }
     let standard_envelope = decode_inline_surface_envelope(kind, body, cache);
     let four_bound_envelope = decode_inline_four_bound_cylinder_envelope(kind, body, cache);
     let referenced_envelope = decode_inline_referenced_cylinder_envelope(kind, body, cache);
@@ -4892,13 +4840,6 @@ fn legacy_inline_surface_body(
         let Some(local) = body.get(local_start..terminal_close) else {
             return Ok(None);
         };
-        let apex = (kind == SurfaceKind::Cone)
-            .then(|| terminal_cone_half_angle_layout(local))
-            .flatten()
-            .and_then(|angle| {
-                decode_support_apex_cone_frame(&local[..angle.start], angle.value, cache)
-            })
-            .map(InlineSurfaceCarrier::Cone);
         let found = inline_readings(ctx, kind, local, cache, |end| end == local.len())?.interpret(
             kind,
             local_start,
@@ -4908,11 +4849,9 @@ fn legacy_inline_surface_body(
                 Some(inline_surface_carrier(kind, envelope, reading, directions))
             },
         );
-        let Some(mut found) = found.or_else(|| apex.map(|_| InlineInterpretations::default()))
-        else {
+        let Some(found) = found else {
             continue;
         };
-        found.carriers.extend(apex);
         let layout = found.layout(local_start, terminal_close, found.agreed_carrier());
         merge_inline_layout(&mut sole_layout, &mut ambiguous_layout, &layout);
         if ambiguous_layout && kind != SurfaceKind::Cone {
@@ -6182,76 +6121,6 @@ fn decode_positional_torus_after_envelope(
     Some((frame, end))
 }
 
-fn support_apex_cone_operands<'a>(
-    body: &'a [u8],
-    cache: &'a scalar::ScalarCache,
-) -> impl Iterator<Item = SupportApexConeOperand> + 'a {
-    (0..body.len()).filter_map(move |start| {
-        let (value, end) = scalar::decode_positive_dict(body, start)?;
-        let value = ApexConeHalfAngle::new(value)?;
-        (end == body.len() || body.get(end) == Some(&psb::token::COMPOUND_CLOSE)).then_some(())?;
-        let (frame, support_start, reference_start, reference_end) =
-            decode_support_apex_cone_layout(&body[..start], value, cache)?;
-        (support_start == 0 || body.get(support_start - 1) == Some(&psb::token::COMPOUND_CLOSE))
-            .then_some(())?;
-        Some(SupportApexConeOperand {
-            frame,
-            start: support_start,
-            reference_start,
-            reference_end,
-            angle: ConeHalfAngleLayout { value, start, end },
-        })
-    })
-}
-
-fn bounded_support_apex_cone_operands(
-    body: &[u8],
-    cache: &scalar::ScalarCache,
-) -> Vec<SupportApexConeOperand> {
-    let candidates = support_apex_cone_operands(body, cache).collect::<Vec<_>>();
-    let operands = candidates
-        .iter()
-        .copied()
-        .filter(|operand| {
-            operand.start.checked_sub(1).is_none_or(|anchor| {
-                !candidates.iter().any(|owner| {
-                    owner.start < operand.start && owner.scalar_end_at(anchor).is_some()
-                })
-            })
-        })
-        .collect::<Vec<_>>();
-    let named_boundary = (0..body.len())
-        .find(|offset| {
-            named_record_length(body, *offset).is_some()
-                && !operands
-                    .iter()
-                    .any(|operand| operand.scalar_end_at(*offset).is_some())
-        })
-        .unwrap_or(body.len());
-    operands
-        .into_iter()
-        .take_while(|operand| operand.angle.end <= named_boundary)
-        .collect()
-}
-
-fn cone_operand_components(frame: PositionalConeFrame) -> [f64; 10] {
-    let [ox, oy, oz] = frame.frame().origin();
-    let [ax, ay, az] = frame.frame().axis();
-    let [rx, ry, rz] = frame.frame().ref_direction();
-    [
-        ox,
-        oy,
-        oz,
-        ax,
-        ay,
-        az,
-        rx,
-        ry,
-        rz,
-        frame.half_angle().get().get(),
-    ]
-}
-
 /// The end of a cone body whose compact image is followed by an origin that
 /// has no resolved lanes.
 fn unresolved_compact_cone_origin(
@@ -6375,35 +6244,8 @@ fn decode_positional_cone_frame(
     body: &[u8],
     cache: &scalar::ScalarCache,
 ) -> Option<PositionalConeFrame> {
-    let mut support_operands = bounded_support_apex_cone_operands(body, cache).into_iter();
-    let Some(first_support) = support_operands.next() else {
-        return decode_planar_envelope_cone_frame(body, cache)
-            .or_else(|| decode_compact_matrix_cone_frame(body, cache));
-    };
-    let planar = (0..=body.len())
-        .filter(|end| *end == body.len() || body.get(*end) == Some(&psb::token::COMPOUND_CLOSE))
-        .filter_map(|end| decode_planar_envelope_cone_frame(&body[..end], cache));
-    let mut candidates = planar
-        .chain(std::iter::once(first_support.frame))
-        .chain(support_operands.map(|operand| operand.frame));
-    let candidate = candidates.next()?;
-    let mut lower = cone_operand_components(candidate);
-    let mut upper = lower;
-    for frame in candidates {
-        for (index, value) in cone_operand_components(frame).into_iter().enumerate() {
-            lower[index] = lower[index].min(value);
-            upper[index] = upper[index].max(value);
-            let tolerance = match index {
-                0..=2 => EPS_CONE_OPERAND_POSITION,
-                3..=8 => EPS_CONE_OPERAND_DIRECTION,
-                _ => EPS_CONE_OPERAND_ANGLE,
-            };
-            if upper[index] - lower[index] > tolerance {
-                return None;
-            }
-        }
-    }
-    Some(candidate)
+    decode_planar_envelope_cone_frame(body, cache)
+        .or_else(|| decode_compact_matrix_cone_frame(body, cache))
 }
 
 fn decode_planar_envelope_cone_frame(
@@ -6483,82 +6325,6 @@ fn decode_planar_envelope_cone_frame(
     )
 }
 
-fn decode_support_apex_cone_frame(
-    body: &[u8],
-    half_angle: ApexConeHalfAngle,
-    cache: &scalar::ScalarCache,
-) -> Option<PositionalConeFrame> {
-    decode_support_apex_cone_layout(body, half_angle, cache).map(|(frame, _, _, _)| frame)
-}
-
-fn decode_support_apex_cone_layout(
-    body: &[u8],
-    half_angle: ApexConeHalfAngle,
-    cache: &scalar::ScalarCache,
-) -> Option<(PositionalConeFrame, usize, usize, usize)> {
-    // resource-cap: MAX_SUPPORT_FRAME_BYTES = 1
-    const MAX_SUPPORT_FRAME_BYTES: usize = 12 * 9;
-
-    let mut reference_candidates = (0..body.len()).filter_map(|start| {
-        matches!(body.get(start), Some(0x19 | 0x32)).then_some(())?;
-        let (_, end) = scalar::decode_model_reference_coordinate(body, start, cache)?;
-        (end + 3 == body.len()).then_some(start)
-    });
-    let reference_start = reference_candidates.next()?;
-    reference_candidates.next().is_none().then_some(())?;
-    let mut apex_candidates = (0..reference_start).filter_map(|start| {
-        let (apex, end) = scalar::decode_in_surface_row_lane(body, start, cache)?;
-        (end == reference_start && apex.is_finite()).then_some((apex, start))
-    });
-    let (apex_coordinate, apex_start) = apex_candidates.next()?;
-    apex_candidates.next().is_none().then_some(())?;
-
-    let mut sole_slots = None;
-    for start in 0..apex_start {
-        let prefix = body.get(start..apex_start)?;
-        if prefix.len() > MAX_SUPPORT_FRAME_BYTES - 3 {
-            continue;
-        }
-        let mut frame = [0; MAX_SUPPORT_FRAME_BYTES];
-        frame[..prefix.len()].copy_from_slice(prefix);
-        frame[prefix.len()..prefix.len() + 3].copy_from_slice(&[0x18, 0x18, 0x18]);
-        let Some(slots) =
-            scalar::decode_positional_plane_local_system_slots(&frame[..prefix.len() + 3], cache)
-                .map(cadmpeg_ir::units::FiniteVector::get)
-                .filter(|slots| slots[9..12] == [0.0, 0.0, 0.0])
-        else {
-            continue;
-        };
-        if sole_slots.replace((slots, start)).is_some() {
-            return None;
-        }
-    }
-    let (slots, support_start) = sole_slots?;
-    let [first, _, second, _] = local_system_lanes(slots);
-    let first = normalize(first)?;
-    let second = normalize(second)?;
-    (dot(first, second).abs() <= EPS_SUPPORT_ORTHOGONALITY).then_some(())?;
-    let mut axis = normalize(cross(first, second))?;
-    let mut axis_indices = axis
-        .iter()
-        .enumerate()
-        .filter_map(|(index, value)| (value.abs() >= 1.0 - EPS_AXIS_ALIGNMENT).then_some(index));
-    let axis_index = axis_indices.next()?;
-    axis_indices.next().is_none().then_some(())?;
-    let mut apex = [0.0; 3];
-    apex[axis_index] = apex_coordinate;
-    (apex_coordinate.abs() > EPS_SURFACE_NONZERO).then_some(())?;
-    if axis[axis_index] * apex_coordinate > 0.0 {
-        axis = axis.map(|value| -value);
-    }
-    Some((
-        PositionalConeFrame::new(apex, axis, second.map(|value| -value), half_angle)?,
-        support_start,
-        reference_start,
-        body.len().checked_sub(3)?,
-    ))
-}
-
 pub(crate) fn prototype_cone_frame(record: &SurfacePrototypeRecord) -> Option<PositionalConeFrame> {
     (record.family == SurfacePrototypeFamily::Cone).then_some(())?;
     let local_system = record.field("local_sys")?;
@@ -6573,23 +6339,6 @@ pub(crate) fn prototype_cone_frame(record: &SurfacePrototypeRecord) -> Option<Po
         return None;
     };
     let signed_half_angle = *half_angle;
-    let half_angle = ApexConeHalfAngle::new(signed_half_angle.abs())?;
-    let reverse_reference = signed_half_angle < 0.0;
-    if let Some(frame) = decode_support_apex_cone_frame(
-        &local_system.body[3..],
-        half_angle,
-        &scalar::ScalarCache::default(),
-    ) {
-        if !reverse_reference {
-            return Some(frame);
-        }
-        return PositionalConeFrame::new(
-            frame.frame().origin(),
-            frame.frame().axis(),
-            frame.frame().ref_direction().map(|value| -value),
-            frame.half_angle(),
-        );
-    }
     let SurfaceNamedValue::ScalarArray(array) = &local_system.value else {
         return None;
     };
