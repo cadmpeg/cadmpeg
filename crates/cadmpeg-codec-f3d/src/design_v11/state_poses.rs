@@ -52,19 +52,26 @@ struct Track {
     entries: Vec<(usize, Transform)>,
     /// The entry of the current state.
     current: usize,
-    /// The number of entries with the flag pair `00 00`.
-    unsettled: usize,
+    /// The indices of the entries with the flag pair `00 00`.
+    unsettled: BTreeSet<usize>,
 }
 
 impl Track {
-    /// The pose in the state after the item at `position`, if the instance
-    /// exists in it.
-    fn at(&self, position: usize) -> Option<Transform> {
+    /// The index of the entry that holds the pose in the state after the item
+    /// at `position`, if the instance exists in it.
+    fn entry_at(&self, position: usize) -> Option<usize> {
         if position < self.exists_from {
             return None;
         }
-        let after = self.entries.partition_point(|(at, _)| *at <= position);
-        Some(self.entries.get(after.checked_sub(1)?)?.1)
+        self.entries
+            .partition_point(|(at, _)| *at <= position)
+            .checked_sub(1)
+    }
+
+    /// The pose in the state after the item at `position`, if the instance
+    /// exists in it.
+    fn at(&self, position: usize) -> Option<Transform> {
+        Some(self.entries.get(self.entry_at(position)?)?.1)
     }
 
     fn current(&self) -> Option<Transform> {
@@ -154,7 +161,7 @@ pub(crate) fn state(
             })
         }));
     }
-    losses.extend(poses.flags_assumed());
+    losses.extend(poses.flags_assumed(&ir.design.evaluations));
     poses.state(&mut ir.design.evaluations);
 }
 
@@ -236,6 +243,7 @@ impl StatePoses {
             .map(|(stream, _)| *stream)
             .collect::<BTreeSet<_>>();
         let model = Model::of(ir, scope, &poses.positions);
+        let mut named = BTreeSet::new();
         let mut contested = BTreeSet::new();
         let mut moved = BTreeMap::<&FeatureId, Vec<Option<Instance>>>::new();
         let mut complete = true;
@@ -263,11 +271,11 @@ impl StatePoses {
                     complete = false;
                     continue;
                 };
-                let Some(track) = model.track(&instance, history, &steps) else {
-                    continue;
-                };
-                if poses.tracks.insert(instance.clone(), track).is_some() {
-                    contested.insert(instance);
+                if !named.insert(instance.clone()) {
+                    contested.insert(instance.clone());
+                }
+                if let Some(track) = model.track(&instance, history, &steps) {
+                    poses.tracks.insert(instance, track);
                 }
             }
         }
@@ -307,16 +315,36 @@ impl StatePoses {
         poses
     }
 
-    /// The loss of the entries that give a pose with the flag pair `00 00`.
-    fn flags_assumed(&self) -> Option<LossNote> {
+    /// The loss of the entries with the flag pair `00 00` that give a state of
+    /// `evaluations`, other than the current state, a pose.
+    fn flags_assumed(&self, evaluations: &[Evaluation]) -> Option<LossNote> {
+        let positions = evaluations
+            .iter()
+            .filter(|evaluation| {
+                evaluation.content.is_some() && current_feature(evaluation).is_none()
+            })
+            .filter_map(|evaluation| match &evaluation.of {
+                Evaluated::State(Position::After(Member::Feature(feature))) => {
+                    self.positions.get(feature).copied()
+                }
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
         let entries = self
             .tracks
             .values()
-            .map(|track| track.unsettled)
+            .filter(|track| !track.unsettled.is_empty())
+            .map(|track| {
+                let taken = positions
+                    .iter()
+                    .filter_map(|position| track.entry_at(*position))
+                    .collect::<BTreeSet<_>>();
+                taken.intersection(&track.unsettled).count()
+            })
             .sum::<usize>();
         (entries > 0).then(|| {
             F3dLossCode::OperationPoseFlagsAssumed.note(format!(
-                "the operation tables that give the states between timeline items their poses store the flag pair 00 00 in {entries} of their entries; the meaning of this pair is not settled, and the pose of each such entry is applied like that of the pair 01 00."
+                "{entries} of the operation-table entries that give the states between timeline items their poses store the flag pair 00 00; the meaning of this pair is not settled, and the pose of each such entry is applied like that of the pair 01 00."
             ))
         })
     }
@@ -631,8 +659,10 @@ impl<'a> Model<'a> {
             unsettled: history
                 .entries
                 .iter()
-                .filter(|entry| entry.unsettled())
-                .count(),
+                .enumerate()
+                .filter(|(_, entry)| entry.unsettled())
+                .map(|(index, _)| index)
+                .collect(),
         })
     }
 }

@@ -563,6 +563,40 @@ fn only_the_empty_form_of_a_table_with_field_byte_3_is_read_without_a_charge() {
 }
 
 #[test]
+fn a_table_that_names_an_occurrence_without_an_entry_counts_as_unread() {
+    let mut path = history_frame(2, &[], u32::MAX, &[]);
+    let path_at = 15 + 4 + 6 + 4;
+    path.splice(
+        path_at..path_at + 9,
+        [
+            1_u32.to_le_bytes().as_slice(),
+            local_reference(10).as_slice(),
+            &[2, 1, 0, 0, 0, 6, 0, 0, 0],
+        ]
+        .concat(),
+    );
+    for (name, body, histories, unread) in [
+        ("no occurrence", history_frame(3, &[], u32::MAX, &[]), 0, 0),
+        ("a number", history_frame(3, &[6], u32::MAX, &[]), 0, 1),
+        ("a reference", path, 0, 1),
+        ("an entry", history_frame(3, &[6], 0, &[1.0]), 1, 0),
+    ] {
+        let history = parse_history(&body, 4);
+        assert!(history.is_some(), "{name}");
+        let mut found = StreamPoseHistories::default();
+        found.add(history);
+        assert_eq!(
+            (found.histories.len(), found.unread),
+            (histories, unread),
+            "{name}"
+        );
+    }
+    let mut found = StreamPoseHistories::default();
+    found.add(None);
+    assert_eq!(found.unread, 1);
+}
+
+#[test]
 fn a_pose_history_reads_the_path_forms_of_every_version() {
     let long = frame(6, true);
     for version in 1..=4 {

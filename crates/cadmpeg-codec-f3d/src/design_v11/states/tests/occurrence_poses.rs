@@ -163,11 +163,23 @@ fn inner_occurrence() -> OccurrenceId {
 /// where `entries` has one, and an occurrence `inner` inside the placed one.
 /// The entries of the items `unsettled` have the flag pair `00 00`.
 fn posed_with(
+    evaluated: (Design, Outcome),
+    entries: Option<&[(&str, f64)]>,
+    current: f64,
+    inner: Option<Inner<'_>>,
+    unsettled: &[&str],
+) -> Posed {
+    posed_beside(evaluated, entries, current, inner, unsettled, None)
+}
+
+/// [`posed_with`] with the operation table `further` after the others.
+fn posed_beside(
     (mut design, outcome): (Design, Outcome),
     entries: Option<&[(&str, f64)]>,
     current: f64,
     inner: Option<Inner<'_>>,
     unsettled: &[&str],
+    further: Option<PoseHistory>,
 ) -> Posed {
     const INNER_NATIVE: &str = "f3d:design:occurrence#501";
     let part = ProductDefinitionId::mint("test:design:definition#part").expect("identity grammar");
@@ -215,6 +227,7 @@ fn posed_with(
                 .map(|entries| history(vec![NUMBER], entries))
                 .into_iter()
                 .chain(inner.map(|(entries, _)| history(vec![NUMBER, NUMBER + 1], entries)))
+                .chain(further)
                 .collect(),
             unread: 0,
             numbers: BTreeMap::from([(NUMBER, RECORD), (NUMBER + 1, RECORD + 1)]),
@@ -376,13 +389,66 @@ fn an_entry_with_the_flag_pair_00_00_gives_its_pose_and_charges_the_pair() {
     posed.assert_poses(&[("a", Some(50.0)), ("moved", None), ("b", None)]);
     assert_eq!(posed.loss, None);
     let flags = posed.flags.expect("the loss of the flag pair");
-    assert!(flags.contains("00 00 in 1 of their entries"), "{flags}");
+    assert!(
+        flags.starts_with("1 of the operation-table entries"),
+        "{flags}"
+    );
 
     // The states take no pose of a table that is not used.
     let unused = posed_with(evaluated(&items), Some(entries), 9.0, None, &["part"]);
     assert_eq!(unused.flags, None);
     let settled = posed_with(evaluated(&items), Some(entries), 4.0, None, &[]);
     assert_eq!(settled.flags, None);
+
+    // No state takes an entry that another one follows before the occurrence
+    // exists.
+    let items = [
+        ("early", operation("joint")),
+        ("part", place("NewComponent")),
+        ("a", extrude()),
+        ("moved", operation("joint")),
+        ("b", extrude()),
+        ("c", extrude()),
+    ];
+    let entries: &[(&str, f64)] = &[("early", 60.0), ("part", 50.0), ("moved", 4.0)];
+    let taken = |unsettled: &[&str]| {
+        let posed = posed_with(evaluated(&items), Some(entries), 4.0, None, unsettled);
+        posed.assert_poses(&[("a", Some(50.0))]);
+        posed.flags.is_some()
+    };
+    assert!(taken(&["part"]));
+    assert!(!taken(&["early"]));
+}
+
+/// A second table of an instance leaves its poses open, also where the second
+/// table states no pose that a state can take.
+#[test]
+fn a_second_table_of_the_occurrence_keeps_the_current_pose_and_the_loss() {
+    let (design, outcome) = evaluated(&[
+        ("part", place("NewComponent")),
+        ("a", extrude()),
+        ("moved", operation("joint")),
+        ("b", extrude()),
+        ("c", extrude()),
+    ]);
+    let (_, record) = &design.scope.items[&feature_id("moved")];
+    let further = PoseHistory {
+        path_record_indices: Vec::new(),
+        path_numbers: vec![NUMBER],
+        cursor: None,
+        entries: vec![PoseEntry::of_operation(*record, shifted(0.9))],
+    };
+    let entries: &[(&str, f64)] = &[("part", 50.0), ("moved", 4.0)];
+    let posed = posed_beside(
+        (design, outcome),
+        Some(entries),
+        4.0,
+        None,
+        &[],
+        Some(further),
+    );
+    posed.assert_poses(&[("a", None), ("moved", None), ("b", None)]);
+    posed.assert_unread("moved");
 }
 
 #[test]
