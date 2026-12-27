@@ -10,7 +10,7 @@
 use cadmpeg_container::compression::{inflate_zlib_exact_owned, inflate_zlib_member};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ExpandSpec, View, WorkBudget};
 use cadmpeg_core::CodecError;
-use cadmpeg_parasolid::xt::stream::{description_kind, mesh_file_after, DescriptionKind};
+use cadmpeg_parasolid::stream::{description_kind, mesh_file_after, DescriptionKind};
 use std::ops::Range;
 
 use crate::ascii_case::contains_ascii_case_insensitive;
@@ -490,10 +490,9 @@ pub(crate) struct StreamHeader {
 }
 
 pub(crate) fn stream_header(payload: &[u8]) -> Result<Option<StreamHeader>, CodecError> {
-    let Some(header) = cadmpeg_parasolid::xt::stream::read(
-        payload,
-        cadmpeg_parasolid::xt::stream::TransmitForm::Windowed,
-    ) else {
+    let Some(header) =
+        cadmpeg_parasolid::stream::read(payload, cadmpeg_parasolid::stream::TransmitForm::Windowed)
+    else {
         return Ok(None);
     };
     let Some(token) = header.schema else {

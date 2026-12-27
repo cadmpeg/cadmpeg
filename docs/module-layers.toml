@@ -23,9 +23,6 @@ order = [
     ["writer"],
 ]
 
-[cadmpeg-codec-sldprt.backward]
-records = ["resolved_features"]
-
 [cadmpeg-core.backward]
 decode = ["scan"]
 error = ["decode"]
@@ -66,5 +63,3 @@ units = ["geometry", "schema", "topology", "transform"]
 unknown = ["codec", "document", "source_fidelity"]
 validate = ["draft"]
 
-[cadmpeg-parasolid.backward]
-records = ["deltas", "xt"]

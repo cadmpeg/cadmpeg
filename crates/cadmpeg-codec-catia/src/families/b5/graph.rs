@@ -191,10 +191,15 @@ impl B5Graph {
     }
 
     pub(in crate::families) fn closes(&self) -> bool {
-        let owners = face_loop_owner_counts(&self.faces);
+        let owned = cadmpeg_core::decode::unique_index(
+            self.faces
+                .iter()
+                .flat_map(|face| &face.loops)
+                .map(|loop_id| (*loop_id, ())),
+        );
         let edges = self.vertices.edges();
-        owners.iter().all(|(loop_id, count)| {
-            *count == 1
+        owned.iter().all(|(loop_id, once)| {
+            once.is_some()
                 && self.loops.get(loop_id).is_some_and(|loop_| {
                     loop_.members.iter().all(|member| {
                         (self
@@ -791,20 +796,6 @@ pub(in crate::families) struct B5Face {
     /// order.
     pub(super) loops: Vec<u32>,
     pub(in crate::families) terminal_control: Option<B5FramingControl>,
-}
-
-pub(super) fn face_loop_owner_counts(faces: &[B5Face]) -> HashMap<u32, usize> {
-    let mut owners = HashMap::new();
-    for face in faces {
-        for &loop_id in &face.loops {
-            if let Some(count) = owners.get_mut(&loop_id) {
-                *count += 1;
-            } else {
-                owners.insert(loop_id, 1);
-            }
-        }
-    }
-    owners
 }
 
 /// One structurally complete class-`5f` face reference production.

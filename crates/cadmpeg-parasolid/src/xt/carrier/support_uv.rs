@@ -1162,11 +1162,7 @@ pub(crate) fn complete_support_uv_with_budget_and_endpoint_witnesses(
         let remaining = pending_sides_requiring_completion(ir, pending);
         let after = remaining.len();
         let opposite_available = || {
-            let mut lanes = BTreeMap::<&ProceduralCurveId, usize>::new();
-            for ((procedural_id, _), _) in &remaining {
-                *lanes.entry(procedural_id).or_default() += 1;
-            }
-            lanes.values().any(|missing| *missing == 1)
+            !cadmpeg_core::decode::unique_keys(remaining.iter().map(|((id, _), _)| id)).is_empty()
         };
         if (after >= before && (!first_wave || !(deferred || opposite_available())))
             || support_uv_budget_exhausted(support_budget)

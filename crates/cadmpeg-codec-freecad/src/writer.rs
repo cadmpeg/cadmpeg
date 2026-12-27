@@ -803,43 +803,34 @@ fn differing_properties(
     edited: &BTreeSet<String>,
     held: &HashSet<&str>,
 ) -> BTreeSet<String> {
-    let mut differing = BTreeSet::new();
-    let mut expected_by_id = HashMap::with_capacity(expected.len());
-    for property in expected
-        .iter()
-        .filter(|property| !kept.contains(&property.id))
-    {
-        if expected_by_id
-            .insert(property.id.as_str(), property)
-            .is_some()
-        {
-            differing.insert(property.id.clone());
-        }
-    }
-    let mut written_by_id = HashMap::with_capacity(written.properties.len());
-    for property in &written.properties {
-        if written_by_id
-            .insert(property.id.as_str(), property)
-            .is_some()
-            && expected_by_id.contains_key(property.id.as_str())
-        {
-            differing.insert(property.id.clone());
-        }
-    }
-    for (id, property) in expected_by_id {
-        let holds = written_by_id.get(id).is_some_and(|candidate| {
-            same_property_semantics(property, candidate)
-                && (!edited.contains(id)
-                    || candidate
-                        .side_entries()
-                        .iter()
-                        .all(|entry| held.contains(entry.as_str())))
-        });
-        if !holds {
-            differing.insert(property.id.clone());
-        }
-    }
-    differing
+    let expected = cadmpeg_core::decode::unique_index(
+        expected
+            .iter()
+            .filter(|property| !kept.contains(&property.id))
+            .map(|property| (property.id.as_str(), property)),
+    );
+    let written = cadmpeg_core::decode::unique_index(
+        written
+            .properties
+            .iter()
+            .map(|property| (property.id.as_str(), property)),
+    );
+    let holds = |id: &str, property: &PropertyRecord| {
+        let Some(Some(candidate)) = written.get(id) else {
+            return false;
+        };
+        same_property_semantics(property, candidate)
+            && (!edited.contains(id)
+                || candidate
+                    .side_entries()
+                    .iter()
+                    .all(|entry| held.contains(entry.as_str())))
+    };
+    expected
+        .into_iter()
+        .filter(|(id, property)| !property.is_some_and(|property| holds(id, property)))
+        .map(|(id, _)| id.to_owned())
+        .collect()
 }
 
 fn absent_properties(expected: &[PropertyRecord], written: &Graph) -> Vec<String> {

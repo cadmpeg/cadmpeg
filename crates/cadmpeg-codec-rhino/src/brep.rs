@@ -1574,20 +1574,19 @@ pub(crate) fn legacy_topology(
         }
     }
     for edge in &edges {
-        let mut loop_counts = std::collections::HashMap::new();
+        let mut loops = std::collections::HashMap::new();
         if edge.trims.len() > 1 {
             for &t in &edge.trims {
                 let i = slot(t, trims.len(), "legacy Brep edge trim")?;
-                *loop_counts.entry(trims[i].loop_index).or_insert(0usize) += 1;
+                cadmpeg_core::decode::insert_unique(&mut loops, trims[i].loop_index, ());
             }
         }
         for trim_index in &edge.trims {
             let trim_index = slot(*trim_index, trims.len(), "legacy Brep edge trim")?;
             let loop_index = trims[trim_index].loop_index;
-            let same_loop = loop_counts.get(&loop_index).copied().unwrap_or_default();
             trims[trim_index].trim_type = if edge.trims.len() == 1 {
                 RawTrimKind::Boundary
-            } else if same_loop > 1 {
+            } else if loops.get(&loop_index) == Some(&None) {
                 RawTrimKind::Seam
             } else {
                 RawTrimKind::Mated

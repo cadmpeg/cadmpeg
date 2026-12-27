@@ -4466,14 +4466,11 @@ impl LayerKey {
 }
 
 pub(crate) fn layer_keys(layers: &[settings::LayerRecord]) -> Vec<LayerKey> {
-    let mut counts = HashMap::<Uuid, usize>::new();
-    for id in layers.iter().filter_map(|layer| layer.id) {
-        *counts.entry(id).or_default() += 1;
-    }
+    let unique = cadmpeg_core::decode::unique_keys(layers.iter().filter_map(|layer| layer.id));
     layers
         .iter()
         .map(|layer| {
-            let uuid = layer.id.filter(|id| counts[id] == 1);
+            let uuid = layer.id.filter(|id| unique.contains(id));
             let key = uuid.map_or_else(
                 || format!("index-{}-offset-{}", layer.index, layer.source.range.start),
                 |id| id.to_string(),

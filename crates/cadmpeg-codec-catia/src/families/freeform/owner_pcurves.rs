@@ -307,15 +307,13 @@ pub(in crate::families) fn attach_in_sources_with_journal(
     let mut used = 0;
     {
         let mut planned_ids = std::collections::HashSet::new();
-        let mut use_counts = std::collections::HashMap::new();
-        for usage in ir
-            .geometry
-            .coedges
-            .iter()
-            .flat_map(|coedge| &coedge.pcurves)
-        {
-            *use_counts.entry(usage.pcurve.as_str()).or_insert(0usize) += 1;
-        }
+        let once_used = cadmpeg_core::decode::unique_keys(
+            ir.geometry
+                .coedges
+                .iter()
+                .flat_map(|coedge| &coedge.pcurves)
+                .map(|usage| usage.pcurve.as_str()),
+        );
         let model = ModelIndex::new_model_only(ir);
         for edge in &ir.geometry.edges {
             let Some(curve) = edge
@@ -535,7 +533,7 @@ pub(in crate::families) fn attach_in_sources_with_journal(
                 let replaced_pcurve = coedge.pcurves.first().map(|usage| usage.pcurve.clone());
                 if replaced_pcurve
                     .as_ref()
-                    .is_some_and(|replaced| use_counts.get(replaced.as_str()) != Some(&1))
+                    .is_some_and(|replaced| !once_used.contains(replaced.as_str()))
                 {
                     result.unresolved_existing_uses += 1;
                     continue;
