@@ -265,6 +265,7 @@ fn compose_with_workers(
             .cloned(),
         &mut ir,
         &mut fidelity,
+        &mut Vec::new(),
     )?;
     if let Some(drawing_root) = &session.omitted_drawing_root {
         push_loss(&mut report.losses, F3dLossCode::DrawingDocumentOmitted, format_args!(

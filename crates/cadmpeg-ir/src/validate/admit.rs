@@ -172,25 +172,15 @@ pub const DRAFT_CORE: &Admission = &Admission::new(DRAFT_CORE_RULES, false);
 
 const DRAFT_CORE_RULES: &[RuleName] = draft_core_rules!();
 
-/// Rhino draft candidates: [`DRAFT_CORE`] and the rules on annotations.
-pub const RHINO_DRAFT: &Admission = &Admission::new(RHINO_DRAFT_RULES, true);
+/// [`DRAFT_CORE`] and the rules on annotations.
+pub const ANNOTATED_DRAFT: &Admission = &Admission::new(ANNOTATED_DRAFT_RULES, true);
 
-const RHINO_DRAFT_RULES: &[RuleName] = draft_core_rules!(
+const ANNOTATED_DRAFT_RULES: &[RuleName] = draft_core_rules!(
     "annotations_native.entity-could-not-serialized-validate-exactness",
     "annotations_native.exactness-field-path-does-not-resolve",
     "annotations_native.exactness-key-does-not-resolve-entity",
     "annotations_native.provenance-key-does-not-resolve-entity",
 );
-
-/// Rhino instance expansion: [`DRAFT_CORE`]. Mid-expansion candidates are
-/// not finalized.
-pub const RHINO_INSTANCE: &Admission = DRAFT_CORE;
-
-/// CATIA topology admission after
-/// [`Model::finalize`](crate::document::Model::finalize); pending native
-/// identities are supplied through
-/// [`admit_with_additional_native_identities`].
-pub const CATIA_ADMISSION: &Admission = DRAFT_CORE;
 
 /// Whether `topology` names only its own records and breaks no rule of
 /// [`DRAFT_CORE`] among the identity, order, reference, and typed reference
@@ -406,7 +396,7 @@ mod native_unknown_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::{admit, Admission, CATIA_ADMISSION, DRAFT_CORE, RHINO_DRAFT, RHINO_INSTANCE};
+    use super::{admit, Admission, ANNOTATED_DRAFT, DRAFT_CORE};
     use crate::report::check::{Check, Finding, RuleName, ValidationReport};
     use crate::report::Severity;
     use crate::test_support::admissibility::{
@@ -421,7 +411,7 @@ mod tests {
             rejected_missing_region("test:model").expect("valid identity"),
         ];
         for ir in &fixtures {
-            for allowed in [DRAFT_CORE, RHINO_DRAFT] {
+            for allowed in [DRAFT_CORE, ANNOTATED_DRAFT] {
                 let ctx = cadmpeg_core::decode::test_support::service_decode_context();
                 let report = admit(&ctx, ir, allowed).expect("admit the model");
                 let verdict = super::admits_with_additional_native_identities(
@@ -460,7 +450,7 @@ mod tests {
             entity: None,
             related: Vec::new(),
         };
-        for allowed in [DRAFT_CORE, RHINO_DRAFT, RHINO_INSTANCE, CATIA_ADMISSION] {
+        for allowed in [DRAFT_CORE, ANNOTATED_DRAFT] {
             let report = ValidationReport {
                 coverage: crate::report::check::ValidationCoverage::default(),
                 entity_counts: std::collections::BTreeMap::new(),
@@ -494,7 +484,7 @@ mod tests {
     /// process rule (§3.3) and no codec's own rule.
     #[test]
     fn routes_list_only_model_class_validator_rules() {
-        for allowed in [DRAFT_CORE, RHINO_DRAFT, RHINO_INSTANCE, CATIA_ADMISSION] {
+        for allowed in [DRAFT_CORE, ANNOTATED_DRAFT] {
             for rule in allowed.rules() {
                 let name = rule.as_str();
                 assert!(
@@ -506,25 +496,27 @@ mod tests {
                 );
             }
         }
-        assert_eq!(RHINO_INSTANCE, DRAFT_CORE);
-        assert_eq!(CATIA_ADMISSION, DRAFT_CORE);
         assert_eq!(
-            &RHINO_DRAFT.rules()[..DRAFT_CORE.rules().len()],
+            &ANNOTATED_DRAFT.rules()[..DRAFT_CORE.rules().len()],
             DRAFT_CORE.rules()
         );
-        assert!(RHINO_DRAFT.annotations() && !DRAFT_CORE.annotations());
-        let mut names: Vec<&str> = RHINO_DRAFT.rules().iter().map(RuleName::as_str).collect();
+        assert!(ANNOTATED_DRAFT.annotations() && !DRAFT_CORE.annotations());
+        let mut names: Vec<&str> = ANNOTATED_DRAFT
+            .rules()
+            .iter()
+            .map(RuleName::as_str)
+            .collect();
         names.sort_unstable();
         names.dedup();
         assert_eq!(
             names.len(),
-            RHINO_DRAFT.rules().len(),
+            ANNOTATED_DRAFT.rules().len(),
             "a route lists a rule once"
         );
 
         let accepted = accepted_empty();
         let rejected = rejected_missing_point("test:model").expect("valid identity");
-        for allowed in [DRAFT_CORE, RHINO_DRAFT, RHINO_INSTANCE, CATIA_ADMISSION] {
+        for allowed in [DRAFT_CORE, ANNOTATED_DRAFT] {
             assert!(admit(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 &accepted,
@@ -555,7 +547,7 @@ mod tests {
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
             let result = match route {
                 0 => admit(&ctx, &ir, DRAFT_CORE),
-                1 => super::admit_with_annotations(&ctx, &ir, &annotations, RHINO_DRAFT),
+                1 => super::admit_with_annotations(&ctx, &ir, &annotations, ANNOTATED_DRAFT),
                 _ => super::admits_with_additional_native_identities(
                     &ctx,
                     &ir,

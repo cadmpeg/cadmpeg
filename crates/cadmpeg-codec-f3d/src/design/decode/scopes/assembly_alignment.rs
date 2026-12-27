@@ -9,14 +9,16 @@ use super::legacy_operand_paths::exact_legacy_class_388_operand_paths;
 use super::legacy_operand_paths::exact_legacy_class_388_scope;
 use super::legacy_operand_paths::CLASS_383_OWNER_REFERENCE_ORDINALS;
 use super::legacy_operand_paths::CLASS_388_OWNER_REFERENCE_ORDINALS;
+use crate::design::assembly::AssemblyOperandFrameVariant;
 use crate::design::assembly::{compact_placement_as_built_prefix_shift, AS_BUILT_SCOPE_TYPE_GUID};
 use crate::design::decode::assembly::exact_legacy_as_built_421_alignment;
 use crate::design::decode::assembly::exact_legacy_as_built_421_solved_frame;
 use crate::design::design_feature_family;
 use crate::design::DesignFeatureFamily;
 use crate::metastream::IndexedRecordOffsets;
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::bytes::{local_reference_target, TYPED_LOCAL_REFERENCE_LEN};
 use cadmpeg_f3d_native::ids::native_stream;
 use cadmpeg_f3d_native::records::feature::assembly;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyAlignment;
@@ -25,6 +27,8 @@ use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandPath;
 use cadmpeg_f3d_native::records::feature::assembly::DesignAssemblyOperandQualifier;
 use cadmpeg_f3d_native::records::feature::scope;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
+use cadmpeg_f3d_native::records::feature::scope_layout::sole;
+use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::parameters::DesignParameterOwner;
 
 struct AsBuiltAlignmentDraft {
@@ -47,6 +51,72 @@ impl TryFrom<AsBuiltAlignmentDraft> for assembly::DesignAssemblyAlignmentForm {
 
 use crate::layout::assembly_as_built_scope_owner_run as as_built;
 
+pub(super) fn trailing_reference_members_match(
+    scope: &DesignParameterScope,
+    owners: &[Located<u32>],
+) -> bool {
+    let table = scope.reference_members();
+    table
+        .len()
+        .checked_sub(owners.len())
+        .is_some_and(|start| members_match_at(scope, start, owners))
+}
+
+fn members_match_at(scope: &DesignParameterScope, start: usize, owners: &[Located<u32>]) -> bool {
+    scope
+        .reference_members()
+        .values_in(start..start + owners.len())
+        .is_some_and(|values| values.eq(owners.iter().map(|owner| &owner.value)))
+}
+
+/// Whether the reference table of `scope` names `owners` contiguously at one
+/// place only.
+fn members_match_once(scope: &DesignParameterScope, owners: &[Located<u32>]) -> bool {
+    sole((0..scope.reference_members().len()).filter(|&at| members_match_at(scope, at, owners)))
+        .is_some()
+}
+
+/// The run of `count` owner references that follows its u32 count.
+pub(super) fn read_owner_run(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    count: Located<u32>,
+    stride: usize,
+) -> Result<Option<assembly::DesignAssemblyOwnerRun>, CodecError> {
+    let Some((start, len)) = usize::try_from(count.offset)
+        .ok()
+        .and_then(|at| at.checked_add(size_of::<u32>()))
+        .zip(usize::try_from(count.value).ok())
+        .filter(|(start, len)| {
+            len.checked_mul(stride)
+                .and_then(|span| span.checked_add(*start))
+                .is_some_and(|end| end <= bytes.len())
+        })
+    else {
+        return Ok(None);
+    };
+    let mut references = ctx.alloc_filled(
+        len,
+        Located {
+            value: 0,
+            offset: 0,
+        },
+        "decode F3D assembly additional-owner references",
+    )?;
+    for (ordinal, reference) in references.iter_mut().enumerate() {
+        let at = start + ordinal * stride;
+        let Some(value) = local_reference_target(bytes, at, stride == TYPED_LOCAL_REFERENCE_LEN)
+        else {
+            return Ok(None);
+        };
+        *reference = Located {
+            value,
+            offset: u64_from_index(at),
+        };
+    }
+    Ok(Some(assembly::DesignAssemblyOwnerRun { count, references }))
+}
+
 /// Whether a placement-ordered `As-built` scope stores its owner run: the u32
 /// additional-owner count at offset 43 is the count its frame length implies, the
 /// marked references after it name the owners after the four alignment owners
@@ -57,7 +127,7 @@ fn placement_ordered_owner_run(
     bytes: &[u8],
     scope: &DesignParameterScope,
     lanes: &[&DesignParameterOwner],
-    owners: &[cadmpeg_f3d_native::records::identity::Located<u32>],
+    owners: &[Located<u32>],
 ) -> bool {
     let Some(count) = crate::design::assembly::as_built_additional_owner_count(scope) else {
         return false;
@@ -75,11 +145,7 @@ fn placement_ordered_owner_run(
     let additional_owners = lanes.get(4..).unwrap_or_default();
     let table = scope.reference_members();
     let compact = compact_shift.is_some();
-    let unextended_positions_hold = compact
-        || count != 0
-        || table
-            .values_in(5..9)
-            .is_some_and(|values| values.eq(owners.iter().map(|owner| &owner.value)));
+    let unextended_positions_hold = compact || count != 0 || members_match_at(scope, 5, owners);
     unextended_positions_hold
         && stored.and_then(|stored| usize::try_from(stored).ok()) == Some(count)
         && (compact || table.len() == 9 + count)
@@ -94,93 +160,96 @@ fn placement_ordered_owner_run(
                 ) == Some(owner.record_index())
                     && table.values().any(|value| *value == owner.record_index())
             })
-        && (0..table.len())
-            .filter(|&at| {
-                table
-                    .values_in(at..at + owners.len())
-                    .is_some_and(|values| values.eq(owners.iter().map(|owner| &owner.value)))
-            })
-            .count()
-            == 1
+        && members_match_once(scope, owners)
+}
+
+fn lanes_are_of_class(lanes: &[&DesignParameterOwner], class_tag: &str) -> bool {
+    lanes
+        .iter()
+        .all(|owner| owner.class_tag().as_str() == class_tag && owner.frame_length() == 103)
+}
+
+fn references_name_lanes(
+    scope: &DesignParameterScope,
+    ordinals: &[usize],
+    lanes: &[&DesignParameterOwner],
+) -> bool {
+    ordinals.iter().zip(lanes).all(|(ordinal, owner)| {
+        scope.reference_members().values().nth(*ordinal) == Some(&owner.record_index())
+    })
 }
 
 pub(super) fn exact_assembly_alignment_with_types(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameter_owners: &[DesignParameterOwner],
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
+    grammar: Option<&super::assembly_v3::ScopeGrammar>,
 ) -> Result<Option<DesignAssemblyAlignment>, CodecError> {
-    if stream_types
-        .get(u64::from(scope.record_index))
-        .is_some_and(|(guid, version)| {
-            version == 5 && guid.eq_ignore_ascii_case(super::assembly_v3::TYPE_GUID)
-        })
-    {
-        return super::assembly_v3::alignment(
+    use super::assembly_v3;
+    let stated = match grammar {
+        Some(grammar) => assembly_v3::alignment(
             ctx,
             bytes,
             records,
             scope,
             parameter_owners,
             stream_types,
-        );
+            grammar,
+        )?,
+        None => None,
+    };
+    let names_operands = stated
+        .as_ref()
+        .is_some_and(|alignment| alignment.operand_path_refs().is_some());
+    let registered = assembly_v3::registered(scope, stream_types);
+    if names_operands || registered && assembly_v3::version(scope, stream_types) == Some(5) {
+        return Ok(stated);
     }
-    let existing =
-        legacy_assembly_alignment(bytes, records, scope, parameter_owners, stream_types)?;
-    let skips_index = super::assembly_v3::registered(scope, stream_types)
-        && existing
-            .as_ref()
-            .and_then(DesignAssemblyAlignment::operand_path_refs)
-            .is_some_and(|paths| {
-                paths.into_iter().any(|path| {
-                    crate::design::assembly::path_has_wrapper_gap(scope, path, stream_types)
-                })
-            });
-    if existing.is_some() && !skips_index {
-        let stated = if super::assembly_v3::version(scope, stream_types) == Some(3) {
-            super::assembly_v3::alignment(
-                ctx,
-                bytes,
-                records,
-                scope,
-                parameter_owners,
-                stream_types,
-            )?
-        } else {
-            None
-        };
-        return Ok(stated
-            .filter(|alignment| alignment.paths_place_occurrences)
-            .or(existing));
-    }
-    let registered =
-        super::assembly_v3::alignment(ctx, bytes, records, scope, parameter_owners, stream_types)?;
-    Ok(registered.or_else(|| {
-        existing.map(|mut alignment| {
-            alignment.form = alignment
+    let Some(mut fixed) = legacy_assembly_alignment(
+        ctx,
+        bytes,
+        records,
+        scope,
+        parameter_owners,
+        stream_types,
+        grammar,
+    )?
+    else {
+        return Ok(stated);
+    };
+    let skips_index = |path| {
+        registered && crate::design::assembly::path_has_wrapper_gap(scope, path, stream_types)
+    };
+    match fixed.operand_path_refs() {
+        Some(paths) if !paths.into_iter().any(skips_index) => return Ok(Some(fixed)),
+        Some(_) => {
+            fixed.form = fixed
                 .operand_frames()
                 .map(|frames| assembly::DesignAssemblyAlignmentForm::Frames { frames });
-            alignment
-        })
-    }))
+        }
+        None => {}
+    }
+    Ok(stated.or(Some(fixed)))
 }
 
 fn legacy_assembly_alignment(
+    ctx: &DecodeContext<'_>,
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     scope: &DesignParameterScope,
     parameter_owners: &[DesignParameterOwner],
     stream_types: &crate::design::decode::meta::StreamTypes<'_>,
+    grammar: Option<&super::assembly_v3::ScopeGrammar>,
 ) -> Result<Option<DesignAssemblyAlignment>, CodecError> {
     use assembly::DesignAssemblyAlignmentForm;
-    if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Assemble) {
+    if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Assemble)
+        || native_stream(&scope.id).is_none()
+    {
         return Ok(None);
     }
-    let Some(stream) = native_stream(&scope.id) else {
-        return Ok(None);
-    };
     if scope.kind() == scope::DesignFeatureKind::AsBuilt
         && matches!(
             scope.canonical_name_frame_length(),
@@ -233,12 +302,9 @@ fn legacy_assembly_alignment(
                 .filter(|value| **value == index)
                 .count()
                 != 1
-                || !parameter_owners.iter().any(|owner| {
-                    native_stream(owner.id()) == Some(stream)
-                        && owner.scope_record_index() == scope.record_index
-                        && usize::try_from(owner.local_ordinal()).ok() == Some(ordinal)
-                        && owner.record_index() == index
-                })
+                || !scope
+                    .owners_at(index, parameter_owners)
+                    .any(|owner| usize::try_from(owner.local_ordinal()).ok() == Some(ordinal))
             {
                 return Ok(None);
             }
@@ -263,32 +329,18 @@ fn legacy_assembly_alignment(
             return Ok(None);
         }
     }
-    let matching = |owner: &&DesignParameterOwner| {
-        native_stream(owner.id()) == Some(stream)
-            && owner.scope_record_index() == scope.record_index
+    let Some(lanes) = scope.contiguous_owners(parameter_owners) else {
+        return Ok(None);
     };
-
-    let mut lanes = Vec::new();
-    lanes.extend(parameter_owners.iter().filter(matching));
-    lanes.sort_by(|left, right| {
-        let left_key = {
-            let owner = left;
-            owner.local_ordinal()
-        };
-        let right_key = {
-            let owner = right;
-            owner.local_ordinal()
-        };
-        left_key.cmp(&right_key)
-    });
-    (|| -> Option<Result<DesignAssemblyAlignment, CodecError>> {
+    let Some((mut alignment, owner_count)) = (|| {
         if let Some(shift) = compact_placement_as_built_prefix_shift(scope) {
             use crate::layout::assembly_as_built_scope_378 as frame;
             use crate::layout::assembly_as_built_scope_381_403_prefix as shifted;
             use crate::layout::assembly_operand_path_locator_reference_run as locators;
             let start = usize::try_from(scope.byte_offset()).ok()?;
             let joint = scope.record_index.checked_sub(1)?;
-            let joint_reference = start.checked_add(frame::LOCATOR_COUNT + locators::LEN + shift)?;
+            let joint_reference =
+                start.checked_add(frame::LOCATOR_COUNT + locators::LEN + shift)?;
             if shift != 0 {
                 let mut property = View::over_retained(bytes);
                 property.seek(start.checked_add(shifted::PROPERTY_PRESENCE)?)?;
@@ -317,30 +369,11 @@ fn legacy_assembly_alignment(
                 return None;
             }
         }
-        if lanes
-            .iter()
-            .enumerate()
-            .any(|(ordinal, owner)| u32::try_from(ordinal) != Ok(owner.local_ordinal()))
-        {
-            return None;
-        }
-        let as_built_421 = crate::design::assembly::legacy_as_built_421_generation(
-            scope.frame_length(),
-            scope.class_tag.as_str(),
-            scope.paired_class_tag.as_str(),
-        )
-        .is_some();
-        let legacy_class_383 = crate::design::assembly::legacy_class_383_258_scope(
-            scope.frame_length(),
-            scope.class_tag.as_str(),
-            scope.paired_class_tag.as_str(),
-        );
+        let as_built_421 =
+            crate::design::assembly::LegacyAsBuilt421Generation::for_scope(scope).is_some();
         let generation = crate::design::assembly::AssemblyScopeGeneration::for_scope(scope);
-        let legacy_class_388 = matches!(
-            generation.operand_frame_variant(),
-            Some(crate::design::assembly::AssemblyOperandFrameVariant::LegacyClass388)
-        );
-        if legacy_class_388 {
+        let frame_variant = generation.operand_frame_variant();
+        if frame_variant == Some(AssemblyOperandFrameVariant::LegacyClass388) {
             exact_legacy_class_388_scope(bytes, scope)?;
         }
 
@@ -362,22 +395,13 @@ fn legacy_assembly_alignment(
                 Some(form),
             )
             .ok()
-            .map(Ok);
+            .map(|alignment| (alignment, None));
         }
         let (angle, offset, owners) = {
-            if matches!(scope.frame_length(), 671 | 744 | 748)
-                && generation.operand_frame_variant().is_none()
-            {
-                return None;
-            }
-            if matches!(scope.frame_length(), 422 | 444)
-                && scope.kind() != cadmpeg_f3d_native::records::feature::scope::DesignFeatureKind::AsBuilt
-            {
-                return None;
-            }
             let (alignment_start, alignment_end) = generation.alignment_lane_bounds(lanes.len())?;
             let alignment_lanes = lanes.get(alignment_start..alignment_end)?;
-            let placement_ordered = crate::design::assembly::placement_ordered_as_built_scope(scope);
+            let placement_ordered =
+                crate::design::assembly::placement_ordered_as_built_scope(scope);
             let (angle, offset) = match alignment_lanes {
                 [offset_x, offset_y, offset_z, angle] if placement_ordered => (
                     angle.evaluated_value().get(),
@@ -408,125 +432,56 @@ fn legacy_assembly_alignment(
             };
             let mut owners = Vec::new();
             for owner in alignment_lanes {
-                owners.push(cadmpeg_f3d_native::records::identity::Located {
+                owners.push(Located {
                     value: owner.record_index(),
                     offset: owner.evaluated_value_offset(),
                 });
             }
-            if legacy_class_388 {
-                let owner_reference_order_matches = CLASS_388_OWNER_REFERENCE_ORDINALS
-                    .into_iter()
-                    .zip(lanes.iter())
-                    .all(|(scope_ordinal, owner)| {
-                        scope.reference_members().values().nth(scope_ordinal)
-                            == Some(&owner.record_index())
-                    });
-                if lanes
-                    .iter()
-                    .any(|owner| owner.class_tag().as_str() != "282" || owner.frame_length() != 103)
-                    || !owner_reference_order_matches
-                    || !scope
-                        .reference_members()
-                        .values()
-                        .skip(4)
-                        .take(4)
-                        .eq(owners.iter().map(|owner| &owner.value))
-                {
-                    return None;
+            let references_hold = match frame_variant {
+                Some(AssemblyOperandFrameVariant::LegacyClass388) => {
+                    lanes_are_of_class(&lanes, "282")
+                        && references_name_lanes(scope, &CLASS_388_OWNER_REFERENCE_ORDINALS, &lanes)
+                        && members_match_at(scope, 4, &owners)
                 }
-            } else if legacy_class_383 {
-                let owner_reference_order_matches = CLASS_383_OWNER_REFERENCE_ORDINALS
-                    .into_iter()
-                    .zip(lanes.iter())
-                    .all(|(scope_ordinal, owner)| {
-                        scope.reference_members().values().nth(scope_ordinal)
-                            == Some(&owner.record_index())
-                    });
-                if lanes
-                    .iter()
-                    .any(|owner| owner.class_tag().as_str() != "284" || owner.frame_length() != 103)
-                    || !owner_reference_order_matches
-                    || !scope
-                        .reference_members()
-                        .values()
-                        .skip(8)
-                        .take(4)
-                        .eq(owners.iter().map(|owner| &owner.value))
-                {
-                    return None;
+                Some(AssemblyOperandFrameVariant::LegacyClass383) => {
+                    lanes_are_of_class(&lanes, "284")
+                        && references_name_lanes(scope, &CLASS_383_OWNER_REFERENCE_ORDINALS, &lanes)
+                        && members_match_at(scope, 8, &owners)
                 }
-            } else if !placement_ordered
-                && !crate::design::assembly::rigid_as_built_scope(scope)
-                && crate::design::assembly::variable_reference_assembly_generation(
-                scope.class_tag.as_str(),
-                scope.paired_class_tag.as_str(),
-            ) {
-                if lanes
-                    .iter()
-                    .any(|owner| owner.class_tag().as_str() != "289" || owner.frame_length() != 103)
-                    || (0..scope.reference_members().len())
-                        .filter(|&start| {
-                            scope
-                                .reference_members()
-                                .values_in(start..start + owners.len())
-                                .is_some_and(|values| {
-                                    values.eq(owners.iter().map(|owner| &owner.value))
-                                })
-                        })
-                        .count()
-                        != 1
-                {
-                    return None;
+                Some(AssemblyOperandFrameVariant::VariableReference) => {
+                    lanes_are_of_class(&lanes, "289") && members_match_once(scope, &owners)
                 }
-            } else if generation
-                .operand_frame_variant()
-                .is_some_and(crate::design::assembly::AssemblyOperandFrameVariant::is_wide_family)
-            {
-                if !scope
-                    .reference_members()
-                    .values()
-                    .take(owners.len())
-                    .eq(owners.iter().map(|owner| &owner.value))
-                {
-                    return None;
+                Some(variant) if variant.is_wide_family() => members_match_at(scope, 0, &owners),
+                _ if placement_ordered => {
+                    placement_ordered_owner_run(bytes, scope, &lanes, &owners)
                 }
-            } else if placement_ordered {
-                if !placement_ordered_owner_run(bytes, scope, &lanes, &owners) {
-                    return None;
-                }
-            } else if !scope
-                .reference_members()
-                .values()
-                .rev()
-                .take(owners.len())
-                .eq(owners.iter().map(|owner| &owner.value).rev())
-            {
+                _ => trailing_reference_members_match(scope, &owners),
+            };
+            if !references_hold {
                 return None;
             }
             (angle, offset, owners)
         };
         let mut additional_members = Vec::new();
         let form = if scope.kind() == scope::DesignFeatureKind::AsBuilt {
-            let paths = match exact_assembly_operand_paths(bytes, records, scope, stream_types) {
-                Ok(paths) => paths,
-                Err(error) => return Some(Err(error)),
-            };
-            if let Some(leading) = paths.as_ref().filter(|_| {
-                crate::design::assembly::rigid_as_built_scope(scope)
-            }) {
-                let member_paths = match super::assembly_operand_paths::exact_rigid_group_member_paths(
+            let paths = exact_assembly_operand_paths(bytes, records, scope, stream_types, grammar);
+            if let Some(leading) = paths
+                .as_ref()
+                .filter(|_| crate::design::assembly::rigid_as_built_scope(scope))
+            {
+                let member_paths = super::assembly_operand_paths::exact_rigid_group_member_paths(
                     bytes,
                     records,
                     scope,
                     stream_types,
                     leading,
-                ) {
-                    Ok(member_paths) => member_paths?,
-                    Err(error) => return Some(Err(error)),
-                };
+                )?;
                 for path in member_paths {
                     let frame = super::assembly_operand_frames::exact_as_built_operand_frame(
-                        bytes, &path, scope, stream_types,
+                        bytes,
+                        &path,
+                        scope,
+                        stream_types,
                     )?;
                     additional_members.push(assembly::DesignQualifiedAssemblyOperand {
                         frame,
@@ -537,61 +492,37 @@ fn legacy_assembly_alignment(
             paths
                 .map(|paths| {
                     DesignAssemblyAlignmentForm::try_from(AsBuiltAlignmentDraft {
-                        frames: exact_as_built_operand_frames(
-                            bytes,
-                            &paths,
-                            scope,
-                            stream_types,
-                        ),
+                        frames: exact_as_built_operand_frames(bytes, &paths, scope, stream_types),
                         paths,
                     })
                 })
                 .transpose()
                 .ok()?
-        } else if let Some(frames) = exact_assembly_operand_frames(bytes, scope) {
-            let qualifiers = if legacy_class_383 {
-                let paths = match exact_legacy_class_383_operand_paths(bytes, records, scope, &frames) {
-                    Ok(paths) => paths,
-                    Err(error) => return Some(Err(error)),
-                };
-                paths.map(|paths| paths.map(|path| DesignAssemblyOperandQualifier::OccurrencePath { path }))
-            } else if legacy_class_388 {
-                let paths = match exact_legacy_class_388_operand_paths(bytes, records, scope) {
-                    Ok(paths) => paths,
-                    Err(error) => return Some(Err(error)),
+        } else if let (Some(variant), Some(frames)) = (
+            frame_variant,
+            exact_assembly_operand_frames(bytes, scope, generation),
+        ) {
+            let direct = (variant == AssemblyOperandFrameVariant::VariableReference)
+                .then(|| {
+                    super::assembly_carrier_paths::exact_variable_reference_operand_qualifiers(
+                        bytes, records, scope, &frames,
+                    )
+                })
+                .flatten();
+            let qualifiers = direct.or_else(|| {
+                let paths = match variant {
+                    AssemblyOperandFrameVariant::LegacyClass383 => {
+                        exact_legacy_class_383_operand_paths(bytes, records, scope, &frames)
+                    }
+                    AssemblyOperandFrameVariant::LegacyClass388 => {
+                        exact_legacy_class_388_operand_paths(bytes, records, scope)
+                    }
+                    _ => exact_assembly_operand_paths(bytes, records, scope, stream_types, grammar),
                 };
                 paths.map(|paths| {
                     paths.map(|path| DesignAssemblyOperandQualifier::OccurrencePath { path })
                 })
-            } else if !crate::design::assembly::rigid_as_built_scope(scope)
-                && crate::design::assembly::variable_reference_assembly_generation(
-                scope.class_tag.as_str(),
-                scope.paired_class_tag.as_str(),
-            ) {
-                let direct = match super::assembly_carrier_paths::exact_variable_reference_operand_qualifiers(bytes, records, scope, &frames) {
-                    Ok(value) => value,
-                    Err(error) => return Some(Err(error)),
-                };
-                if direct.is_some() {
-                    direct
-                } else {
-                    let paths = match exact_assembly_operand_paths(bytes, records, scope, stream_types) {
-                        Ok(paths) => paths,
-                        Err(error) => return Some(Err(error)),
-                    };
-                    paths.map(|paths| {
-                        paths.map(|path| DesignAssemblyOperandQualifier::OccurrencePath { path })
-                    })
-                }
-            } else {
-                let paths = match exact_assembly_operand_paths(bytes, records, scope, stream_types) {
-                    Ok(paths) => paths,
-                    Err(error) => return Some(Err(error)),
-                };
-                paths.map(|paths| {
-                    paths.map(|path| DesignAssemblyOperandQualifier::OccurrencePath { path })
-                })
-            };
+            });
             Some(match qualifiers {
                 Some(qualifiers) => DesignAssemblyAlignmentForm::qualified(frames, qualifiers),
                 None => DesignAssemblyAlignmentForm::Frames { frames },
@@ -601,11 +532,11 @@ fn legacy_assembly_alignment(
         };
         // The wide forms store how the operand frames mate: 1 opposed, 0
         // aligned.
-        let sense_at = match generation.operand_frame_variant() {
-            Some(crate::design::assembly::AssemblyOperandFrameVariant::Wide) => {
+        let sense_at = match frame_variant {
+            Some(AssemblyOperandFrameVariant::Wide) => {
                 Some(crate::layout::assembly_wide_scope::FRAME_SENSE)
             }
-            Some(crate::design::assembly::AssemblyOperandFrameVariant::CompactWide) => {
+            Some(AssemblyOperandFrameVariant::CompactWide) => {
                 Some(crate::layout::assembly_compact_wide_scope::OPERAND_FLAG)
             }
             _ => None,
@@ -617,38 +548,46 @@ fn legacy_assembly_alignment(
                 Some(0) => Some(assembly::DesignJointFrameSense::Aligned),
                 _ => None,
             });
-        let additional_owner_run = if crate::design::assembly::placement_ordered_as_built_scope(scope)
-            || crate::design::assembly::ownerless_as_built_owner_count(scope).is_some_and(|count| count != 0) {
-            let start = usize::try_from(scope.byte_offset()).ok()?;
-            let shift = compact_placement_as_built_prefix_shift(scope).or_else(|| crate::design::assembly::wide_placement_as_built_layout(scope).map(|(_, shift)| shift)).unwrap_or_default();
-            let count_at = start + as_built::ADDITIONAL_OWNER_COUNT + shift;
-            let count = View::u32_le_at(bytes, count_at)?;
-            let references = (0..usize::try_from(count).ok()?).map(|ordinal| {
-                let at = start + as_built::ADDITIONAL_OWNER_REFERENCES + shift + 11 * ordinal;
-                Some(cadmpeg_f3d_native::records::identity::Located {
-                    value: super::shared_frames::marked_record_reference(bytes, at)?,
-                    offset: cadmpeg_core::decode::u64_from_index(at),
+        let owner_count = if crate::design::assembly::placement_ordered_as_built_scope(scope)
+            || crate::design::assembly::ownerless_as_built_owner_count(scope)
+                .is_some_and(|count| count != 0)
+        {
+            let shift = compact_placement_as_built_prefix_shift(scope)
+                .or_else(|| {
+                    crate::design::assembly::wide_placement_as_built_layout(scope)
+                        .map(|(_, shift)| shift)
                 })
-            }).collect::<Option<Vec<_>>>()?;
-            Some(assembly::DesignAssemblyOwnerRun {
-                count: cadmpeg_f3d_native::records::identity::Located {
-                    value: count,
-                    offset: cadmpeg_core::decode::u64_from_index(count_at),
-                },
-                references,
+                .unwrap_or_default();
+            let at = usize::try_from(scope.byte_offset()).ok()?
+                + as_built::ADDITIONAL_OWNER_COUNT
+                + shift;
+            Some(Located {
+                value: View::u32_le_at(bytes, at)?,
+                offset: u64_from_index(at),
             })
         } else {
             None
         };
         DesignAssemblyAlignment::try_new(angle, offset, owners, form)
-            .and_then(|mut alignment| {
-                alignment.additional_owner_run = additional_owner_run;
+            .and_then(|alignment| {
                 alignment
                     .with_frame_sense(frame_sense)
                     .with_additional_members(additional_members)
             })
             .ok()
-            .map(Ok)
-    })()
-    .transpose()
+            .map(|alignment| (alignment, owner_count))
+    })() else {
+        return Ok(None);
+    };
+    if let Some(count) = owner_count {
+        let run = read_owner_run(ctx, bytes, count, 11)?;
+        if run.is_none() {
+            return Ok(None);
+        }
+        alignment.additional_owner_run = run;
+    }
+    Ok(Some(alignment))
 }
+
+#[cfg(test)]
+mod tests;

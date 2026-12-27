@@ -1429,18 +1429,20 @@ impl CodecBackend for FcstdCodec {
                 );
             }
             drop(topology_occurrences);
-            scan.losses.extend(GivenUpPart::commit_all(
+            GivenUpPart::commit_all(
                 element_maps_given_up,
                 ctx,
                 &mut ir,
                 &mut source_fidelity,
-            )?);
-            gui_graph.losses.extend(GivenUpPart::commit_all(
+                &mut scan.losses,
+            )?;
+            GivenUpPart::commit_all(
                 gui_graph.given_up.take(),
                 ctx,
                 &mut ir,
                 &mut source_fidelity,
-            )?);
+                &mut gui_graph.losses,
+            )?;
             gui_losses = std::mem::take(&mut gui_graph.losses);
             ctx.admit_entities(
                 cadmpeg_core::decode::u64_from_index(ir.entity_count()),
