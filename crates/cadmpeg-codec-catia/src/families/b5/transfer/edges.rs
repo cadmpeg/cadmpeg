@@ -369,7 +369,7 @@ pub(super) fn b5_supports_follow_curve(
                 &curve.geometry,
                 start + (end - start) * share,
             ))?)?;
-            Ok(point.map(|point| point.get()))
+            Ok(point.map(cadmpeg_ir::units::FinitePoint3::get))
         })? {
             return Ok(false);
         }
