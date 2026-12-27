@@ -667,7 +667,7 @@ mod work_tests {
         cluster.state_losses(&mut losses);
         assert!(losses.is_empty());
         let shared = cluster.clone();
-        let _ = shared.charge_scan(&object);
+        assert!(shared.charge_scan(&object).is_err());
         assert!(cluster.reads_exhausted());
         assert_eq!(cluster.object(1), Some(object));
         cluster.state_losses(&mut losses);

@@ -1433,10 +1433,10 @@ pub(crate) fn project<'a>(
                      read as empty and its direct-edit feature is not stated",
                 ));
             }
-            if !sections.repeated.is_empty() {
+            if let Some(first) = sections.repeated.first() {
                 losses.push(SolidEdgeLossCode::FeatureStorageUnread.note(format!(
-                    "the feature navigator repeats {} entry or entries; the first entry of \
-                     each object is kept",
+                    "the feature navigator repeats {} entry or entries, the first of object \
+                     {first:#x}; the first entry of each object is kept",
                     sections.repeated.len()
                 )));
             }

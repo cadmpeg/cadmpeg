@@ -35,7 +35,7 @@ fn returns(name: &str, damage: &str, damaged: &[(String, Vec<u8>)]) {
     };
     let mut reader = Cursor::new(written(damaged));
     let decoded = catch_unwind(AssertUnwindSafe(|| {
-        let _ = SolidEdgeCodec.decode(&mut reader, &options);
+        drop(SolidEdgeCodec.decode(&mut reader, &options));
     }));
     assert!(decoded.is_ok(), "{name}: {damage}");
 }
