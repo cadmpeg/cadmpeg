@@ -1201,6 +1201,26 @@ impl From<DesignRectangularPatternInstances> for DesignRectangularPatternInstanc
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_repeated_count_without_a_distance_is_no_pattern() {
+        let wire = |u_count, u_extent| super::DesignRectangularPatternConstructionWire {
+            u_count,
+            v_count: 1,
+            u_extent,
+            v_extent: 0.0,
+            owner_record_indices: [1, 2, 3, 4],
+            value_offsets: [10, 20, 30, 40],
+            instances: None,
+            instance_search_cap: None,
+            directions: Vec::new(),
+            secondary_direction: None,
+            distribution: None,
+        };
+        let construction = super::DesignRectangularPatternConstruction::try_from(wire(3, 2.0));
+        assert_eq!(construction.unwrap().single_run(), Some((3, 2.0)));
+        assert!(super::DesignRectangularPatternConstruction::try_from(wire(3, 0.0)).is_err());
+    }
+
+    #[test]
     fn suppressed_instance_keys_name_their_grid_positions() {
         for (key, position) in [(1, [0, 0]), (2, [0, 1]), (3, [1, 0]), (5, [1, 1])] {
             assert_eq!(super::suppressed_instance_position(key), Some(position));

@@ -2830,6 +2830,48 @@ mod tests {
         assert!(wrong_closure.validate_for_write(&[curve]).is_err());
     }
 
+    #[test]
+    fn an_arc_sweeps_at_most_one_turn() {
+        use cadmpeg_ir::math::{Point3, Vector3};
+        use std::f64::consts::TAU;
+
+        let arc = |start, end| {
+            SketchCurveGeometry::arc(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+                start,
+                end,
+            )
+        };
+        for (start, end) in [(0.0, TAU), (TAU, 0.0), (-1.0, 1.0)] {
+            assert!(arc(start, end).is_ok(), "{start} {end}");
+        }
+        for (start, end) in [(-1.0, TAU), (TAU, -TAU), (1.0, 1.0)] {
+            assert!(arc(start, end).is_err(), "{start} {end}");
+        }
+    }
+
+    #[test]
+    fn a_native_nurbs_curve_has_a_degree() {
+        for (degree, knots, holds) in [
+            (1, vec![0.0, 0.0, 1.0, 1.0], true),
+            (0, vec![0.0, 0.5, 1.0], false),
+        ] {
+            let geometry = json::from_value::<SketchCurveGeometry>(json!({
+                "kind": "nurbs", "carrier_reference": 1, "subtype_class_tag": "123",
+                "subtype_record_index": 2, "degree": degree, "fit_tolerance": 0.0,
+                "scalar_width": 8, "knots": knots, "weights": [],
+                "control_points": [
+                    {"x": 0.0, "y": 0.0, "z": 0.0},
+                    {"x": 1.0, "y": 0.0, "z": 0.0}
+                ]
+            }));
+            assert_eq!(geometry.is_ok(), holds, "{geometry:?}");
+        }
+    }
+
     fn native_conic_wire() -> serde_json::Value {
         json!({
             "kind": "conic",

@@ -379,6 +379,37 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     #[test]
+    fn a_box_frame_and_its_offset_occur_together() {
+        let wire = cadmpeg_core::json!({
+            "length": 1.0, "length_record_index": 1, "length_offset": 10,
+            "width": 2.0, "width_record_index": 2, "width_offset": 20,
+            "height": 3.0, "height_record_index": 3, "height_offset": 30,
+            "offset_x": 0.0, "offset_x_record_index": 4, "offset_x_offset": 40,
+            "offset_y": 0.0, "offset_y_record_index": 5, "offset_y_offset": 50,
+            "operation": "join", "operation_offset": 60
+        });
+        let mut located = wire.clone();
+        located["transform"] = cadmpeg_core::json!([
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0]
+        ]);
+        let mut unlocated = located.clone();
+        located["transform_offset"] = cadmpeg_core::json!(70);
+        for stored in [&wire, &located] {
+            let read = json::from_value::<super::DesignBoxPrimitive>(stored.clone()).unwrap();
+            assert_eq!(&json::to_value(read).unwrap(), stored);
+        }
+        assert!(json::from_value::<super::DesignBoxPrimitive>(unlocated.clone()).is_err());
+        unlocated["transform_offset"] = cadmpeg_core::json!(70);
+        if let Some(fields) = unlocated.as_object_mut() {
+            fields.remove("transform");
+        }
+        assert!(json::from_value::<super::DesignBoxPrimitive>(unlocated).is_err());
+    }
+
+    #[test]
     fn native_sphere_optional_locations_use_absence_and_named_values() {
         let wire = cadmpeg_core::json!({
             "transform": [[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[0.0,0.0,0.0,1.0]],

@@ -333,3 +333,59 @@ fn a_component_pattern_wire_holds_one_copy_of_each_seed_at_distinct_keys() {
         assert!(error.to_string().contains("component_pattern"));
     }
 }
+
+#[test]
+fn a_path_pattern_scope_keeps_its_family_without_a_source_spelling() {
+    use crate::records::feature::patterns::DesignPathPatternSettings;
+
+    for settings in [None, Some(DesignPathPatternSettings::default())] {
+        let mut scope = super::DesignParameterScope::try_empty(
+            "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
+            super::DesignFeatureKind::PathPattern,
+            40,
+        )
+        .unwrap();
+        if let super::DesignScopePayloadMut::PathPattern(slot) = scope.payload_mut() {
+            *slot = settings;
+        }
+        let stored = json::to_value(&scope).unwrap();
+        let restored: super::DesignParameterScope = json::from_value(stored).unwrap();
+        assert_eq!(restored, scope);
+    }
+}
+
+#[test]
+fn a_scope_refuses_every_payload_of_another_family() {
+    let mut stored = json::to_value(
+        super::DesignParameterScope::try_empty(
+            "f3d:Design1/BulkStream.dat:design-parameter-scope#0",
+            super::DesignFeatureKind::Mirror,
+            40,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    stored["replace_face_operation"] = cadmpeg_core::json!({
+        "tangent_chain": false,
+        "replacement_group_record_indices": [1],
+        "target_group_record_indices": [2],
+        "trailing_identity": "11111111-1111-4111-8111-111111111111"
+    });
+    assert!(json::from_value::<super::DesignParameterScope>(stored).is_err());
+}
+
+#[test]
+fn a_fixed_scope_tail_has_a_stated_length() {
+    use crate::records::feature::scope_layout::parameter_scope_tail_length_is_valid as valid;
+
+    for kind in ["Extrude", "Hole", "Assemble", "CopyPasteBodies"] {
+        for length in [72, 76, 77, 78, 87, 88] {
+            assert!(valid(kind, length), "{kind} {length}");
+        }
+        for length in [80, 90, 112, 300, 588] {
+            assert!(!valid(kind, length), "{kind} {length}");
+        }
+    }
+    assert!(valid("Hole", 109) && !valid("Extrude", 109));
+    assert!(valid("Assemble", 99) && !valid("Extrude", 99));
+}
