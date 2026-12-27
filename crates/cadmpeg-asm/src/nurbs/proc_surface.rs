@@ -136,7 +136,7 @@ impl DecodedProceduralSurface {
 #[derive(Clone)]
 pub struct EmbeddedTSplineSurface {
     /// Native U and V ranges.
-    pub parameter_ranges: [[f64; 2]; 2],
+    pub parameter_ranges: [Option<[f64; 2]>; 2],
     /// Native type integer.
     pub type_code: i64,
     /// Native program or reference and its resolution result.
@@ -4200,6 +4200,9 @@ fn exact_spl_sur(toks: &[Token]) -> Option<DecodedProceduralSurface> {
     ))
 }
 
+/// The stored bounds of a parameter interval that records no range.
+const NO_RECORDED_RANGE: [f64; 2] = [1.0, 0.0];
+
 fn t_spl_sur(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     toks: &[Token],
@@ -4210,7 +4213,7 @@ fn t_spl_sur(
             cache_fit_tolerance: Option<f64>,
             discontinuities: [Vec<f64>; 6],
             discontinuity_flag: bool,
-            parameter_ranges: [[f64; 2]; 2],
+            parameter_ranges: [Option<[f64; 2]>; 2],
         },
         Revision(Box<cadmpeg_ir::geometry::revision_forms::RevisionSurfaceForm>),
     }
@@ -4247,10 +4250,11 @@ fn t_spl_sur(
             discontinuities,
             discontinuity_flag,
         } = legacy_surface_tail(&mut cur)?;
-        let parameter_ranges = [
-            [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM],
-            [cur.take_f64()? * LEN_TO_MM, cur.take_f64()? * LEN_TO_MM],
-        ];
+        let mut take_range = || {
+            let stored = [cur.take_f64()?, cur.take_f64()?];
+            Some((stored != NO_RECORDED_RANGE).then_some(stored.map(|bound| bound * LEN_TO_MM)))
+        };
+        let parameter_ranges = [take_range()?, take_range()?];
         type_code = cur.take_long()?;
         layout = Layout::Legacy {
             cache_fit_tolerance,
@@ -4286,15 +4290,16 @@ fn t_spl_sur(
             parameter_ranges, ..
         } => *parameter_ranges,
         Layout::Revision(form) => {
-            let bounds = form.support_bounds;
-            [
-                [bounds[0].unwrap_or(0.0), bounds[1].unwrap_or(0.0)],
-                [bounds[2].unwrap_or(0.0), bounds[3].unwrap_or(0.0)],
-            ]
+            let [u0, u1, v0, v1] = form.support_bounds;
+            [[u0, u1], [v0, v1]].map(|bounds| match bounds {
+                [Some(low), Some(high)] if low <= high => Some([low, high]),
+                _ => None,
+            })
         }
     };
     if parameter_ranges
         .iter()
+        .flatten()
         .any(|range| cadmpeg_ir::topology::ParameterInterval::new(*range).is_err())
     {
         return None;

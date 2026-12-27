@@ -510,8 +510,11 @@ fn native_procedural_surface_definition(
                 }
                 bytes.push(native_bool(construction.discontinuity_flag()));
                 for range in construction.parameter_ranges() {
-                    for value in range.endpoints() {
-                        native_f64(bytes, value / LEN_TO_MM);
+                    let stored = range.map_or([1.0, 0.0], |range| {
+                        range.endpoints().map(|bound| bound / LEN_TO_MM)
+                    });
+                    for value in stored {
+                        native_f64(bytes, value);
                     }
                 }
                 native_i64(bytes, construction.type_code());

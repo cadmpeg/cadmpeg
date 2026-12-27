@@ -32,7 +32,7 @@ impl Serialize for TSplineSurfaceConstruction {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Wire<'a> {
-            parameter_ranges: &'a [ParameterInterval; 2],
+            parameter_ranges: &'a [Option<ParameterInterval>; 2],
             type_code: i64,
             subtransform: &'a TSplineSubtransform,
             trailing_value: i64,
