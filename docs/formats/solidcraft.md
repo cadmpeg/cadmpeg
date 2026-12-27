@@ -42,7 +42,8 @@ carries no meaning.
 | `{"format":"solvecraft-container/1"}` | A design container, version 1, with the draft marker. |
 | `{"format":"solidcraft-container/1","content":"drawing"}` | A drawing container, version 1. |
 
-Any other marker comes from a later container version.
+Any other marker comes from a later container version. A marker whose data does
+not expand leaves the version unknown; the decoder still reads the other members.
 
 ### 2.2 Blobs
 
@@ -173,7 +174,8 @@ separator. `%` is the remainder, and two operands side by side multiply
 (`2 width`). A leading `=` marks a formula and is not part of it, and a
 definition `name = expression` is worth its expression. A parameter's value
 is its `expr` in its `unit`; a `model` parameter was made by a dimension or a
-feature.
+feature. CADIR decision: a compound expression over parameters in a field of
+a feature is a parameter that the feature owns.
 
 ### 3.4 Sketches
 
@@ -278,11 +280,10 @@ rectangular pattern whose `distance1` or `distance2` is `count_extent`, the
 `spacing` of a path pattern with a true `extent` is also the whole length. An
 `alignment` of `right` places the copies along
 the direction, `left` against it, and `center` alternately on both sides;
-`reversed` turns the direction round. With `center`, the count of a rectangular
-run counts the copies on each side, and the count of a circular pattern counts
-all copies. A `mirror` reflects its `features`
-or `bodies` in its `plane`. A `sweep` moves a profile of its `sketch`
-along the `path` curves of `path_sketch`; a `loft` blends the profiles of
+`reversed` turns the direction round. With `center`, the decoder reads the count
+of a rectangular run as the copies on each side, and the count of a circular
+pattern as all copies. A `mirror` reflects its `features` or `bodies` in its
+`plane`. A `sweep` moves a profile of its `sketch` along the `path` curves of `path_sketch`; a `loft` blends the profiles of
 its `sections`. A `coil` sweeps a `circular` or `square` section of
 `section_size` along a helix of `diameter`, `pitch`, and `turns` about
 `axis` from `base`, right-handed unless `clockwise`. A `construction_axis` of
@@ -380,11 +381,11 @@ face's persistent `name`, and the `look`. The model cache's `names` records
 list each body's face names in face order.
 
 `opacity` is in `[0, 1]`. CADIR decision: a look whose `opacity` is outside
-that interval keeps its colour and is read as opaque, and
+that interval or is not a number keeps its colour and is read as opaque, and
 `solidcraft/appearance.opacity-unread` names it. Each numeric field of `pbr`
 is a property of the appearance. Another field stays in the retained section,
 and `solidcraft/appearance.parameter-unread` names it. A look whose body or
-face the decode does not hold also stays there, and
+face the decode does not hold, or whose `color` does not read, also stays there, and
 `solidcraft/appearance.look-unplaced` names it. The writer states the look of
 a face by the persistent name of the face. It omits the look of a body or face
 that no written feature names, and reports
