@@ -699,7 +699,7 @@ inputs driven by `0M` relations, and contour-flange neutral factor,
 deduction, allowance, and start/end angles remain unlinked. Section 5.5 states
 the driving state for 38-byte sketch dimension operands and the parameters of
 formula inputs that are readable sketch dimensions. The state and selectors
-of shorter operands remain open in DR-TODO.
+of shorter operands remain open in DR-5496.
 
 **Need.** Save a part in an early release with one named variable and one
 driven formula. Save a part with a radial/diameter dimension and change only
@@ -915,7 +915,7 @@ bytes, operand entries and trailing value block.
 
 **Need.** Save a chamfer of each of the two types with one edge set, with two and with three, with a different reference face for each set.
 
-### DR-TODO. State and selectors of shorter sketch dimensions
+### DR-5496. State and selectors of shorter sketch dimensions
 
 **Question.** Which fields state driving status and point selectors for the
 30-byte and 22-byte sketch dimension operands?

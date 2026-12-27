@@ -1365,7 +1365,7 @@ With bit `0x01` clear, the distance is aligned. The decoder first tests the
 38-byte layouts at the six offsets above, then these additional layouts.
 A two-operand dimension with shorter operands stays unread because its point
 selectors are unresolved. The driving state of a shorter operand form is read
-as driving with `sketch.dimension-driving-assumed` (DR-TODO).
+as driving with `sketch.dimension-driving-assumed` (DR-5496).
 
 For linear dimensions of kind `1` between two keypoints, when byte 12 is `0`
 and bit `0x80` of byte 11 is clear, bits `0x05` of byte 11 select horizontal
