@@ -17,8 +17,10 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, PositiveLength};
 
 use super::contour_controls::Reader;
-use super::{option_key, positive, VariableObjects};
-use crate::extents::{named_of_class, optional_slot, profile_selection, slot, FeatureSlots};
+use super::{option_key, VariableObjects};
+use crate::extents::{
+    named_of_class, optional_slot, positive_length, profile_selection, slot, FeatureSlots,
+};
 use crate::feature_list::{feature_id, project_part_functions, Kind, Listed};
 use crate::layout::attached_contour_slots as slots;
 use crate::loss::SolidEdgeLossCode;
@@ -55,13 +57,7 @@ fn relief_dimension(
         )));
         return None;
     }
-    let dimension = positive(metres);
-    if dimension.is_none() {
-        reader
-            .unread
-            .push(format!("the {name} {metres} is not positive"));
-    }
-    dimension
+    reader.take(positive_length(metres, name))
 }
 
 fn relief(
@@ -219,15 +215,9 @@ fn flange(
         (None, None, Some(extent))
     };
     let thickness_value = reader.double(slots::THICKNESS, "thickness");
-    let thickness_value = reader.take(thickness_value).and_then(|value| {
-        let thickness = positive(value);
-        if thickness.is_none() {
-            reader
-                .unread
-                .push("the sheet thickness is not positive".into());
-        }
-        thickness
-    });
+    let thickness_value = reader
+        .take(thickness_value)
+        .and_then(|value| reader.take(positive_length(value, "sheet thickness")));
     let side = match reader.code(slots::THICKNESS_SIDE, "thickness_side") {
         Some(1) => Some(WallSide::Left),
         Some(2) => Some(WallSide::Right),
