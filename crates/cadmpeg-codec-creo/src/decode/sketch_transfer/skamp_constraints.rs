@@ -43,7 +43,7 @@ pub(in super::super) fn section_skamp_constraints_for_geometry(
         .as_ref()
         .is_none_or(SolverSubtable::is_complete);
     let unique_skamp_ids =
-        cadmpeg_core::decode::unique_keys(relations.skamps().map(|skamp| skamp.id));
+        cadmpeg_core::decode::unique_keys(relations.skamps().iter().map(|skamp| skamp.id));
     let available_entities = if let Some(geometry) = geometry {
         let mut ids = std::collections::BTreeSet::new();
         for entity_id in relations

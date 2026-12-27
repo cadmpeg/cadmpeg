@@ -174,6 +174,7 @@ impl ConfigurationBindings {
                         .get(&index)
                         .copied()
                         .flatten()
+                        .flatten()
                         .is_some_and(|other| other != name)
                     || manifest_index.is_some_and(|manifest| manifest != index)
                 {

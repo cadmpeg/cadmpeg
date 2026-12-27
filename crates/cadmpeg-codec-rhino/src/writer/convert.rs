@@ -1746,7 +1746,7 @@ pub(super) fn convert_scope(
             .coedges
             .iter()
             .flat_map(|coedge| &coedge.pcurves)
-            .map(|use_| &use_.pcurve),
+            .map(|use_| use_.pcurve.as_str()),
     );
     let mut dropped = Vec::new();
     let mut plans = BTreeMap::<&str, FacePlan>::new();
@@ -1931,7 +1931,7 @@ pub(super) fn convert_scope(
                     }
                     Some(pcurve)
                         if !matches!(pcurve.form, PcurveForm::AsIs)
-                            && shared_pcurves.contains(&pcurve.id) =>
+                            && shared_pcurves.contains(pcurve.id.as_str()) =>
                     {
                         return Err(format!(
                             "pcurve {} is shared by several coedges and needs its own NURBS form",

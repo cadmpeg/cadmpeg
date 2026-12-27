@@ -5082,16 +5082,16 @@ fn assign_configuration_bodies(
             configuration.bodies = None;
         }
     }
-    let unique_sources = cadmpeg_core::decode::unique_keys(
+    let sources = cadmpeg_core::decode::unique_index(
         configurations
             .iter()
-            .filter_map(|configuration| configuration.source_index),
+            .filter_map(|configuration| Some((configuration.source_index?, ()))),
     );
     for configuration in &mut *configurations {
         let Some(source_index) = configuration.source_index else {
             continue;
         };
-        if unique_sources.contains(&source_index) {
+        if sources.get(&source_index) == Some(&Some(())) {
             if let Some(bodies) = partition_map.remove(&source_index) {
                 configuration.bodies =
                     Some(cadmpeg_ir::members::DistinctMembers::try_from(bodies)?);
@@ -5115,7 +5115,7 @@ fn assign_configuration_bodies(
                     .ok()
                     .and_then(|index| container::manifest_configuration_name(scan, index))
             })
-            .filter(|_| !source_counts.contains_key(&source_index))
+            .filter(|_| !sources.contains_key(&source_index))
             .map_or_else(|| format!("Config-{source_index}"), str::to_owned);
         let ordinal = match configurations
             .iter()

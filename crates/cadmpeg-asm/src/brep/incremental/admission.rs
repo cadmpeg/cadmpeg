@@ -171,8 +171,9 @@ impl SlotAdmissionTracker {
     /// Mark any resolved slot ID appearing more than once in a delta bulletin
     /// board as ambiguous.
     pub fn record_bulletin_slots(&mut self, slots: impl IntoIterator<Item = i64>) {
-        self.ambiguous_slots
-            .extend(cadmpeg_core::decode::repeated_keys(slots));
+        for slot in cadmpeg_core::decode::repeated_keys(slots) {
+            self.ambiguous_slots.insert(slot);
+        }
     }
 
     /// Apply an `O(Δ)` batch of materialized [`AsmSlotChange`]s, updating
