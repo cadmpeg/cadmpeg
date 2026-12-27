@@ -358,8 +358,8 @@ fn a_gapped_legacy_curve_stays_composite_without_moving_endpoints() {
             _ => None,
         })
         .expect("gapped V1 curve stays composite");
-    assert_eq!(composite.as_slice().len(), 2);
-    assert!(composite.as_slice().iter().all(|segment| {
+    assert_eq!(composite.len(), 2);
+    assert!(composite.iter().all(|segment| {
         segment.transition == cadmpeg_ir::geometry::CompositeCurveTransition::Discontinuous
     }));
     assert_eq!(
