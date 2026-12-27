@@ -969,7 +969,8 @@ impl crate::topology::IncreasingParameterInterval {
         }
     }
 
-    pub(crate) fn scaled_span(self) -> crate::math::sum::ScaledValue {
+    #[doc(hidden)]
+    pub fn scaled_span(self) -> crate::math::sum::ScaledValue {
         use crate::math::sum::ScaledValue;
         let (factor, doubled) = self.span_factors();
         let span = ScaledValue::of_nonzero(NonZeroReal(factor));

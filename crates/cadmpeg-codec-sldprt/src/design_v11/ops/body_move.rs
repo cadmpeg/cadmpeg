@@ -2,10 +2,15 @@
 //! The motion of a move or copy of bodies, from the transform block of its
 //! object (`sldprt.md` §2).
 
-use cadmpeg_ir::design::construction::{AxisValue, Construction, ConstructionInput};
+use cadmpeg_ir::design::construction::{
+    kinds, AxisValue, Construction, ConstructionInput, Relation,
+};
 use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::ops::body::{TransformMode, TransformStep, Transformation};
-use cadmpeg_ir::design::selection::{PickTarget, Picked, PrincipalEntity};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::names::TopoName;
+use cadmpeg_ir::design::ops::body::{BodyMate, TransformMode, TransformStep, Transformation};
+use cadmpeg_ir::design::ops::shared::{Alignment, JointConnector, JointKind};
+use cadmpeg_ir::design::selection::{PickTarget, Picked, Picks, PrincipalEntity, SetSelection};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::transform::Transform;
@@ -14,7 +19,7 @@ use cadmpeg_ir::units::UnitVector3;
 use super::picks;
 use super::sizes::LENGTH;
 use super::Reader;
-use crate::carchive::reader::BodyMotion;
+use crate::carchive::reader::{BodyMotion, WalkedMate};
 use crate::stored::{millimetres, NATIVE_TO_IR};
 
 /// How far a stored transform can lie from the one that its angles and its
@@ -33,11 +38,12 @@ struct Turns {
     axes: Vec<(UnitVector3, f64)>,
 }
 
-/// The steps, the transform and the mode of the move or copy that `motion`
+/// The steps, the transform and the mode of the move or copy of `bodies` that `motion`
 /// states.
 pub(super) fn motion(
     reader: &mut Reader<'_>,
     motion: &BodyMotion,
+    bodies: &SetSelection,
 ) -> (Transformation, TransformMode) {
     let resolved = transform(motion);
     let own = motion.angles.iter().any(|angle| angle.abs() > EPS_MOTION)
@@ -46,10 +52,13 @@ pub(super) fn motion(
         && motion.shift_m.iter().all(|shift| shift.abs() <= EPS_MOTION);
     let steps = if !own && !at_rest {
         // The feature gives no motion of its own, so its mates place the bodies.
-        reader.unread("the mates of a body move");
-        vec![TransformStep::Native(cadmpeg_core::nonblank_literal!(
-            "sldprt:move-body"
-        ))]
+        vec![mates(reader, motion, bodies).map_or_else(
+            || {
+                reader.unread("the mates of a body move");
+                TransformStep::Native(cadmpeg_core::nonblank_literal!("sldprt:move-body"))
+            },
+            |mates| TransformStep::Constrained { mates },
+        )]
     } else if let Some(turns) = turns(motion) {
         let reference = motion.reference.as_ref().map(|reference| {
             let entity = reference.entity.as_ref();
@@ -101,6 +110,114 @@ pub(super) fn motion(
     )
 }
 
+/// The mates that place `bodies`, each with the connector on a moved body first. `None` where one
+/// of them is not read.
+fn mates(
+    reader: &mut Reader<'_>,
+    motion: &BodyMotion,
+    bodies: &SetSelection,
+) -> Option<Vec<BodyMate>> {
+    let read = &reader.context.read;
+    let active = |mate: &&WalkedMate| {
+        let record = mate.number.and_then(|number| read.record_of_source(number));
+        !record.is_some_and(|record| record.suppressed)
+    };
+    let active = motion.mates.iter().filter(active).collect::<Vec<_>>();
+    if active.is_empty() {
+        return None;
+    }
+    let mated = active.iter().map(|mate| {
+        let [(first_class, first), (second_class, second)] = &mate.entities[..] else {
+            return None;
+        };
+        let first = (first_class, reader.entity(first.as_ref()?)?);
+        let second = (second_class, reader.entity(second.as_ref()?)?);
+        let alignment = match mate.alignment? {
+            0 => None,
+            1 => Some(Alignment::Aligned),
+            2 => Some(Alignment::Opposed),
+            _ => return None,
+        };
+        Some(([first, second], kind(&mate.class)?, alignment))
+    });
+    let mated = mated.collect::<Option<Vec<_>>>()?;
+    let moved = match &bodies.picks {
+        Picks::Named(picks) => picks.as_slice().iter().filter_map(maker).collect(),
+        _ => Vec::new(),
+    };
+    let on_moved = |pick: &Picked| maker(pick).is_some_and(|maker| moved.contains(&maker));
+    let mut assumed = false;
+    let mut mates = Vec::new();
+    for ([first, second], kind, alignment) in mated {
+        let sides = match (on_moved(&first.1), on_moved(&second.1)) {
+            (true, false) => [first, second],
+            (false, true) => [second, first],
+            _ => {
+                assumed = true;
+                [first, second]
+            }
+        };
+        let sides = sides.map(|(class, pick)| connector(reader, class, pick, &kind));
+        let [Some(first), Some(second)] = sides else {
+            return None;
+        };
+        mates.push(BodyMate {
+            alignment,
+            ..BodyMate::new([first, second], kind)
+        });
+    }
+    if assumed {
+        reader.out.body_mate_sides.push(reader.feature.id.clone());
+    }
+    Some(mates)
+}
+
+/// The feature that made the entity of `pick`.
+fn maker(pick: &Picked) -> Option<&FeatureId> {
+    match &pick.target {
+        PickTarget::Entity(
+            TopoName::Generated { feature, .. } | TopoName::Instance { feature, .. },
+        ) => Some(feature),
+        _ => None,
+    }
+}
+
+/// The relation of the mates of a class. A mate with a dimension is unread.
+fn kind(class: &str) -> Option<JointKind> {
+    Some(match class {
+        "moMateCoincident" => JointKind::Coincident { offset: None },
+        "moMateConcentric" => JointKind::Concentric,
+        "moMateParallel" => JointKind::Parallel,
+        "moMatePerpendicular" => JointKind::Perpendicular,
+        "moMateTangent" => JointKind::Tangent { contact: None },
+        _ => return None,
+    })
+}
+
+/// The connector on `pick`, which a reference of the class `class` names. A tangent mate relates
+/// the faces themselves.
+fn connector(
+    reader: &mut Reader<'_>,
+    class: &str,
+    pick: Picked,
+    kind: &JointKind,
+) -> Option<JointConnector> {
+    let selection = picks::named(std::iter::once(Some(pick)))?;
+    let selection = reader.selection(selection);
+    Some(match class {
+        _ if matches!(kind, JointKind::Tangent { .. }) => JointConnector::Entity(selection),
+        "moPlaneRef_w" => {
+            let on = Construction::on_pick(Some(Relation::Coincident), selection, None);
+            JointConnector::Plane(on)
+        }
+        "moCylinderRef_w" | "moConeRef_w" => {
+            let on = Construction::on_pick(Some(Relation::AxisOf), selection, None);
+            JointConnector::Axis(on)
+        }
+        _ => JointConnector::Entity(selection),
+    })
+}
+
 /// The turn by `angle` about the line along `direction` through `center`: the line
 /// that the feature names, or the line parallel to a model axis through the point
 /// that it names or through the center of the bodies.
@@ -137,7 +254,13 @@ fn turn(
             }))
         });
         if let Some(pick) = pick {
-            inputs.extend(picks::along(reader.selection(pick)).inputs);
+            inputs.extend(
+                picks::whole_through::<kinds::Direction>(
+                    Relation::Parallel,
+                    reader.selection(pick),
+                )
+                .inputs,
+            );
         }
     }
     TransformStep::Rotate {

@@ -26,7 +26,7 @@ enum Metadata {
 fn definition(id: [u8; 16], member: [u8; 16], metadata: Metadata) -> Vec<u8> {
     let archive = ArchiveVersion::V8;
     let versions = [1_i32.to_le_bytes(), 0_i32.to_le_bytes()].concat();
-    let mut component = versions.clone();
+    let mut component = versions;
     component.push(if matches!(metadata, Metadata::InvalidComponentStatus) {
         3
     } else {
@@ -87,21 +87,7 @@ fn definition(id: [u8; 16], member: [u8; 16], metadata: Metadata) -> Vec<u8> {
     tail.extend(1_i32.to_le_bytes());
     tail.extend(member);
     tail.push(0);
-    let kind = 1_u32.to_le_bytes();
-    let direct = [versions.as_slice(), &kind, &tail].concat();
-    let mut outer = [versions, component, kind.to_vec(), units, tail].concat();
-    outer.extend(crc32fast::hash(&direct).to_le_bytes());
-    let mut class_data = bytes::long_chunk(archive, 0x4000_8000, &outer);
-    class_data.extend(0_u32.to_le_bytes());
-    let class = [
-        bytes::crc_chunk(archive, 0x0002_fffb, &bytes::INSTANCE_DEFINITION_CLASS),
-        bytes::long_chunk(archive, 0x0002_fffc, &class_data),
-        bytes::short_chunk(archive, 0x8002_7fff, 0),
-    ]
-    .concat();
-    let mut record = bytes::long_chunk(archive, 0x0002_7ffa, &class);
-    record.extend(0_u32.to_le_bytes());
-    bytes::long_chunk(archive, 0x2000_8076, &record)
+    bytes::static_definition_record(archive, &component, &units, &tail)
 }
 
 fn point(id: [u8; 16], x: f64) -> Vec<u8> {

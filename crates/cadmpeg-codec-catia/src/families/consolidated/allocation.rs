@@ -74,10 +74,10 @@ impl<'a> AllocationJournal<'a> {
                     bridge_allocation_gap(data, extents, start, record.source_range().start)
                 });
                 if let (Some(_), Some(delta)) = (previous, bridged_increment) {
-                    address = address.and_then(|value| apply_signed_delta(value, delta));
+                    address = address.and_then(|value| value.checked_add_signed(delta));
                 } else {
                     scope = index;
-                    address = apply_signed_delta(0, bridged_increment.unwrap_or(0));
+                    address = 0_u64.checked_add_signed(bridged_increment.unwrap_or(0));
                     if seen_sources.insert(record.source_index()) {
                         source_prefix_scopes.insert(scope);
                     }
@@ -85,7 +85,7 @@ impl<'a> AllocationJournal<'a> {
             }
             address = address
                 .zip(record.token().allocation_delta())
-                .and_then(|(value, delta)| apply_signed_delta(value, delta));
+                .and_then(|(value, delta)| value.checked_add_signed(delta));
             let Some(value) = address else {
                 locations.push(AllocationLocation {
                     scope,
@@ -247,14 +247,6 @@ fn bridge_allocation_gap(
         pos = next;
     }
     Some(total)
-}
-
-fn apply_signed_delta(address: u64, delta: i64) -> Option<u64> {
-    if delta >= 0 {
-        address.checked_add(u64::try_from(delta).ok()?)
-    } else {
-        address.checked_sub(delta.unsigned_abs())
-    }
 }
 
 #[cfg(test)]

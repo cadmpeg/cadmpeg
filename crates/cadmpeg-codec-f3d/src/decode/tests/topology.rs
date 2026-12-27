@@ -45,7 +45,7 @@ fn inward_wire(smbh: &[u8]) -> cadmpeg_ir::CadIr {
 #[track_caller]
 fn assert_valid(ir: &cadmpeg_ir::CadIr, label: &str) {
     let validation =
-        cadmpeg_ir::validate::validate_neutral(ir).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(
         validation.is_ok(),
         "{label} findings: {:?}",
@@ -121,7 +121,7 @@ fn decode_builds_valid_topology_and_geometry() {
     assert!(xs.contains(&10.0));
 
     let report =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 
     assert!(result
@@ -236,7 +236,7 @@ fn decode_transfers_generated_wire_body_topology() {
         cadmpeg_asm::brep::records::WireSide::In
     );
     let validation =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.is_ok(),
         "wire findings: {:?}",
@@ -353,7 +353,7 @@ fn generated_degenerate_curve_decodes_regenerates_and_writes_source_less() {
         .curves
         .iter()
         .any(|curve| curve.geometry == expected));
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
+    let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(
         validation.is_ok(),
@@ -396,7 +396,7 @@ fn generated_source_less_writes_general_face_wire_body() {
     assert_eq!(round_trip.ir().geometry.faces.len(), 1);
     assert_eq!(round_trip.ir().geometry.shells[0].wire_edges().count(), 1);
     assert_eq!(round_trip.ir().geometry.edges.len(), 4);
-    let validation = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
+    let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(
         validation.is_ok(),
@@ -503,7 +503,7 @@ fn decode_keeps_face_on_unknown_surface() {
     assert!(note.message.contains("Native kinds: splne=1."));
 
     let report =
-        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "findings: {:?}", report.findings);
 }
 

@@ -126,23 +126,17 @@ impl<'s> ShapeIndex<'s> {
         occurrences: &'s [TopologyOccurrence],
     ) -> Self {
         let mut index = Self {
-            shape_properties: HashMap::new(),
+            shape_properties: crate::native::properties_by_owner(
+                properties
+                    .iter()
+                    .filter(|property| property.name == "Shape"),
+            ),
             payloads: HashMap::new(),
             occurrences: HashMap::with_capacity_and_hasher(
                 occurrences.len(),
                 FastBuildHasher::default(),
             ),
         };
-        for property in properties
-            .iter()
-            .filter(|property| property.name == "Shape")
-        {
-            index
-                .shape_properties
-                .entry(property.owner.as_str())
-                .or_default()
-                .push(property);
-        }
         for payload in payloads {
             index
                 .payloads

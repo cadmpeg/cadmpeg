@@ -37,10 +37,11 @@ use crate::units::{FiniteVector3, UnitVector3};
 #[cfg(test)]
 mod tests;
 
+#[doc(hidden)]
 /// How a feature names an occurrence, in the order that decides which of the
 /// features that name it creates it (§6.7, Existence).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Namer {
+pub enum Namer {
     Combine,
     Placement,
     Creator,
@@ -93,7 +94,8 @@ fn moved_occurrence(operation: &FeatureOperation) -> Option<&OccurrenceId> {
 /// in order creates the occurrence, so it exists where any of them is built.
 /// A cut-and-paste creates nothing. An occurrence that no other feature names
 /// is absent.
-pub(crate) fn creating_features(
+#[doc(hidden)]
+pub fn creating_features(
     features: &[Feature],
 ) -> BTreeMap<&OccurrenceId, (Namer, Vec<&FeatureId>)> {
     let mut named: BTreeMap<&OccurrenceId, (Namer, Vec<&FeatureId>)> = BTreeMap::new();

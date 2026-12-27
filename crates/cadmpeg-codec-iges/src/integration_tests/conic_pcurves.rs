@@ -209,8 +209,8 @@ fn assert_round_trip(ir: &CadIr) {
         "{:?}",
         decoded.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(plane_uses_run_with_their_coedges(decoded.ir()));
     measures_agree("cylinder", ir, decoded.ir())

@@ -9,10 +9,12 @@ pub(crate) fn scan_kind(
     family::from_type_guid(guid)
 }
 
-use super::shared_frames::zeros_in;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_f3d_native::bytes::local_reference_len;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
+use cadmpeg_f3d_native::bytes::zeros_in;
+use cadmpeg_f3d_native::records::identity::{located_references_at, Located};
 
 use super::assembly_alignment::exact_assembly_alignment_with_types;
 use super::axial_assembly::bind_axial_assembly_operand_targets;
@@ -423,7 +425,9 @@ fn read_streams(
             records: &records,
             stream_types: &stream_types,
             class_types: &class_types,
-            operation_base: super::position::operation_base_version(&class_types),
+            operation_base: super::position::operation_base_version(
+                class_types.values().map(|row| &***row),
+            ),
             axis_classes: &axis_classes,
             chamfer_versions: ChamferVersions::from_rows(&class_types),
             body_owners: &body_owners,
@@ -510,7 +514,6 @@ fn read_streams(
             losses.extend(records_without_scope(
                 bytes,
                 &records,
-                &headers,
                 &stream_types,
                 &out[stream_scope_start..],
                 &entry.name,
@@ -532,7 +535,6 @@ fn read_streams(
 fn records_without_scope(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
-    headers: &[RecordFrame],
     types: &crate::design::decode::meta::StreamTypes<'_>,
     scopes: &[DesignParameterScope],
     stream: &str,
@@ -542,8 +544,8 @@ fn records_without_scope(
         .map(|scope| scope.record_index)
         .collect::<HashSet<_>>();
     let mut unread = BTreeMap::<_, BTreeSet<u32>>::new();
-    for header in headers {
-        let Some((guid, _)) = types.get(u64::from(header.record_index)) else {
+    for (entity, (guid, _)) in types {
+        let Ok(record_index) = u32::try_from(entity) else {
             continue;
         };
         let family = match family::from_type_guid(guid) {
@@ -551,14 +553,15 @@ fn records_without_scope(
             None if guid.eq_ignore_ascii_case(family::PASTE_TYPE) => "paste".to_owned(),
             None => continue,
         };
-        if !admitted.contains(&header.record_index)
-            && unparsed_rigid_group_frame(bytes, records, header.record_index, header.byte_offset)
-                .is_none()
+        let starts = records.offsets(record_index);
+        if !starts.is_empty()
+            && !admitted.contains(&record_index)
+            && !starts.iter().any(|start| {
+                unparsed_rigid_group_frame(bytes, records, record_index, u64_from_index(*start))
+                    .is_some()
+            })
         {
-            unread
-                .entry(family)
-                .or_default()
-                .insert(header.record_index);
+            unread.entry(family).or_default().insert(record_index);
         }
     }
     unread
@@ -1373,14 +1376,13 @@ fn decode_header_chunk(
         }
         {
             let mut construction = exact_assembly_alignment_with_types(
-                ctx,
                 bytes,
                 records,
                 &scope,
                 parameter_owners,
                 stream_types,
                 assemble_grammar.as_ref(),
-            )?;
+            );
             if let Some(alignment) = &mut construction {
                 losses.extend(super::assembly_v3::separate_joint::bind(
                     &super::assembly_v3::separate_joint::Sources {
@@ -2745,11 +2747,7 @@ fn parse_registered_parameter_scope(
             tail_form,
             ScopeTailForm::TypedFixed | ScopeTailForm::TypedExtended
         ) || typed_canvas;
-        let stride = if typed_references {
-            cadmpeg_f3d_native::bytes::TYPED_LOCAL_REFERENCE_LEN
-        } else {
-            11
-        };
+        let stride = local_reference_len(typed_references);
         let mut reference_table = None;
         for count_at in start + 11..reference_table_end {
             let count = usize::try_from(View::u32_le_at(bytes, count_at)?).ok()?;
@@ -2769,44 +2767,21 @@ fn parse_registered_parameter_scope(
             {
                 continue;
             }
-            let first = count_at.checked_add(4)?;
-
-            let mut members = Vec::new();
-
-            let mut offsets = Vec::new();
-            for ordinal in 0..count {
-                let marker = first.checked_add(ordinal.checked_mul(stride)?)?;
-                let member = if typed_canvas {
-                    if count == 2 {
-                        let guid = if ordinal == 0 {
-                            "5A1BF548-241F-46FD-9FB5-E4B05126EB9D"
-                        } else {
-                            "7B6C3C2D-4096-4E6D-B225-699E8C2D9355"
-                        };
-                        typed_canvas_reference(bytes, marker, guid)
-                    } else {
-                        None
-                    }
-                } else if typed_references {
-                    cadmpeg_f3d_native::bytes::typed_local_reference_target(bytes, marker)
-                } else if bytes.get(marker) == Some(&1)
-                    && bytes.get(marker + 5..marker + 11)? == [0; 6]
-                {
-                    View::u32_le_at(bytes, marker + 1)
-                } else {
-                    None
-                };
-                let Some(member) = member else {
-                    members.clear();
-                    break;
-                };
-                members.push(member);
-                offsets.push(u64::try_from(marker + 1).ok()?);
-            }
-            if members.len() == count
-                && reference_table
-                    .replace((count_at, members, offsets))
-                    .is_some()
+            let run = if typed_canvas {
+                typed_canvas_references(bytes, count_at)
+            } else {
+                located_references_at(bytes, count_at, typed_references).map(|(run, _)| run)
+            };
+            let Some(run) = run else {
+                continue;
+            };
+            let (members, offsets) = run
+                .into_iter()
+                .map(|member| (member.value, member.offset))
+                .unzip::<_, _, Vec<_>, Vec<_>>();
+            if reference_table
+                .replace((count_at, members, offsets))
+                .is_some()
             {
                 return None;
             }
@@ -2826,18 +2801,15 @@ fn parse_registered_parameter_scope(
             };
             let pathless_at = start.checked_add(layout.pathless_reference)?;
             let count_at = start.checked_add(layout.empty_table)?;
-            let first = start.checked_add(layout.first_reference)?;
-            let members_end = first.checked_add(layout.members.checked_mul(layout.stride)?)?;
+            let (locators, members_end) =
+                located_references_at(bytes, start.checked_add(layout.count_at)?, typed)?;
             if !layout.prologue_matches(View::over_retained(bytes.get(start..paired_at)?))
                 || target(pathless_at).is_none()
                 || bytes.get(
                     pathless_at.checked_add(layout.stride)?..start.checked_add(layout.count_at)?,
                 )? != [0; 4]
-                || usize::try_from(View::u32_le_at(bytes, start.checked_add(layout.count_at)?)?)
-                    .ok()?
-                    != layout.members
-                || (0..layout.members)
-                    .any(|member| target(first + member * layout.stride).is_none())
+                || locators.len() != layout.members
+                || locators.iter().any(|locator| locator.value == 0)
                 || target(members_end).is_none()
                 || crate::design::decode::text::fixed_guid_end(
                     bytes,
@@ -3524,6 +3496,31 @@ fn exact_typed_canvas_scope_tail(tail: &[u8]) -> bool {
         && tail.get(typed_canvas_tail::ZERO_TAIL..) == Some(&[0; 2])
 }
 
+/// The reference table of a typed Canvas scope: none, or one of each of two types.
+fn typed_canvas_references(bytes: &[u8], count_at: usize) -> Option<Vec<Located<u32>>> {
+    const TYPES: [&str; 2] = [
+        "5A1BF548-241F-46FD-9FB5-E4B05126EB9D",
+        "7B6C3C2D-4096-4E6D-B225-699E8C2D9355",
+    ];
+    let types = match View::u32_le_at(bytes, count_at)? {
+        0 => &TYPES[..0],
+        2 => &TYPES[..],
+        _ => return None,
+    };
+    let first = count_at.checked_add(4)?;
+    types
+        .iter()
+        .enumerate()
+        .map(|(ordinal, guid)| {
+            let marker = first.checked_add(ordinal * local_reference_len(true))?;
+            Some(Located {
+                value: typed_canvas_reference(bytes, marker, guid)?,
+                offset: u64_from_index(marker.checked_add(1)?),
+            })
+        })
+        .collect()
+}
+
 fn exact_canvas_scope_tail(tail: &[u8], record_index: u32) -> bool {
     if tail.len() != canvas_tail::LEN {
         return false;
@@ -3595,15 +3592,13 @@ fn plain_scope_tail(
 ) -> Option<PlainScopeTail> {
     let bytes = bytes.get(..paired_at)?;
     let labeled = View::u32_le_at(bytes, kind_end.checked_add(named_tail::LABEL_LENGTH)?)? != 0;
-    let mut cursor = item_tail::associated_count_at(bytes, kind_end)?;
-    let count = usize::try_from(View::u32_le_at(bytes, cursor)?).ok()?;
-    cursor = cursor.checked_add(4)?;
-    if count > paired_at.checked_sub(cursor)? / 11 {
+    let (associated, mut cursor) = located_references_at(
+        bytes,
+        item_tail::associated_count_at(bytes, kind_end)?,
+        false,
+    )?;
+    if associated.iter().any(|reference| reference.value == 0) {
         return None;
-    }
-    let mut associated = Vec::with_capacity(count);
-    for _ in 0..count {
-        associated.push(plain_reference(bytes, &mut cursor)?);
     }
     let state_at = cursor;
     cursor = cursor.checked_add(named_tail::FIRST_REFERENCE - named_tail::STATE_BYTES)?;

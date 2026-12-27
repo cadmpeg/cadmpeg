@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Parameter-scope tail offset tables and rigid-group scope wire layouts.
 
+use crate::bytes::{empty_prologue_end, zeros_in};
 use cadmpeg_core::decode::u64_from_index;
 
 use crate::layout::thread_hole_companion_tail as thread_companion_tail;
@@ -247,10 +248,7 @@ impl OrdinaryRigidGroupTail {
     pub fn read(tail: &[u8]) -> Option<Self> {
         use crate::layout::ordinary_rigid_group_tail_76 as short;
         let target = |at| crate::bytes::local_reference_target(tail, at, false).is_some();
-        if !tail
-            .get(short::ZERO_RUN..short::STATE_BYTES)?
-            .iter()
-            .all(|byte| *byte == 0)
+        if !zeros_in(tail, short::ZERO_RUN..short::STATE_BYTES)
             || !tail
                 .get(short::STATE_BYTES..short::FIRST_REFERENCE)?
                 .iter()
@@ -274,9 +272,7 @@ impl OrdinaryRigidGroupTail {
                     .filter(|candidate| {
                         target(candidate.second_reference)
                             && target(candidate.final_reference)
-                            && tail
-                                .get(candidate.zero_tail..candidate.end)
-                                .is_some_and(|run| run.iter().all(|byte| *byte == 0))
+                            && zeros_in(tail, candidate.zero_tail..candidate.end)
                     })
             }),
         )
@@ -351,32 +347,11 @@ impl RigidGroupLayout {
         })
     }
 
+    /// Whether an empty prologue and one zero byte precede the pathless reference.
     pub fn prologue_matches(self, frame: cadmpeg_core::decode::View<'_>) -> bool {
-        use crate::layout::assembly_alternate_rigid_group_prefix as alternate;
-        use crate::layout::assembly_rigid_as_built_scope as ordinary;
         let bytes = frame.window();
-        let zero = |range: std::ops::Range<usize>| {
-            bytes
-                .get(range)
-                .is_some_and(|run| run.iter().all(|byte| *byte == 0))
-        };
-        if self.pathless_reference == alternate::PATHLESS_LOCATOR_REFERENCE {
-            zero(alternate::ZERO_RUN_8..alternate::LEADING_BLOCK_PRESENCE)
-                && bytes.get(alternate::LEADING_BLOCK_PRESENCE)
-                    == Some(&alternate::LEADING_BLOCK_PRESENCE_VALUE)
-                && bytes.get(alternate::PROPERTY_BLOCK_PRESENCE)
-                    == Some(&alternate::PROPERTY_BLOCK_PRESENCE_VALUE)
-                && cadmpeg_core::decode::View::u32_le_at(bytes, alternate::PROPERTY_COUNT)
-                    == Some(alternate::PROPERTY_COUNT_VALUE)
-                && bytes.get(alternate::ZERO_SEPARATOR) == Some(&alternate::ZERO_SEPARATOR_VALUE)
-        } else {
-            zero(ordinary::ZERO_RUN_8..ordinary::LEADING_BLOCK_PRESENCE)
-                && bytes.get(ordinary::LEADING_BLOCK_PRESENCE)
-                    == Some(&ordinary::LEADING_BLOCK_PRESENCE_VALUE)
-                && bytes.get(ordinary::PROPERTY_BLOCK_PRESENCE)
-                    == Some(&ordinary::PROPERTY_BLOCK_PRESENCE_VALUE)
-                && bytes.get(ordinary::ZERO_SEPARATOR) == Some(&ordinary::ZERO_SEPARATOR_VALUE)
-        }
+        empty_prologue_end(bytes, 0)
+            .is_some_and(|end| end + 1 == self.pathless_reference && bytes.get(end) == Some(&0))
     }
 
     pub fn for_scope(scope: &DesignParameterScope) -> Option<Self> {
