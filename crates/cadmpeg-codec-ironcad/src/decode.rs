@@ -1052,14 +1052,27 @@ fn decode_legacy<'a>(
                     IronCadLossCode::DialectLayerCollision.note(duplicate.omission("the scene")),
                 );
             }
+            if let Some(text) = decoded.extensions {
+                losses.push(
+                    IronCadLossCode::BodyExtensionsRetained
+                        .note(format!("{carrier}: {text}; the kernel record is retained")),
+                );
+                if !retained_any {
+                    let record = retained_record(ctx, sat_view, ordinal, ArenaClass::Model)?;
+                    bodies.retained.push(record);
+                    retained_any = true;
+                }
+            }
             if let Some(offset) = decoded.unread {
                 losses.push(IronCadLossCode::BodyPartitionUnread.note(format!(
                     "{carrier}: the ACIS stream holds bytes after its solved records from offset \
                      {offset} of the kernel bytes; the kernel record is retained"
                 )));
-                let record = retained_record(ctx, sat_view, ordinal, ArenaClass::Model)?;
-                bodies.retained.push(record);
-                retained_any = true;
+                if !retained_any {
+                    let record = retained_record(ctx, sat_view, ordinal, ArenaClass::Model)?;
+                    bodies.retained.push(record);
+                    retained_any = true;
+                }
             }
             let brep = if multi_sat {
                 let scope = format!("sat-{sat_idx}");

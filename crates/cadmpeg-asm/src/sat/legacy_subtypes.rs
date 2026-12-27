@@ -333,15 +333,22 @@ pub(super) fn sweepsur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> 
     surface_approx_tail(cur, out)
 }
 
-/// Unstamped ACIS 5.0–6.0 `skinsur` payload after the subtype name:
-/// `FALSE ISO SKIN <count> (<5 doubles> <curve> <vec3> <surf> <d> <law>)* <long> <surface_tail>`.
+/// Unstamped ACIS 5.0–6.0 and revision-flagged `skinsur` payload after the
+/// subtype name: `(FALSE ISO SKIN | <long> <3 bools>) <count> (<5 doubles> <curve> <vec3> <surf> <d> <law> [null_pcurve])* <long> <surface_tail>`.
 pub(super) fn skinsur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> Option<()> {
-    for expected in ["FALSE", "ISO", "SKIN"] {
-        let word = cur.word()?;
-        if word != expected {
-            return None;
+    if matches!(cur.peek(), Some(Prim::Word(word)) if word == "FALSE") {
+        for expected in ["FALSE", "ISO", "SKIN"] {
+            let word = cur.word()?;
+            if word != expected {
+                return None;
+            }
+            cur.push_text_token(out, word, false);
         }
-        cur.push_text_token(out, word, false);
+    } else {
+        take_slot(cur, Slot::L, out)?;
+        for _ in 0..3 {
+            take_slot(cur, Slot::B, out)?;
+        }
     }
     let count = cur.long()?;
     let count_usize = usize::try_from(count).ok()?;
@@ -362,6 +369,10 @@ pub(super) fn skinsur_tail(cur: &mut Cur<'_, '_, '_>, out: &mut Vec<Token>) -> O
         cur.push_text_token(out, surf, false);
         take_slot(cur, Slot::D, out)?;
         let _law = legacy_counted_string(cur, out)?;
+        if matches!(cur.peek(), Some(Prim::Word(word)) if word == "null_pcurve") {
+            let word = cur.word()?;
+            cur.push_text_token(out, word, false);
+        }
     }
     let mode = cur.long()?;
     cur.push_token(out, Token::Long(mode));

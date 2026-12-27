@@ -154,6 +154,7 @@ fn decode_text(
         concatenated_streams,
         unread_stream_layout,
         legacy_context,
+        removed_extensions,
     ) = if ctx.container_only() {
         let (header, branch) = sat::parse_container(bytes).map_err(|failure| {
             failure.into_codec_error(ctx, |error| {
@@ -163,7 +164,17 @@ fn decode_text(
                 )
             })
         })?;
-        (header, branch, None, Vec::new(), None, false, false, false)
+        (
+            header,
+            branch,
+            None,
+            Vec::new(),
+            None,
+            false,
+            false,
+            false,
+            None,
+        )
     } else {
         let stream = sat::parse(ctx, bytes).map_err(|failure| {
             failure.into_codec_error(ctx, |error| {
@@ -182,6 +193,7 @@ fn decode_text(
             stream.concatenated_streams,
             stream.unread_stream_layout,
             stream.legacy_cache_tail_records > 0,
+            stream.removed.loss_text(),
         )
     };
     let header = text_header.as_kernel_header();
@@ -250,7 +262,12 @@ fn decode_text(
         None,
         &mut result.body.losses,
     );
-    if extensions {
+    if let Some(text) = removed_extensions {
+        result.body.losses.push(
+            SatLossCode::SourceRecordExtensionsUnprojected
+                .note(format!("{text}; complete stream retained")),
+        );
+    } else if extensions {
         result.body.losses.push(SatLossCode::SourceRecordExtensionsUnprojected.note(
             "ACIS base extension integers and class-specific tails have no neutral projection; shared entity fields decoded; complete stream retained"));
     }

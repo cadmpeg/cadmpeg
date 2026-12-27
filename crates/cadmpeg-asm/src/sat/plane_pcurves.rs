@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashSet};
 
 pub(super) type SegmentScales = [(usize, f64)];
 
-pub(super) fn convert(records: &mut [Record], scales: &SegmentScales) -> Result<(), usize> {
+pub(super) fn convert(records: &mut [Record], scales: &SegmentScales) -> Result<Vec<usize>, usize> {
     let (on_plane, elsewhere) = face_bound_pcurves(records);
     let definitions: Vec<_> = crate::nurbs::toks::definitions(records).collect();
     let blocks = |pcurves: &BTreeSet<usize>| -> BTreeSet<(usize, usize)> {
@@ -23,13 +23,15 @@ pub(super) fn convert(records: &mut [Record], scales: &SegmentScales) -> Result<
     };
     let elsewhere_blocks = blocks(&elsewhere);
     let converted = blocks(&on_plane);
+    let mut shared = BTreeSet::new();
+    for &(owner, _) in converted.intersection(&elsewhere_blocks) {
+        if scale_at(scales, owner) != 10.0 {
+            shared.insert(owner);
+        }
+    }
     let mut pending = converted.difference(&elsewhere_blocks).peekable();
     while let Some(&(owner, marker)) = pending.next() {
-        let segment = scales.partition_point(|(start, _)| *start <= owner);
-        let scale = segment
-            .checked_sub(1)
-            .and_then(|segment| scales.get(segment))
-            .map_or(1.0, |(_, scale)| *scale);
+        let scale = scale_at(scales, owner);
         let record = &mut records[owner];
         let mut tokens = record.tokens.to_vec();
         scale_bs2_block(&mut tokens, marker, scale).ok_or(owner)?;
@@ -37,6 +39,15 @@ pub(super) fn convert(records: &mut [Record], scales: &SegmentScales) -> Result<
             scale_bs2_block(&mut tokens, marker, scale).ok_or(owner)?;
         }
         record.tokens = tokens.into();
+    }
+    for &index in on_plane.intersection(&elsewhere) {
+        if scale_at(scales, index) != 10.0
+            && records
+                .get(index)
+                .is_some_and(|record| record.head() == "pcurve")
+        {
+            shared.insert(index);
+        }
     }
     for &index in on_plane.difference(&elsewhere) {
         let Some(record) = records
@@ -58,11 +69,7 @@ pub(super) fn convert(records: &mut [Record], scales: &SegmentScales) -> Result<
             _ => None,
         };
         if let Some(pair) = pair {
-            let segment = scales.partition_point(|(start, _)| *start <= index);
-            let scale = segment
-                .checked_sub(1)
-                .and_then(|segment| scales.get(segment))
-                .map_or(1.0, |(_, scale)| *scale);
+            let scale = scale_at(scales, index);
             let mut tokens = record.tokens.to_vec();
             for (position, value) in pair {
                 tokens[position] = Token::Double(length_cm(value, scale).ok_or(index)?);
@@ -70,7 +77,15 @@ pub(super) fn convert(records: &mut [Record], scales: &SegmentScales) -> Result<
             record.tokens = tokens.into();
         }
     }
-    Ok(())
+    Ok(shared.into_iter().collect())
+}
+
+fn scale_at(scales: &SegmentScales, owner: usize) -> f64 {
+    let segment = scales.partition_point(|(start, _)| *start <= owner);
+    segment
+        .checked_sub(1)
+        .and_then(|segment| scales.get(segment))
+        .map_or(1.0, |(_, scale)| *scale)
 }
 
 fn record_at(records: &[Record], reference: Option<i64>) -> Option<&Record> {

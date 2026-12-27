@@ -196,6 +196,9 @@ pub struct TextStream {
     /// legacy cache-tail reader because its construction tail had no complete
     /// native grammar.
     pub legacy_cache_tail_records: usize,
+    /// Extended entity-base integers removed from `save_format` streams in
+    /// [`crate::kernel_header::EXTENDED_ACIS_SAVE_FORMATS`].
+    pub removed: crate::sab::ExtendedBaseRemoval,
 }
 
 /// Start of the SAT header after an optional Sun attachment header block.
@@ -705,6 +708,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
     let mut unread = None;
     let mut unread_stream_layout = false;
     let mut legacy_cache_tail_records = 0usize;
+    let mut removed = crate::sab::ExtendedBaseRemoval::default();
     let mut admitted_entities = 0_u64;
     let mut prims: Vec<Prim> = Vec::with_capacity(32);
     let mut tokens: Vec<Token> = Vec::with_capacity(32);
@@ -816,11 +820,13 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
         let head = name.split_once('-').map_or(name.as_str(), |(head, _)| head);
         if type_record(
             ctx,
+            &name,
             head,
             &prims,
             scale,
             header.save_format_version,
             &mut tokens,
+            &mut removed,
         )
         .map_err(|failure| match failure {
             TypedRecordFailure::Resource(error) => StreamFailure::from_operation(error),
@@ -933,13 +939,25 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
         record_segments.push(segment_start..records.len());
         segments::rebase(&mut records, &record_segments).map_err(StreamFailure::from_operation)?;
     }
-    plane_pcurves::convert(&mut records, &segment_scales).map_err(|index| {
-        StreamFailure::NotImplemented(StreamError {
-            format: StreamFormat::Text,
-            offset: records[index].offset,
-            reason: TypeFailure::UnrepresentableLength.reason().to_string(),
-        })
-    })?;
+    let shared_plane_pcurves =
+        plane_pcurves::convert(&mut records, &segment_scales).map_err(|index| {
+            StreamFailure::NotImplemented(StreamError {
+                format: StreamFormat::Text,
+                offset: records[index].offset,
+                reason: TypeFailure::UnrepresentableLength.reason().to_string(),
+            })
+        })?;
+    for index in shared_plane_pcurves {
+        push_diagnostic(
+            &mut framing,
+            StreamDiagnosticKind::Units,
+            records[index].offset,
+            format_args!(
+                "pcurve or pole block is shared between a planar and a non-planar face; \
+                 left unscaled for the planar use"
+            ),
+        );
+    }
     Ok(TextStream {
         header,
         records,
@@ -950,6 +968,7 @@ pub fn parse(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<TextStream, Stream
         framing,
         unread,
         legacy_cache_tail_records,
+        removed,
     })
 }
 
@@ -2189,11 +2208,13 @@ fn head_shapes(head: &str) -> &'static [&'static [Slot]] {
 
 fn type_record(
     ctx: &DecodeContext<'_>,
+    name: &str,
     head: &str,
     prims: &[Prim],
     scale: f64,
     save_format: u32,
     tokens: &mut Vec<Token>,
+    removed: &mut crate::sab::ExtendedBaseRemoval,
 ) -> Result<bool, TypedRecordFailure> {
     if save_format < 700 {
         if let Some(used_legacy) =
@@ -2202,9 +2223,11 @@ fn type_record(
             return Ok(used_legacy);
         }
     }
-    if (1100..10_000).contains(&save_format) {
+    if crate::kernel_header::EXTENDED_ACIS_SAVE_FORMATS.contains(&save_format)
+        && !crate::sab::is_attribute_name(name)
+    {
         if let Some(used_legacy) =
-            legacy::type_extended_record(ctx, head, prims, scale, save_format, tokens)?
+            legacy::type_extended_record(ctx, head, prims, scale, save_format, tokens, removed)?
         {
             return Ok(used_legacy);
         }

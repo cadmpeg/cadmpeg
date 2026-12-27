@@ -473,3 +473,71 @@ End-of-ACIS-data\n";
     })
     .unwrap();
 }
+
+#[test]
+fn extended_base_strip_skips_attribute_records() {
+    let source = "1500 0 1 0\n\
+4 ACIS 4 15.0 9 Synthetic\n\
+10 1e-6 1e-10\n\
+body $-1 -1 -1 $-1 0 $-1 $-1 $-1 #\n\
+rgb_color-st-attrib $-1 -1 99 $-1 $-1 $0 1 0 0 #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+        assert_eq!(parsed.records[1].name, "rgb_color-st-attrib");
+        assert_eq!(
+            parsed.records[1].tokens.get(2),
+            Some(&crate::sab::Token::Long(99))
+        );
+        assert_eq!(parsed.removed.base_integers, 1);
+        assert_eq!(parsed.removed.base_deviations, 0);
+    })
+    .unwrap();
+}
+
+#[test]
+fn extended_base_strip_reports_non_constant_deviations() {
+    let source = "2000 0 1 0\n\
+4 ACIS 4 20.0 9 Synthetic\n\
+10 1e-6 1e-10\n\
+body $-1 0 42 $-1 7 $-1 $-1 $-1 #\n\
+End-of-ACIS-data\n";
+    crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+        assert_eq!(parsed.removed.base_integers, 1);
+        assert_eq!(parsed.removed.body_integers, 1);
+        assert_eq!(parsed.removed.base_deviations, 1);
+        assert_eq!(parsed.removed.body_deviations, 1);
+        assert!(parsed.removed.loss_text().is_some());
+    })
+    .unwrap();
+}
+
+#[test]
+fn revision_skinsur_with_null_pcurve_keeps_present_bounds() {
+    let source = "23200 0 1 0\n\
+4 ACIS 4 23.0 9 Synthetic\n\
+10 1e-6 1e-10\n\
+spline-surface $-1 -1 $-1 forward { skinsur 0 F T F 2 \
+-1 -1 -1 -1 0 straight 0 0 0 1 0 0 F 0 F 10 0 0 0 null_surface 0 @8 null_law null_pcurve \
+-1 -1 -1 -1 1 straight 0 0 5 1 0 0 F 0 F 10 0 0 0 null_surface 0 @8 null_law null_pcurve \
+0 full nubs 1 1 open open none none 2 2 0 1 10 1 0 1 1 1 \
+0 0 0 10 0 0 0 0 5 10 0 5 0.001 0 0 0 0 0 0 } I I I I #\n\
+End-of-ASM-data\n";
+    crate::test_support::with_service_context(source.as_bytes(), |ctx| {
+        let parsed = crate::sat::parse(ctx, source.as_bytes()).unwrap();
+        let table = crate::nurbs::toks::SubtypeTable::from_records(&parsed.records);
+        let decoded = crate::nurbs::proc_surface::procedural_surface_resolving_refs(
+            ctx,
+            &parsed.records[0].tokens,
+            &table,
+        )
+        .expect("skinsur with revision flags and null_pcurve should decode")
+        .unwrap();
+        assert!(matches!(
+            decoded.definition(),
+            crate::nurbs::proc_surface::DecodedProceduralSurfaceDefinition::Ruled { .. }
+        ));
+    })
+    .unwrap();
+}

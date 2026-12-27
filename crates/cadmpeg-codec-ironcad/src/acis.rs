@@ -37,6 +37,7 @@ pub(crate) struct DecodedTextAcis {
     pub(crate) brep: AsmBrep,
     pub(crate) header: KernelHeader,
     pub(crate) terminator: KernelFamily,
+    pub(crate) extensions: Option<String>,
     pub(crate) unread: Option<usize>,
 }
 
@@ -69,6 +70,7 @@ pub(crate) fn decode_text(
         brep,
         header,
         terminator: parsed.terminator,
+        extensions: parsed.removed.loss_text(),
         unread: parsed.unread.map(|span| span.start),
     })
 }
