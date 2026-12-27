@@ -107,6 +107,68 @@ pub(super) fn scan_browser_node_records(
     browser_node_records_from_frames(bytes, &frames)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BrowserNodePayload {
+    pub(crate) guid: String,
+    pub(crate) hidden: bool,
+    pub(crate) hidden_offset: usize,
+    pub(crate) entity_suffix: u64,
+    pub(crate) creating_scope: Option<u64>,
+    pub(crate) end_offset: usize,
+}
+
+/// Parses a Fusion browser-node payload starting at its LP-UTF16 GUID offset
+/// `guid_at`: 36-unit hyphenated GUID, `[hidden @ (0 | 1), flag2 @ (0 | 1)]`,
+/// local body-entity reference, and optional local creating-scope reference.
+/// Files that cadmpeg 0.7.17 and older wrote end the body-entity reference
+/// after its target.
+pub(crate) fn parse_browser_node_from_guid(
+    bytes: &[u8],
+    guid_at: usize,
+) -> Option<BrowserNodePayload> {
+    let (guid, after_guid) = lp_utf16_bounded(bytes, guid_at, GUID_LEN..=GUID_LEN)?;
+    if !is_guid_prefix(&guid) {
+        return None;
+    }
+    let mut cursor = after_guid.checked_add(2)?;
+    let &[hidden @ (0 | 1), 0 | 1] = bytes.get(after_guid..cursor)? else {
+        return None;
+    };
+    let entity_suffix = if let Some(reference) = take_reference(bytes, &mut cursor) {
+        reference.into_local()?.0
+    } else {
+        let target = View::u64_le_at(bytes, cursor + 1).filter(|_| bytes[cursor] == 1)?;
+        cursor += 9;
+        target
+    };
+    let mut end_offset = cursor;
+    let creating_scope = take_reference(bytes, &mut cursor)
+        .and_then(cadmpeg_f3d_native::bytes::Reference::into_local)
+        .map(|(scope, _)| {
+            end_offset = cursor;
+            scope
+        });
+    Some(BrowserNodePayload {
+        guid,
+        hidden: hidden == 1,
+        hidden_offset: after_guid,
+        entity_suffix,
+        creating_scope,
+        end_offset,
+    })
+}
+
+/// Parses a framed Fusion browser-node primary record payload, verifying the
+/// ten-zero prefix before offset 21 and decoding the GUID, flags, and local
+/// references through [`parse_browser_node_from_guid`].
+pub(crate) fn parse_browser_node_payload(record: &[u8]) -> Option<BrowserNodePayload> {
+    use crate::layout::combine_body_node_prefix as node_prefix;
+    if record.get(node_prefix::ZERO_RUN_10..node_prefix::GUID_CODE_UNIT_COUNT) != Some(&[0; 10]) {
+        return None;
+    }
+    parse_browser_node_from_guid(record, node_prefix::GUID_CODE_UNIT_COUNT)
+}
+
 fn browser_node_records_from_frames(
     bytes: &[u8],
     frames: &[TypedPrimaryFrame<'_>],
@@ -142,34 +204,24 @@ fn browser_node_records_from_frames(
                 frame.entity_id
             )));
         }
-        let Some((guid, after_guid)) = browser_node_guid(record).filter(|(guid, after)| {
-            is_guid_prefix(guid)
-                && after
-                    .checked_add(11)
-                    .is_some_and(|record_end| record_end <= record.len())
-                && record.get(*after + 1..*after + 3) == Some(&[0x01, 0x01])
-        }) else {
+        let Some(payload) = parse_browser_node_payload(record) else {
+            if let Some((guid, after_guid)) = browser_node_guid(record) {
+                if is_guid_prefix(&guid) && record.get(after_guid).is_some_and(|&flag| flag > 1) {
+                    return Err(crate::design::text::malformed_design(format_args!(
+                        "F3D Design browser-node entity {} has an invalid hidden flag",
+                        frame.entity_id
+                    )));
+                }
+            }
             continue;
         };
-        let hidden @ (0 | 1) = record.get(after_guid).copied().ok_or_else(|| {
-            CodecError::Malformed("F3D Design browser-node flag is truncated".into())
-        })?
-        else {
-            return Err(crate::design::text::malformed_design(format_args!(
-                "F3D Design browser-node entity {} has an invalid hidden flag",
-                frame.entity_id
-            )));
-        };
-        let entity_suffix = View::u64_le_at(record, after_guid + 3).ok_or_else(|| {
-            CodecError::Malformed("F3D Design browser-node suffix is truncated".into())
-        })?;
 
         out.push(BrowserNodeRecord {
             record_index,
-            guid,
-            entity_suffix,
-            hidden_offset: u64_from_index(frame.start + after_guid),
-            hidden: hidden == 1,
+            guid: payload.guid,
+            entity_suffix: payload.entity_suffix,
+            hidden_offset: u64_from_index(frame.start + payload.hidden_offset),
+            hidden: payload.hidden,
         });
     }
     Ok(out)
@@ -965,7 +1017,28 @@ fn find_all<'a>(
     needle: &'a [u8],
 ) -> impl Iterator<Item = usize> + 'a {
     let range = bytes.get(start..end).unwrap_or_default();
-    memchr::memmem::find_iter(range, needle).map(move |offset| start + offset)
+    let (pivot, anchor, tail) = if needle.is_empty() {
+        (0, 0, 0)
+    } else {
+        let pivot = needle.iter().position(|&b| b != 0).unwrap_or(0);
+        (pivot, needle[pivot], needle.len() - 1 - pivot)
+    };
+    let mut pos = 0_usize;
+    std::iter::from_fn(move || {
+        if needle.is_empty() {
+            return None;
+        }
+        while pos + needle.len() <= range.len() {
+            let rel = memchr::memchr(anchor, &range[pos + pivot..range.len() - tail])?;
+            let at = pos + rel;
+            if &range[at..at + needle.len()] == needle {
+                pos = at + needle.len();
+                return Some(start + at);
+            }
+            pos = at + 1;
+        }
+        None
+    })
 }
 
 fn skip_zeros(bytes: &[u8], start: usize, end: usize) -> Option<usize> {
@@ -1207,6 +1280,7 @@ mod tests {
         lp_utf16(bytes, guid);
         bytes.extend_from_slice(&tail);
         bytes.extend_from_slice(&entity_suffix.to_le_bytes());
+        bytes.extend_from_slice(&[0, 0]);
     }
 
     #[test]
@@ -1490,5 +1564,45 @@ mod tests {
         assert_eq!(presentations.len(), 1);
         assert_eq!(presentations[0].material, None);
         assert_eq!(presentations[0].name, None);
+    }
+
+    #[test]
+    fn a_browser_node_whose_body_reference_ends_after_its_target_is_read() {
+        const GUID: &str = "11111111-2222-8333-A444-555555555555";
+        let mut bytes = Vec::new();
+        lp_ascii(&mut bytes, "256");
+        bytes.extend_from_slice(&43u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 10]);
+        lp_utf16(&mut bytes, GUID);
+        bytes.extend_from_slice(&[1, 1, 1]);
+        bytes.extend_from_slice(&42u64.to_le_bytes());
+        let meta = meta_of(
+            vec![browser_node_type(BROWSER_NODE_TYPE_VERSION, vec![43])],
+            vec![primary_record(43, 0)],
+        );
+        let nodes = super::browser_node_records(&bytes, &meta).expect("valid browser node");
+        assert_eq!(nodes.len(), 1);
+        assert!(nodes[0].hidden);
+        assert_eq!(nodes[0].entity_suffix, 42);
+    }
+
+    #[test]
+    fn browser_node_accepts_zero_second_flag_byte() {
+        const GUID: &str = "11111111-2222-8333-A444-555555555555";
+        let mut bytes = Vec::new();
+        lp_ascii(&mut bytes, "256");
+        bytes.extend_from_slice(&43u32.to_le_bytes());
+        bytes.extend_from_slice(&[0; 10]);
+        lp_utf16(&mut bytes, GUID);
+        bytes.extend_from_slice(&[1, 0]);
+        push_reference_u64(&mut bytes, 42);
+        let meta = meta_of(
+            vec![browser_node_type(BROWSER_NODE_TYPE_VERSION, vec![43])],
+            vec![primary_record(43, 0)],
+        );
+        let nodes = super::browser_node_records(&bytes, &meta).expect("valid browser node");
+        assert_eq!(nodes.len(), 1);
+        assert!(nodes[0].hidden);
+        assert_eq!(nodes[0].entity_suffix, 42);
     }
 }

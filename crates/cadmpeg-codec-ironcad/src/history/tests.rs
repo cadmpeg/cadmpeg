@@ -539,3 +539,73 @@ fn a_linked_shape_is_the_sweep_that_it_repeats_at_its_own_place() {
     assert!(native(vec![boxed(1, block(), -25.0), linked(-25.0, 3)]));
     assert!(native(vec![boxed(5, Shape::Part, -25.0), linked(-25.0, 5)]));
 }
+
+#[test]
+fn a_linked_cut_at_index_zero_is_dropped() {
+    let mut cut = block();
+    if let Shape::Sweep {
+        swept: Some(swept), ..
+    } = &mut cut
+    {
+        swept.removes = true;
+    }
+    let linked = FeatureObject {
+        source: Some(1),
+        ..boxed(2, Shape::Other, -25.0)
+    };
+    let (ir, held) = history(vec![linked, boxed(1, cut, -25.0)]);
+    assert_eq!(held, None);
+    assert!(matches!(operation(&ir, 0), FeatureOperation::Native { .. }));
+}
+
+#[test]
+fn a_reflected_placement_keeps_the_sketch_frame_right_handed() {
+    let reflect_x = Transform::affine([
+        [-1.0, 0.0, 0.0, 25.0],
+        [0.0, 1.0, 0.0, -20.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .unwrap();
+    let mirrored_shape = FeatureObject {
+        placement: Some(reflect_x),
+        ..boxed(1, block(), 0.0)
+    };
+    let blend = boxed(
+        6,
+        Shape::EdgeTreatment {
+            kind: Some(3),
+            sizes: [None; 2],
+        },
+        0.0,
+    );
+    let (ir, _) = history(vec![mirrored_shape, blend]);
+    let FeatureOperation::Extrude(_) = operation(&ir, 0) else {
+        panic!("a reflected sweep is still an extrude");
+    };
+    let [sketch] = &ir.design.sketches[..] else {
+        panic!("one sketch");
+    };
+    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("placed sketch plane");
+    };
+    let frame = plane.resolved.as_ref().expect("resolved frame");
+    assert!(
+        frame.to_transform().is_proper_rigid(),
+        "sketch frame must be right-handed"
+    );
+    let x_max = ir
+        .design
+        .sketch_entities
+        .iter()
+        .filter_map(|entity| match &entity.definition {
+            EntityDefinition::Free(PlanarCurve::Line { start, end }) => {
+                Some(start.get().u.max(end.get().u))
+            }
+            _ => None,
+        })
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        x_max <= 0.0,
+        "mirrored sketch should live at negative u, got max u = {x_max}"
+    );
+}

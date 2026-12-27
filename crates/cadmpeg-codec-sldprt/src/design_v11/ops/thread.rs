@@ -13,12 +13,14 @@ use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use super::super::read::selections::Stored;
 use super::hole::UNREAD_THREAD;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::carchive::reader::{WalkedThread, WalkedThreadEnd};
+use crate::resolved_features::helix::axial_sweep;
 
 const DIAMETER: &str = "D6";
 const PITCH: &str = "D7";
@@ -131,40 +133,44 @@ fn solid_hand(reader: &Reader<'_>, walked: &WalkedThread) -> Option<Hand> {
 }
 
 fn surface_hand(surface: &NurbsSurface, axis: (Point3, Vector3)) -> Option<Hand> {
-    let (u, v) = (surface.u_count(), surface.v_count());
-    let poles = if v >= u {
-        (0..v)
-            .filter_map(|v| surface.pole(0, v))
-            .collect::<Vec<_>>()
-    } else {
-        (0..u).filter_map(|u| surface.pole(u, 0)).collect()
+    let (u_count, v_count) = (surface.u_count(), surface.v_count());
+    let direction_hand = |along_v: bool| {
+        let (across, along) = if along_v {
+            (u_count, v_count)
+        } else {
+            (v_count, u_count)
+        };
+        let mut agreed: Option<Hand> = None;
+        for at in 0..across {
+            let poles = (0..along)
+                .map(|step| {
+                    if along_v {
+                        surface.pole(at, step)
+                    } else {
+                        surface.pole(step, at)
+                    }
+                    .map(FinitePoint3::get)
+                })
+                .collect::<Option<Vec<_>>>()?;
+            let Some(hand) = helix_hand(&poles, axis) else {
+                continue;
+            };
+            if agreed.is_some_and(|prior| prior != hand) {
+                return None;
+            }
+            agreed = Some(hand);
+        }
+        agreed
     };
-    let poles = poles.iter().map(|pole| pole.get()).collect::<Vec<_>>();
-    helix_hand(&poles, axis)
+    match (direction_hand(true), direction_hand(false)) {
+        (Some(hand), None) | (None, Some(hand)) => Some(hand),
+        _ => None,
+    }
 }
 
 fn helix_hand(points: &[Point3], (origin, along): (Point3, Vector3)) -> Option<Hand> {
-    let radial = |point: &Point3| {
-        let from = Vector3::new(point.x - origin.x, point.y - origin.y, point.z - origin.z);
-        let height = from.dot(along);
-        let radial = Vector3::new(
-            from.x - along.x * height,
-            from.y - along.y * height,
-            from.z - along.z * height,
-        );
-        (radial, height)
-    };
-    let mut turn = 0.0;
-    for pair in points.windows(2) {
-        let [first, second] = pair else { continue };
-        let ((from, _), (to, _)) = (radial(first), radial(second));
-        let step = along.dot(from.cross(to)).atan2(from.dot(to));
-        if step.abs() >= PI * 0.99 {
-            return None;
-        }
-        turn += step;
-    }
-    let advance = radial(points.last()?).1 - radial(points.first()?).1;
+    let axis = UnitVector3::normalized(along)?;
+    let (turn, advance) = axial_sweep(points, origin, axis, PI * 0.99)?;
     if turn.abs() < TAU || advance == 0.0 {
         return None;
     }
@@ -197,9 +203,10 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use cadmpeg_ir::design::options::Hand;
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::math::{Point3, Vector3};
 
-    use super::helix_hand;
+    use super::{helix_hand, surface_hand};
 
     fn helix(turns: f64, rise: f64) -> Vec<Point3> {
         (0_u8..=100)
@@ -212,6 +219,14 @@ mod tests {
             .collect()
     }
 
+    fn degree_one_axis(count: usize) -> NurbsSurfaceAxis {
+        let last = cadmpeg_core::convert::f64_from_index(count - 1).expect("small index");
+        let inner =
+            (0..count).map(|k| cadmpeg_core::convert::f64_from_index(k).expect("small index"));
+        let knots: Vec<f64> = std::iter::once(0.0).chain(inner).chain([last]).collect();
+        NurbsSurfaceAxis::new(1, knots, false)
+    }
+
     #[test]
     fn the_sense_of_the_turn_along_the_axis_is_the_hand() {
         let up = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
@@ -220,5 +235,83 @@ mod tests {
             assert_eq!(helix_hand(&helix(3.0, 1.0), axis), Some(Hand::Right));
             assert_eq!(helix_hand(&helix(3.0, -1.0), axis), Some(Hand::Left));
         }
+    }
+
+    #[test]
+    fn helix_hand_normalizes_non_unit_axis_and_rejects_zero_axis() {
+        let scaled_up = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 2.0));
+        let scaled_down = (Point3::new(0.0, 0.0, 9.0), Vector3::new(0.0, 0.0, -2.0));
+        for axis in [scaled_up, scaled_down] {
+            assert_eq!(helix_hand(&helix(3.0, 1.0), axis), Some(Hand::Right));
+            assert_eq!(helix_hand(&helix(3.0, -1.0), axis), Some(Hand::Left));
+        }
+        let zero = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 0.0));
+        assert_eq!(helix_hand(&helix(3.0, 1.0), zero), None);
+    }
+
+    #[test]
+    fn surface_hand_handles_more_profile_poles_and_on_axis_border() {
+        let axis = (Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0));
+        // Short-turn helix: 10 poles along 1.5 turns, 14 poles across the profile.
+        let helix_steps = 10_usize;
+        let profile_steps = 14_usize;
+        let make_row = |radius: f64, z_offset: f64| -> Vec<Point3> {
+            (0..helix_steps)
+                .map(|step| {
+                    let turn = 1.5 * f64::from(u32::try_from(step).unwrap())
+                        / f64::from(u32::try_from(helix_steps - 1).unwrap());
+                    let angle = turn * std::f64::consts::TAU;
+                    Point3::new(
+                        radius * angle.cos(),
+                        radius * angle.sin(),
+                        2.0 * turn + z_offset,
+                    )
+                })
+                .collect()
+        };
+        // Case 1: more profile poles than axial poles (both u-along and v-along).
+        let rows: Vec<Vec<Point3>> = (0..profile_steps)
+            .map(|p| make_row(4.0 + f64::from(u32::try_from(p).unwrap()) * 0.1, 0.0))
+            .collect();
+        let surf_v = NurbsSurface::from_lanes(
+            degree_one_axis(profile_steps),
+            degree_one_axis(helix_steps),
+            NurbsSurfaceLanes::new(rows.clone(), None),
+            false,
+        )
+        .unwrap();
+        assert_eq!(surface_hand(&surf_v, axis), Some(Hand::Right));
+
+        let cols: Vec<Vec<Point3>> = (0..helix_steps)
+            .map(|h| (0..profile_steps).map(|p| rows[p][h]).collect())
+            .collect();
+        let surf_u = NurbsSurface::from_lanes(
+            degree_one_axis(helix_steps),
+            degree_one_axis(profile_steps),
+            NurbsSurfaceLanes::new(cols, None),
+            false,
+        )
+        .unwrap();
+        assert_eq!(surface_hand(&surf_u, axis), Some(Hand::Right));
+
+        // Case 2: boundary-0 pole row lies on the axis (radius 0), while interior rows are helical.
+        let axis_border_rows: Vec<Vec<Point3>> = (0..4_usize)
+            .map(|p| {
+                let r = if p == 0 {
+                    0.0
+                } else {
+                    3.0 + f64::from(u32::try_from(p).unwrap())
+                };
+                make_row(r, 0.0)
+            })
+            .collect();
+        let surf_border = NurbsSurface::from_lanes(
+            degree_one_axis(4),
+            degree_one_axis(helix_steps),
+            NurbsSurfaceLanes::new(axis_border_rows, None),
+            false,
+        )
+        .unwrap();
+        assert_eq!(surface_hand(&surf_border, axis), Some(Hand::Right));
     }
 }
