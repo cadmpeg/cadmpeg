@@ -95,6 +95,16 @@ impl<'a> StreamTypes<'a> {
 }
 
 #[cfg(test)]
+impl<'a> StreamTypes<'a> {
+    pub(crate) fn insert(&mut self, key: u64, value: (&'a str, u32)) -> Option<(&'a str, u32)> {
+        match self {
+            Self::Owned(map) => map.insert(key, value),
+            Self::Cached { .. } => panic!("cached StreamTypes take no new entity"),
+        }
+    }
+}
+
+#[cfg(test)]
 impl<'a> std::ops::Index<&u64> for StreamTypes<'a> {
     type Output = (&'a str, u32);
 
