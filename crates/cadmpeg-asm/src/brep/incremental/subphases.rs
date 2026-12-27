@@ -68,13 +68,14 @@ use crate::brep::topology::intcurve_recovery::{
     RecoveredCurve,
 };
 use crate::brep::{
-    count_kind, ApproximatedProceduralCurveEdge, AsmBrep, Carriers, FastMap, ProceduralCurveSource,
-    Stats, UnboundedFace, UndecodedProceduralCurveEdge,
+    count_kind, ApproximatedProceduralCurveEdge, AsmBrep, Carriers, ProceduralCurveSource, Stats,
+    UnboundedFace, UndecodedProceduralCurveEdge,
 };
+use crate::fast_hash::FastMap;
 use crate::nurbs;
-use crate::nurbs::reader::{millimetres, LEN_TO_MM};
 use crate::nurbs::toks::SubtypeTable;
 use crate::sab::{Record, Token};
+use crate::units::{millimetres, LEN_TO_MM};
 
 // ---------------------------------------------------------------------------
 // Subphase 1: Point, Vertex, Surface, RawPcurve

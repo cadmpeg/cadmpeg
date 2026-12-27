@@ -50,10 +50,10 @@ use crate::brep::dense::{
 use crate::brep::geometry::{coedge_pcurve_ref, collect_carrier, vertex_point_ref};
 use crate::brep::records::BodyNativeKey;
 use crate::brep::{
-    decode_graph_with_workers, ApproximatedProceduralCurveEdge, AsmBrep, ChainOrder, FastMap,
-    FastSet, LocalAsmBrep, Purpose, ScopedAsmBrep, Stats, UnboundedFace,
-    UndecodedProceduralCurveEdge,
+    decode_graph_with_workers, ApproximatedProceduralCurveEdge, AsmBrep, ChainOrder, LocalAsmBrep,
+    Purpose, ScopedAsmBrep, Stats, UnboundedFace, UndecodedProceduralCurveEdge,
 };
+use crate::fast_hash::{FastMap, FastSet};
 use crate::ids::{BrepIdScope, IdFormat};
 use crate::kernel_header::KernelHeader;
 use crate::nurbs::toks::{ReferenceReach, SubtypeTable};

@@ -2,8 +2,8 @@
 
 use super::{metadata_table, parse_test_extensions, parse_test_metadata};
 use crate::chunks::ArchiveVersion;
+use crate::class_wrapper::ClassUserdata;
 use crate::loss::Diagnostics;
-use crate::objects::ClassUserdata;
 use crate::settings;
 use crate::test_support::test_dump::anonymous_chunk;
 use crate::wire::Uuid;
@@ -165,8 +165,8 @@ fn duplicate_singleton_settings_use_the_later_valid_record_and_report_it() {
         0x1000_0015,
         0,
         vec![
-            crate::container::Record::short(0xa000_0038, 0..0, 3),
-            crate::container::Record::short(0xa000_0038, 0..0, 7),
+            crate::records::Record::short(0xa000_0038, 0..0, 3),
+            crate::records::Record::short(0xa000_0038, 0..0, 7),
         ],
     );
     let mut warnings = Diagnostics::new();

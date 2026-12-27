@@ -284,13 +284,13 @@ pub(super) fn transfer_part_product(
     let label = model_name.to_owned();
     let part_number = model_name.to_owned();
     let mut definition = ProductDefinition::root(product_ref, ExternalDocument::default());
-    definition.kind = Some(
-        if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
-            ProductDefinitionKind::Assembly
-        } else {
-            ProductDefinitionKind::Part
-        },
-    );
+    definition.kind = if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
+        Some(ProductDefinitionKind::Assembly)
+    } else if crate::drawing::declares_drawing(&scan.framing.version_line) {
+        None
+    } else {
+        Some(ProductDefinitionKind::Part)
+    };
     definition.source_name = Some(source_name);
     definition.label = Some(label);
     definition.part_number = Some(part_number);

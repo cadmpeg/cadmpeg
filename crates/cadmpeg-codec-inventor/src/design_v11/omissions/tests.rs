@@ -10,6 +10,7 @@ use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::{EvaluationId, FeatureId};
+use cadmpeg_ir::design::refs::{Evaluated, Member};
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::topology::Body;
 use cadmpeg_test_support::ids::mint;

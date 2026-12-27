@@ -23,6 +23,9 @@ pub fn check_ir_canonical_roundtrip(
 }
 
 #[cfg(test)]
+mod seed_reach;
+
+#[cfg(test)]
 mod tests {
     use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
 

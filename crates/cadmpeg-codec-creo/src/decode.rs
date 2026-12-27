@@ -23,6 +23,7 @@ mod assembly;
 mod build;
 mod coverage;
 mod curve_expressions;
+mod drawing;
 mod expanded;
 mod feature_history;
 mod feature_record;
@@ -104,13 +105,15 @@ pub(crate) fn decode(
             .principal_unit
             .and_then(crate::legacy::PrincipalUnitSystem::length_unit)
             .map(cadmpeg_ir::design::units::UnitSystem::new);
-        definition.kind.get_or_insert(
-            if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
-                cadmpeg_ir::products::ProductDefinitionKind::Assembly
-            } else {
-                cadmpeg_ir::products::ProductDefinitionKind::Part
-            },
-        );
+        if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
+            definition
+                .kind
+                .get_or_insert(cadmpeg_ir::products::ProductDefinitionKind::Assembly);
+        } else if !crate::drawing::declares_drawing(&scan.framing.version_line) {
+            definition
+                .kind
+                .get_or_insert(cadmpeg_ir::products::ProductDefinitionKind::Part);
+        }
         let (general_tolerance, unstated) = crate::general_tolerance::state(
             scan.framing.general_tolerance.as_ref(),
             scan.framing

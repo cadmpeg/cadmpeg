@@ -4,7 +4,8 @@
 
 mod projection;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use cadmpeg_core::container::ContainerRole;
@@ -253,12 +254,12 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
     if derivations.is_empty() {
         return Ok(None);
     }
-    let headers_by_key: HashMap<(&str, u32), &DesignRecordHeader> = inputs
+    let headers_by_key: FastMap<(&str, u32), &DesignRecordHeader> = inputs
         .headers
         .iter()
         .filter_map(|header| Some(((native_stream(&header.id)?, header.record_index), header)))
         .collect();
-    let scopes_by_key: HashMap<(&str, u32), &DesignParameterScope> = inputs
+    let scopes_by_key: FastMap<(&str, u32), &DesignParameterScope> = inputs
         .scopes
         .iter()
         .filter_map(|scope| Some(((native_stream(&scope.id)?, scope.record_index), scope)))
@@ -272,7 +273,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         inputs.scope_histories,
     );
     let results = ResultRecords::new(inputs);
-    let mut recipes_by_stream: HashMap<&str, Vec<&ConstructionRecipe>> = HashMap::new();
+    let mut recipes_by_stream: FastMap<&str, Vec<&ConstructionRecipe>> = FastMap::default();
     for recipe in inputs.recipes {
         if let Some(stream) = native_stream(&recipe.id) {
             recipes_by_stream.entry(stream).or_default().push(recipe);
@@ -282,7 +283,8 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         list.sort_by_key(|recipe| recipe.byte_offset);
     }
 
-    let mut results_by_record: HashMap<(&str, u32), Option<ResultGeometry<'_>>> = HashMap::new();
+    let mut results_by_record: FastMap<(&str, u32), Option<ResultGeometry<'_>>> =
+        FastMap::default();
     let mut store_result = |id, record, geometry| {
         if let Some(stream) = native_stream(id) {
             cadmpeg_core::decode::insert_unique_with(
@@ -316,7 +318,8 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         Some((SketchAxes::of(placement, foot_origin), results))
     };
 
-    let mut points_by_owner_pid: HashMap<(&str, u32, u64), Option<&SketchPoint>> = HashMap::new();
+    let mut points_by_owner_pid: FastMap<(&str, u32, u64), Option<&SketchPoint>> =
+        FastMap::default();
     for point in inputs.sketch_points {
         let (Some(stream), Some(owner), Some(pid)) = (
             native_stream(&point.id),
@@ -327,10 +330,10 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         };
         cadmpeg_core::decode::insert_unique(&mut points_by_owner_pid, (stream, owner, pid), point);
     }
-    let mut curves_by_owner_id: HashMap<(&str, u32, u64, u64), Option<&SketchCurveIdentity>> =
-        HashMap::new();
-    let mut curves_by_owner_record: HashMap<(&str, u32, u32), Option<&SketchCurveIdentity>> =
-        HashMap::new();
+    let mut curves_by_owner_id: FastMap<(&str, u32, u64, u64), Option<&SketchCurveIdentity>> =
+        FastMap::default();
+    let mut curves_by_owner_record: FastMap<(&str, u32, u32), Option<&SketchCurveIdentity>> =
+        FastMap::default();
     for curve in inputs.sketch_curves {
         let (Some(stream), Some(owner)) = (native_stream(&curve.id), curve.owner_reference) else {
             continue;
@@ -347,10 +350,10 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
         );
     }
 
-    let mut offsets_cache: HashMap<&str, Option<Arc<IndexedRecordOffsets>>> = HashMap::new();
-    let mut primary_by_key_cache: HashMap<&str, HashMap<u32, String>> = HashMap::new();
-    let mut meta_types_cache: HashMap<&str, Option<Vec<(String, u32)>>> = HashMap::new();
-    let mut body_nodes_cache: HashMap<&str, HashMap<u64, SelectionNodes>> = HashMap::new();
+    let mut offsets_cache: FastMap<&str, Option<Arc<IndexedRecordOffsets>>> = FastMap::default();
+    let mut primary_by_key_cache: FastMap<&str, FastMap<u32, String>> = FastMap::default();
+    let mut meta_types_cache: FastMap<&str, Option<Vec<(String, u32)>>> = FastMap::default();
+    let mut body_nodes_cache: FastMap<&str, HashMap<u64, SelectionNodes>> = FastMap::default();
     let mut jobs: Vec<PreparedDerivationJob<'r>> = Vec::new();
 
     for (derivation_index, derivation) in derivations.iter_mut().enumerate() {
@@ -405,7 +408,7 @@ pub(super) fn prepare_sketch_derivation_sources<'r>(
             continue;
         };
         if !primary_by_key_cache.contains_key(stream) {
-            let mut by_id = HashMap::new();
+            let mut by_id = FastMap::default();
             if let Ok(Some(meta)) = metadata_for_bulk_stream(scan, &entry.name) {
                 if let Ok(frames) = scan_unambiguous_design_primary_frames(scan, &entry.name, &meta)
                 {
@@ -727,7 +730,7 @@ pub(super) fn finish_sketch_derivation_sources(
         .iter()
         .position(|outcome| matches!(outcome, Some(Err(_))));
 
-    let mut sibling_outcomes: HashMap<usize, Vec<(usize, EvalOutcome)>> = HashMap::new();
+    let mut sibling_outcomes: FastMap<usize, Vec<(usize, EvalOutcome)>> = FastMap::default();
     if histories.len() > 1 {
         let sibling_requests: Vec<(usize, usize, (usize, usize))> = jobs
             .iter()
@@ -1270,9 +1273,9 @@ struct DirectSelectionContext<'a> {
     meta_types: &'a [(String, u32)],
     stream: &'a str,
     source_ordinals: &'a HashMap<(&'a str, u32), u64>,
-    points_by_owner_pid: &'a HashMap<(&'a str, u32, u64), Option<&'a SketchPoint>>,
-    curves_by_owner_id: &'a HashMap<(&'a str, u32, u64, u64), Option<&'a SketchCurveIdentity>>,
-    curves_by_owner_record: &'a HashMap<(&'a str, u32, u32), Option<&'a SketchCurveIdentity>>,
+    points_by_owner_pid: &'a FastMap<(&'a str, u32, u64), Option<&'a SketchPoint>>,
+    curves_by_owner_id: &'a FastMap<(&'a str, u32, u64, u64), Option<&'a SketchCurveIdentity>>,
+    curves_by_owner_record: &'a FastMap<(&'a str, u32, u32), Option<&'a SketchCurveIdentity>>,
 }
 
 fn resolve_direct_selection_member(
@@ -1567,7 +1570,7 @@ fn preceding_sibling_states(
     primary: Option<usize>,
 ) -> (Vec<StateIndex>, bool) {
     let mut known = true;
-    let mut seen_histories = primary.into_iter().collect::<HashSet<_>>();
+    let mut seen_histories = primary.into_iter().collect::<FastSet<_>>();
     let mut out = Vec::new();
     for feature in preceding.iter().rev() {
         if !feature
@@ -1622,8 +1625,8 @@ fn placed_results(
 fn compact_aux_occurrence_records<'a>(
     ctx: AuxLocatorContext<'a>,
     auxiliary_records: &[cadmpeg_f3d_native::records::identity::Located<u32>],
-    offsets_cache: &mut HashMap<&'a str, Option<Arc<IndexedRecordOffsets>>>,
-    meta_types_cache: &mut HashMap<&'a str, Option<Vec<(String, u32)>>>,
+    offsets_cache: &mut FastMap<&'a str, Option<Arc<IndexedRecordOffsets>>>,
+    meta_types_cache: &mut FastMap<&'a str, Option<Vec<(String, u32)>>>,
 ) -> Option<OccurrenceLocators> {
     if auxiliary_records.is_empty() {
         return Some(OccurrenceLocators {

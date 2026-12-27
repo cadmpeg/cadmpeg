@@ -474,7 +474,14 @@ fn extrude(
             lengths_along_normal: None,
         },
     });
-    let draft = profile_plane_draft(origin, extent, &output);
+    let span = match extrude_span(extent) {
+        Ok(span) => Some(span),
+        Err(reason) => {
+            reasons.push(format!("extent: {reason}"));
+            None
+        }
+    };
+    let draft = profile_plane_draft(span.as_ref(), origin, extent, &output);
     let origin = Some(match origin {
         ExtrudeOrigin::ProfilePlane => new::ExtrudeOrigin::ProfilePlane,
         ExtrudeOrigin::Plane(target) => new::ExtrudeOrigin::Plane(plane_of(target)?),
@@ -485,13 +492,6 @@ fn extrude(
     if extrusion_termination_unread(extent) {
         reasons.push("extent: the extrusion termination is unread".to_owned());
     }
-    let span = match extrude_span(extent) {
-        Ok(span) => Some(span),
-        Err(reason) => {
-            reasons.push(format!("extent: {reason}"));
-            None
-        }
-    };
     let profile = match selections::state_profile(Some(profile), sketches) {
         Ok(profile) => profile,
         Err(reason) => {
@@ -512,6 +512,7 @@ fn extrude(
 }
 
 fn profile_plane_draft(
+    span: Option<&Span<Length>>,
     origin: &ExtrudeOrigin,
     extent: &Extent,
     output: &SolidOutput,
@@ -529,11 +530,14 @@ fn profile_plane_draft(
         return None;
     }
     let angle = Angle::new(-side.draft?.get())?;
-    Some(new::ExtrudeDraft {
-        end: Some(Dimension::Literal(angle)),
-        neutral: Some(new::DraftNeutral::Origin),
-        ..new::ExtrudeDraft::new()
-    })
+    new::ExtrudeDraft::for_span(
+        span,
+        Some(Dimension::Literal(angle)),
+        None,
+        false,
+        Some(new::DraftNeutral::Origin),
+        None,
+    )
 }
 
 fn drafted(extent: &Extent) -> bool {
@@ -552,7 +556,7 @@ fn extrude_span(extent: &Extent) -> Projected<Span<Length>> {
         ),
         Extent::Symmetric(side) => match termination(&side.termination)? {
             Limit::Amount(amount) => Span::symmetric(amount, SymmetricMeasure::Total),
-            Limit::ThroughAll => Span::between(Limit::ThroughAll, Limit::ThroughAll),
+            Limit::ThroughAll => Span::each_side(Limit::ThroughAll),
             _ => return Err("the symmetric termination has no symmetric v11 limit"),
         },
     })

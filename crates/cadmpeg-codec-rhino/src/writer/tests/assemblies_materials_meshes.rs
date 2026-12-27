@@ -269,6 +269,38 @@ fn single_level_assembly_round_trips_across_v8_and_v5() {
 }
 
 #[test]
+fn a_definition_with_a_blank_source_name_is_written_with_its_label() {
+    let part_id = ProductDefinitionId::mint("cadir:model:product#part").expect("id");
+    let mut part = empty_definition(part_id.clone(), "   ");
+    part.label = Some("Bolt".to_owned());
+    let occurrence = OccurrenceId::mint("cadir:model:occurrence#part").expect("id");
+    let mut root = ProductDefinition::root(
+        ProductDefinitionId::mint("cadir:model:product#root").expect("id"),
+        ExternalDocument::default(),
+    );
+    root.occurrences = vec![occurrence.clone()];
+    let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
+    clear_face_names(&mut ir);
+    part.bodies = vec![ir.geometry.bodies[0].id.clone()];
+    ir.model.product_definitions = vec![part, root];
+    ir.model.occurrences = vec![Occurrence::new(
+        occurrence,
+        part_id,
+        Some(Transform::identity()),
+    )];
+    ir.finalize();
+
+    let (decoded, _) = encode_and_decode(&ir, RhinoArchiveVersion::V8);
+    let rhino = decoded.ir().native.namespace_any("rhino").expect("rhino");
+    let definitions = &rhino.arenas()["product_definitions"];
+    let names = definitions.iter().map(|record| {
+        let fields = record.fields().expect("definition fields");
+        fields["name"].as_str().expect("name").to_owned()
+    });
+    assert_eq!(names.collect::<Vec<_>>(), ["Bolt"]);
+}
+
+#[test]
 fn nested_assembly_with_definition_appearance_round_trips() {
     for version in [RhinoArchiveVersion::V8, RhinoArchiveVersion::V5] {
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube");
