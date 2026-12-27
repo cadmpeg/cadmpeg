@@ -142,10 +142,10 @@ fn an_axis_selection_names_the_work_axis_that_its_identity_references() {
             .entities([entity(111, 458, None)]);
         let meta_stream = "f3d:Design/MetaStream.dat";
         document.records.design_types = origin_design_types(meta_stream, 40);
-        document.records.design_types.extend([
-            component_row(meta_stream, [1]),
-            axis_row(meta_stream, 458),
-        ]);
+        document
+            .records
+            .design_types
+            .extend([component_row(meta_stream, [1]), axis_row(meta_stream, 458)]);
         for elsewhere in [false, true] {
             let scope = &mut document.records.design_parameter_scopes[0];
             scope.swept_selection.as_mut().unwrap().axis_stored = elsewhere;
