@@ -91,6 +91,7 @@ fn relation(bytes: &mut Vec<u8>, insert: u32, flags: [u8; 2]) {
     reference(bytes, insert + 3);
     bytes.push(0);
     reference(bytes, insert);
+    indexed_header(bytes, *b"261", insert + 1);
 }
 
 const ROLE: &str = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -125,7 +126,6 @@ fn bound(
     for (insert, flags) in [200, 300].into_iter().zip(flags) {
         relation(&mut bytes, insert, flags);
     }
-    indexed_header(&mut bytes, *b"261", 301);
     let mut losses = Vec::new();
     bind_axial_assembly_operand_targets(
         &bytes,
