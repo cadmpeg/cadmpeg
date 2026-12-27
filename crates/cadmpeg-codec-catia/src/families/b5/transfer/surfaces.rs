@@ -426,9 +426,8 @@ pub(super) fn emit_surfaces(
         let model_id = id.clone();
         admission.charge()?;
         ir.geometry.surfaces.push(Surface {
-            id: model_id,
-            geometry: plan.geometry,
             source_object: Some(cgm_source("surface", object_id)?),
+            ..Surface::new(model_id, plan.geometry)
         });
         match plan.procedure {
             Some(SurfaceProcedure::Extrusion(extrusion)) => {
@@ -451,14 +450,10 @@ pub(super) fn emit_surfaces(
                 annotations.exactness(&directrix_id, Exactness::Derived);
                 annotations.derived(&directrix_id, "geometry")?;
                 admission.charge()?;
-                ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: directrix_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                        revolution.directrix,
-                    )),
-                    source_object: None,
-                });
+                ir.geometry.curves.push(Curve::new(
+                    directrix_id.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(revolution.directrix)),
+                ));
                 let procedural_id = crate::resource::compose_u32_id(
                     &cadmpeg_ir::identity_namespace!("catia", "b5", "procedural-surface"),
                     object_id,
@@ -571,10 +566,8 @@ fn emit_extrusion_procedure(
             annotations.exactness(&directrix_id, Exactness::Derived);
             admission.charge()?;
             ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: directrix_id.clone(),
-                geometry: curve,
                 source_object: Some(cgm_source("curve", extrusion.directrix_object_id)?),
+                ..Curve::new(directrix_id.clone(), curve)
             });
         }
         super::ResolvedExtrusionDirectrix::Offset {
@@ -594,19 +587,18 @@ fn emit_extrusion_procedure(
                 annotations.exactness(&source_id, Exactness::Derived);
                 admission.charge()?;
                 ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: source_id.clone(),
-                    geometry: source_curve,
                     source_object: Some(cgm_source("curve", source_object_id)?),
+                    ..Curve::new(source_id.clone(), source_curve)
                 });
             }
             annotations.exactness(&directrix_id, Exactness::Unknown);
             admission.charge()?;
             ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: directrix_id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
                 source_object: Some(cgm_source("curve", extrusion.directrix_object_id)?),
+                ..Curve::new(
+                    directrix_id.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+                )
             });
             let procedure_id = crate::resource::compose_u32_id(
                 &cadmpeg_ir::identity_namespace!("catia", "b5", "extrusion-directrix-procedure"),
