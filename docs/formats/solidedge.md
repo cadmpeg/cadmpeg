@@ -1724,16 +1724,18 @@ Let `p` be the offset after the counted function name, including its zero byte (
 | 96 | `Double Value Object` | Assumed x scale |
 | 124 | `Double Value Object` | Assumed y scale |
 | 152 | `Double Value Object` | Assumed z scale |
-| 180 | `ReferencePlaneObject` | Optional plane |
+| 180 | `ReferencePlaneObject` | Mirror plane; `0` keeps the source coordinates |
 | 208 | `Double Value Object` | Native numeric option |
-| 264 | `ReferencePlaneObject` | Plane |
+| 264 | `ReferencePlaneObject` | Additional plane |
 | 516 | `CLSID_JMPartReference` | Second source reference |
 
 A `CLSID_JMPartReference` names a `CLSID_JSite` with the `u32` at object offset 28. An older document declares these classes as `JMPartReference Object` (§4.2) and `JSite` (§9.2), with the same layout. The site's `JSite<N>/\x01Ole` stream uses the document-link reader of §9.3. A readable document path states an external product definition, and `Link.document` names that definition. Do not print this path in diagnostics.
 
 Read the double objects as in §6.1. Read the first three as x, y and z scale factors under `feature.part-copy-assumed`. Keep each readable factor as a native option. Equal positive factors also state `Link.scale`; unequal factors have no uniform scale. Keep the fourth double as `copy_double_4`, with no semantic assumption.
 
-If the first slot names a `CLSID_JMPartReference`, state `FeatureOperation::Stored` with `StoredOrigin::Linked`. Otherwise keep the native operation. The linked source picks, placement, associativity and mirror controls are unread. Mark the feature `unstated`. The document stores each body in its final state only. State the body in `bodies` when all of these conditions hold: the part copy is not suppressed, it is the only unsuppressed feature that can change body state, no feature is rolled back, and the root product definition has one body with the design role (§12.1). Otherwise the result body is unresolved. Charge `feature.part-copy-unread` for an unresolved result body and for the absent operands, including an unread document path or numeric slot. Omit a value that does not read. DR-1017 lists the saves needed to resolve these operands.
+The mirror slot at 180 states placement under `feature.part-copy-assumed`. A zero slot states the identity in `Link.transform`. A readable plane with point `P` and unit normal `n` (§8.2) states the reflection `q - 2((q - P)·n)n` of a source point `q`. The reading assumes that no other slot moves the copy. `Link.transform` applies after `Link.scale`. The order of scale and reflection is unread. A plane through the origin gives the same placement in either order. A plane off the origin states placement only at uniform scale 1. An unread plane or scale leaves placement unread.
+
+If the first slot names a `CLSID_JMPartReference`, state `FeatureOperation::Stored` with `StoredOrigin::Linked`. Otherwise keep the native operation. The linked source picks, associativity and link state are unread. Mark the feature `unstated`. The document stores each body in its final state only. State the body in `bodies` when all of these conditions hold: the part copy is not suppressed, it is the only unsuppressed feature that can change body state, no feature is rolled back, and the root product definition has one body with the design role (§12.1). Otherwise the result body is unresolved. Charge `feature.part-copy-unread` for an unresolved result body and for the absent operands, including an unread document path or numeric slot. Omit a value that does not read. DR-1017 lists the saves needed to resolve these operands.
 
 ## 7. Holes, rounds, chamfers and thin walls
 
@@ -3864,7 +3866,10 @@ conditions holds:
   body, in one region, without the construction role.
 
 The creator is the first active listed feature that can change a body. It is a
-protrusion, base tab or base contour flange. The feature name of a body entry
+protrusion, base tab, base contour flange or part copy (§6.6). The number of
+bodies that a part copy makes is unread. A step after a part copy has one input
+body only when that step and each later feature keep the body count up to the
+final state. The feature name of a body entry
 is not the item name of a listed feature (§4.3) and does not find the creator.
 A design body can have disconnected regions and has one body entry, so a cut
 that divides a body does not add a design body. A cut, hole, thin wall, round
@@ -3877,11 +3882,11 @@ change the count, and its target is the design body at its position.
 One design body record (§12.3) also states a target. An active Boolean feature
 or hole that the record lists takes that body when all of these conditions hold:
 
-- The first listed feature that can change a body is a protrusion, base tab or
-  base contour flange, and it is the feature object of the record.
-- No listed feature has an unread effect on bodies.
+- The first listed feature that can change a body is a protrusion, base tab,
+  base contour flange or part copy, and it is the creator of the record.
+- Each later listed feature has a known effect on bodies.
 
-This reading assumes that no earlier pattern or protrusion made a second body at
+This reading assumes that no earlier pattern, protrusion or part copy made a second body at
 the position of the feature. It charges `feature.boolean-target-assumed`.
 
 An older document can store no body record (§12.3). When no feature is rolled

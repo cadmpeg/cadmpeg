@@ -46,7 +46,7 @@ pub(crate) fn project(
     if assumed > 0 {
         losses.push(SolidEdgeLossCode::FeatureBooleanTargetAssumed.note(format!(
             "{assumed} feature(s) take the one design body whose record lists them; the reader \
-             assumes that no earlier pattern or protrusion made a second body at their position"
+             assumes that no earlier pattern, protrusion or part copy made a second body at their position"
         )));
     }
 }
@@ -63,7 +63,11 @@ fn targets_of(operation: &mut FeatureOperation) -> Option<&mut Option<Targets>> 
 
 fn holds_one_body(listed: &[Listed], record: &DesignBody) -> bool {
     effects_after_first(listed).is_some_and(|(first, effects)| {
-        listed[first].object == record.creator && !effects.contains(&BodyEffect::Unknown)
+        listed[first].object == record.creator
+            && effects
+                .iter()
+                .skip(first + 1)
+                .all(|effect| *effect != BodyEffect::Unknown)
     })
 }
 
@@ -72,8 +76,10 @@ fn effects_after_first(listed: &[Listed]) -> Option<(usize, Vec<BodyEffect>)> {
     let first = effects
         .iter()
         .position(|effect| *effect != BodyEffect::None)
-        .filter(|index| creates_body(&listed[*index]))?;
-    effects[first] = BodyEffect::First;
+        .filter(|index| starts_body(&listed[*index]))?;
+    if creates_body(&listed[first]) {
+        effects[first] = BodyEffect::First;
+    }
     Some((first, effects))
 }
 
@@ -82,6 +88,12 @@ fn proofs(listed: &[Listed]) -> Vec<bool> {
         || vec![false; listed.len()],
         |(_, effects)| single_body_before(&effects, Some(1)),
     )
+}
+
+fn starts_body(entry: &Listed) -> bool {
+    creates_body(entry)
+        || (entry.suppressed == Some(false)
+            && matches!(&entry.kind, Kind::Function(Some(name)) if name == "JMPartCopyFunction"))
 }
 
 fn creates_body(entry: &Listed) -> bool {

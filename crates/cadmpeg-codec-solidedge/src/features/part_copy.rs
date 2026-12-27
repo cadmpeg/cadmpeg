@@ -13,16 +13,61 @@ use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::DefinitionRef;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
+use cadmpeg_ir::transform::Transform;
 
 use crate::assembly::{site_definition, site_document, SITE_CLASSES};
 use crate::container::DocStreams;
+use crate::extents::{slot, FeatureSlots, ScalarSlot};
 use crate::feature_list::{
     feature_id, feature_indices, function_span, sole_changing_feature, Kind, Listed,
 };
 use crate::loss::SolidEdgeLossCode;
 use crate::psm::{Cluster, TypeTable};
+
+const FUNCTION: &str = "JMPartCopyFunction";
+
+enum Mirror {
+    Absent,
+    Plane { normal: [f64; 3], distance: f64 },
+}
+
+impl Mirror {
+    fn read(cluster: &Cluster<'_>, types: &TypeTable, id: u32) -> Option<Self> {
+        if id == 0 {
+            return Some(Self::Absent);
+        }
+        let object = cluster.object_of_class(types, id, "ReferencePlaneObject")?;
+        let plane = crate::reference_planes::plane(&object).ok()?.resolved?;
+        let normal = Vector3::from(plane.normal);
+        let origin = plane.origin.get();
+        Some(Self::Plane {
+            normal: [normal.x, normal.y, normal.z],
+            distance: normal.dot(Vector3::new(origin.x, origin.y, origin.z)),
+        })
+    }
+
+    fn placement(&self, scale: PositiveReal) -> Option<Transform> {
+        match *self {
+            Self::Absent => Some(Transform::identity()),
+            Self::Plane { normal, distance } => {
+                if distance != 0.0 && scale.get() != 1.0 {
+                    return None;
+                }
+                Transform::affine(std::array::from_fn(|row| {
+                    std::array::from_fn(|column| match normal.get(column) {
+                        Some(value) => {
+                            f64::from(u8::from(row == column)) - 2.0 * normal[row] * value
+                        }
+                        None => 2.0 * distance * normal[row] + 0.0,
+                    })
+                }))
+            }
+        }
+    }
+}
 
 fn source_document<'a>(
     ctx: &DecodeContext<'a>,
@@ -69,7 +114,7 @@ pub(super) fn project<'a>(
         .collect();
     let mut native_fallbacks = 0_usize;
     for entry in listed {
-        if entry.kind != Kind::Function(Some("JMPartCopyFunction".to_owned())) {
+        if entry.kind != Kind::Function(Some(FUNCTION.to_owned())) {
             continue;
         }
         let Some(&index) = feature_indices.get(&feature_id(entry.object)) else {
@@ -77,10 +122,7 @@ pub(super) fn project<'a>(
         };
         let source_and_object = cluster.object(entry.object).and_then(|object| {
             let (_, end) = function_span(&object)?;
-            let source_id = View::u32_le_at(
-                object.bytes,
-                end.checked_add(crate::layout::part_copy::SOURCE)?,
-            )?;
+            let source_id = slot(&object, end, crate::layout::part_copy::SOURCE).ok()?;
             let source = cluster.object_of_class(types, source_id, "CLSID_JMPartReference")?;
             Some((object, end, source))
         });
@@ -103,26 +145,20 @@ pub(super) fn project<'a>(
             Some(site) => source_document(ctx, snapshot, site.id, &mut known, ir, losses)?,
             None => None,
         };
-        let mut unread = vec![
-            "source selection",
-            "placement",
-            "associativity",
-            "link health",
-            "mirror controls",
-        ];
+        let mut unread = vec!["source selection", "associativity", "link health"];
         if document.is_none() {
             unread.push("external document");
         }
+        let slots = FeatureSlots::new(cluster, types, &object, end);
         for (offset, name) in [
             (crate::layout::part_copy::DOUBLE_1, "copy_scale_x"),
             (crate::layout::part_copy::DOUBLE_2, "copy_scale_y"),
             (crate::layout::part_copy::DOUBLE_3, "copy_scale_z"),
             (crate::layout::part_copy::DOUBLE_4, "copy_double_4"),
         ] {
-            let value = end
-                .checked_add(offset)
-                .and_then(|at| View::u32_le_at(object.bytes, at))
-                .and_then(|id| crate::slots::double_object(cluster, types, id))
+            let value = slots
+                .scalar(offset, name, ScalarSlot::Double)
+                .ok()
                 .and_then(FiniteReal::new);
             if value.is_none() {
                 unread.push(name);
@@ -142,6 +178,20 @@ pub(super) fn project<'a>(
         } else {
             None
         };
+        let mirror = slot(&object, end, crate::layout::part_copy::OPTIONAL_PLANE)
+            .ok()
+            .and_then(|id| Mirror::read(cluster, types, id));
+        let transform = scale.and_then(|scale| mirror.as_ref()?.placement(scale));
+        let placement = match (&mirror, transform.is_some()) {
+            (_, false) => {
+                unread.push("placement");
+                "the placement stays unread"
+            }
+            (Some(Mirror::Plane { .. }), true) => {
+                "the copy is assumed to be reflected about the mirror plane, with no other placement"
+            }
+            (_, true) => "the copy is assumed to keep the source coordinates",
+        };
         let feature = &mut ir.design.features[index];
         feature.definition.operation = FeatureOperation::Stored {
             bodies: None,
@@ -149,7 +199,7 @@ pub(super) fn project<'a>(
             origin: StoredOrigin::Linked(Box::new(Link {
                 source: None,
                 document,
-                transform: None,
+                transform,
                 scale,
                 associative: None,
                 state: None,
@@ -159,7 +209,7 @@ pub(super) fn project<'a>(
             source_settings: BTreeMap::new(),
         };
         feature.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
-        losses.push(SolidEdgeLossCode::FeaturePartCopyAssumed.note("part copy is read as a linked stored body; the first three double slots are assumed to be x, y and z scale factors; equal positive factors state uniform scale"));
+        losses.push(SolidEdgeLossCode::FeaturePartCopyAssumed.note(format!("part copy is read as a linked stored body; the first three double slots are assumed to be x, y and z scale factors; equal positive factors state uniform scale; {placement}")));
         losses.push(
             SolidEdgeLossCode::FeaturePartCopyUnread
                 .note(format!("part-copy operands unread: {}", unread.join(", "))),

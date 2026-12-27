@@ -177,3 +177,137 @@ fn part_copy_document_reads_under_both_class_names_and_needs_a_whole_link() {
         }
     }
 }
+
+#[path = "../test_support/body_records.rs"]
+pub(super) mod body_records;
+
+#[test]
+fn part_copy_placement_follows_the_mirror_slot() {
+    use crate::loss::SolidEdgeLossCode;
+    use body_records::{copy_document, CopySpec};
+    use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
+
+    let identity = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    let reflected = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    let offset = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, -1.0, 0.0, 50.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ];
+    let tilted = [
+        [0.28, 0.0, -0.96, 60.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [-0.96, 0.0, -0.28, 80.0],
+    ];
+    let y = [0.0, 1.0, 0.0];
+    for (mirror, plane, scales, expected) in [
+        (0, None, [1.0; 3], Some(identity)),
+        (0, None, [2.0; 3], Some(identity)),
+        (1200, Some(([0.0; 3], y)), [1.0; 3], Some(reflected)),
+        (1200, Some(([0.0; 3], y)), [2.0; 3], Some(reflected)),
+        (1200, Some(([0.01, 0.025, 0.0], y)), [1.0; 3], Some(offset)),
+        (
+            1200,
+            Some(([0.03, 0.0, 0.04], [0.6, 0.0, 0.8])),
+            [1.0; 3],
+            Some(tilted),
+        ),
+        (1200, Some(([0.0, 0.025, 0.0], y)), [2.0; 3], None),
+        (0, None, [-1.0; 3], None),
+        (0, None, [1.0, 2.0, 1.0], None),
+        (1200, Some(([0.0; 3], [0.0, 2.0, 0.0])), [1.0; 3], None),
+        (1, None, [1.0; 3], None),
+        (1100, None, [1.0; 3], None),
+        (999, None, [1.0; 3], None),
+    ] {
+        let result = test_support::decode(copy_document(&CopySpec {
+            mirror,
+            plane,
+            scales,
+            ..CopySpec::default()
+        }));
+        let FeatureOperation::Stored {
+            origin: StoredOrigin::Linked(link),
+            native_options,
+            ..
+        } = &result.ir().design.features[0].definition.operation
+        else {
+            panic!("expected linked stored body");
+        };
+        assert_eq!(link.transform.is_some(), expected.is_some());
+        if let (Some(actual), Some(expected)) = (link.transform, expected) {
+            for (actual, expected) in actual
+                .affine_rows()
+                .iter()
+                .flatten()
+                .zip(expected.iter().flatten())
+            {
+                assert!((actual - expected).abs() < 1e-12);
+            }
+        }
+        assert_eq!(native_options.len(), 4);
+        assert!(link.associative.is_none());
+        assert!(link.state.is_none());
+        for code in [
+            SolidEdgeLossCode::FeaturePartCopyAssumed,
+            SolidEdgeLossCode::FeaturePartCopyUnread,
+        ] {
+            assert!(result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.code == code.note("").code));
+        }
+    }
+}
+
+#[test]
+fn part_copy_keeps_readable_numeric_slots_when_a_scale_does_not_read() {
+    use crate::loss::SolidEdgeLossCode;
+    use body_records::{copy_document, CopySpec};
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::feature::{FeatureOperation, StoredOrigin};
+    use cadmpeg_ir::design::options::NativeOption;
+
+    let result = test_support::decode(copy_document(&CopySpec {
+        scales: [f64::NAN, 2.0, 3.0],
+        ..CopySpec::default()
+    }));
+    let FeatureOperation::Stored {
+        origin: StoredOrigin::Linked(link),
+        native_options,
+        ..
+    } = &result.ir().design.features[0].definition.operation
+    else {
+        panic!("expected linked stored body");
+    };
+    assert!(link.scale.is_none());
+    assert!(link.transform.is_none());
+    assert_eq!(native_options.len(), 3);
+    for (name, expected) in [
+        ("copy_scale_y", 2.0),
+        ("copy_scale_z", 3.0),
+        ("copy_double_4", 1.0),
+    ] {
+        let key =
+            cadmpeg_ir::design::names::CodecName::new(&cadmpeg_ir::codec_id!("solidedge"), name)
+                .unwrap();
+        let Some(NativeOption::Real(Dimension::Literal(value))) = native_options.get(&key) else {
+            panic!("expected native real");
+        };
+        assert_eq!(value.get(), expected);
+    }
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == SolidEdgeLossCode::FeaturePartCopyUnread.note("").code));
+}
