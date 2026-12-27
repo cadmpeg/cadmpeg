@@ -739,12 +739,12 @@ fn check_half_turn(value: f64) -> Result<(), Rejection> {
     Ok(())
 }
 
-fn alignment(aligned: bool) -> Option<Alignment> {
-    Some(if aligned {
+fn alignment(aligned: bool) -> Alignment {
+    if aligned {
         Alignment::Aligned
     } else {
         Alignment::Opposed
-    })
+    }
 }
 
 fn verify_pair(
@@ -782,7 +782,7 @@ fn plane_pair(
         JointKind::Coincident {
             offset: Some(Dimension::Literal(offset)),
         },
-        alignment(flush),
+        Some(alignment(flush)),
     ))
 }
 
@@ -804,7 +804,7 @@ fn insert_pair(
         JointKind::Insert {
             offset: Some(Dimension::Literal(offset)),
         },
-        alignment(!opposed),
+        Some(alignment(!opposed)),
     ))
 }
 

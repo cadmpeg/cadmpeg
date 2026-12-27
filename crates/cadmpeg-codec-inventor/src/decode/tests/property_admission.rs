@@ -280,8 +280,8 @@ fn spatial_sketch_v18_bytes() -> Vec<u8> {
     // state, count_value
     bytes.extend(0_u32.to_le_bytes());
     bytes.extend(0_u32.to_le_bytes());
-    // empty reference list (marker 8): count=0, metadata=[0, 0x3000]
-    bytes.extend(0_u32.to_le_bytes());
+    // empty reference list (marker 8)
+    crate::test_support::reference_list::push_list(&mut bytes, 8, &[], &[]);
     // values: [u32; 2] (check exact size if needed)
     for _ in 0..2 {
         bytes.extend(0_u32.to_le_bytes());

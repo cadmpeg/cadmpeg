@@ -1180,7 +1180,9 @@ impl<'a, 'b> ExpressionRenderer<'a, 'b> {
         };
         let key = (token, ordinal);
         if self.visiting.contains(&key) {
-            return Ok(MeasuredExpression::UNRESOLVED_LEAF);
+            return Err(CodecError::Malformed(
+                "Inventor expression graph contains a cycle".into(),
+            ));
         }
         if let Some(measured) = self.measured.get(&key).copied() {
             admit_cached_expression_depth(self.ctx, measured.height - 1)?;
@@ -3107,8 +3109,9 @@ mod tests {
         let inventory = formula_inventory(kinds, &[formula_node(0), formula_node(1)]);
         let projection = project(&DecodePolicy::service(), &inventory)
             .expect("one cyclic formula must not abort the entire decode");
-        assert_eq!(projection.reads.len(), 1);
+        assert_eq!(projection.reads.len(), 2);
         assert_eq!(projection.reads[0].name, "p0");
+        assert!(projection.reads[1].formula.text.is_empty());
         assert_eq!(projection.unresolved, 1);
     }
 

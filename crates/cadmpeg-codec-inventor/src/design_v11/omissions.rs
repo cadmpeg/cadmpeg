@@ -234,7 +234,12 @@ pub(crate) fn charge_unprojected(
         .design
         .spatial_sketches
         .iter()
-        .filter_map(|record| record.native_ref.as_ref().map(|r| r.as_str()))
+        .filter_map(|record| {
+            record
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .collect::<HashSet<_>>();
     let features = ir
         .design
