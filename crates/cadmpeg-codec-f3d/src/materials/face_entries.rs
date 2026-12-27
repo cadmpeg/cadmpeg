@@ -10,9 +10,9 @@ use super::{
     FaceAppearanceAssignment,
 };
 use cadmpeg_f3d_native::bytes::{
-    lp_utf16_bounded, take_reference, Reference, TYPED_LOCAL_REFERENCE_LEN,
+    lp_utf16_bounded, take_reference, Reference, PLAIN_LOCAL_REFERENCE_LEN,
+    TYPED_LOCAL_REFERENCE_LEN,
 };
-use cadmpeg_f3d_native::records::feature::assembly_features::PLAIN_LOCAL_REFERENCE_LEN;
 use cadmpeg_f3d_native::records::presentation::{
     APPEARANCE_LIBRARY_ID, GUID_LEN, PROTEIN_ASSET_MANAGER_TYPE_GUID,
 };

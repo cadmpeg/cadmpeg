@@ -101,6 +101,7 @@ fn design_classes_bind_by_object_and_then_by_a_classed_sibling() {
         scene: HashMap::new(),
         walked: by_number(classes(&[(10, "moRefPlane_c"), (11, "moMacroFeature_c")])),
         configured: HashMap::new(),
+        ..DesignClasses::default()
     };
     assert!(design.leave_unclassed(&histories));
     design.configured = classes(&[(11, "moRefAxis_c"), (12, "Fillet_c")]);
@@ -151,6 +152,7 @@ fn a_walked_extrusion_class_replaces_a_bound_one() {
         scene: HashMap::new(),
         walked: by_number(HashMap::from(walked)),
         configured: HashMap::new(),
+        ..DesignClasses::default()
     };
     enrich_design_classes(&mut histories, &design);
     let features = histories[0].features.iter();
@@ -180,6 +182,7 @@ fn a_configured_class_goes_before_the_class_of_a_sibling() {
         scene: HashMap::new(),
         walked: by_number(HashMap::from([(10, "moCut_c".to_owned())])),
         configured: HashMap::new(),
+        ..DesignClasses::default()
     };
     assert!(design.leave_unclassed(&histories));
     design.configured = HashMap::from([(11, "moExtrusion_c".to_owned())]);
@@ -222,6 +225,7 @@ fn a_walked_sketch_class_corrects_the_bound_one() {
             (12, "moExtrusion_c".to_owned()),
         ])),
         configured: HashMap::new(),
+        ..DesignClasses::default()
     };
 
     enrich_design_classes(&mut histories, &design);
@@ -272,6 +276,7 @@ fn a_shared_object_classes_its_feature_and_a_detail_folder_its_token() {
             (11, "moProfileFeature_c".to_owned()),
         ])),
         configured: HashMap::new(),
+        ..DesignClasses::default()
     };
 
     enrich_design_classes(&mut histories, &design);

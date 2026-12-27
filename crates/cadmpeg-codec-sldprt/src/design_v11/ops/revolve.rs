@@ -38,6 +38,7 @@ use crate::resolved_features::axes::{
     profile_axis, AxisSource, PlacedProfile, RevolutionInput, EPS_AXES_AXIS_IN_PLANE_DIRECTION_E9,
 };
 use crate::resolved_features::component_paths::is_profile_feature_object;
+use crate::sole::same_ends;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 const EPS_REVOLVE_ANGLE_RAD: f64 = 1e-9;
@@ -564,10 +565,9 @@ struct OnAxis<'a> {
 }
 
 impl OnAxis<'_> {
-    fn spans(&self, [start, end]: [Vector3; 2]) -> bool {
+    fn spans(&self, segment: [Vector3; 2]) -> bool {
         let at = |point: Vector3, other: Vector3| (point - other).norm() <= LINEAR_RESOLUTION_MM;
-        let [first, last] = self.ends;
-        (at(first, start) && at(last, end)) || (at(first, end) && at(last, start))
+        same_ends(self.ends, segment, at)
     }
 }
 

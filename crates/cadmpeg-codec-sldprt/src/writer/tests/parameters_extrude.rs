@@ -67,22 +67,23 @@ fn semantic_writer_keeps_the_stored_order_of_a_forward_parameter_dependency() {
         source_references(parameter(decoded.ir(), "Result")),
         vec![input.clone()]
     );
-    decoded
-        .ir_mut()
-        .edit(&cadmpeg_ir::report::strictness::Strictness::default())
-        .unwrap()
-        .set_parameter_expression(
-            &result,
-            Expression::Source {
-                dialect: ExpressionDialect::SolidWorks,
-                tokens: vec![
-                    ExpressionToken::Reference(ParameterRef::new(RefTarget::Parameter(input))),
-                    ExpressionToken::Text(" + 2".into()),
-                ],
-                unplaced: Vec::new(),
-            },
-        )
-        .unwrap();
+    cadmpeg_check::edit::Editor::new(
+        &mut decoded.ir_mut(),
+        &cadmpeg_ir::report::strictness::Strictness::default(),
+    )
+    .unwrap()
+    .set_parameter_expression(
+        &result,
+        Expression::Source {
+            dialect: ExpressionDialect::SolidWorks,
+            tokens: vec![
+                ExpressionToken::Reference(ParameterRef::new(RefTarget::Parameter(input))),
+                ExpressionToken::Text(" + 2".into()),
+            ],
+            unplaced: Vec::new(),
+        },
+    )
+    .unwrap();
     let regenerated = crate::test_support::write_patched(decoded.ir(), decoded.source_fidelity());
     let feature = &sldprt_native(regenerated.ir()).feature_histories[0].features[1];
     assert_eq!(

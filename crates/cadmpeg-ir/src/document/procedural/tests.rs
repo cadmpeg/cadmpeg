@@ -15,12 +15,10 @@ fn curves(count: usize) -> (Topology, Vec<(CurveId, ProceduralCurve)>) {
     let rows = (0..count)
         .map(|index| {
             let owner = CurveId::mint(format!("test:model:curve#{index:04}")).unwrap();
-            geometry.curves.push(Curve {
-                id: owner.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-                parameter_range: None,
-                source_object: None,
-            });
+            geometry.curves.push(Curve::new(
+                owner.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+            ));
             let procedural = ProceduralCurve::new(
                 ProceduralCurveId::mint(format!("test:model:construction#{index:04}")).unwrap(),
                 ProceduralCurveDefinition::Exact { cache: None },
@@ -36,11 +34,10 @@ fn surfaces(count: usize) -> (Topology, Vec<(SurfaceId, ProceduralSurface)>) {
     let rows = (0..count)
         .map(|index| {
             let owner = SurfaceId::mint(format!("test:model:surface#{index:04}")).unwrap();
-            geometry.surfaces.push(Surface {
-                id: owner.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
-                source_object: None,
-            });
+            geometry.surfaces.push(Surface::new(
+                owner.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            ));
             let procedural = ProceduralSurface::new(
                 ProceduralSurfaceId::mint(format!("test:model:construction#{index:04}")).unwrap(),
                 ProceduralSurfaceDefinition::Unknown {
@@ -130,7 +127,7 @@ fn indexed_batch_rejects_repeated_constructions_and_owners_after_the_accepted_pr
 fn indexed_admission_rejects_another_model_and_a_changed_owner_slot() {
     for another_model in [false, true] {
         let (mut geometry, mut rows) = curves(2);
-        let mut admission = ProceduralAdmission::new(&geometry);
+        let mut admission = ProceduralIndex::new(&geometry);
         let (owner, procedural) = rows.remove(0);
         admission
             .add_curve(&mut geometry, &owner, procedural)
@@ -228,7 +225,7 @@ fn an_attached_construction_caches_only_what_its_carrier_states() {
 fn indexed_admission_tracks_carriers_appended_after_it_was_built() {
     let (mut geometry, rows) = curves(4096);
     let carriers = std::mem::take(&mut geometry.curves);
-    let mut admission = ProceduralAdmission::new(&geometry);
+    let mut admission = ProceduralIndex::new(&geometry);
     for (carrier, (owner, procedural)) in carriers.into_iter().zip(rows) {
         geometry.curves.push(carrier);
         admission

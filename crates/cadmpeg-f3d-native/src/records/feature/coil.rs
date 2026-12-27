@@ -4,7 +4,7 @@
 use super::extrude::DesignExtrudeOperation;
 use super::scope::DesignFaceRecipeKind;
 use crate::records::identity::{
-    DesignSecondaryIdentity, Located, MaybeRecordedValue, RecordedValue, IDENTITY_MATRIX,
+    DesignSecondaryIdentity, Located, MaybeRecordedValue, RecordedValue,
 };
 use crate::records::mesh::DesignRelaxedGuidText;
 use crate::records::recipes::{ConstructionRecipeDesign, ConstructionRecipeSelector};
@@ -277,24 +277,7 @@ struct DesignCoilPlacementWire {
 impl TryFrom<DesignCoilPlacementWire> for DesignCoilPlacement {
     type Error = String;
     fn try_from(wire: DesignCoilPlacementWire) -> Result<Self, Self::Error> {
-        let explicit_transform = match wire.transform_offset {
-            Some(offset) => Some(Located {
-                value: wire.transform,
-                offset,
-            }),
-            None => {
-                if wire
-                    .transform
-                    .iter()
-                    .flatten()
-                    .zip(IDENTITY_MATRIX.iter().flatten())
-                    .any(|(value, identity)| value.to_bits() != identity.to_bits())
-                {
-                    return Err("transform must be identity when transform_offset is absent".into());
-                }
-                None
-            }
-        };
+        let explicit_transform = wire.transform.stored_at(wire.transform_offset)?;
         Ok(Self {
             selection_record_index: wire.selection_record_index,
             selection_record_byte_offset: wire.selection_record_byte_offset,

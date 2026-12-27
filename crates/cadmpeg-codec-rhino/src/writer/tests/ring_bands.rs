@@ -146,7 +146,7 @@ fn assert_band_kept(label: &str, ir: &CadIr) {
     cadmpeg_measure::test_support::round_trip::measures_agree(label, ir, &decoded)
         .expect("the round trip keeps its measured geometry");
     assert!(
-        cadmpeg_ir::validate_neutral(&decoded)
+        cadmpeg_check::validate::validate_neutral(&decoded)
             .expect("validate the neutral model")
             .is_ok(),
         "{label}"

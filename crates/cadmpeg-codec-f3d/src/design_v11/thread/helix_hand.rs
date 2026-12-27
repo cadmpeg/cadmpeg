@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hand of a modeled Thread, read from the final helical faces.
 
+use cadmpeg_core::agreement::unanimous;
 use cadmpeg_ir::design::options::Hand;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::ProceduralSurface;
@@ -19,7 +20,7 @@ pub(super) struct HelicalPath {
     hand: Hand,
 }
 
-/// The helical paths of the procedural surfaces of the final model.
+/// The helical paths of procedural surfaces of the final model.
 ///
 /// Rotation from the major to the minor vector turns about `major × minor`;
 /// the pitch vector points along that direction for a right-handed helix and
@@ -61,13 +62,12 @@ pub(super) fn hand(paths: &[HelicalPath], construction: &DesignThreadConstructio
     let pitch = construction.pitch.get() * MILLIMETRES_PER_CENTIMETRE;
     let minor = construction.diameters.minor() * MILLIMETRES_PER_CENTIMETRE / 2.0;
     let major = construction.diameters.major() * MILLIMETRES_PER_CENTIMETRE / 2.0;
-    let mut matching = paths.iter().filter(|path| {
+    let matching = paths.iter().filter(|path| {
         (path.pitch - pitch).abs() <= EPS_PITCH_RELATIVE * pitch
             && path.radius >= minor - pitch
             && path.radius <= major + pitch
     });
-    let first = matching.next()?.hand;
-    matching.all(|path| path.hand == first).then_some(first)
+    unanimous(matching.map(|path| path.hand))
 }
 
 #[cfg(test)]

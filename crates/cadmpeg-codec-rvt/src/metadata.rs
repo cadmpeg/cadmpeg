@@ -3,7 +3,7 @@
 //! `TransmissionData` metadata streams.
 
 use cadmpeg_container::ArchiveSnapshot;
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{utf16le_lossy, DecodeContext, View};
 use cadmpeg_core::roxmltree::Node;
 use cadmpeg_core::CodecError;
 
@@ -218,17 +218,7 @@ pub(crate) fn parse_transmission_data(
             "`TransmissionData` UTF-16LE payload is truncated".to_owned()
         ));
     };
-    let mut utf16_view = View::over_retained(raw);
-    let mut units = Vec::with_capacity(bounded.get());
-    while !utf16_view.is_empty() {
-        let Some(unit) = utf16_view.u16_le() else {
-            return Ok(Err(
-                "`TransmissionData` UTF-16LE payload has odd length".to_owned()
-            ));
-        };
-        units.push(unit);
-    }
-    let text = String::from_utf16_lossy(&units);
+    let text = utf16le_lossy(raw);
     let doc = match ctx.parse_xml(&text, "Revit TransmissionData XML") {
         Ok(doc) => doc,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),

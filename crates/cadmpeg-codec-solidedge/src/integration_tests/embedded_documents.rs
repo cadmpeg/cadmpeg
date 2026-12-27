@@ -57,7 +57,7 @@ fn root(result: &cadmpeg_ir::codec::DecodeResult) -> &ProductDefinition {
 fn assert_valid(result: &cadmpeg_ir::codec::DecodeResult) {
     let mut ir = result.ir().clone();
     ir.source = None;
-    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    let report = cadmpeg_check::validate::validate_neutral(&ir).unwrap();
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 

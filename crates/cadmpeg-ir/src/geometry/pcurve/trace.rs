@@ -155,7 +155,7 @@ pub fn trace<E>(
 ) -> Result<Trace, E> {
     let mut out = Trace {
         nodes: Vec::with_capacity(nodes.len()),
-        off: 0.0,
+        ..Trace::new(0.0)
     };
     let mut open: Vec<(TraceNode, u32)> = nodes.iter().rev().map(|node| (*node, 0)).collect();
     let Some((mut start, _)) = open.pop() else {

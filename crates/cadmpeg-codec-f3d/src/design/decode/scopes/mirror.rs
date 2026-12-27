@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact mirror scopes and mirror construction binding.
 
+use cadmpeg_f3d_native::bytes::empty_prologue_end;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::lp_utf16_bounded;
 
@@ -366,13 +367,7 @@ fn mirror_combine(
 ) -> Option<Located<bool>> {
     let construction = scope.mirror_construction()?;
     let start = usize::try_from(scope.byte_offset()).ok()?;
-    let prefix = bytes.get(start.checked_add(11)?..start.checked_add(25)?)?;
-    let reference_at = match prefix.split_at(9) {
-        ([0, 0, 0, 0, 0, 0, 0, 0, 0], [0, ..]) => start.checked_add(21)?,
-        ([0, 0, 0, 0, 0, 0, 0, 0, 0], [1, 0, 0, 0, 0]) => start.checked_add(25)?,
-        _ => return None,
-    };
-    let record = marked_record_reference(bytes, reference_at)?;
+    let record = marked_record_reference(bytes, empty_prologue_end(bytes, start)?)?;
     if stream_types.get(u64::from(record)) != Some(MIRROR_SETTINGS_TYPE) {
         return None;
     }

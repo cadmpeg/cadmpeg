@@ -82,6 +82,44 @@ pub(super) fn synthesize_dropping(
     ir: &CadIr,
     version: crate::IgesVersion,
 ) -> Result<Synthesis, CodecError> {
+    let Dropped {
+        parts,
+        mut losses,
+        split_bodies,
+        mut documents,
+    } = parts_dropping(ctx, token, ir, version)?;
+    match super::joined_parts(ctx, token, ir, parts, version) {
+        Ok(mut synthesis) => {
+            losses.append(&mut synthesis.losses);
+            synthesis.losses = losses;
+            synthesis.split_bodies = split_bodies;
+            Ok(synthesis)
+        }
+        Err(error) if ends_the_write(&error) => Err(error),
+        Err(error) => {
+            let last = documents.pop();
+            for document in &documents {
+                losses.extend(omitted_records(document, &error));
+            }
+            let last = last.as_deref().unwrap_or(ir);
+            empty_file(ctx, token, last, version, &error, losses)
+        }
+    }
+}
+
+pub(super) struct Dropped<'ir> {
+    documents: Vec<Cow<'ir, CadIr>>,
+    pub(super) parts: Vec<super::WrittenPart>,
+    pub(super) losses: Vec<LossNote>,
+    pub(super) split_bodies: BTreeMap<cadmpeg_ir::ids::BodyId, cadmpeg_ir::ids::BodyId>,
+}
+
+pub(super) fn parts_dropping<'ir>(
+    ctx: &DecodeContext<'_>,
+    token: NativeToken,
+    ir: &'ir CadIr,
+    version: crate::IgesVersion,
+) -> Result<Dropped<'ir>, CodecError> {
     let (complete, mut dropped) = super::complete_topology(ctx, ir, version)?;
     let mut pending = vec![complete];
     let mut documents = Vec::new();
@@ -124,7 +162,8 @@ pub(super) fn synthesize_dropping(
             Err(unwritten) => unwritten,
         };
         let mut further = unwritten.also.len();
-        let (mut culprits, mut notes) = Culprits::of(&document, &unwritten, further);
+        let uses = Uses::new(&document);
+        let (mut culprits, mut notes) = Culprits::of(&uses, &unwritten, further);
         if culprits.faces.is_empty() && culprits.bodies.is_empty() {
             if let Some((smaller, mut notes)) = without_free_carriers(&document, &unwritten) {
                 dropped.append(&mut notes);
@@ -132,7 +171,8 @@ pub(super) fn synthesize_dropping(
                 continue;
             }
             if parts.is_empty() && pending.is_empty() {
-                return empty_file(ctx, token, &document, version, &unwritten.error, dropped);
+                dropped.extend(omitted_records(&document, &unwritten.error));
+                break;
             }
             dropped.extend(omitted_records(&document, &unwritten.error));
             continue;
@@ -142,14 +182,15 @@ pub(super) fn synthesize_dropping(
         // checks, so no face that is checked there goes with the others here.
         while !unwritten.unjoined && further > 0 && !super::has_brep_topology(&smaller) {
             further /= 2;
-            (culprits, notes) = Culprits::of(&document, &unwritten, further);
+            (culprits, notes) = Culprits::of(&uses, &unwritten, further);
             smaller = culprits.dropped_from(ctx, &document, &mut outside)?;
         }
         if smaller.geometry.faces.len() == document.geometry.faces.len()
             && smaller.geometry.bodies.len() == document.geometry.bodies.len()
         {
             if parts.is_empty() && pending.is_empty() {
-                return empty_file(ctx, token, &document, version, &unwritten.error, dropped);
+                dropped.extend(omitted_records(&document, &unwritten.error));
+                break;
             }
             dropped.extend(omitted_records(&document, &unwritten.error));
             continue;
@@ -157,26 +198,30 @@ pub(super) fn synthesize_dropping(
         dropped.append(&mut notes);
         pending.push(Cow::Owned(smaller));
     }
-    let error = match super::joined_parts(ctx, token, ir, parts, version) {
-        Ok(mut synthesis) => {
-            dropped.append(&mut synthesis.losses);
-            synthesis.losses = dropped;
-            synthesis.split_bodies = split_bodies;
-            return Ok(synthesis);
-        }
-        Err(error) if ends_the_write(&error) => return Err(error),
-        Err(error) => error,
-    };
-    let last = documents.pop();
-    for document in &documents {
-        dropped.extend(omitted_records(document, &error));
+    if parts.is_empty() {
+        let mut empty = ir.clone();
+        empty.geometry = cadmpeg_ir::document::Topology::default();
+        parts.push(
+            super::written_part(ctx, token, &empty, version)
+                .map_err(|unwritten| unwritten.error)?,
+        );
+        documents.push(Cow::Owned(empty));
     }
-    let last = last.as_deref().unwrap_or(ir);
-    empty_file(ctx, token, last, version, &error, dropped)
+    Ok(Dropped {
+        parts,
+        losses: dropped,
+        split_bodies,
+        documents,
+    })
 }
 
 fn without_free_carriers(ir: &CadIr, unwritten: &Unwritten) -> Option<(CadIr, Vec<LossNote>)> {
-    let named = |id: &str| unwritten.records.contains(id);
+    let cause = |id: &str| {
+        std::iter::once(unwritten)
+            .chain(&unwritten.also)
+            .find(|failure| failure.records.contains(id))
+    };
+    let named = |id: &str| cause(id).is_some();
     let geometry = &ir.geometry;
     let curves = geometry
         .curves
@@ -190,11 +235,11 @@ fn without_free_carriers(ir: &CadIr, unwritten: &Unwritten) -> Option<(CadIr, Ve
         .clone()
         .map(|curve| curve.id.as_str())
         .chain(surfaces.clone().map(|surface| surface.id.as_str()))
-        .map(|id| {
-            IgesLossCode::WriterFreeGeometryOmitted.note(format!(
+        .filter_map(|id| {
+            Some(IgesLossCode::WriterFreeGeometryOmitted.note(format!(
                 "free record {id} was not written: {}",
-                unwritten.error
-            ))
+                cause(id)?.error
+            )))
         })
         .collect::<Vec<_>>();
     if notes.is_empty() {
@@ -287,18 +332,21 @@ struct Culprits {
 }
 
 impl Culprits {
-    fn of(ir: &CadIr, unwritten: &Unwritten, further: usize) -> (Self, Vec<LossNote>) {
-        let uses = Uses::new(ir);
-        let mut culprits = Self::named(&uses, &unwritten.records);
+    fn of(uses: &Uses<'_>, unwritten: &Unwritten, further: usize) -> (Self, Vec<LossNote>) {
+        let mut culprits = Self::named(uses, &unwritten.records);
         let mut notes = culprits.losses(&unwritten.error).collect::<Vec<_>>();
-        if !culprits.faces.is_empty() {
-            for other in unwritten.also.iter().take(further) {
-                let mut others = Self::named(&uses, &other.records);
-                others.faces.retain(|face| !culprits.faces.contains(face));
+        for other in unwritten.also.iter().take(further) {
+            let mut others = Self::named(uses, &other.records);
+            if culprits.faces.is_empty() {
+                others.faces.clear();
+                others.bodies.retain(|body| !culprits.bodies.contains(body));
+            } else {
                 others.bodies.clear();
-                notes.extend(others.losses(&other.error));
-                culprits.faces.append(&mut others.faces);
+                others.faces.retain(|face| !culprits.faces.contains(face));
             }
+            notes.extend(others.losses(&other.error));
+            culprits.faces.append(&mut others.faces);
+            culprits.bodies.append(&mut others.bodies);
         }
         (culprits, notes)
     }
