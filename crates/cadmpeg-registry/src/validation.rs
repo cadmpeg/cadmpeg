@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared neutral, fidelity, native, and measurement validators.
 use crate::InputCatalog;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use cadmpeg_core::{decode::DecodeContext, CodecError};
 use cadmpeg_ir::validate::{
@@ -108,9 +108,8 @@ fn run_validation_phases<E>(
         |ctx, validator| match validator {
             Remote::Neutral => neutral(ctx).ok(),
             Remote::Geometry => measured(ctx).ok().map(|findings| ValidationReport {
-                coverage: cadmpeg_ir::report::check::ValidationCoverage::default(),
-                entity_counts: BTreeMap::new(),
                 findings,
+                ..ValidationReport::new(cadmpeg_ir::report::check::ValidationCoverage::default())
             }),
         },
         Some(|ctx: &DecodeContext<'_>| native(ctx).ok()),
@@ -229,17 +228,14 @@ mod tests {
     use cadmpeg_core::CodecError;
     use cadmpeg_ir::report::check::{Check, Finding, ValidationCoverage, ValidationReport};
     use cadmpeg_ir::report::Severity;
-    use std::collections::BTreeMap;
 
     fn finding(rule: &str, msg: &str) -> Finding {
-        Finding {
-            check: Check::ReferentialIntegrity,
-            rule: cadmpeg_ir::rule_name!("validate.pass"),
-            severity: Severity::Warning,
-            message: format!("{rule}:{msg}"),
-            entity: None,
-            related: Vec::new(),
-        }
+        Finding::new(
+            Check::ReferentialIntegrity,
+            cadmpeg_ir::rule_name!("validate.pass"),
+            Severity::Warning,
+            format!("{rule}:{msg}"),
+        )
     }
 
     fn execute(
@@ -258,9 +254,8 @@ mod tests {
             |ctx| {
                 ctx.charge_entities(10, "neutral")?;
                 Ok(ValidationReport {
-                    coverage: ValidationCoverage::default(),
-                    entity_counts: BTreeMap::new(),
                     findings: vec![finding("neutral", "n1")],
+                    ..ValidationReport::new(ValidationCoverage::default())
                 })
             },
             |ctx| {
@@ -334,9 +329,8 @@ mod tests {
                 wait_for_peer(false);
                 ctx.charge_entities(10, "neutral")?;
                 Ok(ValidationReport {
-                    coverage: ValidationCoverage::default(),
-                    entity_counts: BTreeMap::new(),
                     findings: vec![finding("neutral", "n1")],
+                    ..ValidationReport::new(ValidationCoverage::default())
                 })
             },
             |ctx| {

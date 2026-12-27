@@ -268,11 +268,9 @@ pub(super) fn push_wire_body(
                 position,
                 Some(association.clone()),
             ));
-            ir.geometry.vertices.push(Vertex {
-                id: vertex.clone(),
-                point,
-                tolerance: None,
-            });
+            ir.geometry
+                .vertices
+                .push(Vertex::new(vertex.clone(), point));
             vertex
         });
         (
@@ -303,10 +301,8 @@ pub(super) fn push_wire_body(
     annotate_derived(annotations, &ids.region);
     annotate_derived(annotations, &ids.body);
     ir.geometry.edges.push(Edge {
-        id: edge.clone(),
-        carrier,
         ends,
-        tolerance: None,
+        ..Edge::new(edge.clone(), carrier)
     });
     let id = ids.body.clone();
     if let Some(body) = ir.geometry.push_wire_body(ids, vec![edge], Vec::new()) {

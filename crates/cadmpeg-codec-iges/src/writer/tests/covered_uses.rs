@@ -97,10 +97,9 @@ fn carrier(
             metadata: PcurveMetadata::general(None, FiniteVector::new([0.0, range]), None),
         },
         PcurveUse {
-            pcurve: id,
-            isoparametric: None,
             parameter_range: used
                 .map(|used| DirectedParameterRange::new(used).expect("a parameter range")),
+            ..PcurveUse::new(id)
         },
     )
 }

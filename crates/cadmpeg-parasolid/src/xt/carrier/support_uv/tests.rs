@@ -24,18 +24,19 @@ fn distinct_chart_endpoints_reject_constant_uv_even_with_loose_fit() {
     crate::test_support::with_decode_context(|ctx| {
         let surface = SurfaceId::mint("test:model:entity#synthetic:cached-plane").unwrap();
         let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: surface.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0., 0., 0.),
-                    cadmpeg_ir::math::Vector3::new(0., 0., 1.),
-                    cadmpeg_ir::math::Vector3::new(1., 0., 0.),
-                )
-                .unwrap(),
-            )),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                surface.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                        Point3::new(0., 0., 0.),
+                        cadmpeg_ir::math::Vector3::new(0., 0., 1.),
+                        cadmpeg_ir::math::Vector3::new(1., 0., 0.),
+                    )
+                    .unwrap(),
+                )),
+            ));
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         let budget = GeometryWorkBudget::from_context(ctx, 10_000);
         let support_budget = WorkBudget::new(100);
@@ -208,18 +209,19 @@ fn oversized_serialized_lane_is_declined_before_geometry_work() {
         let surface_id =
             SurfaceId::mint("test:model:entity#synthetic:support-plane").expect("identity grammar");
         let mut ir = CadIr::empty();
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                    Point3::new(0.0, 0.0, 0.0),
-                    cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-                    cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-                )
-                .unwrap(),
-            )),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                        Point3::new(0.0, 0.0, 0.0),
+                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .unwrap(),
+                )),
+            ));
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         let points = [Point3::new(0.0, 0.0, 0.0)].repeat(MAX_SUPPORT_UV_SAMPLES + 1);
         let values = SupportUvLane::new(
@@ -255,18 +257,16 @@ fn a_spun_surf_lane_states_the_profile_parameter_then_the_angle() {
             cadmpeg_ir::ids::ProceduralSurfaceId::mint("test:model:spin#0").expect("identity");
         let surface_id = SurfaceId::mint("test:model:surface#spin").expect("identity");
         let mut ir = CadIr::empty();
-        ir.geometry.curves.push(cadmpeg_ir::geometry::Curve {
-            id: directrix.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+        ir.geometry.curves.push(cadmpeg_ir::geometry::Curve::new(
+            directrix.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                     Point3::new(10.0, 0.0, 0.0),
                     Vector3::new(0.0, 0.0, 1.0),
                 )
                 .expect("a unit line"),
             )),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         ir.geometry
             .procedural_surfaces
             .push(cadmpeg_ir::geometry::ProceduralSurface::new(
@@ -281,14 +281,15 @@ fn a_spun_surf_lane_states_the_profile_parameter_then_the_angle() {
             ),
             None,
         ));
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Procedural {
-                construction,
-                cache: None,
-            },
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Procedural {
+                    construction,
+                    cache: None,
+                },
+            ));
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
         let points = vec![Point3::new(0.0, 10.0, 2.0), Point3::new(-10.0, 0.0, 4.0)];
         let values = SupportUvLane::new(
@@ -385,11 +386,12 @@ fn unseeded_nurbs_completion_accepts_only_a_tolerance_certified_coarse_fit() {
             .expect("valid test surface");
             let geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs.clone()));
             let mut ir = CadIr::empty();
-            ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-                id: surface_id.clone(),
-                geometry: geometry.clone(),
-                source_object: None,
-            });
+            ir.geometry
+                .surfaces
+                .push(cadmpeg_ir::geometry::Surface::new(
+                    surface_id.clone(),
+                    geometry.clone(),
+                ));
             let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
 
             let fit_budget = GeometryWorkBudget::from_context(geometry_ctx, work_limit);
@@ -536,15 +538,13 @@ fn rail_on_offset_spine_blend(
     let curve = cadmpeg_ir::ids::CurveId::mint("test:model:rail#0").expect("identity grammar");
     let construction = cadmpeg_ir::ids::ProceduralCurveId::mint("test:model:intersection#rail")
         .expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(1, knots.clone(), rail.clone(), None, false)
                 .expect("a rail chart"),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     ir.geometry
         .add_procedural_curve(
             &curve,
@@ -554,7 +554,7 @@ fn rail_on_offset_spine_blend(
                     context: IntcurveSupportContext::try_new(
                         [support, blend].map(|surface| IntcurveSupportSide {
                             surface: Some(surface),
-                            pcurve: None,
+                            ..IntcurveSupportSide::new()
                         }),
                         [knots[0], knots[knots.len() - 1]],
                         [Vec::new(), Vec::new(), Vec::new()],
@@ -709,20 +709,19 @@ fn a_chart_sample_is_off_edge_outside_every_edge_interval_and_vertex() {
                 .expect("a finite position is a point"),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertices[index].clone(),
-            point,
-            tolerance: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(vertices[index].clone(), point));
     }
     ir.geometry.edges.push(Edge {
-        id: EdgeId::mint("test:model:entity#synthetic:edge").expect("identity grammar"),
-        carrier: EdgeCarrier::new(Some(curve.clone()), Some([1.0, 3.0])).unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             vertices[0].clone(),
             vertices[1].clone(),
         )),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:model:entity#synthetic:edge").expect("identity grammar"),
+            EdgeCarrier::new(Some(curve.clone()), Some([1.0, 3.0])).unwrap(),
+        )
     });
     let parameters = [0.0, 1.0, 2.0, 3.0 + 1.0e-12, 4.0];
     let points = parameters.map(|parameter| Point3::new(parameter, 0.0, 0.0));
@@ -760,9 +759,9 @@ fn parallel_invalidate_and_complete_ext11_match_serial() {
     base_ir
         .geometry
         .surfaces
-        .push(cadmpeg_ir::geometry::Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        .push(cadmpeg_ir::geometry::Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                 NurbsSurface::from_lanes(
                     NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
                     NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
@@ -777,8 +776,7 @@ fn parallel_invalidate_and_complete_ext11_match_serial() {
                 )
                 .unwrap(),
             )),
-            source_object: None,
-        });
+        ));
 
     let valid_pcurve = super::linear_pcurve_geometry(
         &[0.0, 1.0],
@@ -816,11 +814,9 @@ fn parallel_invalidate_and_complete_ext11_match_serial() {
                             IntcurveSupportSide {
                                 surface: Some(surface_id.clone()),
                                 pcurve: Some(support_pcurve),
+                                ..IntcurveSupportSide::new()
                             },
-                            IntcurveSupportSide {
-                                surface: None,
-                                pcurve: None,
-                            },
+                            IntcurveSupportSide::new(),
                         ],
                         [0.0, 1.0],
                         [Vec::new(), Vec::new(), Vec::new()],
@@ -830,9 +826,9 @@ fn parallel_invalidate_and_complete_ext11_match_serial() {
                     cache: None,
                 },
             ));
-        base_ir.geometry.curves.push(Curve {
-            id: curve_id,
-            geometry: CurveGeometry::Procedural {
+        base_ir.geometry.curves.push(Curve::new(
+            curve_id,
+            CurveGeometry::Procedural {
                 construction: proc_id.clone(),
                 cache: Some(SolvedCurveGeometry::Line(
                     cadmpeg_ir::geometry::analytic::LineCurve::try_new(
@@ -842,9 +838,7 @@ fn parallel_invalidate_and_complete_ext11_match_serial() {
                     .unwrap(),
                 )),
             },
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         pending_invalidate.push((
             proc_id,
             super::ChartSamples::from_test_values(
@@ -868,11 +862,11 @@ fn parallel_invalidate_and_complete_ext11_match_serial() {
                         [
                             IntcurveSupportSide {
                                 surface: Some(surface_id.clone()),
-                                pcurve: None,
+                                ..IntcurveSupportSide::new()
                             },
                             IntcurveSupportSide {
                                 surface: Some(surface_id.clone()),
-                                pcurve: None,
+                                ..IntcurveSupportSide::new()
                             },
                         ],
                         [0.0, 1.0],
@@ -883,15 +877,13 @@ fn parallel_invalidate_and_complete_ext11_match_serial() {
                     cache: None,
                 },
             ));
-        base_ir.geometry.curves.push(Curve {
-            id: ext_curve_id,
-            geometry: CurveGeometry::Procedural {
+        base_ir.geometry.curves.push(Curve::new(
+            ext_curve_id,
+            CurveGeometry::Procedural {
                 construction: ext_proc_id.clone(),
                 cache: None,
             },
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         pending_ext11.push((
             ext_proc_id,
             super::ChartSamples::from_test_values(
@@ -992,11 +984,12 @@ fn nurbs_continuation_seed_refines_past_loose_chordal_tolerance() {
         (surface_id.clone(), nurbs.clone()),
         (other_id.clone(), nurbs),
     ] {
-        ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-            id,
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
-            source_object: None,
-        });
+        ir.geometry
+            .surfaces
+            .push(cadmpeg_ir::geometry::Surface::new(
+                id,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+            ));
     }
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         proc_id.clone(),
@@ -1005,11 +998,11 @@ fn nurbs_continuation_seed_refines_past_loose_chordal_tolerance() {
                 [
                     IntcurveSupportSide {
                         surface: Some(surface_id),
-                        pcurve: None,
+                        ..IntcurveSupportSide::new()
                     },
                     IntcurveSupportSide {
                         surface: Some(other_id),
-                        pcurve: None,
+                        ..IntcurveSupportSide::new()
                     },
                 ],
                 [0.0, 0.1],
@@ -1020,15 +1013,13 @@ fn nurbs_continuation_seed_refines_past_loose_chordal_tolerance() {
             cache: None,
         },
     ));
-    ir.geometry.curves.push(Curve {
-        id: curve_id,
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        curve_id,
+        CurveGeometry::Procedural {
             construction: proc_id.clone(),
             cache: None,
         },
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     let points = vec![
         Point3::new(0.2, 0.3, 0.0),
         Point3::new(0.25, 0.3, 0.0),

@@ -1855,11 +1855,12 @@ pub(super) fn source_object(
         } else {
             cadmpeg_ir::SourceGeometryRole::Independent
         }),
-        format: cadmpeg_ir::codec_id!("iges"),
-        object_id: cadmpeg_core::text::NonBlankString::new(object_id).ok_or_else(|| {
-            cadmpeg_core::CodecError::malformed("source object_id must not be empty")
-        })?,
-        instance_path: Vec::new(),
+        ..SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("iges"),
+            cadmpeg_core::text::NonBlankString::new(object_id).ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed("source object_id must not be empty")
+            })?,
+        )
     })
 }
 
@@ -2771,11 +2772,9 @@ pub(crate) fn project_geometry(
             let vertex = crate::ids::vertex(&crate::ids::Stem::directory(entry.sequence));
 
             ctx.charge_entities(1, GEOMETRY_OPERATION)?;
-            ir.geometry.vertices.push(Vertex {
-                id: vertex.clone(),
-                point,
-                tolerance: None,
-            });
+            ir.geometry
+                .vertices
+                .push(Vertex::new(vertex.clone(), point));
 
             free_vertices.push(vertex);
         }
@@ -2905,11 +2904,9 @@ pub(crate) fn project_geometry(
             let vertex = crate::ids::vertex(&crate::ids::Stem::directory(entry.sequence));
 
             ctx.charge_entities(1, GEOMETRY_OPERATION)?;
-            ir.geometry.vertices.push(Vertex {
-                id: vertex.clone(),
-                point,
-                tolerance: None,
-            });
+            ir.geometry
+                .vertices
+                .push(Vertex::new(vertex.clone(), point));
 
             free_vertices.push(vertex);
         }
@@ -3021,10 +3018,8 @@ pub(crate) fn project_geometry(
 
             ctx.charge_entities(1, GEOMETRY_OPERATION)?;
             ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: curve,
-                geometry,
                 source_object: Some(source_object(entry)?),
+                ..Curve::new(curve, geometry)
             });
         }
         decoded.insert(entry.sequence);

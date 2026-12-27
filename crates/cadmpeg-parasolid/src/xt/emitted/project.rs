@@ -1512,9 +1512,8 @@ pub(crate) fn stage_derived_pcurve_arenas(
     Ok(DerivedPcurveUse {
         coedge,
         uses: vec![PcurveUse {
-            pcurve: pcurve.id,
-            isoparametric: None,
             parameter_range,
+            ..PcurveUse::new(pcurve.id)
         }],
     })
 }

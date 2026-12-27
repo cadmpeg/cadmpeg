@@ -25,17 +25,18 @@ pub(super) fn nurbs_face(surface: &NurbsSurface) -> WritableFaceSurface<'_> {
 #[test]
 fn numerical_audit_trim_domain_check_ignores_surface_knot_units() {
     let source = Edge {
-        id: EdgeId::mint("test:audit:edge#1").unwrap(),
-        carrier: EdgeCarrier::new(
-            Some(CurveId::mint("test:audit:curve#1").unwrap()),
-            Some([0., 1.]),
-        )
-        .unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             VertexId::mint("test:audit:vertex#1").unwrap(),
             VertexId::mint("test:audit:vertex#2").unwrap(),
         )),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:audit:edge#1").unwrap(),
+            EdgeCarrier::new(
+                Some(CurveId::mint("test:audit:curve#1").unwrap()),
+                Some([0., 1.]),
+            )
+            .unwrap(),
+        )
     };
     for d in [1., 1e-16] {
         let surface = NurbsSurface::from_lanes(
@@ -158,17 +159,18 @@ fn trim_finding_on(
     edge_domain: [f64; 2],
 ) -> Option<String> {
     let source = Edge {
-        id: EdgeId::mint("test:overflow:edge#1").unwrap(),
-        carrier: EdgeCarrier::new(
-            Some(CurveId::mint("test:overflow:curve#1").unwrap()),
-            Some([0., 1.]),
-        )
-        .unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             VertexId::mint("test:overflow:vertex#1").unwrap(),
             VertexId::mint("test:overflow:vertex#2").unwrap(),
         )),
-        tolerance: None,
+        ..Edge::new(
+            EdgeId::mint("test:overflow:edge#1").unwrap(),
+            EdgeCarrier::new(
+                Some(CurveId::mint("test:overflow:curve#1").unwrap()),
+                Some([0., 1.]),
+            )
+            .unwrap(),
+        )
     };
     let p = Pcurve {
         id: PcurveId::mint("test:overflow:pcurve#1").unwrap(),

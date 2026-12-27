@@ -189,13 +189,15 @@ impl TextureAsset {
             ))
         })?;
         Ok(TextureRef {
-            asset_guid: TextureAssetId::Guid(asset_guid),
-            slot: slot.to_owned(),
-            schema: self.schema.clone(),
             paths: self.paths.clone(),
             urn: self.urn.clone(),
-            mapping: self.mapping.clone(),
             bump: self.bump.clone(),
+            ..TextureRef::new(
+                TextureAssetId::Guid(asset_guid),
+                slot.to_owned(),
+                self.schema.clone(),
+                self.mapping.clone(),
+            )
         })
     }
 }
@@ -312,7 +314,7 @@ fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecErro
         real_world_offset_y: distances[1],
         real_world_scale_x: distances[2],
         real_world_scale_y: distances[3],
-        coordinates: None,
+        ..TextureMap2d::new()
     };
     let bump = if record.schema == "BumpMapSchema" {
         Some(BumpMap {
@@ -320,6 +322,7 @@ fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecErro
             depth: distances[4],
             normal_scale: property_with_suffix(record, "bumpmap_NormalScale")
                 .and_then(PropertyValue::float_value),
+            ..BumpMap::new()
         })
     } else {
         None

@@ -131,16 +131,15 @@ pub(super) fn state(
     for (level, items) in levels {
         ctx.charge_entities(1, "iges_geometry_presentation")?;
         ir.model.presentation_layers.push(PresentationLayer {
-            id: LayerId::from(cadmpeg_ir::ids::Identity::compose(
-                &cadmpeg_ir::identity_namespace!("iges", "model", "layer"),
-                IdentityKey::encode_key_text(&level.to_string()),
-            )),
-            name: level.to_string(),
-            parent: None,
             description: descriptions.remove(&level),
-            visible: None,
             items: items.into_iter().map(Into::into).collect(),
-            native_ref: None,
+            ..PresentationLayer::new(
+                LayerId::from(cadmpeg_ir::ids::Identity::compose(
+                    &cadmpeg_ir::identity_namespace!("iges", "model", "layer"),
+                    IdentityKey::encode_key_text(&level.to_string()),
+                )),
+                level.to_string(),
+            )
         });
     }
     Ok(())

@@ -88,18 +88,16 @@ fn composite_coplanarity_refuses_recursion_depth() {
     use cadmpeg_ir::CadIr;
 
     let child_id = CurveId::mint("iges:model:curve#D1").unwrap();
-    let child = Curve {
-        parameter_range: None,
-        id: child_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    let child = Curve::new(
+        child_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    };
+    );
     let segments = CompositeCurveSegments::try_from(vec![CompositeCurveSegment {
         curve: child_id,
         same_sense: true,
@@ -162,33 +160,29 @@ fn composite_coplanarity_reads_a_repeated_member_once() {
 
     let id = |level: u32| CurveId::mint(format!("iges:model:curve#D{}", 2 * level + 1)).unwrap();
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: id(0),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
+    ir.geometry.curves.push(Curve::new(
+        id(0),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::try_new(
                 Point3::new(0.0, 0.0, 0.0),
                 Vector3::new(1.0, 0.0, 0.0),
             )
             .unwrap(),
         )),
-        source_object: None,
-    });
+    ));
     for level in 1..=60 {
         let segment = CompositeCurveSegment {
             curve: id(level - 1),
             same_sense: true,
             transition: CompositeCurveTransition::Continuous,
         };
-        ir.geometry.curves.push(Curve {
-            parameter_range: None,
-            id: id(level),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Composite {
+        ir.geometry.curves.push(Curve::new(
+            id(level),
+            CurveGeometry::Solved(SolvedCurveGeometry::Composite {
                 segments: CompositeCurveSegments::try_from(vec![segment.clone(), segment]).unwrap(),
                 self_intersect: None,
             }),
-            source_object: None,
-        });
+        ));
     }
     let index = ModelIndex::build(&ir);
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();

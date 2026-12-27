@@ -578,12 +578,12 @@ fn split_homogeneous_bezier_span(
     let [left, right] = split(&span.controls, parameter);
     Some((
         HomogeneousBezierSpan {
-            domain: [span.domain[0], cut],
             controls: left,
+            ..HomogeneousBezierSpan::new([span.domain[0], cut])
         },
         HomogeneousBezierSpan {
-            domain: [cut, span.domain[1]],
             controls: right,
+            ..HomogeneousBezierSpan::new([cut, span.domain[1]])
         },
     ))
 }
@@ -635,8 +635,8 @@ fn partition_homogeneous_spans(
         }
         let controls = span.controls.clone();
         let mut current = HomogeneousBezierSpan {
-            domain: span.domain,
             controls,
+            ..HomogeneousBezierSpan::new(span.domain)
         };
         for boundary in interior.iter().copied() {
             let cut = cadmpeg_ir::math::interpolate(domain[0], domain[1], boundary)
@@ -1690,9 +1690,11 @@ fn stage_type128_entry(
 
     ctx.charge_entities(1, "iges_geometry_surfaces")?;
     let surface = Surface {
-        id: surface_id.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
         source_object: Some(source_object(entry)?),
+        ..Surface::new(
+            surface_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+        )
     };
     let [u_lower, u_upper] = u_range.finite_endpoints();
     let [v_lower, v_upper] = v_range.finite_endpoints();
@@ -1898,11 +1900,13 @@ pub(super) fn project(
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
         ir.geometry.surfaces.push(Surface {
-            id: crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),
-            )),
             source_object: Some(source_object(entry)?),
+            ..Surface::new(
+                crate::ids::surface(&crate::ids::Stem::directory(entry.sequence)),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::new(origin, frame),
+                )),
+            )
         });
         decoded.insert(entry.sequence);
     }
@@ -2067,9 +2071,11 @@ pub(super) fn project(
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
         ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
             source_object: Some(source_object(entry)?),
+            ..Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+            )
         });
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
@@ -2294,16 +2300,17 @@ pub(super) fn project(
 
                 ctx.charge_entities(1, "iges_geometry_surfaces")?;
                 ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: placed_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
-                        cadmpeg_ir::geometry::PlacedCurve::try_new(
-                            Box::new(placed_solved),
-                            transform,
-                        )
-                        .map_err(CodecError::malformed)?,
-                    )),
                     source_object: Some(source_object(entry)?),
+                    ..Curve::new(
+                        placed_id.clone(),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+                            cadmpeg_ir::geometry::PlacedCurve::try_new(
+                                Box::new(placed_solved),
+                                transform,
+                            )
+                            .map_err(CodecError::malformed)?,
+                        )),
+                    )
                 });
                 placed_id
             } else {
@@ -2316,12 +2323,14 @@ pub(super) fn project(
 
             ctx.charge_entities(1, "iges_geometry_surfaces")?;
             ir.geometry.surfaces.push(Surface {
-                id: surface_id.clone(),
-                geometry: SurfaceGeometry::Procedural {
-                    construction: procedural_id.clone(),
-                    cache: None,
-                },
                 source_object: Some(source_object(entry)?),
+                ..Surface::new(
+                    surface_id.clone(),
+                    SurfaceGeometry::Procedural {
+                        construction: procedural_id.clone(),
+                        cache: None,
+                    },
+                )
             });
             let parameter_interval = FiniteVector::new(source_interval).ok_or_else(|| {
                 CodecError::malformed(
@@ -2470,19 +2479,22 @@ pub(super) fn project(
         if entry.transform != 0 {
             ctx.charge_entities(1, "iges_geometry_surfaces")?;
             ir.geometry.curves.push(Curve {
-                parameter_range: None,
-                id: procedural_directrix.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed_directrix)),
                 source_object: Some(source_object(entry)?),
+                ..Curve::new(
+                    procedural_directrix.clone(),
+                    CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed_directrix)),
+                )
             });
         }
         sequences.record_surface(&surface_id, entry.sequence);
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
         ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
             source_object: Some(source_object(entry)?),
+            ..Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+            )
         });
         let parameter_interval = FiniteVector::new(source_interval).ok_or_else(|| {
             CodecError::malformed(
@@ -2711,16 +2723,17 @@ pub(super) fn project(
 
                 ctx.charge_entities(1, "iges_geometry_surfaces")?;
                 ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: procedural_directrix.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
-                        cadmpeg_ir::geometry::PlacedCurve::try_new(
-                            Box::new(placed_solved),
-                            transform,
-                        )
-                        .map_err(CodecError::malformed)?,
-                    )),
                     source_object: Some(source_object(entry)?),
+                    ..Curve::new(
+                        procedural_directrix.clone(),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Transformed(
+                            cadmpeg_ir::geometry::PlacedCurve::try_new(
+                                Box::new(placed_solved),
+                                transform,
+                            )
+                            .map_err(CodecError::malformed)?,
+                        )),
+                    )
                 });
             }
             let surface_id = crate::ids::surface(&crate::ids::Stem::directory(entry.sequence));
@@ -2730,12 +2743,14 @@ pub(super) fn project(
 
             ctx.charge_entities(1, "iges_geometry_surfaces")?;
             ir.geometry.surfaces.push(Surface {
-                id: surface_id.clone(),
-                geometry: SurfaceGeometry::Procedural {
-                    construction: procedural_id.clone(),
-                    cache: None,
-                },
                 source_object: Some(source_object(entry)?),
+                ..Surface::new(
+                    surface_id.clone(),
+                    SurfaceGeometry::Procedural {
+                        construction: procedural_id.clone(),
+                        cache: None,
+                    },
+                )
             });
 
             ctx.charge_entities(1, "iges_geometry_surfaces")?;
@@ -2879,9 +2894,11 @@ pub(super) fn project(
 
         ctx.charge_entities(1, "iges_geometry_surfaces")?;
         ir.geometry.surfaces.push(Surface {
-            id: surface_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
             source_object: Some(source_object(entry)?),
+            ..Surface::new(
+                surface_id.clone(),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
+            )
         });
         if let Some((procedural_axis, placed_generatrix)) = placed {
             let directrix_bounds = if placed_generatrix.is_some() {
@@ -2898,10 +2915,11 @@ pub(super) fn project(
 
                 ctx.charge_entities(1, "iges_geometry_surfaces")?;
                 ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: placed_id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed_generatrix)),
                     source_object: Some(source_object(entry)?),
+                    ..Curve::new(
+                        placed_id.clone(),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(placed_generatrix)),
+                    )
                 });
                 placed_id
             } else {
@@ -3137,9 +3155,8 @@ pub(super) fn project(
                 ctx.charge_entities(1, "iges_geometry_surfaces")?;
                 staged.push((
                     Surface {
-                        id: offset_support.clone(),
-                        geometry: SurfaceGeometry::Solved(geometry),
                         source_object: Some(source_object(entry)?),
+                        ..Surface::new(offset_support.clone(), SurfaceGeometry::Solved(geometry))
                     },
                     None,
                 ));
@@ -3148,9 +3165,8 @@ pub(super) fn project(
 
             ctx.charge_entities(1, "iges_geometry_surfaces")?;
             let surface = Surface {
-                id: surface_id,
-                geometry,
                 source_object: Some(source_object(entry)?),
+                ..Surface::new(surface_id, geometry)
             };
 
             ctx.charge_entities(1, "iges_geometry_surfaces")?;

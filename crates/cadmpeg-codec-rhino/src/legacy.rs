@@ -1884,13 +1884,11 @@ fn legacy_brep(
 }
 
 fn v1_association(record: &UnknownId) -> Result<SourceObjectAssociation, CodecError> {
-    Ok(SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("rhino"),
-        object_id: cadmpeg_core::text::NonBlankString::new(record.as_str().to_owned())
+    Ok(SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("rhino"),
+        cadmpeg_core::text::NonBlankString::new(record.as_str().to_owned())
             .ok_or_else(|| CodecError::malformed("V1 record identity is blank"))?,
-        instance_path: Vec::new(),
-    })
+    ))
 }
 
 fn transfer_brep(
@@ -2156,28 +2154,25 @@ fn push_wire_curve(
             end,
         )
     });
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(wire.curve)),
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(wire.curve)),
+    ));
     for ((vertex, point), position) in vertices.iter().zip(points).zip(wire.ends) {
         ir.geometry
             .points
             .push(Point::new(point.clone(), position, None));
-        ir.geometry.vertices.push(Vertex {
-            id: vertex.clone(),
-            point,
-            tolerance: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(vertex.clone(), point));
     }
     let [start, end] = vertices;
     ir.geometry.edges.push(Edge {
-        id: edge_id.clone(),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::Bounded(curve_id, wire.range),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
-        tolerance: None,
+        ..Edge::new(
+            edge_id.clone(),
+            cadmpeg_ir::topology::EdgeCarrier::Bounded(curve_id, wire.range),
+        )
     });
     ir.geometry
         .push_wire_body(wire_body_ids(&body), vec![edge_id], Vec::new());
@@ -2214,12 +2209,14 @@ fn transfer_direct(
             let surface = preclass::surface(surface, scale, offset).map_err(geometry_error)?;
             ctx.charge_entities(1, "Rhino V1 surface")?;
             ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
-                id: cadmpeg_ir::ids::SurfaceId::compose(
-                    &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
-                    legacy_identity_key(key)?,
-                ),
-                geometry: TypedSurface::Nurbs(surface).into_geometry(),
                 source_object: Some(v1_association(&v1_record_id(chunk))?),
+                ..cadmpeg_ir::geometry::Surface::new(
+                    cadmpeg_ir::ids::SurfaceId::compose(
+                        &cadmpeg_ir::identity_namespace!("rhino", "object", "surface"),
+                        legacy_identity_key(key)?,
+                    ),
+                    TypedSurface::Nurbs(surface).into_geometry(),
+                )
             });
             Ok(Vec::new())
         }
@@ -2378,11 +2375,9 @@ pub(crate) fn decode_v1(
             ir.geometry
                 .points
                 .push(Point::new(point_id.clone(), position, None));
-            ir.geometry.vertices.push(Vertex {
-                id: vertex_id.clone(),
-                point: point_id,
-                tolerance: None,
-            });
+            ir.geometry
+                .vertices
+                .push(Vertex::new(vertex_id.clone(), point_id));
             ir.geometry
                 .push_wire_body(wire_body_ids(&key), Vec::new(), vec![vertex_id]);
             records.keep_typed(&chunk)?;

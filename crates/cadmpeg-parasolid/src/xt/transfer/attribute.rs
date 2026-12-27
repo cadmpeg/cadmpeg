@@ -313,10 +313,8 @@ pub fn attach_attributes(
                         Some(ATTRIBUTE_ANNOTATION_TAG),
                     );
                     ir.model.attributes.push(SourceAttribute {
-                        id,
-                        target: target.clone().into(),
-                        name: row.name.clone(),
                         values: row.values.iter().cloned().map(Some).collect(),
+                        ..SourceAttribute::new(id, target.clone().into(), row.name.clone())
                     });
                 }
             }

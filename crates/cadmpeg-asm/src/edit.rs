@@ -2107,10 +2107,7 @@ mod tests {
             IntcurveSupportContext, IntcurveSupportSide,
         };
         IntcurveSupportContext::try_new(
-            std::array::from_fn(|_| IntcurveSupportSide {
-                surface: None,
-                pcurve: None,
-            }),
+            std::array::from_fn(|_| IntcurveSupportSide::new()),
             [4.0, 5.0],
             discontinuities,
         )

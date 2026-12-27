@@ -602,10 +602,12 @@ fn keeps_support_pcurves(
         ),
     )?;
     let refined_curve = cadmpeg_ir::geometry::Curve {
-        id: curve.id.clone(),
         source_object: curve.source_object.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve.clone())),
         parameter_range: curve.parameter_range,
+        ..cadmpeg_ir::geometry::Curve::new(
+            curve.id.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(refined.curve.clone())),
+        )
     };
     let refined_failures = cadmpeg_ir::eval::carrier_ends::cache_support_endpoint_failures(
         ctx,
@@ -1462,7 +1464,10 @@ pub(super) fn refined_chart_pcurve(
             if tangent.is_none() {
                 return Ok(None);
             }
-            hermite.push(TraceNode { t, uv, tangent });
+            hermite.push(TraceNode {
+                tangent,
+                ..TraceNode::new(t, uv)
+            });
         }
         let mut meets_collapse = false;
         let traced = trace(
@@ -1501,9 +1506,13 @@ pub(super) fn refined_chart_pcurve(
                     return Ok(None);
                 }
                 let tangent = uv_tangent(t, uv)?;
-                Ok(tangent
-                    .is_some()
-                    .then_some((TraceNode { t, uv, tangent }, off)))
+                Ok(tangent.is_some().then_some((
+                    TraceNode {
+                        tangent,
+                        ..TraceNode::new(t, uv)
+                    },
+                    off,
+                )))
             },
         )?;
         let stays_near = |pair: &[TraceNode]| {
@@ -4805,15 +4814,13 @@ mod tests {
         let senses = [Sense::Forward, Sense::Reversed];
         let mut coedges = senses.map(|sense| {
             let id = CoedgeId::mint(format!("test:model:coedge#{sense:?}")).unwrap();
-            cadmpeg_ir::topology::Coedge {
-                id: id.clone(),
-                owner_loop: LoopId::mint("test:model:loop#1").unwrap(),
-                edge: EdgeId::mint("test:model:edge#1").unwrap(),
-                radial_next: id,
+            cadmpeg_ir::topology::Coedge::new(
+                id.clone(),
+                LoopId::mint("test:model:loop#1").unwrap(),
+                EdgeId::mint("test:model:edge#1").unwrap(),
+                id,
                 sense,
-                pcurves: Vec::new(),
-                use_curve: None,
-            }
+            )
         });
         let line = LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(0.0, 1.0)).unwrap();
         let range = cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]);

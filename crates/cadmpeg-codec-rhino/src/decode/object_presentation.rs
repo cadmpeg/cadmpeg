@@ -180,8 +180,6 @@ fn presentation_layers(
             Vec::new()
         };
         stated.push(PresentationLayer {
-            id: layer_id(layer),
-            name: layer.name.clone(),
             parent: layer
                 .hierarchy
                 .as_ref()
@@ -194,6 +192,7 @@ fn presentation_layers(
                 "rhino:presentation:layer#{}",
                 crate::presentation::layer_record_key(layer, unique_id(layer).is_some())
             )),
+            ..PresentationLayer::new(layer_id(layer), layer.name.clone())
         });
     }
     Ok(stated)

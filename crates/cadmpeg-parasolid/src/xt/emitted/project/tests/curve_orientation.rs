@@ -91,12 +91,10 @@ fn a_full_turn_edge_range_starts_at_its_vertex() {
     use cadmpeg_ir::topology::{Edge, Point, Vertex};
 
     let curve_id = CurveId::mint("test:model:curve#circle").expect("curve id");
-    let curves = [cadmpeg_ir::geometry::Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: unit_circle(),
-        source_object: None,
-    }];
+    let curves = [cadmpeg_ir::geometry::Curve::new(
+        curve_id.clone(),
+        unit_circle(),
+    )];
     let point_id = PointId::mint("test:model:point#seam").expect("point id");
     let point_at = |position: Point3| {
         [Point::new(
@@ -106,24 +104,21 @@ fn a_full_turn_edge_range_starts_at_its_vertex() {
         )]
     };
     let vertex_id = VertexId::mint("test:model:vertex#seam").expect("vertex id");
-    let vertices = [Vertex {
-        id: vertex_id.clone(),
-        point: point_id.clone(),
-        tolerance: None,
-    }];
+    let vertices = [Vertex::new(vertex_id.clone(), point_id.clone())];
     let edge_id = EdgeId::mint("test:model:edge#circle").expect("edge id");
     let mut edges = [Edge {
-        id: edge_id.clone(),
-        carrier: cadmpeg_ir::topology::EdgeCarrier::new(
-            Some(curve_id),
-            Some([0.0, std::f64::consts::TAU]),
-        )
-        .expect("edge carrier"),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
             vertex_id.clone(),
             vertex_id,
         )),
-        tolerance: None,
+        ..Edge::new(
+            edge_id.clone(),
+            cadmpeg_ir::topology::EdgeCarrier::new(
+                Some(curve_id),
+                Some([0.0, std::f64::consts::TAU]),
+            )
+            .expect("edge carrier"),
+        )
     }];
     let points = point_at(Point3::new(0.0, -1.0, 0.0));
     let phased = crate::xt::emitted::project::phase_full_turn_edge_ranges(

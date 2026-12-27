@@ -899,11 +899,11 @@ fn search_blend_surface_foot(
             )
         });
         Ok(Some(FootJet {
-            point: position,
             partials: du
                 .and_then(FiniteVector3::new)
                 .zip(dv.and_then(FiniteVector3::new))
                 .map(|(du, dv)| [du, dv]),
+            ..FootJet::new(position)
         }))
     })
 }
@@ -3212,7 +3212,10 @@ fn closest_pcurve_parameter_from_seed(
         let partials = tangent
             .and_then(|tangent| FiniteVector3::new(Vector3::new(tangent.u, tangent.v, 0.0)))
             .map(|tangent| [tangent]);
-        Ok(Some(FootJet { point, partials }))
+        Ok(Some(FootJet {
+            partials,
+            ..FootJet::new(point)
+        }))
     })?;
     Ok(foot.map(|foot| foot.parameters[0].get()))
 }

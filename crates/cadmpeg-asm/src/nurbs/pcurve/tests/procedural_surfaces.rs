@@ -163,10 +163,7 @@ fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
             len: 0,
         };
         let edits = crate::edit::AsmEditSet::from_framed(vec![curve.clone(), edge], int_width);
-        let unsupported = || IntcurveSupportSide {
-            surface: None,
-            pcurve: None,
-        };
+        let unsupported = || IntcurveSupportSide::new();
         let reversed_once = record_reversed != edge_reversed;
         let context = if reversed_once {
             IntcurveSupportContext::try_new(

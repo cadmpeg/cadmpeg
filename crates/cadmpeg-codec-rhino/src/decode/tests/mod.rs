@@ -165,13 +165,10 @@ fn associated_point(id: &str, object_id: &str) -> Point {
     Point::new(
         id.try_into().expect("valid id"),
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).expect("finite point"),
-        Some(SourceObjectAssociation {
-            geometry_role: None,
-            format: cadmpeg_ir::codec_id!("rhino"),
-            object_id: cadmpeg_core::text::NonBlankString::new(object_id)
-                .expect("nonblank source id"),
-            instance_path: Vec::new(),
-        }),
+        Some(SourceObjectAssociation::new(
+            cadmpeg_ir::codec_id!("rhino"),
+            cadmpeg_core::text::NonBlankString::new(object_id).expect("nonblank source id"),
+        )),
     )
 }
 
@@ -706,13 +703,11 @@ fn cap_extrusion(caps: [bool; 2]) -> crate::extrusion::DecodedExtrusion {
 }
 
 fn test_association() -> SourceObjectAssociation {
-    SourceObjectAssociation {
-        geometry_role: None,
-        format: cadmpeg_ir::codec_id!("rhino"),
-        object_id: cadmpeg_core::text::NonBlankString::new("extrusion".to_string())
+    SourceObjectAssociation::new(
+        cadmpeg_ir::codec_id!("rhino"),
+        cadmpeg_core::text::NonBlankString::new("extrusion".to_string())
             .expect("nonempty source identity"),
-        instance_path: Vec::new(),
-    }
+    )
 }
 
 #[test]
@@ -757,15 +752,12 @@ fn candidate_rejection_restores_native_records_annotations_and_all_model_arenas(
             let before_annotations = context.annotations.clone();
             let before_budget = context.expansion_budget.entities;
             let result = context.validate_candidate_fallible(|candidate, annotations| {
-                candidate.model.assets.push(Asset {
-                    id: "rhino:test:asset#rejected".try_into().unwrap(),
-                    name: None,
-                    media_type: None,
-                    content: AssetContent::Embedded {
+                candidate.model.assets.push(Asset::new(
+                    "rhino:test:asset#rejected".try_into().unwrap(),
+                    AssetContent::Embedded {
                         data: AssetData::new(vec![1]).unwrap(),
                     },
-                    native_ref: None,
-                });
+                ));
                 candidate
                     .native
                     .namespace_any_mut(cadmpeg_ir::codec_id!("rhino"))
@@ -823,13 +815,10 @@ fn successful_candidate_keeps_preceding_arena_order_for_instance_checkpoints() {
                 format!("rhino:test:point#{key}").try_into().unwrap(),
                 cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
-                Some(SourceObjectAssociation {
-                    geometry_role: None,
-                    format: cadmpeg_ir::codec_id!("rhino"),
-                    object_id: cadmpeg_core::text::NonBlankString::new(format!("point-{key}"))
-                        .unwrap(),
-                    instance_path: Vec::new(),
-                }),
+                Some(SourceObjectAssociation::new(
+                    cadmpeg_ir::codec_id!("rhino"),
+                    cadmpeg_core::text::NonBlankString::new(format!("point-{key}")).unwrap(),
+                )),
             )
         };
         context.ir_mut().geometry.points.push(point("z"));
@@ -876,12 +865,13 @@ fn extrusion_caps_build_outer_and_hole_loops_with_opposite_face_senses() {
                     .try_into()
                     .expect("valid identity");
                 ir.geometry.curves.push(Curve {
-                    parameter_range: None,
-                    id: id.clone(),
-                    geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
-                        boundary.start_nurbs.clone(),
-                    )),
                     source_object: Some(association.clone()),
+                    ..Curve::new(
+                        id.clone(),
+                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
+                            boundary.start_nurbs.clone(),
+                        )),
+                    )
                 });
                 CommittedExtrusionBoundary {
                     boundary,
