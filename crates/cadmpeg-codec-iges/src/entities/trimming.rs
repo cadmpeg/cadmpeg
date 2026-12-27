@@ -1484,6 +1484,40 @@ struct SharedPcurves {
     bounds: BTreeMap<(CurveId, u32), PcurveBounds>,
 }
 
+impl SharedPcurves {
+    /// The parameter curves that the curve `curve_id` states on the support
+    /// surface `surface_sequence`, or the reason why it states none.
+    fn resolve(
+        &mut self,
+        shared_ctx: &TrimmingReadContext<'_, '_, '_>,
+        support: &PcurveSupport<'_>,
+        (curve_id, surface_sequence): (&CurveId, u32),
+        ctx: &DecodeContext<'_>,
+    ) -> Result<SharedPcurveGeometry, CodecError> {
+        let slot = match (self.geometry).entry((curve_id.clone(), surface_sequence)) {
+            Entry::Occupied(resolved) => return Ok(resolved.get().clone()),
+            Entry::Vacant(slot) => slot,
+        };
+        let index = shared_ctx
+            .composite_index
+            .get_or_init(|| CompositeIndex::from_ir(shared_ctx.ir));
+        let resolved = match (PcurveCollection {
+            index: shared_ctx.carrier_index,
+            support,
+            tolerance: Some(shared_ctx.global.minimum_resolution_mm()),
+            ctx,
+            composite_index: Some(index),
+            collected: BTreeMap::new(),
+        })
+        .collect(curve_id, 0)
+        {
+            Ok(resolved) => Ok(resolved),
+            Err(error) => Err(error.non_resource()?.to_string()),
+        };
+        Ok(slot.insert(resolved).clone())
+    }
+}
+
 #[cfg(test)]
 thread_local! {
     static SUPPORT_BOUNDS_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1609,61 +1643,22 @@ impl ArcShiftSearch<'_, '_, '_, '_> {
             if boundary.surface != self.surface_sequence {
                 return Ok(None);
             }
-            let expanded = expand_degraded_boundary_segments(
-                &boundary.segments,
-                self.reading_agreement,
-                self.shared_ctx.carrier_index,
-                self.shared_ctx.edges_by_curve,
-                self.shared_ctx.entries,
-                self.shared_ctx.records,
-            );
-            let boundary_tolerance = match self.reading_agreement {
-                BoundaryAgreement::Resolution => self.carrier_agreement_tolerance,
-                BoundaryAgreement::Measured => self.carrier_agreement_tolerance.max(
-                    BOUNDARY_GAP_FRACTION
-                        * boundary_extent(
-                            &expanded,
-                            self.shared_ctx.carrier_index,
-                            self.shared_ctx.edges_by_curve,
-                            ctx,
-                        )?,
-                ),
-            };
+            let (expanded, boundary_tolerance) =
+                (self.shared_ctx).boundary_segments(boundary, self.reading_agreement, ctx)?;
             let mut segments = Vec::with_capacity(expanded.len());
             for segment in expanded {
                 let mut pcurves = Vec::new();
                 for pcurve_id in &segment.pcurves {
-                    let resolved = match self
-                        .shared_pcurves
-                        .geometry
-                        .entry((pcurve_id.clone(), self.surface_sequence))
-                    {
-                        Entry::Occupied(resolved) => resolved.get().clone(),
-                        Entry::Vacant(slot) => {
-                            let index = self
-                                .shared_ctx
-                                .composite_index
-                                .get_or_init(|| CompositeIndex::from_ir(self.shared_ctx.ir));
-                            let resolved = match (PcurveCollection {
-                                index: self.shared_ctx.carrier_index,
-                                support: &PcurveSupport {
-                                    surface_id: self.surface_id,
-                                    geometry: self.support_geometry,
-                                    factor: self.factor,
-                                },
-                                tolerance: Some(self.carrier_agreement_tolerance),
-                                ctx,
-                                composite_index: Some(index),
-                                collected: BTreeMap::new(),
-                            })
-                            .collect(pcurve_id, 0)
-                            {
-                                Ok(resolved) => Ok(resolved),
-                                Err(error) => Err(error.non_resource()?.to_string()),
-                            };
-                            slot.insert(resolved).clone()
-                        }
-                    };
+                    let resolved = self.shared_pcurves.resolve(
+                        self.shared_ctx,
+                        &PcurveSupport {
+                            surface_id: self.surface_id,
+                            geometry: self.support_geometry,
+                            factor: self.factor,
+                        },
+                        (pcurve_id, self.surface_sequence),
+                        ctx,
+                    )?;
                     match resolved {
                         Ok(Some(pieces)) => {
                             pcurves.extend(pieces.into_iter().map(|(geom_range, _)| geom_range));
@@ -2969,6 +2964,34 @@ struct TrimmingReadContext<'a, 'idx, 'entry> {
     composite_index: &'idx std::sync::OnceLock<CompositeIndex>,
 }
 
+impl TrimmingReadContext<'_, '_, '_> {
+    /// The segments of `boundary` and the distance up to which they agree.
+    fn boundary_segments(
+        &self,
+        boundary: &BoundaryDefinition,
+        agreement: BoundaryAgreement,
+        ctx: &DecodeContext<'_>,
+    ) -> Result<(Vec<ResolvedBoundarySegment>, f64), CodecError> {
+        let segments = expand_degraded_boundary_segments(
+            &boundary.segments,
+            agreement,
+            self.carrier_index,
+            self.edges_by_curve,
+            self.entries,
+            self.records,
+        );
+        let resolution = self.global.minimum_resolution_mm();
+        let tolerance = match agreement {
+            BoundaryAgreement::Resolution => resolution,
+            BoundaryAgreement::Measured => resolution.max(
+                BOUNDARY_GAP_FRACTION
+                    * boundary_extent(&segments, self.carrier_index, self.edges_by_curve, ctx)?,
+            ),
+        };
+        Ok((segments, tolerance))
+    }
+}
+
 #[derive(Clone, Copy)]
 enum PlanarBudgetCheck<'a> {
     Live(&'a super::geometry::PlanarPairBudget),
@@ -3029,7 +3052,6 @@ fn stage_trimmed_entry_reading<'entry>(
     let mut losses = Vec::new();
     let mut recorded_points = Vec::new();
     let mut recorded_surface = None;
-    let ir = shared_ctx.ir;
     let entries = shared_ctx.entries;
     let records = shared_ctx.records;
     let global = shared_ctx.global;
@@ -3439,21 +3461,8 @@ fn stage_trimmed_entry_reading<'entry>(
                 valid = false;
                 break;
             }
-            let expanded_segments = expand_degraded_boundary_segments(
-                &boundary.segments,
-                reading.agreement,
-                carrier_index,
-                edges_by_curve,
-                entries,
-                records,
-            );
-            let boundary_tolerance = match reading.agreement {
-                BoundaryAgreement::Resolution => carrier_agreement_tolerance,
-                BoundaryAgreement::Measured => carrier_agreement_tolerance.max(
-                    BOUNDARY_GAP_FRACTION
-                        * boundary_extent(&expanded_segments, carrier_index, edges_by_curve, ctx)?,
-                ),
-            };
+            let (expanded_segments, boundary_tolerance) =
+                shared_ctx.boundary_segments(boundary, reading.agreement, ctx)?;
             let mut boundary_gap = 0.0_f64;
             for raw_seg in &boundary.segments {
                 if let Some(mc) = raw_seg.model_curve {
@@ -3480,35 +3489,16 @@ fn stage_trimmed_entry_reading<'entry>(
                 let mut pcurve_refusal = None;
                 let mut missing_pcurve = None;
                 for pcurve_id in &segment.pcurves {
-                    let resolved = match shared_pcurves
-                        .geometry
-                        .entry((pcurve_id.clone(), surface_sequence))
-                    {
-                        Entry::Occupied(resolved) => resolved.get().clone(),
-                        Entry::Vacant(slot) => {
-                            let index = shared_ctx
-                                .composite_index
-                                .get_or_init(|| CompositeIndex::from_ir(ir));
-                            let resolved = match (PcurveCollection {
-                                index: carrier_index,
-                                support: &PcurveSupport {
-                                    surface_id: &surface_id,
-                                    geometry: &support_geometry,
-                                    factor,
-                                },
-                                tolerance: Some(carrier_agreement_tolerance),
-                                ctx,
-                                composite_index: Some(index),
-                                collected: BTreeMap::new(),
-                            })
-                            .collect(pcurve_id, 0)
-                            {
-                                Ok(resolved) => Ok(resolved),
-                                Err(error) => Err(error.non_resource()?.to_string()),
-                            };
-                            slot.insert(resolved).clone()
-                        }
-                    };
+                    let resolved = shared_pcurves.resolve(
+                        shared_ctx,
+                        &PcurveSupport {
+                            surface_id: &surface_id,
+                            geometry: &support_geometry,
+                            factor,
+                        },
+                        (pcurve_id, surface_sequence),
+                        ctx,
+                    )?;
                     match resolved {
                         Ok(Some(pieces)) => {
                             if let Some(pcurves) = pcurves.as_mut() {
