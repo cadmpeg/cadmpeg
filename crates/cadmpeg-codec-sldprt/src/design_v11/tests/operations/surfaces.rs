@@ -353,3 +353,56 @@ fn a_thicken_states_the_side_and_the_merge_of_its_words() {
         );
     }
 }
+
+/// Without a body before it a thicken makes one, and the design marks its own field as inferred. A
+/// knit before it can close into a solid, which the thicken then joins.
+#[test]
+fn a_thicken_that_merges_makes_a_body_or_joins_the_solid_before_it() {
+    use cadmpeg_ir::design::options::Boolean;
+
+    for (before, suppressed, closes, joins) in [
+        ("moRefPlane_c", false, None, false),
+        ("moExtrusion_c", true, None, false),
+        ("moSewRefSurface_c", false, Some(true), true),
+        ("moSewRefSurface_c", false, Some(false), false),
+        ("moSewRefSurface_c", false, None, true),
+    ] {
+        let suppressed = u8::from(suppressed);
+        let keywords = format!(
+            r#"<Keywords Name="Part"><Feature Name="Before" id="5" Suppressed="{suppressed}"/><Feature Name="Last" id="9"><Dimension Name="D1">4mm</Dimension></Feature></Keywords>"#
+        );
+        let objects_named = [(before, "Before", 5), ("moThicken_c", "Last", 9)];
+        let ir = part_with_history(keywords.as_bytes(), &objects_named);
+        let native = crate::test_support::native::sldprt_native(&ir);
+        let lane = &native.feature_input_lanes[0];
+        let ends = lane.native_payload.len();
+        let name = lane.names.iter().find(|name| name.value == "Last");
+        let last = usize::try_from(name.unwrap().offset).unwrap();
+        let mut exact = ExactProfiles::default();
+        let knit = closes.map(|solid| SurfaceWords::Knit {
+            solid,
+            merge: false,
+            tolerance_m: 2.5e-6,
+        });
+        let knit = knit.map(|knit| (last - 1, knit));
+        let thicken = SurfaceWords::Thicken { side: 0, merge: 1 };
+        walk_of(&mut exact, &lane.id).surfaces = WalkedSurfaces {
+            words: knit.into_iter().chain([(ends, thicken)]).collect(),
+            ..WalkedSurfaces::default()
+        };
+        let mut objects = objects(&native.feature_histories, &native.feature_input_lanes);
+        objects.witnessed.exact_profiles = &exact;
+        let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
+        let feature = timeline_feature(&timeline, "Last");
+        let Operation::Thicken(thicken) = &feature.definition.operation else {
+            panic!("expected a thicken")
+        };
+        let read = matches!(thicken.boolean, Some(Boolean::Apply { .. }));
+        assert_eq!(read, joins, "{before} {closes:?}");
+        let inferred = typed.inferred.iter();
+        let inferred = inferred.filter(|(id, _)| *id == feature.id);
+        let inferred = inferred.map(|(_, path)| *path).collect::<Vec<_>>();
+        let field = "definition.operation.value.boolean";
+        assert_eq!(inferred, if joins { vec![] } else { vec![field] });
+    }
+}

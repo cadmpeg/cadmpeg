@@ -872,10 +872,10 @@ fn join_no_solid(features: &mut [Feature], context: &Context<'_>, out: &mut Out)
 const BASE_FLANGE_KIND: &str = "sldprt:base_flange";
 
 /// Whether `operation` makes a solid where none stands before it. An operation whose result the
-/// decoder does not know counts as one that does, and a knit, which makes a solid only of closed
-/// surfaces, does not.
+/// decoder does not know counts as one that does, and so does a knit that can close into a solid.
 fn makes_solid(operation: &FeatureOperation) -> bool {
     use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+    use cadmpeg_ir::design::options::Solidify;
 
     if let Some(output) = operation.solid_output() {
         return output.body != Some(cadmpeg_ir::design::options::BodyForm::Sheet);
@@ -887,6 +887,7 @@ fn makes_solid(operation: &FeatureOperation) -> bool {
             SheetMetalKind::Native(kind) => kind.as_str() == BASE_FLANGE_KIND,
             _ => false,
         },
+        FeatureOperation::Knit(knit) => knit.output.solid != Some(Solidify::Sheet),
         FeatureOperation::Thicken(_)
         | FeatureOperation::Primitive(_)
         | FeatureOperation::BoundaryFill(_)
