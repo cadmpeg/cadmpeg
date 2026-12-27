@@ -340,9 +340,9 @@ struct LiftedPlanContext<'a> {
         &'a std::cell::RefCell<HashMap<usize, Option<cadmpeg_ir::geometry::nurbs::NurbsSurface>>>,
     jets: &'a HashMap<usize, crate::wire::records::ConsolidatedPcurve>,
     cylinders: &'a HashMap<usize, crate::families::b2::records::B2Cylinder>,
-    cones: &'a HashMap<usize, crate::families::b2::records::B2Cone>,
-    spheres: &'a HashMap<usize, crate::families::b2::records::B2Sphere>,
-    tori: &'a HashMap<usize, crate::families::b2::records::B2Torus>,
+    cones: &'a HashMap<usize, crate::analytic::charts::ConeChart>,
+    spheres: &'a HashMap<usize, crate::analytic::charts::SphereChart>,
+    tori: &'a HashMap<usize, crate::analytic::charts::TorusChart>,
     b2_revolutions: &'a HashMap<usize, (NurbsSurface, RationalArc)>,
     face_revolution_charts: &'a HashMap<cadmpeg_ir::ids::SurfaceId, (usize, RationalArc)>,
     loop_faces: &'a HashMap<cadmpeg_ir::ids::LoopId, cadmpeg_ir::ids::FaceId>,
@@ -1016,9 +1016,9 @@ impl EdgeNodes {
 struct EdgeSupports {
     jets: HashMap<usize, crate::wire::records::ConsolidatedPcurve>,
     cylinders: HashMap<usize, crate::families::b2::records::B2Cylinder>,
-    cones: HashMap<usize, crate::families::b2::records::B2Cone>,
-    spheres: HashMap<usize, crate::families::b2::records::B2Sphere>,
-    tori: HashMap<usize, crate::families::b2::records::B2Torus>,
+    cones: HashMap<usize, crate::analytic::charts::ConeChart>,
+    spheres: HashMap<usize, crate::analytic::charts::SphereChart>,
+    tori: HashMap<usize, crate::analytic::charts::TorusChart>,
 }
 
 impl EdgeSupports {

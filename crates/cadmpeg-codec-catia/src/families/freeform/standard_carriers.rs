@@ -29,6 +29,7 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::AnnotationBuilder;
 
+use crate::analytic::charts::AxisMaskCylinder;
 use crate::analytic::ChartMap;
 use crate::checked::ExactUnitVector3;
 use crate::families::a5a8::records::{
@@ -51,7 +52,6 @@ use crate::families::spline_record::{space_spline_from_record, ChartSpline};
 use crate::families::standard::records::{
     standard_face_bounds, AnalyticSurfaceKind, StandardSurfaceRecord,
 };
-use crate::layout::b2_axis_mask_cylinder_header as axis_mask_cyl_hdr;
 use crate::nurbs::DOMAIN_TOLERANCE;
 use crate::wire::bytes::{allocation_reference, compact_int, f64_le, AllocationReference};
 use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent};
@@ -531,9 +531,9 @@ impl FileCarrierTables {
 
 pub(super) struct CarrierTables {
     b2_cylinders: HashMap<usize, crate::families::b2::records::B2Cylinder>,
-    b2_cones: HashMap<usize, crate::families::b2::records::B2Cone>,
-    b2_spheres: HashMap<usize, crate::families::b2::records::B2Sphere>,
-    b2_tori: HashMap<usize, crate::families::b2::records::B2Torus>,
+    b2_cones: HashMap<usize, crate::analytic::charts::ConeChart>,
+    b2_spheres: HashMap<usize, crate::analytic::charts::SphereChart>,
+    b2_tori: HashMap<usize, crate::analytic::charts::TorusChart>,
     compact_jets: HashMap<usize, crate::wire::records::ConsolidatedPcurve>,
 }
 
@@ -551,7 +551,7 @@ impl CarrierTables {
         let mut b2_tori: HashMap<_, _> = b2_tori_from_records(data, records)
             .map(|torus| (torus.pos, torus))
             .collect();
-        for (torus, _) in crate::families::b2::records::owned_torus_charts(data, records) {
+        for torus in crate::families::b2::records::b2_torus_charts(data, records) {
             b2_tori.entry(torus.pos).or_insert(torus);
         }
         let compact_jets = collect_compact_jets(data, records);
@@ -753,9 +753,9 @@ pub(super) struct CarrierResolver<'a> {
     a5_by_pos: &'a HashMap<usize, &'a NurbsSurface>,
     a5_multi_extent_cache: std::cell::RefCell<HashMap<usize, Option<NurbsSurface>>>,
     b2_cylinders: &'a HashMap<usize, crate::families::b2::records::B2Cylinder>,
-    b2_cones: &'a HashMap<usize, crate::families::b2::records::B2Cone>,
-    b2_spheres: &'a HashMap<usize, crate::families::b2::records::B2Sphere>,
-    b2_tori: &'a HashMap<usize, crate::families::b2::records::B2Torus>,
+    b2_cones: &'a HashMap<usize, crate::analytic::charts::ConeChart>,
+    b2_spheres: &'a HashMap<usize, crate::analytic::charts::SphereChart>,
+    b2_tori: &'a HashMap<usize, crate::analytic::charts::TorusChart>,
     compact_jets: &'a HashMap<usize, crate::wire::records::ConsolidatedPcurve>,
 }
 
@@ -964,24 +964,25 @@ impl<'a> CarrierResolver<'a> {
                     )
                 })),
             (ConsolidatedFamily::B, 0x28) => {
-                let cyl = self
+                let cylinder = self
                     .b2_cylinders
                     .get(&carrier.byte_offset())
                     .and_then(|cylinder| match cylinder.surface_geometry() {
-                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cyl)) => Some(cyl),
+                        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(surface)) => {
+                            let radii = [surface.radius().get(), 1.0];
+                            Some((surface, ChartMap::arc_lengths(1.0, radii)))
+                        }
                         _ => None,
                     })
                     .or_else(|| {
                         let payload = carrier.payload_bytes(self.data, self.sources)?;
-                        decode_axis_mask_cylinder(&payload)
+                        let cylinder = AxisMaskCylinder::read(&payload)?;
+                        Some((cylinder.surface, cylinder.chart))
                     });
-                Ok(cyl.map(|cyl| {
+                Ok(cylinder.map(|(surface, chart)| {
                     (
-                        SolvedSurfaceGeometry::Cylinder(cyl),
-                        ConsolidatedCarrierChart::Scaled(ChartMap::arc_lengths(
-                            1.0,
-                            [cyl.radius().get(), 1.0],
-                        )),
+                        SolvedSurfaceGeometry::Cylinder(surface),
+                        ConsolidatedCarrierChart::Scaled(chart),
                     )
                 }))
             }
@@ -2390,75 +2391,6 @@ fn u32_rolling_ball_sites(
         })
         .collect::<Option<Vec<_>>>()?;
     Some((sites, arc_length))
-}
-
-/// Decode a consolidated `b2 03 28` cylinder carrier storing a 24-byte `f64le`
-/// origin, a 6-bit zero-component axis mask for `(ref_x, ref_y)`, the non-zero
-/// `f64le` frame components, `radius`, `u_range`, `v_range`, and either `0x07`
-/// (standard) or `0x03 <range_origin:f64le>`.
-fn decode_axis_mask_cylinder(
-    bytes: &[u8],
-) -> Option<cadmpeg_ir::geometry::analytic::CylinderSurface> {
-    if bytes.len() < 66 {
-        return None;
-    }
-    let mask = bytes[axis_mask_cyl_hdr::ZERO_MASK];
-    if (mask & 0xc0) != 0 {
-        return None;
-    }
-    let zero_mask = mask & 0x3f;
-    let stored_components = 6usize.checked_sub(usize::try_from(zero_mask.count_ones()).ok()?)?;
-    let body_end = axis_mask_cyl_hdr::LEN
-        .checked_add(stored_components.checked_mul(8)?)?
-        .checked_add(40)?;
-    let tail_len = bytes.len().checked_sub(body_end)?;
-    if !matches!(tail_len, 1 | 9) {
-        return None;
-    }
-    let mut view = View::over_retained(bytes);
-    let origin = FinitePoint3::new(Point3::new(view.f64_le()?, view.f64_le()?, view.f64_le()?))?;
-    let _mask = view.u8()?;
-    let mut components = [0.0_f64; 6];
-    for (bit, slot) in components.iter_mut().enumerate() {
-        if (zero_mask & (1u8 << bit)) == 0 {
-            let value = view.f64_le()?;
-            if !value.is_finite() {
-                return None;
-            }
-            *slot = value;
-        }
-    }
-    let radius_raw = view.f64_le()?;
-    let u0 = view.f64_le()?;
-    let u1 = view.f64_le()?;
-    let v0 = view.f64_le()?;
-    let v1 = view.f64_le()?;
-    let tail_tag = view.u8()?;
-    match (tail_len, tail_tag) {
-        (1, 0x07) => {}
-        (9, 0x03) => {
-            if !view.f64_le()?.is_finite() {
-                return None;
-            }
-        }
-        _ => return None,
-    }
-    if !view.is_empty() {
-        return None;
-    }
-    let radius = cadmpeg_ir::scalar::PositiveLength::new(radius_raw)?;
-    IncreasingParameterInterval::new([u0, u1])?;
-    IncreasingParameterInterval::new([v0, v1])?;
-    if !crate::families::b2::records::circle_range_is_within_full_turn(radius_raw, [u0, u1]) {
-        return None;
-    }
-    let u = UnitVector3::new(Vector3::new(components[0], components[1], components[2]))?;
-    let v = UnitVector3::new(Vector3::new(components[3], components[4], components[5]))?;
-    Some(cadmpeg_ir::geometry::analytic::CylinderSurface::new(
-        origin,
-        OrthonormalFrame3::completing(u, v)?,
-        radius,
-    ))
 }
 
 /// The surface of a class-`0x34` record with an uncompressed `u32le` header.

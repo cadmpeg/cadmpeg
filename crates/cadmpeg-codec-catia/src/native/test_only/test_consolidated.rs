@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::require_ordered_records;
+use crate::checked::UnitFrame3;
 use crate::families::b2::records::{B2PlaneCarrierLayout, B2PlaneCarrierPayload};
 use crate::native::chamfer::{CatiaConsolidatedChamfer, CatiaObjectChamfer};
 use crate::native::class5b5c::CatiaConsolidatedClass5b5cRecord;
@@ -30,13 +31,6 @@ fn cross_departs(first: [f64; 3], second: [f64; 3], axis: [f64; 3], tolerance: f
         .iter()
         .zip(axis)
         .any(|(cross, axis)| (cross - axis).abs() > tolerance)
-}
-
-fn is_orthonormal_right_handed(x: [f64; 3], y: [f64; 3], axis: [f64; 3]) -> bool {
-    !(dot(x, y).abs() > 1.0e-12
-        || dot(x, axis).abs() > 1.0e-12
-        || dot(y, axis).abs() > 1.0e-12
-        || cross_departs(x, y, axis, 1.0e-12))
 }
 
 pub(super) fn validate_consolidated_class5b5c_records(
@@ -167,14 +161,9 @@ pub(super) fn validate_consolidated_cones(
         "consolidated:cone",
         |cone| (&cone.id, cone.byte_offset),
         |cone| {
-            let direction_x = cone.direction_x.get();
-            let direction_y = cone.direction_y.get();
-            let axis = cone.axis.get();
-            (cross_departs(direction_x, direction_y, axis, 1.0e-9)
-                && cross_departs(direction_y, direction_x, axis, 1.0e-9))
-                || cone.radial_angle.get() <= 0.0
-                || cone.radial_angle.get() >= std::f64::consts::FRAC_PI_2
-                || !crate::analytic::angular_range_is_in_turn(
+            UnitFrame3::beside_product(cone.axis, cone.direction_x, cone.direction_y).is_none()
+                || !crate::analytic::charts::cone_angles_are_valid(
+                    cone.radial_angle.get(),
                     cone.angular_range.endpoints(),
                     cone.angular_domain.endpoints(),
                 )
@@ -242,7 +231,7 @@ pub(super) fn validate_consolidated_cylinders(
                             cylinder.u_range.endpoints(),
                         )
                         && range_origin.to_bits()
-                            == crate::families::b2::records::cylinder_range_origin(
+                            == crate::analytic::charts::cylinder_range_origin(
                                 cylinder.radius.get(),
                                 cylinder.u_range.endpoints(),
                             )
@@ -374,10 +363,7 @@ pub(super) fn validate_consolidated_spheres(
         "consolidated:sphere",
         |sphere| (&sphere.id, sphere.byte_offset),
         |sphere| {
-            let direction_x = sphere.direction_x.get();
-            let direction_y = sphere.direction_y.get();
-            let axis = sphere.axis.get();
-            !is_orthonormal_right_handed(direction_x, direction_y, axis)
+            UnitFrame3::right_handed(sphere.axis, sphere.direction_x, sphere.direction_y).is_none()
                 || !crate::analytic::sphere_angular_ranges_are_valid(
                     sphere.azimuth_range.endpoints(),
                     sphere.latitude_range.endpoints(),
@@ -395,15 +381,13 @@ pub(super) fn validate_consolidated_tori(
         "consolidated:torus",
         |torus| (&torus.id, torus.byte_offset),
         |torus| {
-            let direction_x = torus.direction_x.get();
-            let direction_y = torus.direction_y.get();
-            let axis = torus.axis.get();
-            !is_orthonormal_right_handed(direction_x, direction_y, axis)
+            UnitFrame3::right_handed(torus.axis, torus.direction_x, torus.direction_y).is_none()
                 || !crate::analytic::periodic_angular_range_is_valid(
                     torus.major_angular_range.endpoints(),
                     torus.major_angular_domain.endpoints(),
                 )
-                || !crate::analytic::periodic_angular_range_is_valid(
+                || !crate::analytic::torus_tube_range_is_valid(
+                    [torus.major_radius.get(), torus.minor_radius.get()],
                     torus.minor_angular_range.endpoints(),
                     torus.minor_angular_domain.endpoints(),
                 )

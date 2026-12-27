@@ -214,16 +214,19 @@ impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
             .map(|frame| Self(frame, PhantomData))
     }
 
+    /// The frame of three directions where `transverse` is the third direction
+    /// of a right-handed frame, or its opposite.
     pub(crate) fn either_handed(
         axis: UnitVector3<Tolerance, Measurement>,
         reference: UnitVector3<Tolerance, Measurement>,
         transverse: UnitVector3<Tolerance, Measurement>,
-    ) -> Option<(Self, bool)> {
-        if let Some(frame) = Self::right_handed(axis, reference, transverse) {
-            return Some((frame, false));
-        }
-        let binormal = UnitVector3::new(transverse.get().map(|component| -component))?;
-        Some((Self::right_handed(axis, reference, binormal)?, true))
+    ) -> Option<Self> {
+        [transverse.0, transverse.0.reversed()]
+            .into_iter()
+            .find_map(|binormal| {
+                cadmpeg_ir::units::OrthonormalFrame3::right_handed(axis.0, reference.0, binormal)
+            })
+            .map(|frame| Self(frame, PhantomData))
     }
 
     pub(crate) fn axis(self) -> UnitVector3<Tolerance, Measurement> {
@@ -232,6 +235,39 @@ impl<Tolerance: DeviationTolerance, Measurement: LengthMeasurement>
 
     pub(crate) fn reference(self) -> UnitVector3<Tolerance, Measurement> {
         UnitVector3(*self.0.reference(), PhantomData)
+    }
+}
+
+impl UnitFrame3<RelaxedDeviation, SquaredLength> {
+    /// The largest distance of a stored axis from the product of the two
+    /// directions across it.
+    const AXIS_DEVIATION: f64 = 1.0e-7;
+
+    /// The frame of an axis that is near the product of `reference` and
+    /// `transverse`, or near its opposite. An axis within `2e-12` of it stays
+    /// as stored, and the product replaces another one.
+    pub(crate) fn beside_product(
+        axis: RelaxedUnitVector3,
+        reference: RelaxedUnitVector3,
+        transverse: RelaxedUnitVector3,
+    ) -> Option<Self> {
+        use cadmpeg_ir::units::OrthonormalFrame3;
+        let stored = [transverse.0, transverse.0.reversed()]
+            .into_iter()
+            .find_map(|binormal| {
+                OrthonormalFrame3::right_handed_euclidean(axis.0, reference.0, binormal)
+            });
+        let frame = stored.or_else(|| {
+            let mut frame =
+                OrthonormalFrame3::completing_by_largest_component(reference.0, transverse.0)?;
+            let axis = *axis.0.as_raw();
+            if frame.axis().as_raw().dot(axis) < 0.0 {
+                frame.reverse_axis();
+            }
+            let deviation = *frame.axis().as_raw() - axis;
+            (deviation.norm() <= Self::AXIS_DEVIATION).then_some(frame)
+        })?;
+        Some(Self(frame, PhantomData))
     }
 }
 

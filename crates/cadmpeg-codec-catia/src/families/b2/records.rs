@@ -8,12 +8,9 @@
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::scalar::{
-    Angle, FiniteReal, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal,
-};
+use cadmpeg_ir::scalar::{FiniteReal, NonZeroLength, PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3};
@@ -21,10 +18,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::mem::size_of;
 
-use crate::analytic::{
-    angular_range_is_in_turn, azimuth_sense, cone_radius_at, periodic_angular_range_is_valid,
-    sphere_chart_origin, ChartMap,
-};
+use crate::analytic::charts::{cylinder_range_origin, ConeChart, SphereChart, TorusChart};
 use crate::checked::{
     ExactDeviation, ExactHypotUnitVector3, ExactNormUnitVector3, ExactUnitVector3, HypotLength,
     RelaxedDeviation, RelaxedUnitVector2, RelaxedUnitVector3, SquaredLength, UnitFrame3,
@@ -1838,14 +1832,14 @@ fn parameter_in_closed_range(value: f64, range: [f64; 2]) -> bool {
         && cadmpeg_ir::math::parameter_in_domain(value, range, EPS_B2_RECORD_COARSE_GEOMETRY)
 }
 
-pub(in crate::families) fn b2_cone_point(cone: &B2Cone, uv: [f64; 2]) -> Option<Point3> {
+pub(in crate::families) fn b2_cone_point(cone: &ConeChart, uv: [f64; 2]) -> Option<Point3> {
     if !parameter_in_closed_range(uv[1], cone.slant_range.endpoints()) {
         return None;
     }
     let phi = uv[0] / cone.angular_scale.get();
     let (t1, t2, axis) = (
         cone.frame.reference().get(),
-        cone.t2.get(),
+        cone.direction_y.get(),
         cone.frame.axis().get(),
     );
     let radial = [
@@ -2008,67 +2002,6 @@ impl B2Cylinder {
     }
 }
 
-/// Slant-coordinate cone chart stored in a `b2 03 29` record.
-#[derive(Debug, Clone)]
-pub(crate) struct B2Cone {
-    pub(crate) pos: usize,
-    pub(crate) origin: FinitePoint3,
-    pub(crate) frame: UnitFrame3<RelaxedDeviation, SquaredLength>,
-    pub(crate) t2: RelaxedUnitVector3,
-    pub(crate) radial_angle: Angle,
-    pub(crate) reference_radius: FiniteReal,
-    pub(crate) angular_range: IncreasingParameterInterval,
-    pub(crate) slant_range: IncreasingParameterInterval,
-    pub(crate) angular_scale: PositiveReal,
-    pub(crate) angular_domain: IncreasingParameterInterval,
-    pub(crate) surface: ConeSurface,
-}
-
-impl B2Cone {
-    pub(in crate::families) fn chart(&self) -> ChartMap {
-        ChartMap::cone(
-            azimuth_sense(self.surface.frame(), Vector3::from(self.t2.get())),
-            self.angular_scale,
-            self.slant_range.lower(),
-            self.radial_angle.get(),
-        )
-    }
-
-    /// The cone at `distance` outside this one, on the same chart.
-    pub(in crate::families) fn offset(self, distance: f64) -> Option<Self> {
-        let moved = SolvedSurfaceGeometry::Cone(self.surface).analytic_offset(distance)?;
-        let SolvedSurfaceGeometry::Cone(surface) = moved else {
-            return None;
-        };
-        let shift = surface
-            .origin()
-            .get()
-            .vector_from(self.surface.origin().get());
-        let growth = surface.radius().get() - self.surface.radius().get();
-        Some(Self {
-            origin: FinitePoint3::new(self.origin.get().translated(shift, 1.0))?,
-            reference_radius: FiniteReal::new(self.reference_radius.get() + growth)?,
-            surface,
-            ..self
-        })
-    }
-
-    pub(in crate::families) fn surface_from_apex(&self) -> Option<ConeSurface> {
-        let height = self.reference_radius.get() * self.radial_angle.get().tan();
-        let apex = self
-            .origin
-            .get()
-            .translated(Vector3::from(self.frame.axis().get()), -height);
-        Some(ConeSurface::new(
-            FinitePoint3::new(apex)?,
-            self.frame.into(),
-            NonNegativeLength::ZERO,
-            PositiveReal::ONE,
-            self.surface.half_angle(),
-        ))
-    }
-}
-
 /// Axis-and-profile surface of revolution stored in a `b2 03 2d` record.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct B2Revolution {
@@ -2099,55 +2032,10 @@ pub(crate) struct B2LineProfile {
     pub(crate) range: IncreasingParameterInterval,
 }
 
-/// Radius-scaled sphere chart stored in a `b2 03 2a` record.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct B2Sphere {
-    pub(crate) pos: usize,
-    pub(crate) center: FinitePoint3,
-    pub(crate) frame: UnitFrame3<ExactDeviation, HypotLength>,
-    pub(crate) direction_y: ExactHypotUnitVector3,
-    pub(crate) radius: PositiveLength,
-    pub(crate) construction_radius: PositiveLength,
-    pub(crate) azimuth_range: IncreasingParameterInterval,
-    pub(crate) latitude_range: IncreasingParameterInterval,
-}
-
-/// Doubly periodic torus chart stored in a `b2 03 2b` record.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct B2Torus {
-    pub(crate) pos: usize,
-    pub(crate) center: FinitePoint3,
-    pub(crate) frame: UnitFrame3<ExactDeviation, SquaredLength>,
-    pub(crate) direction_y: ExactUnitVector3,
-    pub(crate) major_radius: PositiveLength,
-    pub(crate) minor_radius: PositiveLength,
-    pub(crate) major_angular_range: IncreasingParameterInterval,
-    pub(crate) major_angular_domain: IncreasingParameterInterval,
-    pub(crate) minor_angular_range: IncreasingParameterInterval,
-    pub(crate) minor_angular_domain: IncreasingParameterInterval,
-    pub(crate) major_scale: PositiveReal,
-    pub(crate) minor_scale: PositiveReal,
-}
-
-impl B2Sphere {
-    pub(in crate::families) fn chart(&self) -> ChartMap {
-        ChartMap::arc_lengths(1.0, [self.construction_radius.get(); 2])
-    }
-}
-
-impl B2Torus {
-    pub(in crate::families) fn chart(&self) -> ChartMap {
-        ChartMap::arc_lengths(
-            azimuth_sense(&self.frame.into(), Vector3::from(self.direction_y.get())),
-            [self.major_scale.get(), self.minor_scale.get()],
-        )
-    }
-}
-
 /// Decode `b2 03 29` analytic cone charts.
 #[must_use]
 #[cfg(test)]
-fn b2_cones(data: &[u8]) -> Vec<B2Cone> {
+fn b2_cones(data: &[u8]) -> Vec<ConeChart> {
     let records = consolidated_records(data);
     b2_cones_from_records(data, &records).collect()
 }
@@ -2155,103 +2043,13 @@ fn b2_cones(data: &[u8]) -> Vec<B2Cone> {
 pub(crate) fn b2_cones_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
-) -> impl Iterator<Item = B2Cone> + 'a {
-    b2_cone_charts(data, records).map(|(cone, _)| cone)
-}
-
-/// The cone charts, each with whether its azimuth runs clockwise about the axis.
-pub(in crate::families) fn b2_cone_charts<'a>(
-    data: &'a [u8],
-    records: &'a [ConsolidatedRecord],
-) -> impl Iterator<Item = (B2Cone, bool)> + 'a {
-    let mut frames = family_frames_from_records(records, ConsolidatedFamily::B, 0x29);
-    std::iter::from_fn(move || loop {
-        let frame = frames.next()?;
-        let pos = frame.pos;
-        let p = frame.payload;
-        if frame.end - p != 0xb8 {
-            continue;
-        }
-        let Some(stored) = read_f64_array::<23>(data, p) else {
-            continue;
-        };
-        let origin = FinitePoint3::from_coordinates(stored[0], stored[1], stored[2]);
-        let radial_angle = Angle::from_assigned_real(stored[12]);
-        let reference_radius = stored[13];
-        let values = stored.map(FiniteReal::get);
-        let t1: [f64; 3] = [values[3], values[4], values[5]];
-        let t2: [f64; 3] = [values[6], values[7], values[8]];
-        let axis: [f64; 3] = [values[9], values[10], values[11]];
-        let angular_range = [values[14], values[15]];
-        let mut slant_range = [values[16], values[17]];
-        let angular_scale = values[18];
-        let angular_domain = [values[21], values[22]];
-        if slant_range[0].abs() <= EPS_B2_RECORD_EXACT_GEOMETRY {
-            slant_range[0] = 0.0;
-        }
-        let unit = RelaxedUnitVector3::new;
-        let (Some(t1), Some(t2), Some(axis)) = (unit(t1), unit(t2), unit(axis)) else {
-            continue;
-        };
-        let (Some(slant_range), Some(angular_scale)) = (
-            IncreasingParameterInterval::new(slant_range),
-            PositiveReal::new(angular_scale),
-        ) else {
-            continue;
-        };
-        let Some((frame, reversed)) = UnitFrame3::either_handed(axis, t1, t2) else {
-            continue;
-        };
-        if !(0.0 < radial_angle.get()
-            && radial_angle.get() < std::f64::consts::FRAC_PI_2
-            && angular_range_is_in_turn(angular_range, angular_domain)
-            && values[19] == 1.0
-            && values[20] == 0.0)
-        {
-            continue;
-        }
-        let (Some(angular_range), Some(angular_domain)) = (
-            IncreasingParameterInterval::new(angular_range),
-            IncreasingParameterInterval::new(angular_domain),
-        ) else {
-            continue;
-        };
-        let (Some(half_angle), Some(radius)) = (
-            Angle::new(std::f64::consts::FRAC_PI_2 - radial_angle.get()),
-            cone_radius_at(reference_radius.get(), radial_angle, slant_range.lower()),
-        ) else {
-            continue;
-        };
-        let start = origin.get().translated(
-            Vector3::from(axis.get()),
-            slant_range.lower() * radial_angle.get().sin(),
-        );
-        let Some(start) = FinitePoint3::new(start) else {
-            continue;
-        };
-        return Some((
-            B2Cone {
-                pos,
-                origin,
-                frame,
-                t2,
-                radial_angle,
-                reference_radius,
-                angular_range,
-                slant_range,
-                angular_scale,
-                angular_domain,
-                surface: ConeSurface::new(
-                    start,
-                    frame.into(),
-                    radius,
-                    PositiveReal::ONE,
-                    half_angle,
-                ),
-            },
-            reversed,
-        ));
-    })
+) -> impl Iterator<Item = ConeChart> + 'a {
+    family_frames_from_records(records, ConsolidatedFamily::B, 0x29)
+        .filter_map(|frame| {
+            let payload = data.get(frame.payload..frame.end)?;
+            ConeChart::read(frame.pos, payload, |surface| surface)
+        })
+        .filter(|cone| cone.slant_shift == FiniteReal::ZERO)
 }
 
 /// Decode `b2 03 2d` axis-and-profile surfaces of revolution.
@@ -2420,84 +2218,31 @@ pub(crate) fn b2_line_profiles_from_records<'a>(
 /// Decode `b2 03 2b` doubly periodic torus charts.
 #[must_use]
 #[cfg(test)]
-fn b2_tori(data: &[u8]) -> Vec<B2Torus> {
+fn b2_tori(data: &[u8]) -> Vec<TorusChart> {
     let records = consolidated_records(data);
     b2_tori_from_records(data, &records).collect()
 }
 
+/// The torus charts with a right-handed frame.
 pub(crate) fn b2_tori_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
-) -> impl Iterator<Item = B2Torus> + 'a {
-    torus_charts(data, records, false).map(|(torus, _)| torus)
+) -> impl Iterator<Item = TorusChart> + 'a {
+    b2_torus_charts(data, records).filter(|torus| !torus.is_left_handed())
 }
 
-pub(in crate::families) fn owned_torus_charts<'a>(
+pub(in crate::families) fn b2_torus_charts<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
-) -> impl Iterator<Item = (B2Torus, bool)> + 'a {
-    torus_charts(data, records, true)
-}
-
-fn torus_charts<'a>(
-    data: &'a [u8],
-    records: &'a [ConsolidatedRecord],
-    allow_reversed: bool,
-) -> impl Iterator<Item = (B2Torus, bool)> + 'a {
-    family_frames_from_records(records, ConsolidatedFamily::B, 0x2b).filter_map(move |frame| {
-        let p = frame.payload;
-        (frame.end.checked_sub(p) == Some(200)).then_some(())?;
-        let values = read_f64_array::<25>(data, p)?;
-        let center = FinitePoint3::from_coordinates(values[0], values[1], values[2]);
-        let values = values.map(FiniteReal::get);
-        let direction_x: [f64; 3] = [values[3], values[4], values[5]];
-        let direction_y: [f64; 3] = [values[6], values[7], values[8]];
-        let axis: [f64; 3] = [values[9], values[10], values[11]];
-        let major_radius = values[12];
-        let minor_radius = values[13];
-        let major_angular_range = [values[14], values[15]];
-        let major_angular_domain = [values[16], values[17]];
-        let minor_angular_range = [values[18], values[19]];
-        let minor_angular_domain = [values[20], values[21]];
-        let major_scale = values[22];
-        let minor_scale = values[23];
-        let direction_x = ExactUnitVector3::new(direction_x)?;
-        let direction_y = ExactUnitVector3::new(direction_y)?;
-        let axis = ExactUnitVector3::new(axis)?;
-        let (axis_frame, reversed) = UnitFrame3::either_handed(axis, direction_x, direction_y)
-            .filter(|(_, reversed)| allow_reversed || !reversed)?;
-        let major_radius = PositiveLength::new(major_radius)?;
-        let minor_radius = PositiveLength::new(minor_radius)?;
-        let major_scale = PositiveReal::new(major_scale)?;
-        let minor_scale = PositiveReal::new(minor_scale)?;
-        (periodic_angular_range_is_valid(major_angular_range, major_angular_domain)
-            && periodic_angular_range_is_valid(minor_angular_range, minor_angular_domain)
-            && values[24] == 0.0)
-            .then_some(())?;
-        Some((
-            B2Torus {
-                pos: frame.pos,
-                center,
-                frame: axis_frame,
-                direction_y,
-                major_radius,
-                minor_radius,
-                major_angular_range: IncreasingParameterInterval::new(major_angular_range)?,
-                major_angular_domain: IncreasingParameterInterval::new(major_angular_domain)?,
-                minor_angular_range: IncreasingParameterInterval::new(minor_angular_range)?,
-                minor_angular_domain: IncreasingParameterInterval::new(minor_angular_domain)?,
-                major_scale,
-                minor_scale,
-            },
-            reversed,
-        ))
-    })
+) -> impl Iterator<Item = TorusChart> + 'a {
+    family_frames_from_records(records, ConsolidatedFamily::B, 0x2b)
+        .filter_map(|frame| TorusChart::read(frame.pos, data.get(frame.payload..frame.end)?))
 }
 
 /// Decode `b2 03 2a` radius-scaled sphere charts.
 #[must_use]
 #[cfg(test)]
-fn b2_spheres(data: &[u8]) -> Vec<B2Sphere> {
+fn b2_spheres(data: &[u8]) -> Vec<SphereChart> {
     let records = consolidated_records(data);
     b2_spheres_from_records(data, &records).collect()
 }
@@ -2505,54 +2250,18 @@ fn b2_spheres(data: &[u8]) -> Vec<B2Sphere> {
 pub(crate) fn b2_spheres_from_records<'a>(
     data: &'a [u8],
     records: &'a [ConsolidatedRecord],
-) -> impl Iterator<Item = B2Sphere> + 'a {
-    family_frames_from_records(records, ConsolidatedFamily::B, 0x2a).filter_map(move |frame| {
-        let p = frame.payload;
-        (frame.end.checked_sub(p) == Some(152)).then_some(())?;
-        let values = read_f64_array::<19>(data, p)?;
-        let center = FinitePoint3::from_coordinates(values[0], values[1], values[2]);
-        let values = values.map(FiniteReal::get);
-        let stored_x: [f64; 3] = [values[3], values[4], values[5]];
-        let stored_y: [f64; 3] = [values[6], values[7], values[8]];
-        let stored_axis: [f64; 3] = [values[9], values[10], values[11]];
-        let radius = values[12];
-        let azimuth_range = [values[13], values[14]];
-        let latitude_range = [values[15], values[16]];
-        let construction_radius = PositiveLength::new(values[17])?;
-        let chart_origin = values[18];
-        let expected_chart_origin =
-            sphere_chart_origin(azimuth_range, latitude_range, construction_radius)?;
-        let chart_origin_tolerance = (construction_radius.get()
-            * (azimuth_range[0].abs() + azimuth_range[1].abs() + std::f64::consts::PI)
-            + expected_chart_origin.abs())
-            * f64::EPSILON;
-        ((chart_origin - expected_chart_origin).abs() <= chart_origin_tolerance).then_some(())?;
-        let radius = PositiveLength::new(radius)?;
-        let unit_direction =
-            |stored: [f64; 3]| ExactHypotUnitVector3::from_scaled(stored, radius.get());
-        let direction_x = unit_direction(stored_x)?;
-        let direction_y = unit_direction(stored_y)?;
-        let axis = unit_direction(stored_axis)?;
-        Some(B2Sphere {
-            pos: frame.pos,
-            center,
-            frame: UnitFrame3::right_handed(axis, direction_x, direction_y)?,
-            direction_y,
-            radius,
-            construction_radius,
-            azimuth_range: IncreasingParameterInterval::new(azimuth_range)?,
-            latitude_range: IncreasingParameterInterval::new(latitude_range)?,
-        })
-    })
+) -> impl Iterator<Item = SphereChart> + 'a {
+    family_frames_from_records(records, ConsolidatedFamily::B, 0x2a)
+        .filter_map(|frame| SphereChart::read(frame.pos, data.get(frame.payload..frame.end)?))
 }
 
 #[must_use]
-pub(in crate::families) fn b2_cone_geometry(cone: &B2Cone) -> SurfaceGeometry {
+pub(in crate::families) fn b2_cone_geometry(cone: &ConeChart) -> SurfaceGeometry {
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(cone.surface))
 }
 
 #[must_use]
-pub(in crate::families) fn b2_sphere_geometry(sphere: &B2Sphere) -> SurfaceGeometry {
+pub(in crate::families) fn b2_sphere_geometry(sphere: &SphereChart) -> SurfaceGeometry {
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(
         cadmpeg_ir::geometry::analytic::SphereSurface::new(
             sphere.center,
@@ -2563,7 +2272,7 @@ pub(in crate::families) fn b2_sphere_geometry(sphere: &B2Sphere) -> SurfaceGeome
 }
 
 #[must_use]
-pub(in crate::families) fn b2_torus_geometry(torus: &B2Torus) -> SurfaceGeometry {
+pub(in crate::families) fn b2_torus_geometry(torus: &TorusChart) -> SurfaceGeometry {
     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(
         cadmpeg_ir::geometry::analytic::TorusSurface::new(
             torus.center,
@@ -2693,10 +2402,6 @@ fn parse_b2_cylinder(data: &[u8], frame: ConsolidatedFrame) -> Option<B2Cylinder
         }
         _ => None,
     }
-}
-
-pub(crate) fn cylinder_range_origin(radius: f64, u_range: [f64; 2]) -> f64 {
-    (u_range[0] + u_range[1]) * 0.5 - std::f64::consts::PI * radius
 }
 
 pub(crate) fn b2_circles_from_records<'a>(

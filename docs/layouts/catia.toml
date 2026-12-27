@@ -2551,7 +2551,7 @@ anchor = "The sheet-owned tail suffix stores one extrapolation descriptor per ax
 
 [[record]]
 name = "b5_cone_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/b5/graph.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "6.7"
 anchor = "For `b5 03 29`, the 185-byte payload"
@@ -3945,7 +3945,7 @@ anchor = "For `b5 03 28`, the 137-byte payload"
 
 [[record]]
 name = "b5_sphere_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/b5/graph.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "6.7"
 anchor = "For `b5 03 2a`, the 153-byte payload"
@@ -4024,7 +4024,7 @@ anchor = "For `b5 03 2a`, the 153-byte payload"
 
 [[record]]
 name = "b5_torus_payload"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/b5/graph.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "6.7"
 anchor = "For `b5 03 2b`, the 201-byte payload"
@@ -6694,7 +6694,7 @@ anchor = "one `u16le` terminal per axis at `+148`"
 
 [[record]]
 name = "b2_axis_mask_cylinder_header"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "5.11"
 anchor = "The consolidated `b2 03 28` axis-mask cylinder uses the same `origin:f64le[3]`"
@@ -6717,7 +6717,7 @@ anchor = "`zero-mask:u8` at `+24`"
 
 [[record]]
 name = "b2_axis_mask_cylinder_full"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "5.11"
 anchor = "either `07` (114 bytes when `zero-mask == 0`)"
@@ -6777,7 +6777,7 @@ value = 7
 
 [[record]]
 name = "b2_axis_mask_cylinder_partial"
-parsed_by = "crates/cadmpeg-codec-catia/src/families/freeform/standard_carriers.rs"
+parsed_by = "crates/cadmpeg-codec-catia/src/analytic/charts.rs"
 kind = "byte"
 section = "5.11"
 anchor = "`03 <range_origin:f64le>` (122 bytes when `zero-mask == 0`)"

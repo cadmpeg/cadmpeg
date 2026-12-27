@@ -547,6 +547,51 @@ mod tests {
     }
 
     #[test]
+    fn an_offset_of_an_offset_lies_at_the_sum_of_the_distances() {
+        use cadmpeg_ir::geometry::procedural_surfaces::{
+            OffsetSurfaceConstruction, ProceduralSurfaceDefinition,
+        };
+        use cadmpeg_ir::geometry::{ProceduralSurface, Surface};
+        use cadmpeg_ir::ids::{ProceduralSurfaceId, SurfaceId};
+        use cadmpeg_ir::scalar::FiniteReal;
+
+        let surface = |ordinal: usize| {
+            SurfaceId::mint(format!("catia:test:surface#{ordinal}")).expect("surface")
+        };
+        let mut ir = CadIr::empty();
+        ir.geometry.surfaces.push(Surface::new(
+            surface(0),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(square())),
+        ));
+        for (ordinal, distance) in [(1, 3.0), (2, -1.0)] {
+            let construction =
+                ProceduralSurfaceId::mint(format!("catia:test:construction#{ordinal}"))
+                    .expect("construction");
+            ir.geometry.surfaces.push(Surface::new(
+                surface(ordinal),
+                SurfaceGeometry::Procedural {
+                    construction: construction.clone(),
+                    cache: None,
+                },
+            ));
+            ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+                construction,
+                ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
+                    surface(ordinal - 1),
+                    FiniteReal::new(distance).expect("distance"),
+                )),
+                None,
+            ));
+        }
+        let topology = TopologyIndex::new(&ir);
+        let carrier = crate::test_support::with_service_context(|ctx| {
+            FaceCarrier::new(ctx, &topology, &ir.geometry.surfaces[2].geometry)
+        })
+        .expect("carrier");
+        assert_measures(&carrier, 2.0);
+    }
+
+    #[test]
     fn a_carrier_can_hold_the_points_near_the_box_of_its_poles() {
         let support = square();
         let on = FaceCarrier(Shape::Nurbs(Sampled::new(&support)));

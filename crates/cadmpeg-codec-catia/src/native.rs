@@ -651,11 +651,10 @@ impl TryFrom<CatiaConsolidatedConeWire> for CatiaConsolidatedCone {
     type Error = &'static str;
 
     fn try_from(wire: CatiaConsolidatedConeWire) -> Result<Self, Self::Error> {
-        if crate::checked::UnitFrame3::either_handed(wire.axis, wire.direction_x, wire.direction_y)
+        if crate::checked::UnitFrame3::beside_product(wire.axis, wire.direction_x, wire.direction_y)
             .is_none()
-            || !(0.0 < wire.radial_angle.get()
-                && wire.radial_angle.get() < std::f64::consts::FRAC_PI_2)
-            || !crate::analytic::angular_range_is_in_turn(
+            || !crate::analytic::charts::cone_angles_are_valid(
+                wire.radial_angle.get(),
                 wire.angular_range.endpoints(),
                 wire.angular_domain.endpoints(),
             )
@@ -981,7 +980,7 @@ impl TryFrom<CatiaConsolidatedCylinderWire> for CatiaConsolidatedCylinder {
                     )
                     || !range_origin.is_finite()
                     || range_origin.to_bits()
-                        != crate::families::b2::records::cylinder_range_origin(
+                        != crate::analytic::charts::cylinder_range_origin(
                             wire.radius.get(),
                             wire.u_range.endpoints(),
                         )
@@ -5445,9 +5444,9 @@ fn consolidated_cones(bytes: &[u8], records: &[ConsolidatedRecord]) -> Vec<Catia
             byte_offset: u64_from_index(cone.pos),
             origin: cone.origin.coordinates().into(),
             direction_x: cone.frame.reference(),
-            direction_y: cone.t2,
+            direction_y: cone.direction_y,
             axis: cone.frame.axis(),
-            radial_angle: cone.radial_angle,
+            radial_angle: cone.radial_angle.into(),
             reference_radius: cone.reference_radius,
             angular_range: cone.angular_range,
             slant_range: cone.slant_range,
@@ -5474,7 +5473,7 @@ fn consolidated_cylinders(
                     axis: cylinder.frame.axis(),
                     reference_direction: cylinder.frame.reference(),
                     range_origin: cylinder.range_origin().unwrap_or_else(|| {
-                        crate::families::b2::records::cylinder_range_origin(
+                        crate::analytic::charts::cylinder_range_origin(
                             cylinder.radius.get(),
                             cylinder.u_range.endpoints(),
                         )

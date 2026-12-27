@@ -46,13 +46,13 @@ fn shared_edge_alignment_handles_a_stationary_parameter_endpoint() {
 
 #[test]
 fn analytic_reprojection_preserves_both_torus_chart_branches() {
-    use crate::families::b2::records::{b2_torus_geometry, owned_torus_charts};
+    use crate::families::b2::records::{b2_torus_charts, b2_torus_geometry};
     use crate::test_support::test_b2::b2_torus_stream;
     use crate::wire::records::consolidated_records;
 
     let bytes = b2_torus_stream();
     let records = consolidated_records(&bytes);
-    let (torus, _) = owned_torus_charts(&bytes, &records)
+    let torus = b2_torus_charts(&bytes, &records)
         .next()
         .expect("synthetic torus");
     let SurfaceGeometry::Solved(surface) = b2_torus_geometry(&torus) else {

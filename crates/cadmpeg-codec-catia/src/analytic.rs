@@ -10,6 +10,8 @@
 //! decoded by `crate::families::standard::records::decode_curved` has a different layout, endianness,
 //! and axis reconstruction, and keeps its own reader.
 
+pub(crate) mod charts;
+
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{
@@ -51,10 +53,11 @@ impl ChartMap {
         }
     }
 
-    /// A chart of arc lengths on circles with the radii `divisor`.
-    pub(crate) fn arc_lengths(azimuth_sense: f64, divisor: [f64; 2]) -> Self {
+    /// A chart of arc lengths on circles with the radii `divisor`, with
+    /// `azimuth_factor` as the sense or the scale of its azimuth.
+    pub(crate) fn arc_lengths(azimuth_factor: f64, divisor: [f64; 2]) -> Self {
         Self {
-            factor: [azimuth_sense, 1.0],
+            factor: [azimuth_factor, 1.0],
             divisor,
             ..Self::IDENTITY
         }
