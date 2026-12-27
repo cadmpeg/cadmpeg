@@ -13,7 +13,7 @@ type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuil
 
 use cadmpeg_core::convert::f64_from_index;
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_core::parallelism::Schedule;
+use cadmpeg_core::parallelism::{Schedule, WorkerLease};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations, StreamHandle};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
@@ -391,8 +391,11 @@ pub(crate) fn nurbs_parameter_at_point_with(
     Ok(unique_inverse_parameter(candidates, tolerance, domain))
 }
 
-/// The domain of `nurbs`, and the parameter and squared distance of each sample
-/// and local minimum of its distance to `target`. With `prune`, a knot span
+/// The parameter and squared distance of a sample or local minimum.
+type Near = (f64, f64);
+
+/// The domain of `nurbs`, and each sample and local minimum of its distance to
+/// `target`. With `prune`, a knot span
 /// whose pole box lies farther than `reach` gives none.
 fn nurbs_minima_near(
     ctx: &DecodeContext<'_>,
@@ -400,7 +403,7 @@ fn nurbs_minima_near(
     target: cadmpeg_ir::math::Point3,
     reach: f64,
     prune: bool,
-) -> Result<Option<([f64; 2], Vec<(f64, f64)>)>, cadmpeg_core::CodecError> {
+) -> Result<Option<([f64; 2], Vec<Near>)>, cadmpeg_core::CodecError> {
     let Some(domain) = nurbs_curve_parameter_domain(nurbs)
         .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
     else {
@@ -709,7 +712,7 @@ fn ordered_on_workers<I: Sync, T: Send>(
     let permit = solves
         .filter(|_| workers > 1)
         .map(|shared| shared.fit_workers(workers));
-    let workers = permit.as_ref().map_or(workers, |lease| lease.count());
+    let workers = permit.as_ref().map_or(workers, WorkerLease::count);
     let schedule = if inputs.len() >= 8 {
         Schedule::at_once(workers)
     } else {

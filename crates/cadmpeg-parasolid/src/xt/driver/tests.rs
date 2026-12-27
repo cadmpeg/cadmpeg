@@ -166,7 +166,7 @@ fn a_trim_before_its_surface_curve_binds_while_other_curves_lose_their_pcurves()
                 ..pcurve.clone()
             });
         pcurves.insert(named, id);
-        let state = cadmpeg_core::serde_erase::json::from_value(serde_json::json!({
+        let state = cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
             "surface_xmt": 900, "pcurve_xmt": named, "tolerance_to_original": 0.0,
             "original_curve_xmt": 1,
         }))
@@ -179,7 +179,7 @@ fn a_trim_before_its_surface_curve_binds_while_other_curves_lose_their_pcurves()
     }
     view.trimmed_curves.push(crate::xt::topology::TrimmedCurve {
         xmt: 537,
-        state: cadmpeg_core::serde_erase::json::from_value(serde_json::json!({
+        state: cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
             "basis_xmt": 538, "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], "parameters": [0.0, 1.0],
         }))
         .expect("a trim state"),

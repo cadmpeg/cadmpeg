@@ -2204,6 +2204,7 @@ mod tests {
                 "writer.bodies-omitted",
                 "writer.faces-omitted",
                 "writer.edge-curves-omitted",
+                "writer.edge-curves-fitted",
                 "writer.face-names-omitted",
                 "writer.body-names-omitted",
                 "writer.appearance-fields-omitted",

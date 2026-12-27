@@ -756,9 +756,10 @@ fn a_rolling_fit_is_solved_again_for_other_boundary_samples_only_on_a_closed_spi
                 boundary: &boundary,
             };
             let sides = [Side::Surface(&floor), Side::Surface(&wall)];
-            let _ =
+            drop(
                 ReplaySolves::fit_rolling(Some(&replay), &ctx, spine, sides, 1.0, points, &spines)
-                    .unwrap();
+                    .unwrap(),
+            );
         }
         assert_eq!(read_lock(&replay.shared.rolling).entries.len(), fits);
     }

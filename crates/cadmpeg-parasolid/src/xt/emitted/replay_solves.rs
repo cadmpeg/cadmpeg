@@ -925,7 +925,7 @@ impl ReplaySolves {
             .map_or(items.len(), |limit| items.len().min(limit));
         let leased = workers.min(speculative);
         let permit = solves.map(|shared| shared.fit_workers(leased));
-        let fork_workers = permit.as_ref().map_or(leased, |permit| permit.count());
+        let fork_workers = permit.as_ref().map_or(leased, WorkerLease::count);
         let shared_projections = solves.map(|site| &site.shared.projections);
         let read = |ctx: &DecodeContext<'_>, item: &I| {
             Projections::scoped(shared_projections, || read(ctx, item))
@@ -2265,7 +2265,11 @@ impl CompactInputKey {
                 })
                 .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get);
             key.optional(surface_fit)?;
-            key.optional_range(side.pcurve_parameter_range().map(|range| range.endpoints()))?;
+            key.optional_range(
+                side.pcurve_parameter_range().map(
+                    cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
+                ),
+            )?;
             key.pcurve(&pcurve.geometry)?;
         }
         Some(key)
