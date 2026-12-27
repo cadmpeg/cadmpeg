@@ -103,6 +103,8 @@ pub(in super::super) fn transfer_sketches(
 ) -> Result<SketchSegmentTransferCoverage, cadmpeg_core::CodecError> {
     let mut coverage = SketchSegmentTransferCoverage::default();
     let available_parameter_ids = planned_feature_dimension_parameter_ids(scan);
+    let mut unresolved_rows = 0;
+    let mut unresolved_sketches = Vec::new();
     for definition in &scan.features.definitions {
         if !feature_definition_has_sketch_design(definition) {
             continue;
@@ -389,6 +391,18 @@ pub(in super::super) fn transfer_sketches(
             .count();
         coverage.record_resolved_geometry(resolved_opaque);
         coverage.record_family_resolution(SketchSegmentFamily::Opaque, resolved_opaque);
+        let unresolved = coverage
+            .decoded_rows()
+            .checked_sub(coverage.resolved_geometry())
+            .ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed(
+                    "resolved sketch segments exceed the decoded segments",
+                )
+            })?;
+        if unresolved > unresolved_rows {
+            unresolved_sketches.push(format!("{sketch_id} ({})", unresolved - unresolved_rows));
+        }
+        unresolved_rows = unresolved;
         let mut profiles = resolved_profile_chains(definition, &sketch_id, &emitted);
         let mut generated_profile_geometries = Vec::new();
         for segment in &segments {
@@ -911,6 +925,13 @@ pub(in super::super) fn transfer_sketches(
             )?;
         }
     }
+    losses.extend(
+        crate::loss::CreoLossCode::SectionSegmentGeometryUnresolved.notes_naming(
+            "Decoded section segments of these sketches retain source-native geometry because \
+             their exact neutral construction remains unresolved",
+            &unresolved_sketches,
+        ),
+    );
     Ok(coverage)
 }
 

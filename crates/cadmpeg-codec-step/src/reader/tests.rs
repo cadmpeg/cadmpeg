@@ -29,7 +29,9 @@ fn malformed_face_names_preserve_geometry_and_report_source_only_metadata() {
             cadmpeg_test_support::wire::coverage_count(result.report(), "bytes_unclassified"),
             0
         );
-        assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
+        assert!(cadmpeg_check::validate::validate_neutral(result.ir())
+            .unwrap()
+            .is_ok());
     }
 }
 
@@ -413,7 +415,8 @@ fn decode_user_defined_entities_as_named_opaque_records() {
         result.report(),
         "!VENDOR_ENTITY instance(s) as named opaque STEP records"
     ));
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.findings.is_empty(), "{:#?}", validation.findings);
 }
 

@@ -2259,3 +2259,37 @@ dialect = "ifc:unknown"
 read = "unclassified-recovered"
 write = "none"
 reason = "`ifc:unknown` admits IFC Part 21 exchanges with an unrecognized or missing `FILE_SCHEMA` using the `ifc:ifc4x3` Part 21 grammar and reports `ifc/schema.unknown`."
+# cgr
+# --------------------------------------------------------------------------
+
+[format.cgr]
+level = 0
+scored = [
+  "cgr:v5-cfv2",
+  "cgr:v5-cfv2-nested",
+  "cgr:v5-cfv2-bagrep",
+]
+
+[[support]]
+dialect = "cgr:v5-cfv2"
+read = "detected"
+write = "none"
+reason = "Content detection, outer V5_CFV2 stream directory inspection, CATPropertySets and CATPreview metadata extraction, FINJPL storage properties, opaque SceneGraph signature/zlib inventory, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cgr:v5-cfv2-nested"
+read = "detected"
+write = "none"
+reason = "Content detection, outer V5_CFV2 stream directory inspection, nested V5_CFV2 SceneGraph store inventory, metadata extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cgr:v5-cfv2-bagrep"
+read = "detected"
+write = "none"
+reason = "Content detection, outer V5_CFV2 stream directory inspection, bounded A3 FF BagRep/3DRep scene-tree walk, metadata extraction, and explicit pending losses. No committed binary fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "cgr:unknown"
+read = "unclassified-recovered"
+write = "none"
+reason = "A V5_CFV2 input whose outer directory is truncated, unreadable, or lacks a standalone CGR layout is recovered under cgr:unknown with explicit directory and noncanonical losses when opened with forced codec selection."
