@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Display tessellation from a visualization table and trim chain.
 
+use cadmpeg_ir::index::records::TopologyRecords;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -967,15 +968,18 @@ impl VertexBoxes {
 
 pub(crate) fn vertex_boxes(ir: &CadIr) -> VertexBoxes {
     let geometry = &ir.geometry;
-    let points: HashMap<_, _> = geometry
-        .points
-        .iter()
-        .map(|point| (&point.id, point.position().get()))
-        .collect();
+    let records = TopologyRecords::new(geometry);
     let positions: HashMap<_, _> = geometry
         .vertices
         .iter()
-        .filter_map(|vertex| Some((&vertex.id, *points.get(&vertex.point)?)))
+        .filter_map(|vertex| {
+            Some((
+                &vertex.id,
+                records
+                    .points(vertex.point.as_str())
+                    .map(|point| point.position().get())?,
+            ))
+        })
         .collect();
     let all: Vec<Point3> = positions.values().copied().collect();
     let model = point_box(&all);

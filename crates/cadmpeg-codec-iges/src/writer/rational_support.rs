@@ -16,7 +16,7 @@ use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
-use cadmpeg_ir::geometry::periods::{ring_band, LoopWalk, RingBand};
+use cadmpeg_ir::geometry::periods::{band_above, ring_band, LoopWalk, RingBand};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::revolved::{RevolvedForm, RevolvedPatch, RevolvedProfile};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
@@ -254,17 +254,16 @@ pub(super) fn face_sides(
     sense: Sense,
     loops: &[LoopSpan],
 ) -> Option<(Vec<Point2>, [Vec<f64>; 2])> {
-    let orientation = if sense == Sense::Reversed { -1.0 } else { 1.0 };
     let mut sides: [(Vec<usize>, Vec<usize>); 2] = Default::default();
     for (position, span) in loops.iter().enumerate() {
-        let (axis, side) = match span.winding {
+        let (around, turn) = match span.winding {
             [0, 0] => continue,
-            [turn, 0] => (1, f64::from(turn) * orientation),
-            [0, turn] => (0, -f64::from(turn) * orientation),
+            [turn, 0] => (0, turn),
+            [0, turn] => (1, turn),
             _ => return None,
         };
-        let (lowers, uppers) = &mut sides[axis];
-        if side > 0.0 {
+        let (lowers, uppers) = &mut sides[1 - around];
+        if band_above(around, turn > 0, sense == Sense::Reversed) {
             lowers.push(position);
         } else {
             uppers.push(position);
@@ -575,7 +574,7 @@ fn face_images(
 ) -> Option<Result<Vec<LoopImages>, String>> {
     let mut loops = Vec::new();
     for loop_id in face.loops.stated() {
-        let loop_ = index.loops.get(loop_id.as_str()).copied()?;
+        let loop_ = index.records.loops(loop_id.as_str())?;
         let mut uses = Vec::<&PcurveUse>::new();
         let chain;
         match &loop_.boundary {
@@ -585,7 +584,7 @@ fn face_images(
             }
             LoopBoundary::Ring(ring) => {
                 for coedge_id in ring.coedges() {
-                    let coedge = index.coedges.get(coedge_id.as_str()).copied()?;
+                    let coedge = index.records.coedges(coedge_id.as_str())?;
                     if coedge.pcurves.is_empty() {
                         return Some(Err(format!("coedge {coedge_id} has no parameter curve")));
                     }
@@ -643,7 +642,7 @@ fn exact_image(
     pcurve_use: &PcurveUse,
     circular: bool,
 ) -> Option<Result<Exact, String>> {
-    let pcurve = index.pcurves.get(pcurve_use.pcurve.as_str()).copied()?;
+    let pcurve = index.records.pcurves(pcurve_use.pcurve.as_str())?;
     let id = pcurve.id.as_str();
     let Some(range) = pcurve
         .parameter_range()
@@ -1249,11 +1248,11 @@ fn edge_heights(
 ) -> Option<Vec<f64>> {
     let mut heights = Vec::new();
     for loop_id in face.loops.stated() {
-        let loop_ = index.loops.get(loop_id.as_str()).copied()?;
+        let loop_ = index.records.loops(loop_id.as_str())?;
         for coedge_id in loop_.coedges() {
-            let coedge = index.coedges.get(coedge_id.as_str()).copied()?;
-            let edge = index.edges.get(coedge.edge.as_str()).copied()?;
-            let curve = index.curves.get(edge.curve()?.as_str()).copied()?;
+            let coedge = index.records.coedges(coedge_id.as_str())?;
+            let edge = index.records.edges(coedge.edge.as_str())?;
+            let curve = index.records.curves(edge.curve()?.as_str())?;
             let geometry = flatten_curve(solved_curve(curve).ok()?).ok()?;
             let span = edge_span(ctx, index, edge, &geometry).ok()?;
             let nurbs = geometry

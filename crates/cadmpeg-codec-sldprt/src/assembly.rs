@@ -179,12 +179,13 @@ impl AssemblyProjection {
             state_joints(decoded, std::mem::take(&mut self.joints))?;
         }
         decoded.body.losses.extend(self.losses);
-        decoded.body.losses.extend(GivenUpPart::commit_all(
+        GivenUpPart::commit_all(
             self.given_up,
             ctx,
             &mut decoded.ir,
             &mut decoded.source_fidelity,
-        )?);
+            &mut decoded.body.losses,
+        )?;
         decoded.ir.finalize();
         Ok(())
     }

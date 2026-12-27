@@ -59,6 +59,12 @@ impl CurvePoint {
             Self::Center => DefiningRole::Center,
         }
     }
+
+    /// The point at which a point entity with `role` stands on its curve.
+    #[must_use]
+    pub fn of_role(role: &DefiningRole) -> Option<Self> {
+        Self::ALL.into_iter().find(|point| point.role() == *role)
+    }
 }
 
 /// An entity of a planar sketch, or a point of one.
@@ -806,13 +812,8 @@ impl StoredOperand<'_> {
             (None, None) => NativeNameValue::Text(self.kind.clone()),
         };
         let pick = Picked {
-            target: PickTarget::Native { within: None },
-            context: None,
             native: Some(NativeName { codec, value }),
-            domain: None,
-            witness: None,
-            resolved: None,
-            resolution: None,
+            ..Picked::new(PickTarget::Native { within: None })
         };
         Operand::Model(Box::new(Selection {
             at: at.clone(),
