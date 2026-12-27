@@ -2,14 +2,14 @@
 //! Bounded navigation over one address space.
 #![warn(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
 
-use super::error::SourceLocation;
 use super::probe::{ParseError, ParseErrorKind};
-use super::space::SpaceId;
 use crate::bytes::{
     assemble_f32_be, assemble_f32_le, assemble_f64_be, assemble_f64_le, assemble_u16_be,
     assemble_u16_le, assemble_u24_be, assemble_u24_le, assemble_u32_be, assemble_u32_le,
     assemble_u64_be, assemble_u64_le,
 };
+use crate::error::resource::SourceLocation;
+use crate::space::SpaceId;
 
 /// Converts a declared element count into a safe `Vec` capacity.
 ///
@@ -501,7 +501,7 @@ mod tests {
         bounded_count, id_from_index, index_from_u32, u64_from_index, BoundedCount, ParseError,
         ParseErrorKind, SourceLocation, View,
     };
-    use crate::decode::space::SpaceId;
+    use crate::space::SpaceId;
 
     #[test]
     #[cfg(target_pointer_width = "64")]

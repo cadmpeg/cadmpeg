@@ -48,27 +48,21 @@ pub(in crate::decode) fn resolved_trim_vertex_coordinates(
         Some(variables) => variables.reconciled_points().points,
         None => BTreeMap::new(),
     };
-    let mut seen_vertex_ids = BTreeSet::new();
-    let mut duplicate_vertex_ids = BTreeSet::new();
-    let mut coordinate_candidates = Vec::new();
-    for vertex in definition
-        .trim_vertices
-        .iter()
-        .filter(|table| table.has_complete_bucket_frame())
-        .flat_map(|table| &table.rows)
-    {
-        if seen_vertex_ids.contains(&vertex.vertex_id) {
-            duplicate_vertex_ids.insert(vertex.vertex_id);
-        } else {
-            seen_vertex_ids.insert(vertex.vertex_id);
-        }
-        if let Some(point) = vertex
-            .section_coordinates
-            .map(cadmpeg_ir::units::FinitePoint2::get)
-        {
-            coordinate_candidates.push((vertex.vertex_id, [point.u, point.v]));
-        }
-    }
+    let vertices = || {
+        definition
+            .trim_vertices
+            .iter()
+            .filter(|table| table.has_complete_bucket_frame())
+            .flat_map(|table| &table.rows)
+    };
+    let duplicate_vertex_ids =
+        cadmpeg_core::decode::repeated_keys(vertices().map(|vertex| vertex.vertex_id));
+    let mut coordinate_candidates = vertices()
+        .filter_map(|vertex| {
+            let point = vertex.section_coordinates?.get();
+            Some((vertex.vertex_id, [point.u, point.v]))
+        })
+        .collect::<Vec<_>>();
     for trim in definition
         .trim_entities
         .iter()

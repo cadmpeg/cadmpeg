@@ -627,12 +627,11 @@ fn emit_documents<'s>(
                 instance
             });
     }
-    let mut stems = HashMap::<String, usize>::new();
-    for instance in latest.values() {
-        if let Some(name) = &instance.recorded_part_number {
-            *stems.entry(stem(name)).or_default() += 1;
-        }
-    }
+    let unique_stems = cadmpeg_core::decode::unique_keys(
+        latest
+            .values()
+            .filter_map(|instance| instance.recorded_part_number.as_deref().map(stem)),
+    );
     let mut ids = HashMap::new();
     let mut assumed_paths = 0;
     for (index, component) in components.into_iter().enumerate() {
@@ -651,7 +650,7 @@ fn emit_documents<'s>(
         };
         let linked = part_number
             .as_deref()
-            .filter(|name| stems.get(&stem(name)) == Some(&1))
+            .filter(|name| unique_stems.contains(&stem(name)))
             .and_then(|name| linked_path(name, stated_kind, own_name, references));
         assumed_paths += u64::from(linked.as_ref().is_some_and(|path| path.assumed));
         let mut document = ExternalDocument {

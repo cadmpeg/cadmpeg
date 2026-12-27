@@ -144,6 +144,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-dxf"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-edrawings"
 version = "0.7.17"
 dependencies = [
@@ -280,6 +288,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-pln"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-prc"
 version = "0.7.17"
 dependencies = [
@@ -383,6 +399,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "cadmpeg-codec-slvs"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
 ]
 
 [[package]]
@@ -537,6 +561,7 @@ dependencies = [
  "cadmpeg-codec-creo",
  "cadmpeg-codec-dgn",
  "cadmpeg-codec-dwg",
+ "cadmpeg-codec-dxf",
  "cadmpeg-codec-edrawings",
  "cadmpeg-codec-f3d",
  "cadmpeg-codec-freecad",
@@ -547,6 +572,7 @@ dependencies = [
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
  "cadmpeg-codec-plasticity",
+ "cadmpeg-codec-pln",
  "cadmpeg-codec-prc",
  "cadmpeg-codec-pvz",
  "cadmpeg-codec-rhino",
@@ -556,6 +582,7 @@ dependencies = [
  "cadmpeg-codec-shapr3d",
  "cadmpeg-codec-skp",
  "cadmpeg-codec-sldprt",
+ "cadmpeg-codec-slvs",
  "cadmpeg-codec-solidcraft",
  "cadmpeg-codec-solidedge",
  "cadmpeg-codec-step",
