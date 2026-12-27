@@ -9,32 +9,32 @@ use super::state_tagged_value::StateTaggedValue;
 /// The largest value of the small counts and kinds of a state frame.
 const SMALL_MAX: u8 = 0x0f;
 
-/// The state byte of one feature operation.
+/// The state byte of one feature operation. The low digit is its state. The
+/// high digit is `1` where the operation follows the current feature.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum OperationState {
-    Active,
-    Suppressed,
-    SuppressedByExpression,
-    /// A state that does not tell whether the feature is suppressed.
-    Other(u8),
-}
+pub(crate) struct OperationState(pub(crate) u8);
 
 impl OperationState {
-    fn of(value: u8) -> Self {
-        match value {
-            0x01 => Self::Active,
-            0x02 => Self::Suppressed,
-            0x03 => Self::SuppressedByExpression,
-            _ => Self::Other(value),
+    fn digits(self) -> (u8, u8) {
+        (self.0 >> 4, self.0 & 0x0f)
+    }
+
+    /// `None` for a state that does not tell it.
+    pub(crate) fn suppressed(self) -> Option<bool> {
+        match self.digits() {
+            (0 | 1, 0x01 | 0x05) => Some(false),
+            (0 | 1, 0x02 | 0x03) => Some(true),
+            _ => None,
         }
     }
 
-    pub(crate) fn suppressed(self) -> Option<bool> {
-        match self {
-            Self::Active => Some(false),
-            Self::Suppressed | Self::SuppressedByExpression => Some(true),
-            Self::Other(_) => None,
-        }
+    pub(crate) fn follows_current_feature(self) -> bool {
+        self.digits().0 == 1
+    }
+
+    /// Whether the construction failed or gives a warning.
+    pub(crate) fn failed(self) -> bool {
+        matches!(self.digits(), (0 | 1, 0x05))
     }
 }
 
@@ -120,7 +120,7 @@ fn state_frame(bytes: &[u8]) -> Option<OperationState> {
         && third <= 1
         && fourth <= 1
         && zero == 0)
-        .then_some(OperationState::of(state))
+        .then_some(OperationState(state))
 }
 
 #[cfg(test)]

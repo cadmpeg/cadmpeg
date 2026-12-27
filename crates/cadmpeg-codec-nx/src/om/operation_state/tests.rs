@@ -24,17 +24,22 @@ fn read(payload: &[u8]) -> Option<OperationState> {
 
 #[test]
 fn the_state_byte_tells_an_active_operation_from_a_suppressed_one() {
-    for (value, state, suppressed) in [
-        (0x01, OperationState::Active, Some(false)),
-        (0x02, OperationState::Suppressed, Some(true)),
-        (0x03, OperationState::SuppressedByExpression, Some(true)),
-        (0x05, OperationState::Other(0x05), None),
-        (0x06, OperationState::Other(0x06), None),
-        (0x11, OperationState::Other(0x11), None),
+    for (value, suppressed, follows, failed) in [
+        (0x01, Some(false), false, false),
+        (0x02, Some(true), false, false),
+        (0x03, Some(true), false, false),
+        (0x05, Some(false), false, true),
+        (0x06, None, false, false),
+        (0x0d, None, false, false),
+        (0x11, Some(false), true, false),
+        (0x12, Some(true), true, false),
+        (0x21, None, false, false),
     ] {
-        let read = read(&payload_with_state(value)).expect("a state frame");
-        assert_eq!(read, state);
-        assert_eq!(read.suppressed(), suppressed);
+        let state = read(&payload_with_state(value)).expect("a state frame");
+        assert_eq!(state, OperationState(value));
+        assert_eq!(state.suppressed(), suppressed);
+        assert_eq!(state.follows_current_feature(), follows);
+        assert_eq!(state.failed(), failed);
     }
 }
 
@@ -46,7 +51,7 @@ fn a_state_frame_admits_each_form_of_its_tokens() {
         0x80, 0xf0, 0x80, 0xad, 0x03, 0x02, 0x02, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x80,
         0xf0, 0x81, 0x5e,
     ];
-    assert_eq!(read(&frame), Some(OperationState::Suppressed));
+    assert_eq!(read(&frame), Some(OperationState(0x02)));
     for end in 0..frame.len() {
         assert_eq!(read(&frame[..end]), None, "{end} bytes");
     }

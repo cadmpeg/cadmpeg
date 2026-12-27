@@ -3889,26 +3889,24 @@ pub(super) fn feature_operation_labels(
     Ok(labels)
 }
 
-/// Whether each feature operation is suppressed, by the id of its label.
-pub(super) fn feature_operation_suppression(
+/// The state of each feature operation, by the id of its label.
+pub(super) fn feature_operation_states(
     container: &Container,
-) -> Result<BTreeMap<String, bool>, cadmpeg_core::CodecError> {
+) -> Result<BTreeMap<String, OperationState>, cadmpeg_core::CodecError> {
     let sections = container.om_sections()?;
-    let mut suppression = BTreeMap::new();
+    let mut states = BTreeMap::new();
     for history in feature_history_sections(container, &sections, None)? {
         let (_, section) = &sections[history.position];
         let section_key = format!("{:010}", history.ordinal);
         for (ordinal, record) in section.operation_records_with_label_ordinals() {
-            if let Some(suppressed) =
-                operation_state(record.payload_view()).and_then(OperationState::suppressed)
-            {
+            if let Some(state) = operation_state(record.payload_view()) {
                 let label =
                     format_feature_history_id("operation-label", &section_key, ordinal, None);
-                suppression.insert(label, suppressed);
+                states.insert(label, state);
             }
         }
     }
-    Ok(suppression)
+    Ok(states)
 }
 
 pub(super) fn feature_boolean_operations(

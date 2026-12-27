@@ -325,9 +325,16 @@ fn the_state_byte_of_one_operation_suppresses_its_feature_alone() {
     let mut bytes = CTC_03.to_vec();
     let [active_before, _, unstated_before] = labels_by_suppression(bytes.clone());
     assert_eq!(bytes[BLEND_STATE], 0x01);
-    bytes[BLEND_STATE] = 0x02;
-    let [active, suppressed, unstated] = labels_by_suppression(bytes);
-    assert_eq!(active.len(), active_before.len() - 1);
-    assert_eq!(suppressed, ["BLEND"]);
-    assert_eq!(unstated, unstated_before);
+    for state in [0x02, 0x12] {
+        bytes[BLEND_STATE] = state;
+        let [active, suppressed, unstated] = labels_by_suppression(bytes.clone());
+        assert_eq!(active.len(), active_before.len() - 1);
+        assert_eq!(suppressed, ["BLEND"]);
+        assert_eq!(unstated, unstated_before);
+    }
+    for state in [0x05, 0x11] {
+        bytes[BLEND_STATE] = state;
+        let [active, ..] = labels_by_suppression(bytes.clone());
+        assert_eq!(active, active_before);
+    }
 }

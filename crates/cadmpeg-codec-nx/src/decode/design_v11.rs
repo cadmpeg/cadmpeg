@@ -31,6 +31,7 @@ use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::loss::NxLossCode;
 use crate::native::operation::{Definition, History};
+use crate::om::operation_state::OperationState;
 use operation::Operands;
 
 mod native_values;
@@ -125,7 +126,10 @@ fn state(
         features.push(Feature {
             unstated: (stated.operands == Operands::PartlyRead).then_some(Unstated::Members),
             name: Some(operation.label.clone()),
-            suppressed: operation.suppressed.map(Dimension::Literal),
+            suppressed: operation
+                .state
+                .and_then(OperationState::suppressed)
+                .map(Dimension::Literal),
             native_ref: native_record_id(operation.native_ref.clone()),
             ..Feature::new(
                 operation.id.clone(),

@@ -1520,16 +1520,19 @@ frame in its two exact layouts.
 | `01` | active |
 | `02` | suppressed, itself or with a feature that it depends on |
 | `03` | suppressed by an expression |
-| `05` | failed |
+| `05` | not suppressed; its construction failed or gives a warning |
 | `06` | the value of each `DELETE` operation |
-| `11` | rolled back: it follows the current feature |
 
-A feature takes `suppressed` from its state byte: false for `01`, true for `02` and
-`03`. The decoder does not read which expression suppresses a feature. Another value,
-or a payload without exactly one state frame, does not state whether the feature is
-suppressed and charges `feature.suppression-unresolved`. Operations that belong to
-one feature, such as the sketch inside an extrude, each have a state byte of their
-own.
+The high digit `1` says that the operation follows the current feature, and the low
+digit is its state: `11` is active and `12` is suppressed.
+
+A feature takes `suppressed` from the low digit: false for `1` and `5`, true for `2` and
+`3`. The decoder does not read which expression suppresses a feature. Another value, or
+a payload without exactly one state frame, does not state whether the feature is
+suppressed and charges `feature.suppression-unresolved`. The decoder does not state that
+a feature failed or that it follows the current feature, and charges
+`feature.state-omitted` for them. Operations that belong to one feature, such as the
+sketch inside an extrude, each have a state byte of their own.
 When the nullable object index is non-null and exactly one offset-only store
 contains that ordinal in its indexed block range, the common frame retains the
 corresponding native data-block identity. Otherwise it retains the exact
