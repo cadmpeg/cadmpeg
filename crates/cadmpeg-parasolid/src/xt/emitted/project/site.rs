@@ -2,8 +2,8 @@
 //! The neutral per-site material and preparation the projected site starts
 //! from.
 
-type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::index::FastBuildHasher>;
+type HashMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
+type HashSet<T> = std::collections::HashSet<T, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;

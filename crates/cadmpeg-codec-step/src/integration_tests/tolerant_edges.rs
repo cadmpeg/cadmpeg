@@ -114,9 +114,8 @@ fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
                 metadata: PcurveMetadata::default(),
             });
             ir.geometry.coedges[coedge].pcurves.push(PcurveUse {
-                pcurve: id,
-                isoparametric: None,
                 parameter_range: Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
+                ..PcurveUse::new(id)
             });
             if mode == 0 {
                 ir.geometry.edges[0].carrier = EdgeCarrier::Free;
@@ -149,11 +148,9 @@ fn tolerant_pcurves_recover_and_parse_on_plane_cylinder_and_nurbs() {
                                 ir.geometry.pcurves.last().unwrap().geometry.clone(),
                                 Some(DirectedParameterRange::new([0.0, 1.0]).unwrap()),
                             )),
+                            ..IntcurveSupportSide::new()
                         },
-                        IntcurveSupportSide {
-                            surface: None,
-                            pcurve: None,
-                        },
+                        IntcurveSupportSide::new(),
                     ],
                     [0.0, 1.0],
                 )
@@ -374,9 +371,8 @@ fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_
                 [range[1], range[0]]
             };
         ir.geometry.coedges[coedge_idx].pcurves.push(PcurveUse {
-            pcurve: pcurve_id,
-            isoparametric: None,
             parameter_range: Some(DirectedParameterRange::new(dir_range).unwrap()),
+            ..PcurveUse::new(pcurve_id)
         });
         ir.geometry.edges[edge_idx].tolerance = cadmpeg_ir::scalar::PositiveLength::new(tolerance);
         (surface_id, pcurve_geom, start_pt, end_pt, range, dir_range)
@@ -420,11 +416,9 @@ fn recover_tolerant_edges_hoisted_index_handles_mixed_restored_kept_and_sampled_
                         pc_geom,
                         Some(DirectedParameterRange::new(dir_range).unwrap()),
                     )),
+                    ..IntcurveSupportSide::new()
                 },
-                IntcurveSupportSide {
-                    surface: None,
-                    pcurve: None,
-                },
+                IntcurveSupportSide::new(),
             ],
             range,
         )

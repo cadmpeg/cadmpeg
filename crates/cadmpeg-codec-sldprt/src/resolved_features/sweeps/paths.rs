@@ -5,9 +5,10 @@ use super::super::sketch_lists::{
 use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::design_read::spatial_sketches::SpatialSketchGeometry;
 use crate::records::FeatureInputLane;
-use cadmpeg_core::decode::View;
+use crate::stored::{self, NATIVE_TO_IR};
 use cadmpeg_ir::design::regions::chains::{bounds_area, path};
 use cadmpeg_ir::geometry::nurbs::sameness::ParameterRelation;
+use cadmpeg_ir::math::planar::same_circle;
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::Sense;
@@ -87,9 +88,11 @@ pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool 
                 let turn = (left - right).rem_euclid(std::f64::consts::TAU);
                 turn.min(std::f64::consts::TAU - turn) * radius.get()
             };
-            near(center.get(), other_center.get())
-                && (radius.get() - other_radius.get()).abs() <= SAME_CURVE_TOLERANCE_MM
-                && apart(start_angle.get(), other_start.get()) <= SAME_CURVE_TOLERANCE_MM
+            same_circle(
+                (center.get(), radius.get()),
+                (other_center.get(), other_radius.get()),
+                SAME_CURVE_TOLERANCE_MM,
+            ) && apart(start_angle.get(), other_start.get()) <= SAME_CURVE_TOLERANCE_MM
                 && apart(end_angle.get(), other_end.get()) <= SAME_CURVE_TOLERANCE_MM
         }
         (
@@ -98,10 +101,11 @@ pub(super) fn same_curve(left: &SketchGeometry, right: &SketchGeometry) -> bool 
                 center: other_center,
                 radius: other_radius,
             },
-        ) => {
-            near(center.get(), other_center.get())
-                && (radius.get() - other_radius.get()).abs() <= SAME_CURVE_TOLERANCE_MM
-        }
+        ) => same_circle(
+            (center.get(), radius.get()),
+            (other_center.get(), other_radius.get()),
+            SAME_CURVE_TOLERANCE_MM,
+        ),
         (
             SketchGeometryDefinition::Nurbs { curve },
             SketchGeometryDefinition::Nurbs { curve: other },
@@ -180,7 +184,7 @@ pub(super) fn planar(
             &lists,
             offset,
             &|_| true,
-            &|[u, v]| Some(Point2::new(u * 1000.0, v * 1000.0)),
+            &|[u, v]| Some(Point2::new(u * NATIVE_TO_IR, v * NATIVE_TO_IR)),
             ChordTest::Waived,
             classes,
         )?
@@ -265,7 +269,7 @@ pub(super) fn spatial(
                     .get(index.checked_sub(1)?)
                     .and_then(|(_, point)| *point);
             };
-            point3_at(
+            stored::point(
                 payload,
                 spatial_coordinates_at(payload, sketch.point(index)?)?,
             )
@@ -322,19 +326,10 @@ fn spatial_primary_points(
             return None;
         }
         let coordinates = spatial_coordinates_at(payload, offset)?;
-        points.push((offset, point3_at(payload, coordinates)));
+        points.push((offset, stored::point(payload, coordinates)));
     }
     points.sort_unstable_by_key(|(offset, _)| *offset);
     Some(points)
-}
-
-fn point3_at(payload: &[u8], offset: usize) -> Option<Point3> {
-    let point = Point3::new(
-        View::f64_le_at(payload, offset)? * 1000.0,
-        View::f64_le_at(payload, offset + 8)? * 1000.0,
-        View::f64_le_at(payload, offset + 16)? * 1000.0,
-    );
-    cadmpeg_ir::units::FinitePoint3::new(point).map(cadmpeg_ir::units::FinitePoint3::get)
 }
 
 fn ordered<G>(curves: Vec<Curve<G>>, is_line: impl Fn(&G) -> bool) -> Option<ReadPath<G>> {

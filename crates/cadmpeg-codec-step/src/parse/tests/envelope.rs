@@ -626,11 +626,6 @@ fn codec_refuses_out_of_envelope_encodings_by_name() {
             "step:part28-xml",
             "STEP Part 28 XML encoding",
         ),
-        (
-            include_bytes!("data/bm01_ap242_bo_model_ed2.stpx").as_slice(),
-            "step:ap242-bo-model-xml",
-            "AP242 BO-Model XML sidecar",
-        ),
     ];
     for &(bytes, dialect, reason) in cases {
         let error = codec
@@ -705,6 +700,22 @@ fn codec_refuses_out_of_envelope_encodings_by_name() {
         cadmpeg_test_support::detection::confidence(&codec, canonical),
         Confidence::Medium
     );
+    let decoded = codec
+        .decode(&mut Cursor::new(canonical), &DecodeOptions::default())
+        .expect("BO-Model XML decodes");
+    assert_eq!(
+        decoded
+            .ir()
+            .source
+            .as_ref()
+            .expect("source meta")
+            .dialects()
+            .expect("dialects")
+            .primary()
+            .dialect()
+            .as_str(),
+        "step:ap242-bo-model-xml"
+    );
 
     let lookalike = include_bytes!("data/bm01_ap242_bo_model_wrong_namespace.stpx");
     assert_eq!(
@@ -751,7 +762,7 @@ fn bo_model_detection_requires_root_namespace_binding() {
 }
 
 #[test]
-fn a_domain_model_document_of_each_published_edition_is_refused_by_name() {
+fn a_domain_model_document_of_each_published_edition_decodes_and_classifies() {
     let codec = StepCodec::default();
     for namespace in [
         "http://standards.iso.org/iso/ts/10303/-4442/-ed-1/tech/xml-schema/domain_model",
@@ -767,13 +778,17 @@ fn a_domain_model_document_of_each_published_edition_is_refused_by_name() {
                 cadmpeg_test_support::detection::confidence(&codec, document.as_bytes()),
                 Confidence::Medium
             );
-            let error = codec
+            let decoded = codec
                 .decode(&mut Cursor::new(document), &DecodeOptions::default())
-                .expect_err("Domain Model XML refusal");
-            assert_unsupported_dialect(
-                error,
-                "step:ap242-domain-model-xml",
-                "AP242 Domain Model XML encoding",
+                .expect("Domain Model XML decodes");
+            let source = decoded.ir().source.as_ref().expect("source meta");
+            assert_eq!(
+                source.dialects().expect("dialects").primary().dialect().as_str(),
+                "step:ap242-domain-model-xml"
+            );
+            assert_eq!(
+                source.attributes.get("xml_root_namespace").map(String::as_str),
+                Some(namespace)
             );
         }
         for lookalike in [
@@ -894,13 +909,38 @@ fn bo_model_does_not_compose_with_explicit_part21_file_reference() {
         assert!(xml
             .windows(value.len())
             .any(|window| window == value.as_bytes()));
-        let error = codec
+        let decoded = codec
             .decode(&mut Cursor::new(xml), &DecodeOptions::default())
-            .expect_err("BO-Model refusal");
-        assert_unsupported_dialect(
-            error,
-            "step:ap242-bo-model-xml",
-            "AP242 BO-Model XML sidecar",
+            .expect("BO-Model XML decodes independently");
+        assert_eq!(
+            decoded
+                .ir()
+                .source
+                .as_ref()
+                .expect("source meta")
+                .dialects()
+                .expect("dialects")
+                .primary()
+                .dialect()
+                .as_str(),
+            "step:ap242-bo-model-xml"
+        );
+        assert_eq!(
+            decoded.ir().model.product_definitions.len(),
+            1,
+            "BO-Model XML with no PartView keeps its Part metadata"
+        );
+        assert_eq!(
+            decoded.ir().model.product_definitions[0]
+                .part_number
+                .as_deref(),
+            Some("P21_PRODUCT")
+        );
+        assert_eq!(
+            decoded.ir().model.product_definitions[0]
+                .source_name
+                .as_deref(),
+            Some(value)
         );
     }
 }

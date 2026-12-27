@@ -185,7 +185,7 @@ impl Layouts {
                     ..Sheet::default()
                 }),
             );
-            sheet.name = named(&page.name);
+            sheet.name = crate::presentation::named(&page.name);
             sheet.native_ref = Some(native_ref(&page.native_ref)?);
             sheet.native_options = options.into_map();
             sheets.push(sheet);
@@ -294,10 +294,6 @@ impl Frame {
             }
         }
     }
-}
-
-fn named(name: &str) -> Option<String> {
-    (!name.trim().is_empty()).then(|| name.to_owned())
 }
 
 fn native_ref(record: &str) -> Result<Identity, CodecError> {
@@ -486,7 +482,7 @@ pub(crate) fn detail(
     }
     let mut options = Options::new(ctx);
     let view_name = record.map_or("", |record| record.name.as_str());
-    let name = named(object.name);
+    let name = crate::presentation::named(object.name);
     if name.is_some() && !view_name.trim().is_empty() {
         options.text("view_name", view_name)?;
     }
@@ -503,7 +499,7 @@ pub(crate) fn detail(
         ),
         DrawingDefinition::View(Box::new(view)),
     );
-    drawing.name = name.or_else(|| named(view_name));
+    drawing.name = name.or_else(|| crate::presentation::named(view_name));
     drawing.visible = object.visible;
     drawing.native_ref = record.map(|record| native_ref(&record.id)).transpose()?;
     drawing.native_options = options.into_map();

@@ -16,8 +16,9 @@ use cadmpeg_core::CodecError;
 
 use super::super::{records, Located};
 use crate::document::Topology;
+use crate::identity_hash::FastBuildHasher;
 use crate::index::identities::{FlatStrMap, IdentitySet};
-use crate::index::{FastBuildHasher, ModelIndex};
+use crate::index::ModelIndex;
 
 const BLOCK: usize = 4096;
 

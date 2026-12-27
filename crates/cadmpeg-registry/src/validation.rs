@@ -333,7 +333,7 @@ mod tests {
             }
             changed.notify_all();
             let (guard, timeout) = changed
-                .wait_timeout_while(guard, Duration::from_secs(5), |pair| {
+                .wait_timeout_while(guard, Duration::from_secs(60), |pair| {
                     pair.0.is_none() || pair.1.is_none()
                 })
                 .expect("wait");

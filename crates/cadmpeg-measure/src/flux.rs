@@ -18,7 +18,6 @@ use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 use crate::ahead::{integrate_piece, Node};
-use crate::area::LoopCut;
 use crate::boundary::piece::{Piece, Sample};
 use crate::boundary::ResolvedLoop;
 use crate::canonical::column::{Column, SpanBasis};
@@ -1229,6 +1228,12 @@ impl FluxFrame<'_, '_> {
         }
         Ok(flux)
     }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct LoopCut<'a> {
+    pub(crate) period: f64,
+    pub(crate) breaks: &'a [Vec<f64>],
 }
 
 #[cfg(test)]

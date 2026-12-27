@@ -44,8 +44,8 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, SourceObjectAssociation};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-type Lookup<K, V> = HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
-type Membership<K> = std::collections::HashSet<K, cadmpeg_ir::index::FastBuildHasher>;
+type Lookup<K, V> = HashMap<K, V, cadmpeg_ir::identity_hash::FastBuildHasher>;
+type Membership<K> = std::collections::HashSet<K, cadmpeg_ir::identity_hash::FastBuildHasher>;
 
 use super::carrier::geometry_work::GeometryWorkBudget;
 use super::carrier::pcurves::{
@@ -2241,7 +2241,7 @@ pub(crate) fn emit_topology(
     }
     let mut surface_indices: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
         ir.geometry.surfaces.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     );
     for (index, surface) in ir.geometry.surfaces.iter().enumerate() {
         surface_indices.entry(surface.id.as_str()).or_insert(index);
@@ -4648,8 +4648,10 @@ fn split_partial_hierarchy(
 /// whose BODY record states none (`parasolid.md` §5.3).
 pub fn classify_body_kinds(ir: &mut CadIr) {
     let body_count = ir.geometry.bodies.len();
-    let mut body_indices: Lookup<&str, usize> =
-        Lookup::with_capacity_and_hasher(body_count, cadmpeg_ir::index::FastBuildHasher::default());
+    let mut body_indices: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
+        body_count,
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
+    );
     for (idx, body) in ir.geometry.bodies.iter().enumerate() {
         body_indices.insert(body.id.as_str(), idx);
     }
@@ -4658,7 +4660,7 @@ pub fn classify_body_kinds(ir: &mut CadIr) {
     let mut faced_bodies = vec![false; ir.geometry.bodies.len()];
     let mut faced_shells: Membership<&str> = Membership::with_capacity_and_hasher(
         ir.geometry.faces.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     );
     for face in &ir.geometry.faces {
         faced_shells.insert(face.shell.as_str());
@@ -4678,19 +4680,19 @@ pub fn classify_body_kinds(ir: &mut CadIr) {
     }
     let mut face_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
         ir.geometry.faces.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     );
     let mut open_bodies = vec![false; ir.geometry.bodies.len()];
     let mut surfaces: Lookup<&str, &SurfaceGeometry> = Lookup::with_capacity_and_hasher(
         ir.geometry.surfaces.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     );
     for surface in &ir.geometry.surfaces {
         surfaces.insert(surface.id.as_str(), &surface.geometry);
     }
     let mut vertex_loops: Membership<&str> = Membership::with_capacity_and_hasher(
         ir.geometry.loops.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     );
     for loop_ in &ir.geometry.loops {
         if matches!(
@@ -4720,7 +4722,7 @@ pub fn classify_body_kinds(ir: &mut CadIr) {
     }
     let mut loop_bodies: Lookup<&str, usize> = Lookup::with_capacity_and_hasher(
         ir.geometry.loops.len(),
-        cadmpeg_ir::index::FastBuildHasher::default(),
+        cadmpeg_ir::identity_hash::FastBuildHasher::default(),
     );
     for loop_ in &ir.geometry.loops {
         if let Some(&body) = face_bodies.get(loop_.face.as_str()) {
@@ -4728,7 +4730,7 @@ pub fn classify_body_kinds(ir: &mut CadIr) {
         }
     }
     let mut edge_uses: Vec<Lookup<&str, usize>> = (0..body_count)
-        .map(|_| Lookup::with_hasher(cadmpeg_ir::index::FastBuildHasher::default()))
+        .map(|_| Lookup::with_hasher(cadmpeg_ir::identity_hash::FastBuildHasher::default()))
         .collect();
     for coedge in &ir.geometry.coedges {
         let Some(&body) = loop_bodies.get(coedge.owner_loop.as_str()) else {

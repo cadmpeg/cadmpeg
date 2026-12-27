@@ -30,15 +30,17 @@ use super::super::typed::named;
 use super::sizes::{ANGLE, LENGTH};
 use super::Reader;
 use crate::carchive::reader::{PlaneRelation, PointPlace};
-use crate::classification::{classify, FeatureClass};
+use crate::classification::FeatureClass;
 use crate::history::project::neutral_feature_id;
 use crate::loss::SldprtLossCode;
 use crate::records;
+use crate::records::classify;
 use crate::resolved_features::datums::{
     offset_frame, same_plane, AxesFrame, Axis, Offset, OffsetReference, Plane, PlaneFace,
-    PlaneFaceIdentity, PlaneFrame,
+    PlaneFrame,
 };
 use crate::resolved_features::terminations::WalkedFace;
+use crate::stored::NATIVE_TO_IR;
 
 type Named = (FeatureId, Option<String>);
 
@@ -254,7 +256,7 @@ fn point_input(reader: &mut Reader<'_>) -> Option<ConstructionInput> {
 /// The `stored` distance of a point along a curve, in metres, by its dimension
 /// `D1` where that holds it.
 fn curve_distance(reader: &mut Reader<'_>, stored: f64) -> Option<Dimension<Length>> {
-    let distance = Length::new(stored * 1000.0)?;
+    let distance = Length::new(stored * NATIVE_TO_IR)?;
     let shown = reader.value("D1", &LENGTH, Length::new);
     let shown = shown.and_then(|shown| shown.0);
     if shown.is_some_and(|shown| (shown.get() - distance.get()).abs() <= EPS_POINT_DISTANCE) {
@@ -637,15 +639,15 @@ fn datum_pick(record: &str) -> Option<InputReference> {
 /// The `Native` pick of a legacy face alias, named by its type identity and
 /// its owner identifier (`sldprt.md` §2); any other face is unread.
 fn face_pick(face: Option<&PlaneFace>) -> InputReference {
-    match face.map(|face| &face.identity) {
-        Some(&PlaneFaceIdentity::Alias { identity, owner }) => pick(
+    match face {
+        Some(&PlaneFace::Alias { identity, owner }) => pick(
             PickTarget::Native { within: None },
             Some(NativeName {
                 codec: cadmpeg_ir::codec_id!("sldprt"),
                 value: NativeNameValue::Integers(vec![i64::from(identity), i64::from(owner)]),
             }),
         ),
-        Some(PlaneFaceIdentity::Components(_)) | None => None,
+        Some(PlaneFace::Components(_)) | None => None,
     }
     .unwrap_or_else(unread)
 }

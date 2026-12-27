@@ -637,6 +637,21 @@ fn design_projection_gaps(
         }
     }
 
+    let mut unprojected_sketch_relations = NamedRecords::default();
+    let mut unprojected_sketch_pattern_states = NamedRecords::default();
+    for relation in &native.sketch_relations {
+        if projected_constraint_refs.contains(relation.id.as_str()) {
+            continue;
+        }
+        if crate::design::decode::sketch::sketch_pattern_state(relation)
+            .is_some_and(|state| state.stays_native())
+        {
+            unprojected_sketch_pattern_states.push(relation.id.as_str());
+        } else {
+            unprojected_sketch_relations.push(relation.id.as_str());
+        }
+    }
+
     let authored_scopes =
         match crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
             &native.design_parameter_scopes,
@@ -775,26 +790,8 @@ fn design_projection_gaps(
             })
             .map(|text| text.id.as_str())
             .collect(),
-        unprojected_sketch_relations: native
-            .sketch_relations
-            .iter()
-            .filter(|relation| {
-                !projected_constraint_refs.contains(relation.id.as_str())
-                    && crate::design::decode::sketch::sketch_pattern_neutral_state(relation)
-                        != Some(false)
-            })
-            .map(|relation| relation.id.as_str())
-            .collect(),
-        unprojected_sketch_pattern_states: native
-            .sketch_relations
-            .iter()
-            .filter(|relation| {
-                !projected_constraint_refs.contains(relation.id.as_str())
-                    && crate::design::decode::sketch::sketch_pattern_neutral_state(relation)
-                        == Some(false)
-            })
-            .map(|relation| relation.id.as_str())
-            .collect(),
+        unprojected_sketch_relations,
+        unprojected_sketch_pattern_states,
         unprojected_sketch_flags: native
             .design_sketch_placements
             .iter()
@@ -1609,7 +1606,6 @@ struct DeferredBodylessInputs {
     model_body_maps_empty: bool,
     model_body_maps_explicitly_empty: bool,
     has_appearance: bool,
-    occurrence_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     mesh_projection: MeshProjection,
 }
 
@@ -2400,7 +2396,7 @@ impl<'a> F3dDecodeSession<'a> {
         self.native.act_table_references = act.table_references;
 
         let occurrence_appearances;
-        let mut finalize_path = match path {
+        let finalize_path = match path {
             SessionPath::Geometry(geometry_path) => {
                 let GeometrySessionPath { index } = *geometry_path;
                 let materials = materials::bind_with_body_bindings(
@@ -2494,7 +2490,6 @@ impl<'a> F3dDecodeSession<'a> {
                     model_body_maps_empty,
                     model_body_maps_explicitly_empty,
                     has_appearance: decoded_materials.has_topology_assignments,
-                    occurrence_losses: Vec::new(),
                     mesh_projection,
                 })
             }
@@ -2670,10 +2665,7 @@ impl<'a> F3dDecodeSession<'a> {
             &occurrence_appearances,
             materials::occurrences::MAX_BOUND_INSTANCES,
         );
-        match &mut finalize_path {
-            FinalizePath::Geometry(_) => self.report.losses.extend(unstated.losses()),
-            FinalizePath::Bodyless(inputs) => inputs.occurrence_losses = unstated.losses(),
-        }
+        self.report.losses.extend(unstated.losses());
         self.report
             .losses
             .extend(crate::design::decode::removed_occurrences::apply_removals(
@@ -2684,7 +2676,6 @@ impl<'a> F3dDecodeSession<'a> {
                     .xref_table()
                     .map_or(&[], |table| table.references.as_slice()),
                 crate::design::decode::removed_occurrences::decode_removals(
-                    self.ctx,
                     self.scan,
                     &prereqs.design_parameter_scopes,
                     prereqs.feature_timelines().unwrap_or_default(),
@@ -2893,7 +2884,6 @@ impl<'a> F3dDecodeSession<'a> {
                     DesignState::Absent => false,
                 };
                 reconcile_appearance_loss(&mut self.report, &self.ir, inputs.has_appearance);
-                self.report.losses.extend(inputs.occurrence_losses);
                 let mesh_projection = inputs.mesh_projection;
                 if projected && history {
                     report_design_projection_gaps(&mut self.report, &self.native, &self.sketches)?;
@@ -4160,8 +4150,8 @@ fn mesh_texture_assignments(
         let texture = texture.clone();
         assignments.push(cadmpeg_ir::tessellation::TessellationTextureAssignment {
             source_id: Some(source_id),
-            texture,
             triangles,
+            ..cadmpeg_ir::tessellation::TessellationTextureAssignment::new(texture)
         });
     }
     Ok((assignments, unresolved))
@@ -6563,7 +6553,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> cadmpeg_ir::report::loss::LossNote {
                 "{curves} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor."
             ),
         ),
-        AsmLoss::UnmappedSupportChart { .. } => (
+        AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => (
             F3dLossCode::ProceduralSupportChartUnresolved,
             loss.to_string(),
         ),
@@ -6832,6 +6822,8 @@ fn container_losses(
     losses
 }
 
+/// Withdraws the loss of all materials once appearances are decoded, or states
+/// in it that no assignment resolved. The other material losses stay.
 pub(crate) fn reconcile_appearance_loss(
     report: &mut DecodeBody,
     ir: &CadIr,
@@ -6840,11 +6832,12 @@ pub(crate) fn reconcile_appearance_loss(
     if ir.model.appearances.is_empty() {
         return;
     }
+    let untransferred = F3dLossCode::MaterialNotTransferred.kind();
     if has_topology_assignments && ir.model.appearance_bindings.is_empty() {
         if let Some(loss) = report
             .losses
             .iter_mut()
-            .find(|loss| loss.code.category() == LossCategory::Material)
+            .find(|loss| loss.code == untransferred)
         {
             loss.message = format!(
                 "{} Protein appearance asset(s) were decoded, but no topology assignment was resolved.",
@@ -6853,9 +6846,7 @@ pub(crate) fn reconcile_appearance_loss(
         }
         return;
     }
-    report
-        .losses
-        .retain(|loss| loss.code.category() != LossCategory::Material);
+    report.losses.retain(|loss| loss.code != untransferred);
 }
 
 /// Join per-face appearance assignments to BREP faces through the face GUID

@@ -241,7 +241,7 @@ pub(super) fn typed(
             bend: BendSpec {
                 radius,
                 radius_side: Some(RadiusSide::Inside),
-                relief: None,
+                ..BendSpec::new()
             },
             vertex_bends: Vec::new(),
             rule: Some(ruled),

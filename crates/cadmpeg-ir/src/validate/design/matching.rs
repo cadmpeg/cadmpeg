@@ -20,7 +20,7 @@ use crate::design::refs::EntityRef;
 use crate::design::selection::{PickTarget, Picked};
 use crate::document::Topology;
 use crate::geometry::{Curve, Surface};
-use crate::index::FastBuildHasher;
+use crate::identity_hash::FastBuildHasher;
 use crate::schema::EntitySchema;
 use crate::subd::SubdSurface;
 use crate::topology::owners::{BodyOwners, EntityOwners};

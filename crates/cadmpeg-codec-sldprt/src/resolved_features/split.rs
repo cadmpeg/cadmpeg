@@ -4,8 +4,8 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::scalars::FeatureObjects;
-use crate::carchive::declaration::declaration_at;
 use crate::carchive::rules::feature::opens_with_tail_marker;
+use crate::declaration::declaration_at;
 use crate::layout::feature_object_block_tail as block_tail;
 use crate::layout::split_first_surface_identity_short as identity;
 use crate::layout::split_surface_prefix as prefix;

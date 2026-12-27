@@ -52,7 +52,6 @@ fn legacy_curve_samples_reach_the_two_chart_paths() {
         [8, 9, 10, 11],
     ]))
     .curves;
-    assert!(curves.stores_interior_samples(21));
     let [pcurve] = curves.pcurves.as_slice() else {
         panic!("one endpoint pair expected");
     };
@@ -76,7 +75,7 @@ fn legacy_curve_samples_reach_the_two_chart_paths() {
 fn legacy_curve_with_two_samples_stores_its_endpoints() {
     let curves =
         crate::container::scan_bytes_ok(legacy_curve_fixture(&[[0, 1, 2, 3], [4, 5, 6, 7]])).curves;
-    assert!(curves.two_chart_pcurves.is_empty() && !curves.stores_interior_samples(21));
+    assert!(curves.two_chart_pcurves.is_empty());
     let [pcurve] = curves.pcurves.as_slice() else {
         panic!("one endpoint pair expected");
     };

@@ -4,6 +4,7 @@
 //! give the flag of a block whose inputs are references; the archive walk of
 //! the lane gives the flag of a block whose inputs are written in place.
 
+use crate::carchive::WalkedFields;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
@@ -20,8 +21,6 @@ pub(crate) enum Flag {
     Suppressed,
     Unread,
 }
-
-pub(crate) type WalkedFields = BTreeMap<u32, usize>;
 
 const LONG_STRING: u8 = 0xff;
 /// A class tag with bit 15 clear is a reference of two bytes; `ff 7f` opens a

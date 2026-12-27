@@ -76,7 +76,7 @@ pub(super) fn read(
     }
     let Some(path) = super::operand::PATH_CARRIERS
         .iter()
-        .find_map(|name| super::property(properties, name))
+        .find_map(|name| crate::native::property(properties, name))
         .filter(|property| super::singular_operand(properties, &property.name).is_some())
     else {
         return Ok(None);
@@ -118,7 +118,7 @@ pub(super) fn read(
         true
     };
     let transition_default = u64::from(kind == "Part::Sweep");
-    let transition = if super::property(properties, "Transition").is_some() {
+    let transition = if crate::native::property(properties, "Transition").is_some() {
         Some(
             match super::integer_property(ctx, properties, "Transition")?
                 .unwrap_or(transition_default)
@@ -133,7 +133,7 @@ pub(super) fn read(
         None
     };
     let orientation = if kind == "Part::Sweep" {
-        if super::property(properties, "Frenet").is_some() {
+        if crate::native::property(properties, "Frenet").is_some() {
             Some(
                 if required!(super::bool_selector(ctx, properties, "Frenet", true)?) {
                     ReadOrientation::Frenet
@@ -144,7 +144,7 @@ pub(super) fn read(
         } else {
             None
         }
-    } else if super::property(properties, "Mode").is_some() {
+    } else if crate::native::property(properties, "Mode").is_some() {
         Some(
             match super::integer_property(ctx, properties, "Mode")?.unwrap_or(0) {
                 0 => ReadOrientation::CorrectedFrenet,
@@ -183,7 +183,7 @@ pub(super) fn read(
             _ => return Ok(None),
         }
     };
-    let linearize = if !part_design && super::property(properties, "Linearize").is_some() {
+    let linearize = if !part_design && crate::native::property(properties, "Linearize").is_some() {
         Some(required!(super::bool_selector(
             ctx,
             properties,
@@ -197,7 +197,7 @@ pub(super) fn read(
     let boolean = solid.then(|| ReadBoolean::of(kind, links.starts()));
     let unused_sections =
         (part_design && transformation != ReadTransformation::MultiSection && sections.len() > 1)
-            .then(|| super::property(properties, super::operand::SECTION_CARRIERS[1]))
+            .then(|| crate::native::property(properties, super::operand::SECTION_CARRIERS[1]))
             .flatten()
             .map(|property| property.id.clone());
     Ok(Some(ReadPipe {

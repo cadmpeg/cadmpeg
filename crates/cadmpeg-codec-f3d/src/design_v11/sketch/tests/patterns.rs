@@ -118,9 +118,8 @@ fn a_circular_pattern_spans_its_angle_or_steps_onto_its_seed() {
         keys.iter()
             .zip(1..)
             .map(|(key, index)| SketchPatternInstance {
-                index: InstanceIndex(vec![index]),
                 entities: vec![eid(key)],
-                suppressed: None,
+                ..SketchPatternInstance::new(InstanceIndex(vec![index]))
             })
             .collect::<Vec<_>>()
     };
@@ -163,12 +162,12 @@ fn a_circular_pattern_spans_its_angle_or_steps_onto_its_seed() {
             pattern_of(&constraints, key),
             SketchPattern {
                 seeds: vec![eid("s0")],
-                layout: SketchPatternLayout::Circular {
+                instances: instances(copies),
+                ..SketchPattern::new(SketchPatternLayout::Circular {
                     center: Operand::Entity(eid("pc")),
                     spacing,
                     sides: None,
-                },
-                instances: instances(copies),
+                })
             }
         );
     }
@@ -264,43 +263,40 @@ fn a_rectangular_pattern_runs_against_a_negative_spacing_and_negates_its_distanc
         -30.0,
     );
     let instance = |index: [i32; 2], key: &str| SketchPatternInstance {
-        index: InstanceIndex(index.to_vec()),
         entities: vec![eid(key)],
-        suppressed: None,
+        ..SketchPatternInstance::new(InstanceIndex(index.to_vec()))
     };
     assert_eq!(
         pattern_of(&constraints, "grid"),
         SketchPattern {
             seeds: vec![eid("r00")],
-            layout: SketchPatternLayout::Linear {
-                directions: vec![
-                    SketchPatternAxis {
-                        direction: Some(PatternDirection::Angle(Dimension::Literal(
-                            Angle::new(std::f64::consts::PI).unwrap()
-                        ))),
-                        spacing: Spacing::Pitch {
-                            count: Some(Dimension::Literal(2)),
-                            pitch: Some(Dimension::Negated(bind("width"))),
-                        },
-                        sides: None,
-                    },
-                    SketchPatternAxis {
-                        direction: Some(PatternDirection::Angle(Dimension::Literal(
-                            Angle::new(std::f64::consts::FRAC_PI_2).unwrap()
-                        ))),
-                        spacing: Spacing::Pitch {
-                            count: Some(Dimension::Literal(2)),
-                            pitch: Some(Dimension::Literal(Length::new(4.0).unwrap())),
-                        },
-                        sides: None,
-                    },
-                ],
-            },
             instances: vec![
                 instance([0, 1], "r01"),
                 instance([1, 0], "r10"),
                 instance([1, 1], "r11"),
             ],
+            ..SketchPattern::new(SketchPatternLayout::Linear {
+                directions: vec![
+                    SketchPatternAxis {
+                        direction: Some(PatternDirection::Angle(Dimension::Literal(
+                            Angle::new(std::f64::consts::PI).unwrap()
+                        ))),
+                        ..SketchPatternAxis::new(Spacing::Pitch {
+                            count: Some(Dimension::Literal(2)),
+                            pitch: Some(Dimension::Negated(bind("width"))),
+                        })
+                    },
+                    SketchPatternAxis {
+                        direction: Some(PatternDirection::Angle(Dimension::Literal(
+                            Angle::new(std::f64::consts::FRAC_PI_2).unwrap()
+                        ))),
+                        ..SketchPatternAxis::new(Spacing::Pitch {
+                            count: Some(Dimension::Literal(2)),
+                            pitch: Some(Dimension::Literal(Length::new(4.0).unwrap())),
+                        })
+                    },
+                ],
+            })
         }
     );
     for code in [

@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum OffsetSide<V = Vector3> {
     /// Unit plane normal defining the positive offset side.
     PlaneNormal {
@@ -63,6 +64,7 @@ pub struct PlaneOffset<'a> {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CurveOffsetRange<R = f64> {
     /// Constant-distance offset over a retained source interval.
     Uniform {
@@ -128,6 +130,7 @@ impl CurveOffsetRange {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CurveOffsetLawBasis {
     /// Distance measured along the source curve from the offset interval start.
     ArcLength,
@@ -141,6 +144,8 @@ pub enum CurveOffsetLawBasis {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "u8", into = "u8")]
+#[derive(cadmpeg_derive::Identities)]
+#[identities(none)]
 pub struct CurveOffsetCoordinate(u8);
 
 one_zero_wrapper!(CurveOffsetCoordinate);
@@ -185,6 +190,7 @@ impl From<CurveOffsetCoordinate> for u8 {
 )]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::Identities)]
 pub enum CurveOffsetDistanceLaw<R = f64> {
     /// Linear interpolation between two distance controls.
     Linear {
