@@ -25,6 +25,8 @@ use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use std::collections::BTreeSet;
 
+const EPS_SPLINE_JOINT_ROUNDING: f64 = 1.0e-10;
+
 // resource-cap: MAX_SPLINE_SEGMENTS = 2
 const MAX_SPLINE_SEGMENTS: usize = 100_000;
 // resource-cap: MAX_SPLINE_SURFACE_POLES = 2
@@ -108,6 +110,17 @@ fn intervals_overlap(left: IntervalVector, right: IntervalVector) -> bool {
     left.into_iter()
         .zip(right)
         .all(|(left, right)| left.overlaps(right))
+}
+
+/// Whether the end of one piece and the start of the next are one point: the
+/// Global resolution does not tell them apart, or they differ only by the
+/// rounding of the power series that gives the end.
+fn pieces_meet(end: Point3, start: Point3, resolution: f64) -> bool {
+    let rounding = [end.x, end.y, end.z]
+        .into_iter()
+        .fold(1.0, |extent: f64, value| extent.max(value.abs()))
+        * EPS_SPLINE_JOINT_ROUNDING;
+    points_coincide(end, start, resolution) || end.distance(start) <= rounding
 }
 
 fn power_to_bezier(coefficients: [f64; 4], width: f64) -> [f64; 4] {
@@ -408,9 +421,9 @@ pub(super) fn project(
                 break;
             };
             // GE-03: IGES §2.2.4.3.19 supplies the positional comparison only.
-            if previous_terminal_point.is_some_and(|previous| {
-                !points_coincide(previous.get(), start_point.get(), resolution)
-            }) {
+            if previous_terminal_point
+                .is_some_and(|previous| !pieces_meet(previous.get(), start_point.get(), resolution))
+            {
                 continuous = false;
                 break;
             }
@@ -831,7 +844,7 @@ pub(super) fn project(
                         let v_index = v_patch * 3 + v_local;
                         let index = u_index * v_count + v_index;
                         if grid[index].is_some_and(|existing: FinitePoint3| {
-                            !points_coincide(
+                            !pieces_meet(
                                 existing.get(),
                                 point.get(),
                                 global.minimum_resolution_mm(),

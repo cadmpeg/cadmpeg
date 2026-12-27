@@ -163,3 +163,13 @@ pub(crate) fn general_note_form_admitted(form: i64) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// A Color Definition, which a color field can name.
+pub(crate) const fn color_definition_type(entity_type: i64, form: i64) -> bool {
+    matches!((entity_type, form), (314, 0))
+}
+
+/// A Line Font Definition, which a line font field can name.
+pub(crate) const fn line_font_definition_type(entity_type: i64, form: i64) -> bool {
+    matches!((entity_type, form), (304, 1 | 2))
+}

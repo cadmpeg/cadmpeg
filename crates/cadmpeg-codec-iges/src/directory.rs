@@ -645,14 +645,33 @@ pub(crate) fn parse(
 }
 
 // resource-cap: MAX_POINTER_SEQUENCE = 1
-pub(crate) const MAX_POINTER_SEQUENCE: i64 = 9_999_999;
+pub(crate) const MAX_POINTER_SEQUENCE: u32 = 9_999_999;
+
+/// The number of a Directory card that a field can state. A Directory Entry
+/// has two cards.
+pub(crate) fn card_sequence(value: i64) -> Option<u32> {
+    u32::try_from(value)
+        .ok()
+        .filter(|sequence| (1..=MAX_POINTER_SEQUENCE).contains(sequence))
+}
+
+/// The Directory sequence that a pointer field states, which is the odd number
+/// of the first card of an entry.
+pub(crate) fn stated_sequence(value: i64) -> Option<u32> {
+    card_sequence(value).filter(|sequence| sequence % 2 == 1)
+}
 
 /// The Directory sequence that a field states as its negative.
 pub(crate) fn negated_sequence(value: i64) -> Option<u32> {
-    let sequence = value.checked_neg()?;
-    (1..=MAX_POINTER_SEQUENCE)
-        .contains(&sequence)
-        .then(|| u32::try_from(sequence).ok())?
+    stated_sequence(value.checked_neg()?)
+}
+
+/// The Directory Entry that a pointer field states.
+pub(crate) fn stated_target<'a>(
+    value: i64,
+    entries: &BTreeMap<u32, &'a DirectoryEntry>,
+) -> Option<&'a DirectoryEntry> {
+    entries.get(&stated_sequence(value)?).copied()
 }
 
 /// The Directory Entry whose sequence a field states as its negative.

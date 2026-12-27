@@ -1391,9 +1391,7 @@ fn has_type_130_child(
         return false;
     };
     (0..child_count).any(|index| {
-        record
-            .integer(index + 2)
-            .and_then(|value| u32::try_from(value).ok())
+        super::pointer(record, index + 2)
             .and_then(|child_sequence| entries.get(&child_sequence).copied())
             .is_some_and(|child| {
                 child.entity_type == 130
@@ -1525,10 +1523,7 @@ fn project_with_type_130_policy(
         let mut child_sequences = Vec::new();
         let mut valid_child_pointers = true;
         for index in 0..child_count {
-            let Some(sequence) = record
-                .integer(index + 2)
-                .and_then(|value| u32::try_from(value).ok())
-            else {
+            let Some(sequence) = super::pointer(record, index + 2) else {
                 valid_child_pointers = false;
                 break;
             };

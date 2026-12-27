@@ -118,7 +118,7 @@ fn decode_uses_global_resolution_for_spline_position_continuity() {
         ("0.001", 1_000.000_999, true),
         ("0.001", 1_000.001_000_000_000_2, false),
         ("0", 1_000.0, true),
-        ("0", 1_000.000_000_000_000_1, false),
+        ("0", 1_000.000_01, false),
     ] {
         let terminal_x = second_start + 1000.0;
         let parameters = type_112_parameters(
@@ -434,7 +434,7 @@ fn spline_surface_patches_meet_within_the_global_resolution() {
         ("0.001", [0.0, 1.0, 0.0, 0.0], 1.000_5, true),
         ("0.001", [0.0, 1.0, 0.0, 0.0], 1.001_5, false),
         ("0", [1000.0, 1.0, 0.0, 0.0], 1001.0, true),
-        ("0", [1000.0, 1.0, 0.0, 0.0], 1_001.000_000_01, false),
+        ("0", [1000.0, 1.0, 0.0, 0.0], 1_001.000_01, false),
         // 0.1 + 0.2 + 0.3 rounds to the double after 0.6.
         ("0", [0.0, 0.1, 0.2, 0.3], 0.6, true),
     ] {

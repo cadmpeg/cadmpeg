@@ -13,6 +13,7 @@ use crate::directory::{
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, TokenValue, TrailingPointerAnalysis};
+use crate::profile::{color_definition_type, line_font_definition_type};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::graph::keyed_cycles;
 use cadmpeg_core::CodecError;
@@ -368,7 +369,7 @@ pub(super) fn project(
 
     for entry in directory
         .iter()
-        .filter(|entry| entry.entity_type == 304 && matches!(entry.form, 1 | 2))
+        .filter(|entry| line_font_definition_type(entry.entity_type, entry.form))
     {
         let Some(record) = records.get(&entry.sequence).copied() else {
             push_retained_presentation_loss(&mut losses, entry, "Parameter Data record is missing");
@@ -383,15 +384,12 @@ pub(super) fn project(
             continue;
         }
         let valid = if entry.form == 1 {
-            let template = record
-                .integer(2)
-                .and_then(|value| u32::try_from(value).ok());
+            let template = super::pointer(record, 2);
             matches!(record.integer(1), Some(0 | 1))
                 && template.is_some_and(|sequence| {
-                    sequence % 2 == 1
-                        && entries
-                            .get(&sequence)
-                            .is_some_and(|target| target.entity_type == 308 && target.form == 0)
+                    entries
+                        .get(&sequence)
+                        .is_some_and(|target| target.entity_type == 308 && target.form == 0)
                 })
                 && record
                     .number(3)
@@ -431,7 +429,7 @@ pub(super) fn project(
 
     for entry in directory
         .iter()
-        .filter(|entry| entry.entity_type == 314 && entry.form == 0)
+        .filter(|entry| color_definition_type(entry.entity_type, entry.form))
     {
         let Some(record) = records.get(&entry.sequence).copied() else {
             push_presentation_loss(
@@ -542,7 +540,7 @@ pub(super) fn project(
             std::cmp::Ordering::Greater => standard_color(value),
             std::cmp::Ordering::Less => {
                 let entry = negated_target(value, &entries)?;
-                if entry.entity_type != 314 || entry.form != 0 {
+                if !color_definition_type(entry.entity_type, entry.form) {
                     return None;
                 }
                 defined.get(&entry.sequence).copied()

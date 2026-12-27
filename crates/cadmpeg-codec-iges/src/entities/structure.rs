@@ -10,7 +10,8 @@ use super::geometry::{
 use super::trimming::winding::{closed_curve_winding, BoundaryWinding};
 use super::{existing_pointer, point_position};
 use crate::directory::{
-    negated_sequence, negated_text_font, DirectoryEntry, Hierarchy, Subordinate, UseFlag,
+    negated_sequence, negated_text_font, stated_sequence, stated_target, DirectoryEntry, Hierarchy,
+    Subordinate, UseFlag,
 };
 use crate::global::{GlobalTable, MatrixContext, ProjectedGlobal};
 use crate::parameter::attribute_table;
@@ -107,14 +108,8 @@ fn subfigure_definition_label_display_valid(
 ) -> bool {
     entry.label_display.is_none_or(|pointer| {
         pointer == 0
-            || u32::try_from(pointer)
-                .ok()
-                .filter(|sequence| sequence % 2 == 1)
-                .is_some_and(|sequence| {
-                    entries
-                        .get(&sequence)
-                        .is_some_and(|target| target.entity_type == 402 && target.form == 5)
-                })
+            || stated_target(pointer, entries)
+                .is_some_and(|target| target.entity_type == 402 && target.form == 5)
     })
 }
 
@@ -495,10 +490,7 @@ fn attribute_value_valid(
         | (1, Some(TokenValue::Integer(_)))
         | (3, Some(TokenValue::String(_))) => true,
         (2, Some(TokenValue::Integer(_) | TokenValue::Real(_))) => record.number(index).is_some(),
-        (4, Some(TokenValue::Integer(value))) => u32::try_from(*value)
-            .ok()
-            .filter(|sequence| sequence % 2 == 1)
-            .is_some_and(|sequence| entries.contains_key(&sequence)),
+        (4, Some(TokenValue::Integer(value))) => stated_target(*value, entries).is_some(),
         (6, Some(TokenValue::Integer(value))) => matches!(*value, 0..=1),
         _ => false,
     }
@@ -2100,7 +2092,7 @@ pub(crate) fn placement_affine(
     ctx: &DecodeContext<'_>,
 ) -> Result<(u32, Transform), PlacementAffineError> {
     let length_factor = matrices.length_factor_mm;
-    let definition = u32::try_from(record.integer(1).ok_or(())?).map_err(|_| ())?;
+    let definition = super::pointer(record, 1).ok_or(())?;
     let translation_component = |index| {
         record
             .number_or(index, 0.0)
@@ -2505,9 +2497,7 @@ pub(super) fn project(
                     let template_valid = entry.form != 2
                         || record.integer_or(value + 1, 0).is_some_and(|template| {
                             template == 0
-                                || u32::try_from(template)
-                                    .ok()
-                                    .and_then(|sequence| entries.get(&sequence))
+                                || stated_target(template, &entries)
                                     .is_some_and(|target| target.entity_type == 312)
                         });
                     template_valid && attribute_value_valid(record, value, data_type, &entries)
@@ -2703,12 +2693,7 @@ pub(super) fn project(
         let count = record.count(1).filter(|count| *count > 0);
         let member_sequences = count.and_then(|count| {
             (0..count)
-                .map(|index| {
-                    record
-                        .integer(2 + index)
-                        .and_then(|value| u32::try_from(value).ok())
-                        .filter(|sequence| sequence % 2 == 1 && entries.contains_key(sequence))
-                })
+                .map(|index| existing_pointer(record, 2 + index, &entries))
                 .collect::<Option<Vec<_>>>()
         });
         let Some(member_sequences) = member_sequences else {
@@ -3179,7 +3164,7 @@ pub(super) fn project(
         if let Some(target) = records
             .get(&entry.sequence)
             .and_then(|record| record.integer(1))
-            .and_then(|value| u32::try_from(value).ok())
+            .and_then(stated_sequence)
         {
             array_targets.insert(entry.sequence, target);
         }
@@ -3199,10 +3184,9 @@ pub(super) fn project(
             continue;
         };
         let target_valid = array_targets.get(&entry.sequence).is_some_and(|target| {
-            target % 2 == 1
-                && entries
-                    .get(target)
-                    .is_some_and(|base| array_base_type(base.entity_type, base.form))
+            entries
+                .get(target)
+                .is_some_and(|base| array_base_type(base.entity_type, base.form))
         });
         let cyclic = cyclic_arrays.contains(&entry.sequence);
         let transform_valid =
@@ -3274,11 +3258,8 @@ pub(super) fn project(
         let optional_pointer_valid = |index: usize, entity_type: Option<i64>| {
             record.integer_or(index, 0).is_some_and(|value| {
                 value == 0
-                    || u32::try_from(value).ok().is_some_and(|sequence| {
-                        sequence % 2 == 1
-                            && entries.get(&sequence).is_some_and(|target| {
-                                entity_type.is_none_or(|expected| target.entity_type == expected)
-                            })
+                    || stated_target(value, &entries).is_some_and(|target| {
+                        entity_type.is_none_or(|expected| target.entity_type == expected)
                     })
             })
         };
@@ -3302,12 +3283,8 @@ pub(super) fn project(
             .is_some_and(|value| matches!(value, 0..=1));
         let owner_valid = record.integer_or(14, 0).is_some_and(|value| {
             value == 0
-                || u32::try_from(value).ok().is_some_and(|sequence| {
-                    sequence % 2 == 1
-                        && entries
-                            .get(&sequence)
-                            .is_some_and(|target| matches!(target.entity_type, 320 | 420))
-                })
+                || stated_target(value, &entries)
+                    .is_some_and(|target| matches!(target.entity_type, 320 | 420))
         });
         let transform_valid =
             subfigure_definition_transform_valid(entry, &entries, &records, global, ctx)?;
@@ -3350,10 +3327,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let target = record.integer(1).and_then(|value| {
-            let sequence = u32::try_from(value).ok()?;
-            (sequence % 2 == 1).then_some(sequence)
-        });
+        let target = super::pointer(record, 1);
         if let Some(target) = target {
             solid_instances.insert(entry.sequence, target);
         } else {
@@ -3411,14 +3385,12 @@ pub(super) fn project(
         let mut items_valid = true;
         for index in 0..count {
             let Some(item) = (|| {
-                let item = record.integer(2 + index).and_then(|value| {
-                    let sequence = u32::try_from(value).ok()?;
-                    (sequence % 2 == 1).then_some(sequence)
-                })?;
-                let transformation = record
-                    .integer(2 + count + index)
-                    .and_then(|value| u32::try_from(value).ok())?;
-                (transformation == 0 || transformation % 2 == 1).then_some((item, transformation))
+                let item = super::pointer(record, 2 + index)?;
+                let transformation = match record.integer(2 + count + index)? {
+                    0 => 0,
+                    value => stated_sequence(value)?,
+                };
+                Some((item, transformation))
             })() else {
                 items_valid = false;
                 break;

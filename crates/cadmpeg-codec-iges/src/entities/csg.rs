@@ -435,8 +435,7 @@ pub(super) fn project(
             let term = (|| {
                 let value = record.integer(2 + index)?;
                 if value < 0 {
-                    let sequence = negated_sequence(value)?;
-                    (sequence % 2 == 1).then_some(BooleanTerm::Operand(sequence))
+                    negated_sequence(value).map(BooleanTerm::Operand)
                 } else if matches!(value, 1..=3) {
                     Some(BooleanTerm::Operation)
                 } else {

@@ -17,7 +17,7 @@ use super::nurbs_controls::{bezier_blends, bezier_span_count, MAX_BEZIER_BLENDS}
 use cadmpeg_ir::unknown::part::Cause;
 
 use super::spline_extension::extended_surface;
-use crate::directory::DirectoryEntry;
+use crate::directory::{stated_sequence, DirectoryEntry};
 use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
 use crate::ids::Word;
 use crate::loss::IgesLossCode;
@@ -328,48 +328,22 @@ fn interval_certified_linear_bezier(
         return false;
     }
 
-    let Some(k) = record.count(1) else {
-        return false;
-    };
-    let Some(source_degree) = record
-        .integer(2)
-        .and_then(|value| usize::try_from(value).ok())
+    let Some(layout) = SplineLayout::<1>::declared(record)
+        .filter(|layout| layout.degrees == [degree] && layout.pole_counts == [control_count])
     else {
-        return false;
-    };
-    if source_degree != degree || k.checked_add(1) != Some(control_count) {
-        return false;
-    }
-    let Some(knot_count) = control_count
-        .checked_add(degree)
-        .and_then(|count| count.checked_add(1))
-    else {
-        return false;
-    };
-    let Some(weight_start) = 7usize.checked_add(knot_count) else {
-        return false;
-    };
-    let Some(pole_start) = weight_start.checked_add(control_count) else {
         return false;
     };
     let precision = global.real_precision();
     let mut coordinate_values = [Vec::new(), Vec::new(), Vec::new()];
     let mut coordinate_uncertainties = [Vec::new(), Vec::new(), Vec::new()];
-    for control_index in 0..control_count {
-        for coordinate in 0..3 {
-            let Some(index) = pole_start
-                .checked_add(control_index * 3)
-                .and_then(|index| index.checked_add(coordinate))
-            else {
-                return false;
-            };
-            let Some(value) = record.number(index) else {
-                return false;
-            };
-            let uncertainty = record.number_uncertainty(index, value, precision);
-            coordinate_values[coordinate].push(value);
-            coordinate_uncertainties[coordinate].push(uncertainty);
-        }
+    for (offset, index) in layout.poles.enumerate() {
+        let Some(value) = record.number(index) else {
+            return false;
+        };
+        let coordinate = offset % 3;
+        coordinate_values[coordinate].push(value);
+        coordinate_uncertainties[coordinate]
+            .push(record.number_uncertainty(index, value, precision));
     }
     coordinate_values
         .into_iter()
@@ -1913,9 +1887,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let boundary_pointer = u32::try_from(boundary)
-            .ok()
-            .filter(|sequence| sequence % 2 == 1);
+        let boundary_pointer = stated_sequence(boundary);
         let boundary_sequence = boundary_pointer.filter(|sequence| entries.contains_key(sequence));
         if (entry.form == 0 && boundary != 0) || (entry.form != 0 && boundary_sequence.is_none()) {
             super::push_geometry_loss_needing(&mut losses, entry, boundary_pointer.filter(|_| entry.form != 0), Cause::Unreadable, format_args!("plane form and boundary pointer are inconsistent or the boundary target is missing"));
@@ -2039,10 +2011,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(first_sequence) = record
-            .integer(1)
-            .and_then(|value| u32::try_from(value).ok())
-        else {
+        let Some(first_sequence) = super::pointer(record, 1) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -2051,10 +2020,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(second_sequence) = record
-            .integer(2)
-            .and_then(|value| u32::try_from(value).ok())
-        else {
+        let Some(second_sequence) = super::pointer(record, 2) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -2248,10 +2214,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(directrix_sequence) = record
-            .integer(1)
-            .and_then(|value| u32::try_from(value).ok())
-        else {
+        let Some(directrix_sequence) = super::pointer(record, 1) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -2588,10 +2551,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(axis_sequence) = record
-            .integer(1)
-            .and_then(|value| u32::try_from(value).ok())
-        else {
+        let Some(axis_sequence) = super::pointer(record, 1) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -2600,10 +2560,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let Some(generatrix_sequence) = record
-            .integer(2)
-            .and_then(|value| u32::try_from(value).ok())
-        else {
+        let Some(generatrix_sequence) = super::pointer(record, 2) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
@@ -3010,10 +2967,7 @@ pub(super) fn project(
                 );
                 continue;
             };
-            let Some(support_sequence) = record
-                .integer(5)
-                .and_then(|value| u32::try_from(value).ok())
-            else {
+            let Some(support_sequence) = super::pointer(record, 5) else {
                 super::push_geometry_loss(
                     &mut losses,
                     entry,

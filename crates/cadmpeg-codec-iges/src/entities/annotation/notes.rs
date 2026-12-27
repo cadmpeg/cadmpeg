@@ -85,11 +85,7 @@ fn note_owners(
         let Some(record) = records.get(&entry.sequence) else {
             continue;
         };
-        let pointer = |index: usize| {
-            record
-                .integer(index)
-                .and_then(|value| u32::try_from(value).ok())
-        };
+        let pointer = |index: usize| super::super::pointer(record, index);
         let annotation = super::classify(entry.entity_type, entry.form).is_some();
         let named: Vec<u32> = match entry.entity_type {
             202 | 204 | 206 | 210 | 216 | 218 | 220 | 222 | 228 if annotation => {

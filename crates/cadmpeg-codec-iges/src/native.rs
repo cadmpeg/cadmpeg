@@ -9,7 +9,7 @@ use crate::card::{CardScan, ScannedLine, Section};
 use crate::depth::delivers_native_arenas;
 use crate::parameter::attribute_table::{self, UnstatableAttributeTable};
 
-use crate::directory::{DirectoryEntry, SourceStatus};
+use crate::directory::{stated_sequence, DirectoryEntry, SourceStatus};
 use crate::entities::geometry::{entry_transform, BoundaryEndpoint, BoundaryVertexDerivation};
 use crate::entities::properties::{attached_properties, attached_property, PropertyRead};
 use crate::entities::structure::{
@@ -26,8 +26,8 @@ use crate::parameter::{
     TextNodeLayout, Token, TokenValue, TrailingPointerAnalysis, TrailingPointers,
 };
 use crate::profile::{
-    assembly_item_type, boolean_operand_type, dimension_type, group_type, primitive_solid_type,
-    solid_instance_target_type,
+    assembly_item_type, boolean_operand_type, color_definition_type, dimension_type, group_type,
+    line_font_definition_type, primitive_solid_type, solid_instance_target_type,
 };
 use annotations::subordinate_annotation;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
@@ -2204,8 +2204,8 @@ pub(crate) fn store(
         for index in 0..count {
             if let Some(sequence) = record
                 .and_then(|record| record.integer(2 + index))
-                .and_then(|value| u32::try_from(value).ok())
-                .filter(|sequence| sequence % 2 == 1 && entries.contains_key(sequence))
+                .and_then(stated_sequence)
+                .filter(|sequence| entries.contains_key(sequence))
             {
                 required_back_pointer_members.insert(sequence);
             }
@@ -2461,7 +2461,7 @@ pub(crate) fn store(
     let colors = collect_native_items(
         directory
             .iter()
-            .filter(|entry| entry.entity_type == 314 && entry.form == 0),
+            .filter(|entry| color_definition_type(entry.entity_type, entry.form)),
         |entry| {
             let parameters = by_directory.get(&entry.sequence).copied();
             Ok(NativeColorDefinition {
@@ -2519,7 +2519,7 @@ pub(crate) fn store(
     let line_fonts = collect_native_items(
         directory
             .iter()
-            .filter(|entry| entry.entity_type == 304 && matches!(entry.form, 1 | 2)),
+            .filter(|entry| line_font_definition_type(entry.entity_type, entry.form)),
         |entry| {
             let parameters = by_directory.get(&entry.sequence).copied();
             Ok(if entry.form == 1 {
@@ -5073,8 +5073,8 @@ pub(crate) fn store(
         for index in 0..count {
             let member = record
                 .integer(4 + index)
-                .and_then(|value| u32::try_from(value).ok())
-                .filter(|sequence| sequence % 2 == 1 && entries.contains_key(sequence));
+                .and_then(stated_sequence)
+                .filter(|sequence| entries.contains_key(sequence));
             match member {
                 Some(member) => {
                     members.push(member);
@@ -5126,7 +5126,7 @@ pub(crate) fn store(
         .filter(|entry| matches!(entry.entity_type, 408 | 420) && entry.form == 0)
         .filter_map(|entry| {
             let definition = by_directory.get(&entry.sequence)?.integer(1)?;
-            let definition = occurrence_definitions.get(&u32::try_from(definition).ok()?)?;
+            let definition = occurrence_definitions.get(&stated_sequence(definition)?)?;
             Some((entry.sequence, definition.members.iter().copied()))
         });
     let mut cyclic_sequences = keyed_cycles(nested).sets.concat();

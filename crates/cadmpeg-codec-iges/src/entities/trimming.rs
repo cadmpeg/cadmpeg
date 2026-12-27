@@ -811,8 +811,7 @@ fn source_curve_control_intervals(
                 for offset in 0..child_count {
                     let Some(child_sequence) = offset
                         .checked_add(2)
-                        .and_then(|index| record.integer(index))
-                        .and_then(|value| u32::try_from(value).ok())
+                        .and_then(|index| pointer(record, index))
                     else {
                         return Ok(None);
                     };
@@ -2446,8 +2445,7 @@ fn type102_child_curve_ids(
     for offset in 0..count {
         let child_sequence = offset
             .checked_add(2)
-            .and_then(|index| record.integer(index))
-            .and_then(|value| u32::try_from(value).ok())?;
+            .and_then(|index| pointer(record, index))?;
         let child_id = crate::ids::curve(&crate::ids::Stem::directory(child_sequence));
         carrier_index.curves(child_id.as_str(), cadmpeg_ir::index::StandardIndex)?;
         children.push(child_id);
@@ -4201,13 +4199,7 @@ pub(super) fn project(
             );
             continue;
         };
-        let pcurve = match record.integer(3) {
-            Some(0) => None,
-            Some(value) => u32::try_from(value)
-                .ok()
-                .filter(|sequence| sequence % 2 == 1),
-            None => None,
-        };
+        let pcurve = pointer(record, 3);
         if record
             .integer(3)
             .is_none_or(|value| value != 0 && pcurve.is_none())
@@ -4221,13 +4213,7 @@ pub(super) fn project(
             continue;
         }
         let raw_model_curve = record.integer(4);
-        let model_curve = match raw_model_curve {
-            Some(0) => None,
-            Some(value) => u32::try_from(value)
-                .ok()
-                .filter(|sequence| sequence % 2 == 1),
-            None => None,
-        };
+        let model_curve = pointer(record, 4);
         if raw_model_curve.is_none_or(|value| value != 0 && model_curve.is_none()) {
             super::push_geometry_loss(
                 &mut losses,

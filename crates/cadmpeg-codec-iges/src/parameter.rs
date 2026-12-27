@@ -8,7 +8,9 @@ use crate::card::{
     FramingDefect, FramingRecoveries, PhysicalLine, Section,
 };
 
-use crate::directory::{negated_sequence, DirectoryEntry, QuarantinedDirectoryRecord, SeqIndex};
+use crate::directory::{
+    negated_sequence, stated_sequence, DirectoryEntry, QuarantinedDirectoryRecord, SeqIndex,
+};
 use crate::global::{GlobalTable, NumericLimits, RealPrecision, ResolvedGlobal};
 use crate::loss::IgesLossCode;
 use crate::profile::general_note_form_admitted;
@@ -789,8 +791,7 @@ fn analyze_trailing_pointer_groups_from_end(
         for index in 0..record.tokens.len() {
             let kind = record
                 .raw_integer(index)
-                .and_then(|value| u32::try_from(value).ok())
-                .filter(|sequence| sequence % 2 == 1)
+                .and_then(stated_sequence)
                 .and_then(|sequence| directory.entry(sequence))
                 .map(|entry| entry.entity_type);
             invalid[0] += usize::from(!matches!(kind, Some(212 | 312 | 402)));
@@ -2049,14 +2050,11 @@ fn groups_for_candidate(
         let mut pointers = Vec::new();
         for token_index in range {
             let raw_pointer = record.raw_integer(token_index)?;
-            let resolved = u32::try_from(raw_pointer)
-                .ok()
-                .filter(|sequence| sequence % 2 == 1)
-                .filter(|sequence| {
-                    directory
-                        .entry(*sequence)
-                        .is_some_and(|entry| admitted(entry.entity_type))
-                });
+            let resolved = stated_sequence(raw_pointer).filter(|sequence| {
+                directory
+                    .entry(*sequence)
+                    .is_some_and(|entry| admitted(entry.entity_type))
+            });
             pointers.push(TrailingPointer {
                 token_index,
                 raw_pointer,

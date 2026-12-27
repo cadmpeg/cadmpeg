@@ -9,8 +9,9 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use super::{
     build, cyclic_transform_nodes, ParameterResolver, Pointer, ReferenceEdge, ReferenceKind,
-    Resolution, MAX_POINTER_SEQUENCE,
+    Resolution,
 };
+use crate::directory::MAX_POINTER_SEQUENCE;
 use crate::loss::IgesLossCode;
 use crate::test_support::directory_target;
 use crate::test_support::test_cards::{
@@ -20,7 +21,7 @@ use crate::IgesCodec;
 
 #[test]
 fn parameter_pointers_enforce_the_seven_digit_sequence_limit() {
-    let maximum = u32::try_from(MAX_POINTER_SEQUENCE).unwrap();
+    let maximum = MAX_POINTER_SEQUENCE;
     let directory = [directory_target(maximum, 116)];
     let resolver = ParameterResolver::new(&directory);
 
@@ -85,7 +86,7 @@ fn parameter_pointers_enforce_the_seven_digit_sequence_limit() {
 
 #[test]
 fn directory_pointers_enforce_the_seven_digit_sequence_limit() {
-    let maximum = u32::try_from(MAX_POINTER_SEQUENCE).unwrap();
+    let maximum = MAX_POINTER_SEQUENCE;
     let mut source = directory_target(1, 116);
     source.transform = i64::from(maximum);
     let graph = build(&[source, directory_target(maximum, 124)]);

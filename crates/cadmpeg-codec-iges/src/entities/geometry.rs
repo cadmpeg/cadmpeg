@@ -4,7 +4,7 @@
 use super::curve_conversion::angularly_equal;
 use super::free_edge::{FreeEdge, FreeSpan};
 use super::spline_extension::extended_curve;
-use crate::directory::{DirectoryEntry, Subordinate, UseFlag};
+use crate::directory::{stated_sequence, stated_target, DirectoryEntry, Subordinate, UseFlag};
 use crate::global::{GlobalTable, MatrixContext, ProjectedGlobal, RealPrecision};
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, SplineLayout, TrailingPointers};
@@ -349,15 +349,11 @@ fn point_display_symbol_valid(
     match record.value(4) {
         None | Some(crate::parameter::TokenValue::Omitted) => true,
         Some(crate::parameter::TokenValue::Integer(0)) => true,
-        Some(crate::parameter::TokenValue::Integer(sequence)) => {
-            u32::try_from(*sequence).ok().is_some_and(|sequence| {
-                sequence % 2 == 1
-                    && entries.get(&sequence).is_some_and(|target| {
-                        target.form == 0
-                            && point_display_symbol_type_allowed(target.entity_type, global_table)
-                    })
-            })
-        }
+        Some(crate::parameter::TokenValue::Integer(sequence)) => stated_target(*sequence, entries)
+            .is_some_and(|target| {
+                target.form == 0
+                    && point_display_symbol_type_allowed(target.entity_type, global_table)
+            }),
         Some(
             crate::parameter::TokenValue::Real(_)
             | crate::parameter::TokenValue::String(_)
@@ -477,10 +473,7 @@ fn curve_ends(
         (102, 0) => {
             let count = parameter_index(record, 1).filter(|count| *count > 0)?;
             let mut member = |index: usize| {
-                let pointer = u32::try_from(record.integer(index)?).ok()?;
-                if pointer % 2 != 1 {
-                    return None;
-                }
+                let pointer = super::pointer(record, index)?;
                 let key = (pointer, depth + 1);
                 if let Some(ends) = members.get(&key) {
                     return *ends;
@@ -509,11 +502,7 @@ fn flash_form0_target_valid(
     length_factor_mm: f64,
     minimum_resolution_mm: f64,
 ) -> bool {
-    let Some(sequence) = record
-        .integer(6)
-        .and_then(|pointer| u32::try_from(pointer).ok())
-        .filter(|pointer| pointer % 2 == 1)
-    else {
+    let Some(sequence) = super::pointer(record, 6) else {
         return false;
     };
     let Some(target) = entries.get(&sequence) else {
@@ -1201,12 +1190,9 @@ pub(crate) fn resolve_transform(
     if sequence == 0 {
         return Ok(Transform::identity());
     }
-    let sequence = u32::try_from(sequence).map_err(|_| {
-        TransformFailure::Literal("transformation pointer is not a positive sequence")
-    })?;
-    if sequence % 2 == 0 {
-        return Err("transformation pointer names an even Directory sequence".into());
-    }
+    let sequence = stated_sequence(sequence).ok_or(TransformFailure::Literal(
+        "transformation pointer is not a positive, odd Directory sequence",
+    ))?;
     let _nested = ctx.enter_nested("iges_transform_chain")?;
     let depth_limit = usize::try_from(ctx.policy().limits.max_recursion_depth)
         .ok()
@@ -1406,12 +1392,6 @@ pub(crate) struct Projection {
     pub(crate) notes: Vec<super::annotation::notes::PendingNote>,
 }
 
-fn positive_sequence(value: i64) -> Option<u32> {
-    u32::try_from(value)
-        .ok()
-        .filter(|sequence| sequence % 2 == 1)
-}
-
 fn consumed_support_sequences(
     directory: &[DirectoryEntry],
     records: &BTreeMap<u32, &ParameterRecord>,
@@ -1419,7 +1399,7 @@ fn consumed_support_sequences(
     let entries = crate::directory::by_sequence(directory);
     let mut transform_sequences = BTreeSet::new();
     for entry in directory {
-        if let Some(sequence) = positive_sequence(entry.transform).filter(|sequence| {
+        if let Some(sequence) = stated_sequence(entry.transform).filter(|sequence| {
             entries
                 .get(sequence)
                 .is_some_and(|target| target.entity_type == 124)
@@ -1440,7 +1420,7 @@ fn consumed_support_sequences(
         for index in 0..count.min(record.parameter_end()) {
             if let Some(sequence) = record
                 .integer(2 + count + index)
-                .and_then(positive_sequence)
+                .and_then(stated_sequence)
                 .filter(|sequence| {
                     entries
                         .get(sequence)
@@ -1471,7 +1451,7 @@ fn consumed_support_sequences(
             if let Some(sequence) =
                 record
                     .integer(*index)
-                    .and_then(positive_sequence)
+                    .and_then(stated_sequence)
                     .filter(|sequence| {
                         entries
                             .get(sequence)
@@ -1491,7 +1471,7 @@ fn consumed_support_sequences(
         let Some(entry) = entries.get(&sequence).copied() else {
             continue;
         };
-        if let Some(parent) = positive_sequence(entry.transform).filter(|parent| {
+        if let Some(parent) = stated_sequence(entry.transform).filter(|parent| {
             entries
                 .get(parent)
                 .is_some_and(|target| target.entity_type == 124)
@@ -2375,8 +2355,7 @@ pub(crate) fn project_geometry(
     }) {
         if let Some(sequence) = records
             .get(&entry.sequence)
-            .and_then(|record| record.integer(1))
-            .and_then(|value| u32::try_from(value).ok())
+            .and_then(|record| super::pointer(record, 1))
         {
             analytic_surface_locations.insert(sequence);
         }

@@ -6,7 +6,7 @@ use expectation::{ExpectationLabel, ReferenceExpectation};
 
 use crate::card::{CardScan, Section};
 
-use crate::directory::{negated_sequence, DirectoryEntry, SeqIndex, MAX_POINTER_SEQUENCE};
+use crate::directory::{card_sequence, DirectoryEntry, SeqIndex};
 use crate::loss::IgesLossCode;
 use crate::parameter::ParameterRecord;
 use cadmpeg_core::graph::keyed_cycles;
@@ -189,10 +189,8 @@ impl Pointer {
 
     fn sequence(self) -> Option<u32> {
         match self {
-            Self::Sequence(value) => (1..=MAX_POINTER_SEQUENCE)
-                .contains(&value)
-                .then(|| u32::try_from(value).ok())?,
-            Self::Negated(value) => negated_sequence(value),
+            Self::Sequence(value) => card_sequence(value),
+            Self::Negated(value) => card_sequence(value.checked_neg()?),
         }
     }
 

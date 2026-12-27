@@ -7,10 +7,11 @@ use super::properties::{
 };
 use super::structure::has_association_back_pointer;
 
-use crate::directory::{negated_target, DirectoryEntry, Subordinate, UseFlag};
+use crate::directory::{negated_target, stated_target, DirectoryEntry, Subordinate, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal};
 use crate::loss::IgesLossCode;
 use crate::parameter::{ParameterRecord, TrailingPointerAnalysis};
+use crate::profile::{color_definition_type, line_font_definition_type};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
@@ -234,9 +235,7 @@ pub(super) fn project(
         let views_valid = view_count.is_some_and(|count| {
             (0..count).all(|index| {
                 let start = 2 + index * width;
-                record
-                    .integer(start)
-                    .and_then(|value| u32::try_from(value).ok())
+                super::pointer(record, start)
                     .and_then(|sequence| entries.get(&sequence).copied())
                     .is_some_and(|view| {
                         view.entity_type == 410 && view.status.is_logically_dependent()
@@ -253,9 +252,7 @@ pub(super) fn project(
         let annotation_count = record.count(annotation_count_index);
         let annotations_valid = annotation_count.is_some_and(|count| {
             (0..count).all(|index| {
-                record
-                    .integer(annotation_count_index + 1 + index)
-                    .and_then(|value| u32::try_from(value).ok())
+                super::pointer(record, annotation_count_index + 1 + index)
                     .and_then(|sequence| entries.get(&sequence).copied())
                     .is_some_and(|annotation| {
                         annotation.status.use_flag(global.global_table())
@@ -312,11 +309,8 @@ pub(super) fn project(
             let transform_valid = if entry.transform == 0 {
                 true
             } else {
-                let target_valid = u32::try_from(entry.transform).ok().is_some_and(|sequence| {
-                    entries
-                        .get(&sequence)
-                        .is_some_and(|target| target.entity_type == 124 && target.form == 0)
-                });
+                let target_valid = stated_target(entry.transform, &entries)
+                    .is_some_and(|target| target.entity_type == 124 && target.form == 0);
                 if target_valid {
                     match entry_transform(entry, &entries, &records, global.matrix_context(), ctx) {
                         Ok(transform) => {
@@ -335,17 +329,15 @@ pub(super) fn project(
             let clipping_valid = (3..=8).all(|index| {
                 record.integer_or(index, 0).is_some_and(|value| {
                     value == 0
-                        || u32::try_from(value).ok().is_some_and(|sequence| {
-                            entries.get(&sequence).is_some_and(|target| {
-                                match clipping_plane_validity(target, global.global_table()) {
-                                    DirectoryMetadataValidity::Canonical => true,
-                                    DirectoryMetadataValidity::Noncanonical => {
-                                        noncanonical_clipping_planes.push(sequence);
-                                        true
-                                    }
-                                    DirectoryMetadataValidity::Invalid => false,
+                        || stated_target(value, &entries).is_some_and(|target| {
+                            match clipping_plane_validity(target, global.global_table()) {
+                                DirectoryMetadataValidity::Canonical => true,
+                                DirectoryMetadataValidity::Noncanonical => {
+                                    noncanonical_clipping_planes.push(target.sequence);
+                                    true
                                 }
-                            })
+                                DirectoryMetadataValidity::Invalid => false,
+                            }
                         })
                 })
             });
@@ -433,14 +425,11 @@ pub(super) fn project(
             let mut valid = true;
             for index in 0..count {
                 let start = 2 + index * 6;
-                let view = record
-                    .integer(start)
-                    .and_then(|value| u32::try_from(value).ok())
-                    .filter(|sequence| {
-                        entries
-                            .get(sequence)
-                            .is_some_and(|target| target.entity_type == 410)
-                    });
+                let view = super::pointer(record, start).filter(|sequence| {
+                    entries
+                        .get(sequence)
+                        .is_some_and(|target| target.entity_type == 410)
+                });
                 if view != last_view {
                     if let Some(previous) = last_view {
                         closed_views.insert(previous);
@@ -459,8 +448,9 @@ pub(super) fn project(
                     None | Some(crate::parameter::TokenValue::Omitted) => true,
                     _ => record.integer(start + 3).is_some_and(|value| {
                         standard_color_valid(value)
-                            || negated_target(value, &entries)
-                                .is_some_and(|target| target.entity_type == 314)
+                            || negated_target(value, &entries).is_some_and(|target| {
+                                color_definition_type(target.entity_type, target.form)
+                            })
                     }),
                 };
                 let font_valid = match record.value(start + 4) {
@@ -468,8 +458,9 @@ pub(super) fn project(
                     _ => record.integer(start + 4).is_some_and(|value| {
                         value == 0
                             || standard_line_font_valid(value)
-                            || negated_target(value, &entries)
-                                .is_some_and(|target| target.entity_type == 304)
+                            || negated_target(value, &entries).is_some_and(|target| {
+                                line_font_definition_type(target.entity_type, target.form)
+                            })
                     }),
                 };
                 let weight_valid = match record.value(start + 5) {
@@ -523,9 +514,7 @@ pub(super) fn project(
         let views_valid = view_count.is_some_and(|count| {
             (0..count).all(|index| {
                 let start = 3 + index * block_width;
-                record
-                    .integer(start)
-                    .and_then(|value| u32::try_from(value).ok())
+                super::pointer(record, start)
                     .and_then(|sequence| entries.get(&sequence).copied())
                     .is_some_and(|view| {
                         view.entity_type == 410
@@ -545,10 +534,8 @@ pub(super) fn project(
                         line_font.is_some_and(|value| value == 0 || standard_line_font_valid(value))
                             && definition.is_some_and(|value| {
                                 if line_font == Some(0) {
-                                    u32::try_from(value).ok().is_some_and(|sequence| {
-                                        entries
-                                            .get(&sequence)
-                                            .is_some_and(|target| target.entity_type == 304)
+                                    stated_target(value, &entries).is_some_and(|target| {
+                                        line_font_definition_type(target.entity_type, target.form)
                                     })
                                 } else {
                                     value == 0
@@ -556,8 +543,9 @@ pub(super) fn project(
                             })
                             && color.is_some_and(|value| {
                                 standard_color_valid(value)
-                                    || negated_target(value, &entries)
-                                        .is_some_and(|target| target.entity_type == 314)
+                                    || negated_target(value, &entries).is_some_and(|target| {
+                                        color_definition_type(target.entity_type, target.form)
+                                    })
                             })
                             && weight.is_some_and(|value| value >= 0)
                     })
@@ -565,10 +553,7 @@ pub(super) fn project(
         });
         let entities_valid = view_count.zip(entity_count).is_some_and(|(views, count)| {
             (0..count).all(|index| {
-                record
-                    .integer(3 + views * block_width + index)
-                    .and_then(|value| u32::try_from(value).ok())
-                    .filter(|sequence| sequence % 2 == 1)
+                super::pointer(record, 3 + views * block_width + index)
                     .is_some_and(|sequence| entries.contains_key(&sequence))
             })
         });
@@ -733,10 +718,7 @@ fn view_units(
         };
         let width = if entry.form == 0 { 3 } else { 4 };
         for index in 0..record.count(1).unwrap_or_default() {
-            if let Some(view) = record
-                .integer(2 + index * width)
-                .and_then(|value| u32::try_from(value).ok())
-            {
+            if let Some(view) = super::pointer(record, 2 + index * width) {
                 placing.entry(view).or_default().push(unit);
             }
         }
@@ -1007,10 +989,7 @@ fn project_sheets(
         let mut items = Vec::with_capacity(view_count);
         for index in 0..view_count {
             let start = 2 + index * width;
-            let Some(sequence) = record
-                .integer(start)
-                .and_then(|value| u32::try_from(value).ok())
-            else {
+            let Some(sequence) = super::pointer(record, start) else {
                 continue;
             };
             let Some(view) = views.get(&sequence) else {
