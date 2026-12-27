@@ -388,11 +388,13 @@ fn encoded_shader_color_is_scaled_in_linear_light() {
 
 #[test]
 fn joined_loss_notes_limit_the_listed_names() {
+    use std::fmt::Write;
     let mut source = String::from("#usda 1.0\n");
     for i in 0..100 {
-        source.push_str(&format!(
-            "def Xform \"P{i:03}\" {{\n    double3 xformOp:translate.timeSamples = {{ 0: ({i}, 0, 0) }}\n    uniform token[] xformOpOrder = [\"xformOp:translate\"]\n}}\n"
-        ));
+        let _ = writeln!(
+            source,
+            "def Xform \"P{i:03}\" {{\n    double3 xformOp:translate.timeSamples = {{ 0: ({i}, 0, 0) }}\n    uniform token[] xformOpOrder = [\"xformOp:translate\"]\n}}"
+        );
     }
     let result = decode(&source);
     let loss = result

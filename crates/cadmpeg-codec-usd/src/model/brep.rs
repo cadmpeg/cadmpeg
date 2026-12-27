@@ -779,7 +779,13 @@ pub(super) struct CachedBrep {
     issues: Option<crate::schema::Issues>,
 }
 
-fn read_cached_brep(prim: &crate::stage::Prim<'_>) -> CachedBrep {
+fn decode_brep(
+    prim: &crate::stage::Prim<'_>,
+) -> (
+    Result<crate::brep::solid::Decoded, crate::brep::solid::Fault>,
+    usize,
+    crate::schema::Issues,
+) {
     let mut issues = crate::schema::Issues::default();
     let (decoded, breps) = match crate::brep::solid::read(prim, &mut issues) {
         Ok(packed) => (
@@ -788,6 +794,11 @@ fn read_cached_brep(prim: &crate::stage::Prim<'_>) -> CachedBrep {
         ),
         Err(fault) => (Err(fault), 1),
     };
+    (decoded, breps, issues)
+}
+
+fn cache_brep(prim: &crate::stage::Prim<'_>) -> CachedBrep {
+    let (decoded, breps, issues) = decode_brep(prim);
     let has_breps = decoded
         .as_ref()
         .is_ok_and(|decoded| !decoded.breps.is_empty());
@@ -811,7 +822,7 @@ fn has_breps(cache: &mut BTreeMap<String, CachedBrep>, prim: &crate::stage::Prim
     if let Some(cached) = cache.get(&prim.path) {
         return cached.has_breps;
     }
-    let cached = read_cached_brep(prim);
+    let cached = cache_brep(prim);
     let has_breps = cached.has_breps;
     cache.insert(prim.path.clone(), cached);
     has_breps
@@ -876,22 +887,34 @@ impl super::Builder<'_, '_, '_, '_> {
         folded: bool,
     ) -> Result<Vec<cadmpeg_ir::ids::BodyId>, cadmpeg_core::CodecError> {
         let since = self.issues.malformed.len();
-        let entry = self
-            .breps
-            .entry(prim.path.clone())
-            .or_insert_with(|| read_cached_brep(prim));
-        let (decoded, breps) = match entry.decoded.take() {
-            Some(decoded) => {
-                merge_issues(&mut self.issues, entry.issues.take());
-                (decoded, entry.breps)
-            }
+        let (decoded, breps) = match self.breps.get_mut(&prim.path) {
+            Some(entry) => match entry.decoded.take() {
+                Some(decoded) => {
+                    merge_issues(&mut self.issues, entry.issues.take());
+                    (decoded, entry.breps)
+                }
+                None => {
+                    let (decoded, breps, issues) = decode_brep(prim);
+                    merge_issues(&mut self.issues, Some(issues));
+                    (decoded, breps)
+                }
+            },
             None => {
-                let fresh = read_cached_brep(prim);
-                merge_issues(&mut self.issues, fresh.issues);
-                (
-                    fresh.decoded.expect("fresh decode holds result"),
-                    fresh.breps,
-                )
+                let (decoded, breps, issues) = decode_brep(prim);
+                let has_breps = decoded
+                    .as_ref()
+                    .is_ok_and(|decoded| !decoded.breps.is_empty());
+                self.breps.insert(
+                    prim.path.clone(),
+                    CachedBrep {
+                        has_breps,
+                        breps,
+                        decoded: None,
+                        issues: None,
+                    },
+                );
+                merge_issues(&mut self.issues, Some(issues));
+                (decoded, breps)
             }
         };
         let decoded = match decoded {
