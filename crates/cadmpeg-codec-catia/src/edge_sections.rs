@@ -1197,11 +1197,11 @@ fn parameter_curves(
         else {
             continue;
         };
-        if let Some((nurbs, distance)) = fit::parameter_curve(sides, side, curve, parameters)? {
+        if let Some((image, distance)) = fit::parameter_curve(sides, side, curve, parameters)? {
             if distance <= PARAMETER_CURVE_MM {
                 pcurves.push((
                     coedge,
-                    PcurveGeometry::Nurbs { nurbs },
+                    image,
                     FitTolerance::try_new(distance).map_err(CodecError::malformed)?,
                 ));
             }

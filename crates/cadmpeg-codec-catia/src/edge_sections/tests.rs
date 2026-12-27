@@ -201,6 +201,21 @@ fn points(ir: &CadIr) -> Vec<Point3> {
     })
 }
 
+fn assert_image_stays_in_the_ranges(surface: &SurfaceGeometry, image: &PcurveGeometry) {
+    let (Some(SolvedSurfaceGeometry::Nurbs(surface)), PcurveGeometry::Nurbs { nurbs }) =
+        (surface.solved(), image)
+    else {
+        return;
+    };
+    let ranges = [surface.u_knots(), surface.v_knots()]
+        .map(|knots| [knots.as_slice()[0], knots.as_slice()[knots.len() - 1]]);
+    for pole in nurbs.control_points() {
+        for (value, [low, high]) in [pole.get().u, pole.get().v].into_iter().zip(ranges) {
+            assert!((low..=high).contains(&value), "{value}");
+        }
+    }
+}
+
 fn assert_every_coedge_has_the_image_of_the_edge(ir: &CadIr, limit: f64) {
     let (_, [low, high]) = curve(ir);
     let curve_points = points(ir);
@@ -213,6 +228,7 @@ fn assert_every_coedge_has_the_image_of_the_edge(ir: &CadIr, limit: f64) {
     for (side, pcurve) in ir.geometry.pcurves.iter().enumerate() {
         assert_eq!(pcurve.parameter_range().expect("range").get(), [low, high]);
         assert_eq!(ir.geometry.coedges[side].pcurves[0].pcurve, pcurve.id);
+        assert_image_stays_in_the_ranges(&ir.geometry.surfaces[side].geometry, &pcurve.geometry);
         crate::test_support::with_service_context(|ctx| {
             for (step, expected) in curve_points.iter().enumerate() {
                 let fraction = f64::from(u32::try_from(step).expect("few points")) / 41.0;
