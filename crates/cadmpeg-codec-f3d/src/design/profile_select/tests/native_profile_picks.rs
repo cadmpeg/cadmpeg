@@ -8,6 +8,7 @@ use super::super::{
 };
 use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
+use crate::design::scope_members::Operands;
 use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchGeometry};
 use crate::loss::F3dLossCode;
 use crate::record_ids::neutral_sketch_id;
@@ -113,7 +114,7 @@ impl Circles {
         SketchProfileResolution {
             profile_curves: &[],
             entities: &[],
-            entity_selection_operands: &[],
+            entity_selection_operands: Operands::held(&[]),
             placements: &self.placements,
             curve_identities: &self.curves,
             sketches: &self.sketches,

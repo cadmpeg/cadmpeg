@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Two selected regions, each split by a curve that the selection omits.
 
+use crate::design::scope_members::Operands;
 use std::collections::HashMap;
 
 use crate::design::extrude_travel::TravelSides;
@@ -74,7 +75,7 @@ fn bind(chord_marker: u8) -> (ProfileRef, Vec<LossNote>, Vec<SketchEntity>) {
                 sketches: std::slice::from_ref(&sketch),
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
-                    operands: &[],
+                    operands: Operands::held(&[]),
                     profile_curves: &[],
                     placements: &[],
                     curve_identities: &curves,

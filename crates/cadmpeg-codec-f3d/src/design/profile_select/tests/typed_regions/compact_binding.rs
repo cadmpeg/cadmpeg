@@ -3,6 +3,7 @@
 use super::*;
 use crate::design::profile_select::SketchCurveSelectionResolution;
 use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
+use crate::design::scope_members::Operands;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
@@ -72,7 +73,7 @@ fn a_complete_compact_loop_can_name_the_single_sketch_profile() {
             &sketches[0],
             &SketchCurveSelectionResolution {
                 groups: &groups,
-                operands: &[],
+                operands: Operands::held(&[]),
                 profile_curves: selections,
                 placements: &placements,
                 curve_identities: &curves,

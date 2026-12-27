@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::scope_members::Operands;
 
 mod absent_curves;
 mod compact_binding;
@@ -545,7 +546,7 @@ fn bind_changed_region(
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
-                    operands: &[],
+                    operands: Operands::held(&[]),
                     profile_curves: &[],
                     placements: &placements,
                     curve_identities: &curves,

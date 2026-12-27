@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_members::{Operands, ScopeGroups};
 use crate::test_support::history::referencing_history_scope;
 use cadmpeg_core::serde_erase::json;
 use std::collections::{HashMap, HashSet};
@@ -809,8 +810,8 @@ fn bind_noting(
         bind_extrude_face_profile_sets(
             &mut extrusions,
             &FaceProfileSetResolution {
-                groups,
-                operands,
+                groups: &ScopeGroups::of(groups),
+                operands: &Operands::of(operands),
                 histories: std::slice::from_ref(history),
                 scope_histories: &scope_histories,
                 linear_tolerance: TOLERANCE,
@@ -1050,8 +1051,8 @@ fn a_capped_search_keeps_the_profile_native_with_a_loss() {
         bind_one(
             &mut extrusion,
             &FaceProfileSetResolution {
-                groups: &[group()],
-                operands: &operands,
+                groups: &ScopeGroups::of(&[group()]),
+                operands: &Operands::of(&operands),
                 histories: std::slice::from_ref(&history),
                 scope_histories: &scope_histories,
                 linear_tolerance: TOLERANCE,

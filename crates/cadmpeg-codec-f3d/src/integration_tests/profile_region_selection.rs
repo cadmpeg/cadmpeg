@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Counted partial-curve selections bind trimmed neutral Extrude regions.
 
+use crate::design::scope_members::Operands;
 use cadmpeg_core::serde_erase::json;
 use std::collections::HashMap;
 
@@ -167,7 +168,7 @@ fn bound_scopes(
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
-                    operands: &[],
+                    operands: Operands::held(&[]),
                     profile_curves: &[],
                     placements,
                     curve_identities: curves,
@@ -599,7 +600,7 @@ fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_with_a_loss() {
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &[],
-                    operands: &[],
+                    operands: Operands::held(&[]),
                     profile_curves: &[],
                     placements: &[],
                     curve_identities: &curves,

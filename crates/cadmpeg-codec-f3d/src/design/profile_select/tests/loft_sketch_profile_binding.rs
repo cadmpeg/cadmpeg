@@ -4,6 +4,7 @@ use super::super::{bind_loft_and_revolve_sketch_selections, SketchProfileResolut
 use super::group;
 use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::design::revolutions::Revolution;
+use crate::design::scope_members::Operands;
 use crate::design::sketches::Sketch;
 use crate::design::sketches::SketchGeometry;
 use crate::record_ids::neutral_sketch_id;
@@ -125,7 +126,7 @@ fn binding_with_regions(
     let resolution = SketchProfileResolution {
         profile_curves: &profile_curves,
         entities: &entities,
-        entity_selection_operands: &[],
+        entity_selection_operands: Operands::held(&[]),
         placements: &placements,
         curve_identities: &curves,
         sketches: &sketches,

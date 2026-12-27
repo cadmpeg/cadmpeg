@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_members::Operands;
 use crate::test_support::stream_sketch_curve;
 
 use super::{
@@ -170,7 +171,7 @@ fn planar_resolution<'a>(
     SketchProfileResolution {
         profile_curves: &[],
         entities: &[],
-        entity_selection_operands: operands,
+        entity_selection_operands: Operands::held(operands),
         placements,
         curve_identities,
         sketches,
@@ -514,7 +515,7 @@ fn loft_spatial_profile_regions_collapse_coincident_curve_revisions() {
     let resolution = SketchProfileResolution {
         profile_curves: &[],
         entities: &[],
-        entity_selection_operands: &[],
+        entity_selection_operands: Operands::held(&[]),
         placements: &placements,
         curve_identities: &curves,
         sketches: &[],

@@ -9,6 +9,7 @@ use crate::design::profile_select::{
     bind_extrude_profile_selections, ExtrudeBindInputs, SketchCurveSelectionResolution,
 };
 use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::scope_members::Operands;
 use crate::loss::F3dLossCode;
 use crate::test_support::history::plane_faces;
 use cadmpeg_core::json;
@@ -335,7 +336,7 @@ fn bind_with_work(
                 sketches: &sketches,
                 curve_resolution: &SketchCurveSelectionResolution {
                     groups: &groups,
-                    operands: &[],
+                    operands: Operands::held(&[]),
                     profile_curves: &selections,
                     placements: &placements,
                     curve_identities: &curves,

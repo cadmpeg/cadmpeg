@@ -275,7 +275,10 @@ pub(super) fn bind_face_selection(
     selection: &mut crate::design::face_resolve::FaceSelection,
     scope: &cadmpeg_f3d_native::records::feature::scope::DesignParameterScope,
     groups: &[cadmpeg_f3d_native::records::topology::construction::DesignConstructionOperandGroup],
-    operands: &[cadmpeg_f3d_native::records::topology::face::DesignFaceOperand],
+    operands: &crate::design::scope_members::Operands<
+        '_,
+        cadmpeg_f3d_native::records::topology::face::DesignFaceOperand,
+    >,
     updated_face_slots: &[i64],
 ) {
     let crate::design::face_resolve::FaceSelection::Native(native) = selection else {
@@ -417,22 +420,14 @@ pub(super) fn bind_face_selection(
         *selection = resolved;
         return;
     }
-    let Some(stream) = cadmpeg_f3d_native::ids::native_stream(&scope.id) else {
+    if cadmpeg_f3d_native::ids::native_stream(&scope.id).is_none() {
         return;
-    };
+    }
     let mut faces = Vec::new();
     for record_index in group.members().iter().map(|member| &member.value) {
-        let mut matches = operands.iter().filter(|operand| {
-            cadmpeg_f3d_native::ids::native_stream(&operand.id) == Some(stream)
-                && operand.scope_record_index == scope.record_index
-                && operand.record_index() == *record_index
-        });
-        let Some(operand) = matches.next() else {
+        let Some(operand) = operands.sole(group, *record_index) else {
             return;
         };
-        if matches.next().is_some() {
-            return;
-        }
         let termination = group.extrude_face_role()
             == Some(
                 cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceRole::Termination,

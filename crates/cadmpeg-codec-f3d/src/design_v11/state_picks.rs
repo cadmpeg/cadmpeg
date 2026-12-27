@@ -16,6 +16,7 @@ use super::read::{selects_together, Read};
 use super::records::Records;
 use super::unresolved_reason;
 use crate::design::decode::body_reference_tails::TailBodyNodes;
+use crate::design::scope_members::ScopeGroups;
 use crate::history::brep_source::{entity_brep_source, historical_brep_source};
 use crate::loss::F3dLossCode;
 use cadmpeg_core::collections::insert_consistent;
@@ -148,7 +149,7 @@ pub(crate) fn resolve_scopes(
                 ))
             })
             .collect(),
-        groups_by_scope: groups_by_scope(records),
+        groups_by_scope: ScopeGroups::of(&records.design_construction_operand_groups),
         occurrence_breps: if derivations.names_occurrence() {
             build_occurrence_brep_sources(&ir.model, &records.design_component_occurrences)
         } else {
@@ -395,7 +396,7 @@ struct DocumentTables<'a> {
     base: Option<BaseGeometry<'a>>,
     records: &'a Records,
     scopes_by_id: FastMap<&'a str, (&'a str, u32)>,
-    groups_by_scope: FastMap<(&'a str, u32), Vec<&'a DesignConstructionOperandGroup>>,
+    groups_by_scope: ScopeGroups<'a>,
     derivations: DerivationSources<'a>,
     occurrence_breps: OccurrenceBreps<'a>,
     linear_tolerance: f64,
@@ -628,8 +629,7 @@ fn walk_feature_in_scope(
         let groups = env
             .document
             .groups_by_scope
-            .get(&(stream, scope_record_index))
-            .map_or(&[][..], Vec::as_slice);
+            .at(Some(stream), scope_record_index);
         if walker.offset_parent == OffsetParentState::Resolved {
             walked.offset_parents.insert(feature.id.clone());
         }
@@ -1124,20 +1124,6 @@ fn assumed_source_losses(
         )));
     }
     losses
-}
-
-fn groups_by_scope(
-    records: &Records,
-) -> FastMap<(&str, u32), Vec<&DesignConstructionOperandGroup>> {
-    let mut map = FastMap::<_, Vec<_>>::default();
-    for group in &records.design_construction_operand_groups {
-        if let Some(stream) = native_stream(&group.id) {
-            map.entry((stream, group.scope_record_index))
-                .or_default()
-                .push(group);
-        }
-    }
-    map
 }
 
 pub(super) fn refresh_native_loss(

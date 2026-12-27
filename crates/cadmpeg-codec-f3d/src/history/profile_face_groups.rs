@@ -4,6 +4,7 @@
 use super::face_boundaries::face_changes_across_state_chain;
 use super::face_operand_history::historical_face_id;
 use super::topology_rows::surface_of_face;
+use crate::design::scope_members::{OperandPlaces, ScopeGroups};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::states::{histories_of_scope, scope_state_pair};
 use cadmpeg_f3d_native::history_records::{AsmHistoricalTopology, AsmHistory};
@@ -18,16 +19,15 @@ pub(super) fn bind_profile_face_group_cardinality(
     scope_histories: &HashMap<String, String>,
     withdrawals: &mut super::fallback_face::Withdrawals,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let scope_groups = ScopeGroups::of(operand_groups);
+    let places = OperandPlaces::of(operands);
     for scope in scopes {
         let histories = histories_of_scope(&scope.id, scope_histories, histories);
         if histories.is_empty() {
             continue;
         }
-        let Some(profile_groups) = crate::design::face_resolve::extrude_profile_group_roots(
-            decode,
-            scope,
-            operand_groups,
-        )?
+        let Some(profile_groups) =
+            crate::design::face_resolve::extrude_profile_group_roots(decode, scope, &scope_groups)?
         else {
             continue;
         };
@@ -35,8 +35,8 @@ pub(super) fn bind_profile_face_group_cardinality(
             let Some(indices) = crate::design::face_resolve::extrude_profile_group_operand_indices(
                 decode,
                 group,
-                operand_groups,
-                operands,
+                &scope_groups,
+                &places.list(operands),
             )?
             else {
                 continue;
@@ -61,8 +61,8 @@ pub(super) fn bind_profile_face_group_cardinality(
             };
             let paired_aggregate = crate::design::face_resolve::is_paired_extrude_profile_aggregate(
                 group,
-                operand_groups,
-                operands,
+                &scope_groups,
+                &places.list(operands),
             );
             let faces =
                 if paired_aggregate {

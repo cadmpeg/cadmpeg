@@ -17,6 +17,7 @@ use crate::design::decode::operands::limit_places::LimitPlaces;
 use crate::design::extrude_travel::{TravelEnd, TravelSides, TravelStart};
 use crate::design::extrusions::Extrusion;
 use crate::design::profiles::ProfileRef;
+use crate::design::scope_members::OperandPlaces;
 use cadmpeg_f3d_native::history_records::{
     AsmDeltaState, AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory,
 };
@@ -52,6 +53,7 @@ pub(crate) fn bind(
     normals: &across_travel::ProfileNormals,
     input: &mut Inputs<'_>,
 ) -> Result<(Targets, Vec<LossNote>), CodecError> {
+    let operand_places = OperandPlaces::of(input.operands);
     let mut targets = Targets::new();
     let mut losses = Vec::new();
     let mut recipe_cache = cadmpeg_f3d_native::history_records::fast_map::FastMap::<
@@ -60,7 +62,14 @@ pub(crate) fn bind(
     >::default();
     for extrusion in extrusions {
         let mut charged = Vec::new();
-        let mut target = reconciled(extrusion, sketches, input, &mut recipe_cache, &mut charged)?;
+        let mut target = reconciled(
+            extrusion,
+            sketches,
+            input,
+            &operand_places,
+            &mut recipe_cache,
+            &mut charged,
+        )?;
         if let Some(normal) = normals.get(&extrusion.scope.id) {
             let refused = across_travel::refuse(extrusion, *normal, input);
             if refused.target.is_some() {
@@ -81,6 +90,7 @@ fn reconciled(
     extrusion: &Extrusion<'_>,
     sketches: &[Sketch],
     input: &mut Inputs<'_>,
+    operand_places: &OperandPlaces,
     recipe_cache: &mut cadmpeg_f3d_native::history_records::fast_map::FastMap<
         (usize, usize),
         FaceRecipeIndex,
@@ -119,7 +129,8 @@ fn reconciled(
     let Some((before, after)) = history.topology(previous).zip(history.topology(current)) else {
         return Ok(None);
     };
-    let faces = |group: &str, operands: &[DesignFaceOperand]| {
+    let operands = &operand_places.list(input.operands);
+    let faces = |group: &str| {
         let Some(group) = sole(input.groups.iter().filter(|held| held.id == group)) else {
             return Ok(None);
         };
@@ -137,14 +148,14 @@ fn reconciled(
         );
         Ok::<_, CodecError>(Some((group, selection)))
     };
-    let Some((group, face)) = faces(native, input.operands)? else {
+    let Some((group, face)) = faces(native)? else {
         return Ok(None);
     };
     let [member] = group.members() else {
         return Ok(None);
     };
     let start_face = match &travel.start {
-        TravelStart::Faces { group, .. } => faces(group, input.operands)?
+        TravelStart::Faces { group, .. } => faces(group)?
             .and_then(|(_, face)| selection_slots(&face))
             .and_then(|slots| sole(slots.into_iter())),
         _ => None,

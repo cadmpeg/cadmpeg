@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_members::Operands;
 use std::collections::HashMap;
 
 use crate::design::geometry::ProfileGeometryWork;
@@ -91,7 +92,7 @@ pub(super) fn bind_sketch_profiles(
             sketches,
             curve_resolution: &SketchCurveSelectionResolution {
                 groups: &[],
-                operands: &[],
+                operands: Operands::held(&[]),
                 profile_curves: &[],
                 placements: &[],
                 curve_identities: curves,

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::scope_members::Operands;
 use std::collections::BTreeSet;
 
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
@@ -115,7 +116,7 @@ fn directed_by(
     let resolution = SketchProfileResolution {
         profile_curves: &[],
         entities: &[],
-        entity_selection_operands: picked,
+        entity_selection_operands: Operands::held(picked),
         placements: &[sketch_placement()],
         curve_identities: &drawn.curves,
         sketches: &[drawn.sketch],
