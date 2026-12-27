@@ -92,8 +92,8 @@ fn encode_regenerates_a_degraded_type_102_as_an_exact_composite_carrier() {
                         })
                 })
             }));
-        let validation =
-            cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+            .expect("validate the neutral model");
         assert!(
             validation.is_ok(),
             "{version:?}: {:#?}",
@@ -167,7 +167,7 @@ fn encode_emits_the_legacy_plane_target_for_4_0_and_5_0() {
             decoded.report().losses
         );
         assert!(
-            cadmpeg_ir::validate_neutral(decoded.ir())
+            cadmpeg_check::validate::validate_neutral(decoded.ir())
                 .expect("validate the neutral model")
                 .is_ok(),
             "{version:?}"
@@ -434,8 +434,8 @@ fn encode_regenerates_supported_analytic_and_spline_curves() {
             "{name}: {:?}",
             round_trip.report().losses
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+            .expect("validate the neutral model");
         assert!(validation.is_ok(), "{name}: {:#?}", validation.findings);
     }
 }
@@ -1456,8 +1456,8 @@ fn encode_places_a_brep_outer_loop_first_when_face_storage_is_reordered() {
         Some(loop_sequences[moved_loop_index])
     );
     assert!(round_trip.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
+    let validation = cadmpeg_check::validate::validate_neutral(round_trip.ir())
+        .expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

@@ -31,7 +31,7 @@ fn decode_losses(nodes: &Nodes) -> (CadIr, Vec<LossNote>) {
     let result = SldprtCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .unwrap();
-    assert!(cadmpeg_ir::validate_neutral(result.ir())
+    assert!(cadmpeg_check::validate::validate_neutral(result.ir())
         .expect("validate the neutral model")
         .is_ok());
     (result.ir().clone(), result.report().losses.clone())

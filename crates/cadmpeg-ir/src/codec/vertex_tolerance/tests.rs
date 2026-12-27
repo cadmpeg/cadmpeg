@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
-
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
 use super::{settle, widen};
 use crate::annotations::{AnnotationBuilder, Annotations, StreamHandle};
 use crate::codec::loss::DecodeLossCode;
 use crate::codec::{DecodeBody, DecodeResult, Decoded};
-use crate::document::Topology;
 use crate::examples::unit_cube;
 use crate::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs, PcurveNurbsPoles,
@@ -16,10 +11,15 @@ use crate::geometry::pcurve::{
 use crate::math::{Point3, Vector3};
 use crate::provenance::Exactness;
 use crate::source_fidelity::SourceFidelity;
+use crate::test_support::vertex_tolerance::{
+    assert_close, assert_widened_in_deltas, chained_corner_points, delta_vertex_tolerance,
+    moved_corner_gap, moved_origin_corner, moved_point, vertex_id, vertex_tolerance,
+};
 use crate::topology::PcurveUse;
 use crate::units::FinitePoint3;
-use crate::validate::validate_neutral;
 use crate::CadIr;
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use std::collections::BTreeMap;
 
 mod stored_history;
 
@@ -33,17 +33,6 @@ fn cube_with_corner_at(corner: usize, position: Point3) -> CadIr {
         .unwrap()
         .set_position(FinitePoint3::new(position).unwrap());
     ir
-}
-
-fn vertex_tolerance(geometry: &Topology, corner: usize) -> Option<f64> {
-    let suffix = format!("vertex#{corner}");
-    geometry
-        .vertices
-        .iter()
-        .find(|vertex| vertex.id.as_str().ends_with(&suffix))
-        .unwrap()
-        .tolerance
-        .map(crate::scalar::PositiveLength::get)
 }
 
 #[test]
@@ -361,107 +350,6 @@ fn a_session_refusal_widens_nothing_and_is_charged() {
     assert_eq!(annotations, Annotations::default());
 }
 
-fn gaps_on(ir: &CadIr, holder: &str) -> usize {
-    validate_neutral(ir)
-        .unwrap()
-        .findings
-        .iter()
-        .filter(|finding| {
-            finding.message.contains("miss the edge's vertex positions")
-                && (finding.entity.as_deref() == Some(holder)
-                    || finding.related.first().map(String::as_str) == Some(holder))
-        })
-        .count()
-}
-
-fn assert_widened_in_deltas(mut ir: CadIr, keys: &[String]) -> CadIr {
-    let mut annotations = Annotations::default();
-    let losses = widen(&mut ir, &mut annotations, &DecodePolicy::default());
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}");
-    };
-    assert_eq!(
-        loss.code,
-        DecodeLossCode::VertexToleranceWidened.note("").code
-    );
-    assert!(
-        loss.message
-            .starts_with(&format!("widened {} vertex tolerance(s)", keys.len()))
-            && loss.message.ends_with(&format!(": {}", keys.join(", "))),
-        "{}",
-        loss.message
-    );
-    let marked = annotations
-        .exactness()
-        .iter()
-        .map(|(key, note)| {
-            assert_eq!(note.entity(), Exactness::ByteExact);
-            assert_eq!(
-                note.fields()
-                    .iter()
-                    .map(|(field, exactness)| (field.as_str(), *exactness))
-                    .collect::<Vec<_>>(),
-                [("tolerance", Exactness::Derived)]
-            );
-            key.as_str().to_owned()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(marked, keys);
-    ir
-}
-
-fn delta_vertex_tolerance(delta: &crate::design::evaluation::StateDelta, corner: usize) -> f64 {
-    vertex_tolerance(&delta.records, corner).unwrap()
-}
-
-fn vertex_id(ir: &CadIr, corner: usize) -> String {
-    let suffix = format!("vertex#{corner}");
-    ir.geometry
-        .vertices
-        .iter()
-        .find(|vertex| vertex.id.as_str().ends_with(&suffix))
-        .unwrap()
-        .id
-        .as_str()
-        .to_owned()
-}
-
-fn moved_corner_gap() -> f64 {
-    0.02 * 3.0_f64.sqrt()
-}
-
-fn moved_origin_corner(ir: &CadIr) -> crate::topology::Point {
-    moved_point(
-        ir,
-        Point3::new(0.0, 0.0, 0.0),
-        Point3::new(-0.02, -0.02, -0.02),
-    )
-}
-
-fn assert_close(stated: f64, expected: f64) {
-    assert!(
-        (stated - expected).abs() <= 16.0 * f64::EPSILON * expected,
-        "{stated}"
-    );
-}
-
-#[test]
-fn an_evaluation_vertex_off_an_edge_its_delta_does_not_restate_is_widened_in_its_delta() {
-    let mut ir = crate::validate::design::fixture::document();
-    let corner = moved_origin_corner(&ir);
-    let evaluation = &mut ir.design.evaluations[0];
-    let holder = evaluation.id.as_str().to_owned();
-    evaluation.content.as_mut().unwrap().delta.records.points = vec![corner];
-    assert!(gaps_on(&ir, &holder) > 0);
-    let key = format!("{holder} {}", vertex_id(&ir, 0));
-    let ir = assert_widened_in_deltas(ir, &[key]);
-    let delta = &ir.design.evaluations[0].content.as_ref().unwrap().delta;
-    assert_close(delta_vertex_tolerance(delta, 0), moved_corner_gap());
-    assert_eq!(delta.records.vertices.len(), 1);
-    assert_eq!(vertex_tolerance(&ir.geometry, 0), None);
-    assert_eq!(gaps_on(&ir, &holder), 0);
-}
-
 fn moved_edge_line(ir: &CadIr, offset: f64) -> crate::geometry::Curve {
     let mut line = ir
         .geometry
@@ -483,7 +371,7 @@ fn moved_edge_line(ir: &CadIr, offset: f64) -> crate::geometry::Curve {
 
 #[test]
 fn a_base_vertex_copied_into_a_delta_is_annotated_as_the_base_record_with_a_derived_tolerance() {
-    let mut ir = crate::validate::design::fixture::document();
+    let mut ir = crate::test_support::design::document();
     let first = ir.design.evaluations[0].id.clone();
     let line = moved_edge_line(&ir, 0.05);
     ir.design.evaluations[0]
@@ -494,7 +382,7 @@ fn a_base_vertex_copied_into_a_delta_is_annotated_as_the_base_record_with_a_deri
         .records
         .curves = vec![line];
     let mut chained = ir.design.evaluations[0].clone();
-    chained.id = crate::validate::design::fixture::id("evaluation", "a-chained");
+    chained.id = crate::test_support::design::id("evaluation", "a-chained");
     let content = chained.content.as_mut().unwrap();
     content.base = crate::design::evaluation::StateBase::Evaluation(first.clone());
     content.delta.records.curves = vec![moved_edge_line(&ir, 0.08)];
@@ -538,7 +426,7 @@ fn a_base_vertex_copied_into_a_delta_is_annotated_as_the_base_record_with_a_deri
 
 #[test]
 fn a_ceiling_met_in_the_resolved_states_keeps_the_current_widening_and_is_charged() {
-    let mut ir = crate::validate::design::fixture::document();
+    let mut ir = crate::test_support::design::document();
     let corner = moved_origin_corner(&ir);
     for point in &mut ir.geometry.points {
         if point.id == corner.id {
@@ -591,41 +479,8 @@ fn a_ceiling_met_in_the_resolved_states_keeps_the_current_widening_and_is_charge
 }
 
 #[test]
-fn a_base_vertex_that_a_delta_moves_an_edge_away_from_is_widened_in_that_delta() {
-    let mut ir = crate::validate::design::fixture::document();
-    let mut line = ir
-        .geometry
-        .curves
-        .iter()
-        .find(|curve| curve.id.as_str().ends_with("curve#0"))
-        .unwrap()
-        .clone();
-    line.geometry =
-        crate::geometry::CurveGeometry::Solved(crate::geometry::SolvedCurveGeometry::Line(
-            crate::geometry::analytic::LineCurve::try_new(
-                Point3::new(0.0, 0.0, -0.05),
-                Vector3::new(1.0, 0.0, 0.0),
-            )
-            .unwrap(),
-        ));
-    let evaluation = &mut ir.design.evaluations[0];
-    let holder = evaluation.id.as_str().to_owned();
-    evaluation.content.as_mut().unwrap().delta.records.curves = vec![line];
-    assert!(gaps_on(&ir, &holder) > 0);
-    let keys = [0, 1].map(|corner| format!("{holder} {}", vertex_id(&ir, corner)));
-    let ir = assert_widened_in_deltas(ir, &keys);
-    let delta = &ir.design.evaluations[0].content.as_ref().unwrap().delta;
-    assert_close(delta_vertex_tolerance(delta, 0), 0.05);
-    assert_close(delta_vertex_tolerance(delta, 1), 0.05);
-    for corner in 0..8 {
-        assert_eq!(vertex_tolerance(&ir.geometry, corner), None);
-    }
-    assert_eq!(gaps_on(&ir, &holder), 0);
-}
-
-#[test]
 fn a_state_measured_after_its_base_restates_no_vertex_its_base_widens() {
-    let mut ir = crate::validate::design::fixture::document();
+    let mut ir = crate::test_support::design::document();
     let corner = moved_origin_corner(&ir);
     let far = ir
         .geometry
@@ -638,7 +493,7 @@ fn a_state_measured_after_its_base_restates_no_vertex_its_base_widens() {
     base.content.as_mut().unwrap().delta.records.points = vec![corner];
     let holder = base.id.as_str().to_owned();
     let mut chained = base.clone();
-    chained.id = crate::validate::design::fixture::id("evaluation", "a-chained");
+    chained.id = crate::test_support::design::id("evaluation", "a-chained");
     let content = chained.content.as_mut().unwrap();
     content.base = crate::design::evaluation::StateBase::Evaluation(base.id.clone());
     content.delta.records.points = vec![far];
@@ -661,105 +516,6 @@ fn a_state_measured_after_its_base_restates_no_vertex_its_base_widens() {
         delta_vertex_tolerance(&base.content.as_ref().unwrap().delta, 0),
         moved_corner_gap(),
     );
-}
-
-fn gaps(ir: &CadIr) -> usize {
-    validate_neutral(ir)
-        .unwrap()
-        .findings
-        .iter()
-        .filter(|finding| finding.message.contains("miss the edge's vertex positions"))
-        .count()
-}
-
-fn moved_point(ir: &CadIr, at: Point3, to: Point3) -> crate::topology::Point {
-    let mut point = ir
-        .geometry
-        .points
-        .iter()
-        .find(|point| point.position().get() == at)
-        .unwrap()
-        .clone();
-    point.set_position(FinitePoint3::new(to).unwrap());
-    point
-}
-
-fn chained_corner_points(ir: &CadIr) -> Vec<crate::topology::Point> {
-    vec![
-        moved_origin_corner(ir),
-        moved_point(
-            ir,
-            Point3::new(10.0, 0.0, 0.0),
-            Point3::new(10.0 - 0.015_625, 0.0, 0.0),
-        ),
-        moved_point(
-            ir,
-            Point3::new(10.0, 10.0, 0.0),
-            Point3::new(10.0, 10.0 - 0.011_718_75, 0.0),
-        ),
-    ]
-}
-
-#[test]
-fn a_chain_of_vertices_each_kept_by_a_miss_at_the_one_before_is_widened_in_turn() {
-    let mut ir = unit_cube().unwrap();
-    for moved in chained_corner_points(&ir) {
-        for point in &mut ir.geometry.points {
-            if point.id == moved.id {
-                *point = moved.clone();
-            }
-        }
-    }
-    assert!(gaps(&ir) > 0);
-    let mut annotations = Annotations::default();
-    let losses = widen(&mut ir, &mut annotations, &DecodePolicy::default());
-    let [loss] = losses.as_slice() else {
-        panic!("one loss: {losses:?}");
-    };
-    assert_eq!(
-        loss.code,
-        DecodeLossCode::VertexToleranceWidened.note("").code
-    );
-    let vertices = [0, 1, 2].map(|corner| vertex_id(&ir, corner));
-    assert!(
-        loss.message.starts_with("widened 3 vertex tolerance(s)")
-            && loss
-                .message
-                .ends_with(&format!(": {}", vertices.join(", "))),
-        "{}",
-        loss.message
-    );
-    assert_close(
-        vertex_tolerance(&ir.geometry, 0).unwrap(),
-        moved_corner_gap(),
-    );
-    assert_close(vertex_tolerance(&ir.geometry, 1).unwrap(), 0.015_625);
-    assert_close(vertex_tolerance(&ir.geometry, 2).unwrap(), 0.011_718_75);
-    let largest: f64 = loss
-        .message
-        .split_once("the largest widening is ")
-        .and_then(|(_, rest)| rest.split_once(" mm"))
-        .map(|(value, _)| value.parse().unwrap())
-        .unwrap();
-    assert_close(largest, moved_corner_gap() - ir.tolerances.linear.get());
-    assert_eq!(gaps(&ir), 0);
-}
-
-#[test]
-fn a_chain_of_state_vertices_each_kept_by_a_miss_at_the_one_before_is_widened_in_its_delta() {
-    let mut ir = crate::validate::design::fixture::document();
-    let points = chained_corner_points(&ir);
-    let evaluation = &mut ir.design.evaluations[0];
-    let holder = evaluation.id.as_str().to_owned();
-    evaluation.content.as_mut().unwrap().delta.records.points = points;
-    assert!(gaps_on(&ir, &holder) > 0);
-    let keys = [0, 1, 2].map(|corner| format!("{holder} {}", vertex_id(&ir, corner)));
-    let ir = assert_widened_in_deltas(ir, &keys);
-    let delta = &ir.design.evaluations[0].content.as_ref().unwrap().delta;
-    assert_close(delta_vertex_tolerance(delta, 0), moved_corner_gap());
-    assert_close(delta_vertex_tolerance(delta, 1), 0.015_625);
-    assert_close(delta_vertex_tolerance(delta, 2), 0.011_718_75);
-    assert_eq!(gaps_on(&ir, &holder), 0);
 }
 
 fn a_measure(widened: &[(&str, f64)]) -> BTreeMap<String, f64> {

@@ -307,6 +307,8 @@ fn verified() -> Verified {
 #[test]
 fn a_first_shape_that_removes_material_is_not_confirmed() {
     let topology = Topology::default();
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default()).unwrap();
     let result = PartResult {
         faces: &BodyFaces::new(&topology),
         bodies: &[],
@@ -314,7 +316,7 @@ fn a_first_shape_that_removes_material_is_not_confirmed() {
     for (removes, kept) in [(true, false), (false, true)] {
         let part = part(vec![disk(1, removes), disk(2, true)]);
         let mut shapes = [Some(verified()), Some(verified())];
-        confirm_whole_part(&part, &mut shapes, &result);
+        confirm_whole_part(&ctx, &part, &mut shapes, &result).unwrap();
         assert_eq!(shapes[0].is_some(), kept, "{removes}");
         assert!(shapes[1].is_some());
     }

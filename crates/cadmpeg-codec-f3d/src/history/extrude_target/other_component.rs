@@ -39,6 +39,7 @@ use cadmpeg_f3d_native::records::topology::extrude_selection::DesignExtrudeFaceR
 use cadmpeg_f3d_native::records::topology::face::DesignFaceOperand;
 
 pub(crate) mod profile;
+pub(crate) mod vertex;
 
 pub(crate) struct Inputs<'a> {
     pub(crate) sketches: &'a [Sketch],

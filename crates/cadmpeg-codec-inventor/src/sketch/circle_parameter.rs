@@ -23,7 +23,7 @@ pub(super) const TYPE: [u8; 16] = [
 fn roles_hold(
     constraint: &PmDcSketchConstraint,
     sketch: &PmDcSketch,
-    entities: &HashMap<(&str, u32), &PmDcSketchEntity>,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> bool {
     let PmDcSketchConstraintKind::CircleParameter { entity, .. } = constraint.kind else {
         return false;
@@ -32,7 +32,7 @@ fn roles_hold(
     let Some(entity) = entity
         .index()
         .checked_sub(1)
-        .and_then(|ordinal| entities.get(&(sketch.identity.segment_token.as_str(), ordinal)))
+        .and_then(|ordinal| *entities.get(&(sketch.identity.segment_token.as_str(), ordinal))?)
     else {
         return false;
     };
@@ -74,19 +74,7 @@ pub(super) fn admitted_keys(inventory: &SketchInventory) -> HashSet<(&str, u32)>
     if constraints.is_empty() {
         return HashSet::new();
     }
-    let entities = inventory
-        .entities
-        .iter()
-        .map(|entity| {
-            (
-                (
-                    entity.identity.segment_token.as_str(),
-                    entity.identity.record_ordinal,
-                ),
-                entity,
-            )
-        })
-        .collect::<HashMap<_, _>>();
+    let entities = crate::record_identity::record_index(&inventory.entities);
     let listed_once =
         cadmpeg_core::decode::unique_keys(inventory.sketches.iter().flat_map(|sketch| {
             let token = sketch.identity.segment_token.as_str();
@@ -126,9 +114,7 @@ pub(crate) fn loss(constraints: &[PmDcSketchConstraint]) -> Option<LossNote> {
             )
         })
         .count();
-    (count != 0).then(|| {
-        InventorLossCode::SketchCircleParameterNative.note(format!(
+    InventorLossCode::SketchCircleParameterNative.counted(count, |count| format!(
             "Retained {count} Inventor circle parameter record(s): the record stores no curve, its parameter role stays unresolved, and the circle that it names remains an ordinary sketch entity."
         ))
-    })
 }

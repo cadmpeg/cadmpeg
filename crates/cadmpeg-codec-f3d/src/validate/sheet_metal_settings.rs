@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Validate the common settings carrier's indexed and typed links.
 
-use super::{design_stream, registered_row, type_table, Ctx};
+use super::{design_stream, Ctx};
 use crate::layout::sheet_metal_settings_prefix as settings_prefix;
+use cadmpeg_f3d_native::records::entity_header::{registered_row, type_table};
 use cadmpeg_f3d_native::records::sheet_metal_settings::{
     slot_roles_hold, PRESENTATION_GUID, RULE_GUID, SETTINGS_GUID,
 };
@@ -15,7 +16,7 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     let mut indices = std::collections::HashSet::new();
     for settings in &ctx.native.design_sheet_metal_settings {
         let stream = design_stream(settings.id());
-        let rows = type_table(ctx.native, stream);
+        let rows = type_table(&ctx.native.design_types, stream);
         let typed = |index: u64, guid: &str| {
             rows.iter().any(|row| {
                 row.is_type(guid) && row.entities.values().any(|entity| *entity == index)

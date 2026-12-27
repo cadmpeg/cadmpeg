@@ -51,6 +51,10 @@ pub struct EmitterProfile<'a> {
     /// Whether an edge on a line states its range in a `TRIMMED_CURVE`; an
     /// edge that does not is bounded by its vertices alone.
     pub line_edge_trims: bool,
+    /// Whether a FIN states the parameter-space curve of a coedge whose edge
+    /// states a 3D curve and no tolerance. Parasolid gives a curve only to the
+    /// FINs of an EDGE with a tolerance.
+    pub exact_edge_pcurves: bool,
 }
 
 impl EmitterProfile<'_> {

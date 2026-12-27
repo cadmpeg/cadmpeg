@@ -307,7 +307,9 @@ fn fast_mirror_decodes_with_an_assumption() {
     let result = decode(crate::test_support::fast_mirror_document(10, 1, 0));
     let mut ir = result.ir().clone();
     ir.source = None;
-    assert!(cadmpeg_ir::validate::validate_neutral(&ir).unwrap().is_ok());
+    assert!(cadmpeg_check::validate::validate_neutral(&ir)
+        .unwrap()
+        .is_ok());
     assert!(matches!(pattern(&result).layout, PatternLayout::Mirror(_)));
     assert!(codes(&result).contains(&"feature.mirror-layout-assumed".to_owned()));
     assert!(!codes(&result).contains(&"feature.pattern-unread".to_owned()));
@@ -436,7 +438,9 @@ fn a_seed_that_is_the_copy_of_an_earlier_mirror_is_that_mirror() {
     assert!(!codes(&result).contains(&"feature.pattern-unread".to_owned()));
     let mut ir = result.ir().clone();
     ir.source = None;
-    assert!(cadmpeg_ir::validate::validate_neutral(&ir).unwrap().is_ok());
+    assert!(cadmpeg_check::validate::validate_neutral(&ir)
+        .unwrap()
+        .is_ok());
 }
 
 fn counted(body: &mut Vec<u8>, bytes: &[u8]) {

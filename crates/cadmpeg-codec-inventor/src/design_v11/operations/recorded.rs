@@ -404,6 +404,7 @@ fn project(
             distance,
             unread_controls,
         } => dressup::offset(faces, *distance, *unread_controls)?,
+        Operation::DeleteFaces { faces } => dressup::delete_faces(faces)?,
         Operation::MoveFaces {
             faces,
             direction,

@@ -239,7 +239,15 @@ fn project_linear(
             rctx.sketch.user_object,
             &rctx.sketch.frame,
             proxy_op.entity,
-        ) {
+        )
+        .or_else(|| {
+            origin_proxy::resolve_projected_line(
+                rctx.cluster,
+                rctx.types,
+                &rctx.sketch.frame,
+                proxy_op.entity,
+            )
+        }) {
             if let Some((curve_id, PlanarCurve::Line { start, end })) =
                 rctx.sketch.curves.get(&curve_op.entity)
             {

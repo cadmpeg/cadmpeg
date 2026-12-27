@@ -182,7 +182,7 @@ fn base_feature_without_result_body_binding_keeps_its_reference() {
         "Temel Özellik",
         "Basiselement",
     ] {
-        use crate::layout::base_feature_wide_zero_body as prefix;
+        use crate::layout::base_feature_wide_shifted_zero_body as prefix;
         let (mut bulk, mut records) =
             crate::test_support::streams_fixture::generated_design_base_feature_bulkstream();
         let start = usize::try_from(records.last().unwrap().1).unwrap();
@@ -203,11 +203,7 @@ fn base_feature_without_result_body_binding_keeps_its_reference() {
         let mut label = Vec::new();
         crate::test_support::lp_utf16(&mut label, "Unbound result");
         bulk.splice(label_at..label_at + 4, label);
-        bulk[start + prefix::ZERO_BODY_MARKER] = 1;
-        bulk[start + 29] = 1;
-        bulk[start + prefix::SHARED_METADATA_MARKER] = 1;
-        bulk[start + prefix::SHARED_METADATA_RECORD..start + prefix::SHARED_METADATA_RECORD + 8]
-            .copy_from_slice(&985u64.to_le_bytes());
+        bulk[start + prefix::GUID_CODE_UNIT_COUNT] = 0;
         let mut types = crate::test_support::streams_fixture::generated_design_types(
             crate::test_support::streams_fixture::GeneratedDesignMetastreamVariant::BaseFeature,
         );

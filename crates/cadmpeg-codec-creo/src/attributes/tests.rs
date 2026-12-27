@@ -79,3 +79,23 @@ fn a_repeated_attributes_field_is_a_form_without_a_reading() {
         assert_eq!(unread.cause, Cause::Undecoded);
     });
 }
+
+#[test]
+fn the_array_opener_can_follow_closes_or_the_label() {
+    let read = |framing: &[u8], opener: u8| {
+        let mut bytes = b"\xe0\x00attributes\0".to_vec();
+        bytes.extend_from_slice(framing);
+        bytes.extend_from_slice(&[opener, 0x00, 0xf7, 0x01, 0xfb]);
+        crate::decode::with_service_context(|ctx| {
+            attributes(ctx, View::over_retained(&bytes))
+                .expect("allocation")
+                .map(|rows| rows.len())
+                .map_err(|unread| unread.cause)
+        })
+    };
+    for framing in [&b""[..], b"\xf1", b"\xf4\x05", b"\xf4\x06"] {
+        assert_eq!(read(framing, 0xf8), Ok(0));
+        assert_eq!(read(framing, 0xe3), Err(Cause::Undecoded));
+    }
+    assert_eq!(read(b"\xf4\xf6", 0xf8), Err(Cause::Undecoded));
+}

@@ -587,6 +587,7 @@ fn redirections_leaf_form_parses_empty_object_references() {
 mod schema;
 
 mod document_admission;
+mod grouped_identity;
 mod message_names;
 
 fn component_path_carrier(
@@ -765,6 +766,7 @@ mod legacy_path_pose;
 mod reference_rows;
 
 mod compact_generation;
+mod insert_rounding;
 mod partial_tables;
 mod prefixed_generation;
 
