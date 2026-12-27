@@ -12,7 +12,7 @@ use cadmpeg_ir::design::ops::dressup::{
 };
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::design::options::{NativeOptions, Targets};
+use cadmpeg_ir::design::options::Targets;
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Members, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
@@ -89,8 +89,8 @@ impl Sizes<'_, '_> {
     ) -> Cone {
         Cone {
             diameter: Some(self.length(diameter)),
-            depth: None,
             angle: Some(self.operand(&ANGLE, angle)),
+            ..Cone::new()
         }
     }
 
@@ -134,10 +134,10 @@ impl Sizes<'_, '_> {
                 }
             }),
             near_chamfer,
-            neck_chamfer: None,
             far_chamfer: hole
                 .exit
                 .map(|(diameter, angle)| self.cone(diameter, angle)),
+            ..Bore::new()
         }
     }
 }
@@ -216,17 +216,15 @@ impl<'a> Reader<'a> {
             .filter(|entity| self.context.helper_points.contains_key(&entity.id))
             .filter_map(|entity| Some(entity.native_ref.as_ref()?.as_str()))
             .collect::<HashSet<_>>();
-        let mut points = HashMap::new();
-        for (entity, _) in self.context.position_points(&sketch) {
-            if let Some(id) = entity.native_ref.as_ref() {
-                *points.entry(id.as_str()).or_insert(0usize) += 1;
-            }
-        }
+        let points = self.context.position_points(&sketch);
+        let repeated = cadmpeg_core::decode::repeated_keys(
+            points.filter_map(|(entity, _)| Some(entity.native_ref.as_ref()?.as_str())),
+        );
         for marker in markers {
             if marker.object_index().is_none() || helpers.contains(marker.id()) {
                 continue;
             }
-            if points.get(marker.id()).is_some_and(|count| *count != 1) {
+            if repeated.contains(marker.id()) {
                 return None;
             }
         }
@@ -363,11 +361,10 @@ impl<'a> Reader<'a> {
         if selected.is_empty() {
             return None;
         }
-        let selection = cadmpeg_ir::design::selection::Selection {
-            at: Anchor::Input,
-            picks: Picks::Named(Members::new(selected).ok()?),
-            native: None,
-        };
+        let selection = cadmpeg_ir::design::selection::Selection::new(
+            Anchor::Input,
+            Picks::Named(Members::new(selected).ok()?),
+        );
         Some(selection)
     }
 }
@@ -771,11 +768,7 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         HoleShape::Bore(Bore {
             diameter,
             head: family.map(head),
-            taper: None,
-            bottom: None,
-            near_chamfer: None,
-            neck_chamfer: None,
-            far_chamfer: None,
+            ..Bore::new()
         })
     });
     if let (HoleShape::Bore(bore), Some(diameter)) = (&mut shape, explicit_diameter) {
@@ -794,8 +787,8 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         } else if countersink {
             bore.head = Some(HoleHead::Countersink(Cone {
                 diameter: reader.named_size("CountersinkDiameter", &LENGTH, PositiveLength::new),
-                depth: None,
                 angle: reader.named_size("CountersinkAngle", &ANGLE, InteriorAngle::new),
+                ..Cone::new()
             }));
         }
         if !countersink {
@@ -995,17 +988,13 @@ pub(super) fn hole(mut reader: Reader<'_>) -> FeatureOperation {
         }
     };
     FeatureOperation::Hole(Box::new(Hole {
-        positions,
         start,
         direction,
-        shape,
         extent,
         standard,
         thread,
         targets: Some(targets),
-        series: Vec::new(),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Hole::new(positions, shape)
     }))
 }
 
@@ -1075,11 +1064,7 @@ fn head(family: Family) -> HoleHead {
             diameter: None,
             depth: None,
         },
-        Family::Countersink => HoleHead::Countersink(Cone {
-            diameter: None,
-            depth: None,
-            angle: None,
-        }),
+        Family::Countersink => HoleHead::Countersink(Cone::new()),
     }
 }
 
@@ -1096,16 +1081,7 @@ fn scope_bodies<O: MemberOrder>(ids: &[u32]) -> Option<Picks<O>> {
     }))
 }
 
-pub(super) const UNREAD_THREAD: ThreadSpec = ThreadSpec {
-    standard: None,
-    major_diameter: None,
-    minor_diameter: None,
-    pitch_diameter: None,
-    pitch: None,
-    hand: None,
-    length: None,
-    modeled: None,
-};
+pub(super) const UNREAD_THREAD: ThreadSpec = ThreadSpec::new();
 
 /// The holes whose records lie on the path of `faces`, each once, in path
 /// order (`sldprt.md` §2).
@@ -1330,10 +1306,9 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
             Some(reader.selection(face))
         })
         .unwrap_or_else(|| reader.unread_picks("the face of a thread"));
-    FeatureOperation::Thread(Box::new(Thread {
+    FeatureOperation::Thread(Box::new(Thread::new(
         face,
-        start: None,
-        spec: ThreadSpec {
+        ThreadSpec {
             standard,
             major_diameter,
             length,
@@ -1341,9 +1316,7 @@ pub(super) fn thread(mut reader: Reader<'_>) -> FeatureOperation {
             modeled: Some(Dimension::Literal(false)),
             ..UNREAD_THREAD
         },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
-    }))
+    )))
 }
 
 #[cfg(test)]

@@ -75,6 +75,9 @@ pub(crate) enum CatiaLossCode {
     GeometrySampledMapProfileAssumed,
     /// A face uses the class-`3d` copy of a base surface.
     GeometrySurfaceCopyAssumed,
+    GeometryOffsetResultClassDisagrees,
+    GeometrySurfaceCopyUnresolved,
+    TopologyFaceRosterUnresolved,
     GeometryFaceLoopOffSurface,
     GeometrySurfaceCacheNotTransferred,
     GeometryPlanarCircleVertexRefined,
@@ -93,6 +96,8 @@ pub(crate) enum CatiaLossCode {
     /// A freeform roster core stores `ff ff` after the tag and is read with the `00 00` layout.
     GeometryFreeformCoreMidBytesAssumed,
     GeometryRevolutionProfileUnbound,
+    /// An offset record's parameter box does not select one spline support.
+    GeometryOffsetSupportUnbound,
     GeometryRevolutionWindingPcurvesDropped,
     GeometryLineProfileNotTransferred,
     /// A `0x60` spline support row stores discriminator `ff ff` and is read as the `00 00` form.
@@ -525,6 +530,9 @@ impl CatiaLossCode {
             Self::GeometryRollingBallWideFormAssumed => "geometry.rolling-ball-wide-form-assumed",
             Self::GeometrySampledMapProfileAssumed => "geometry.sampled-map-profile-assumed",
             Self::GeometrySurfaceCopyAssumed => "geometry.surface-copy-assumed",
+            Self::GeometryOffsetResultClassDisagrees => "geometry.offset-result-class-disagrees",
+            Self::GeometrySurfaceCopyUnresolved => "geometry.surface-copy-unresolved",
+            Self::TopologyFaceRosterUnresolved => "topology.face-roster-unresolved",
             Self::GeometryFaceLoopOffSurface => "geometry.face-loop-off-surface",
             Self::GeometrySurfaceCacheNotTransferred => "geometry.surface-cache-not-transferred",
             Self::GeometryPlanarCircleVertexRefined => "geometry.planar-circle-vertex-refined",
@@ -554,6 +562,7 @@ impl CatiaLossCode {
                 "topology.surface-roster-signature-assumed"
             }
             Self::GeometryRevolutionProfileUnbound => "geometry.revolution-profile-unbound",
+            Self::GeometryOffsetSupportUnbound => "geometry.offset-support-unbound",
             Self::GeometryRevolutionWindingPcurvesDropped => {
                 "geometry.revolution-winding-pcurves-dropped"
             }
@@ -821,6 +830,7 @@ impl CatiaLossCode {
             | Self::GeometryRollingBallWideFormAssumed
             | Self::GeometrySampledMapProfileAssumed
             | Self::GeometrySurfaceCopyAssumed
+            | Self::GeometryOffsetResultClassDisagrees
             | Self::GeometryFaceLoopOffSurface
             | Self::GeometryPlanarCircleVertexRefined
             | Self::GeometryE5ReferencedCarrier
@@ -847,6 +857,9 @@ impl CatiaLossCode {
             | Self::GeometryPcurveSourceUseUntransferred
             | Self::GeometryFaceLocalFreeformNotTransferred
             | Self::GeometryRevolutionProfileUnbound
+            | Self::GeometryOffsetSupportUnbound
+            | Self::GeometrySurfaceCopyUnresolved
+            | Self::TopologyFaceRosterUnresolved
             | Self::GeometryRevolutionWindingPcurvesDropped
             | Self::GeometryConicBranchUnresolved
             | Self::GeometryEdgeCurveNotTransferred
@@ -1048,6 +1061,9 @@ mod tests {
                 "geometry.rolling-ball-wide-form-assumed",
                 "geometry.sampled-map-profile-assumed",
                 "geometry.surface-copy-assumed",
+                "geometry.offset-result-class-disagrees",
+                "geometry.surface-copy-unresolved",
+                "topology.face-roster-unresolved",
                 "geometry.face-loop-off-surface",
                 "geometry.surface-cache-not-transferred",
                 "geometry.planar-circle-vertex-refined",
@@ -1064,6 +1080,7 @@ mod tests {
                 "geometry.face-local-freeform-not-transferred",
                 "geometry.freeform-core-mid-bytes-assumed",
                 "geometry.revolution-profile-unbound",
+                "geometry.offset-support-unbound",
                 "geometry.revolution-winding-pcurves-dropped",
                 "geometry.line-profile-not-transferred",
                 "topology.curve-support-spline-form-assumed",

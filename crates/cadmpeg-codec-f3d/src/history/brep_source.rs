@@ -8,11 +8,10 @@
 use cadmpeg_ir::ids::{BodyId, FaceId};
 
 use crate::brep::brep_identity_namespace;
+use cadmpeg_core::text::percent_decodes_to;
 use cadmpeg_f3d_native::history_records::states::history_state_pair;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistory};
-use cadmpeg_f3d_native::ids::{
-    document_prefix, encoded_identity_key_component_matches, SCHEME_PREFIX,
-};
+use cadmpeg_f3d_native::ids::{document_prefix, SCHEME_PREFIX};
 use cadmpeg_f3d_native::records::feature::scope_layout::sole;
 
 pub(crate) fn historical_brep_source(state_id: &str) -> Option<&str> {
@@ -35,12 +34,11 @@ pub(crate) fn entity_brep_source(id: &str) -> Option<&str> {
 pub(crate) fn is_history_of_blob(id: &str, blob: &str) -> bool {
     historical_brep_source(id)
         .zip(brep_identity_namespace(blob))
-        .is_some_and(|(source, name)| encoded_identity_key_component_matches(source, name))
+        .is_some_and(|(source, name)| percent_decodes_to(source, name))
 }
 
 pub(super) fn entity_in_brep_source(id: &str, source: &str) -> bool {
-    entity_brep_source(id)
-        .is_some_and(|name| name == source || encoded_identity_key_component_matches(source, name))
+    entity_brep_source(id).is_some_and(|name| name == source || percent_decodes_to(source, name))
 }
 
 pub(crate) fn active_brep_face_matches_source(face: &FaceId, source: &str) -> bool {
@@ -89,8 +87,7 @@ pub(super) fn output_state_pair<'a>(
 }
 
 fn is_history_of(history: &AsmHistory, name: &str) -> bool {
-    historical_brep_source(&history.id)
-        .is_some_and(|source| encoded_identity_key_component_matches(source, name))
+    historical_brep_source(&history.id).is_some_and(|source| percent_decodes_to(source, name))
 }
 
 fn output_source<'b>(

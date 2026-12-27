@@ -91,7 +91,14 @@ pub(super) fn motion(
             }
         }
     };
-    (Transformation { steps, resolved }, mode)
+    (
+        Transformation {
+            steps,
+            resolved,
+            ..Transformation::new()
+        },
+        mode,
+    )
 }
 
 /// The turn by `angle` about the line along `direction` through `center`: the line

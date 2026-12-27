@@ -5,7 +5,7 @@ use crate::ids::{key_word, kind};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{named_parameter, RecordExt, ValueExt};
-use cadmpeg_core::decode::{u64_from_index, DecodeContext};
+use cadmpeg_core::decode::{u64_from_index, unique_index, unique_keys, DecodeContext};
 use cadmpeg_core::graph::{reached, Descent, Refusal};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem};
@@ -218,10 +218,7 @@ pub(super) fn decode(
     for usage in usages.values() {
         assemblies.insert(usage.parent_definition);
     }
-    let mut definition_counts = BTreeMap::<u64, usize>::new();
-    for product in definitions.values() {
-        *definition_counts.entry(*product).or_default() += 1;
-    }
+    let defined_products = unique_index(definitions.values().map(|product| (*product, ())));
     let definition_units = definition_unit_systems(exchange, &definition_representations, ctx)?;
 
     let mut without_body = BTreeMap::new();
@@ -284,7 +281,7 @@ pub(super) fn decode(
             .get(&step_id)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let definition_count = definition_counts.get(&step_id).copied().unwrap_or(0);
+        let defined = defined_products.get(&step_id);
         let definition_iter = std::iter::once(None)
             .filter(|_| product_definitions.is_empty())
             .chain(product_definitions.iter().copied().map(Some));
@@ -292,7 +289,8 @@ pub(super) fn decode(
             let product_definition_id = definition.map_or_else(
                 || Ok::<ProductDefinitionId, CodecError>(product_ir_id(step_id)),
                 |definition| {
-                    let id = product_definition_ir_id(step_id, definition, definition_count);
+                    let id =
+                        product_definition_ir_id(step_id, definition, defined == Some(&Some(())));
 
                     definition_prototypes.insert(definition, id.clone());
                     Ok(id)
@@ -301,18 +299,10 @@ pub(super) fn decode(
             let definition_description = definition
                 .and_then(|definition| definition_descriptions.get(&definition))
                 .map(std::borrow::ToOwned::to_owned);
-            let description = if definition_count <= 1 {
-                product_description
-                    .as_deref()
-                    .map(std::borrow::ToOwned::to_owned)
-                    .or(definition_description)
+            let description = if defined == Some(&None) {
+                definition_description.or_else(|| product_description.clone())
             } else {
-                match definition_description {
-                    Some(description) => Some(description),
-                    None => product_description
-                        .as_deref()
-                        .map(std::borrow::ToOwned::to_owned),
-                }
+                product_description.clone().or(definition_description)
             };
             let bound = definition
                 .and_then(|definition| Some((definition, shape_bindings.remove(&definition)?)));
@@ -1162,12 +1152,11 @@ fn occurrence_placements(
         }
     }
     let mut inferred = Vec::new();
-    let mut sibling_usage_counts = BTreeMap::<(u64, u64), usize>::new();
-    for usage in usages.values() {
-        let pair = (usage.parent_definition, usage.child_definition);
-
-        *sibling_usage_counts.entry(pair).or_default() += 1;
-    }
+    let single_usages = unique_keys(
+        usages
+            .values()
+            .map(|usage| (usage.parent_definition, usage.child_definition)),
+    );
     let mut mapped_by_parent = BTreeMap::new();
     for (&usage_id, usage) in usages {
         if result.contains_key(&usage_id) || ambiguous.contains_key(&usage_id) {
@@ -1231,9 +1220,9 @@ fn occurrence_placements(
         else {
             continue;
         };
-        let sibling_usage_count =
-            sibling_usage_counts[&(usage.parent_definition, usage.child_definition)];
-        if sibling_usage_count == 1 && placements.len() == 1 {
+        if placements.len() == 1
+            && single_usages.contains(&(usage.parent_definition, usage.child_definition))
+        {
             result.insert(usage_id, placements[0]);
             inferred.push(usage_id);
         } else if !placements.is_empty() {
@@ -1430,9 +1419,9 @@ fn product_ir_id(id: u64) -> ProductDefinitionId {
 fn product_definition_ir_id(
     product: u64,
     definition: u64,
-    definition_count: usize,
+    only_definition: bool,
 ) -> ProductDefinitionId {
-    if definition_count == 1 {
+    if only_definition {
         product_ir_id(product)
     } else {
         ProductDefinitionId::from(ids::product(

@@ -38,7 +38,7 @@ pub(super) fn check(
     exchange: &Exchange,
     ctx: &DecodeContext<'_>,
 ) -> Result<Vec<LossNote>, CodecError> {
-    let mut connect_points = BTreeMap::<u64, Vec<[f64; 3]>>::new();
+    let mut connect_points = BTreeMap::new();
     for (_, record) in exchange.entities("PROPERTY_DEFINITION_REPRESENTATION") {
         let (Some(property), Some(representation)) = (reference(record, 0), reference(record, 1))
         else {
@@ -54,7 +54,7 @@ pub(super) fn check(
         };
         for item in items(exchange, representation) {
             if let Some(point) = connect_point(exchange, item) {
-                connect_points.entry(connector).or_default().push(point);
+                cadmpeg_core::decode::insert_unique(&mut connect_points, connector, point);
             }
         }
     }
@@ -79,10 +79,9 @@ pub(super) fn check(
         let Some(length_mm) = end_to_end_length(exchange, representation, ctx)? else {
             continue;
         };
-        let (Some([p]), Some([q])) = (
-            connect_points.get(&first).map(Vec::as_slice),
-            connect_points.get(&second).map(Vec::as_slice),
-        ) else {
+        let (Some(Some(p)), Some(Some(q))) =
+            (connect_points.get(&first), connect_points.get(&second))
+        else {
             continue;
         };
         let Some(shape) = exchange

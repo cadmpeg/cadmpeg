@@ -12,6 +12,7 @@ use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::source_fidelity::SourceFidelity;
 
+use crate::cached_values::Placement;
 use crate::failure::{Measure, MeasureFailure};
 use crate::reason::UnavailableReason;
 use crate::report::{
@@ -21,7 +22,6 @@ use crate::select::SurfaceKind;
 use crate::value::{
     measured, Errors, Method, Point, Quantity, Scalar, SourceExactness, SourceField, Unit,
 };
-use placement::Placement;
 use surface::{Chart, ConeChart, CylinderChart, NurbsChart, PlaneChart, SphereChart, TorusChart};
 
 pub(crate) fn exactness(

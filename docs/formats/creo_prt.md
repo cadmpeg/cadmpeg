@@ -3693,8 +3693,8 @@ its stored affine `(u, v)` frame. An extrusion uses profile parameter followed
 by sweep coordinate. Other surface families use their stored surface chart.
 
 An angular two-chart scalar stream contains at least one standalone angle
-literal from `11 = pi`, `13 = 2*pi`, `14 = 3*pi/2`, `15 = -pi`, or `16 = -pi/2`
-at a token boundary. `12` retains its positive pi/2 value. The stream uses the
+literal from `11 = pi`, `13 = 2*pi`, `14 = 3*pi/2`, `15 = -pi`, or `16 = -pi/2`,
+or an `ec` or `ee` token, at a token boundary. `12` retains its positive pi/2 value. The stream uses the
 bounded preceding-scalar repeats and signed first-coordinate explicit values.
 Its tiny forms reconstruct IEEE-754 bytes as follows: `19 <tail7>` gives `3c
 <tail7>`, `32 <tail7>` gives `bc <tail7>`, `1a B C` gives `3c B C C C C C C`,
@@ -3703,7 +3703,11 @@ Its tiny forms reconstruct IEEE-754 bytes as follows: `19 <tail7>` gives `3c
 `3c <tail6> 00`; the eight-byte form `1e <tail7>` gives `3d <tail7>`. The
 four-byte form `ea B0 B1 B2` gives `B0 B1 B2 00 00 00 00 00`, as in the frame-slot
 lane (§9.1). The legacy two-chart and pcurve stateful streams also read this
-four-byte form. Each occupies one scalar slot. The form `00 <literal> <low>`
+four-byte form. The angular stream also reads the eight-byte form `ec <tail7>`
+as `<tail7> 00` and the four-byte form `ee B0 B1 B2` with `B2` in `{99, ff}` as
+`B0 B1 B2 B2 B2 B2 B2 B2`; either token marks a counted two-chart frame as
+angular even when its only standalone angle literal is `12`. Each occupies one
+scalar slot. The form `00 <literal> <low>`
 replaces the literal's low IEEE byte with `low`; the literal is an angle or one
 of `04`, `0e`, `0f`, `10`, and `18`. For this replacement, `04` has IEEE image
 `3f ef ff ff ff ff ff ff`. The replacement supplies the value used by following

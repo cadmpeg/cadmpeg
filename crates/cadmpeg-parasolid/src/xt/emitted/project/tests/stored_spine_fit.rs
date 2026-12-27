@@ -45,10 +45,9 @@ pub(super) fn centre(x: f64) -> Point3 {
 
 pub(super) fn bare_corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, CurveId) {
     let floor = plane("floor", Vector3::new(0.0, 0.0, 1.0));
-    let wall = Surface {
-        id: SurfaceId::mint(key("pipe")).unwrap(),
-        source_object: None,
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+    let wall = Surface::new(
+        SurfaceId::mint(key("pipe")).unwrap(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
             CylinderSurface::try_new(
                 Point3::new(0.0, 0.0, 6.0),
                 Vector3::new(1.0, 0.0, 0.0),
@@ -57,7 +56,7 @@ pub(super) fn bare_corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, C
             )
             .unwrap(),
         )),
-    };
+    );
     let spine_id = CurveId::mint(key("spine")).unwrap();
     let construction = ProceduralSurfaceId::mint(key("blend-construction")).unwrap();
     let blend = BlendSurfacePayload::try_new(
@@ -80,14 +79,13 @@ pub(super) fn bare_corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, C
         surfaces: vec![
             floor,
             wall,
-            Surface {
-                id: surface.clone(),
-                source_object: None,
-                geometry: SurfaceGeometry::Procedural {
+            Surface::new(
+                surface.clone(),
+                SurfaceGeometry::Procedural {
                     construction: construction.clone(),
                     cache: None,
                 },
-            },
+            ),
         ],
         ..ProjectedBrep::default()
     };
@@ -96,12 +94,8 @@ pub(super) fn bare_corner_blend(spine: SolvedCurveGeometry) -> (ProjectedBrep, C
         ProceduralSurfaceDefinition::Blend(blend),
         None,
     ));
-    brep.curves.push(Curve {
-        id: spine_id.clone(),
-        geometry: CurveGeometry::Solved(spine),
-        parameter_range: None,
-        source_object: None,
-    });
+    brep.curves
+        .push(Curve::new(spine_id.clone(), CurveGeometry::Solved(spine)));
     (brep, spine_id)
 }
 
@@ -128,11 +122,7 @@ pub(super) fn add_face(brep: &mut ProjectedBrep, name: &str, [low, high]: [f64; 
                 None,
             ));
             let vertex = VertexId::mint(key(&format!("{name}-vertex-{index}"))).unwrap();
-            brep.vertices.push(Vertex {
-                id: vertex.clone(),
-                point,
-                tolerance: None,
-            });
+            brep.vertices.push(Vertex::new(vertex.clone(), point));
             vertex
         })
         .collect();
@@ -143,47 +133,41 @@ pub(super) fn add_face(brep: &mut ProjectedBrep, name: &str, [low, high]: [f64; 
         let (start, end) = (corners[index], corners[(index + 1) % 4]);
         let chord = end.vector_from(start);
         let curve = CurveId::mint(key(&format!("{name}-edge-curve-{index}"))).unwrap();
-        brep.curves.push(Curve {
-            id: curve.clone(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
+        brep.curves.push(Curve::new(
+            curve.clone(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
                 FinitePoint3::new(start).unwrap(),
                 UnitVector3::normalized(chord).unwrap(),
             ))),
-            parameter_range: None,
-            source_object: None,
-        });
+        ));
         let edge = EdgeId::mint(key(&format!("{name}-edge-{index}"))).unwrap();
         brep.edges.push(Edge {
-            id: edge.clone(),
-            carrier: EdgeCarrier::new(Some(curve), Some([0.0, chord.norm()])).unwrap(),
             ends: Some(EdgeEnds::new(
                 vertices[index].clone(),
                 vertices[(index + 1) % 4].clone(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                edge.clone(),
+                EdgeCarrier::new(Some(curve), Some([0.0, chord.norm()])).unwrap(),
+            )
         });
         let coedge = CoedgeId::mint(key(&format!("{name}-coedge-{index}"))).unwrap();
-        brep.coedges.push(Coedge {
-            id: coedge.clone(),
-            owner_loop: lp.clone(),
+        brep.coedges.push(Coedge::new(
+            coedge.clone(),
+            lp.clone(),
             edge,
-            radial_next: coedge.clone(),
-            sense: Sense::Forward,
-            pcurves: Vec::new(),
-            use_curve: None,
-        });
+            coedge.clone(),
+            Sense::Forward,
+        ));
         coedges.push(coedge);
     }
-    brep.faces.push(Face {
-        id: face.clone(),
-        shell: ShellId::mint(key("shell")).unwrap(),
+    brep.faces.push(Face::new(
+        face.clone(),
+        ShellId::mint(key("shell")).unwrap(),
         surface,
-        sense: Sense::Forward,
-        loops: FaceLoops::unspecified(vec![lp.clone()]),
-        name: None,
-        color: None,
-        tolerance: None,
-    });
+        Sense::Forward,
+        FaceLoops::unspecified(vec![lp.clone()]),
+    ));
     brep.loops.push(Loop {
         id: lp,
         face,

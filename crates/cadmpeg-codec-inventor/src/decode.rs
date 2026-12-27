@@ -296,7 +296,7 @@ fn decode_container<'a>(
     let protein_parts = protein.give_ups(ctx)?;
     let protein_members_unread = !protein_parts.is_empty();
     let protein_instances = protein.members;
-    let material_catalog =
+    let mut material_catalog =
         crate::materials::project_catalog(ctx, &protein_instances, &mut admitted_entities)?;
     let ProteinNativeRecords {
         assets: protein_assets,
@@ -304,7 +304,7 @@ fn decode_container<'a>(
         rejected: protein_rejected,
     } = project_protein_records(ctx, protein_instances)?;
     let mut ufrx_rejected = Rejections::default();
-    ir.model.appearances = material_catalog.appearances;
+    ir.model.appearances = std::mem::take(&mut material_catalog.appearances);
     let protein_appearance_count = ir.model.appearances.len();
     let ufrx = project_ufrx_state(ctx, &container.ufrx, &mut ufrx_rejected)?;
     let protein_issue_records = protein_rejected.records;
@@ -1836,12 +1836,11 @@ fn decode_container<'a>(
                         material_catalog.ambiguous_textures.len()
                     )));
                 }
-                if !material_catalog.unresolved_textures.is_empty() {
-                    losses.push(InventorLossCode::MaterialTextureUnresolved.note(format!(
-                        "{} Protein texture connection(s) name no readable texture asset and were omitted.",
-                        material_catalog.unresolved_textures.len()
-                    )));
-                }
+                losses.extend(
+                    material_catalog
+                        .unresolved_texture_messages()
+                        .map(|message| InventorLossCode::MaterialTextureUnresolved.note(message)),
+                );
                 if !material_catalog.invalid_transparencies.is_empty() {
                     losses.push(InventorLossCode::MaterialTransparencyInvalid.note(format!(
                         "{} Protein appearance(s) state a transparency outside [0, 1]; their base colors keep the opacity of the color member.",
@@ -2332,7 +2331,7 @@ fn decode_container<'a>(
                 crate::design_v11::body_producers::project(ir, &results)?;
                 crate::design_v11::outputs::project(ir, &results, &joined);
                 crate::design_v11::omissions::charge(
-                    token,
+                    (&ctx.policy().limits, token),
                     ir,
                     reads,
                     (&results, &joined),

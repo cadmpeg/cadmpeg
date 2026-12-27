@@ -48,7 +48,7 @@ fn planar_rechart_recovers_a_foreign_consolidated_chart() {
             > 1.0,
         "the unrecharted stored chart must not be mistaken for the target chart"
     );
-    let derivative = chart.derivative([1.0, 0.0]);
+    let derivative = chart.derivative([1.0, 0.0]).expect("a linear chart");
     assert!(
         (derivative[0].hypot(derivative[1]) - 1.0).abs() < 1.0e-12,
         "an isometry preserves derivative magnitude"
@@ -207,6 +207,32 @@ fn a_revolution_frame_admitted_when_read_converts_to_a_torus_without_a_second_ax
     };
     assert!((torus.major_radius().get() - 4.0).abs() <= 1.0e-9);
     assert_eq!(torus.minor_radius().get(), 3.0);
+}
+
+#[test]
+fn a_revolved_circle_centered_on_the_axis_is_a_sphere() {
+    let mut bytes = crate::test_support::test_b2::b2_resolved_revolution_stream();
+    bytes[8..16].copy_from_slice(&2.0_f64.to_le_bytes());
+    let records = crate::wire::records::consolidated_records(&bytes);
+    let resolved =
+        crate::families::b2::records::b2_resolved_revolutions_from_records(&bytes, &records);
+    assert_eq!(resolved.len(), 1);
+    let bindings = with_admission(|admission| {
+        super::super::append_consolidated_revolutions(
+            &mut CadIr::empty(),
+            &mut AnnotationBuilder::<()>::default(),
+            &resolved,
+            admission,
+        )
+    })
+    .expect("append consolidated revolutions");
+    let [binding] = bindings.as_slice() else {
+        panic!("the admitted revolution converts to one sphere");
+    };
+    let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(sphere)) = &binding.geometry else {
+        panic!("the revolution is a sphere");
+    };
+    assert_eq!(sphere.radius().get(), 3.0);
 }
 
 #[test]

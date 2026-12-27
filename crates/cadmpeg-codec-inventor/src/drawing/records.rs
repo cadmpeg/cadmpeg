@@ -2,6 +2,7 @@
 //! Drawing sheet and view record prefixes.
 
 use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::IdentityKey;
@@ -251,17 +252,14 @@ impl Record {
             "81136d8ad111566b600038bd861c3cb0" => CACHED_VIEW,
             _ => return Ok(false),
         };
-        match parse(
+        let fields = readable(parse(
             ctx,
             self.family,
             self.segment_version_major,
             type_id,
             View::over_retained(&self.payload),
-        ) {
-            Ok(fields) => Ok(fields == self.fields),
-            Err(error @ CodecError::ResourceLimit(_)) => Err(error),
-            Err(_) => Ok(false),
-        }
+        ))?;
+        Ok(fields.is_some_and(|fields| fields == self.fields))
     }
 
     fn identity(token: &IdentityKey, ordinal: u32) -> String {

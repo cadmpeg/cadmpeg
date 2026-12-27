@@ -253,6 +253,7 @@ fn style(height: Option<f64>, font_face: &str) -> Option<TextStyle> {
     let style = TextStyle {
         height: height.and_then(PositiveLength::new),
         font_family: crate::presentation::named(font_face),
+        ..TextStyle::new()
     };
     (!style.is_empty()).then_some(style)
 }

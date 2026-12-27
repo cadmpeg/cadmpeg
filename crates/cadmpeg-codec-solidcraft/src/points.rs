@@ -26,7 +26,7 @@ use serde_json::Value;
 use crate::history::make;
 use crate::loss::SolidcraftLossCode;
 use crate::package::Package;
-use crate::section::SectionOutcome;
+use crate::section::{record_key, SectionOutcome};
 
 const MAGIC: &[u8; 8] = b"SCPNTS01";
 // resource-cap: MAX_POINTS = 2
@@ -197,10 +197,7 @@ pub(crate) fn clouds<'a>(
                 "colors",
             ],
         );
-        let key = record
-            .get("id")
-            .and_then(Value::as_u64)
-            .map_or_else(|| index.to_string(), |id| id.to_string());
+        let key = record_key(index, record);
         let name = record.get("name").and_then(Value::as_str).unwrap_or("");
         let mut lose = |what: &str| {
             outcome.unread = true;

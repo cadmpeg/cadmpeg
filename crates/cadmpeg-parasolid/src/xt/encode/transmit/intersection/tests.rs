@@ -403,19 +403,13 @@ fn contact_on_cached_blend(
             )),
         },
     );
-    geometry.surfaces.push(Surface {
-        id: wall.clone(),
-        geometry: round,
-        source_object: None,
-    });
-    geometry.curves.push(Curve {
-        id: spine.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+    geometry.surfaces.push(Surface::new(wall.clone(), round));
+    geometry.curves.push(Curve::new(
+        spine.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Circle(
             CircleCurve::try_new(Point3::new(0.0, 0.0, 2.0), up, along, 18.0).expect("a circle"),
         )),
-        parameter_range: None,
-        source_object: None,
-    });
+    ));
     let support = |surface, reversed| Some(BlendSupport { surface, reversed });
     geometry.procedural_surfaces.push(ProceduralSurface::new(
         ball,
@@ -519,14 +513,13 @@ fn a_chart_on_an_offset_of_a_cached_blend_names_an_offset_of_the_blend() {
         ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(blend, distance)),
         None,
     ));
-    geometry.surfaces.push(Surface {
-        id: offset.clone(),
-        geometry: SurfaceGeometry::Procedural {
+    geometry.surfaces.push(Surface::new(
+        offset.clone(),
+        SurfaceGeometry::Procedural {
             construction,
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     // The plane `z = 1` crosses the ball in a circle of radius `18 + sqrt(3)`.
     let level = SurfaceId::mint("test:model:surface#level").expect("identity grammar");
     let plane = PlaneSurface::try_new(
@@ -534,11 +527,10 @@ fn a_chart_on_an_offset_of_a_cached_blend_names_an_offset_of_the_blend() {
         Vector3::new(0.0, 0.0, 1.0),
         Vector3::new(1.0, 0.0, 0.0),
     );
-    geometry.surfaces.push(Surface {
-        id: level.clone(),
-        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane.expect("a plane"))),
-        source_object: None,
-    });
+    geometry.surfaces.push(Surface::new(
+        level.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane.expect("a plane"))),
+    ));
     let grown = 1.0 + 3.0_f64.sqrt() / 18.0;
     let carrier = geometry.curves.iter_mut().find(|held| held.id == curve);
     let CurveGeometry::Procedural {
@@ -865,11 +857,7 @@ fn with_edge_pcurves(ir: &mut CadIr) {
             geometry,
             metadata: PcurveMetadata::default(),
         });
-        ir.geometry.coedges[index].pcurves = vec![PcurveUse {
-            pcurve: id,
-            isoparametric: None,
-            parameter_range: None,
-        }];
+        ir.geometry.coedges[index].pcurves = vec![PcurveUse::new(id)];
     }
 }
 

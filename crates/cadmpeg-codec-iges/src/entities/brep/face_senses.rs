@@ -185,11 +185,10 @@ mod tests {
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap();
-        ir.geometry.surfaces.push(Surface {
-            id: plane_id.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
-            source_object: None,
-        });
+        ir.geometry.surfaces.push(Surface::new(
+            plane_id.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane)),
+        ));
 
         let segments = [
             (Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
@@ -201,12 +200,10 @@ mod tests {
         for (idx, (origin, dir)) in segments.into_iter().enumerate() {
             let id = CurveId::mint(format!("test:curve:seg#{idx}")).unwrap();
             let line = LineCurve::try_new(origin, dir).unwrap();
-            ir.geometry.curves.push(Curve {
-                id: id.clone(),
-                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
-                parameter_range: None,
-                source_object: None,
-            });
+            ir.geometry.curves.push(Curve::new(
+                id.clone(),
+                CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+            ));
             curve_ids.push(id);
         }
 
@@ -216,12 +213,10 @@ mod tests {
         let mut edge_ids = Vec::new();
         for (idx, curve_id) in curve_ids.iter().enumerate() {
             let edge_id = EdgeId::mint(format!("test:brep:edge#{idx}")).unwrap();
-            geom.edges.push(Edge {
-                id: edge_id.clone(),
-                ends: None,
-                carrier: EdgeCarrier::new(Some(curve_id.clone()), Some([0.0, 1.0])).unwrap(),
-                tolerance: None,
-            });
+            geom.edges.push(Edge::new(
+                edge_id.clone(),
+                EdgeCarrier::new(Some(curve_id.clone()), Some([0.0, 1.0])).unwrap(),
+            ));
             edge_ids.push(edge_id);
         }
 
@@ -232,15 +227,13 @@ mod tests {
             for (seg_idx, edge_id) in edge_ids.iter().enumerate() {
                 let coedge_id =
                     CoedgeId::mint(format!("test:brep:coedge#{face_idx}_{seg_idx}")).unwrap();
-                geom.coedges.push(Coedge {
-                    id: coedge_id.clone(),
-                    owner_loop: loop_id.clone(),
-                    edge: edge_id.clone(),
-                    sense: Sense::Forward,
-                    pcurves: Vec::new(),
-                    use_curve: None,
-                    radial_next: coedge_id.clone(),
-                });
+                geom.coedges.push(Coedge::new(
+                    coedge_id.clone(),
+                    loop_id.clone(),
+                    edge_id.clone(),
+                    coedge_id.clone(),
+                    Sense::Forward,
+                ));
                 coedge_ids.push(coedge_id);
             }
             let ring = LoopRing::new(coedge_ids, Vec::new()).unwrap();
@@ -254,16 +247,13 @@ mod tests {
             } else {
                 Sense::Forward
             };
-            geom.faces.push(Face {
-                id: face_id,
-                shell: shell_id.clone(),
-                surface: plane_id.clone(),
+            geom.faces.push(Face::new(
+                face_id,
+                shell_id.clone(),
+                plane_id.clone(),
                 sense,
-                loops: FaceLoops::classified(loop_id, Vec::new()),
-                name: None,
-                color: None,
-                tolerance: None,
-            });
+                FaceLoops::classified(loop_id, Vec::new()),
+            ));
         }
 
         (ir, draft)
