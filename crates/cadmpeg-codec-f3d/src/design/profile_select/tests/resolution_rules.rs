@@ -1896,7 +1896,8 @@ fn cap_replacement_clears_transition_assumptions_and_keeps_prior_flags() {
         Point2::new(0.0, 10.0),
     );
     let s3 = line_entity(&sk_id, "s3", Point2::new(0.0, 10.0), Point2::new(0.0, 0.0));
-    let corner = |u: f64, v: f64| Point2::new(10.0 + u * 3.0, 5.0 + v * 2.0);
+    let div = line_entity(&sk_id, "div", Point2::new(5.0, 0.0), Point2::new(5.0, 10.0));
+    let corner = |u: f64, v: f64| Point2::new(u * 2.0, 5.0 + v * 1.0);
     let straddling = SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#straddling").unwrap(),
         sk_id.clone(),
@@ -1918,7 +1919,14 @@ fn cap_replacement_clears_transition_assumptions_and_keeps_prior_flags() {
             .unwrap(),
         )),
     );
-    let entities = vec![s0.clone(), s1.clone(), s2.clone(), s3.clone(), straddling];
+    let entities = vec![
+        s0.clone(),
+        s1.clone(),
+        s2.clone(),
+        s3.clone(),
+        div,
+        straddling,
+    ];
     let sketch = make_sketch(
         name,
         vec![vec![
@@ -1928,10 +1936,11 @@ fn cap_replacement_clears_transition_assumptions_and_keeps_prior_flags() {
             s3.id().clone(),
         ]],
     );
-    let rect = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
+    let left_half = vec![(0.0, 0.0), (5.0, 0.0), (5.0, 10.0), (0.0, 10.0)];
+    let full = vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
     let topo1 = crate::test_support::history::plane_faces(&[
-        (1, 0.0, vec![rect.clone()]),
-        (2, 5.0, vec![rect]),
+        (1, 0.0, vec![left_half]),
+        (2, 5.0, vec![full]),
     ]);
     let history = history_with_topologies(&[AsmHistoricalTopology::default(), topo1]);
     let group = extrude_group(vec![10]);
