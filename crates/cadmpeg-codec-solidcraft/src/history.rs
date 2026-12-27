@@ -614,16 +614,13 @@ impl Walk<'_, '_> {
             });
         let constrained = constraints::point_operands(body);
         let on_endless = constraints::points_on(body, &loci.endless);
-        let mut placed_lines = BTreeMap::new();
-        for &(_, point) in &placing {
-            *placed_lines.entry(point).or_insert(0_usize) += 1;
-        }
-        let only_placing: BTreeSet<u64> = placed_lines
+        let placed =
+            cadmpeg_core::decode::unique_index(placing.iter().map(|&(_, point)| (point, ())));
+        let only_placing: BTreeSet<u64> = placed
             .iter()
-            .filter(|&(point, lines)| {
-                *lines == 1 && !roles.contains_key(point) && !constrained.contains(point)
-            })
+            .filter(|(_, once)| once.is_some())
             .map(|(&point, _)| point)
+            .filter(|point| !roles.contains_key(point) && !constrained.contains(point))
             .collect();
         let has_origin = points
             .first()
@@ -662,7 +659,7 @@ impl Walk<'_, '_> {
             }
             let helper = is_origin
                 || (held.is_empty()
-                    && (placed_lines.contains_key(&index) || on_endless.contains(&index)));
+                    && (placed.contains_key(&index) || on_endless.contains(&index)));
             self.ir.design.sketch_entities.push(entity_record(
                 entity_id,
                 &sketch_id,

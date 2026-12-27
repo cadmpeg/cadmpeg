@@ -90,6 +90,8 @@ The ladder does not specify CLI edit support, bounded native feature scans, or f
 | Plasticity `.plasticity`                           | L0    |
 | CATIA V4 `.model` and `.exp`                       | L0    |
 | Autodesk Alias `.wire`                             | L0    |
+| Ansys SpaceClaim and Discovery                     | L0    |
+| AutoCAD `.dxf`                                     | L0    |
 
 <!-- /generated: ladder-table -->
 
@@ -677,7 +679,8 @@ See [`formats/solidcraft.md`](formats/solidcraft.md), [`formats/solidcraft-cover
 | `step:ap242`                  | L9                     | none     |
 | `step:ap242-e1`               | detected               | emitted  |
 | `step:ap242-e2`               | L9                     | verified |
-| `step:ap242-e3`               | detected               | verified |
+| `step:ap242-e3`               | L3                     | verified |
+| `step:ap242-e4`               | detected               | none     |
 | `step:part28-xml`             | refused                | none     |
 | `step:ap242-bo-model-xml`     | detected               | none     |
 | `step:ap242-domain-model-xml` | detected               | none     |
@@ -1222,6 +1225,67 @@ Content detection against the four published PRONOM signatures (`fmt/1916`, `fmt
 - **Write:** None.
 
 See [`formats/wire.md`](formats/wire.md) and [`formats/wire-open-items.md`](formats/wire-open-items.md).
+
+## Ansys SpaceClaim and Discovery
+
+<!-- generated: dialects scdoc -->
+
+**Ladder: L0.**
+
+| Dialect           | Read     | Write |
+| ----------------- | -------- | ----- |
+| `scdoc:acis`      | detected | none  |
+| `scdoc:parasolid` | detected | none  |
+| `scdoc:dsco`      | detected | none  |
+| `scdoc:generic`   | detected | none  |
+| `scdoc:unknown`   | refused  | none  |
+
+<!-- /generated: dialects scdoc -->
+
+Content detection for OPC/ZIP packages carrying `SpaceClaim/document.xml` (`.scdoc`, `.scdocx`, `.dsco`), archive member classification, bounded XML metadata and entity-count extraction, embedded ACIS `.sab` and Parasolid `.x_b` header probing, `facets.bin` and PNG thumbnail probes, and explicit pending losses establish L0. Embedded ACIS/ASM and Parasolid B-rep geometry decoding, tessellation decoding, assembly placement resolution, named selections, and Discovery simulation payloads block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Container and detection:** Detects ZIP/OPC packages carrying `SpaceClaim/document.xml` with root `<Document xmlns="urn:core">`, rejecting plain-text `.scdoc` manual pages and unrelated ZIP packages. Classifies archive roles including `AcisBinary`, `ParasolidStream`, `Document`, `Manifest`, `Properties`, `PreviewImage`, `ModelData`, `Auxiliary`, and `Metadata`.
+- **Metadata and stream probes:** Parses `docProps/app.xml`, OPC core properties (`.psmdcp`), `[Content_Types].xml` modeler declarations, `SpaceClaim/Schemas/package.xsd`, `SpaceClaim/versions.xml`, `SpaceClaim/Discovery/discoverycore.xml`, and `SpaceClaim/document.xml` (version, design name, units, part/body/face/edge/component/selection/layer/material/physics/drawing counts, and `EncryptedData` element presence) under bounded `DecodeContext::parse_xml` limits. Probes embedded `.sab` (`ACIS BinaryFile`), `.x_b` (`B3\0\0\0: TRANSMIT` and `SCH_*` token), `facets.bin`, and `docProps/thumbnail.png` headers, and emits explicit pending losses (`scdoc/body.decode-pending`, `scdoc/facets.decode-pending`, `scdoc/assembly.decode-pending`, `scdoc/selection.decode-pending`, `scdoc/simulation.decode-pending`) plus recovery/unreadable losses.
+- **Write:** None.
+
+See [`formats/scdoc.md`](formats/scdoc.md) and [`formats/scdoc-open-items.md`](formats/scdoc-open-items.md).
+
+## AutoCAD `.dxf`
+
+**Container and kernel:** Tagged `(group_code, value)` interchange stream in either line-oriented ASCII text or binary form (22-byte `AutoCAD Binary DXF\r\n\x1a\x00` sentinel with 1-byte pre-R13 or 2-byte LE R13+ group codes). Solid bodies reside in `3DSOLID`, `BODY`, `REGION`, and `SURFACE` entities using inline obfuscated SAT text (`AC1015` through `AC1024`) or `ACDSDATA` binary SAB chunks (`AC1027` and `AC1032`).
+
+<!-- generated: dialects dxf -->
+
+**Ladder: L0.**
+
+| Dialect           | Read     | Write |
+| ----------------- | -------- | ----- |
+| `dxf:ac1006`      | detected | none  |
+| `dxf:ac1009`      | detected | none  |
+| `dxf:ac1012`      | detected | none  |
+| `dxf:ac1014`      | detected | none  |
+| `dxf:ac1015`      | detected | none  |
+| `dxf:ac1018`      | detected | none  |
+| `dxf:ac1021`      | detected | none  |
+| `dxf:ac1024`      | detected | none  |
+| `dxf:ac1027`      | detected | none  |
+| `dxf:ac1032`      | detected | none  |
+| `dxf:unversioned` | detected | none  |
+| `dxf:unknown`     | refused  | none  |
+
+<!-- /generated: dialects dxf -->
+
+Content detection across ASCII DXF and both 1-byte and 2-byte binary DXF, `HEADER` metadata and unit extraction, section and entity inventory, inline ACIS SAT header decoding, `ACDSDATA` binary SAB inventory, and explicit pending losses establish L0. Entity geometry lowering and ACIS/ASM body decoding block L1 and above. No evaluation of real files is recorded in [`docs/evaluations.toml`](evaluations.toml).
+
+### Read profile
+
+- **Framing and encodings:** Detects ASCII DXF (optional UTF-8 BOM and `999` comments before `(0, "SECTION")`, `(2, section_name)`) and binary DXF (22-byte sentinel with 1-byte `0xFF`-escaped or 2-byte LE group codes), rejecting arbitrary text and non-DXF inputs.
+- **Metadata, inventory, and ACIS inspection:** Extracts `$ACADVER`, `$ACADMAINTVER`, `$DWGCODEPAGE`, `$INSUNITS` (with unit label), `$MEASUREMENT`, `$LUNITS`, `$HANDSEED`, `$EXTMIN`, and `$EXTMAX` into `SourceMeta` attributes. Inventories `CLASSES`, `TABLES`/`LAYER`, `BLOCKS`, `ENTITIES` (with type counts), `OBJECTS`, `THUMBNAILIMAGE`, and `ACDSDATA`. De-obfuscates inline ACIS SAT header lines and validates `ACDSDATA` `ASM_Data` binary SAB headers (`ACIS BinaryFile` / `ASM BinaryFile`), emitting `dxf/entities.decode-pending`, `dxf/acis.decode-pending`, `dxf/container.noncanonical`, `dxf/metadata.unreadable`, and `dxf/body.scan-capped`.
+- **Write:** None.
+
+See [`formats/dxf.md`](formats/dxf.md) and [`formats/dxf-open-items.md`](formats/dxf-open-items.md).
 
 ## Maintaining these profiles
 

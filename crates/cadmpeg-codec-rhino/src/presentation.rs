@@ -3223,10 +3223,13 @@ fn named_child(
     ))
 }
 
+const DIMSTYLE_NO_ARROW_BLOCK_UUIDS_MAX_VERSION: i64 = 2_348_833_437;
+
 fn dimension_style_controls(
     data: &[u8],
     reader: &mut BoundedReader<'_>,
     archive: ArchiveVersion,
+    writer_version: Option<i64>,
     scale: MillimeterScale,
     minor: i32,
     child_ranges: &mut Vec<Range<usize>>,
@@ -3340,6 +3343,13 @@ fn dimension_style_controls(
     put!("angular_zero_suppression", reader.u32()?);
     put!("alternate_below", reader.bool()?);
     put!("arrow_types", [reader.u32()?, reader.u32()?, reader.u32()?]);
+    if minor == 0
+        && archive == ArchiveVersion::V6
+        && writer_version
+            .is_some_and(|version| version <= DIMSTYLE_NO_ARROW_BLOCK_UUIDS_MAX_VERSION)
+    {
+        return Ok(values);
+    }
     put!(
         "arrow_block_uuids",
         [
@@ -3681,15 +3691,25 @@ fn parse_v5_dimension_style(
     })
 }
 
+#[derive(Clone, Copy)]
+struct DimensionStyleStamp {
+    archive: ArchiveVersion,
+    writer_version: Option<i64>,
+}
+
 fn parse_dimension_style(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     data: &[u8],
     range: Range<usize>,
-    archive: ArchiveVersion,
+    stamp: DimensionStyleStamp,
     scale: MillimeterScale,
     source_offset: usize,
     warnings: &mut Diagnostics,
 ) -> Result<DimensionStyleRecord, FramingError> {
+    let DimensionStyleStamp {
+        archive,
+        writer_version,
+    } = stamp;
     let (chunk, mut reader, version) = anonymous(data, range, archive)?;
     if version.0 != 1 || version.1 < 0 {
         return Err(FramingError::unsupported(
@@ -3733,6 +3753,7 @@ fn parse_dimension_style(
         data,
         &mut reader,
         archive,
+        writer_version,
         scale,
         version.1,
         &mut child_ranges,
@@ -4465,14 +4486,11 @@ impl LayerKey {
 }
 
 pub(crate) fn layer_keys(layers: &[settings::LayerRecord]) -> Vec<LayerKey> {
-    let mut counts = HashMap::<Uuid, usize>::new();
-    for id in layers.iter().filter_map(|layer| layer.id) {
-        *counts.entry(id).or_default() += 1;
-    }
+    let unique = cadmpeg_core::decode::unique_keys(layers.iter().filter_map(|layer| layer.id));
     layers
         .iter()
         .map(|layer| {
-            let uuid = layer.id.filter(|id| counts[id] == 1);
+            let uuid = layer.id.filter(|id| unique.contains(id));
             let key = uuid.map_or_else(
                 || format!("index-{}-offset-{}", layer.index, layer.source.range.start),
                 |id| id.to_string(),
@@ -4862,7 +4880,10 @@ pub(crate) fn install(
                         ctx,
                         scan.data,
                         range,
-                        scan.archive,
+                        DimensionStyleStamp {
+                            archive: scan.archive,
+                            writer_version: scan.metadata.properties.writer_version,
+                        },
                         scale,
                         record.range.start,
                         &mut warnings,

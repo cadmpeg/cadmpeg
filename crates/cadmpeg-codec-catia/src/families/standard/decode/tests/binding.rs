@@ -480,7 +480,7 @@ fn standard_emission_reverses_face_pcurve_range() {
         .expect("closed topology");
         let mut annotations = AnnotationBuilder::new();
         crate::test_support::with_service_context(|ctx| {
-            let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+            let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
             emit_standard_topology(
                 ctx,
                 crate::families::standard::decode::EmitStandardTopologyInputs {
@@ -586,7 +586,7 @@ fn standard_planar_solid_emission_preserves_native_face_sense() {
                 limit_curve_bindings: &[None; 3],
                 limit_curves: &[],
                 refusal: &mut crate::nurbs::LaneRefusals::new(),
-                admission: &mut crate::families::FamilyEntityAdmission::new(ctx),
+                admission: &mut crate::admission::FamilyEntityAdmission::new(ctx),
             },
         )
     })

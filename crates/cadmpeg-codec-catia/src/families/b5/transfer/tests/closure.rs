@@ -147,7 +147,7 @@ fn transferred(graph: &B5Graph) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNot
     let mut ir = CadIr::empty();
     let mut refusal = crate::nurbs::LaneRefusals::new();
     crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
         assert!(transfer(
             &mut ir,
             &mut AnnotationBuilder::new(),
@@ -347,7 +347,7 @@ fn reversed_principal_sphere_great_circle_passes_neutral_validation() {
         .expect("identity grammar");
     let mut ir = CadIr::empty();
     crate::test_support::with_service_context(|ctx| {
-        let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
+        let mut admission = crate::admission::FamilyEntityAdmission::new(ctx);
         assert!(transfer(
             &mut ir,
             &mut AnnotationBuilder::new(),

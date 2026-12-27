@@ -6,7 +6,6 @@ use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCoedge, AsmHistoricalEdge, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use cadmpeg_f3d_native::records::topology::face::{DesignFaceOperand, DesignFaceRecipeNode};
-use std::collections::BTreeSet;
 mod feature_side;
 mod one_face_nodes;
 mod own_name;
@@ -187,8 +186,10 @@ fn add_edge(topology: &mut AsmHistoricalTopology, edge: i64, vertices: [i64; 2])
         end_vertex: vertices[1],
     });
 }
-fn singleton_lanes() -> Vec<BTreeSet<i64>> {
-    (100..=107).map(|face| BTreeSet::from([face])).collect()
+fn singleton_lanes() -> Vec<super::FastSet<i64>> {
+    (100..=107)
+        .map(|face| std::iter::once(face).collect())
+        .collect()
 }
 fn corner_walk_without_gates(index: &FaceRecipeIndex, vertex: i64, ordinals: &[i32]) -> bool {
     let corners = &index.corners[&vertex];
@@ -218,7 +219,9 @@ fn a_branching_fan_refuses_a_second_four_use_edge() {
 }
 #[test]
 fn endpoint_fans_retain_multiplicity_and_cyclic_adjacency() {
-    let lanes: Vec<BTreeSet<_>> = (10..14).map(|face| BTreeSet::from([face])).collect();
+    let lanes: Vec<super::FastSet<_>> = (10..14)
+        .map(|face| std::iter::once(face).collect())
+        .collect();
     assert!(fan_matches(&[0, 1, 2, 3], &[12, 13, 10, 11], &lanes));
     assert!(fan_matches(&[0, 1, 2, 3], &[13, 12, 11, 10], &lanes));
     assert!(!fan_matches(&[0, 1, 2, 3], &[10, 12, 11, 13], &lanes));
@@ -276,7 +279,7 @@ fn clause_edges(index: &FaceRecipeIndex, clauses: &[&[i32]], edges: &[i64]) -> V
             .collect(),
         postlude_value: None,
     };
-    let lanes = [100, 101].map(|face| BTreeSet::from([face]));
+    let lanes = [100, 101].map(|face| std::iter::once(face).collect());
     index.node_edges(&node, &lanes, edges)
 }
 #[test]

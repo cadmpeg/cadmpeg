@@ -1728,20 +1728,19 @@ fn appearances_that_differ_in_one_field_stay_apart() {
     let base = resolve_appearance(
         LayerInputs::default(),
         vec![TextureRef {
-            asset_guid: TextureAssetId::Guid(cadmpeg_core::nonblank_const!("t")),
-            slot: "generic_diffuse".to_owned(),
-            schema: "UnifiedBitmapSchema".to_owned(),
             paths: vec!["a".to_owned()],
-            urn: None,
-            mapping: super::build_texture_mapping(None, None, &mut BTreeMap::default()),
-            bump: None,
+            ..TextureRef::new(
+                TextureAssetId::Guid(cadmpeg_core::nonblank_const!("t")),
+                "generic_diffuse".to_owned(),
+                "UnifiedBitmapSchema".to_owned(),
+                super::build_texture_mapping(None, None, &mut BTreeMap::default()),
+            )
         }],
     );
     let mut bumped = base.clone();
     bumped.textures[0].bump = Some(BumpMap {
-        normal_map: None,
         depth: Length::new(2.0),
-        normal_scale: None,
+        ..BumpMap::new()
     });
     let mut moved = base.clone();
     moved.textures[0].paths = vec!["b".to_owned()];
