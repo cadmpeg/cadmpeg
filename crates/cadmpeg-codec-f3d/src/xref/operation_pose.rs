@@ -352,13 +352,26 @@ pub(crate) struct PoseHistory {
 pub(crate) struct StreamPoseHistories {
     /// The tables with entries, in record order.
     pub(crate) histories: Vec<PoseHistory>,
-    /// Tables that no grammar reads.
+    /// Tables that no grammar reads, and tables that name an occurrence and
+    /// have no entry for it.
     pub(crate) unread: usize,
     /// The occurrence record of each occurrence number that one ACT instance
     /// record states.
     pub(crate) numbers: BTreeMap<u32, u64>,
     /// The native id of each decoded local occurrence, by its record.
     pub(crate) occurrences: BTreeMap<u64, String>,
+}
+
+impl StreamPoseHistories {
+    /// Adds the table with the poses `history`, or one that no grammar reads.
+    fn add(&mut self, history: Option<PoseHistory>) {
+        match history {
+            Some(history) if !history.entries.is_empty() => self.histories.push(history),
+            Some(history)
+                if history.path_record_indices.is_empty() && history.path_numbers.is_empty() => {}
+            _ => self.unread += 1,
+        }
+    }
 }
 
 /// The cursor and the entry run at `at`, which ends the table.
@@ -558,17 +571,13 @@ fn read_histories(
         let found = streams
             .entry(cadmpeg_f3d_native::ids::native_scope(stream))
             .or_default();
-        match record.and_then(|(version, body)| parse_history(body, version)) {
-            Some(history) if history.entries.is_empty() => {}
-            Some(history) => {
-                ctx.charge_entities(
-                    cadmpeg_core::decode::u64_from_index(history.entries.len()),
-                    "read F3D operation-table poses",
-                )?;
-                found.histories.push(history);
-            }
-            None => found.unread += 1,
-        }
+        let history = record.and_then(|(version, body)| parse_history(body, version));
+        let entries = history.as_ref().map_or(0, |history| history.entries.len());
+        ctx.charge_entities(
+            cadmpeg_core::decode::u64_from_index(entries),
+            "read F3D operation-table poses",
+        )?;
+        found.add(history);
         Ok(())
     })?;
     if streams.is_empty() {
