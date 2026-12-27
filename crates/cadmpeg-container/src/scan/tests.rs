@@ -166,7 +166,7 @@ fn scan_zip_rejects_variable_fields_outside_the_declared_directory_before_alloca
             ScanZip::new(View::over_retained(&source), &budget, true),
             Err(StopReason::Malformed(_))
         ));
-        assert!(budget.bytes_read() <= u64_from_index(FOOTER_WINDOW));
+        assert!(budget.bytes_read() <= u64_from_index(FOOTER_WINDOW + central_header::LEN));
     }
 }
 

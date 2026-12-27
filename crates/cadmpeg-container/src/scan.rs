@@ -170,7 +170,16 @@ impl<'a, 'b> ScanZip<'a, 'b> {
             } else {
                 Sole::Absent(eof_reason)
             };
-        } else if matches!(directory, Sole::One(_)) {
+        } else if let Sole::One(ref dir) = directory {
+            if bytes.tail_start.saturating_sub(dir.start) <= u64_from_index(FOOTER_WINDOW) {
+                match bytes.extend_tail(dir.start) {
+                    Ok(_) => {}
+                    Err(reason @ (StopReason::Cancelled | StopReason::ElapsedTime)) => {
+                        return Err(reason);
+                    }
+                    Err(_) => {}
+                }
+            }
             let (tail_start, tail) = bytes.tail_slice();
             let (all_ends, mut all_records) = candidates(tail, tail_start);
             for other in all_ends {
