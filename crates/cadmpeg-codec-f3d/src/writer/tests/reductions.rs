@@ -282,11 +282,7 @@ fn a_pole_loop_is_dropped_and_its_face_written() {
         .geometry
         .pcurves
         .remove(0);
-    let pcurve_use = PcurveUse {
-        pcurve: pcurve.id.clone(),
-        isoparametric: None,
-        parameter_range: None,
-    };
+    let pcurve_use = PcurveUse::new(pcurve.id.clone());
     ir.geometry.pcurves.push(pcurve);
     ir.geometry.points.push(Point::new(
         point.clone(),

@@ -14,6 +14,7 @@ written as `Record { tolerance: Some(t), ..Record::new(id, carrier) }`, or as
 import re
 import sys
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +25,9 @@ OPTIONAL = {"Option", "Vec", "BTreeMap", "BTreeSet", "NativeOptions"}
 WRITTEN = {
     ("products.rs", "Occurrence"): ("id", "prototype", "transform"),
 }
+# Crates whose literals are not rewritten yet. Remove a crate with its last
+# full literal, and add none.
+UNFINISHED = frozenset({"cadmpeg-codec-freecad", "cadmpeg-codec-sldprt", "cadmpeg-ir"})
 UNSTATED = re.compile(
     r"(?:None|(?:std::vec::)?Vec::new\(\)|vec!\[\s*\]|"
     r"(?:\w+::)*(?:BTreeMap|BTreeSet|NativeOptions)::new\(\)|"
@@ -94,6 +98,7 @@ def parts(text, start, end, angles=False):
     return found
 
 
+@lru_cache
 def records(root=ROOT):
     """The records that derive `New` or write it by hand, by name."""
     found = {}
@@ -238,6 +243,20 @@ def fix(source, known):
                 changed = True
         if not changed:
             return source, found
+
+
+def scan(crate, source):
+    """The line and the message of each full literal in a file of `crate`."""
+    known = records()
+    if crate in UNFINISHED or not any(match[1] in known for match in OPENED.finditer(source)):
+        return []
+    text = code(source)
+    return [
+        (source.count("\n", 0, literal.start) + 1,
+         f"The literal names every field of {literal.record.name}, so a new optional field "
+         "breaks it. Run python3 scripts/record_literals.py --fix on this file.")
+        for literal in literals(text, known)
+    ]
 
 
 def files(root, paths):
