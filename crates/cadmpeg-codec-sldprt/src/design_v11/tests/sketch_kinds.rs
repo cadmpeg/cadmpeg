@@ -384,7 +384,7 @@ fn a_reference_dimension_of_a_spatial_sketch_binds_a_driven_parameter() {
     use cadmpeg_ir::design::ids::{ParameterId, SpatialSketchId};
 
     let ir = part_with_history(
-        br#"<Keywords Name="Block"><Feature Name="Front" id="2"/><Feature Name="Top" id="3"/><Feature Name="Right" id="4"/><Sketch Name="Origin" Type="OriginProfileFeature" id="106"/><Sketch Name="Sketch1" Type="3DSketch" id="8"/><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion></Keywords>"#,
+        br#"<Keywords Name="Block"><Feature Name="Front" id="2"/><Feature Name="Top" id="3"/><Feature Name="Right" id="4"/><Sketch Name="Origin" Type="OriginProfileFeature" id="106"/><Sketch Name="Sketch1" Type="3DSketch" id="8"><Dimension Name="D1">50</Dimension><Dimension Name="D2">30</Dimension><Dimension Name="D3">&lt;MOD-DIAM&gt;10</Dimension></Sketch><Extrusion Name="Boss" Type="BossExtrude" id="7"><Dimension Name="D1">10</Dimension></Extrusion></Keywords>"#,
         &[("moRefPlane_c", "Front", 2), ("moRefPlane_c", "Top", 3), ("moRefPlane_c", "Right", 4), ("moOriginProfileFeature_c", "Origin", 106), ("mo3DProfileFeature_c", "Sketch1", 8), ("moExtrusion_c", "Boss", 7)],
     );
     let (mut ir, mut read) = super::state_zero::read_fixture_for(ir);

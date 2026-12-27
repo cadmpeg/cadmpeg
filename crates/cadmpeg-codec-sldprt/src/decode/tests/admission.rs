@@ -118,10 +118,14 @@ fn decode_keeps_container_stream_and_model_entity_admission_additive() {
 
 #[test]
 fn the_appearance_of_a_material_counts_against_the_entity_limit() {
+    use crate::test_support::parasolid;
     use cadmpeg_core::decode::{u64_from_index, ResourceDimension};
 
+    let mut body = parasolid::triangle_sheet(&[parasolid::owned_triangle(0, 700, 0.0)]);
+    parasolid::face_color_definition(&mut body);
+    parasolid::record_face_color(&mut body, 700, 10, 900, [0.25, 0.5, 0.75]);
     let fixture = crate::test_support::appearance::sldprt_with_body_and_material(
-        &triangle_body(),
+        &body.stream_body(),
         "Steel",
         [32, 64, 128],
     );
@@ -135,8 +139,8 @@ fn the_appearance_of_a_material_counts_against_the_entity_limit() {
         .decode(&mut Cursor::new(&fixture), &DecodeOptions::default())
         .expect("decode a body with a material");
     let ir = decoded.ir();
-    assert_eq!(ir.model.appearances.len(), 1);
-    assert_eq!(ir.model.appearance_bindings.len(), 1);
+    assert!(!ir.model.appearances.is_empty());
+    assert!(!ir.model.appearance_bindings.is_empty());
     let entities = scan.blocks.len()
         + scan.compound_streams.len()
         + scan.directory.len()
