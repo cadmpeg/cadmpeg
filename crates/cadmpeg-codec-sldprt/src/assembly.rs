@@ -134,7 +134,9 @@ impl AssemblyProjection {
                 )),
             );
         }
-        self.join_root(&mut decoded.ir);
+        if self.keeps_design {
+            self.join_root(&mut decoded.ir);
+        }
         let root = self
             .definitions
             .iter()
