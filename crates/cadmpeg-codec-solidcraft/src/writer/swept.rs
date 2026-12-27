@@ -2,8 +2,8 @@
 //! Lower sweeps, lofts and coils.
 
 use cadmpeg_core::{json, CodecError};
-use cadmpeg_ir::design::dimension::{Dimension, RadialDimension};
-use cadmpeg_ir::design::ops::shared::Law;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ops::shared::{Law, RadialDimension};
 use cadmpeg_ir::design::ops::swept::{
     HelicalSection, HelicalSweep, HelixLaw, HelixShape, HelixStart, Loft, LoftShape, ScalingLaw,
     SectionForm, SectionPlacement, SectionShape, Sweep, SweepOrientation, SweepSection, Twist,

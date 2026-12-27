@@ -62,16 +62,16 @@ fn container<'a>(
 ) -> Result<Vec<u8>, CodecError> {
     let document = serde_json::to_vec(document)
         .map_err(|error| CodecError::malformed(format_args!("SolidCraft document: {error}")))?;
-    let first = [
-        (MARKER_MEMBER, CompressionMethod::Stored, marker),
-        (DOCUMENT_MEMBER, CompressionMethod::Deflated, &document),
-    ];
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
-    for member in first.into_iter().map(Ok).chain(members) {
-        let (name, method, bytes) = member?;
+    let mut add = |(name, method, bytes): (&str, CompressionMethod, &[u8])| {
         zip.start_file(name, member_options(method))
             .map_err(|error| zip_error(&error))?;
-        zip.write_all(bytes)?;
+        zip.write_all(bytes).map_err(CodecError::from)
+    };
+    add((MARKER_MEMBER, CompressionMethod::Stored, marker))?;
+    add((DOCUMENT_MEMBER, CompressionMethod::Deflated, &document))?;
+    for member in members {
+        add(member?)?;
     }
     Ok(zip
         .finish()

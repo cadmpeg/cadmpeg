@@ -15,9 +15,7 @@ use cadmpeg_ir::design::ops::swept::{
 use cadmpeg_ir::design::options::{BodyForm, Boolean, LoopNesting, ProfileRef, SymmetricMeasure};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::regions::Arrangement;
-use cadmpeg_ir::design::selection::{
-    Anchor, OrderedSelection, PickTarget, Picked, Picks, SketchRegion,
-};
+use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked, Picks, SketchRegion};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;

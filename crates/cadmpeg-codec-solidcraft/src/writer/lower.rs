@@ -499,7 +499,7 @@ fn placed_features<'a>(
                 }),
             })
         })
-        .collect::<Result<Vec<_>, _>>()?;
+        .collect::<Result<Vec<_>, CodecError>>()?;
     let mut containers = timeline.containers.iter().map(|held| held.container);
     if !placed.is_empty() && containers.any(|held| matches!(held, Container::Unstated { .. })) {
         order = Order::Unstated;

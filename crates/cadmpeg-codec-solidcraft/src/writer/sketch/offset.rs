@@ -347,8 +347,9 @@ pub(super) fn lower_all(
     let mut left_out = BTreeSet::new();
     let order = loop {
         let kept = |index: usize| {
-            let read = sources(index).filter(|_| !left_out.contains(&index));
-            read.filter(|parent| !left_out.contains(parent))
+            let left_out = &left_out;
+            sources(index)
+                .filter(move |parent| !left_out.contains(&index) && !left_out.contains(parent))
         };
         let order = dependency_order(offsets.len(), kept, |index| index);
         if order.len() == offsets.len() {

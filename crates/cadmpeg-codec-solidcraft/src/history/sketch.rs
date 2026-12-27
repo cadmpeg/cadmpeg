@@ -487,6 +487,7 @@ mod tests {
                 Some(SketchPoint {
                     id: format!("p{index}"),
                     pos: *pos,
+                    fixed: false,
                 })
             })
             .collect()
