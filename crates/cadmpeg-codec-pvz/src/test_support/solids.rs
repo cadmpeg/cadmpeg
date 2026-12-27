@@ -6,6 +6,7 @@
 //! when the domain normal points out of the solid, and inner loops
 //! clockwise. The two coedges of each edge run in opposite directions.
 
+use cadmpeg_ir::math::array::{add, dot, norm, scale, sub};
 use cadmpeg_test_support::polyhedron::cross;
 use std::f64::consts::TAU;
 
@@ -315,22 +316,6 @@ pub(crate) fn polyhedron_stream(polyhedron: &Polyhedron) -> Stream {
     stream
 }
 
-fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-fn scale(a: [f64; 3], factor: f64) -> [f64; 3] {
-    a.map(|value| value * factor)
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
 fn unit(a: [f64; 3]) -> [f64; 3] {
-    scale(a, dot(a, a).sqrt().recip())
+    scale(a, norm(a).recip())
 }
