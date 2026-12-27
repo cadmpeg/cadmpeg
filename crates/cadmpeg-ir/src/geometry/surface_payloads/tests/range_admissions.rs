@@ -43,7 +43,6 @@ fn the_blend_admissions_hold_ordered_ranges_and_refuse_non_finite_scalars() {
     let curve = || CurveId::mint("synthetic:test:curve#blend").unwrap();
     let surface = || SurfaceId::mint("synthetic:test:surface#blend").unwrap();
     let side = |fields: Fields| RollingBallSide {
-        support_kind: VariableBlendSupportKind::Surface,
         surface: Some(RollingBallSupportSurface {
             surface: surface(),
             parameter_ranges: fields.side_surface_range,
@@ -52,10 +51,10 @@ fn the_blend_admissions_hold_ordered_ranges_and_refuse_non_finite_scalars() {
             curve: curve(),
             parameter_range: fields.side_curve_range,
         }),
-        pcurve: None,
-        location: Point3::new(0.0, 0.0, 0.0),
-        secondary_pcurve: None,
-        extension: None,
+        ..RollingBallSide::new(
+            VariableBlendSupportKind::Surface,
+            Point3::new(0.0, 0.0, 0.0),
+        )
     };
     let parameterization = |fields: Fields| RevisionSurfaceParameterization {
         u_interval: fields.u_interval,

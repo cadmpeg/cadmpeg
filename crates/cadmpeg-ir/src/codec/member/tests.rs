@@ -39,11 +39,11 @@ fn with_ctx<T>(check: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
 fn decoded(file: &[u8], name: &str) -> Decoded {
     let mut ir = CadIr::empty();
     let entry = NameEntry {
-        name: None,
         native: Some(NativeName::text(
             crate::codec_id!("test"),
             cadmpeg_core::text::NonBlankString::new(name).unwrap(),
         )),
+        ..NameEntry::new()
     };
     ir.design.names =
         BTreeMap::from([(EntityRef::Body(BodyId::mint(BODY).unwrap()), entry)]).into();

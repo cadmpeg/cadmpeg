@@ -364,6 +364,7 @@ pub(super) fn seed_head(reader: &mut Reader<'_>, class: &str) -> Res<(V, Ptr)> {
                 directions: [None, None],
                 body_carrier: None,
                 other_sources: false,
+                copy_word: None,
                 mirror_plane: None,
                 reverse: None,
                 table_pattern: None,

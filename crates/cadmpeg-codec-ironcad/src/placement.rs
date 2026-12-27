@@ -2,7 +2,7 @@
 //! Part and assembly records of the `Public Access` stream (`ironcad.md` §5).
 
 use cadmpeg_core::bytes::find_from;
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{utf16le, View};
 use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::transform::Transform;
 
@@ -473,16 +473,25 @@ fn next_name(payload: &[u8], mut from: usize) -> Option<usize> {
 }
 
 pub(crate) fn name_at(payload: &[u8], at: usize) -> Option<String> {
-    let count = usize::from(*payload.get(at + NAME_MARKER.len())?);
-    if count == 0 {
+    marked_text(payload, at)
+        .map(|(name, _)| name)
+        .filter(|name| !name.is_empty())
+}
+
+/// The text behind the name marker at `at`, counted in code units by one
+/// byte, and the offset after it.
+pub(crate) fn marked_text(bytes: &[u8], at: usize) -> Option<(String, usize)> {
+    let count_at = at.checked_add(NAME_MARKER.len())?;
+    if bytes.get(at..count_at)? != NAME_MARKER {
         return None;
     }
-    let start = at + NAME_MARKER.len() + 1;
-    let units: Vec<u16> = (0..count)
-        .map(|index| View::u16_le_at(payload, start + 2 * index))
-        .collect::<Option<_>>()?;
-    let name = String::from_utf16(&units).ok()?;
-    (name.chars().all(|c| !c.is_control())).then_some(name)
+    let start = count_at + 1;
+    let end = start + 2 * usize::from(*bytes.get(count_at)?);
+    Some((printable(bytes.get(start..end)?)?, end))
+}
+
+fn printable(bytes: &[u8]) -> Option<String> {
+    utf16le(bytes).filter(|text| !text.chars().any(char::is_control))
 }
 
 struct Property {
@@ -558,14 +567,8 @@ fn properties(record: &[u8]) -> (Vec<Property>, Option<String>) {
 }
 
 fn utf16(bytes: &[u8], at: usize, length: u32) -> Option<String> {
-    let units = usize::try_from(length).ok()? / 2;
-    let units: Vec<u16> = (0..units)
-        .map(|index| View::u16_le_at(bytes, at + 2 * index))
-        .collect::<Option<_>>()?;
-    let (&last, text) = units.split_last()?;
-    (last == 0).then_some(())?;
-    let text = String::from_utf16(text).ok()?;
-    text.chars().all(|c| !c.is_control()).then_some(text)
+    let end = at.checked_add(usize::try_from(length).ok()? & !1)?;
+    printable(bytes.get(at..end)?.strip_suffix(&[0, 0])?)
 }
 
 fn matrix(payload: &[u8], at: usize) -> Option<Transform> {

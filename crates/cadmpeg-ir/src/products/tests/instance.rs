@@ -23,10 +23,7 @@ fn path(names: &[&str]) -> OccurrencePath {
     OccurrencePath(
         names
             .iter()
-            .map(|name| PathStep {
-                occurrence: StepRef::Occurrence(occurrence_id(name)),
-                configuration: None,
-            })
+            .map(|name| PathStep::new(StepRef::Occurrence(occurrence_id(name))))
             .collect(),
     )
 }
@@ -47,13 +44,7 @@ fn occurrence(name: &str, overrides: Vec<NestedOverride>) -> Occurrence {
 }
 
 fn override_of(names: &[&str]) -> NestedOverride {
-    NestedOverride {
-        path: path(names),
-        transform: None,
-        suppressed: None,
-        visible: None,
-        representation: None,
-    }
+    NestedOverride::new(path(names))
 }
 
 #[test]
@@ -83,6 +74,7 @@ fn the_outermost_override_that_states_a_field_holds() {
             transform: at_x(5.0),
             suppressed: Some(true),
             visible: Some(false),
+            ..InstanceState::new()
         }
     );
     for path in [&[&a, &b][..], &[&b], &[&a, &c]] {
@@ -111,8 +103,8 @@ fn the_outermost_definition_lists_the_bodies_of_an_instance() {
         instance_bodies: entries
             .iter()
             .map(|(names, body)| InstanceBodies {
-                occurrence: path(names),
                 bodies: vec![BodyId::mint(format!("test:model:body#{body}")).unwrap()],
+                ..InstanceBodies::new(path(names))
             })
             .collect(),
         ..ProductDefinition::new(

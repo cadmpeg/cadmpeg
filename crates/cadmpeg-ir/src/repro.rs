@@ -399,12 +399,8 @@ pub fn cut_with_native(
         document.finalize();
     }
     let mut bundle = Bundle {
-        document,
-        signature,
         roots,
-        context: options.context.clone(),
-        manifest: Vec::new(),
-        incomplete_reason: None,
+        ..Bundle::new(document, signature, options.context.clone())
     };
     bundle.refresh_manifest()?;
     Ok(bundle)
