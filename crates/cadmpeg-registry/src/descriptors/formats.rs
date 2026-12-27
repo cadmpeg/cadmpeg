@@ -114,6 +114,10 @@ reader!(
     &["plasticity"],
     || Box::new(cadmpeg_codec_plasticity::PlasticityCodec)
 );
+#[cfg(feature = "pln")]
+reader!(PLN, cadmpeg_ir::format_id!("pln"), &["pln", "pla"], || {
+    Box::new(cadmpeg_codec_pln::PlnCodec)
+});
 #[cfg(feature = "prc")]
 reader!(PRC, cadmpeg_ir::format_id!("prc"), &["prc", "pdf"], || {
     Box::new(cadmpeg_codec_prc::PrcCodec)
@@ -248,6 +252,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &super::ONSHAPE,
     #[cfg(feature = "plasticity")]
     &PLASTICITY,
+    #[cfg(feature = "pln")]
+    &PLN,
     #[cfg(feature = "prc")]
     &PRC,
     #[cfg(feature = "pvz")]

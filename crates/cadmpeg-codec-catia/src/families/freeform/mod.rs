@@ -30,12 +30,14 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralCurve, ProceduralSurface, RecordBounds, SolvedCurveGeometry,
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, ProceduralCurveId,
     ProceduralSurfaceId, RegionId, ShellId, SurfaceId, UnknownId, VertexId,
 };
 use cadmpeg_ir::math::point_grid::PointGrid;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::wire_body::WireBodyIds;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, FaceLoops, Loop, LoopBoundary, LoopRing, PcurveUse, Point,
@@ -955,6 +957,7 @@ pub(super) fn try_decode_freeform_surfaces(
             &mut ir,
             &mut annotations,
             &scan.data,
+            &sources,
             &consolidated_records,
             refusal,
             &mut admission,
@@ -2111,6 +2114,7 @@ fn append_a5_rolling_ball_pools(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     data: &[u8],
+    sources: &[Vec<crate::wire::records::SourceExtent>],
     records: &[crate::wire::records::ConsolidatedRecord],
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
@@ -2145,7 +2149,11 @@ fn append_a5_rolling_ball_pools(
         .checked_mul(MAX_PATCH_RECORD_VISITS_PER_RECORD)
         .ok_or_else(|| cadmpeg_core::CodecError::malformed("CATIA patch work budget overflow"))?;
     let patch_budget = WorkBudget::new(patch_limit);
-    for jet in crate::families::a5a8::records::a5_freeform_curves_from_records(data, records) {
+    for jet in records.iter().filter_map(|record| {
+        crate::families::a5a8::records::a5_rolling_curve_from_record_in_sources(
+            data, sources, record, false, None,
+        )
+    }) {
         if jet.tail_flag_inferred {
             refusal.push_rolling_tail_flag_inferred(jet.pos);
         }
@@ -2772,7 +2780,7 @@ pub(super) fn append_freeform_surface_pools(
         ));
     }
 
-    append_a5_rolling_ball_pools(ir, annotations, data, records, refusal, admission)?;
+    append_a5_rolling_ball_pools(ir, annotations, data, sources, records, refusal, admission)?;
 
     append_a8_rolling_ball_pools(ir, annotations, data, refusal, admission)?;
     let counts = append_resolved_consolidated_surface_curves(
@@ -2950,30 +2958,22 @@ fn append_resolved_consolidated_surface_curves(
         let id = curve.id.clone();
         curve_indices.insert(id, index);
     }
-    let mut face_surfaces = HashMap::new();
+    let mut face_surfaces = HashMap::<_, _, FastBuildHasher>::default();
     let mut face_tolerances = HashMap::new();
     for face in &ir.geometry.faces {
-        let face_id = face.id.clone();
-        let surface_id = face.surface.clone();
-        face_surfaces.insert(face_id, surface_id);
+        face_surfaces.insert(&face.id, &face.surface);
         let face_id = face.id.clone();
         face_tolerances.insert(face_id, face.tolerance);
     }
-    let mut loop_surfaces = HashMap::new();
+    let loop_surfaces = loops_from_faces(&face_surfaces, &ir.geometry.loops);
     let mut loop_faces = HashMap::new();
     for loop_ in &ir.geometry.loops {
         loop_faces.entry(&loop_.id).or_insert(&loop_.face);
-        let Some(surface_id) = face_surfaces.get(&loop_.face) else {
-            continue;
-        };
-        let loop_id = loop_.id.clone();
-        let surface_id = surface_id.clone();
-        loop_surfaces.insert(loop_id, surface_id);
     }
     let mut coedge_surfaces = Vec::new();
     let mut coedge_face_tolerances = Vec::new();
     for coedge in &ir.geometry.coedges {
-        let surface = loop_surfaces.get(&coedge.owner_loop).cloned();
+        let surface = loop_surfaces.get(&coedge.owner_loop).copied().cloned();
         coedge_surfaces.push(surface);
         let tolerance = loop_faces
             .get(&coedge.owner_loop)

@@ -98,6 +98,17 @@ pub(crate) enum RecordKey {
     Start(usize),
 }
 
+/// Special sweep variants whose full parametric extent or cavity construction
+/// is not represented directly as a neutral extrusion or revolution, but whose
+/// stored boolean sense and kernel record(s) can still be verified.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum SpecialSweep {
+    /// Extrusion with at least one end stopping at a face (`end_kind == 2`).
+    UpToFace { removes: bool },
+    /// Two-stream hollow sweep with wall thickness in millimetres (slot `14`).
+    Hollow { removes: bool, thickness: f64 },
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Shape {
     Sweep {
@@ -105,6 +116,8 @@ pub(crate) enum Shape {
         revolved: bool,
         /// `None` where a stored value has no established meaning.
         swept: Option<Swept>,
+        /// Verified-solid metadata for up-to-face or two-stream hollow sweeps.
+        special: Option<SpecialSweep>,
     },
     EdgeTreatment {
         /// `None` where the shape stores no kind.
@@ -482,6 +495,8 @@ fn edge_treatment(object: &ObjectItems, data: &[u8]) -> Option<Shape> {
 }
 
 const REMOVES: u32 = 1;
+const HOLLOW_MODE: u32 = 13;
+const HOLLOW_THICKNESS: u32 = 14;
 const TURN: u32 = 37;
 /// The angle from the profile normal to the sides, negative where the sides
 /// lean to the material.
@@ -494,8 +509,12 @@ const SHELL_THICKNESS: u32 = 57;
 /// that the swept shapes of this section hold.
 const CONSTANT: [(u32, i32); 3] = [(62, 3), (75, 1), (78, 2)];
 
+/// The kind of an end at a stored distance.
+const AT_DISTANCE: u32 = 0;
 /// The kind of an end that goes through the part.
 const THROUGH_ALL: u32 = 1;
+/// The kind of an end that stops at a face of the part.
+const UP_TO_FACE: u32 = 2;
 
 fn loft_shape(bytes: &[u8]) -> Shape {
     let Some((table, _)) = find_table(bytes, LOFT_TABLE) else {
@@ -538,29 +557,47 @@ fn sweep_shape(
         (false, true) => false,
         _ => return None,
     };
-    let swept = || {
-        let known = table.set().all(|index| {
-            [REMOVES, TURN, DRAFT, AHEAD, BEHIND].contains(&index)
-                || CONSTANT
-                    .iter()
-                    .any(|&(slot, value)| slot == index && table.integer(slot) == Some(value))
-        });
-        let removes = match table.integer(REMOVES) {
-            None => false,
-            Some(1) => true,
-            Some(_) => return None,
-        };
+    let removes = match table.integer(REMOVES) {
+        None => Some(false),
+        Some(1) => Some(true),
+        Some(_) => None,
+    };
+    let known = table.set().all(|index| {
+        [REMOVES, TURN, DRAFT, AHEAD, BEHIND].contains(&index)
+            || CONSTANT
+                .iter()
+                .any(|&(slot, value)| slot == index && table.integer(slot) == Some(value))
+    });
+    let end_kinds = (!revolved)
+        .then(|| {
+            Some([
+                View::u32_le_at(rest, ends::BEHIND)?,
+                View::u32_le_at(rest, ends::AHEAD)?,
+            ])
+        })
+        .flatten();
+    let has_up_to_face = end_kinds.is_some_and(|[behind, ahead]| {
+        [behind, ahead].iter().all(|kind| *kind <= UP_TO_FACE)
+            && [behind, ahead].contains(&UP_TO_FACE)
+    });
+    let swept = (|| {
+        let removes = removes?;
         let extent = if revolved {
             let turn = table.real(TURN).filter(|_| !table.is_set(BEHIND))?;
             (!table.is_set(DRAFT)).then_some(Extent::Turn(turn))?
         } else {
-            let end = |kind: usize, slot: u32| match View::u32_le_at(rest, kind)? {
+            let [behind, ahead] = end_kinds?;
+            if has_up_to_face {
+                return None;
+            }
+            let end = |kind: u32, slot: u32| match kind {
+                AT_DISTANCE => Some(End::At(table.real(slot)? * M_TO_MM)),
                 THROUGH_ALL => Some(End::ThroughAll),
-                _ => Some(End::At(table.real(slot)? * M_TO_MM)),
+                _ => None,
             };
             Extent::Length {
-                behind: end(ends::BEHIND, BEHIND)?,
-                ahead: end(ends::AHEAD, AHEAD)?,
+                behind: end(behind, BEHIND)?,
+                ahead: end(ahead, AHEAD)?,
             }
         };
         known.then_some(Swept {
@@ -569,10 +606,26 @@ fn sweep_shape(
             draft: -table.real(DRAFT).unwrap_or(0.0),
             removes,
         })
+    })();
+    let special = if swept.is_some() {
+        None
+    } else if let (true, true, Some(removes)) = (known, has_up_to_face, removes) {
+        Some(SpecialSweep::UpToFace { removes })
+    } else if let (Some(removes), Some(1..=3)) = (removes, table.integer(HOLLOW_MODE)) {
+        table
+            .real(HOLLOW_THICKNESS)
+            .filter(|value| table.is_set(HOLLOW_THICKNESS) && value.is_finite() && *value > 0.0)
+            .map(|value| SpecialSweep::Hollow {
+                removes,
+                thickness: value * M_TO_MM,
+            })
+    } else {
+        None
     };
     Some(Shape::Sweep {
         revolved,
-        swept: swept(),
+        swept,
+        special,
     })
 }
 
