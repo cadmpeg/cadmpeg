@@ -1497,7 +1497,6 @@ fn faceless_document_with_unowned_pcurve_writes_free_point() {
             None,
             Some(cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite")),
             None,
-            None,
         ),
     });
     let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("plan");
