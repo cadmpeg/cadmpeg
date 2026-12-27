@@ -5473,7 +5473,7 @@ pub(crate) fn fillet(r: &mut Reader<'_>) -> Res<V> {
         var_fillet_end(r)?;
         return Ok(n);
     }
-    let z = r.zero_run(r.p, FILLET_LIST_GAP);
+    let mut z = r.zero_run(r.p, FILLET_LIST_GAP);
     if 1 < z && !isclass(r, r.p + z, SUOBLIST)? && isclass(r, r.p + z - 1, SUOBLIST)? {
         // The list's class tag opens with a zero byte.
         z -= 1;
