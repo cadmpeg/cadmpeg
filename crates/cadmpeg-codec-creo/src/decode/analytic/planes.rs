@@ -1674,11 +1674,9 @@ fn plane_candidates(
             );
         }
     }
-    let mut surface_row_counts = BTreeMap::<u32, usize>::new();
-    for row in &scan.surfaces.rows {
-        *surface_row_counts.entry(row.id).or_default() += 1;
-    }
-    candidates.retain(|id, _| surface_row_counts.get(id).copied().unwrap_or(0) < 2);
+    let repeated_rows =
+        cadmpeg_core::decode::repeated_keys(scan.surfaces.rows.iter().map(|row| row.id));
+    candidates.retain(|id, _| !repeated_rows.contains(id));
     Ok(candidates)
 }
 

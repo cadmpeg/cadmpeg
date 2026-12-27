@@ -352,7 +352,13 @@ impl Writer<'_, '_, '_, '_> {
             },
             (geometry, Some(PcurveSlot::Secondary)) => {
                 if edgeless {
-                    return Ok(self.embedded_fallback(index, CarrierRefusal::Untyped, embedded()));
+                    return Ok(self.embedded_fallback(
+                        index,
+                        CarrierRefusal::Frame(
+                            "an analytic face with secondary pcurves has an edgeless coedge",
+                        ),
+                        embedded(),
+                    ));
                 }
                 if let SurfaceGeometry::Torus(torus) = geometry {
                     if norm(torus.major_cos) <= norm(torus.minor_cos) {

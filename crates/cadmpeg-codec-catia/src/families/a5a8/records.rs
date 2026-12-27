@@ -1764,8 +1764,13 @@ fn parse_object_stream_pcurve(data: &[u8], frame: &ObjectFrame) -> Option<A8Pcur
         let ddu = scan_finite(&mut at)?;
         let ddv = scan_finite(&mut at)?;
         let range = [f64_le(data, at)?, f64_le(data, at + 8)?];
+        let knots = [f64_le(data, knot_start)?.get(), previous_knot?.get()];
         at += 16;
-        if data.get(at) != Some(&0x07) || mode % 4 != 1 || range[0] >= range[1] || end != at + 1 {
+        if data.get(at) != Some(&0x07)
+            || mode % 4 != 1
+            || !crate::math::range_in_knots(range.map(FiniteReal::get), knots)
+            || end != at + 1
+        {
             return None;
         }
         Some((

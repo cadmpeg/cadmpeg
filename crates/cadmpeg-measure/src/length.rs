@@ -190,8 +190,8 @@ pub(crate) fn curve_length(
 mod tests {
     use super::curve_length;
     use crate::budget::{PassAllowance, WorkProfile};
+    use crate::cached_values::Placement;
     use crate::canonical::curve::CurveChart;
-    use crate::canonical::placement::Placement;
     use crate::context::Eval;
     use crate::quadrature::{integrate, Target};
     use crate::test_support::builders::service_context;
@@ -203,12 +203,10 @@ mod tests {
     use cadmpeg_ir::scalar::NonZeroReal;
 
     fn make_curve(geometry: NurbsCurve) -> Curve {
-        Curve {
-            id: CurveId::mint("test:length:curve#c1").unwrap(),
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
-            parameter_range: None,
-            source_object: None,
-        }
+        Curve::new(
+            CurveId::mint("test:length:curve#c1").unwrap(),
+            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
+        )
     }
 
     #[test]

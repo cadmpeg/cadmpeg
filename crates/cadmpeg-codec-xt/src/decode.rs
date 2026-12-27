@@ -162,7 +162,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             losses.extend(issues.iter().map(assembly_loss));
             if ir.model.occurrences.is_empty()
                 && !stopped
-                && !cadmpeg_parasolid::xt::stream::holds_no_node(stream)
+                && !cadmpeg_parasolid::stream::holds_no_node(stream)
             {
                 losses.push(framed_without_carriers());
             }

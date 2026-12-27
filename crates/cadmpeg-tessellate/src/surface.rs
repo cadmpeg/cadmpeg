@@ -79,11 +79,11 @@ pub(crate) struct Carrier<'t, 'ir> {
 
 fn foot_jet(partials: SurfacePartials) -> Option<FootJet<2>> {
     Some(FootJet {
-        point: FinitePoint3::new(partials.point)?,
         partials: Some([
             FiniteVector3::new(partials.du)?,
             FiniteVector3::new(partials.dv)?,
         ]),
+        ..FootJet::new(FinitePoint3::new(partials.point)?)
     })
 }
 

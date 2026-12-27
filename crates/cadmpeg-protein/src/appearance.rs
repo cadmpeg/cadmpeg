@@ -191,13 +191,15 @@ impl TextureAsset {
             ))
         })?;
         Ok(TextureRef {
-            asset_guid: TextureAssetId::Guid(asset_guid),
-            slot: slot.to_owned(),
-            schema: self.schema.clone(),
             paths: self.paths.clone(),
             urn: self.urn.clone(),
-            mapping: self.mapping.clone(),
             bump: self.bump.clone(),
+            ..TextureRef::new(
+                TextureAssetId::Guid(asset_guid),
+                slot.to_owned(),
+                self.schema.clone(),
+                self.mapping.clone(),
+            )
         })
     }
 }
@@ -322,6 +324,7 @@ fn texture_asset(record: &DecodedRecord) -> Result<TextureAssetResult, CodecErro
             depth: distances[4],
             normal_scale: property_with_suffix(record, "bumpmap_NormalScale")
                 .and_then(PropertyValue::float_value),
+            ..BumpMap::new()
         })
     } else {
         None

@@ -270,6 +270,7 @@ fn torus_chart(torus: &super::model::Torus) -> Result<SurfaceChart, CarrierRefus
     require(
         perpendicular(torus.major_cos, torus.major_sin)
             && perpendicular(torus.major_cos, torus.axis)
+            && perpendicular(torus.major_sin, torus.axis)
             && equal_length(torus.major_cos, torus.major_sin),
         "torus major vectors are not a circle frame",
     )?;

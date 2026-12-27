@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::sole::sole_in;
-use std::collections::HashMap;
 
 use super::scalars::FeatureObjectNames;
 use crate::records::{FeatureHistory, FeatureInputLane};
@@ -11,10 +10,12 @@ pub(crate) fn bind(
     lanes: &[FeatureInputLane],
     exact: &super::profiles::ExactProfiles,
 ) {
-    let mut name_counts = HashMap::<String, usize>::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        *name_counts.entry(feature.name.clone()).or_default() += 1;
-    }
+    let unique_names = cadmpeg_core::decode::unique_keys(
+        histories
+            .iter()
+            .flat_map(|history| &history.features)
+            .map(|feature| feature.name.clone()),
+    );
     for history in histories {
         let mut bindings = Vec::new();
         for owner in &history.features {
@@ -22,7 +23,7 @@ pub(crate) fn bind(
                 || !owner.input_class.as_deref().is_some_and(|class| {
                     crate::carchive::rules::feature::PROFILE_OWNERS.contains(&class)
                 })
-                || name_counts.get(&owner.name) != Some(&1)
+                || !unique_names.contains(&owner.name)
             {
                 continue;
             }
@@ -61,7 +62,7 @@ pub(crate) fn bind(
             let Some(name) = profile else {
                 continue;
             };
-            if name_counts.get(name) != Some(&1) {
+            if !unique_names.contains(name) {
                 continue;
             }
             let Some(sketch) = sole_in(&history.features, |feature| &feature.name == name) else {
