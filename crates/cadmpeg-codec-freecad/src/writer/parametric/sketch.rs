@@ -350,16 +350,21 @@ pub(super) fn lower(
                 .map(|other| Constraint::coincident(first, other)),
         );
     }
-    let mut lowered_constraints = members
-        .constraints
-        .into_iter()
-        .map(|record| {
-            if record.native_ref.is_some() {
-                dropped(losses, record.id.as_str(), "constraint native reference");
+    let mut lowered_constraints = Vec::new();
+    for record in members.constraints {
+        match constraints::lower(record, parameters, &selectors, &geometry) {
+            Ok(constraint) => {
+                if record.native_ref.is_some() {
+                    dropped(losses, record.id.as_str(), "constraint native reference");
+                }
+                lowered_constraints.push(constraint);
             }
-            constraints::lower(record, parameters, &selectors, &geometry)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+            Err(CodecError::NotImplemented(reason)) => {
+                dropped(losses, record.id.as_str(), &reason);
+            }
+            Err(error) => return Err(error),
+        }
+    }
     lowered_constraints.extend(joins);
     Ok(SketchPlan {
         placement,

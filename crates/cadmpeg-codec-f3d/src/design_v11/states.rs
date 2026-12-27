@@ -158,6 +158,7 @@ mod consumed;
 pub(crate) mod memo;
 mod owned;
 pub(crate) mod steps;
+mod unchanged;
 
 use super::output_states::{self, StatedOutputs};
 use super::stored::consumed as stored_consumed;
@@ -411,8 +412,9 @@ pub(crate) struct PreparedScopeProjection {
     head_consumed: BTreeMap<(String, u64), BodyId>,
     pose_gap: Option<PoseGap>,
     pairs: stored_consumed::PairBodies,
-    /// The bodies of each feature that are not current.
-    unbound: BTreeMap<FeatureId, output_states::Unbound>,
+    /// The bodies that are not current, by the feature after which a state can
+    /// hold them.
+    unbound: BTreeMap<FeatureId, Vec<output_states::Reported>>,
     /// The features whose state after them the walk infers.
     inferred: BTreeSet<FeatureId>,
 }
@@ -1125,6 +1127,7 @@ fn attempt_deferred(
         pairs: walk.history_owners,
         bindings: &records.design_body_bindings,
         body_states: &records.body_states,
+        evidence: unchanged::Evidence::new(records, tails),
         shared_ids,
         digests: DigestCache::with_ledger(config.ledger, MAX_DIGEST_CACHE_BYTES),
         losses: &mut found,
@@ -1152,7 +1155,7 @@ fn attempt_deferred(
             Some(((stream.to_owned(), suffix), body.cloned()))
         })
         .collect::<stored_consumed::PairBodies>();
-    let unbound = output_states::unbound(records, scope, &pairs);
+    let unbound = output_states::unbound(records, scope, tails, &pairs);
     let read = match read {
         Ok(Ok(())) => current_base_deferred(&local, ir, scope, &mut items)
             .map(|()| Ok(()))
@@ -1230,6 +1233,7 @@ fn attempt(
         pairs: walk.history_owners,
         bindings: &records.design_body_bindings,
         body_states: &records.body_states,
+        evidence: unchanged::Evidence::new(records, tails),
         shared_ids,
         digests: DigestCache::with_ledger(&ledger, MAX_DIGEST_CACHE_BYTES),
         losses: &mut found,
@@ -1251,7 +1255,7 @@ fn attempt(
             Some(((stream.to_owned(), suffix), body.cloned()))
         })
         .collect::<stored_consumed::PairBodies>();
-    let unbound = output_states::unbound(records, scope, &pairs);
+    let unbound = output_states::unbound(records, scope, tails, &pairs);
     let read = match read {
         Ok(Ok(())) => current_base(&local, ir, scope, &mut evaluations).map(|()| Ok(())),
         other => other,
@@ -2859,12 +2863,13 @@ fn holding(
     definition: &ProductDefinitionId,
     entries: &[Entry<'_>],
     emitted: &[Planned],
+    proof: &unchanged::Proof<'_, '_>,
 ) -> Option<LossNote> {
     let features = emitted
         .iter()
-        .map(|planned| &entries[planned.entry])
-        .filter(|entry| entry.moves == Moves::Holds)
-        .map(|entry| entry.feature.as_str())
+        .filter(|planned| entries[planned.entry].moves == Moves::Holds)
+        .filter(|planned| !proof.is_unchanged_at(planned.entry))
+        .map(|planned| entries[planned.entry].feature.as_str())
         .collect::<BTreeSet<_>>();
     (!features.is_empty()).then(|| {
         F3dLossCode::HistoryStateHeld.note(format!(
@@ -3812,6 +3817,7 @@ struct Reader<'r, 'c> {
     pairs: &'r HashMap<String, HistoryPairOwner>,
     bindings: &'r [DesignBodyBinding],
     body_states: &'r BTreeSet<String>,
+    evidence: unchanged::Evidence<'r>,
     shared_ids: &'r SharedDocumentIds,
     digests: DigestCache,
     losses: &'r mut Vec<LossNote>,
@@ -4283,8 +4289,17 @@ impl<'r> Reader<'r, '_> {
         let pose_gap = PoseGap::new(&scope.definition, &entries, &planned[..emitted]);
         self.losses.extend(pose_gap.loss(|_| false));
         *self.pose_gap = Some(pose_gap);
-        self.losses
-            .extend(holding(&scope.definition, &entries, &planned[..emitted]));
+        self.losses.extend(holding(
+            &scope.definition,
+            &entries,
+            &planned[..emitted],
+            &unchanged::Proof::new(
+                &entries,
+                &histories,
+                &inferred,
+                (self.tails, &self.evidence),
+            ),
+        ));
         self.losses.extend(removals_unread(
             &scope.definition,
             &entries,
@@ -4599,8 +4614,17 @@ impl<'r> Reader<'r, '_> {
         let pose_gap = PoseGap::new(&scope.definition, &entries, &planned[..emitted]);
         self.losses.extend(pose_gap.loss(|_| false));
         *self.pose_gap = Some(pose_gap);
-        self.losses
-            .extend(holding(&scope.definition, &entries, &planned[..emitted]));
+        self.losses.extend(holding(
+            &scope.definition,
+            &entries,
+            &planned[..emitted],
+            &unchanged::Proof::new(
+                &entries,
+                &histories,
+                &inferred,
+                (self.tails, &self.evidence),
+            ),
+        ));
         self.losses.extend(removals_unread(
             &scope.definition,
             &entries,

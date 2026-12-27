@@ -17,23 +17,10 @@ use cadmpeg_ir::appearance::Appearance;
 use super::text::{float, floats, quoted};
 use super::Writer;
 use crate::asset_path::asset;
-
-const PREVIEW: &str = "UsdPreviewSurface";
-const OPEN_PBR: &str = "ND_open_pbr_surface_surfaceshader";
-const MATERIALX: &[&str] = &[
-    OPEN_PBR,
-    "ND_standard_surface_surfaceshader",
-    "ND_standard_surface_surfaceshader_100",
-    "ND_UsdPreviewSurface_surfaceshader",
-];
-const OMNI_PBR: &[&str] = &["OmniPBR", "OmniPBR_ClearCoat"];
-const OMNI_PBR_INPUTS: &[&str] = &[
-    "diffuse_color_constant",
-    "diffuse_tint",
-    "diffuse_texture",
-    "reflection_roughness_constant",
-    "metallic_constant",
-];
+use crate::schema::shading::{
+    MATERIALX_SURFACES as MATERIALX, MDL_SURFACES as OMNI_PBR, OMNI_PBR_INPUTS,
+    OPEN_PBR_SURFACE as OPEN_PBR, PREVIEW_SURFACE as PREVIEW,
+};
 
 struct Shared {
     names: [&'static str; 4],
@@ -320,7 +307,13 @@ impl<'ir> Writer<'ir, '_> {
             materialx_inputs.extend(self.materialx_textures(&planned, path, column));
         }
         if let (Some(mdl_inputs), Some(3)) = (&mut mdl_inputs, mdl_column) {
-            mdl_inputs.extend(Self::omni_pbr_textures(&planned));
+            let (textures, reduced) = Self::omni_pbr_textures(&planned);
+            mdl_inputs.extend(textures);
+            if reduced {
+                self.unwritten
+                    .reduced_appearances
+                    .insert(appearance.id.to_string());
+            }
         }
         self.shader(
             "PreviewSurface",

@@ -124,22 +124,21 @@ impl IntcurveSupportContext {
 }
 
 pub(super) fn reversed_side(side: &IntcurveSupportSide) -> Option<IntcurveSupportSide> {
-    let pcurve = match &side.pcurve {
-        None => None,
-        Some(pcurve) => Some(SupportPcurve {
-            geometry: pcurve.geometry.reversed_in_range([FiniteReal::ZERO; 2])?,
-            parameter_range: match pcurve.parameter_range {
-                None => None,
-                Some(range) => {
-                    let [start, end] = range.endpoints();
-                    Some(DirectedParameterRange::new([-end, -start]).ok()?)
-                }
-            },
-        }),
-    };
     Some(IntcurveSupportSide {
         surface: side.surface.clone(),
-        pcurve,
+        pcurve: match &side.pcurve {
+            None => None,
+            Some(pcurve) => Some(SupportPcurve {
+                geometry: pcurve.geometry.reversed_in_range([FiniteReal::ZERO; 2])?,
+                parameter_range: match pcurve.parameter_range {
+                    None => None,
+                    Some(range) => {
+                        let [start, end] = range.endpoints();
+                        Some(DirectedParameterRange::new([-end, -start]).ok()?)
+                    }
+                },
+            }),
+        },
     })
 }
 

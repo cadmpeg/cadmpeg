@@ -507,7 +507,7 @@ def scan_record_literals(sources: dict[Path, str], crate_dirs: tuple[Path, ...] 
         if len(parts) < 3 or parts[0] != "crates" or (wanted is not None and parts[1] not in wanted):
             continue
         findings += [Finding("record_literals", relative, *finding)
-                     for finding in _RECORD_LITERALS.scan(parts[1], source)]
+                     for finding in _RECORD_LITERALS.scan(source)]
     return findings
 
 

@@ -31,15 +31,13 @@ fn helix_fixture() -> (CadIr, CurveId) {
         .unwrap(),
     );
     let mut ir = CadIr::empty();
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Procedural {
+    ir.geometry.curves.push(Curve::new(
+        curve_id.clone(),
+        CurveGeometry::Procedural {
             construction: construction_id.clone(),
             cache: None,
         },
-        source_object: None,
-    });
+    ));
     ir.geometry.procedural_curves.push(procedural_curve! {
         id: construction_id,
         definition: definition,

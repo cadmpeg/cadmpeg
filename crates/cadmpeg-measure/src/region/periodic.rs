@@ -29,8 +29,6 @@ use crate::failure::{Measure, MeasureFailure, Outcome};
 use crate::reason::UnavailableReason;
 use crate::report::{Classification, LoopRole, RegionRule};
 
-const STRIP_LIFTS: [f64; 5] = [-2.0, -1.0, 0.0, 1.0, 2.0];
-
 struct Ring<'a> {
     index: usize,
     points: Cow<'a, [[f64; 2]]>,
@@ -84,10 +82,35 @@ pub(super) fn crossings_below(
     Ok(crossings)
 }
 
-fn encloses(points: &[[f64; 2]], point: [f64; 2], period: f64) -> bool {
-    STRIP_LIFTS
-        .iter()
-        .any(|k| winding_number(points, [point[0] + k * period, point[1]]) != 0)
+fn encloses(points: &[[f64; 2]], point: [f64; 2], period: f64) -> Outcome<bool> {
+    if !(period.is_finite() && period > 0.0 && point[0].is_finite() && point[1].is_finite()) {
+        return Err(crate::failure::Missing {
+            reason: UnavailableReason::EvaluationNonFinite,
+            entity: None,
+            message: "a loop's parameter values left the finite range".to_owned(),
+        });
+    }
+    let mut low = f64::INFINITY;
+    let mut high = f64::NEG_INFINITY;
+    for p in points {
+        if !(p[0].is_finite() && p[1].is_finite()) {
+            return Err(crate::failure::Missing {
+                reason: UnavailableReason::EvaluationNonFinite,
+                entity: None,
+                message: "a loop's parameter values left the finite range".to_owned(),
+            });
+        }
+        low = low.min(p[0]);
+        high = high.max(p[0]);
+    }
+    if !matches!(low.partial_cmp(&high), Some(std::cmp::Ordering::Less)) {
+        return Ok(false);
+    }
+    if low <= point[0] && point[0] <= high && winding_number(points, point) != 0 {
+        return Ok(true);
+    }
+    Ok(Lifts::periodic(point[0], [low, high], period)?
+        .any(|x| winding_number(points, [x, point[1]]) != 0))
 }
 
 fn above(ring: &Ring<'_>, point: [f64; 2], period: f64) -> Outcome<bool> {
@@ -187,9 +210,11 @@ pub(super) fn classify(
     {
         return Err(invalid("a loop at the apex and no one loop reaching it"));
     }
-    let contains = |a: &Ring<'_>, b: &Ring<'_>| {
-        b.sample()
-            .is_some_and(|point| encloses(&a.points, point, period))
+    let contains = |a: &Ring<'_>, b: &Ring<'_>| -> Measure<bool> {
+        let Some(point) = b.sample() else {
+            return Ok(false);
+        };
+        encloses(&a.points, point, period).map_err(Into::into)
     };
     let (base, outer, apex_member) = match wrapping.as_slice() {
         [] => {
@@ -273,7 +298,7 @@ pub(super) fn classify(
     if !wrapping.is_empty() {
         for (position, hole) in contractible.iter().enumerate() {
             for other in contractible.iter().skip(position + 1) {
-                if contains(hole, other) || contains(other, hole) {
+                if contains(hole, other)? || contains(other, hole)? {
                     return Err(invalid("one hole contains another"));
                 }
             }
@@ -390,5 +415,42 @@ mod tests {
             UnavailableReason::BoundaryPeriodUnresolved
         );
         assert!(started.elapsed() < PROMPT);
+    }
+
+    #[test]
+    fn encloses_handles_points_more_than_two_periods_away() {
+        let tau = std::f64::consts::TAU;
+        let square = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        assert_eq!(
+            super::encloses(&square, [3.0 * tau + 0.5, 0.5], tau),
+            Ok(true)
+        );
+        assert_eq!(
+            super::encloses(&square, [-3.0 * tau + 0.5, 0.5], tau),
+            Ok(true)
+        );
+        assert_eq!(
+            super::encloses(&square, [3.0 * tau + 2.0, 0.5], tau),
+            Ok(false)
+        );
+
+        let big = 2.0_f64.powi(57);
+        assert_eq!(big + tau, big);
+        let big_square = [
+            [big, 0.0],
+            [big + 1024.0, 0.0],
+            [big + 1024.0, 4.0],
+            [big, 4.0],
+        ];
+        assert_eq!(
+            super::encloses(&big_square, [big + 512.0, 2.0], tau),
+            Ok(true)
+        );
+        assert_eq!(
+            super::encloses(&big_square, [big + 2048.0, 2.0], tau)
+                .unwrap_err()
+                .reason,
+            UnavailableReason::BoundaryPeriodUnresolved
+        );
     }
 }

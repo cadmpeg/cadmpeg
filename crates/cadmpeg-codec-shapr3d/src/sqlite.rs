@@ -84,31 +84,10 @@ enum ReadStep<T> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum SqliteDefault {
-    Null,
-    Int(i64),
-    Float(f64),
-    Text(String),
-    Blob(Vec<u8>),
-}
-
-impl SqliteDefault {
-    fn as_value(&self) -> SqliteValue<'_> {
-        match self {
-            Self::Null => SqliteValue::Null,
-            Self::Int(v) => SqliteValue::Int(*v),
-            Self::Float(v) => SqliteValue::Float(*v),
-            Self::Text(v) => SqliteValue::Text(Cow::Borrowed(v.as_str())),
-            Self::Blob(v) => SqliteValue::Blob(Cow::Borrowed(v.as_slice())),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ColumnDef {
     pub(crate) name: String,
     pub(crate) lower_name: String,
-    pub(crate) default: SqliteDefault,
+    pub(crate) default: SqliteValue<'static>,
     pub(crate) is_rowid_alias: bool,
 }
 
@@ -157,6 +136,16 @@ pub(crate) enum SqliteValue<'a> {
 }
 
 impl SqliteValue<'_> {
+    fn borrowed(&self) -> SqliteValue<'_> {
+        match self {
+            Self::Null => SqliteValue::Null,
+            Self::Int(value) => SqliteValue::Int(*value),
+            Self::Float(value) => SqliteValue::Float(*value),
+            Self::Text(value) => SqliteValue::Text(Cow::Borrowed(value)),
+            Self::Blob(value) => SqliteValue::Blob(Cow::Borrowed(value)),
+        }
+    }
+
     pub(crate) fn is_null(&self) -> bool {
         matches!(self, Self::Null)
     }
@@ -171,18 +160,11 @@ impl SqliteValue<'_> {
     pub(crate) fn as_bool(&self) -> Option<bool> {
         match self {
             Self::Int(value) => Some(*value != 0),
-            Self::Text(text) => match text.trim() {
+            Self::Text(_) | Self::Blob(_) => match self.as_text()?.trim() {
                 "0" | "false" | "FALSE" => Some(false),
                 "1" | "true" | "TRUE" => Some(true),
                 _ => None,
             },
-            Self::Blob(bytes) => std::str::from_utf8(bytes)
-                .ok()
-                .and_then(|s| match s.trim() {
-                    "0" | "false" | "FALSE" => Some(false),
-                    "1" | "true" | "TRUE" => Some(true),
-                    _ => None,
-                }),
             Self::Float(_) | Self::Null => None,
         }
     }
@@ -243,26 +225,17 @@ impl Row<'_, '_> {
     }
 
     pub(crate) fn at(&self, index: usize) -> SqliteValue<'_> {
-        if let Some(col) = self.schema.columns.get(index) {
-            if col.is_rowid_alias && !self.schema.without_rowid {
-                if let Some(raw) = self.values.get(index) {
-                    if !raw.is_null() {
-                        return borrow_value(raw);
-                    }
-                }
-                if let Some(rowid) = self.rowid() {
-                    return SqliteValue::Int(rowid);
-                }
-                return col.default.as_value();
-            }
-            return self
-                .values
-                .get(index)
-                .map_or_else(|| col.default.as_value(), borrow_value);
+        let column = self.schema.columns.get(index);
+        let aliases_rowid =
+            column.is_some_and(|col| col.is_rowid_alias && !self.schema.without_rowid);
+        let stored = self.values.get(index);
+        if let Some(value) = stored.filter(|value| !(aliases_rowid && value.is_null())) {
+            return value.borrowed();
         }
-        self.values
-            .get(index)
-            .map_or(SqliteValue::Null, borrow_value)
+        if let (true, Some(rowid)) = (aliases_rowid, self.rowid) {
+            return SqliteValue::Int(rowid);
+        }
+        column.map_or(SqliteValue::Null, |col| col.default.borrowed())
     }
 
     pub(crate) fn get(&self, name: &str) -> SqliteValue<'_> {
@@ -282,30 +255,16 @@ impl Row<'_, '_> {
 
     pub(crate) fn get_bytes(&self, name: &str) -> Option<&[u8]> {
         let index = self.schema.column_pos(name)?;
-        match self.values.get(index) {
-            Some(SqliteValue::Blob(bytes)) => Some(bytes.as_ref()),
-            Some(SqliteValue::Text(text)) => Some(text.as_bytes()),
-            Some(_) => None,
-            None => match self.schema.columns.get(index)?.default {
-                SqliteDefault::Blob(ref bytes) => Some(bytes.as_slice()),
-                SqliteDefault::Text(ref text) => Some(text.as_bytes()),
-                _ => None,
-            },
+        let default = self.schema.columns.get(index).map(|col| &col.default);
+        match self.values.get(index).or(default)? {
+            SqliteValue::Blob(bytes) => Some(bytes.as_ref()),
+            SqliteValue::Text(text) => Some(text.as_bytes()),
+            _ => None,
         }
     }
 
     pub(crate) fn get_text(&self, name: &str) -> Option<String> {
         self.get(name).as_text().map(Cow::into_owned)
-    }
-}
-
-fn borrow_value<'a>(value: &'a SqliteValue<'_>) -> SqliteValue<'a> {
-    match value {
-        SqliteValue::Null => SqliteValue::Null,
-        SqliteValue::Int(v) => SqliteValue::Int(*v),
-        SqliteValue::Float(v) => SqliteValue::Float(*v),
-        SqliteValue::Text(v) => SqliteValue::Text(Cow::Borrowed(v.as_ref())),
-        SqliteValue::Blob(v) => SqliteValue::Blob(Cow::Borrowed(v.as_ref())),
     }
 }
 
@@ -343,44 +302,32 @@ impl<'a> SqliteDb<'a> {
         let byte_work = (db_len / 8).max(4096);
         let budget = WorkBudget::new(page_work.max(byte_work));
 
-        let master_schema = TableSchema::from_ddl("sqlite_master".to_owned(), 1, None);
-        let mut tables = BTreeMap::new();
-        let outcome = scan_btree(
-            db,
-            &header,
-            total_pages,
-            &master_schema,
-            max_record_bytes,
-            &budget,
-            |row| {
-                let kind = row.at(0).as_text().map(Cow::into_owned);
-                if kind.as_deref() != Some("table") {
-                    return Ok(());
-                }
-                let Some(name) = row.at(1).as_text().map(Cow::into_owned) else {
-                    return Ok(());
-                };
-                let Some(root_page) = row.at(3).as_u32() else {
-                    return Ok(());
-                };
-                let sql = row.at(4).as_text().map(Cow::into_owned);
-                tables.insert(
-                    name.clone(),
-                    TableSchema::from_ddl(name, root_page, sql.as_deref()),
-                );
-                Ok(())
-            },
-        )?;
-
-        Ok(Self {
+        let mut db = Self {
             db,
             header,
             total_pages,
-            tables,
+            tables: BTreeMap::new(),
             max_record_bytes,
             budget,
-            any_capped: Cell::new(outcome == ScanOutcome::Capped),
-        })
+            any_capped: Cell::new(false),
+        };
+        let master_schema = TableSchema::from_ddl("sqlite_master".to_owned(), 1, None);
+        let mut tables = BTreeMap::new();
+        db.scan_rows(&master_schema, |row| {
+            if row.at(0).as_text().as_deref() != Some("table") {
+                return Ok(true);
+            }
+            let name = row.at(1).as_text().map(Cow::into_owned);
+            let (Some(name), Some(root_page)) = (name, row.at(3).as_u32()) else {
+                return Ok(true);
+            };
+            let schema =
+                TableSchema::from_ddl(name.clone(), root_page, row.at(4).as_text().as_deref());
+            tables.insert(name, schema);
+            Ok(true)
+        })?;
+        db.tables = tables;
+        Ok(db)
     }
 
     pub(crate) fn header(&self) -> SqliteHeader {
@@ -407,25 +354,11 @@ impl<'a> SqliteDb<'a> {
         let Some(schema) = self.tables.get(name) else {
             return Ok(false);
         };
-        if schema.root_page == 0 || schema.root_page > self.total_pages {
-            return Ok(false);
-        }
         let mut found = false;
-        let outcome = scan_btree_stop(
-            self.db,
-            &self.header,
-            self.total_pages,
-            schema,
-            self.max_record_bytes,
-            &self.budget,
-            |_row| {
-                found = true;
-                Ok(false)
-            },
-        )?;
-        if outcome == ScanOutcome::Capped {
-            self.any_capped.set(true);
-        }
+        self.scan_rows(schema, |_row| {
+            found = true;
+            Ok(false)
+        })?;
         Ok(found)
     }
 
@@ -437,24 +370,129 @@ impl<'a> SqliteDb<'a> {
         let Some(schema) = self.tables.get(name) else {
             return Ok(ScanOutcome::Missing);
         };
+        self.scan_rows(schema, |row| {
+            on_row(row)?;
+            Ok(true)
+        })
+    }
+
+    /// Reads the rows of `schema` until `on_row` returns `false`.
+    fn scan_rows(
+        &self,
+        schema: &TableSchema,
+        on_row: impl FnMut(Row<'_, '_>) -> Result<bool, CodecError>,
+    ) -> Result<ScanOutcome, CodecError> {
         if schema.root_page == 0 || schema.root_page > self.total_pages {
             return Ok(ScanOutcome::Complete);
         }
-        let outcome = scan_btree(
-            self.db,
-            &self.header,
-            self.total_pages,
-            schema,
-            self.max_record_bytes,
-            &self.budget,
-            &mut on_row,
-        )?;
+        let outcome = self.walk_btree(schema, on_row)?;
         if outcome == ScanOutcome::Capped {
             self.any_capped.set(true);
         }
         Ok(outcome)
     }
 
+    fn walk_btree(
+        &self,
+        schema: &TableSchema,
+        mut on_row: impl FnMut(Row<'_, '_>) -> Result<bool, CodecError>,
+    ) -> Result<ScanOutcome, CodecError> {
+        let mut visited = BTreeSet::new();
+        let mut visited_overflow = BTreeSet::new();
+        let mut materialized_bytes = 0_usize;
+        let mut overflow = OverflowState {
+            db_len: self.db.window().len(),
+            max_record_bytes: self.max_record_bytes,
+            visited: &mut visited_overflow,
+            materialized: &mut materialized_bytes,
+        };
+        let mut stack = vec![(schema.root_page, 0usize)];
+
+        while let Some((page_no, depth)) = stack.pop() {
+            if !self.budget.charge() || depth > MAX_BTREE_DEPTH {
+                return Ok(ScanOutcome::Capped);
+            }
+            if page_no == 0 || page_no > self.total_pages || !visited.insert(page_no) {
+                continue;
+            }
+            let Some(page) = page_slice(self.db, self.header.page_size, page_no) else {
+                continue;
+            };
+            let Some((page_type, cell_count, mut hdr)) = page_header(page, page_no) else {
+                continue;
+            };
+            let is_table_leaf = page_type == PAGE_TABLE_LEAF;
+            let (is_interior, has_rows) = match page_type {
+                PAGE_TABLE_INTERIOR => (true, false),
+                PAGE_INDEX_INTERIOR => (true, schema.without_rowid),
+                PAGE_TABLE_LEAF => (false, true),
+                PAGE_INDEX_LEAF if schema.without_rowid => (false, true),
+                _ => continue,
+            };
+            let Some(next_depth) = depth.checked_add(1) else {
+                return Ok(ScanOutcome::Capped);
+            };
+            if is_interior {
+                let Some(right_child) = hdr.u32_be() else {
+                    continue;
+                };
+                stack.push((right_child, next_depth));
+            }
+            let max_cells = usize::from(cell_count).min(hdr.remaining() / 2);
+            let mut children = Vec::with_capacity(if is_interior { max_cells } else { 0 });
+            let mut seen_ptrs = BTreeSet::new();
+            for _ in 0..max_cells {
+                if !self.budget.charge() {
+                    return Ok(ScanOutcome::Capped);
+                }
+                let Some(cell_ptr) = hdr.u16_be() else {
+                    break;
+                };
+                let mut cell = page;
+                if !seen_ptrs.insert(cell_ptr) || cell.skip(usize::from(cell_ptr)).is_none() {
+                    continue;
+                }
+                if is_interior {
+                    let Some(left_child) = cell.u32_be() else {
+                        continue;
+                    };
+                    children.push((left_child, next_depth));
+                }
+                if !has_rows {
+                    continue;
+                }
+                let (rowid, payload) = match read_cell_payload(
+                    self.db,
+                    &self.header,
+                    self.total_pages,
+                    cell,
+                    is_table_leaf,
+                    &self.budget,
+                    &mut overflow,
+                ) {
+                    ReadStep::Value(v) => v,
+                    ReadStep::Malformed => continue,
+                    ReadStep::Capped => return Ok(ScanOutcome::Capped),
+                };
+                let values = match decode_record(&payload, &self.budget) {
+                    ReadStep::Value(v) => v,
+                    ReadStep::Malformed => continue,
+                    ReadStep::Capped => return Ok(ScanOutcome::Capped),
+                };
+                let row = Row {
+                    schema,
+                    rowid,
+                    values,
+                };
+                if !on_row(row)? {
+                    return Ok(ScanOutcome::Complete);
+                }
+            }
+            stack.extend(children.into_iter().rev());
+        }
+
+        Ok(ScanOutcome::Complete)
+    }
     pub(crate) fn summarize(&self) -> Result<WorkspaceSummary, CodecError> {
         let mut settings = BTreeMap::new();
         if self.has_table("Settings") {
@@ -580,269 +618,15 @@ pub(crate) fn parse_header(mut view: View<'_>) -> Result<SqliteHeader, CodecErro
     })
 }
 
-fn scan_btree(
-    db: View<'_>,
-    header: &SqliteHeader,
-    total_pages: u32,
-    schema: &TableSchema,
-    max_record_bytes: usize,
-    budget: &WorkBudget,
-    mut on_row: impl FnMut(Row<'_, '_>) -> Result<(), CodecError>,
-) -> Result<ScanOutcome, CodecError> {
-    scan_btree_stop(
-        db,
-        header,
-        total_pages,
-        schema,
-        max_record_bytes,
-        budget,
-        |row| {
-            on_row(row)?;
-            Ok(true)
-        },
-    )
-}
-
-fn scan_btree_stop(
-    db: View<'_>,
-    header: &SqliteHeader,
-    total_pages: u32,
-    schema: &TableSchema,
-    max_record_bytes: usize,
-    budget: &WorkBudget,
-    mut on_row: impl FnMut(Row<'_, '_>) -> Result<bool, CodecError>,
-) -> Result<ScanOutcome, CodecError> {
-    let db_len = db.window().len();
-    let mut visited = BTreeSet::new();
-    let mut visited_overflow = BTreeSet::new();
-    let mut materialized_bytes = 0_usize;
-    let mut overflow = OverflowState {
-        db_len,
-        max_record_bytes,
-        visited: &mut visited_overflow,
-        materialized: &mut materialized_bytes,
-    };
-    let mut stack = vec![(schema.root_page, 0usize)];
-
-    while let Some((page_no, depth)) = stack.pop() {
-        if !budget.charge() {
-            return Ok(ScanOutcome::Capped);
-        }
-        if depth > MAX_BTREE_DEPTH {
-            return Ok(ScanOutcome::Capped);
-        }
-        if page_no == 0 || page_no > total_pages || !visited.insert(page_no) {
-            continue;
-        }
-        let Some(page) = page_slice(db, header.page_size, page_no) else {
-            continue;
-        };
-        let btree_offset = if page_no == 1 { SQLITE_HEADER_LEN } else { 0 };
-        let mut hdr = page;
-        if hdr.skip(btree_offset).is_none() {
-            continue;
-        }
-        let Ok(page_type) = hdr.req_u8() else {
-            continue;
-        };
-        if hdr.skip(2).is_none() {
-            continue;
-        }
-        let Some(cell_count) = hdr.u16_be() else {
-            continue;
-        };
-        if hdr.skip(3).is_none() {
-            continue;
-        }
-        let mut seen_ptrs = BTreeSet::new();
-
-        match page_type {
-            PAGE_TABLE_INTERIOR => {
-                let Ok(right_child) = hdr.req_u32_be() else {
-                    continue;
-                };
-                let Some(next_depth) = depth.checked_add(1) else {
-                    return Ok(ScanOutcome::Capped);
-                };
-                stack.push((right_child, next_depth));
-                let max_cells = usize::from(cell_count).min(hdr.remaining() / 2);
-                let mut children = Vec::with_capacity(max_cells);
-                for _ in 0..max_cells {
-                    if !budget.charge() {
-                        return Ok(ScanOutcome::Capped);
-                    }
-                    let Some(cell_ptr) = hdr.u16_be() else {
-                        break;
-                    };
-                    if !seen_ptrs.insert(cell_ptr) {
-                        continue;
-                    }
-                    let mut cell = page;
-                    if cell.skip(usize::from(cell_ptr)).is_none() {
-                        continue;
-                    }
-                    if let Ok(left_child) = cell.req_u32_be() {
-                        children.push(left_child);
-                    }
-                }
-                for child in children.into_iter().rev() {
-                    stack.push((child, next_depth));
-                }
-            }
-            PAGE_TABLE_LEAF => {
-                let max_cells = usize::from(cell_count).min(hdr.remaining() / 2);
-                for _ in 0..max_cells {
-                    if !budget.charge() {
-                        return Ok(ScanOutcome::Capped);
-                    }
-                    let Some(cell_ptr) = hdr.u16_be() else {
-                        break;
-                    };
-                    if !seen_ptrs.insert(cell_ptr) {
-                        continue;
-                    }
-                    let mut cell = page;
-                    if cell.skip(usize::from(cell_ptr)).is_none() {
-                        continue;
-                    }
-                    let (rowid, payload) = match read_cell_payload(
-                        db,
-                        header,
-                        total_pages,
-                        cell,
-                        true,
-                        budget,
-                        &mut overflow,
-                    ) {
-                        ReadStep::Value(v) => v,
-                        ReadStep::Malformed => continue,
-                        ReadStep::Capped => return Ok(ScanOutcome::Capped),
-                    };
-                    let values = match decode_record(&payload, budget) {
-                        ReadStep::Value(v) => v,
-                        ReadStep::Malformed => continue,
-                        ReadStep::Capped => return Ok(ScanOutcome::Capped),
-                    };
-                    let row = Row {
-                        schema,
-                        rowid,
-                        values,
-                    };
-                    if !on_row(row)? {
-                        return Ok(ScanOutcome::Complete);
-                    }
-                }
-            }
-            PAGE_INDEX_INTERIOR => {
-                let Ok(right_child) = hdr.req_u32_be() else {
-                    continue;
-                };
-                let Some(next_depth) = depth.checked_add(1) else {
-                    return Ok(ScanOutcome::Capped);
-                };
-                stack.push((right_child, next_depth));
-                let max_cells = usize::from(cell_count).min(hdr.remaining() / 2);
-                let mut children = Vec::with_capacity(max_cells);
-                for _ in 0..max_cells {
-                    if !budget.charge() {
-                        return Ok(ScanOutcome::Capped);
-                    }
-                    let Some(cell_ptr) = hdr.u16_be() else {
-                        break;
-                    };
-                    if !seen_ptrs.insert(cell_ptr) {
-                        continue;
-                    }
-                    let mut cell = page;
-                    if cell.skip(usize::from(cell_ptr)).is_none() {
-                        continue;
-                    }
-                    let Ok(left_child) = cell.req_u32_be() else {
-                        continue;
-                    };
-                    children.push(left_child);
-                    if schema.without_rowid {
-                        let (_, payload) = match read_cell_payload(
-                            db,
-                            header,
-                            total_pages,
-                            cell,
-                            false,
-                            budget,
-                            &mut overflow,
-                        ) {
-                            ReadStep::Value(v) => v,
-                            ReadStep::Malformed => continue,
-                            ReadStep::Capped => return Ok(ScanOutcome::Capped),
-                        };
-                        let values = match decode_record(&payload, budget) {
-                            ReadStep::Value(v) => v,
-                            ReadStep::Malformed => continue,
-                            ReadStep::Capped => return Ok(ScanOutcome::Capped),
-                        };
-                        let row = Row {
-                            schema,
-                            rowid: None,
-                            values,
-                        };
-                        if !on_row(row)? {
-                            return Ok(ScanOutcome::Complete);
-                        }
-                    }
-                }
-                for child in children.into_iter().rev() {
-                    stack.push((child, next_depth));
-                }
-            }
-            PAGE_INDEX_LEAF if schema.without_rowid => {
-                let max_cells = usize::from(cell_count).min(hdr.remaining() / 2);
-                for _ in 0..max_cells {
-                    if !budget.charge() {
-                        return Ok(ScanOutcome::Capped);
-                    }
-                    let Some(cell_ptr) = hdr.u16_be() else {
-                        break;
-                    };
-                    if !seen_ptrs.insert(cell_ptr) {
-                        continue;
-                    }
-                    let mut cell = page;
-                    if cell.skip(usize::from(cell_ptr)).is_none() {
-                        continue;
-                    }
-                    let (_, payload) = match read_cell_payload(
-                        db,
-                        header,
-                        total_pages,
-                        cell,
-                        false,
-                        budget,
-                        &mut overflow,
-                    ) {
-                        ReadStep::Value(v) => v,
-                        ReadStep::Malformed => continue,
-                        ReadStep::Capped => return Ok(ScanOutcome::Capped),
-                    };
-                    let values = match decode_record(&payload, budget) {
-                        ReadStep::Value(v) => v,
-                        ReadStep::Malformed => continue,
-                        ReadStep::Capped => return Ok(ScanOutcome::Capped),
-                    };
-                    let row = Row {
-                        schema,
-                        rowid: None,
-                        values,
-                    };
-                    if !on_row(row)? {
-                        return Ok(ScanOutcome::Complete);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    Ok(ScanOutcome::Complete)
+/// Reads the page type and the cell count, and leaves the view behind the
+/// eight header bytes that all page types share.
+fn page_header(mut page: View<'_>, page_no: u32) -> Option<(u8, u16, View<'_>)> {
+    page.skip(if page_no == 1 { SQLITE_HEADER_LEN } else { 0 })?;
+    let page_type = page.u8()?;
+    page.skip(2)?;
+    let cell_count = page.u16_be()?;
+    page.skip(3)?;
+    Some((page_type, cell_count, page))
 }
 
 fn page_slice(mut db: View<'_>, page_size: usize, page_no: u32) -> Option<View<'_>> {
@@ -1058,49 +842,19 @@ fn decode_record<'a>(payload: &'a [u8], budget: &WorkBudget) -> ReadStep<Vec<Sql
     for serial in serial_types {
         let value = match serial {
             0 => SqliteValue::Null,
-            1 => {
-                let Some(raw) = root.u8() else {
+            1..=6 => {
+                let width = match serial {
+                    1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    4 => 4,
+                    5 => 6,
+                    _ => 8,
+                };
+                let Some(value) = root.take(width).map(be_int) else {
                     return ReadStep::Malformed;
                 };
-                let signed = if raw < 128 {
-                    i64::from(raw)
-                } else {
-                    i64::from(raw) - 256
-                };
-                SqliteValue::Int(signed)
-            }
-            2 => {
-                let Some(v) = root.i16_be() else {
-                    return ReadStep::Malformed;
-                };
-                SqliteValue::Int(i64::from(v))
-            }
-            3 => {
-                let Some(raw) = read_be_u64(&mut root, 3) else {
-                    return ReadStep::Malformed;
-                };
-                SqliteValue::Int(sign_extend_u64(raw, 24))
-            }
-            4 => {
-                let Some(raw) = root.u32_be() else {
-                    return ReadStep::Malformed;
-                };
-                SqliteValue::Int(sign_extend_u64(u64::from(raw), 32))
-            }
-            5 => {
-                let Some(raw) = read_be_u64(&mut root, 6) else {
-                    return ReadStep::Malformed;
-                };
-                SqliteValue::Int(sign_extend_u64(raw, 48))
-            }
-            6 => {
-                let Some(hi) = root.i16_be() else {
-                    return ReadStep::Malformed;
-                };
-                let Some(lo) = read_be_u64(&mut root, 6).and_then(|v| i64::try_from(v).ok()) else {
-                    return ReadStep::Malformed;
-                };
-                SqliteValue::Int((i64::from(hi) << 48) | lo)
+                SqliteValue::Int(value)
             }
             7 => {
                 let Some(v) = root.f64_be() else {
@@ -1139,34 +893,20 @@ fn decode_record<'a>(payload: &'a [u8], budget: &WorkBudget) -> ReadStep<Vec<Sql
     ReadStep::Value(values)
 }
 
-fn read_be_u64(view: &mut View<'_>, count: usize) -> Option<u64> {
-    let mut acc = 0_u64;
-    for _ in 0..count {
-        acc = (acc << 8) | u64::from(view.u8()?);
-    }
-    Some(acc)
-}
-
-fn sign_extend_u64(raw: u64, bits: u32) -> i64 {
-    let sign_bit = 1_u64 << (bits - 1);
-    let modulus = 1_u64 << bits;
-    let Ok(signed) = i64::try_from(raw) else {
-        return 0;
-    };
-    if raw & sign_bit == 0 {
-        signed
-    } else {
-        let Ok(mod_signed) = i64::try_from(modulus) else {
-            return 0;
-        };
-        signed - mod_signed
-    }
+/// The value of a big-endian two's complement integer of up to eight bytes.
+fn be_int(bytes: &[u8]) -> i64 {
+    let negative = bytes.first().is_some_and(|byte| byte & 0x80 != 0);
+    bytes
+        .iter()
+        .fold(if negative { -1 } else { 0 }, |value, &byte| {
+            (value << 8) | i64::from(byte)
+        })
 }
 
 /// Parses column definitions, defaults, rowid alias, and `WITHOUT ROWID` from a
 /// `CREATE TABLE` DDL statement stored in `sqlite_master`.
 fn parse_create_table(sql: &str) -> (Vec<ColumnDef>, bool) {
-    let Some(open_paren) = find_top_level_char(sql, '(') else {
+    let Some(open_paren) = find_open_paren(sql) else {
         return (Vec::new(), false);
     };
     let Some(close_rel) = find_matching_paren(&sql[open_paren..]) else {
@@ -1235,7 +975,7 @@ fn parse_create_table(sql: &str) -> (Vec<ColumnDef>, bool) {
 
         let mut is_pk = false;
         let mut pk_desc = false;
-        let mut default = SqliteDefault::Null;
+        let mut default = SqliteValue::Null;
 
         while idx < tokens.len() {
             let tok = &tokens[idx];
@@ -1326,7 +1066,7 @@ fn is_column_constraint_keyword(word: &str) -> bool {
 }
 
 fn extract_pk_columns(item: &str) -> Option<Vec<String>> {
-    let open = find_top_level_char(item, '(')?;
+    let open = find_open_paren(item)?;
     let close_rel = find_matching_paren(&item[open..])?;
     let inner = &item[open + 1..open + close_rel];
     let mut cols = Vec::new();
@@ -1345,7 +1085,7 @@ fn extract_pk_columns(item: &str) -> Option<Vec<String>> {
     (!cols.is_empty()).then_some(cols)
 }
 
-fn parse_default_value(tokens: &[SqlToken], idx: usize) -> Option<(SqliteDefault, usize)> {
+fn parse_default_value(tokens: &[SqlToken], idx: usize) -> Option<(SqliteValue<'static>, usize)> {
     let tok = tokens.get(idx)?;
     if !tok.quoted && (tok.text == "-" || tok.text == "+") {
         let neg = tok.text == "-";
@@ -1353,10 +1093,11 @@ fn parse_default_value(tokens: &[SqlToken], idx: usize) -> Option<(SqliteDefault
         return parse_numeric_default(&num.text, neg).map(|val| (val, idx + 2));
     }
     if tok.kind == TokenKind::String {
-        return Some((SqliteDefault::Text(tok.text.clone()), idx + 1));
+        return Some((SqliteValue::Text(Cow::Owned(tok.text.clone())), idx + 1));
     }
     if tok.kind == TokenKind::Blob {
-        return decode_hex_blob(&tok.text).map(|bytes| (SqliteDefault::Blob(bytes), idx + 1));
+        return decode_hex_blob(&tok.text)
+            .map(|bytes| (SqliteValue::Blob(Cow::Owned(bytes)), idx + 1));
     }
     if tok.kind == TokenKind::Number {
         return parse_numeric_default(&tok.text, false).map(|val| (val, idx + 1));
@@ -1364,36 +1105,36 @@ fn parse_default_value(tokens: &[SqlToken], idx: usize) -> Option<(SqliteDefault
     if tok.kind == TokenKind::Word && !tok.quoted {
         let upper = tok.text.to_ascii_uppercase();
         return match upper.as_str() {
-            "NULL" => Some((SqliteDefault::Null, idx + 1)),
-            "TRUE" => Some((SqliteDefault::Int(1), idx + 1)),
-            "FALSE" => Some((SqliteDefault::Int(0), idx + 1)),
+            "NULL" => Some((SqliteValue::Null, idx + 1)),
+            "TRUE" => Some((SqliteValue::Int(1), idx + 1)),
+            "FALSE" => Some((SqliteValue::Int(0), idx + 1)),
             _ => None,
         };
     }
     None
 }
 
-fn parse_numeric_default(raw: &str, neg: bool) -> Option<SqliteDefault> {
+fn parse_numeric_default(raw: &str, neg: bool) -> Option<SqliteValue<'static>> {
     if raw.contains('.') || raw.contains('e') || raw.contains('E') {
         let mut value = raw.parse::<f64>().ok()?;
         if neg {
             value = -value;
         }
-        return Some(SqliteDefault::Float(value));
+        return Some(SqliteValue::Float(value));
     }
     if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
         let unsigned = i64::from_str_radix(hex, 16).ok()?;
-        return Some(SqliteDefault::Int(if neg {
+        return Some(SqliteValue::Int(if neg {
             unsigned.checked_neg()?
         } else {
             unsigned
         }));
     }
     if neg && raw == "9223372036854775808" {
-        return Some(SqliteDefault::Int(i64::MIN));
+        return Some(SqliteValue::Int(i64::MIN));
     }
     let unsigned = raw.parse::<i64>().ok()?;
-    Some(SqliteDefault::Int(if neg {
+    Some(SqliteValue::Int(if neg {
         unsigned.checked_neg()?
     } else {
         unsigned
@@ -1423,133 +1164,97 @@ fn tail_has_without_rowid(tail: &str) -> bool {
     })
 }
 
-fn find_top_level_char(sql: &str, target: char) -> Option<usize> {
+/// The bytes of `sql` outside quoted text, bracketed names and comments.
+fn code_bytes(sql: &str) -> impl Iterator<Item = (usize, u8)> + '_ {
     let bytes = sql.as_bytes();
     let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'"' | b'\'' | b'`' => {
-                i = skip_quoted(bytes, i).0;
-            }
-            b'[' => {
-                i = skip_bracket(bytes, i).0;
-            }
-            b'-' if bytes.get(i + 1) == Some(&b'-') => {
-                i = skip_line_comment(bytes, i + 2);
-            }
-            b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                i = skip_block_comment(bytes, i + 2);
-            }
-            ch if char::from(ch) == target => return Some(i),
-            _ => i += 1,
+    std::iter::from_fn(move || {
+        while let Some(end) =
+            skip_comment(bytes, i).or_else(|| skip_delimited(bytes, i).map(|(end, _)| end))
+        {
+            i = end;
         }
-    }
-    None
+        let item = (i, *bytes.get(i)?);
+        i += 1;
+        Some(item)
+    })
+}
+
+fn find_open_paren(sql: &str) -> Option<usize> {
+    code_bytes(sql).find_map(|(i, byte)| (byte == b'(').then_some(i))
 }
 
 fn find_matching_paren(sql: &str) -> Option<usize> {
-    let bytes = sql.as_bytes();
-    let mut i = 0;
     let mut depth = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'"' | b'\'' | b'`' => i = skip_quoted(bytes, i).0,
-            b'[' => i = skip_bracket(bytes, i).0,
-            b'-' if bytes.get(i + 1) == Some(&b'-') => i = skip_line_comment(bytes, i + 2),
-            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block_comment(bytes, i + 2),
-            b'(' => {
-                depth += 1;
-                i += 1;
-            }
+    for (i, byte) in code_bytes(sql) {
+        match byte {
+            b'(' => depth += 1,
             b')' => {
                 depth = depth.checked_sub(1)?;
                 if depth == 0 {
                     return Some(i);
                 }
-                i += 1;
             }
-            _ => i += 1,
+            _ => {}
         }
     }
     None
 }
 
 fn split_top_level_commas(sql: &str) -> Vec<&str> {
-    let bytes = sql.as_bytes();
     let mut parts = Vec::new();
     let mut start = 0;
-    let mut i = 0;
     let mut depth = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'"' | b'\'' | b'`' => i = skip_quoted(bytes, i).0,
-            b'[' => i = skip_bracket(bytes, i).0,
-            b'-' if bytes.get(i + 1) == Some(&b'-') => i = skip_line_comment(bytes, i + 2),
-            b'/' if bytes.get(i + 1) == Some(&b'*') => i = skip_block_comment(bytes, i + 2),
-            b'(' => {
-                depth += 1;
-                i += 1;
-            }
-            b')' => {
-                if let Some(next) = depth.checked_sub(1) {
-                    depth = next;
-                }
-                i += 1;
-            }
+    for (i, byte) in code_bytes(sql) {
+        match byte {
+            b'(' => depth += 1,
+            b')' if depth > 0 => depth -= 1,
             b',' if depth == 0 => {
                 parts.push(&sql[start..i]);
                 start = i + 1;
-                i += 1;
             }
-            _ => i += 1,
+            _ => {}
         }
     }
     parts.push(&sql[start..]);
     parts
 }
 
-fn skip_quoted(bytes: &[u8], start: usize) -> (usize, bool) {
-    let quote = bytes[start];
+/// The end of the quoted text or bracketed name that opens at `start`, and
+/// whether it is closed. A doubled quote does not close quoted text.
+fn skip_delimited(bytes: &[u8], start: usize) -> Option<(usize, bool)> {
+    let (close, doubles) = match *bytes.get(start)? {
+        quote @ (b'"' | b'\'' | b'`') => (quote, true),
+        b'[' => (b']', false),
+        _ => return None,
+    };
     let mut i = start + 1;
     while i < bytes.len() {
-        if bytes[i] == quote {
-            if bytes.get(i + 1) == Some(&quote) {
-                i += 2;
-                continue;
+        if bytes[i] == close {
+            if !doubles || bytes.get(i + 1) != Some(&close) {
+                return Some((i + 1, true));
             }
-            return (i + 1, true);
+            i += 1;
         }
         i += 1;
     }
-    (bytes.len(), false)
+    Some((bytes.len(), false))
 }
 
-fn skip_bracket(bytes: &[u8], start: usize) -> (usize, bool) {
-    let mut i = start + 1;
-    while i < bytes.len() {
-        if bytes[i] == b']' {
-            return (i + 1, true);
-        }
-        i += 1;
-    }
-    (bytes.len(), false)
-}
-
-fn skip_line_comment(bytes: &[u8], mut i: usize) -> usize {
-    while i < bytes.len() && bytes[i] != b'\n' {
-        i += 1;
-    }
-    i
-}
-
-fn skip_block_comment(bytes: &[u8], mut i: usize) -> usize {
-    while i + 1 < bytes.len() {
-        if bytes[i] == b'*' && bytes[i + 1] == b'/' {
-            return i + 2;
-        }
-        i += 1;
-    }
-    bytes.len()
+/// The end of the comment that opens at `start`.
+fn skip_comment(bytes: &[u8], start: usize) -> Option<usize> {
+    let rest = bytes.get(start..)?;
+    let length = if rest.starts_with(b"--") {
+        rest.iter().position(|&byte| byte == b'\n')
+    } else if rest.starts_with(b"/*") {
+        rest[2..]
+            .windows(2)
+            .position(|pair| pair == b"*/")
+            .map(|at| at + 4)
+    } else {
+        return None;
+    };
+    Some(length.map_or(bytes.len(), |length| start + length))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1578,61 +1283,28 @@ fn tokenize_sql(sql: &str) -> Vec<SqlToken> {
             i += 1;
             continue;
         }
-        if b == b'-' && bytes.get(i + 1) == Some(&b'-') {
-            i = skip_line_comment(bytes, i + 2);
-            continue;
-        }
-        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
-            i = skip_block_comment(bytes, i + 2);
-            continue;
-        }
-        if b == b'"' || b == b'`' {
-            let (end, closed) = skip_quoted(bytes, i);
-            let inner_end = if closed { end - 1 } else { end };
-            let inner = &sql[i + 1..inner_end];
-            let unescaped = inner.replace(
-                if b == b'"' { "\"\"" } else { "``" },
-                if b == b'"' { "\"" } else { "`" },
-            );
-            tokens.push(SqlToken {
-                kind: TokenKind::Word,
-                text: unescaped,
-                quoted: true,
-            });
+        if let Some(end) = skip_comment(bytes, i) {
             i = end;
             continue;
         }
-        if b == b'[' {
-            let (end, closed) = skip_bracket(bytes, i);
-            let inner_end = if closed { end - 1 } else { end };
-            let inner = &sql[i + 1..inner_end];
+        let is_blob = matches!(b, b'x' | b'X') && bytes.get(i + 1) == Some(&b'\'');
+        let open = i + usize::from(is_blob);
+        if let Some((end, closed)) = skip_delimited(bytes, open) {
+            let inner = &sql[open + 1..if closed { end - 1 } else { end }];
+            let text = match bytes[open] {
+                b'"' => inner.replace("\"\"", "\""),
+                b'`' => inner.replace("``", "`"),
+                b'\'' => inner.replace("''", "'"),
+                _ => inner.to_owned(),
+            };
+            let kind = match (is_blob, bytes[open]) {
+                (true, _) => TokenKind::Blob,
+                (false, b'\'') => TokenKind::String,
+                (false, _) => TokenKind::Word,
+            };
             tokens.push(SqlToken {
-                kind: TokenKind::Word,
-                text: inner.to_owned(),
-                quoted: true,
-            });
-            i = end;
-            continue;
-        }
-        if b == b'\'' {
-            let (end, closed) = skip_quoted(bytes, i);
-            let inner_end = if closed { end - 1 } else { end };
-            let inner = &sql[i + 1..inner_end];
-            tokens.push(SqlToken {
-                kind: TokenKind::String,
-                text: inner.replace("''", "'"),
-                quoted: true,
-            });
-            i = end;
-            continue;
-        }
-        if (b == b'x' || b == b'X') && bytes.get(i + 1) == Some(&b'\'') {
-            let (end, closed) = skip_quoted(bytes, i + 1);
-            let inner_end = if closed { end - 1 } else { end };
-            let inner = &sql[i + 2..inner_end];
-            tokens.push(SqlToken {
-                kind: TokenKind::Blob,
-                text: inner.to_owned(),
+                kind,
+                text,
                 quoted: true,
             });
             i = end;
@@ -2162,21 +1834,12 @@ mod tests {
         let mut db_bytes = p1;
         db_bytes.extend_from_slice(&leaf);
 
-        with_ctx(&db_bytes, |_ctx, view| {
-            let header = parse_header(view).unwrap();
+        with_ctx(&db_bytes, |ctx, view| {
+            let mut db = SqliteDb::open(view, ctx).unwrap();
             let schema = super::TableSchema::from_ddl("T".to_owned(), 2, None);
             // 1 page + 1 cell + 2 serial types = 4; third serial type exhausts budget.
-            let budget = super::WorkBudget::new(4);
-            let outcome = super::scan_btree_stop(
-                view,
-                &header,
-                2,
-                &schema,
-                db_bytes.len(),
-                &budget,
-                |_row| Ok(true),
-            )
-            .unwrap();
+            db.budget = super::WorkBudget::new(4);
+            let outcome = db.scan_rows(&schema, |_row| Ok(true)).unwrap();
             assert_eq!(outcome, ScanOutcome::Capped);
         });
 
@@ -2211,16 +1874,12 @@ mod tests {
         ov_db.extend_from_slice(&ov_leaf);
         ov_db.extend_from_slice(&ov);
 
-        with_ctx(&ov_db, |_ctx, view| {
-            let header = parse_header(view).unwrap();
+        with_ctx(&ov_db, |ctx, view| {
+            let mut db = SqliteDb::open(view, ctx).unwrap();
             let schema = super::TableSchema::from_ddl("T".to_owned(), 2, None);
             // 1 page + 1 cell = 2; overflow page charge exhausts budget.
-            let budget = super::WorkBudget::new(2);
-            let outcome =
-                super::scan_btree_stop(view, &header, 3, &schema, ov_db.len(), &budget, |_row| {
-                    Ok(true)
-                })
-                .unwrap();
+            db.budget = super::WorkBudget::new(2);
+            let outcome = db.scan_rows(&schema, |_row| Ok(true)).unwrap();
             assert_eq!(outcome, ScanOutcome::Capped);
         });
     }

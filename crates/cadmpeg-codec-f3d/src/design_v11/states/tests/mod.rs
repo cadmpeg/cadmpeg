@@ -64,6 +64,7 @@ mod scope_index_and_consumed;
 mod starts;
 mod suppressed_groups;
 mod tail_states;
+mod unchanged;
 mod wave_and_pressure;
 
 fn point(name: &str, x: f64) -> Point {
@@ -327,6 +328,7 @@ fn a_scope_with_configurations_and_no_active_one_states_no_evaluation() {
     );
 }
 
+#[derive(Clone, Copy)]
 struct Stored {
     name: &'static str,
     states: &'static [i64],
@@ -739,6 +741,7 @@ fn run_stopping(
         pairs: &pairs,
         bindings: &[],
         body_states: &BTreeSet::new(),
+        evidence: crate::design_v11::states::unchanged::Evidence::default(),
         shared_ids: &shared_ids,
         digests: crate::design_v11::states::DigestCache::default(),
         losses: &mut losses,
@@ -766,7 +769,17 @@ fn run_stopping(
     let emitted = super::emitted_planned(&planned, &entries, &evaluations);
     let pose_gap = PoseGap::new(definition, &entries, &planned[..emitted]);
     losses.extend(pose_gap.loss(|_| false));
-    losses.extend(holding(definition, &entries, &planned[..emitted]));
+    losses.extend(holding(
+        definition,
+        &entries,
+        &planned[..emitted],
+        &super::unchanged::Proof::new(
+            &entries,
+            &histories,
+            &inferred,
+            (&tails, &super::unchanged::Evidence::default()),
+        ),
+    ));
     losses.extend(super::removals_unread(
         definition,
         &entries,

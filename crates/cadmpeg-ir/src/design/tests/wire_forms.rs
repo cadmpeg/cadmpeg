@@ -81,10 +81,7 @@ fn maps_are_objects_or_sorted_pairs_and_refuse_a_repeated_key() {
 #[test]
 fn an_omitted_optional_field_refuses_null_and_unknown_fields_are_refused() {
     let tool = json!({"kind": "tool", "value": "test:design:feature#1"});
-    let state = StateRef {
-        configuration: None,
-        of: Evaluated::Tool(feature(1)),
-    };
+    let state = StateRef::new(Evaluated::Tool(feature(1)));
     assert_eq!(to_value(&state), json!({"of": tool}));
     refuses::<StateRef>(&json!({"configuration": null, "of": tool}).to_string());
     refuses::<StateRef>(&json!({"of": tool, "colour": 3}).to_string());
@@ -551,9 +548,9 @@ fn a_pick_resolution_keeps_structured_alias_and_unresolved_forms() {
     ] {
         let mut unresolved = picked(2);
         unresolved.resolution = Some(PickResolution::Unresolved(UnresolvedPick {
-            reason,
             candidates: (reason == UnresolvedPickReason::MultipleCandidates)
                 .then(|| vec![edge.clone()]),
+            ..UnresolvedPick::new(reason)
         }));
         let written = json::to_string(&unresolved).unwrap();
         let back: Picked = read_desktop(&written).unwrap();
