@@ -109,30 +109,11 @@ fn admit_harmonic_basis(
 macro_rules! two_radius_conic_pcurve_impl {
     (
         $name:ident ($wire:ident) {
-            center_doc: $center_doc:literal,
-            major_doc: $major_doc:literal,
-            minor_doc: $minor_doc:literal,
             errors: $errors:expr,
             major_err: $major_err:literal,
             minor_err: $minor_err:literal,
         }
     ) => {
-        #[derive(Deserialize)]
-        #[cfg_attr(feature = "schema", derive(JsonSchema))]
-        #[serde(deny_unknown_fields)]
-        struct $wire {
-            #[doc = $center_doc]
-            center: Point2,
-            /// First parameter-space axis.
-            x_axis: Point2,
-            /// Second parameter-space axis.
-            y_axis: Point2,
-            #[doc = $major_doc]
-            major_radius: f64,
-            #[doc = $minor_doc]
-            minor_radius: f64,
-        }
-
         impl $name {
             /// Build from admitted finite axes and positive radii. Only the two
             /// nonzero axis conditions remain to check.
@@ -899,11 +880,24 @@ pub struct EllipsePcurve {
     minor_radius: PositiveReal,
 }
 
+#[derive(Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+struct EllipsePcurveWire {
+    /// Parameter-space ellipse center.
+    center: Point2,
+    /// First parameter-space axis.
+    x_axis: Point2,
+    /// Second parameter-space axis.
+    y_axis: Point2,
+    /// Major semiaxis radius in parameter space.
+    major_radius: f64,
+    /// Minor semiaxis radius in parameter space.
+    minor_radius: f64,
+}
+
 two_radius_conic_pcurve_impl! {
     EllipsePcurve (EllipsePcurveWire) {
-        center_doc: "Parameter-space ellipse center.",
-        major_doc: "Major semiaxis radius in parameter space.",
-        minor_doc: "Minor semiaxis radius in parameter space.",
         errors: [
             "EllipsePcurve.center must be finite",
             "EllipsePcurve.x_axis must be nonzero",
@@ -1144,11 +1138,24 @@ pub struct HyperbolaPcurve {
     minor_radius: PositiveReal,
 }
 
+#[derive(Deserialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields)]
+struct HyperbolaPcurveWire {
+    /// Parameter-space hyperbola center.
+    center: Point2,
+    /// First parameter-space axis.
+    x_axis: Point2,
+    /// Second parameter-space axis.
+    y_axis: Point2,
+    /// Transverse semiaxis radius in parameter space.
+    major_radius: f64,
+    /// Conjugate semiaxis radius in parameter space.
+    minor_radius: f64,
+}
+
 two_radius_conic_pcurve_impl! {
     HyperbolaPcurve (HyperbolaPcurveWire) {
-        center_doc: "Parameter-space hyperbola center.",
-        major_doc: "Transverse semiaxis radius in parameter space.",
-        minor_doc: "Conjugate semiaxis radius in parameter space.",
         errors: [
             "HyperbolaPcurve.center must be finite",
             "HyperbolaPcurve.x_axis must be nonzero",

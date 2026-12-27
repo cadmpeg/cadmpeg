@@ -322,7 +322,10 @@ fn exact_and_compound_payloads_reject_nonfinite_nested_parameters() {
     let mut invalid = wire;
     invalid["parameter_ranges"][0] = cadmpeg_core::json!([2.0, 1.0]);
     assert!(json::from_value::<ProceduralSurfaceDefinition>(invalid).is_err());
-    assert!(CompoundSurfacePayload::try_new(Vec::new(), None).is_err());
+    assert!(matches!(
+        CompoundSurfacePayload::try_new(Vec::new(), None),
+        Err(crate::geometry::legacy_cache::ProceduralGeometryError::Payload(_))
+    ));
     for parameter in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert!(CompoundSurfacePayload::try_new(
             vec![CompoundComponent {
@@ -1516,5 +1519,8 @@ fn extrusion_refuses_zero_direction_and_compound_surface_refuses_empty_component
         None,
     )
     .is_err());
-    assert!(CompoundSurfacePayload::try_new(Vec::new(), None).is_err());
+    assert!(matches!(
+        CompoundSurfacePayload::try_new(Vec::new(), None),
+        Err(crate::geometry::legacy_cache::ProceduralGeometryError::Payload(_))
+    ));
 }
