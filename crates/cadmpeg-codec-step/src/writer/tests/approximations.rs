@@ -57,11 +57,9 @@ fn ruled(top_v: f64) -> CadIr {
             FinitePoint3::new(position).unwrap(),
             None,
         ));
-        ir.geometry.vertices.push(Vertex {
-            id: vertices[i].clone(),
-            point,
-            tolerance: None,
-        });
+        ir.geometry
+            .vertices
+            .push(Vertex::new(vertices[i].clone(), point));
     }
     let seam_length = bottom.distance(top);
     let curves: [CurveId; 3] = std::array::from_fn(|i| CurveId::mint(id("curve", i)).unwrap());
@@ -75,12 +73,10 @@ fn ruled(top_v: f64) -> CadIr {
     ];
     for (i, geometry) in geometries.into_iter().enumerate() {
         ir.geometry.curves.push(Curve {
-            id: curves[i].clone(),
-            geometry: CurveGeometry::Solved(geometry),
             parameter_range: (i < 2)
                 .then(|| IncreasingParameterInterval::new([0.0, TAU]))
                 .flatten(),
-            source_object: None,
+            ..Curve::new(curves[i].clone(), CurveGeometry::Solved(geometry))
         });
     }
     let edges: [EdgeId; 3] = std::array::from_fn(|i| EdgeId::mint(id("edge", i)).unwrap());
@@ -93,13 +89,14 @@ fn ruled(top_v: f64) -> CadIr {
     .enumerate()
     {
         ir.geometry.edges.push(Edge {
-            id: edges[i].clone(),
-            carrier: EdgeCarrier::new(Some(curves[i].clone()), Some(range)).unwrap(),
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(
                 vertices[start].clone(),
                 vertices[end].clone(),
             )),
-            tolerance: None,
+            ..Edge::new(
+                edges[i].clone(),
+                EdgeCarrier::new(Some(curves[i].clone()), Some(range)).unwrap(),
+            )
         });
     }
     let loop_id = ir.geometry.loops[0].id.clone();
@@ -142,17 +139,18 @@ fn ruled(top_v: f64) -> CadIr {
             _ => i,
         };
         ir.geometry.coedges.push(Coedge {
-            id: coedges[i].clone(),
-            owner_loop: loop_id.clone(),
-            edge: edges[edge].clone(),
-            radial_next: coedges[radial_next].clone(),
-            sense,
             pcurves: vec![PcurveUse {
-                pcurve,
                 isoparametric: Some(true),
                 parameter_range: Some(DirectedParameterRange::new(range).unwrap()),
+                ..PcurveUse::new(pcurve)
             }],
-            use_curve: None,
+            ..Coedge::new(
+                coedges[i].clone(),
+                loop_id.clone(),
+                edges[edge].clone(),
+                coedges[radial_next].clone(),
+                sense,
+            )
         });
     }
     ir.geometry.loops[0].boundary =

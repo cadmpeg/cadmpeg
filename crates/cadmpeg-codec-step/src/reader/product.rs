@@ -977,10 +977,8 @@ fn definition_unit_systems(
             result.insert(
                 definition,
                 UnitSystem {
-                    length: first_length,
                     angle,
-                    mass: None,
-                    time: None,
+                    ..UnitSystem::new(first_length)
                 },
             );
         }
