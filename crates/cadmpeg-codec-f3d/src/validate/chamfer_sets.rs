@@ -19,7 +19,6 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
     use cadmpeg_f3d_native::records::feature::chamfer_set::{
         ChamferSetLayout, DesignChamferSetSpec,
     };
-    use cadmpeg_f3d_native::records::feature::fixed_parameters::DesignFixedChamferParameters;
     use cadmpeg_f3d_native::records::topology::extrude_selection::DesignOperandRole;
     for scope in &ctx.native.design_parameter_scopes {
         if scope
@@ -64,15 +63,9 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                 .get(&(native_stream, group))
                 .is_some_and(|group| group.role() == role)
         };
-        let lanes = match scope.fixed_chamfer_parameters() {
-            Some(DesignFixedChamferParameters::EqualDistance { distance }) => {
-                [Some(distance.record_index), None]
-            }
-            Some(DesignFixedChamferParameters::TwoDistances { first, second }) => {
-                [Some(first.record_index), Some(second.record_index)]
-            }
-            None => [None; 2],
-        };
+        let lanes = scope.fixed_chamfer_parameters().map_or([None; 2], |fixed| {
+            fixed.lanes().map(|lane| lane.map(|lane| lane.record_index))
+        });
         let mut groups = HashSet::new();
         let valid = list.sets.iter().all(|set| {
             let named_lanes = spec_owners(set.spec).into_iter().flatten().all(|record| {
