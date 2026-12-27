@@ -97,6 +97,24 @@ impl SketchProfileBoundaryUse {
                 .map(|x| if x == 0.0 { 0 } else { x.to_bits() }),
         )
     }
+
+    /// The piece of the curve, the same for both directions of a use.
+    pub(crate) fn sorted_interval_key(&self) -> (&SketchEntityId, [u64; 2]) {
+        let (entity, [start, end]) = self.interval_key();
+        let descends = self.descends();
+        (entity, if descends { [end, start] } else { [start, end] })
+    }
+
+    pub(crate) fn descends(&self) -> bool {
+        let [start, end] = self.parameter_range.endpoints();
+        end < start
+    }
+
+    /// Whether the use runs against the ascending parameter. The parameters
+    /// descend along an arc that runs clockwise.
+    pub(crate) fn runs_backward(&self) -> bool {
+        self.reversed != self.descends()
+    }
 }
 
 impl Hash for SketchProfileBoundaryUse {
@@ -112,9 +130,7 @@ impl<'a> From<&'a SketchProfileBoundaryUse> for TrimmedUse<'a> {
         Self {
             entity: &usage.entity,
             interval: [start, end],
-            // The parameters descend along an arc that runs clockwise, and the
-            // neutral arc runs the other way.
-            reversed: usage.reversed != (end < start),
+            reversed: usage.runs_backward(),
         }
     }
 }
@@ -229,6 +245,15 @@ impl SketchProfileRegion {
                     .collect(),
             ),
         }
+    }
+
+    /// The curves of each ring, the exterior ring first.
+    pub(crate) fn ring_curves<'a, C: FromIterator<&'a SketchEntityId> + 'a>(
+        &'a self,
+        sketch: &'a Sketch,
+    ) -> Option<impl Iterator<Item = C> + 'a> {
+        let rings = self.rings(sketch)?.into_iter();
+        Some(rings.map(|ring| ring.curves().collect()))
     }
 
     pub(crate) fn trimmed_uses(&self) -> impl Iterator<Item = &SketchProfileBoundaryUse> {

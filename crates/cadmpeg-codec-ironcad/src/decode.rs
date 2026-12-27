@@ -8,7 +8,7 @@ use cadmpeg_asm::brep::identity_rewrite::Qualifier;
 use cadmpeg_asm::brep::loss::{retain_records, settle_losses, AsmLoss, RetainedKind};
 use cadmpeg_asm::brep::transfer::transfer_into_ir;
 use cadmpeg_asm::brep::AsmBrep;
-use cadmpeg_asm::dialect::KernelHeaderRef;
+use cadmpeg_asm::dialect::{unverified_message, KernelHeaderRef, DECLARED_CARRIER};
 use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_container::compound::ledger::StreamLedger;
 use cadmpeg_container::compound::{CompoundEntry, CompoundSnapshot};
@@ -35,7 +35,9 @@ use cadmpeg_ir::{CadIr, SourceFidelity, UnknownRecord};
 use crate::animation::ANIMATION;
 use crate::appearance::PUBLIC_ACCESS_DATA;
 use crate::binding::{self, Place, ResultSpan};
-use crate::container::{BREP_DATA, DOCUMENT_DATA, PUBLIC_ACCESS, SHAPE_CONTENTS, SHAPE_DATA};
+use crate::container::{
+    Spare, BREP_DATA, DOCUMENT_DATA, PUBLIC_ACCESS, SHAPE_CONTENTS, SHAPE_DATA,
+};
 use crate::document_properties::{DOCUMENT_SUMMARY_INFORMATION, SUMMARY_INFORMATION};
 use crate::feature_objects::{FeatureObject, ObjectItems, RecordKey};
 use crate::history::{FeatureKernel, FeatureRecord, Held, PartShapes};
@@ -203,6 +205,7 @@ pub(crate) fn decode(
             if snapshot.stream(BREP_DATA).is_none() {
                 losses.push(IronCadLossCode::FrameUnreadable.note("`Brep Data` is not a stream"));
             }
+            let nodes_read = brep.is_some();
             if let Some(BrepStream::Modern(tree)) = brep {
                 bodies = classify(ctx, &tree.records, &mut layers, &mut losses)?;
                 scene.record_assemblies =
@@ -229,7 +232,7 @@ pub(crate) fn decode(
             if let Some(AccessStream::Modern(payload)) = access {
                 let records = placement::records(payload.window());
                 property_losses(&records, &mut losses);
-                scene.records = Some(records);
+                scene.records = nodes_read.then_some(records);
             }
             if let Some(ContentsStream::Modern(objects)) = objects {
                 scene.objects = Some(objects);
@@ -249,11 +252,7 @@ pub(crate) fn decode(
         std::collections::BTreeMap::default(),
     ));
     let digest = Sha256Digest::digest(root.window());
-    if bodies.brep.is_none()
-        && bodies.parasolid.is_empty()
-        && bodies.retained.is_empty()
-        && bodies.features.is_empty()
-    {
+    if ctx.container_only() {
         let mut source_fidelity = SourceFidelity::new(digest);
         GivenUpPart::commit_all(
             bodies.given_up,
@@ -262,7 +261,7 @@ pub(crate) fn decode(
             &mut source_fidelity,
             &mut losses,
         )?;
-        let mut decoded = Decoded {
+        return Ok(Decoded {
             ir,
             body: {
                 let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
@@ -270,9 +269,7 @@ pub(crate) fn decode(
                 body
             },
             source_fidelity,
-        };
-        optional_last(ctx, &snapshot, &[], &mut decoded)?;
-        return Ok(decoded);
+        });
     }
     let result_bodies: Vec<Vec<BodyId>> = if scene.legacy_placements.is_none() {
         bodies.results.iter().map(|(_, ids)| ids.clone()).collect()
@@ -290,20 +287,25 @@ fn optional_last(
     result_bodies: &[Vec<BodyId>],
     decoded: &mut Decoded,
 ) -> Result<(), CodecError> {
-    if ctx.container_only() {
-        return Ok(());
-    }
-    let pad_decoded = appearance::project(ctx, snapshot, result_bodies, &mut decoded.ir)?;
-    let shared_decoded = shared_objects::project(ctx, snapshot, &mut decoded.ir)?;
-    if pad_decoded || shared_decoded {
-        mark_partial_streams(&mut decoded.body.losses, pad_decoded, shared_decoded);
-    }
-    animation::project(ctx, snapshot, &mut decoded.body.losses)?;
-    pmi_draft::project(ctx, snapshot, &mut decoded.body.losses)?;
-    preview::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)?;
-    image_data::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)?;
-    document_properties::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)?;
-    vba::project(ctx, snapshot, &mut decoded.ir, &mut decoded.body.losses)
+    let ir = &mut decoded.ir;
+    let mut spare = Spare::default();
+    appearance::project(ctx, snapshot, result_bodies, ir, &mut spare)?;
+    shared_objects::project(ctx, snapshot, ir, &mut spare)?;
+    animation::project(ctx, snapshot, &mut spare)?;
+    pmi_draft::project(ctx, snapshot, &mut spare)?;
+    preview::project(ctx, snapshot, ir, &mut spare)?;
+    image_data::project(ctx, snapshot, ir, &mut spare)?;
+    document_properties::project(ctx, snapshot, ir, &mut spare)?;
+    vba::project(ctx, snapshot, ir, &mut spare)?;
+    let losses = &mut decoded.body.losses;
+    losses.append(&mut spare.losses);
+    GivenUpPart::commit_all(
+        spare.given_up,
+        ctx,
+        ir,
+        &mut decoded.source_fidelity,
+        losses,
+    )
 }
 
 #[derive(Default)]
@@ -370,6 +372,7 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
         AsmLoss::PcurveUndecoded { .. } => IronCadLossCode::PcurveUndecoded,
         AsmLoss::UseCurveIntervalInvalid { .. } => IronCadLossCode::UseCurveIntervalInvalid,
         AsmLoss::HelixAxisAssumed { .. } => IronCadLossCode::HelixAxisAssumed,
+        AsmLoss::IntersectionWayAssumed { .. } => IronCadLossCode::IntersectionWayAssumed,
         AsmLoss::TolerantCoedgeExtensionUnsettled { .. }
         | AsmLoss::TolerantCoedgeExtensionTailUnread { .. } => {
             IronCadLossCode::BodyExtensionsRetained
@@ -676,6 +679,13 @@ fn classify<'a>(
                 losses.push(IronCadLossCode::KernelUnrecognized.note(format!(
                     "{carrier}: kernel tag {tag:#010x} is not ACIS or Parasolid"
                 )));
+                bodies.given_up.push(ctx.give_up_part(
+                    kernel_part(record, ordinal),
+                    Cause::Undecoded,
+                    CodecError::malformed(format_args!(
+                        "{carrier}: no decoder reads kernel tag {tag:#010x}"
+                    )),
+                )?);
                 bodies.no_body(record, ordinal);
             }
         }
@@ -688,14 +698,21 @@ fn classify<'a>(
     for message in report.collisions {
         losses.push(IronCadLossCode::DialectLayerCollision.note(message));
     }
-    let acis_unverified = layers
-        .iter()
-        .filter_map(|matched| cadmpeg_asm::dialect::unverified_message("ACIS record", matched));
-    for message in acis_unverified.chain(report.unverified) {
-        losses.push(IronCadLossCode::KernelDialectUnverified.note(message));
-    }
+    losses.extend(
+        unverified_acis(layers)
+            .chain(report.unverified)
+            .map(|message| IronCadLossCode::KernelDialectUnverified.note(message)),
+    );
     settle(ctx, &mut bodies, losses)?;
     Ok(bodies)
+}
+
+/// What each ACIS record of an unverified dialect declares, by its carrier.
+fn unverified_acis(layers: &DialectLayers) -> impl Iterator<Item = String> + '_ {
+    layers.iter().filter_map(|matched| {
+        let carrier = matched.declared().get(DECLARED_CARRIER)?;
+        unverified_message(&format!("ACIS record {carrier}"), matched)
+    })
 }
 
 fn acis_body<'a>(
@@ -864,11 +881,12 @@ fn settle(
             }
             Some(PendingBody::Parasolid(mut decoded)) => {
                 let prefix = parasolid::identity_prefix(namespace);
-                for (code, message) in std::mem::take(&mut decoded.losses) {
-                    losses.push(code.note(format!(
+                for mut loss in std::mem::take(&mut decoded.losses) {
+                    loss.message = format!(
                         "{carrier}: {}",
-                        parasolid::rewrite_message(&message, &prefix)
-                    )));
+                        parasolid::rewrite_message(&loss.message, &prefix)
+                    );
+                    losses.push(loss);
                 }
                 bodies.given_up.append(&mut decoded.given_up);
                 bodies.results.push((
@@ -1071,12 +1089,10 @@ fn decode_legacy<'a>(
             }
         }
     }
-    for message in layers
-        .iter()
-        .filter_map(|matched| cadmpeg_asm::dialect::unverified_message("ACIS record", matched))
-    {
-        losses.push(IronCadLossCode::KernelDialectUnverified.note(message));
-    }
+    losses.extend(
+        unverified_acis(layers)
+            .map(|message| IronCadLossCode::KernelDialectUnverified.note(message)),
+    );
     settle(ctx, &mut bodies, losses)?;
     Ok((bodies, placements))
 }
@@ -1130,10 +1146,10 @@ fn property_losses(records: &[SceneRecord], losses: &mut Vec<LossNote>) {
     for record in records.iter().filter(|record| record.version_unrecognized) {
         losses.push(
             IronCadLossCode::PlacementRecordVersionUnrecognized.note(format!(
-            "record `{}`: the class 0x3de1004a record stores a version other than 2 or 3 and is \
-             read as a version 2 or 3 record",
-            record.name
-        )),
+                "record `{}` stores a version other than 2 or 3 for a part or assembly, or 1 or 2 \
+             for a part copy, and is read in the known form of its class",
+                record.name
+            )),
         );
     }
     for record in records {
@@ -1594,8 +1610,10 @@ fn scene_streams(snapshot: &CompoundSnapshot<'_>, losses: &mut Vec<LossNote>) {
         let read = [
             BREP_DATA,
             PUBLIC_ACCESS,
+            PUBLIC_ACCESS_DATA,
             DOCUMENT_DATA,
             SHAPE_CONTENTS,
+            SHARED_OBJECTS,
             ANIMATION,
             PREVIEW,
             IMAGE_DATA,
@@ -1614,33 +1632,7 @@ fn scene_streams(snapshot: &CompoundSnapshot<'_>, losses: &mut Vec<LossNote>) {
         } else {
             "is not decoded"
         };
-        losses.push(IronCadLossCode::SceneStreamsPending.note(format!(
-            "stream `{}` of {} bytes {state}",
-            stream.path(),
-            stream.logical_size()
-        )));
-    }
-}
-
-fn mark_partial_streams(losses: &mut [LossNote], pad_decoded: bool, shared_decoded: bool) {
-    let pending_code = IronCadLossCode::SceneStreamsPending.note("").code;
-    for loss in losses.iter_mut() {
-        if loss.code != pending_code {
-            continue;
-        }
-        let is_pad = pad_decoded
-            && loss
-                .message
-                .starts_with(&format!("stream `{PUBLIC_ACCESS_DATA}` of "));
-        let is_shared = shared_decoded
-            && loss
-                .message
-                .starts_with(&format!("stream `{SHARED_OBJECTS}` of "));
-        if is_pad || is_shared {
-            if let Some(prefix) = loss.message.strip_suffix(" is not decoded") {
-                loss.message = format!("{prefix} is decoded in part");
-            }
-        }
+        losses.push(container::pending(stream, format_args!("{state}")));
     }
 }
 

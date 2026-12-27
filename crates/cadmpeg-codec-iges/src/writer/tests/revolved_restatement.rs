@@ -16,6 +16,7 @@ use cadmpeg_ir::eval::decode::{curve_point_solved, pcurve_uv, surface_point_solv
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, SphereSurface, TorusSurface,
 };
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::geometry::{
@@ -1019,6 +1020,78 @@ fn an_edge_without_a_curve_at_a_pole_is_written_as_a_use_of_its_vertex() {
         let read = read_back(sphere_lune_with_pole_edges(SECTOR), stretch);
         assert_eq!(read.geometry.loops[0].anchored_vertex_uses().len(), 2);
         assert_lune_boundary(&read, stretch);
+    }
+}
+
+#[test]
+fn a_pole_edge_within_a_tolerance_in_force_is_written_as_a_use_of_its_vertex() {
+    type Widen = fn(&mut CadIr, cadmpeg_ir::scalar::PositiveLength);
+    const OFF_POLE: f64 = 0.02;
+    const WIDE: f64 = 0.05;
+    let mut ir = sphere_lune_with_pole_edges(SECTOR);
+    ir.geometry
+        .pcurves
+        .retain(|pcurve| pcurve.id != id(PcurveId::mint, "pcurve", "north"));
+    let latitude = PI / 2.0 - OFF_POLE / SPHERE_RADIUS;
+    parameter_line(&mut ir, "north", [SECTOR, latitude], [-1.0, 0.0], SECTOR);
+    ir.finalize();
+    let (losses, _) = written_under(ir.clone(), UNMOVED, &[]);
+    assert_eq!(charged(&losses, "iges/writer.face-omitted").len(), 1);
+
+    let wide = cadmpeg_ir::scalar::PositiveLength::new(WIDE);
+    let widened: [(&str, Widen); 5] = [
+        ("document", |ir, wide| ir.tolerances.linear = wide),
+        ("face", |ir, wide| {
+            ir.geometry.faces[0].tolerance = Some(wide);
+        }),
+        ("edge", |ir, wide| {
+            for edge in &mut ir.geometry.edges {
+                if edge.curve().is_none() {
+                    edge.tolerance = Some(wide);
+                }
+            }
+        }),
+        ("vertex", |ir, wide| {
+            for vertex in &mut ir.geometry.vertices {
+                vertex.tolerance = Some(wide);
+            }
+        }),
+        ("parameter curve", |ir, wide| {
+            let north = ir
+                .geometry
+                .pcurves
+                .iter_mut()
+                .find(|pcurve| pcurve.id == id(PcurveId::mint, "pcurve", "north"))
+                .expect("the north line");
+            north.metadata = PcurveMetadata::general(
+                None,
+                north.parameter_range(),
+                Some(FitTolerance::try_new(wide.get()).expect("a tolerance")),
+            );
+        }),
+    ];
+    for (owner, widen) in widened {
+        let mut ir = ir.clone();
+        widen(&mut ir, wide.expect("a tolerance"));
+        let (losses, read) = written_under(ir, UNMOVED, &[]);
+        assert!(
+            charged(&losses, "iges/writer.face-omitted").is_empty(),
+            "{owner}: {losses:#?}"
+        );
+        assert_eq!(
+            read.geometry.loops[0].anchored_vertex_uses().len(),
+            2,
+            "{owner}"
+        );
+        // The tolerance of one face or curve does not raise Global field 19,
+        // so the vertex use goes without the curve that needs it.
+        let covered = !matches!(owner, "face" | "parameter curve");
+        assert_eq!(read.tolerances.linear.get() >= WIDE, covered, "{owner}");
+        assert_eq!(
+            charged(&losses, "iges/writer.pcurve-omitted").is_empty(),
+            covered,
+            "{owner}: {losses:#?}"
+        );
     }
 }
 

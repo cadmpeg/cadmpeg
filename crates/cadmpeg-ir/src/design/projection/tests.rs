@@ -81,7 +81,7 @@ fn a_sketch_feature_takes_the_name_of_its_sketch() {
     use crate::design::feature::{FeatureOperation, OperationFamily};
     use crate::design::ops::sketch::{SketchSolve, SpatialSketch};
     use crate::design::options::NativeOption;
-    use crate::validate::design::fixture;
+    use crate::test_support::design as fixture;
 
     let mut design = crate::document::Design::default();
     for (key, owner_name, sketch_feature) in [
@@ -97,16 +97,12 @@ fn a_sketch_feature_takes_the_name_of_its_sketch() {
             feature.definition.operation = FeatureOperation::SpatialSketch(sketch.clone());
         }
         design.spatial_sketches.push(SpatialSketch {
-            id: sketch,
-            owner: feature.id.clone(),
             name: Some("Sketch1".to_owned()),
-            solve: SketchSolve {
-                state: None,
-                status: crate::design::evaluation::EvaluationStatus::Current,
-            },
-            native_options: std::collections::BTreeMap::new(),
-            source_settings: std::collections::BTreeMap::new(),
-            native_ref: None,
+            ..SpatialSketch::new(
+                sketch,
+                feature.id.clone(),
+                SketchSolve::new(crate::design::evaluation::EvaluationStatus::Current),
+            )
         });
         design.features.push(feature);
     }
@@ -155,4 +151,40 @@ fn an_error_that_ends_the_session_ends_the_decode() {
     )
     .expect_err("I/O ends the session");
     assert!(matches!(error, CodecError::Io(_)));
+}
+
+#[test]
+fn a_failed_projection_restores_other_model_arenas() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let mut ir = crate::examples::unit_cube().expect("cube fixture");
+    let model = ir.model.clone();
+    let mut losses = Vec::new();
+    let occ_id: crate::ids::OccurrenceId =
+        crate::ids::OccurrenceId::mint("test:model:occurrence#a").expect("valid id");
+    project_layer(
+        &ctx,
+        &cadmpeg_core::codec_id!("test"),
+        &mut ir,
+        &mut losses,
+        |ir, _| {
+            let root = definition("root");
+            let child = definition("child");
+            ir.model.product_definitions.push(ProductDefinition::root(
+                root.clone(),
+                ExternalDocument::default(),
+            ));
+            ir.model.product_definitions.push(ProductDefinition::root(
+                child.clone(),
+                ExternalDocument::default(),
+            ));
+            ir.model.occurrences.push(crate::products::Occurrence::new(
+                occ_id.clone(),
+                child,
+                Some(crate::transform::Transform::identity()),
+            ));
+            Err::<(), _>(CodecError::malformed("boom"))
+        },
+    )
+    .expect("part error does not end session");
+    assert_eq!(ir.model, model);
 }

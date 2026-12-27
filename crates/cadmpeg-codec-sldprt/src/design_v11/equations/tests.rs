@@ -530,7 +530,7 @@ fn messages(losses: &[LossNote], code: SldprtLossCode) -> Vec<&str> {
 }
 
 fn design_findings(ir: &CadIr) -> Vec<Finding> {
-    cadmpeg_ir::validate_neutral(ir)
+    cadmpeg_check::validate::validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()
@@ -566,7 +566,9 @@ fn demand_keeps_globals_declared_only_in_the_equation_manager() {
             )
             .unwrap();
         let ir = result.ir();
-        assert!(cadmpeg_ir::validate_neutral(ir).unwrap().is_ok());
+        assert!(cadmpeg_check::validate::validate_neutral(ir)
+            .unwrap()
+            .is_ok());
         [
             parameter(ir, "thickness").clone(),
             parameter(ir, "wall").clone(),
@@ -1522,4 +1524,46 @@ fn a_part_in_inches_takes_the_length_its_line_gives_where_the_display_rounds_inc
         is_untyped(&ir, "Half"),
         "a display of the millimetres in a part in inches: {half:?}"
     );
+}
+
+/// The text of the renamed rise per revolution of a helix rounds the length
+/// that the manager stores beside it. The stored rise and the revolutions
+/// confirm that length.
+#[test]
+fn a_renamed_pitch_takes_the_stored_length_that_gives_the_rise() {
+    let (pitch, turns) = (0.036_f64 * 0.0254 - 7.0e-6, 5.375);
+    for (revolutions, confirmed) in [("5.375", true), ("5", false)] {
+        let keywords = format!(
+            r#"<Keywords Name="Nut">
+    <Feature Name="Helix1" Type="Helix/Spiral" id="7">
+        <Dimension Name="D3">0.192</Dimension>
+        <Dimension Name="Pitch">0.036</Dimension>
+        <Dimension Name="D5">{revolutions}</Dimension>
+        <Dimension Name="D7">180°</Dimension>
+    </Feature>
+</Keywords>"#
+        );
+        let owned = sides(
+            &mut true,
+            ("D3@Helix1", pitch * turns),
+            &[
+                Token::Plain("4", 2),
+                Token::Plain("+", 3),
+                Token::Dimension("Pitch@Helix1", pitch),
+            ],
+        );
+        let (ir, _) = decode_relations(
+            keywords.as_bytes(),
+            INCH,
+            3,
+            &[("\"D3@Helix1\" = 4 + \"Pitch@Helix1\"", owned)],
+        );
+        assert_eq!(is_untyped(&ir, "Pitch"), !confirmed);
+        if confirmed {
+            let Some(ParameterValue::Number(value)) = &parameter(&ir, "Pitch").value else {
+                panic!("a length")
+            };
+            assert!((value.get() - pitch * 1000.0).abs() < EPS_VALUE_E9);
+        }
+    }
 }

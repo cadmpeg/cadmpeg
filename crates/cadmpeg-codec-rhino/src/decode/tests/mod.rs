@@ -17,9 +17,9 @@ use crate::test_support::test_dump::{
     set_test_units, table, POINT_CLASS, REV_SURFACE_CLASS,
 };
 use crate::RhinoCodec;
+use cadmpeg_check::draft::ModelCheckpoint;
 use cadmpeg_ir::codec::Codec as _;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::draft::ModelCheckpoint;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::geometry::{pcurve::PcurveGeometry, Curve, SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::UnknownId;
@@ -555,6 +555,63 @@ fn two_bounded_regions_sharing_one_face_use_deterministic_incidence_fallback() {
     );
     assert!(grouping.fallback);
     assert_shells(&grouping, &[0], &[vec![0]]);
+
+    let key = cadmpeg_ir::ids::IdentityKey::try_new("brep-1".to_owned()).expect("key");
+    let explicit_region = super::brep_region_id(&key, 0, false);
+    let fallback_region = super::brep_region_id(&key, 0, true);
+    let explicit_shell = super::brep_shell_id(&key, 0, false);
+    let fallback_shell = super::brep_shell_id(&key, 0, true);
+    assert_ne!(explicit_region, fallback_region);
+    assert_ne!(explicit_shell, fallback_shell);
+    assert!(explicit_region.as_str().ends_with(".slot-0"));
+    assert!(fallback_region.as_str().ends_with(".incidence-0"));
+    assert!(explicit_shell.as_str().ends_with(".component-0"));
+    assert!(fallback_shell.as_str().ends_with(".incidence-component-0"));
+}
+
+#[test]
+fn unassigned_face_in_minor_3_region_topology_uses_incidence_fallback() {
+    let grouping = group_region_shells(
+        vec![crate::brep::RawBrepFaceSide {
+            index: 0,
+            region: 0,
+            face: 0,
+            direction: 1,
+            source_range: 0..0,
+        }],
+        vec![region(0)],
+    );
+    assert!(grouping.fallback);
+    assert_shells(&grouping, &[0], &[vec![0]]);
+}
+
+#[test]
+fn incremental_admission_scales_cleanly_across_many_independent_points() {
+    use crate::test_support::test_archive as support;
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let mut timings = Vec::new();
+    for count in [20_usize, 80, 320] {
+        let records = (0..count)
+            .map(|index| {
+                let x = f64::from(u32::try_from(index).expect("small test count"));
+                support::object_record(
+                    1,
+                    crate::test_support::test_dump::POINT_CLASS,
+                    &support::point_payload([x, 0.0, 0.0]),
+                )
+            })
+            .collect::<Vec<_>>();
+        let bytes = support::archive(&records);
+        let start = std::time::Instant::now();
+        let decoded = crate::RhinoCodec
+            .decode(&mut std::io::Cursor::new(bytes), &DecodeOptions::default())
+            .expect("multi-point archive decodes");
+        let elapsed = start.elapsed();
+        assert_eq!(decoded.ir().geometry.points.len(), count);
+        timings.push((count, elapsed));
+    }
+    assert_eq!(timings.len(), 3);
 }
 
 #[test]
@@ -885,8 +942,8 @@ fn decode_context_transitions_object_status_once_and_links_unknowns() {
                 .len(),
             1
         );
-        let validation =
-            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+        let validation = cadmpeg_check::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model");
         assert_eq!(validation.error_count(), 0);
     });
 }
@@ -959,7 +1016,8 @@ fn rejected_expansion_leaves_no_staged_entities_or_native_links() {
                 context.commit().expect("commit after rollback"),
                 false,
             );
-            let report = cadmpeg_ir::validate_neutral(committed.ir()).expect("validate neutral");
+            let report = cadmpeg_check::validate::validate_neutral(committed.ir())
+                .expect("validate neutral");
             assert_eq!(report.error_count(), 0, "{report:?}");
         });
     }

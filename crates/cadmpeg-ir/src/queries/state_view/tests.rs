@@ -30,46 +30,38 @@ fn position(key: u32) -> Position {
 }
 
 fn path() -> OccurrencePath {
-    OccurrencePath(vec![PathStep {
-        occurrence: StepRef::Occurrence(id("occurrence", 1)),
-        configuration: None,
-    }])
+    OccurrencePath(vec![PathStep::new(StepRef::Occurrence(id(
+        "occurrence",
+        1,
+    )))])
 }
 
 fn name(text: &str) -> NameEntry {
     NameEntry {
-        name: None,
         native: Some(NativeName {
             codec: crate::codec_id!("test"),
             value: NativeNameValue::Text(NonBlankString::new(text).unwrap()),
         }),
+        ..NameEntry::new()
     }
 }
 
 fn body(key: u32) -> Body {
-    Body {
-        unstated: None,
-        id: id("body", key),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-    }
+    Body::new(id("body", key), BodyKind::Solid)
 }
 
 fn evaluation(key: u32, base: StateBase) -> Evaluation {
     Evaluation {
-        id: id("evaluation", key),
-        scope: id("definition", 1),
-        configuration: None,
-        of: Evaluated::State(position(key + 1)),
-        status: EvaluationStatus::Current,
         content: Some(StateContent {
             base,
             delta: StateDelta::default(),
         }),
-        native_ref: None,
+        ..Evaluation::new(
+            id("evaluation", key),
+            id("definition", 1),
+            Evaluated::State(position(key + 1)),
+            EvaluationStatus::Current,
+        )
     }
 }
 
@@ -97,11 +89,9 @@ fn current_document() -> CadIr {
         active_arrangements: BTreeSet::new(),
         occurrences: BTreeMap::new(),
         current: vec![CurrentState {
-            at: position(1),
             bodies: vec![id("body", 1)],
             poses: BTreeMap::from([(path(), Transform::identity())]),
-            status: EvaluationStatus::Current,
-            native_ref: None,
+            ..CurrentState::new(position(1), EvaluationStatus::Current)
         }],
         unproduced: BTreeSet::new(),
         unstated: None,
@@ -142,8 +132,8 @@ fn current_state_and_current_based_evaluation_include_instance_bodies() {
     ir.model.product_definitions[1]
         .instance_bodies
         .push(crate::products::InstanceBodies {
-            occurrence: path(),
             bodies: vec![id("body", 2)],
+            ..crate::products::InstanceBodies::new(path())
         });
     ir.design.scopes[0].current[0].bodies.push(id("body", 2));
     let current = ir

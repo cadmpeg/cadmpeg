@@ -11,8 +11,8 @@ use crate::scalar::{decode, decode_in_lane, ScalarCache};
 
 /// Exercise Creo datum plane decoders.
 pub fn datum(data: &[u8]) {
-    let _probe = crate::datum::planes(data);
-    let _probe = crate::datum::named_plane(data);
+    let _probe = crate::datum::planes(data, &mut Vec::new());
+    let _probe = crate::datum::named_plane(data, &mut Vec::new());
 }
 
 /// Exercise Creo curve prototype extraction.
