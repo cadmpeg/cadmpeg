@@ -22,6 +22,13 @@ reader!(
     &["catpart", "catproduct", "catdrawing"],
     || Box::new(cadmpeg_codec_catia::CatiaCodec)
 );
+#[cfg(feature = "catiav4")]
+reader!(
+    CATIAV4,
+    cadmpeg_ir::format_id!("catiav4"),
+    &["model", "exp"],
+    || Box::new(cadmpeg_codec_catiav4::CatiaV4Codec)
+);
 #[cfg(feature = "creo")]
 reader!(
     CREO,
@@ -193,6 +200,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&super::FormatDescriptor] = &[
     &ALIBRE,
     #[cfg(feature = "catia")]
     &CATIA,
+    #[cfg(feature = "catiav4")]
+    &CATIAV4,
     #[cfg(feature = "creo")]
     &CREO,
     #[cfg(feature = "dgn")]

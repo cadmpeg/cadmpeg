@@ -1098,7 +1098,7 @@ fn relation_instance_shape_valid(
                 .operands
                 .iter()
                 .map(|operand| (operand.kind, operand.entity_index)))
-            || (record.family == crate::records::FeatureInputRelationFamily::CircleDiameter
+            || (record.family == crate::classification::FeatureInputRelationFamily::CircleDiameter
                 && matches!(record.operands.as_slice(), [first, _]
                     if matches!(scalar.operands.as_slice(), [candidate]
                         if candidate.kind == first.kind
@@ -1161,7 +1161,7 @@ fn repeated_circle_display_shape_valid(
         },
         None => (record.scalar_refs(), None),
     };
-    if record.family != crate::records::FeatureInputRelationFamily::CircleDiameter
+    if record.family != crate::classification::FeatureInputRelationFamily::CircleDiameter
         || record.display_scalar_ref().is_some()
         || run.len() < 2
         || record.operands.len() != 1

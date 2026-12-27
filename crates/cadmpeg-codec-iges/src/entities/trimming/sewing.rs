@@ -232,12 +232,9 @@ fn sew_owner_group<'entry>(
 
     for component in components {
         if component.len() == 1 {
-            let idx = component[0];
-            if !face_has_sewn_edge(&ws, idx) {
-                if let Some(snap) = snapshot_slots[idx].take() {
-                    output.push(SewnGroup::Single(snap.into_staged()?));
-                    continue;
-                }
+            if let Some(snap) = snapshot_slots[component[0]].take() {
+                output.push(SewnGroup::Single(snap.into_staged()?));
+                continue;
             }
         }
         output.push(build_multi_group(
@@ -443,7 +440,7 @@ fn collect_c0_kink_points(
         while idx < knots.len() {
             let knot = knots[idx];
             let mut mult = 1;
-            while idx + mult < knots.len() && (knots[idx + mult] - knot).abs() <= eps_t {
+            while idx + mult < knots.len() && knots[idx + mult] == knot {
                 mult += 1;
             }
             if mult >= degree && knot > t0 + eps_t && knot < t1 - eps_t {
@@ -488,11 +485,7 @@ fn split_edges_at_shared_vertices(
     let mut split_points: Vec<Point3> = ws.points.values().map(|p| p.position().get()).collect();
     split_points.extend(collect_c0_kink_points(ws, carrier_index, ctx)?);
 
-    split_points.sort_by(|a, b| {
-        a.x.total_cmp(&b.x)
-            .then_with(|| a.y.total_cmp(&b.y))
-            .then_with(|| a.z.total_cmp(&b.z))
-    });
+    split_points.sort_by(|a, b| super::point_order(*a, *b));
     let mut dedup_points = Vec::<Point3>::with_capacity(split_points.len());
     for pt in split_points {
         let low = dedup_points.partition_point(|e| e.x < pt.x - EPS_POINT_DEDUP_MM);
@@ -1471,23 +1464,6 @@ fn connected_face_components(ws: &SewingWorkspace<'_>) -> Vec<Vec<usize>> {
         Some((face, &coedge.edge))
     });
     disjoint_set::groups(&disjoint_set::labels(ws.face_slots.len(), uses))
-}
-
-fn face_has_sewn_edge(ws: &SewingWorkspace<'_>, face_idx: usize) -> bool {
-    for lp_id in &ws.face_slots[face_idx].loop_ids {
-        if let Some(lp) = ws.loops.get(lp_id) {
-            if let LoopBoundary::Ring(ring) = &lp.boundary {
-                for ce_id in ring.coedges() {
-                    if let Some(ce) = ws.coedges.get(ce_id) {
-                        if ce.radial_next != *ce_id {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    false
 }
 
 fn build_multi_group<'entry>(

@@ -117,7 +117,7 @@ fn terminal_owner_refusal_survives_native_store_projection_and_loss_reporting() 
                 "1 native edge selection(s) retain an unresolved terminal feature owner."
             );
         }
-        let validation = crate::resolved_features::validate::validate_native(
+        let validation = crate::validate::validate_native(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             cadmpeg_ir::codec::Codec::native_token(&crate::SldprtCodec),
             result.ir(),

@@ -164,7 +164,7 @@ fn detail(error: &CodecError) -> String {
 }
 
 fn write_history(text: &mut KeywordsXml, history: &FeatureHistory) -> Result<(), CodecError> {
-    crate::writer::validate_feature_graph(&history.features)?;
+    crate::history::validate_feature_graph(&history.features)?;
     text.open("Keywords");
     if let Some(name) = &history.part_name {
         text.attribute("Name", name);

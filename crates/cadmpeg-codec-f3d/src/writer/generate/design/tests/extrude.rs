@@ -18,9 +18,7 @@ use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, DistanceAxis, EntityDefinition, Planar, PlanarCurve, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
-use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, NativeOptions, SolidOutput, SymmetricMeasure,
-};
+use cadmpeg_ir::design::options::{BodyForm, Boolean, SolidOutput, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::refs::{Member, Position};
@@ -112,21 +110,17 @@ fn square_drawn(against: [bool; 4]) -> Source {
 
 fn extrude(span: Span<Length>) -> Extrude {
     Extrude {
-        profile: whole(&sketch_id("profile")),
-        loops: None,
         direction: Some(ExtrudeDirection::ProfileNormal { reversed: None }),
         origin: Some(ExtrudeOrigin::ProfilePlane),
         span: Some(span),
-        draft: None,
-        fit: None,
-        outside: None,
-        sheet_cut: None,
-        output: SolidOutput {
-            body: Some(BodyForm::Solid),
-            boolean: Some(Boolean::NewBody),
-        },
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Extrude::new(
+            whole(&sketch_id("profile")),
+            SolidOutput {
+                body: Some(BodyForm::Solid),
+                boolean: Some(Boolean::NewBody),
+                ..SolidOutput::new()
+            },
+        )
     }
 }
 
@@ -289,9 +283,7 @@ fn an_extrude_with_a_state_that_no_item_holds_is_not_written_as_complete() {
     use cadmpeg_ir::design::ops::assembly::AssemblyContext;
 
     let placement = Construction::new(Vec::new(), None);
-    let assembly = AssemblyContext {
-        participants: std::collections::BTreeMap::new(),
-    };
+    let assembly = AssemblyContext::new();
     for ir in [
         extrude_with(|held| held.unstated = Some(cadmpeg_ir::topology::Unstated::Members)),
         extrude_with(|held| held.placement = Some(Box::new(placement.clone()))),
@@ -374,8 +366,8 @@ fn a_rewritten_design_holds_the_active_configurations_definition() {
     active.overrides.features.insert(
         id.clone(),
         FeatureStateOverride {
-            suppressed: None,
             definition: Some(feature.definition.clone()),
+            ..FeatureStateOverride::new()
         },
     );
     let mut other = configuration("Other");
@@ -803,39 +795,35 @@ fn loops(sketch: &PlannedSketch<'_>) -> Result<Vec<ProfileLoop>, &'static str> {
         .iter()
         .enumerate()
         .map(|(index, curve)| SketchEntity {
-            id: entity_id("planned", &index.to_string()),
-            sketch: sketch.sketch.clone(),
-            definition: EntityDefinition::Free(match curve.geometry {
-                CurveGeometry::Line { start, end } => PlanarCurve::Line {
-                    start: mm(sketch.points[start]),
-                    end: mm(sketch.points[end]),
-                },
-                CurveGeometry::Arc {
-                    center,
-                    radius: size,
-                    angles,
-                    ..
-                } => PlanarCurve::Arc {
-                    center: mm(sketch.points[center]),
-                    radius: radius(size),
-                    start: Angle::new(angles[0]).expect("an angle"),
-                    end: Angle::new(angles[1]).expect("an angle"),
-                },
-                CurveGeometry::Circle {
-                    center,
-                    radius: size,
-                } => PlanarCurve::Circle {
-                    center: mm(sketch.points[center]),
-                    radius: radius(size),
-                },
-            }),
-            roles: Vec::new(),
             construction: Some(curve.construction),
-            centerline: None,
-            native: None,
-            native_options: NativeOptions::new(),
-            source_settings: NativeOptions::new(),
-            native_ref: None,
+            ..SketchEntity::new(
+                entity_id("planned", &index.to_string()),
+                sketch.sketch.clone(),
+                EntityDefinition::Free(match curve.geometry {
+                    CurveGeometry::Line { start, end } => PlanarCurve::Line {
+                        start: mm(sketch.points[start]),
+                        end: mm(sketch.points[end]),
+                    },
+                    CurveGeometry::Arc {
+                        center,
+                        radius: size,
+                        angles,
+                        ..
+                    } => PlanarCurve::Arc {
+                        center: mm(sketch.points[center]),
+                        radius: radius(size),
+                        start: Angle::new(angles[0]).expect("an angle"),
+                        end: Angle::new(angles[1]).expect("an angle"),
+                    },
+                    CurveGeometry::Circle {
+                        center,
+                        radius: size,
+                    } => PlanarCurve::Circle {
+                        center: mm(sketch.points[center]),
+                        radius: radius(size),
+                    },
+                }),
+            )
         })
         .collect::<Vec<SketchEntity<Planar>>>();
     let planned = PlannedSketch {

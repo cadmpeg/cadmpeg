@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Configuration-lane membership and inherited-state tests.
 
+use crate::configuration::align_configuration_parameter_kinds;
+use crate::configuration::configuration_surface_carriers;
+use crate::configuration::unresolved_configuration_lanes;
 use crate::history::bind::bind_unique_sketch_feature;
-use crate::history::configuration::align_configuration_parameter_kinds;
-use crate::history::configuration::configuration_surface_carriers;
-use crate::history::configuration::unresolved_configuration_lanes;
 use crate::history::tests::feature;
 use crate::history::tests::feature_input_lane;
 use crate::records::FeatureContent;

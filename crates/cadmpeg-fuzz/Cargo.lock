@@ -107,6 +107,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-catiav4"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-creo"
 version = "0.7.17"
 dependencies = [
@@ -506,6 +514,7 @@ dependencies = [
  "cadmpeg-codec-3dxml",
  "cadmpeg-codec-alibre",
  "cadmpeg-codec-catia",
+ "cadmpeg-codec-catiav4",
  "cadmpeg-codec-creo",
  "cadmpeg-codec-dgn",
  "cadmpeg-codec-dwg",

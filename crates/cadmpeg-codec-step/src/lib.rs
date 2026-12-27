@@ -34,6 +34,7 @@ mod options;
 mod parse;
 mod pmi_words;
 mod reader;
+mod stpx;
 mod target;
 mod writer;
 

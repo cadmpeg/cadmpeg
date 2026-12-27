@@ -1,6 +1,6 @@
 use super::super::is_class_token;
 use super::super::selections::component_profile_path_record_at;
-use crate::carchive::declaration::declaration_at;
+use crate::declaration::declaration_at;
 use crate::layout::{
     sweep_component_suffix as suffix, sweep_component_tail as tail, sweep_options as options,
     sweep_reference_blob_prefix as blob, sweep_reference_blob_trailer as footer,

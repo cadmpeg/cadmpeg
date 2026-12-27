@@ -325,7 +325,7 @@ impl<'index, 'ir> Support<'index, 'ir> {
         Ok(found)
     }
 
-    pub(super) fn foot_at(
+    pub(crate) fn foot_at(
         &self,
         ctx: &DecodeContext<'_>,
         uv: Point2,
