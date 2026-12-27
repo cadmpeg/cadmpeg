@@ -4,11 +4,16 @@
 
 use super::deleted_group::{bind_member, operation_scope};
 use super::prior_feature::without_face;
+use crate::history::face_operand_history::FaceOperandTransition;
+use crate::history::full_round_center::bind_full_round_center;
 use crate::loss::F3dLossCode;
-use crate::test_support::history::{changed_boundary_operand, face_name_tag, tetrahedron_topology};
+use crate::test_support::history::{
+    changed_boundary_operand, cut_history, face_name_tag, tetrahedron_topology,
+};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalEnvelope, AsmHistoricalPlane, AsmHistoricalTopology,
+    HeldTopologies,
 };
 use cadmpeg_f3d_native::records::feature::scope::{
     DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -136,14 +141,9 @@ fn the_stored_point_of_a_full_round_selects_its_deleted_center_face() {
     assert_eq!(at(&[past, [0.4, 0.4, 2.0]]), (vec![103], center_point));
 }
 
-/// The faces and the loss codes of a member of `scope`, whose operation deletes
-/// `deleted`. The faces `named` carry the name of prefix operand zero.
-fn selected_by_names(
-    scope: &DesignParameterScope,
-    named: &[i64],
-    deleted: &[i64],
-    nodes: bool,
-) -> (Vec<i64>, Vec<LossKind>) {
+/// The states before and after an operation that deletes the faces `deleted`.
+/// The faces `named` carry the name of prefix operand zero.
+fn named_states(named: &[i64], deleted: &[i64]) -> (AsmHistoricalTopology, AsmHistoricalTopology) {
     let mut previous = body();
     previous.persistent_subentity_tags = named
         .iter()
@@ -155,11 +155,22 @@ fn selected_by_names(
         result.face_surfaces.retain(|row| row.entity != face);
         result.face_envelopes.retain(|row| row.entity != face);
     }
+    (previous, result)
+}
+
+/// The faces and the loss codes of a member of `scope` between the
+/// [`named_states`].
+fn selected_by_names(
+    scope: &DesignParameterScope,
+    named: &[i64],
+    deleted: &[i64],
+    nodes: bool,
+) -> (Vec<i64>, Vec<LossKind>) {
     let mut operand = changed_boundary_operand();
     if !nodes {
         operand.recipe_nodes.clear();
     }
-    bind_member(scope, &[21], operand, (previous, result), &[])
+    bind_member(scope, &[21], operand, named_states(named, deleted), &[])
 }
 
 #[test]
@@ -183,7 +194,46 @@ fn the_stored_point_goes_before_the_names() {
     let center_point = vec![F3dLossCode::FeatureFilletFullRoundCenterPointAssumed.kind()];
     assert_eq!(
         selected_by_names(&scope, &[101], &[101, 103], false),
-        (vec![103], center_point)
+        (vec![103], center_point.clone())
+    );
+    // The point past the ends of face 103 shows its plane alone.
+    let scope = full_round_scope([0.4, 2.4, 3.0]);
+    let own_name = vec![F3dLossCode::FeatureFaceRecipeOwnNameAssumed.kind()];
+    for (named, selected) in [
+        (&[101][..], (vec![101], own_name)),
+        (&[103][..], (vec![103], center_point.clone())),
+        (&[100, 101][..], (vec![103], center_point)),
+    ] {
+        assert_eq!(
+            selected_by_names(&scope, named, &[100, 101, 103], false),
+            selected,
+            "{named:?}"
+        );
+    }
+}
+
+#[test]
+fn a_center_face_with_several_recipe_faces_is_the_deleted_face_with_its_names() {
+    let (previous, result) = named_states(&[101], &[101, 103]);
+    let history = cut_history(previous.clone(), result);
+    let histories = Vec::new();
+    let mut operand = changed_boundary_operand();
+    operand.resolved_face_slots = vec![100, 101];
+    let loss = bind_full_round_center(
+        &mut operand,
+        &FaceOperandTransition {
+            scope: &full_round_scope([0.4, 0.4, 2.5]),
+            history: &history,
+            state: &history.states()[0],
+            previous: &history.states()[1],
+            topology: &previous,
+            held: &HeldTopologies::new(&histories),
+        },
+    );
+    assert_eq!(operand.resolved_face_slots, [101]);
+    assert_eq!(
+        loss.map(|loss| loss.code),
+        Some(F3dLossCode::FeatureFaceRecipeOwnNameAssumed.kind())
     );
 }
 
