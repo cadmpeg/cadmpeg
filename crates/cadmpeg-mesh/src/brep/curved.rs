@@ -7,6 +7,7 @@
 //! the triangles do, so that a coarse approximation is not taken for a
 //! surface.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::math::array::{cross, dot, norm, scale, sub};
@@ -43,6 +44,9 @@ const FREE_CONE_POINTS: usize = 10;
 /// Cosine of the greatest angle between a facet and the surface at one of its
 /// vertices (30 degrees).
 const VERTEX_COS: f64 = 0.866;
+
+/// Most failed large patches around a facet before no more are tried.
+const MAX_MISSES: u8 = 4;
 
 /// Farthest vertex from an exact shape as a multiple of the noise.
 const EXACT_NOISE: f64 = 2.0;
@@ -106,6 +110,8 @@ pub(super) struct Curved<'a> {
     taken: Vec<bool>,
     /// The count of triangles around each vertex.
     around: Vec<u32>,
+    /// The count of large patches around each facet that were no surface.
+    misses: Vec<Cell<u8>>,
     noise: f64,
 }
 
@@ -190,6 +196,7 @@ impl<'a> Curved<'a> {
         Ok(Self {
             mesh,
             around,
+            misses: vec![Cell::new(0); facets.len()],
             plane_of: merged.region_of.clone(),
             taken: vec![false; facets.len()],
             facets,
@@ -215,14 +222,14 @@ impl<'a> Curved<'a> {
         (along.abs() > NORMAL_COS).then(|| along.signum())
     }
 
-    fn holds(&self, shape: &Shape, facet: usize, side: f64) -> bool {
+    fn holds(&self, shape: &Shape, facet: usize, side: f64, allowed: f64) -> bool {
         self.side(shape, facet) == Some(side)
             && self.facets[facet].vertices.iter().all(|&v| {
                 usize::try_from(v)
                     .ok()
                     .and_then(|v| self.mesh.pos.get(v))
                     .is_some_and(|&p| {
-                        shape.distance(p).abs() <= FIT_TOLERANCE_MM
+                        shape.distance(p).abs() <= allowed
                             && shape.normal(p).is_none_or(|normal| {
                                 side * dot(normal, self.facets[facet].normal) > VERTEX_COS
                             })
@@ -312,7 +319,20 @@ impl<'a> Curved<'a> {
             })
     }
 
+    /// The patch of `shape` around `start`. Points within the noise come
+    /// first, because a wider tolerance also takes triangles of the next
+    /// surface, and the shape follows them.
     fn grown(&self, start: usize, shape: Shape) -> Option<Patch> {
+        self.grown_within(start, shape, EXACT_NOISE * self.noise)
+            .or_else(|| {
+                let misses = self.misses.get(start)?;
+                (misses.get() < MAX_MISSES)
+                    .then(|| self.grown_within(start, shape, FIT_TOLERANCE_MM))
+                    .flatten()
+            })
+    }
+
+    fn grown_within(&self, start: usize, shape: Shape, allowed: f64) -> Option<Patch> {
         let side = self.side(&shape, start)?;
         let mut shape = shape;
         let mut members = BTreeSet::new();
@@ -321,7 +341,9 @@ impl<'a> Curved<'a> {
             let mut pending = vec![start];
             while let Some(facet) = pending.pop() {
                 for &next in &self.facets[facet].smooth {
-                    if !self.taken[next] && !found.contains(&next) && self.holds(&shape, next, side)
+                    if !self.taken[next]
+                        && !found.contains(&next)
+                        && self.holds(&shape, next, side, allowed)
                     {
                         found.insert(next);
                         pending.push(next);
@@ -345,27 +367,20 @@ impl<'a> Curved<'a> {
         }
         let points = self.points(members.iter());
         shape = shape.rounded(&points, self.noise);
-        if std::env::var("DBG_G").is_ok()
-            && !(self.determined(&shape, &members, points.len())
-                && self.tight(&shape, &members, &points)
-                && members.iter().all(|&facet| self.holds(&shape, facet, side)))
-        {
-            eprintln!(
-                "DBG rej n{} det {} tight {} foll {} holds {} worst {:.1e} noise {:.1e} {:.3?}",
-                members.len(),
-                self.determined(&shape, &members, points.len()),
-                self.tight(&shape, &members, &points),
-                self.follows(&shape, &members),
-                members.iter().all(|&facet| self.holds(&shape, facet, side)),
-                shape.worst(&points),
-                self.noise,
-                shape
-            );
-        }
-        (self.determined(&shape, &members, points.len())
+        let good = self.determined(&shape, &members, points.len())
             && self.tight(&shape, &members, &points)
-            && members.iter().all(|&facet| self.holds(&shape, facet, side)))
-        .then(|| Patch {
+            && members
+                .iter()
+                .all(|&facet| self.holds(&shape, facet, side, FIT_TOLERANCE_MM));
+        if !good {
+            if allowed == FIT_TOLERANCE_MM && members.len() >= LARGE_PATCH {
+                for misses in members.iter().filter_map(|&facet| self.misses.get(facet)) {
+                    misses.set(misses.get().saturating_add(1));
+                }
+            }
+            return None;
+        }
+        Some(Patch {
             shape,
             exact: shape.worst(&points) <= EXACT_NOISE * self.noise,
             members,
