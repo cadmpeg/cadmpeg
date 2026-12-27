@@ -29,7 +29,7 @@ use cadmpeg_ir::design::selection::{
     Selection, SelectionRule, UnresolvedPick, Witness,
 };
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::geometry::{InlineCurve, InlineSurface, ProceduralSurface, SurfaceGeometry};
+use cadmpeg_ir::geometry::{InlineCurve, InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
 use cadmpeg_ir::index::records::TopologyRecords;
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -137,7 +137,8 @@ pub(super) struct Index<'a> {
     face_sources: HashMap<(&'a str, u32), Option<&'a DesignFaceSourceGroup>>,
     bodies: FastMap<&'a BodyId, &'a Body>,
     cages: FastMap<&'a SubdId, &'a SubdSurface>,
-    geometry: TopologyRecords<'a>,
+    procedural_surfaces: &'a [ProceduralSurface],
+    body_surfaces: FastMap<&'a BodyId, Vec<&'a ProceduralSurface>>,
     body_rows: BodyRows<'a>,
     meshes: FastMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
     partial_meshes: FastSet<(&'a str, u32)>,
@@ -302,6 +303,27 @@ pub(super) struct Scope<'a> {
     pub(super) definitions: &'a BTreeMap<String, ProductDefinitionId>,
     pub(super) places: &'a Places<'a>,
     pub(super) inserted: Option<&'a Inserted<'a>>,
+}
+
+/// The procedural surfaces of the faces of each body.
+fn body_surfaces(geometry: &Topology) -> FastMap<&BodyId, Vec<&ProceduralSurface>> {
+    let records = TopologyRecords::new(geometry);
+    let mut surfaces = FastMap::<_, Vec<_>>::default();
+    for face in &geometry.faces {
+        let held = || {
+            let surface = records.surfaces(face.surface.as_str())?;
+            let construction = surface.geometry.procedural_construction()?;
+            let region = &records.shells(face.shell.as_str())?.region;
+            Some((
+                &records.regions(region.as_str())?.body,
+                records.procedural_surfaces(construction.as_str())?,
+            ))
+        };
+        if let Some((body, surface)) = held() {
+            surfaces.entry(body).or_default().push(surface);
+        }
+    }
+    surfaces
 }
 
 impl<'a> Index<'a> {
@@ -669,7 +691,13 @@ impl<'a> Index<'a> {
                 .map(|body| (&body.id, body))
                 .collect(),
             cages: geometry.subds.iter().map(|cage| (&cage.id, cage)).collect(),
-            geometry: TopologyRecords::new(geometry),
+            procedural_surfaces: &geometry.procedural_surfaces,
+            body_surfaces: records
+                .design_parameter_scopes
+                .iter()
+                .any(|scope| scope.thread_construction().is_some())
+                .then(|| body_surfaces(geometry))
+                .unwrap_or_default(),
             history,
             records,
             scope_histories: scope_histories.clone(),
@@ -805,25 +833,15 @@ impl<'a> Read<'a> {
         &self,
         scope: &DesignParameterScope,
     ) -> Vec<&'a ProceduralSurface> {
-        let records = &self.index.geometry;
-        let Some(bodies) = self.outputs(scope).filter(|bodies| !bodies.is_empty()) else {
-            return records.geometry().procedural_surfaces.iter().collect();
-        };
-        let children = records.children();
-        bodies
-            .iter()
-            .flat_map(|body| children.stated_body_regions(body))
-            .flat_map(|region| &region.shells)
-            .flat_map(|shell| children.stated_shell_faces(shell))
-            .filter_map(
-                |face| match &records.surfaces(face.surface.as_str())?.geometry {
-                    SurfaceGeometry::Procedural { construction, .. } => {
-                        records.procedural_surfaces(construction.as_str())
-                    }
-                    _ => None,
-                },
-            )
-            .collect()
+        match self.outputs(scope).filter(|bodies| !bodies.is_empty()) {
+            Some(bodies) => bodies
+                .iter()
+                .filter_map(|body| self.index.body_surfaces.get(body))
+                .flatten()
+                .copied()
+                .collect(),
+            None => self.index.procedural_surfaces.iter().collect(),
+        }
     }
 
     pub(super) fn cages(&self, ids: &[SubdId]) -> Option<Vec<SubdSurface>> {
