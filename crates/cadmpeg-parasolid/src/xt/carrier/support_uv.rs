@@ -5065,70 +5065,170 @@ pub(crate) struct DepartureStatement {
     pub(super) stated: cadmpeg_ir::geometry::pcurve::PcurveMetadata,
 }
 
-/// Measures the pcurves of `statements` that lie on a surface of `surfaces`
+/// Measures the pcurves of `statements` that lie on a blend of `reordered`
 /// again, and states the new fit tolerance on each that still has the stated
-/// metadata.
+/// metadata. A pcurve that the new order moves away from its edge, and that is
+/// nearer with its section parameter reversed, was completed in the earlier
+/// order. It is reversed, with the lane that it copies.
 pub(super) fn restate_departures(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     ir: &mut CadIr,
     statements: &[(PcurveId, DepartureStatement)],
-    surfaces: &[SurfaceId],
+    reordered: &[SurfaceId],
 ) -> Result<(), ResourceLimit> {
-    let surfaces: BTreeSet<_> = surfaces.iter().collect();
+    let reordered: BTreeSet<_> = reordered.iter().collect();
     let statements: BTreeMap<_, _> = statements
         .iter()
-        .filter(|(_, statement)| surfaces.contains(&statement.surface))
+        .filter(|(_, statement)| reordered.contains(&statement.surface))
         .map(|(pcurve, statement)| (pcurve, statement))
         .collect();
     if statements.is_empty() {
         return Ok(());
     }
-    let restated = {
-        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
-        let (positions, mut matched): (Vec<_>, Vec<_>) = ir
+    let restated: Vec<_> = {
+        let held: Vec<_> = ir
             .geometry
             .pcurves
             .iter()
             .enumerate()
             .filter_map(|(position, pcurve)| {
-                let statement = statements.get(&pcurve.id)?;
-                (pcurve.metadata == statement.stated).then_some((
-                    position,
-                    MatchedPcurve {
-                        curve: &statement.curve,
-                        surface: &statement.surface,
-                        geometry: &pcurve.geometry,
-                        interval: statement.interval,
-                        trimmed: statement.trimmed,
-                        ends: None,
-                        edge_endpoints: statement.edge_endpoints,
-                        edge_tolerance: statement.edge_tolerance,
-                        raised: Some(statement.raised),
-                        departure: None,
-                    },
-                ))
+                let statement = *statements.get(&pcurve.id)?;
+                (pcurve.metadata == statement.stated).then_some((position, statement))
             })
-            .unzip();
+            .collect();
+        let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
         let budget =
             GeometryWorkBudget::from_context(ctx, super::geometry_work::MAX_ADAPTIVE_GEOMETRY_WORK);
-        measure_departures(
-            &index,
-            &budget,
-            &mut matched,
-            Schedule::default(),
-            Some(std::time::Instant::now()),
-        )?;
-        positions
+        let measured = |lanes: &[(&DepartureStatement, &PcurveGeometry)]| {
+            let mut matched: Vec<_> = lanes
+                .iter()
+                .map(|(statement, geometry)| statement.lane(geometry))
+                .collect();
+            measure_departures(
+                &index,
+                &budget,
+                &mut matched,
+                Schedule::default(),
+                Some(std::time::Instant::now()),
+            )?;
+            Ok::<_, ResourceLimit>(
+                matched
+                    .iter()
+                    .map(MatchedPcurve::metadata)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let as_stated: Vec<_> = held
+            .iter()
+            .map(|&(position, statement)| (statement, &ir.geometry.pcurves[position].geometry))
+            .collect();
+        let mut found: Vec<_> = held
+            .iter()
+            .zip(measured(&as_stated)?)
+            .map(|(&(position, statement), metadata)| (position, statement, metadata, None))
+            .collect();
+        let farther: Vec<_> = found
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, statement, metadata, _))| {
+                fit_of(metadata.as_ref()) > fit_of(Some(&statement.stated))
+            })
+            .filter_map(|(slot, (position, statement, ..))| {
+                let geometry = &ir.geometry.pcurves[*position].geometry;
+                Some((
+                    slot,
+                    *statement,
+                    super::blend::section_parameter_flipped(geometry)?,
+                ))
+            })
+            .collect();
+        let reversed: Vec<_> = farther
+            .iter()
+            .map(|(_, statement, geometry)| (*statement, geometry))
+            .collect();
+        let reversed = measured(&reversed)?;
+        for ((slot, _, geometry), metadata) in farther.into_iter().zip(reversed) {
+            let (_, _, stated, flipped) = &mut found[slot];
+            if fit_of(metadata.as_ref()) < fit_of(stated.as_ref()) {
+                *stated = metadata;
+                *flipped = Some(geometry);
+            }
+        }
+        found
             .into_iter()
-            .zip(matched.iter().map(MatchedPcurve::metadata))
-            .collect::<Vec<_>>()
+            .map(|(position, _, metadata, flipped)| (position, metadata, flipped))
+            .collect()
     };
-    for (position, metadata) in restated {
+    let mut lanes = Vec::new();
+    for (position, metadata, flipped) in restated {
+        let pcurve = &mut ir.geometry.pcurves[position];
         if let Some(metadata) = metadata {
-            ir.geometry.pcurves[position].metadata = metadata;
+            pcurve.metadata = metadata;
+        }
+        if let Some(flipped) = flipped {
+            let surface = &statements[&pcurve.id].surface;
+            let before = std::mem::replace(&mut pcurve.geometry, flipped.clone());
+            lanes.push((surface, before, flipped));
         }
     }
+    if lanes.is_empty() {
+        return Ok(());
+    }
+    for procedural in &mut ir.geometry.procedural_curves {
+        let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
+        else {
+            continue;
+        };
+        let copied: Vec<_> = context
+            .sides()
+            .iter()
+            .enumerate()
+            .filter_map(|(side, support)| {
+                let pcurve = support
+                    .pcurve
+                    .as_ref()
+                    .filter(|pcurve| pcurve.parameter_range.is_none())?;
+                let (_, _, flipped) = lanes.iter().find(|(surface, before, _)| {
+                    support.surface.as_ref() == Some(*surface) && pcurve.geometry == *before
+                })?;
+                Some((side, flipped.clone()))
+            })
+            .collect();
+        if copied.is_empty() {
+            continue;
+        }
+        procedural.edit_definition(|definition| {
+            if let ProceduralCurveDefinition::Intersection { context, .. } = definition {
+                for (side, flipped) in copied {
+                    context.set_unmapped_pcurve(side, Some(flipped));
+                }
+            }
+        });
+    }
     Ok(())
+}
+
+fn fit_of(metadata: Option<&cadmpeg_ir::geometry::pcurve::PcurveMetadata>) -> f64 {
+    metadata
+        .and_then(cadmpeg_ir::geometry::pcurve::PcurveMetadata::fit_tolerance)
+        .map_or(f64::INFINITY, |fit| fit.get())
+}
+
+impl DepartureStatement {
+    fn lane<'a>(&'a self, geometry: &'a PcurveGeometry) -> MatchedPcurve<'a> {
+        MatchedPcurve {
+            curve: &self.curve,
+            surface: &self.surface,
+            geometry,
+            interval: self.interval,
+            trimmed: self.trimmed,
+            ends: None,
+            edge_endpoints: self.edge_endpoints,
+            edge_tolerance: self.edge_tolerance,
+            raised: Some(self.raised),
+            departure: None,
+        }
+    }
 }
 
 impl MatchedPcurve<'_> {

@@ -505,49 +505,69 @@ fn a_reordered_blend_states_its_lanes_completed_under_an_assumed_order_on_their_
     });
 }
 
-#[test]
-fn a_completed_pcurve_on_a_reordered_blend_states_its_distance_in_the_new_order() {
+/// Reorders the blend of [`blend_with_a_completed_lane`]`(0.0)`, whose
+/// completed pcurve states `fit` and whose lanes completion derived under an
+/// order that it took from `assumed`.
+fn reorder_with_a_stated_fit(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    assumed: &std::collections::BTreeSet<String>,
+    fit: f64,
+) -> (CadIr, f64) {
     use crate::xt::carrier::support_uv::DepartureStatement;
     use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
     use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
 
+    let mut ir = blend_with_a_completed_lane(0.0);
+    let stated = PcurveMetadata::general(None, None, Some(FitTolerance::try_new(fit).unwrap()));
+    ir.geometry.pcurves[0].metadata = stated.clone();
+    let mut completed = super::super::CompletedRailOrders::default();
+    completed.record(
+        &ir,
+        (0, &std::collections::BTreeSet::new(), 0),
+        assumed,
+        &std::collections::BTreeMap::new(),
+    );
+    completed.hold_departures(vec![(
+        id!(cadmpeg_ir::ids::PcurveId, "section-pcurve"),
+        DepartureStatement {
+            curve: id!(CurveId, "first-rail"),
+            surface: id!(SurfaceId, "blend"),
+            interval: [0.0, 1.0],
+            trimmed: false,
+            edge_endpoints: [Point3::new(0.0, RADIUS, 0.0), Point3::new(0.0, RADIUS, 1.0)],
+            edge_tolerance: None,
+            raised: 2.0 * RADIUS,
+            stated,
+        },
+    )]);
+    let reordered =
+        super::super::state_blend_supports_in_rail_order(ctx, &mut ir, &completed).unwrap();
+    assert_eq!(reordered, 1);
+    let fit = ir.geometry.pcurves[0]
+        .metadata
+        .fit_tolerance()
+        .expect("a fit tolerance")
+        .get();
+    (ir, fit)
+}
+
+#[test]
+fn a_completed_pcurve_on_a_reordered_blend_states_its_distance_in_the_new_order() {
     crate::test_support::with_decode_context(|ctx| {
-        let mut ir = blend_with_a_completed_lane(0.0);
-        let wide = PcurveMetadata::general(
-            None,
-            None,
-            Some(FitTolerance::try_new(RADIUS * std::f64::consts::SQRT_2).unwrap()),
-        );
-        ir.geometry.pcurves[0].metadata = wide.clone();
-        let mut completed = super::super::CompletedRailOrders::default();
-        completed.record(
-            &ir,
-            (0, &std::collections::BTreeSet::new(), 0),
-            &std::collections::BTreeSet::from([id!(SurfaceId, "blend").to_string()]),
-            &std::collections::BTreeMap::new(),
-        );
-        completed.hold_departures(vec![(
-            id!(cadmpeg_ir::ids::PcurveId, "section-pcurve"),
-            DepartureStatement {
-                curve: id!(CurveId, "first-rail"),
-                surface: id!(SurfaceId, "blend"),
-                interval: [0.0, 1.0],
-                trimmed: false,
-                edge_endpoints: [Point3::new(0.0, RADIUS, 0.0), Point3::new(0.0, RADIUS, 1.0)],
-                edge_tolerance: None,
-                raised: 2.0 * RADIUS,
-                stated: wide,
-            },
-        )]);
-        let reordered =
-            super::super::state_blend_supports_in_rail_order(ctx, &mut ir, &completed).unwrap();
-        assert_eq!(reordered, 1);
+        let assumed = std::collections::BTreeSet::from([id!(SurfaceId, "blend").to_string()]);
+        let (ir, fit) = reorder_with_a_stated_fit(ctx, &assumed, RADIUS * std::f64::consts::SQRT_2);
         assert_lanes_on_rail(&ir, 1.0);
-        let fit = ir.geometry.pcurves[0]
-            .metadata
-            .fit_tolerance()
-            .expect("a fit tolerance");
-        assert!(fit.get() < 1.0e-3 * RADIUS, "{fit:?}");
+        assert!(fit < 1.0e-3 * RADIUS, "{fit}");
+    });
+}
+
+#[test]
+fn a_completed_pcurve_that_the_new_order_moves_off_its_edge_is_reversed_with_its_lane() {
+    crate::test_support::with_decode_context(|ctx| {
+        let (ir, fit) =
+            reorder_with_a_stated_fit(ctx, &std::collections::BTreeSet::new(), 1.0e-3 * RADIUS);
+        assert_lanes_on_rail(&ir, 1.0);
+        assert!(fit < 1.0e-3 * RADIUS, "{fit}");
     });
 }
 

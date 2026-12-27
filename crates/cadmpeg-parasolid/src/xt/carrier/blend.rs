@@ -5759,7 +5759,7 @@ impl CompletedRailOrders {
     }
 }
 
-fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<PcurveGeometry> {
+pub(super) fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<PcurveGeometry> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
     };
@@ -5785,7 +5785,8 @@ fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<PcurveGeometry
 /// order, read from its sections, keeps that order. A reordered blend whose
 /// lanes completion derived under an assumed order takes those lanes, and the
 /// coedge pcurves that copy them, in its new order. The fit tolerance of each
-/// completed pcurve on it is measured again. Returns the number of
+/// completed pcurve on it is measured again, and a pcurve that is nearer to its
+/// edge in the new order when reversed is reversed. Returns the number of
 /// blends reordered.
 ///
 /// # Errors
