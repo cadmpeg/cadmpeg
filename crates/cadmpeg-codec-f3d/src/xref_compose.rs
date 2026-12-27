@@ -391,9 +391,10 @@ pub(crate) mod superseded;
 
 pub(crate) mod operation_pose {
     use super::own_path::OwnPlaced;
-    use super::{pose_rows,
-        contained_pose_is_nested, neutral_transform, BTreeMap, BTreeSet, CodecError, DecodeContext,
-        F3dLossCode, LossNote, NamedRecords, NativeToken, Occurrence, Transform, XrefReference,
+    use super::{
+        contained_pose_is_nested, neutral_transform, pose_rows, BTreeMap, BTreeSet, CodecError,
+        DecodeContext, F3dLossCode, LossNote, NamedRecords, NativeToken, Occurrence, Transform,
+        XrefReference,
     };
     use crate::tree::{pose_below, world_pose, InstanceTree};
     use crate::xref::operation_pose::{agree, read, OperationPose, OperationTables, PathRecord};
