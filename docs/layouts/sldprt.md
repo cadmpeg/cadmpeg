@@ -2549,7 +2549,8 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 14 | `zeros` | `bytes[14]` | little | spec | fourteen zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 | 14 | 4 | `relation_type` | `u32` | little | spec | the u32 relation type |
-| 18 | 4 | `second` | `u32` | little | spec | a u32, a u32 in place of the u16 |
+| 18 | 2 | `operand_count` | `u16` | little | spec | the operand count, the row flag |
+| 20 | 2 | `row_flag` | `u16` | little | spec | the operand count, the row flag |
 | 22 | 4 | `third` | `u32` | little | spec | a u32 in place of the u16 (its high half is zero) |
 | 26 | 4 | `last` | `u32` | little | spec | and the last u32 |
 
@@ -5993,7 +5994,8 @@ Parsed by:
 | 0 | 14 | `zeros` | `bytes[14]` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
 | 14 | 2 | `flag` | `u16` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
 | 16 | 4 | `relation_type` | `u32` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
-| 20 | 4 | `second` | `u32` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
+| 20 | 2 | `operand_count` | `u16` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
+| 22 | 2 | `row_flag` | `u16` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
 | 24 | 2 | `third` | `u16` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
 | 26 | 4 | `last` | `u32` | little | spec | At `swVersion` 10000 the 30-byte relation head has fourteen zero bytes |
 
@@ -6016,6 +6018,26 @@ Parsed by:
 | 74 | 8 | `operand_ff` | `bytes[8]` | little | spec | Each relation in this form is 126 bytes |
 | 82 | 24 | `tail_zeros` | `bytes[24]` | little | spec | Each relation in this form is 126 bytes |
 | 106 | 20 | `member_data` | `bytes[20]` | little | spec | Each relation in this form is 126 bytes |
+
+## `sketch_group_member`
+
+Spec §Sketch objects · layout: byte offsets · size: 20 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/sketch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `entry` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 2 | 2 | `previous` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 4 | 2 | `next` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 6 | 2 | `own` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 8 | 2 | `step` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 10 | 2 | `one` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 12 | 2 | `first_steps` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 14 | 2 | `zero` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 16 | 2 | `second_steps` | `u16` | little | spec | each followed by a 20-byte group member record |
+| 18 | 2 | `last_zero` | `u16` | little | spec | each followed by a 20-byte group member record |
 
 ## `compact_mirror_plane_tail`
 

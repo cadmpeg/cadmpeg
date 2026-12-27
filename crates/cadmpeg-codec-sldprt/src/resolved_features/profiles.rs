@@ -885,6 +885,15 @@ impl ExactProfiles {
         projections.get(index.ok()?)
     }
 
+    /// The sketches of the lane, where the walk reached its end.
+    pub(crate) fn walked_sketches(
+        &self,
+        lane: &str,
+    ) -> Option<&[crate::carchive::reader::WalkedSketch]> {
+        let walk = self.walks.get(lane)?;
+        walk.stop().is_none().then_some(&walk.sketches[..])
+    }
+
     pub(crate) fn walk_stop(&self, lane: &str) -> Option<crate::carchive::WalkStop> {
         self.walks.get(lane)?.stop()
     }
