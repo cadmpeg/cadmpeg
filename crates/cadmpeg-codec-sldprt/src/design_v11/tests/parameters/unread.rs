@@ -294,7 +294,7 @@ fn a_deep_constant_global_equation_is_named_unread() {
     );
     let timeline = crate::design_v11::tree::timeline(histories).unwrap();
     let entries = Entries::new(histories, histories, &timeline).unwrap();
-    let (parameters, _) = entries.parameters(&ir.design.scopes[0].definition, &readings);
+    let (parameters, _, _) = entries.parameters(&ir.design.scopes[0].definition, &readings);
     let notes =
         entries.uncached_equations(&parameters, &readings, &std::collections::HashMap::new());
     let [global] = parameters.as_slice() else {

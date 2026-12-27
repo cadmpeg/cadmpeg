@@ -38,8 +38,8 @@ pub(super) struct Read<'a> {
     records: HistoryFeatures<'a>,
     fillets: VariableFilletObjects<'a>,
     holes: OnceCell<HashMap<String, HoleData>>,
-    objects_by_lane: OnceCell<HashMap<&'a str, FeatureObjects<'a, 'a>>>,
-    named_lengths: OnceCell<HashMap<(&'a str, &'a str), Vec<(&'a FeatureInputLane, u64)>>>,
+    objects_by_lane: HashMap<&'a str, FeatureObjects<'a, 'a>>,
+    named_lengths: HashMap<(&'a str, &'a str), Vec<(&'a FeatureInputLane, u64)>>,
 }
 
 impl<'a> Read<'a> {
@@ -52,6 +52,31 @@ impl<'a> Read<'a> {
         objects: Objects<'a>,
         tolerances: Tolerances,
     ) -> Self {
+        let objects_by_lane = lanes
+            .iter()
+            .map(|lane| (lane.id.as_str(), FeatureObjects::new(histories, lane)))
+            .collect();
+        let mut named_lengths =
+            HashMap::<(&'a str, &'a str), Vec<(&'a FeatureInputLane, u64)>>::new();
+        for lane in lanes {
+            let names = name_values(lane);
+            for scalar in &lane.scalars {
+                if scalar.archive_class != Some(records::ArchiveParameterClass::Length) {
+                    continue;
+                }
+                let (Some(feature), Some(&name), Some(value)) = (
+                    scalar.feature_ref.as_deref(),
+                    names.get(scalar.name.as_str()),
+                    scalar.value,
+                ) else {
+                    continue;
+                };
+                named_lengths
+                    .entry((feature, name))
+                    .or_default()
+                    .push((lane, value.get().to_bits()));
+            }
+        }
         Self {
             histories,
             lanes,
@@ -64,46 +89,19 @@ impl<'a> Read<'a> {
             records: HistoryFeatures::new(histories),
             fillets: VariableFilletObjects::new(histories, lanes),
             holes: OnceCell::new(),
-            objects_by_lane: OnceCell::new(),
-            named_lengths: OnceCell::new(),
+            objects_by_lane,
+            named_lengths,
         }
     }
 
     pub(super) fn lane_objects(&self, lane: &FeatureInputLane) -> Option<&FeatureObjects<'a, 'a>> {
-        let map = self.objects_by_lane.get_or_init(|| {
-            self.lanes
-                .iter()
-                .map(|lane| (lane.id.as_str(), FeatureObjects::new(self.histories, lane)))
-                .collect()
-        });
-        map.get(lane.id.as_str())
+        self.objects_by_lane.get(lane.id.as_str())
     }
 
     pub(super) fn named_lengths(
         &self,
     ) -> &HashMap<(&'a str, &'a str), Vec<(&'a FeatureInputLane, u64)>> {
-        self.named_lengths.get_or_init(|| {
-            let mut map = HashMap::<(&'a str, &'a str), Vec<(&'a FeatureInputLane, u64)>>::new();
-            for lane in self.lanes {
-                let names = name_values(lane);
-                for scalar in &lane.scalars {
-                    if scalar.archive_class != Some(records::ArchiveParameterClass::Length) {
-                        continue;
-                    }
-                    let (Some(feature), Some(&name), Some(value)) = (
-                        scalar.feature_ref.as_deref(),
-                        names.get(scalar.name.as_str()),
-                        scalar.value,
-                    ) else {
-                        continue;
-                    };
-                    map.entry((feature, name))
-                        .or_default()
-                        .push((lane, value.get().to_bits()));
-                }
-            }
-            map
-        })
+        &self.named_lengths
     }
 
     pub(super) fn tag_classes(&self) -> &crate::resolved_features::side_generators::LaneTagClasses {

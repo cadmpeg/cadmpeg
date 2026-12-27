@@ -250,10 +250,15 @@ impl<'a> Reader<'a> {
             .filter(|entity| self.context.helper_points.contains_key(&entity.id))
             .filter_map(|entity| Some(entity.native_ref.as_ref()?.as_str()))
             .collect::<HashSet<_>>();
-        let points = self
-            .context
-            .position_points(&sketch)
-            .map(|(entity, _)| (entity, entity.native_ref.as_deref()));
+        let points = self.context.position_points(&sketch).map(|(entity, _)| {
+            (
+                entity,
+                entity
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str),
+            )
+        });
         self.position_markers(&stored.configuration, position, helpers, points, false)?;
         self.sketch(&position.id)
     }
@@ -340,9 +345,15 @@ impl<'a> Reader<'a> {
             .filter(|entity| spatial.helper_points.contains_key(&entity.id))
             .filter_map(|entity| Some(entity.native_ref.as_ref()?.as_str()))
             .collect::<HashSet<_>>();
-        let points = spatial
-            .position_points()
-            .map(|(entity, _)| (entity, entity.native_ref.as_deref()));
+        let points = spatial.position_points().map(|(entity, _)| {
+            (
+                entity,
+                entity
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str),
+            )
+        });
         let matched =
             self.position_markers(&spatial.configuration, position, helpers, points, true)?;
         let mut selected = Vec::new();

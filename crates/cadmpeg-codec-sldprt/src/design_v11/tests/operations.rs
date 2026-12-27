@@ -649,7 +649,7 @@ fn a_rib_takes_the_one_sketch_it_owns() {
     let (ir, read) = super::state_zero::read_fixture_for(ir);
     let native = crate::test_support::native::sldprt_native(&ir);
     let objects = objects(&native.feature_histories, &native.feature_input_lanes);
-    let (timeline, _, _) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
+    let (timeline, _, typed) = super::typed_timeline_with_read(&ir, &native, None, objects, &read);
     let Operation::Sketch(sketch) = &timeline_feature(&timeline, "Sketch1").definition.operation
     else {
         panic!("expected sketch")
@@ -659,12 +659,13 @@ fn a_rib_takes_the_one_sketch_it_owns() {
         panic!("expected rib")
     };
     assert!(
-        rib_feature
+        typed
             .inferred
             .iter()
-            .any(|field| field.as_str() == "definition.operation.value.boolean"),
+            .any(|(id, field)| id == &rib_feature.id
+                && *field == "definition.operation.value.boolean"),
         "{:?}",
-        rib_feature.inferred
+        typed.inferred
     );
     let Picks::Named(picks) = &rib.profile.picks else {
         panic!("expected a pick")

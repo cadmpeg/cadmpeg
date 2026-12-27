@@ -530,6 +530,7 @@ fn combine_operation_conflict_with_closing_word_is_reported() {
         panic!("expected combine")
     };
     assert_eq!(combine.op, Some(BooleanOp::Join));
+    use crate::loss::SldprtLossCode;
     assert!(
         typed
             .operations

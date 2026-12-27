@@ -880,7 +880,7 @@ fn an_extrude_travels_as_its_record_and_its_solid_state() {
             &one,
             &blind,
             Some(10.0),
-            normal(reversed),
+            normal(Some(Dimension::Literal(true))),
         ),
     ] {
         let solid = start.map(|start| Solid {

@@ -785,11 +785,7 @@ impl<'a> Entries<'a> {
             .iter()
             .filter(|lane| lane.configuration.is_none())
             .flat_map(|lane| {
-                let names = lane
-                    .names
-                    .iter()
-                    .map(|name| (name.id.as_str(), name.value.as_str()))
-                    .collect::<HashMap<_, _>>();
+                let names = crate::resolved_features::scalars::name_values(lane);
                 lane.scalars.iter().filter_map(move |scalar| {
                     Some((
                         scalar.feature_ref.as_deref(),

@@ -2,9 +2,10 @@
 //! What the readers of the operations read besides the feature, and the
 //! check of a profile against its stored loops.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+use crate::brep::attrib::NativeIdentity;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::FeatureId;
@@ -14,7 +15,6 @@ use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface};
 use cadmpeg_ir::ids::{FaceId, SurfaceId};
-use cadmpeg_ir::native::NativeIdentity;
 use cadmpeg_ir::topology::Face;
 
 use super::names::Names;
@@ -53,24 +53,18 @@ pub(super) struct Context<'a> {
     pub(super) solid: Evidence<'a>,
     pub(super) outside_profile: &'a HashSet<SketchEntityId>,
     pub(super) profiles: RefCell<HashMap<(SketchId, bool), Profiled>>,
-    pub(super) face_by_id: OnceCell<HashMap<&'a FaceId, &'a Face>>,
-    pub(super) surface_by_id: OnceCell<HashMap<&'a SurfaceId, &'a Surface>>,
-    pub(super) identities_by_producer: OnceCell<HashMap<u32, Vec<&'a NativeIdentity<FaceId>>>>,
+    pub(super) face_by_id: HashMap<&'a FaceId, &'a Face>,
+    pub(super) surface_by_id: HashMap<&'a SurfaceId, &'a Surface>,
+    pub(super) identities_by_producer: HashMap<u32, Vec<&'a NativeIdentity<FaceId>>>,
 }
 
 impl<'a> Context<'a> {
     pub(super) fn face(&self, face: &FaceId) -> Option<&'a Face> {
-        let map = self
-            .face_by_id
-            .get_or_init(|| self.faces.iter().map(|row| (&row.id, row)).collect());
-        map.get(face).copied()
+        self.face_by_id.get(face).copied()
     }
 
     pub(super) fn surface(&self, face: &Face) -> Option<&'a Surface> {
-        let map = self
-            .surface_by_id
-            .get_or_init(|| self.surfaces.iter().map(|row| (&row.id, row)).collect());
-        map.get(&face.surface).copied()
+        self.surface_by_id.get(&face.surface).copied()
     }
 
     pub(super) fn surface_of(&self, face: &FaceId) -> Option<&'a Surface> {
@@ -78,16 +72,9 @@ impl<'a> Context<'a> {
     }
 
     pub(super) fn identities_of_producer(&self, producer: u32) -> &[&'a NativeIdentity<FaceId>] {
-        let map = self.identities_by_producer.get_or_init(|| {
-            let mut by_producer = HashMap::<u32, Vec<&'a NativeIdentity<FaceId>>>::new();
-            for identity in self.names.identities() {
-                if let Some(&producer) = identity.values.get(1) {
-                    by_producer.entry(producer).or_default().push(identity);
-                }
-            }
-            by_producer
-        });
-        map.get(&producer).map_or(&[], Vec::as_slice)
+        self.identities_by_producer
+            .get(&producer)
+            .map_or(&[], Vec::as_slice)
     }
 
     /// The NURBS faces that the feature with the number `source` made.

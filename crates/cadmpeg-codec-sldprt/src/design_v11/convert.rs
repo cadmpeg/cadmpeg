@@ -17,7 +17,7 @@ use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::names::{NameKind, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sheet_metal::{
-    BendSpec, Convert, ConvertBend, ConvertFrom, RadiusSide, SheetMetal, SheetMetalKind,
+    BendSpec, Convert, ConvertBend, ConvertFrom, RadiusSide, SheetMetalKind,
 };
 use cadmpeg_ir::design::selection::{
     Anchor, Members, NativeOwner, PickTarget, Picked, Picks, RuleTerm, SelectionRule, SetSelection,
