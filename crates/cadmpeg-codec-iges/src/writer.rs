@@ -29,6 +29,7 @@ use cadmpeg_ir::eval::end_order::{sense_from_inside, EndOrder};
 use cadmpeg_ir::eval::finite_or_refusal;
 use cadmpeg_ir::eval::model_surface_point;
 use cadmpeg_ir::eval::EvaluationFailure;
+use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::geometry::nurbs::homogeneous::RANGE_ROUNDING;
 use cadmpeg_ir::geometry::nurbs::solved::SplineFormError;
 use cadmpeg_ir::geometry::nurbs::{
