@@ -1343,8 +1343,8 @@ fn non_finite_mapped_item_placement_warns_instead_of_refusing_file() {
 fn shared_unowned_representation_chain_does_not_exhaust_entity_budget() {
     use std::fmt::Write as _;
 
-    let defs = 30usize;
-    let chain = 30usize;
+    let defs = 30u64;
+    let chain = 30u64;
     let mut data = String::from(
         "#1=APPLICATION_CONTEXT('mechanical design');\n\
          #2=PRODUCT_CONTEXT('',#1,'mechanical');\n\
@@ -1354,10 +1354,10 @@ fn shared_unowned_representation_chain_does_not_exhaust_entity_budget() {
     );
     let unowned_start = 1000u64;
     for i in 0..chain {
-        let id = unowned_start + i as u64;
+        let id = unowned_start + i;
         writeln!(data, "#{id}=SHAPE_REPRESENTATION('',(),#5);").unwrap();
         if i + 1 < chain {
-            let rel = 2000u64 + i as u64;
+            let rel = 2000u64 + i;
             writeln!(
                 data,
                 "#{rel}=SHAPE_REPRESENTATION_RELATIONSHIP('','',#{id},#{});",
@@ -1367,7 +1367,7 @@ fn shared_unowned_representation_chain_does_not_exhaust_entity_budget() {
         }
     }
     for i in 0..defs {
-        let base = 3000u64 + i as u64 * 10;
+        let base = 3000u64 + i * 10;
         writeln!(
             data,
             "#{base}=PRODUCT('P{i}','P{i}','',(#2));\n\

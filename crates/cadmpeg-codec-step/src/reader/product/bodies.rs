@@ -200,7 +200,9 @@ impl<'a> RepresentationOwnership<'a> {
                     continue;
                 }
             }
-            let next = links.pop().expect("checked non-empty");
+            let Some(next) = links.pop() else {
+                return Ok(last_id);
+            };
             if let Some(&id) = self.unowned_index.get(&next) {
                 merged.push(id);
             } else if let Some(&place) = places.get(&next) {

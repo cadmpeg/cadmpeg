@@ -801,15 +801,19 @@ fn nested_repositioned_tessellation_overflow_drops_item_not_file() {
          #81=DIRECTION('',(0.,0.,1.));\n\
          #82=DIRECTION('',(1.,0.,0.));\n\
          #83=AXIS2_PLACEMENT_3D('',#80,#81,#82);\n\
-         #90=(REPOSITIONED_TESSELLATED_ITEM(#83) TESSELLATED_GEOMETRIC_SET('outer',(#91)));\n\
-         #91=(REPOSITIONED_TESSELLATED_ITEM(#83) TESSELLATED_GEOMETRIC_SET('inner',(#7)));\n",
+         #90=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('outer') TESSELLATED_GEOMETRIC_SET((#91)) TESSELLATED_ITEM());\n\
+         #91=(GEOMETRIC_REPRESENTATION_ITEM() REPOSITIONED_TESSELLATED_ITEM(#83) REPRESENTATION_ITEM('inner') TESSELLATED_GEOMETRIC_SET((#7)) TESSELLATED_ITEM());\n",
     );
     assert!(!result.ir().geometry.bodies.is_empty());
-    assert!(result
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("#91")));
+    assert!(
+        result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("#91")),
+        "losses={:#?}",
+        result.report().losses
+    );
 }
 
 #[test]
@@ -845,8 +849,8 @@ fn tessellated_geometric_set_mesh_is_owned_by_product_definition() {
         )],
         "",
     );
-    let direct_mesh = mesh_by_id(&direct, "step:data:mesh#7");
-    let wrapped_mesh = mesh_by_id(&wrapped, "step:data:mesh#7");
+    let direct_mesh = mesh_by_id(&direct, "step:tessellation:mesh#7");
+    let wrapped_mesh = mesh_by_id(&wrapped, "step:tessellation:mesh#7");
     assert_eq!(wrapped_mesh.of, direct_mesh.of);
     assert!(matches!(
         wrapped_mesh.of,

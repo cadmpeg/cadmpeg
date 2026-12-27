@@ -459,18 +459,18 @@ pub(super) fn decode(
             source: None,
         };
     }
-    let mut ambiguous_placements = BTreeMap::new();
-    let mut competing_placements = BTreeMap::new();
-    let placements = occurrence_placements(
+    let OccurrencePlacements {
+        placements,
+        ambiguous: ambiguous_placements,
+        competing: competing_placements,
+    } = occurrence_placements(
         exchange,
         geometry,
         &pds,
         &definition_representations,
         &usages,
         &mut losses,
-        &mut ambiguous_placements,
-        &mut competing_placements,
-    )?;
+    );
     for (&usage_id, source_ids) in &ambiguous_placements {
         if competing_placements.contains_key(&usage_id) {
             continue;
@@ -784,15 +784,12 @@ fn apply_body_placements(
         if body_ids.is_empty() {
             continue;
         }
-        let transform = match mapped_item_transform(origin, target, geometry) {
-            Ok(Some(transform)) => transform,
-            Ok(None) | Err(_) => {
-                losses.push(
-                    StepLossCode::DecodeWarning
-                        .note(format!("MAPPED_ITEM #{id} has no resolved body placement")),
-                );
-                continue;
-            }
+        let Ok(Some(transform)) = mapped_item_transform(origin, target, geometry) else {
+            losses.push(
+                StepLossCode::DecodeWarning
+                    .note(format!("MAPPED_ITEM #{id} has no resolved body placement")),
+            );
+            continue;
         };
         for body in body_ids.iter() {
             placements_by_body
@@ -917,7 +914,11 @@ fn shape_bindings(
         let bodies = ownership.bodies(definition, representations, ctx)?;
         result.entry(definition).or_default().extend(bodies);
     }
-    Ok(result)
+    OccurrencePlacements {
+        placements: result,
+        ambiguous,
+        competing,
+    }
 }
 
 fn definition_unit_systems(
@@ -966,7 +967,11 @@ fn definition_unit_systems(
             );
         }
     }
-    Ok(result)
+    OccurrencePlacements {
+        placements: result,
+        ambiguous,
+        competing,
+    }
 }
 
 pub(super) fn definition_representations(
@@ -995,6 +1000,12 @@ pub(super) fn definition_representations(
     result
 }
 
+struct OccurrencePlacements {
+    placements: BTreeMap<u64, Transform>,
+    ambiguous: BTreeMap<u64, Vec<u64>>,
+    competing: BTreeMap<u64, Vec<u64>>,
+}
+
 fn occurrence_placements(
     exchange: &Exchange,
     geometry: &GeometryData,
@@ -1002,9 +1013,9 @@ fn occurrence_placements(
     definition_representations: &BTreeMap<u64, BTreeSet<u64>>,
     usages: &BTreeMap<u64, Usage>,
     losses: &mut Vec<LossNote>,
-    ambiguous: &mut BTreeMap<u64, Vec<u64>>,
-    competing: &mut BTreeMap<u64, Vec<u64>>,
-) -> Result<BTreeMap<u64, Transform>, CodecError> {
+) -> OccurrencePlacements {
+    let mut ambiguous = BTreeMap::new();
+    let mut competing = BTreeMap::new();
     let mut definitions_by_representation = BTreeMap::<u64, BTreeSet<u64>>::new();
     for (&definition, representations) in definition_representations {
         for &representation in representations {
@@ -1242,7 +1253,11 @@ fn occurrence_placements(
             inferred.len()
         )));
     }
-    Ok(result)
+    OccurrencePlacements {
+        placements: result,
+        ambiguous,
+        competing,
+    }
 }
 
 fn mapped_item_placement(

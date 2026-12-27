@@ -955,10 +955,19 @@ fn missing_edge_in_closed_shell_keeps_valid_faces_and_marks_shell() {
         ir.geometry.bodies[0].kind,
         cadmpeg_ir::topology::BodyKind::Solid
     );
-    assert_eq!(ir.geometry.shells.len(), 1);
+    assert_eq!(
+        ir.geometry.shells.len(),
+        1,
+        "shells={:#?}",
+        ir.geometry.shells
+    );
     assert_eq!(
         ir.geometry.shells[0].unstated,
-        Some(cadmpeg_ir::topology::Unstated::Members)
+        Some(cadmpeg_ir::topology::Unstated::Members),
+        "shells={:#?} faces={:#?} losses={:#?}",
+        ir.geometry.shells,
+        ir.geometry.faces,
+        result.report().losses
     );
     assert_eq!(ir.geometry.faces.len(), 2);
     assert!(ir.geometry.faces.iter().any(|face| {

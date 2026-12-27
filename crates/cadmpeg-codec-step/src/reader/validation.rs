@@ -38,16 +38,27 @@ enum Stated {
     SheetCentroid([f64; 3]),
 }
 
+pub(super) struct ValidationSources<'a> {
+    pub(super) input: &'a [u8],
+    pub(super) exchange: &'a Exchange,
+    pub(super) geometry: &'a GeometryData,
+    pub(super) topology: &'a TopologyData,
+    pub(super) definitions_by_shape: &'a BTreeMap<u64, ProductDefinitionId>,
+}
+
 pub(super) fn decode(
-    input: &[u8],
-    exchange: &Exchange,
-    geometry: &GeometryData,
-    topology: &TopologyData,
-    definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
+    sources: ValidationSources<'_>,
     aspects: &mut super::pmi::Aspects<'_>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<()>, CodecError> {
+    let ValidationSources {
+        input,
+        exchange,
+        geometry,
+        topology,
+        definitions_by_shape,
+    } = sources;
     if !exchange.has_entity("PROPERTY_DEFINITION") {
         return Ok(StageOutcome {
             value: (),
