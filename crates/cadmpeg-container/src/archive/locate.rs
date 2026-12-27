@@ -164,20 +164,8 @@ pub(crate) fn frame_directory<S: ZipBytes>(
     claim: &DirectoryClaim,
     mut visit: impl FnMut(&mut S, u64, u64, &CentralHeader) -> Result<(), S::Error>,
 ) -> Result<Option<DirectoryExtent>, S::Error> {
-    let mut try_span =
-        |start: u64, end: u64, allow_sig: bool| -> Result<Option<DirectoryExtent>, S::Error> {
-            Ok(
-                frame_span(source, start, end, claim.entries, allow_sig, &mut visit)?.map(
-                    |entries_end| DirectoryExtent {
-                        start,
-                        entries_end,
-                        archive_offset: start.checked_sub(claim.position),
-                    },
-                ),
-            )
-        };
     if let Some(start) = claim.end.checked_sub(claim.size) {
-        if let Some(extent) = try_span(start, claim.end, true)? {
+        if let Some(extent) = frame_span(source, claim, start, claim.end, true, &mut visit)? {
             return Ok(Some(extent));
         }
     }
@@ -187,13 +175,14 @@ pub(crate) fn frame_directory<S: ZipBytes>(
         .filter(|at| *at < claim.end)
     {
         if signature_ends_at(source, at, claim.end)? {
-            if let Some(extent) = try_span(claim.position, at, false)? {
+            if let Some(extent) = frame_span(source, claim, claim.position, at, false, &mut visit)?
+            {
                 return Ok(Some(extent));
             }
         }
     }
     for (start, entries_end) in before_signature(source, claim.size, claim.end)? {
-        if let Some(extent) = try_span(start, entries_end, false)? {
+        if let Some(extent) = frame_span(source, claim, start, entries_end, false, &mut visit)? {
             return Ok(Some(extent));
         }
     }
@@ -202,21 +191,22 @@ pub(crate) fn frame_directory<S: ZipBytes>(
 
 fn frame_span<S: ZipBytes>(
     source: &mut S,
+    claim: &DirectoryClaim,
     start: u64,
     end: u64,
-    count: u64,
     allow_signature: bool,
     visit: &mut impl FnMut(&mut S, u64, u64, &CentralHeader) -> Result<(), S::Error>,
-) -> Result<Option<u64>, S::Error> {
+) -> Result<Option<DirectoryExtent>, S::Error> {
     let prefix = u64_from_index(central_header::LEN);
-    if count
+    if claim
+        .entries
         .checked_mul(prefix)
         .is_none_or(|size| size > end - start)
     {
         return Ok(None);
     }
     let mut position = start;
-    for index in 0..count {
+    for index in 0..claim.entries {
         if end - position < prefix {
             return Ok(None);
         }
@@ -233,7 +223,11 @@ fn frame_span<S: ZipBytes>(
         position = next;
     }
     if position == end || (allow_signature && signature_ends_at(source, position, end)?) {
-        return Ok(Some(position));
+        return Ok(Some(DirectoryExtent {
+            start,
+            entries_end: position,
+            archive_offset: start.checked_sub(claim.position),
+        }));
     }
     Ok(None)
 }
