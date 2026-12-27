@@ -19,6 +19,7 @@ mod act_roles;
 mod cam;
 
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::parallelism::Schedule;
 
 use cadmpeg_ir::annotations::{ProvenanceBatch, StreamHandle};
@@ -650,15 +651,12 @@ fn design_projection_gaps(
         }
     }
 
-    let authored_scopes =
-        match crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
+    let authored_scopes = readable(
+        crate::design::feature_project::scope_order::authored_scope_ordinals_per_stream(
             &native.design_parameter_scopes,
             &native.design_feature_timelines,
-        ) {
-            Ok(scopes) => Some(scopes),
-            Err(error) if error.is_fatal() => return Err(error),
-            Err(_) => None,
-        };
+        ),
+    )?;
     let unplaced_linked_scopes = authored_scopes
         .as_ref()
         .map(|ordinals| {
@@ -3836,7 +3834,7 @@ fn project_inline_meshes(
     }
     let meshes = match decoded {
         Ok(meshes) => meshes,
-        Err(CodecError::ResourceLimit(e)) => return Err(CodecError::ResourceLimit(e)),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(e) => {
             push_loss_vec(
                 &mut report.losses,
@@ -3899,7 +3897,7 @@ fn project_mesh_bodies(
     let inline = project_inline_meshes(ctx, scan, ir, native, report)?;
     let decoded = match crate::design::decode::mesh::decode_mesh_bodies(ctx, scan) {
         Ok(decoded) => decoded,
-        Err(CodecError::ResourceLimit(e)) => return Err(CodecError::ResourceLimit(e)),
+        Err(error) if error.is_fatal() => return Err(error),
         Err(e) => {
             let before = given_up.len();
             let cause = Cause::Undecoded.of(&e);

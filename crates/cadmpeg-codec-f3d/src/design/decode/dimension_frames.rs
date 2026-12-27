@@ -20,6 +20,7 @@ use crate::layout::grouped_recipe_reference_prefix as grouped_recipe;
 use crate::metastream::{next_indexed_record_offset, IndexedRecordOffsets};
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_f3d_native::bytes::lp_ascii_filtered_view;
 use cadmpeg_f3d_native::bytes::property_block::PropertyBlock;
@@ -1922,11 +1923,9 @@ fn registered_dimension_frames(
     }) else {
         return Ok(Vec::new());
     };
-    let frames = match scan_cached_primary_frames(scan, bulk_entry_name) {
-        Ok(frames) => frames.unwrap_or_default(),
-        Err(error) if error.is_fatal() => return Err(error),
-        Err(_) => return Ok(Vec::new()),
-    };
+    let frames = readable(scan_cached_primary_frames(scan, bulk_entry_name))?
+        .flatten()
+        .unwrap_or_default();
     Ok(frames
         .iter()
         .filter(|frame| {

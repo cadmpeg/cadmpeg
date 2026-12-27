@@ -106,6 +106,20 @@ impl CodecError {
     }
 }
 
+/// The value that `read` gives. `None` where the source is damaged. An error
+/// that [stops the decode](CodecError::is_fatal) is no damage and stays one.
+///
+/// # Errors
+///
+/// Returns a fatal error of `read`.
+pub fn readable<T>(read: Result<T, CodecError>) -> Result<Option<T>, CodecError> {
+    match read {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.is_fatal() => Err(error),
+        Err(_) => Ok(None),
+    }
+}
+
 impl From<TargetRefusal> for CodecError {
     fn from(refusal: TargetRefusal) -> Self {
         Self::UnsupportedTarget(Box::new(refusal))

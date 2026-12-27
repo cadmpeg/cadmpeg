@@ -339,3 +339,15 @@ Need: Save an extrusion of a circle with a draft of 5 degrees and each value of 
 Conflict: The opposite reading changes the end section, or moves the end by twice the offset.
 
 Note: The decoder reads `draftPullDirection: true` as a section that narrows away from the sketch plane, and `offsetOppositeDirection: false` as an end before the face. It charges `history.draft-side-assumed` once for a feature with a draft and `history.limit-offset-side-assumed` for a feature with an end offset.
+
+## ONSHAPE-4441 — Sense of the second revolve angle
+
+Question: In which direction does `angleBack` of a `revolve` run from the profile, and how does `startOppositeDirection` change it?
+
+Known: A two-sided revolve stores `hasStartBound`, `startBound`, `angleBack`, and `startOppositeDirection`. The public `opRevolve` documentation gives `angleBack` as the angle where the revolve starts, between 0 and one turn. No stored field of the feature repeats this.
+
+Need: Save one two-sided revolve with an `angle` of 90 degrees and an `angleBack` of 30 degrees, change only `startOppositeDirection` between saves, and measure the turn of the body on each side of the profile.
+
+Conflict: If `angleBack` runs against the turn, the start lies on the other side of the profile.
+
+Note: The decoder reads the angle in the direction of the turn and charges `history.parameter-not-projected`.

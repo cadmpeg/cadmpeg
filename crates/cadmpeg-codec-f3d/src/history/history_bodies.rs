@@ -11,6 +11,7 @@ use cadmpeg_asm::history::{
 };
 use cadmpeg_asm::kernel_header::KernelHeader;
 use cadmpeg_core::decode::{u64_from_index, work_units, DecodeContext, ResourceLimit, WorkBudget};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::document::Topology;
@@ -592,16 +593,15 @@ fn decode_kind_table(
     slot: i64,
 ) -> Result<Result<Option<Box<Topology>>, Unbuilt>, CodecError> {
     ctx.scratch(input_bytes, |scratch| {
-        let brep = match cadmpeg_asm::brep::inspect_with_table(
+        let Some(brep) = readable(cadmpeg_asm::brep::inspect_with_table(
             scratch,
             table,
             (Some(header), subtypes),
             "f3d:history",
             cadmpeg_f3d_native::ids::ID_FORMAT,
-        ) {
-            Ok(brep) => brep,
-            Err(error) if error.is_fatal() => return Err(error),
-            Err(_) => return Ok(None),
+        ))?
+        else {
+            return Ok(None);
         };
         let Some(body) = brep
             .bodies

@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{u64_from_index, ByteRange, DecodeArena, DecodeContext, View};
+use cadmpeg_core::error::readable;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{evaluation_stale, value_unwritable};
 use cadmpeg_ir::codec::DecodeResult;
@@ -119,11 +120,7 @@ impl Parameters {
             let scan = crate::container::scan_configurations(local, root)?;
             plan.locate(&scan, native, &baseline.ir().design)
         });
-        match result {
-            Ok(()) => {}
-            Err(error) if error.is_fatal() => return Err(error),
-            Err(_) => {}
-        }
+        readable(result)?;
         for edit in plan.bulk.values().flatten() {
             plan.written.insert(
                 edit.id.clone(),

@@ -44,6 +44,8 @@ A continuation page requires an open record. A terminal page without an open rec
 
 A valid logical record begins with four length-prefixed UTF-8 strings: schema identifier, asset GUID, base asset identifier, and `AssetLibID`. The value block that follows is the remaining members of the schema inheritance closure. Property order, carriers, connection blocks, and omitted inherited members are schema-driven and have no fixed byte offsets.
 
+A connection names another instance record by its asset GUID. The connections of a record of type `materialappearance` name records of type `texture`. The connections of a physical material (`PhysMatSchema`) name its aspects: an appearance and records of the types `Structural`, `Thermal` and `Fatigue`.
+
 ## 5. Definition-iterator logical record
 
 A `DefinitionIteratorProperties.bin` logical record is the concatenation of the page contributions of §3, and its first byte is the first byte of the body of its first page. It has this sequence:
