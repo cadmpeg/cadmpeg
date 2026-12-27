@@ -135,6 +135,12 @@ fn count_design_occurrences(
             *count += 1;
         }
     };
+    let bump_path = |counts: &mut std::collections::HashMap<String, usize>,
+                     path: &cadmpeg_ir::design::selection::OccurrencePath| {
+        for nid in path.occurrence_ids().into_iter().flatten() {
+            bump(counts, nid.as_str());
+        }
+    };
     struct OccurrenceVisit<'a>(&'a mut std::collections::HashMap<String, usize>);
     impl<'a> Visit<'a> for OccurrenceVisit<'_> {
         fn selection<O: MemberOrder>(
@@ -159,7 +165,7 @@ fn count_design_occurrences(
                 } => terms
                     .iter()
                     .chain(excluded)
-                    .flat_map(|term| term.members.as_slice())
+                    .flat_map(|term| term.seeds.as_slice())
                     .for_each(&mut check),
             }
             Ok(())
@@ -179,29 +185,30 @@ fn count_design_occurrences(
         }
     }
     for evaluation in &design.evaluations {
-        for id in evaluation.members.keys() {
-            bump(counts, id.as_str());
+        if let Some(content) = &evaluation.content {
+            for id in content.delta.members.keys() {
+                bump(counts, id.as_str());
+            }
+            for path in content.delta.instance_bodies.keys() {
+                bump_path(counts, path);
+            }
         }
     }
     for config in &design.configurations {
         for (id, ov) in &config.overrides.occurrences {
             bump(counts, id.as_str());
             for nested in &ov.nested {
-                for nid in nested.path.occurrence_ids().into_iter().flatten() {
-                    bump(counts, nid.as_str());
-                }
+                bump_path(counts, &nested.path);
             }
         }
     }
     for arrangement in &design.arrangements {
         for nested in &arrangement.nested {
-            for nid in nested.path.occurrence_ids().into_iter().flatten() {
-                bump(counts, nid.as_str());
-            }
+            bump_path(counts, &nested.path);
         }
         for mv in &arrangement.moves {
-            for id in &mv.occurrences {
-                bump(counts, id.as_str());
+            for path in &mv.occurrences {
+                bump_path(counts, path);
             }
         }
     }
