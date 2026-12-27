@@ -950,7 +950,11 @@ pub(crate) fn link_payload_carriers(
 pub(crate) fn absent_boundary_note(
     scan: &ContainerScan,
 ) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (scan.document_kind != crate::container::V5DocumentKind::CatProduct).then(|| {
+    (!matches!(
+        scan.document_kind,
+        crate::container::V5DocumentKind::CatProduct | crate::container::V5DocumentKind::CatDrawing
+    ))
+    .then(|| {
         CatiaLossCode::GeometryBrepAbsent
             .note("This part stores no boundary representation.".to_string())
     })

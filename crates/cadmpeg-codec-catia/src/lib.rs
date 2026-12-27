@@ -51,6 +51,7 @@ mod design_feature;
 mod design_v11;
 mod dialect;
 mod display_mesh;
+mod drawing;
 mod edge_sections;
 mod entity_table;
 mod face_carrier;
