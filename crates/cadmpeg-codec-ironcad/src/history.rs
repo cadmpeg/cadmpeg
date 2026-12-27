@@ -50,7 +50,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector2, UnitVector3};
 
 use crate::container::BREP_DATA;
-use crate::feature_objects::{FeatureObject, RecordKey, Shape};
+use crate::feature_objects::{FeatureObject, RecordKey, Shape, SpecialSweep};
 use crate::loss::IronCadLossCode;
 use crate::sweep::{BodyFaces, Boundary, Curve, End, Extent, Segment, Swept};
 use crate::{acis, kernel, parasolid};
@@ -85,7 +85,7 @@ pub(crate) struct PartShapes {
 
 /// A shape that its kernel record and the part result confirm.
 struct Verified {
-    record: usize,
+    records: Vec<usize>,
     /// The shape of the part that defines the solid: this one, or the one that
     /// it repeats.
     source: usize,
@@ -132,10 +132,10 @@ pub(crate) fn project(
     if ctx.depth() < DecodeDepth::Design || parts.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let mut by_key: HashMap<RecordKey, Option<usize>> = HashMap::new();
+    let mut by_key: HashMap<RecordKey, Vec<usize>> = HashMap::new();
     for (at, record) in records.iter().enumerate() {
         if let Some(key) = record.key {
-            cadmpeg_core::decode::insert_unique(&mut by_key, key, at);
+            by_key.entry(key).or_default().push(at);
         }
     }
     let settled = project_layer(ctx, &codec_id!("ironcad"), ir, losses, |ir, losses| {
@@ -158,14 +158,29 @@ pub(crate) fn project(
             };
             let mut verified: Vec<Option<Verified>> = Vec::with_capacity(part.shapes.len());
             for (at, shape) in part.shapes.iter().enumerate() {
-                let record = shape
-                    .record
-                    .and_then(|key| by_key.get_mut(&key))
-                    .and_then(Option::take);
-                verified.push(match record {
-                    Some(record) => verify(ctx, part, [at, at], (record, records), &result)?,
-                    None => None,
-                });
+                let matched = shape.record.and_then(|key| by_key.remove(&key));
+                let entry = match (matched.as_deref(), &shape.shape) {
+                    (
+                        Some(&[outer_at, inner_at]),
+                        Shape::Sweep {
+                            special: Some(SpecialSweep::Hollow { removes, .. }),
+                            ..
+                        },
+                    ) => verify_hollow(
+                        ctx,
+                        at,
+                        shape,
+                        *removes,
+                        [outer_at, inner_at],
+                        records,
+                        &result,
+                    )?,
+                    (Some(&[record]), _) => {
+                        verify(ctx, part, [at, at], (record, records), &result)?
+                    }
+                    _ => None,
+                };
+                verified.push(entry);
             }
             let swept: HashMap<u32, (usize, usize)> = part
                 .shapes
@@ -174,7 +189,7 @@ pub(crate) fn project(
                 .enumerate()
                 .filter(|(_, (shape, _))| self::swept(shape).is_some())
                 .filter_map(|(at, (shape, verified))| {
-                    Some((shape.id, (at, verified.as_ref()?.record)))
+                    Some((shape.id, (at, *verified.as_ref()?.records.first()?)))
                 })
                 .collect();
             for (at, shape) in part.shapes.iter().enumerate() {
@@ -183,7 +198,7 @@ pub(crate) fn project(
                     verified[at] = verify(ctx, part, [at, source], (record, records), &result)?;
                 }
             }
-            confirm_whole_part(part, &mut verified, &result);
+            confirm_whole_part(ctx, part, &mut verified, &result)?;
             histories.push(PartHistory {
                 part,
                 bodies,
@@ -208,12 +223,13 @@ struct PartResult<'a> {
 /// Drops a first shape that removes material, since there is none, and the
 /// one shape of a part where it is not the complete part result.
 fn confirm_whole_part(
+    ctx: &DecodeContext<'_>,
     part: &PartShapes,
     verified: &mut [Option<Verified>],
     result: &PartResult<'_>,
-) {
+) -> Result<(), CodecError> {
     let Some(first) = verified.first_mut() else {
-        return;
+        return Ok(());
     };
     let removes = first
         .as_ref()
@@ -221,18 +237,34 @@ fn confirm_whole_part(
             Shape::Sweep {
                 swept: Some(swept), ..
             } => swept.removes,
+            Shape::Sweep {
+                special:
+                    Some(SpecialSweep::UpToFace { removes } | SpecialSweep::Hollow { removes, .. }),
+                ..
+            } => *removes,
             Shape::Loft {
                 removes: Some(removes),
             } => *removes,
             Shape::Shell { .. } => true,
             _ => false,
         });
-    let complete = first
-        .as_ref()
-        .is_some_and(|first| first.boundary.covers(result.faces, result.bodies));
-    if removes || (part.shapes.len() == 1 && !complete) {
+    let is_hollow = first.as_ref().is_some_and(|first| {
+        matches!(
+            part.shapes[first.source].shape,
+            Shape::Sweep {
+                special: Some(SpecialSweep::Hollow { .. }),
+                ..
+            }
+        )
+    });
+    let complete = match first.as_ref() {
+        Some(first) => first.boundary.covers(ctx, result.faces, result.bodies)?,
+        None => false,
+    };
+    if removes || (part.shapes.len() == 1 && !is_hollow && !complete) {
         *first = None;
     }
+    Ok(())
 }
 
 fn swept(shape: &FeatureObject) -> Option<&Swept> {
@@ -260,7 +292,11 @@ fn verify(
     let swept = swept(definition);
     let known_solid = match &definition.shape {
         Shape::Part => Some(None),
-        Shape::Loft {
+        Shape::Sweep {
+            special: Some(SpecialSweep::UpToFace { removes }),
+            ..
+        }
+        | Shape::Loft {
             removes: Some(removes),
         } => Some(Some(*removes)),
         Shape::Shell { thickness: Some(_) } if at != 0 => Some(Some(true)),
@@ -296,12 +332,12 @@ fn verify(
     };
     let PartResult { faces, bodies } = *result;
     let on_part = match swept {
-        Some(swept) => boundary.meets(faces, bodies, swept.removes),
+        Some(swept) => boundary.meets(ctx, faces, bodies, swept.removes)?,
         None => match known_solid.flatten() {
-            Some(removes) => boundary.meets(faces, bodies, removes),
+            Some(removes) => boundary.meets(ctx, faces, bodies, removes)?,
             None => {
-                boundary.meets(faces, bodies, false)
-                    || (at != 0 && boundary.meets(faces, bodies, true))
+                boundary.meets(ctx, faces, bodies, false)?
+                    || (at != 0 && boundary.meets(ctx, faces, bodies, true)?)
             }
         },
     };
@@ -313,11 +349,78 @@ fn verify(
         body.transform = Some(placement.compose(own).map_err(CodecError::malformed)?);
     }
     Ok(Some(Verified {
-        record: record_at,
+        records: vec![record_at],
         source,
         placement,
         boundary,
         tool,
+    }))
+}
+
+/// Verifies a two-stream hollow sweep record whose first stream is the outer
+/// solid and whose second stream is the inner cavity solid.
+fn verify_hollow(
+    ctx: &DecodeContext<'_>,
+    at: usize,
+    shape: &FeatureObject,
+    removes: bool,
+    [outer_at, inner_at]: [usize; 2],
+    records: &[FeatureRecord<'_>],
+    result: &PartResult<'_>,
+) -> Result<Option<Verified>, CodecError> {
+    let Some(placement) = shape.placement else {
+        return Ok(None);
+    };
+    let outer_rec = &records[outer_at];
+    let inner_rec = &records[inner_at];
+    let Some(mut outer) = ctx
+        .run_part(|| tool(ctx, outer_rec, &format!("record-{}", outer_rec.ordinal)))?
+        .ok()
+        .flatten()
+    else {
+        return Ok(None);
+    };
+    let Some(mut inner) = ctx
+        .run_part(|| tool(ctx, inner_rec, &format!("record-{}", inner_rec.ordinal)))?
+        .ok()
+        .flatten()
+    else {
+        return Ok(None);
+    };
+    let Some(outer_boundary) =
+        Boundary::of_solid(ctx, &outer.geometry)?.and_then(|boundary| boundary.placed(placement))
+    else {
+        return Ok(None);
+    };
+    let Some(inner_boundary) =
+        Boundary::of_solid(ctx, &inner.geometry)?.and_then(|boundary| boundary.placed(placement))
+    else {
+        return Ok(None);
+    };
+    let PartResult { faces, bodies } = *result;
+    if !outer_boundary.meets(ctx, faces, bodies, removes)?
+        || !inner_boundary.meets(ctx, faces, bodies, !removes)?
+    {
+        return Ok(None);
+    }
+    for body in outer
+        .geometry
+        .bodies
+        .iter_mut()
+        .chain(&mut inner.geometry.bodies)
+    {
+        let own = body.transform.unwrap_or_default();
+        body.transform = Some(placement.compose(own).map_err(CodecError::malformed)?);
+    }
+    outer.geometry.append(inner.geometry);
+    outer.attributes.extend(inner.attributes);
+    outer.leaves_native |= inner.leaves_native;
+    Ok(Some(Verified {
+        records: vec![outer_at, inner_at],
+        source: at,
+        placement,
+        boundary: outer_boundary,
+        tool: outer,
     }))
 }
 
@@ -411,6 +514,13 @@ fn state(
         let id = feature_id(key(part, shape));
         let operation = match verified {
             Some(verified) => {
+                let is_hollow = matches!(
+                    part.shapes[at].shape,
+                    Shape::Sweep {
+                        special: Some(SpecialSweep::Hollow { .. }),
+                        ..
+                    }
+                );
                 let operation = match swept(&part.shapes[verified.source]) {
                     Some(swept) => {
                         let sketch = sketch(ctx, ir, part, shape, swept, verified.placement)?;
@@ -428,7 +538,7 @@ fn state(
                         };
                         operation(swept, verified.placement, sketch, boolean)?
                     }
-                    None if at == 0 => FeatureOperation::Stored {
+                    None if at == 0 && !is_hollow => FeatureOperation::Stored {
                         bodies: Some(if whole {
                             bodies.clone()
                         } else {
@@ -442,16 +552,18 @@ fn state(
                     },
                     None => native_operation(&shape.shape)?,
                 };
-                let record = &records[verified.record];
+                let first_record = &records[verified.records[0]];
                 let repeats = verified.source != at;
-                let mut held = if whole || verified.tool.leaves_native {
+                let mut held = if (whole && !is_hollow) || verified.tool.leaves_native {
                     Held::Solid
                 } else {
                     Held::All
                 };
-                // The current state holds the solid of a part of one shape.
-                if !whole {
-                    let of = if at == 0 {
+                // The current state holds the solid of a non-hollow part of one
+                // shape; a hollow sweep stores its separate outer and inner
+                // tool solids even when it is the only shape.
+                if !whole || is_hollow {
+                    let of = if at == 0 && !is_hollow {
                         Evaluated::State(Position::After(Member::Feature(id.clone())))
                     } else {
                         Evaluated::Tool(id.clone())
@@ -466,7 +578,7 @@ fn state(
                         losses.push(IronCadLossCode::ParasolidAttributeUnresolved.note(format!(
                             "{}: {} attributes of the feature solid have an owner that a stored \
                              state does not name; the kernel record is retained",
-                            record.carrier,
+                            first_record.carrier,
                             unstated.len()
                         )));
                     }
@@ -495,7 +607,9 @@ fn state(
                     });
                 }
                 if !repeats {
-                    settled.insert(record.ordinal, held);
+                    for record_at in verified.records {
+                        settled.insert(records[record_at].ordinal, held);
+                    }
                 }
                 operation
             }
@@ -558,10 +672,46 @@ fn native_operation(shape: &Shape) -> Result<FeatureOperation, CodecError> {
             .ok_or_else(|| CodecError::malformed("an IronCAD shape kind has no name"))
     };
     Ok(match shape {
-        Shape::Sweep { revolved: true, .. } => {
-            FeatureOperation::unresolved(OperationFamily::Revolve)
+        Shape::Sweep {
+            revolved, special, ..
+        } => {
+            let family = if *revolved {
+                OperationFamily::Revolve
+            } else {
+                OperationFamily::Extrude
+            };
+            let mut native_options = NativeOptions::new();
+            match special {
+                Some(SpecialSweep::UpToFace { removes }) => {
+                    native_options.insert(
+                        name("removes")?,
+                        NativeOption::Bool(Dimension::Literal(*removes)),
+                    );
+                    native_options.insert(
+                        name("end_up_to_face")?,
+                        NativeOption::Bool(Dimension::Literal(true)),
+                    );
+                }
+                Some(SpecialSweep::Hollow { removes, thickness }) => {
+                    native_options.insert(
+                        name("removes")?,
+                        NativeOption::Bool(Dimension::Literal(*removes)),
+                    );
+                    if let Some(thickness) = Length::new(*thickness) {
+                        native_options.insert(
+                            name("thickness")?,
+                            NativeOption::Length(Dimension::Literal(thickness)),
+                        );
+                    }
+                }
+                None => {}
+            }
+            FeatureOperation::Unresolved {
+                family,
+                native_options,
+                source_settings: NativeOptions::new(),
+            }
         }
-        Shape::Sweep { .. } => FeatureOperation::unresolved(OperationFamily::Extrude),
         Shape::EdgeTreatment { kind, sizes } => {
             let mut native_options = NativeOptions::new();
             for (key, size) in ["size_1", "size_2"].into_iter().zip(sizes) {

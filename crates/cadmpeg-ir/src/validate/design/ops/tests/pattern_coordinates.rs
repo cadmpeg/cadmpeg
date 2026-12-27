@@ -2,14 +2,13 @@
 //! The instances and coordinates of a layout or stage.
 
 use super::{
-    assert_finding, assert_no_finding, feature, linear, linear_stage, named, pattern, pick,
-    skipped, with,
+    assert_finding, assert_no_finding, feature, linear, linear_stage, named, pattern, skipped, with,
 };
 use crate::design::dimension::Dimension;
 use crate::design::ops::shared::{
     ChainLayout, ChainLinks, CompositeStage, Locus, PatternLayout, ScaleLayout,
 };
-use crate::design::selection::PickTarget;
+use crate::design::selection::{PickTarget, Picked};
 use crate::scalar::PositiveReal;
 
 /// §6.5: a `Scale` layout's instance i and a `Composite` `Scale` stage's
@@ -99,8 +98,9 @@ fn a_composite_scale_stage_divides_the_instances_before_it() {
 #[test]
 fn a_followed_pattern_states_the_range_of_its_followers_indices() {
     let following = |index| {
-        let follow =
-            PatternLayout::Follow(named(vec![pick(PickTarget::Feature(feature("fillet")))]));
+        let follow = PatternLayout::Follow(named(vec![Picked::new(PickTarget::Feature(feature(
+            "fillet",
+        )))]));
         let mut ir = with(pattern(follow, vec![skipped(vec![index])]));
         ir.design.features[1].definition.operation = pattern(linear(None, 3), Vec::new());
         ir

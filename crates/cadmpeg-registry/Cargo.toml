@@ -32,6 +32,7 @@ default = [
   "nx",
   "onshape",
   "plasticity",
+  "pln",
   "prc",
   "pvz",
   "rhino",
@@ -41,6 +42,7 @@ default = [
   "shapr3d",
   "skp",
   "sldprt",
+  "slvs",
   "solidcraft",
   "solidedge",
   "step",
@@ -70,6 +72,7 @@ jt = ["_reader", "dep:cadmpeg-codec-jt"]
 nx = ["_reader", "dep:cadmpeg-codec-nx"]
 onshape = ["_reader", "dep:cadmpeg-codec-onshape", "step"]
 plasticity = ["_reader", "dep:cadmpeg-codec-plasticity"]
+pln = ["_reader", "dep:cadmpeg-codec-pln"]
 prc = ["_reader", "dep:cadmpeg-codec-prc"]
 pvz = ["_reader", "dep:cadmpeg-codec-pvz"]
 rhino = ["_binary", "dep:cadmpeg-codec-rhino"]
@@ -79,6 +82,7 @@ scdoc = ["_reader", "dep:cadmpeg-codec-scdoc"]
 shapr3d = ["_reader", "dep:cadmpeg-codec-shapr3d"]
 skp = ["_reader", "dep:cadmpeg-codec-skp"]
 sldprt = ["_binary", "dep:cadmpeg-codec-sldprt"]
+slvs = ["_reader", "dep:cadmpeg-codec-slvs"]
 solidcraft = ["_binary", "dep:cadmpeg-codec-solidcraft"]
 solidedge = ["_reader", "dep:cadmpeg-codec-solidedge"]
 step = ["_writer", "dep:cadmpeg-codec-step"]
@@ -119,6 +123,7 @@ cadmpeg-codec-jt = { workspace = true, optional = true }
 cadmpeg-codec-nx = { workspace = true, optional = true }
 cadmpeg-codec-onshape = { workspace = true, optional = true }
 cadmpeg-codec-plasticity = { workspace = true, optional = true }
+cadmpeg-codec-pln = { workspace = true, optional = true }
 cadmpeg-codec-prc = { workspace = true, optional = true }
 cadmpeg-codec-pvz = { workspace = true, optional = true }
 cadmpeg-codec-rhino = { workspace = true, optional = true }
@@ -128,6 +133,7 @@ cadmpeg-codec-scdoc = { workspace = true, optional = true }
 cadmpeg-codec-shapr3d = { workspace = true, optional = true }
 cadmpeg-codec-skp = { workspace = true, optional = true }
 cadmpeg-codec-sldprt = { workspace = true, optional = true }
+cadmpeg-codec-slvs = { workspace = true, optional = true }
 cadmpeg-codec-solidcraft = { workspace = true, optional = true }
 cadmpeg-codec-solidedge = { workspace = true, optional = true }
 cadmpeg-codec-step = { workspace = true, optional = true }

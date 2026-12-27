@@ -1447,7 +1447,7 @@ The decoder gives up a record (CADIR §3.3) in these cases. Each give-up is one 
 |---|---|---|
 | The tessellation of a `Mesh` prim | A value of `points`, `faceVertexCounts`, or `faceVertexIndices` is malformed, or each face breaks §12. | `record.unreadable` |
 | The tessellation of a `Mesh` prim | The prim states no `points`, or no face; or the tessellation refuses the triangles. | `record.undecoded` |
-| The body of a `BasisCurves` or `NurbsCurves` prim | A value that the batch needs is malformed, or a curve that the batch leaves out breaks §13. | `record.unreadable` |
+| The body of a `BasisCurves` or `NurbsCurves` prim | A value that the batch needs is malformed, a `NurbsCurves` batch does not have one weight for each point, or a curve that the batch leaves out breaks §13. | `record.unreadable` |
 | The body of a `BasisCurves` or `NurbsCurves` prim | The prim states no value that the batch needs, or each curve has a form with no reading: a `type`, `basis`, or `wrap` token outside §13.1, a linear curve below two points, or three when periodic, a periodic cubic curve of no points, or a curve that the IR refuses. | `record.undecoded` |
 | The body of a `NurbsPatch` prim | A count, order, or array is malformed or breaks §14, or a knot vector decreases. | `record.unreadable` |
 | The body of a `NurbsPatch` prim | The prim states no value that the surface needs, or the IR refuses the surface. | `record.undecoded` |
@@ -1468,7 +1468,7 @@ These codes report recovery from input that breaks the format, and carry strict 
 |---|---|
 | `usd/container.directory-recovered` | The central directory of a package does not read. The decoder reads the members from their local headers. |
 | `usd/composition.target-missing` | A reference or payload names a prim that its layer stack does not hold (§8.2), where every sublayer of the stack opened and no ancestor specification of the target holds a variant set or an arc; or an asset path names a layer with no `defaultPrim` and the arc states no prim path (§8.4). |
-| `usd/attribute.value-malformed` | A value does not have the type that its declaration or its schema table states (§7.2), a layer metric breaks §10.1 or §16.1, or a physics value is not finite or is negative where §16 states a magnitude. |
+| `usd/attribute.value-malformed` | A value does not have the type that its declaration or its schema table states (§7.2), a layer metric breaks §10.1 or §16.1, a physics value is not finite or is negative where §16 states a magnitude, or an index of a `GeomSubset` names no face of its mesh (§12.1). |
 | `usd/xform.malformed` | `!resetXformStack!` is not the first entry, an entry is not a transform op, an op type is outside the table of §11.4, or an op value does not have the shape of its op type. |
 | `usd/mesh.face-rejected` | A face breaks §12: a negative vertex count, indices that end early, an index past `points`, or a face below three vertices. |
 | `usd/curves.rejected` | A curve breaks §13: a vertex count that breaks the condition of its cubic type and wrap, or that passes the end of `points`; a missing or out-of-range order; knots that end early or decrease; or a range outside its knot domain. |

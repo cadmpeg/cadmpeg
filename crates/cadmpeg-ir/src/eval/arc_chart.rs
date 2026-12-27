@@ -23,7 +23,7 @@ use crate::math::{Point2, Point3};
 use crate::scalar::{FiniteReal, NonZeroReal};
 use crate::topology::IncreasingParameterInterval;
 use crate::transform::Transform2;
-use crate::units::{FinitePoint2, FiniteVector};
+use crate::units::FinitePoint2;
 use cadmpeg_core::decode::ResourceLimit;
 
 const LINEAR_SPREAD: f64 = 1.0e-3;
@@ -248,7 +248,9 @@ impl ArcChart {
                 }
             }
             ProceduralSurfaceDefinition::Extrusion(extrusion) => {
-                let states = extrusion.parameter_interval().map(FiniteVector::get);
+                let states = extrusion
+                    .parameter_interval()
+                    .map(IncreasingParameterInterval::endpoints);
                 [Some(profile(extrusion.directrix(), states)), None]
             }
             _ => [None, None],

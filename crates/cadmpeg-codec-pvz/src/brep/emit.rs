@@ -8,7 +8,7 @@
 //! follow that traversal.
 
 use cadmpeg_ir::math::array::{cross, distance, dot, norm, scale};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
@@ -20,6 +20,7 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry as IrCurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry as IrSurfaceGeometry,
 };
+use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, LoopId, PcurveId, PointId, RegionId,
     ShellId, SurfaceId, VertexId,
@@ -27,6 +28,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::topology::owners::loops_from_faces;
 use cadmpeg_ir::topology::shell_components::{connected_faces, Join};
 use cadmpeg_ir::topology::{
     radial_rings, Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, Loop, LoopBoundary,
@@ -972,15 +974,12 @@ impl Writer<'_, '_, '_, '_> {
         let loops = &geometry.loops[first.loops..];
         let coedges = &geometry.coedges[first.coedges..];
         let shell_of_face = connected_faces(faces, loops, coedges, &[], Join::Edge);
-        let face_shells: BTreeMap<&FaceId, usize> = faces
+        let face_shells: HashMap<&FaceId, usize, FastBuildHasher> = faces
             .iter()
             .map(|face| &face.id)
             .zip(shell_of_face.iter().copied())
             .collect();
-        let loop_shells: BTreeMap<&LoopId, usize> = loops
-            .iter()
-            .filter_map(|loop_| Some((&loop_.id, *face_shells.get(&loop_.face)?)))
-            .collect();
+        let loop_shells = loops_from_faces(&face_shells, loops);
         let mut uses: BTreeMap<&EdgeId, (usize, usize)> = BTreeMap::new();
         for coedge in coedges {
             if let Some(&shell) = loop_shells.get(&coedge.owner_loop) {
