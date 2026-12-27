@@ -11,6 +11,7 @@ use cadmpeg_core::CodecError;
 
 use super::state::State;
 use crate::design::evaluation::{Evaluation, StateBase, StateDelta};
+use crate::design::state_chain::ArenaChains;
 use crate::process::state::{ProcessBase, ProcessState};
 use crate::queries::design::PositionKey;
 
@@ -50,59 +51,6 @@ enum Parent<'a> {
     Record(usize),
 }
 
-struct Firsts<'a> {
-    by_id: BTreeMap<&'a str, usize>,
-    bases: Vec<Option<&'a str>>,
-}
-
-impl<'a> Firsts<'a> {
-    fn new(ids: impl Iterator<Item = (&'a str, Option<&'a str>)>) -> Self {
-        let mut by_id = BTreeMap::new();
-        let mut bases = Vec::new();
-        for (at, (id, base)) in ids.enumerate() {
-            by_id.entry(id).or_insert(at);
-            bases.push(base);
-        }
-        Self { by_id, bases }
-    }
-
-    fn first(&self, id: &str, content: impl Fn(usize) -> bool) -> Option<usize> {
-        self.by_id.get(id).copied().filter(|&at| content(at))
-    }
-
-    fn reaches(&self, from: &str, id: &str) -> bool {
-        let mut at = from;
-        for _ in 0..=self.by_id.len() {
-            if at == id {
-                return true;
-            }
-            let Some(base) = self
-                .by_id
-                .get(at)
-                .and_then(|&record| self.bases.get(record).copied().flatten())
-            else {
-                return false;
-            };
-            at = base;
-        }
-        false
-    }
-
-    fn parent(
-        &self,
-        at: usize,
-        id: &str,
-        base: &str,
-        content: impl Fn(usize) -> bool,
-    ) -> Option<usize> {
-        let first = self.by_id.get(id) == Some(&at);
-        if !first && self.reaches(base, id) {
-            return None;
-        }
-        self.first(base, content)
-    }
-}
-
 pub(crate) struct Forest<'a> {
     records: Vec<Stored<'a>>,
     checked: Vec<bool>,
@@ -111,7 +59,7 @@ pub(crate) struct Forest<'a> {
 
 impl<'a> Forest<'a> {
     pub(crate) fn of_evaluations(evaluations: &'a [Evaluation]) -> Self {
-        let parents = evaluation_parents(evaluations);
+        let parents = evaluation_parents(evaluations, &ArenaChains::of_evaluations(evaluations));
         Self {
             records: evaluations.iter().map(Stored::Evaluation).collect(),
             checked: evaluations
@@ -127,29 +75,18 @@ impl<'a> Forest<'a> {
         states: &'a [ProcessState],
         scope: impl Fn(&ProcessState) -> Option<&'a str>,
     ) -> Self {
-        let mut parents = evaluation_parents(evaluations);
+        let evaluation_chains = ArenaChains::of_evaluations(evaluations);
+        let chains = ArenaChains::of_process_states(states, &evaluation_chains);
+        let mut parents = evaluation_parents(evaluations, &evaluation_chains);
         let offset = evaluations.len();
-        let firsts = Firsts::new(states.iter().map(|state| {
-            let base = match &state.content.as_ref().map(|content| &content.base) {
-                Some(ProcessBase::State(base)) => Some(base.as_str()),
-                _ => None,
-            };
-            (state.id.as_str(), base)
-        }));
-        let evaluation_firsts = Firsts::new(
-            evaluations
-                .iter()
-                .map(|evaluation| (evaluation.id.as_str(), None)),
-        );
         for (at, state) in states.iter().enumerate() {
             let parent = state
                 .content
                 .as_ref()
                 .and_then(|content| match &content.base {
-                    ProcessBase::State(base) => firsts
-                        .parent(at, state.id.as_str(), base.as_str(), |base| {
-                            states[base].content.is_some()
-                        })
+                    ProcessBase::State(_) => chains
+                        .base(at)
+                        .filter(|&base| states[base].content.is_some())
                         .map(|base| Parent::Record(offset + base)),
                     ProcessBase::Design(StateBase::Empty) => Some(Parent::Bottom(Bottom::Empty)),
                     ProcessBase::Design(StateBase::Current(position)) => {
@@ -157,8 +94,9 @@ impl<'a> Forest<'a> {
                             Parent::Bottom(Bottom::Current(scope, PositionKey::of(position)))
                         })
                     }
-                    ProcessBase::Design(StateBase::Evaluation(base)) => evaluation_firsts
-                        .first(base.as_str(), |base| evaluations[base].content.is_some())
+                    ProcessBase::Design(StateBase::Evaluation(base)) => evaluation_chains
+                        .place(base.as_str())
+                        .filter(|&base| evaluations[base].content.is_some())
                         .map(Parent::Record),
                 });
             parents.push(parent);
@@ -271,14 +209,10 @@ impl<'a> Forest<'a> {
     }
 }
 
-fn evaluation_parents(evaluations: &[Evaluation]) -> Vec<Option<Parent<'_>>> {
-    let firsts = Firsts::new(evaluations.iter().map(|evaluation| {
-        let base = match evaluation.content.as_ref().map(|content| &content.base) {
-            Some(StateBase::Evaluation(base)) => Some(base.as_str()),
-            _ => None,
-        };
-        (evaluation.id.as_str(), base)
-    }));
+fn evaluation_parents<'a>(
+    evaluations: &'a [Evaluation],
+    chains: &ArenaChains<'_>,
+) -> Vec<Option<Parent<'a>>> {
     evaluations
         .iter()
         .enumerate()
@@ -289,10 +223,9 @@ fn evaluation_parents(evaluations: &[Evaluation]) -> Vec<Option<Parent<'_>>> {
                     evaluation.scope.as_str(),
                     PositionKey::of(position),
                 ))),
-                StateBase::Evaluation(base) => firsts
-                    .parent(at, evaluation.id.as_str(), base.as_str(), |base| {
-                        evaluations[base].content.is_some()
-                    })
+                StateBase::Evaluation(_) => chains
+                    .base(at)
+                    .filter(|&base| evaluations[base].content.is_some())
                     .map(Parent::Record),
             },
         )

@@ -1440,3 +1440,206 @@ BOUNDED 143,0,1,1,11;"
         );
     }
 }
+
+#[test]
+fn pcurve_coincidence_refines_spans_whose_endpoints_touch_beyond_the_bound() {
+    use super::{pcurve_excess_is_coincident, DeclaredInterval, HullRefinement};
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::index::ModelIndex;
+
+    let surface_id = SurfaceId::mint("iges:model:surface#D1").expect("surface id");
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::from_lanes(
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceLanes::new(
+                    vec![
+                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 100.0, 0.0)],
+                        vec![Point3::new(100.0, 0.0, 0.0), Point3::new(100.0, 100.0, 0.0)],
+                    ],
+                    None,
+                ),
+                false,
+            )
+            .expect("bilinear surface"),
+        )),
+    ));
+    let bounds = Some([
+        Some(DeclaredInterval::around(0.0, 0.0)),
+        Some(DeclaredInterval::around(1.0, 0.0)),
+        Some(DeclaredInterval::around(0.0, 0.0)),
+        Some(DeclaredInterval::around(1.0, 0.0)),
+    ]);
+
+    // A cubic span whose endpoint grazes past v = 1.0 by 5e-8 (5e-6 mm on a
+    // 100 mm patch) while its interior control poles bulge to 1.05.
+    let grazing = nurbs_pcurve(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(0.2, 1.0 + 5.0e-8),
+            Point2::new(0.3, 1.05),
+            Point2::new(0.7, 1.05),
+            Point2::new(0.8, 1.0),
+        ],
+    );
+    // Its control polygon still bulges slightly above 1.0 near t = 0.0 because
+    // the curve itself dips smoothly back below 1.0; verify RefineToDepth
+    // shrinks the hull tightly around the endpoint rather than leaving 1.05.
+    let PcurveGeometry::Nurbs { ref nurbs } = grazing else {
+        panic!("expected NURBS pcurve");
+    };
+    let limits = [[0.0, 1.0], [0.0, 1.0]];
+    let hull_stop =
+        super::refined_pcurve_hull(nurbs, [0.0, 1.0], limits, HullRefinement::StopWhenOutside)
+            .expect("stop hull");
+    let hull_deep =
+        super::refined_pcurve_hull(nurbs, [0.0, 1.0], limits, HullRefinement::RefineToDepth)
+            .expect("deep hull");
+    let max_stop = hull_stop
+        .iter()
+        .map(|p| p[1])
+        .fold(f64::NEG_INFINITY, f64::max);
+    let max_deep = hull_deep
+        .iter()
+        .map(|p| p[1])
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        max_stop > 1.04,
+        "StopWhenOutside leaves unrefined pole: {max_stop}"
+    );
+    assert!(
+        max_deep < max_stop,
+        "RefineToDepth must tighten hull: {max_deep} vs {max_stop}"
+    );
+
+    // A cubic span whose interior knots or poles sit at 1.0 + 5e-8 (5e-6 mm on
+    // a 100 mm patch) while coarse control poles bulge past 1.0.
+    let peak_grazing = nurbs_pcurve(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(0.3, 1.0 - 0.02 + 5.0e-8),
+            Point2::new(0.4, 1.0 + 0.02 / 3.0 + 5.0e-8),
+            Point2::new(0.6, 1.0 + 0.02 / 3.0 + 5.0e-8),
+            Point2::new(0.7, 1.0 - 0.02 + 5.0e-8),
+        ],
+    );
+    let tangent = nurbs_pcurve(
+        3,
+        vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+        vec![
+            Point2::new(0.2, 1.0 + 5.0e-8),
+            Point2::new(0.4, 1.0 - 0.02),
+            Point2::new(0.6, 1.0 - 0.02),
+            Point2::new(0.8, 1.0),
+        ],
+    );
+    let index = ModelIndex::build(&ir);
+    crate::test_support::with_service_context(&[], |ctx| {
+        assert!(
+            pcurve_excess_is_coincident(
+                &index,
+                &surface_id,
+                (&peak_grazing, [0.0, 1.0]),
+                (bounds, [false, false]),
+                1.0e-4,
+                ctx,
+            )
+            .expect("coincidence check"),
+            "tangent curve with 5e-6 mm peak must be admitted at 1e-4 mm resolution"
+        );
+        assert!(
+            !pcurve_excess_is_coincident(
+                &index,
+                &surface_id,
+                (&tangent, [0.0, 1.0]),
+                (bounds, [false, false]),
+                1.0e-6,
+                ctx,
+            )
+            .expect("coincidence check"),
+            "endpoint 5e-6 mm outside must be rejected at 1e-6 mm resolution"
+        );
+        assert!(
+            !pcurve_excess_is_coincident(
+                &index,
+                &surface_id,
+                (&grazing, [0.0, 1.0]),
+                (bounds, [false, false]),
+                1.0e-4,
+                ctx,
+            )
+            .expect("coincidence check"),
+            "curve that genuinely leaves v=1.0 by more than 1e-4 mm must be rejected"
+        );
+    });
+}
+
+#[test]
+fn pcurve_coincidence_does_not_starve_interior_span_on_outside_line() {
+    use super::{pcurve_excess_is_coincident, DeclaredInterval};
+    use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
+    use cadmpeg_ir::index::ModelIndex;
+
+    let surface_id = SurfaceId::mint("iges:model:surface#D2").expect("surface id");
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(Surface::new(
+        surface_id.clone(),
+        SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            NurbsSurface::from_lanes(
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceAxis::new(1, vec![0.0, 0.0, 1.0, 1.0], false),
+                NurbsSurfaceLanes::new(
+                    vec![
+                        vec![Point3::new(0.0, 0.0, 0.0), Point3::new(0.0, 100.0, 0.0)],
+                        vec![Point3::new(100.0, 0.0, 0.0), Point3::new(100.0, 100.0, 0.0)],
+                    ],
+                    None,
+                ),
+                false,
+            )
+            .expect("bilinear surface"),
+        )),
+    ));
+    let bounds = Some([
+        Some(DeclaredInterval::around(0.0, 0.0)),
+        Some(DeclaredInterval::around(1.0, 0.0)),
+        Some(DeclaredInterval::around(0.0, 0.0)),
+        Some(DeclaredInterval::around(1.0, 0.0)),
+    ]);
+    // Span 0: quadratic whose interior pole dips to u = -0.02 while its exact
+    // curve stays inside [0, 1] (midpoint u = +0.005).
+    // Span 1: vertical line wholly past u = 1.0 by 1e-7 (1e-5 mm < 1e-4 mm).
+    // Without all_beyond_one_side in RefineToDepth, span 1 pops first and
+    // spends the subdivision cap splitting a constant line, starving span 0.
+    let two_span = nurbs_pcurve(
+        2,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0],
+        vec![
+            Point2::new(0.03, 0.2),
+            Point2::new(-0.02, 0.5),
+            Point2::new(1.0 + 1.0e-7, 0.2),
+            Point2::new(1.0 + 1.0e-7, 0.5),
+            Point2::new(1.0 + 1.0e-7, 0.8),
+        ],
+    );
+    let index = ModelIndex::build(&ir);
+    crate::test_support::with_service_context(&[], |ctx| {
+        assert!(
+            pcurve_excess_is_coincident(
+                &index,
+                &surface_id,
+                (&two_span, [0.0, 2.0]),
+                (bounds, [false, false]),
+                1.0e-4,
+                ctx,
+            )
+            .expect("coincidence check"),
+            "wholly outside line span must not starve refinement of interior-bulging span"
+        );
+    });
+}

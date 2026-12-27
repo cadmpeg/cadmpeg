@@ -288,6 +288,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cadmpeg-codec-pln"
+version = "0.7.17"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+]
+
+[[package]]
 name = "cadmpeg-codec-prc"
 version = "0.7.17"
 dependencies = [
@@ -556,6 +564,7 @@ dependencies = [
  "cadmpeg-codec-nx",
  "cadmpeg-codec-onshape",
  "cadmpeg-codec-plasticity",
+ "cadmpeg-codec-pln",
  "cadmpeg-codec-prc",
  "cadmpeg-codec-pvz",
  "cadmpeg-codec-rhino",

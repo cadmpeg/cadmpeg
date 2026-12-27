@@ -2539,3 +2539,36 @@ unknown_kind = "detect-unreachable"
 title = "Input outside AutoCAD DXF framing"
 discriminants = { framing = "any other input" }
 witness = "code:crates/cadmpeg-codec-dxf/src/stream.rs"
+
+# --------------------------------------------------------------------------
+# Graphisoft ArchiCAD (.pln, .pla)
+# --------------------------------------------------------------------------
+# Modern ArchiCAD 17+ project (.pln) and archive (.pla) files open with the
+# 8-byte ASCII signature `ROF FDB ` followed by a 24-byte header and a stream
+# of 16-byte-aligned `BL` blocks and QuickLZ 1.5.0 level-1 compressed `ZBLK`
+# super-blocks (PRONOM fmt/1913). Legacy ArchiCAD 6-9 files open with `MM`,
+# `mm`, or `WW` followed by an `ArchiCAD` header marker (PRONOM fmt/1955).
+[format.pln]
+complete = false
+
+[[dialect]]
+id = "pln:rof-fdb-v2"
+title = "Graphisoft ArchiCAD ROF FDB v2 project or archive (ArchiCAD 17+)"
+discriminants = { magic = "ROF FDB ", container = "16-byte-aligned BL and QuickLZ ZBLK stream" }
+witness = "spec:docs/formats/pln.md"
+
+[[dialect]]
+id = "pln:legacy"
+title = "Graphisoft ArchiCAD legacy project or archive (ArchiCAD 6-9)"
+discriminants = { magic = "MM, mm, or WW with ArchiCAD header marker" }
+witness = "spec:docs/formats/pln.md"
+
+[[dialect]]
+# Mandatory `unknown` row. Detection returns `Confidence::No` and a forced
+# decode or inspect returns `CodecError::WrongFormat` for every input outside
+# `pln:rof-fdb-v2` and `pln:legacy`.
+id = "pln:unknown"
+unknown_kind = "detect-unreachable"
+title = "Input outside Graphisoft ArchiCAD PLN/PLA container signatures"
+discriminants = { container = "any other input" }
+witness = "code:crates/cadmpeg-codec-pln/src/container.rs"

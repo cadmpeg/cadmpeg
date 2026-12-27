@@ -27,7 +27,7 @@ use crate::design::geometry::{
 };
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_f3d_native::history_records::face_points::FacePoints;
+use cadmpeg_f3d_native::history_records::face_points::{FaceBoundaries, FacePoints};
 use cadmpeg_f3d_native::history_records::fast_map::{FastMap, FastSet};
 use cadmpeg_f3d_native::history_records::keyed_rows::KeyedRows;
 use cadmpeg_f3d_native::history_records::states::histories_of_scope;
@@ -52,7 +52,6 @@ use cadmpeg_f3d_native::records::{
         },
     },
 };
-use cadmpeg_ir::identity_hash::FastBuildHasher;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use picked_loops::{
     loops_of_curves, loops_using, member_run, only_loop, picked_curve, ProfileLoop,
@@ -3253,106 +3252,48 @@ fn resolve_historical_faces_to_sketch(
         }
     };
 
-    let mut loops_by_face: FastMap<i64, Vec<&[i64]>> = FastMap::with_capacity_and_hasher(
-        prev_topology.face_loops.len(),
-        FastBuildHasher::default(),
-    );
-    let mut faces_by_loop: FastMap<i64, Vec<i64>> = FastMap::with_capacity_and_hasher(
-        prev_topology.face_loops.len(),
-        FastBuildHasher::default(),
-    );
-    for fl in &prev_topology.face_loops {
-        loops_by_face
-            .entry(fl.owner_ref)
-            .or_default()
-            .push(fl.member_refs.as_slice());
-        for &loop_id in &fl.member_refs {
-            faces_by_loop.entry(loop_id).or_default().push(fl.owner_ref);
-        }
-    }
-    let mut coedges_by_loop: FastMap<i64, Vec<&[i64]>> = FastMap::with_capacity_and_hasher(
-        prev_topology.loop_coedges.len(),
-        FastBuildHasher::default(),
-    );
-    let mut loops_by_coedge: FastMap<i64, Vec<i64>> = FastMap::with_capacity_and_hasher(
-        prev_topology.coedge_topology.len(),
-        FastBuildHasher::default(),
-    );
-    for lc in &prev_topology.loop_coedges {
-        coedges_by_loop
-            .entry(lc.owner_ref)
-            .or_default()
-            .push(lc.member_refs.as_slice());
-        for &coedge_id in &lc.member_refs {
-            loops_by_coedge
-                .entry(coedge_id)
-                .or_default()
-                .push(lc.owner_ref);
-        }
-    }
-    let mut coedge_by_id: FastMap<i64, i64> = FastMap::with_capacity_and_hasher(
-        prev_topology.coedge_topology.len(),
-        FastBuildHasher::default(),
-    );
-    for ce in &prev_topology.coedge_topology {
-        coedge_by_id.entry(ce.coedge).or_insert(ce.edge);
-    }
-    let mut edge_curve_by_edge: FastMap<i64, Option<i64>> = FastMap::with_capacity_and_hasher(
-        prev_topology.edge_curves.len(),
-        FastBuildHasher::default(),
-    );
-    for ec in &prev_topology.edge_curves {
-        edge_curve_by_edge.entry(ec.entity).or_insert(ec.carrier);
-    }
-    let mut curve_axis_by_curve: FastMap<i64, (Point3, cadmpeg_ir::math::Vector3)> =
-        FastMap::with_capacity_and_hasher(
-            prev_topology.curve_axes.len(),
-            FastBuildHasher::default(),
-        );
-    for ca in &prev_topology.curve_axes {
-        curve_axis_by_curve
-            .entry(ca.curve)
-            .or_insert((ca.origin, ca.direction));
-    }
-
+    let boundaries = FaceBoundaries::new(&prev_topology);
+    let edge_curves = KeyedRows::new(&prev_topology.edge_curves);
+    let curve_axes = KeyedRows::new(&prev_topology.curve_axes);
+    let edge_of = |coedge: i64| boundaries.coedges.sole(coedge).map(|row| row.edge);
+    let axis_of = |edge: i64| {
+        let axis = curve_axes.sole(edge_curves.sole(edge)?.carrier?)?;
+        Some((axis.origin, axis.direction))
+    };
     let mut face_edges = FastSet::default();
     let mut circle_axes = Vec::new();
-    for &fid in face_ids {
-        for loop_members in loops_by_face.get(&fid).into_iter().flatten() {
-            for &loop_id in *loop_members {
-                for coedge_members in coedges_by_loop.get(&loop_id).into_iter().flatten() {
-                    for &coedge_id in *coedge_members {
-                        if let Some(&edge_id) = coedge_by_id.get(&coedge_id) {
-                            face_edges.insert(edge_id);
-                        }
-                    }
-                    if coedge_members.len() == 1 {
-                        let coedge_id = coedge_members[0];
-                        if let Some(&edge_id) = coedge_by_id.get(&coedge_id) {
-                            if let Some(Some(curve_id)) = edge_curve_by_edge.get(&edge_id).copied()
-                            {
-                                if let Some(&axis) = curve_axis_by_curve.get(&curve_id) {
-                                    if !circle_axes.contains(&axis) {
-                                        circle_axes.push(axis);
-                                    }
-                                }
-                            }
-                        }
+    for &face in face_ids {
+        let loops = boundaries.face_loops.sole(face);
+        for &loop_ in loops.into_iter().flat_map(|row| &row.member_refs) {
+            let Some(coedges) = boundaries.loop_coedges.sole(loop_) else {
+                continue;
+            };
+            face_edges.extend(coedges.member_refs.iter().filter_map(|&id| edge_of(id)));
+            if let [coedge] = coedges.member_refs[..] {
+                if let Some(axis) = edge_of(coedge).and_then(axis_of) {
+                    if !circle_axes.contains(&axis) {
+                        circle_axes.push(axis);
                     }
                 }
             }
         }
     }
+    let adjacent_loops: FastSet<i64> = prev_topology
+        .loop_coedges
+        .iter()
+        .filter(|row| {
+            let mut edges = row.member_refs.iter().filter_map(|&id| edge_of(id));
+            edges.any(|edge| face_edges.contains(&edge))
+        })
+        .map(|row| row.owner_ref)
+        .collect();
     let mut adjacent_faces = Vec::new();
-    for ce in &prev_topology.coedge_topology {
-        if face_edges.contains(&ce.edge) {
-            for &loop_id in loops_by_coedge.get(&ce.coedge).into_iter().flatten() {
-                for &owner_face in faces_by_loop.get(&loop_id).into_iter().flatten() {
-                    if !face_ids.contains(&owner_face) && !adjacent_faces.contains(&owner_face) {
-                        adjacent_faces.push(owner_face);
-                    }
-                }
-            }
+    for row in &prev_topology.face_loops {
+        if row.member_refs.iter().any(|id| adjacent_loops.contains(id))
+            && !face_ids.contains(&row.owner_ref)
+            && !adjacent_faces.contains(&row.owner_ref)
+        {
+            adjacent_faces.push(row.owner_ref);
         }
     }
 
