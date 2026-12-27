@@ -1790,3 +1790,5 @@ fn a_refused_blend_is_not_counted_as_partial() {
     assert_eq!(emit(f64::INFINITY), None);
     assert_eq!(emit(2.0), Some(1));
 }
+
+mod cached_blends;

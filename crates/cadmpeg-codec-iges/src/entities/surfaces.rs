@@ -1833,7 +1833,7 @@ pub(super) fn project(
     sequences: &mut super::geometry::SourceSequences,
 ) -> Result<ProjectionOutcome, CodecError> {
     let mut procedural_admission =
-        cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+        cadmpeg_ir::document::procedural::ProceduralIndex::new(&ir.geometry);
 
     let records = crate::parameter::by_directory(parameters);
     let entries = crate::directory::by_sequence(directory);
@@ -2841,18 +2841,7 @@ pub(super) fn project(
         // surface when its seam isocurves coincide within Global minimum
         // resolution and match C1 derivatives across the seam.
         if !surface.v_periodic() {
-            if let (Some(u_domain), Some(v_domain)) = (
-                cadmpeg_ir::eval::nurbs_domain_knots(
-                    surface.u_degree(),
-                    surface.u_knots(),
-                    surface.u_count(),
-                ),
-                cadmpeg_ir::eval::nurbs_domain_knots(
-                    surface.v_degree(),
-                    surface.v_knots(),
-                    surface.v_count(),
-                ),
-            ) {
+            if let [Some(u_domain), Some(v_domain)] = super::trimming::knot_domains(&surface) {
                 if surface_boundary_is_closed(
                     cadmpeg_ir::eval::admission::EvaluationAdmission::Decode(ctx),
                     &surface,

@@ -125,7 +125,7 @@ fn indexed_batch_rejects_repeated_constructions_and_owners_after_the_accepted_pr
 fn indexed_admission_rejects_another_model_and_a_changed_owner_slot() {
     for another_model in [false, true] {
         let (mut geometry, mut rows) = curves(2);
-        let mut admission = ProceduralAdmission::new(&geometry);
+        let mut admission = ProceduralIndex::new(&geometry);
         let (owner, procedural) = rows.remove(0);
         admission
             .add(&mut geometry, &owner, procedural)
@@ -221,7 +221,7 @@ fn an_attached_construction_caches_only_what_its_carrier_states() {
 fn indexed_admission_tracks_carriers_appended_after_it_was_built() {
     let (mut geometry, rows) = curves(4096);
     let carriers = std::mem::take(&mut geometry.curves);
-    let mut admission = ProceduralAdmission::new(&geometry);
+    let mut admission = ProceduralIndex::new(&geometry);
     for (carrier, (owner, procedural)) in carriers.into_iter().zip(rows) {
         geometry.curves.push(carrier);
         admission

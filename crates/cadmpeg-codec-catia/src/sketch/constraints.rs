@@ -60,17 +60,37 @@ const CONSTRAINT_DOCUMENT: [u8; 16] = [
 const CONSTRAINT_TYPE_PREFIX: [u8; 12] = [
     0x09, 0xdc, 0x64, 0x11, 0x00, 0x00, 0x01, 0x1e, 0x35, 0xdc, 0x47, 0xa9,
 ];
+/// The prefix of the prefixed name that states a radial distance measured to a
+/// sketch centerline (`DI-22`).
+const RADIAL_DISTANCE_PREFIX: [u8; 12] = [
+    0xac, 0x96, 0x17, 0xe5, 0x00, 0x00, 0x00, 0xdb, 0x38, 0x3b, 0xe9, 0xd3,
+];
+const RADIAL_DISTANCE_NUMBER: u32 = 20;
 /// Fixed offset from the constraint type identity to its prefixed-name number.
 const CONSTRAINT_TYPE_OFFSET: u32 = 3;
 
-fn constraint_type(identity: &[u8]) -> Option<u32> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConstraintKind {
+    Standard(u32),
+    /// Prefixed identity `RADIAL_DISTANCE_PREFIX` / `20`: un-doubled distance
+    /// between a sketch centerline and a parallel line or a point.
+    RadialDistance,
+}
+
+fn constraint_type(identity: &[u8]) -> Option<ConstraintKind> {
     let identity = StoredIdentity::read(identity)?;
     if let Some(entity) = identity.entity() {
-        return Some(entity);
+        return Some(ConstraintKind::Standard(entity));
     }
     (identity.document == CONSTRAINT_DOCUMENT).then_some(())?;
     let (prefix, number) = identity.prefixed_name()?;
-    (prefix == CONSTRAINT_TYPE_PREFIX).then(|| number.checked_sub(CONSTRAINT_TYPE_OFFSET))?
+    if prefix == CONSTRAINT_TYPE_PREFIX {
+        return number
+            .checked_sub(CONSTRAINT_TYPE_OFFSET)
+            .map(ConstraintKind::Standard);
+    }
+    (prefix == RADIAL_DISTANCE_PREFIX && number == RADIAL_DISTANCE_NUMBER)
+        .then_some(ConstraintKind::RadialDistance)
 }
 
 pub(super) fn transfer(
@@ -170,6 +190,9 @@ struct SketchConstraints<'n, 'a> {
     points: CurvePoints<'n>,
     /// Curves whose `Center` field names the sketch origin.
     origin_centers: HashSet<&'n SketchEntityId>,
+    /// Curves marked as sketch centerlines (`MngFlgs` bit `01` or
+    /// `CurrentCenterLine`).
+    centerlines: HashSet<&'n SketchEntityId>,
     members: Vec<&'n NamedRecord<'a>>,
     operands: HashMap<u32, Member<'n>>,
 }
@@ -327,8 +350,8 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
             .max()
             .unwrap_or(0);
         for (order, member) in members.iter().enumerate() {
-            let Some(stored) =
-                StoredConstraint::read(member.fields()).filter(|stored| stored.kind == CONCENTRIC)
+            let Some(stored) = StoredConstraint::read(member.fields())
+                .filter(|stored| stored.kind == ConstraintKind::Standard(CONCENTRIC))
             else {
                 continue;
             };
@@ -364,11 +387,25 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
         points.stand(ctx, linear, |curve, place, point| {
             given.get(&(curve, place, point)).copied()
         })?;
+        let centerlines = sketch
+            .curves
+            .iter()
+            .filter(|curve| curve.centerline == Some(true))
+            .map(|curve| &curve.id)
+            .chain(
+                sketch
+                    .projections
+                    .iter()
+                    .filter(|element| element.centerline == Some(true))
+                    .map(|element| &element.id),
+            )
+            .collect::<HashSet<_>>();
         Ok(Self {
             named,
             sketch: sketch.id.clone(),
             points,
             origin_centers,
+            centerlines,
             members,
             operands,
         })
@@ -387,7 +424,7 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
         let Some(operands) = operands.collect::<Option<Vec<_>>>() else {
             return Ok(Recorded::Unstated);
         };
-        if stored.kind == CONCENTRIC {
+        if stored.kind == ConstraintKind::Standard(CONCENTRIC) {
             if let Some((point, curve_id)) = point_and_center_curve(&operands) {
                 return Ok(
                     match point_at_center(
@@ -412,7 +449,9 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
                 );
             }
         }
-        if let (COINCIDENT, [first, second]) = (stored.kind, operands.as_slice()) {
+        if let (ConstraintKind::Standard(COINCIDENT), [first, second]) =
+            (stored.kind, operands.as_slice())
+        {
             if first.shape() == Shape::Circle && second.shape() == Shape::Circle {
                 let (a, b) = (first.operand(), second.operand());
                 let equal_id = format!("{}/equal", entity.id);
@@ -448,7 +487,7 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
             .value
             .and_then(|id| self.named.record(&entity.object_graph, id));
         let value = value_record.and_then(|record| record.value()?.real());
-        let sector = if stored.kind == ANGLE {
+        let sector = if stored.kind == ConstraintKind::Standard(ANGLE) {
             let attr = |name: &str| self.named.target(constraint, name)?.value()?.integer();
             let reversed =
                 |member: &Member<'_>| matches!(member, Member::Curve(_, Shape::Line(true)));
@@ -467,25 +506,31 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
             None
         };
         let relation = match (stored.kind, operands.as_slice(), value) {
-            (LENGTH, [Member::Curve(line, Shape::Line(_))], Some(value)) => {
-                line_length(ctx, &mut self.points, line, DistanceAxis::Aligned, value)?
+            (ConstraintKind::RadialDistance, [first, second], Some(value)) => {
+                self.radial_distance([first, second], value)
             }
             (
-                LENGTH,
+                ConstraintKind::Standard(LENGTH),
+                [Member::Curve(line, Shape::Line(_))],
+                Some(value),
+            ) => line_length(ctx, &mut self.points, line, DistanceAxis::Aligned, value)?,
+            (
+                ConstraintKind::Standard(LENGTH),
                 [Member::Curve(line, Shape::Line(_)), axis @ Member::Frame(_)],
                 Some(value),
             ) if matches!(axis.shape(), Shape::Line(_)) => {
                 let along = DistanceAxis::Along(axis.operand());
                 line_length(ctx, &mut self.points, line, along, value)?
             }
-            (DISTANCE, [first, second], Some(value))
+            (ConstraintKind::Standard(DISTANCE), [first, second], Some(value))
                 if [first, second]
                     .map(|it| it.shape())
                     .contains(&Shape::Circle) =>
             {
                 self.circle_distance([first, second], value)
             }
-            _ => relation(stored.kind, &operands, value, sector),
+            (ConstraintKind::Standard(kind), _, _) => relation(kind, &operands, value, sector),
+            (ConstraintKind::RadialDistance, _, _) => None,
         };
         let Some(relation) = relation else {
             return Ok(Recorded::Unstated);
@@ -510,6 +555,40 @@ impl<'n, 'a> SketchConstraints<'n, 'a> {
             driven,
         )
         .map_or(Recorded::Unstated, Recorded::One))
+    }
+
+    /// The un-doubled radial distance between a sketch centerline and a
+    /// parallel line or a point (`RADIAL_DISTANCE_PREFIX` / `20`, `DI-22`).
+    fn radial_distance(
+        &self,
+        operands: [&Member<'_>; 2],
+        value: f64,
+    ) -> Option<SketchRelation<Planar>> {
+        let [first, second] = operands;
+        let is_centerline = |member: &Member<'_>| matches!(member, Member::Curve(id, Shape::Line(_)) if self.centerlines.contains(id));
+        if !(is_centerline(first) ^ is_centerline(second)) {
+            return None;
+        }
+        if !matches!(
+            (first.shape(), second.shape()),
+            (Shape::Line(_) | Shape::Point, Shape::Line(_)) | (Shape::Line(_), Shape::Point)
+        ) {
+            return None;
+        }
+        let [a, b] = operands.map(Member::operand);
+        let relation = SketchRelation::Distance {
+            a,
+            b,
+            along: Some(DistanceAxis::Aligned),
+            doubled: Some(false),
+            value: Dimension::Literal(Length::new(value)?),
+        };
+        let shape_of = |op: &Operand<Planar>| match op {
+            Operand::Entity(id) => sketch_measure::Shape::of_planar(self.points.curve(id)?),
+            Operand::Frame(_) | Operand::Model(_) => None,
+        };
+        let residual = relation.residual(shape_of, Some(value), &Tolerances::default())?;
+        residual.holds().then_some(relation)
     }
 
     /// The distance of two operands of which one or both are circles. The value
@@ -669,7 +748,7 @@ fn frame_members(
 
 #[derive(Debug, PartialEq, Eq)]
 struct StoredConstraint {
-    kind: u32,
+    kind: ConstraintKind,
     operands: Vec<u32>,
     value: Option<u32>,
 }

@@ -824,6 +824,7 @@ mod tests {
             value: value.to_string(),
             objects: crate::om::header_references::HeaderReferences([None; 4]),
             stable_identity: None,
+            chain_place: None,
             source_offset: 0,
         }
     }
@@ -845,7 +846,8 @@ mod tests {
                 body,
                 &[u8::try_from(body).expect("fixture value fits u8")],
             )
-            .unwrap(),
+            .unwrap()
+            .into(),
             source_offset,
         }
     }

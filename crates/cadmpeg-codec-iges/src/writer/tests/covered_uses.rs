@@ -587,3 +587,24 @@ fn a_parameter_curve_with_no_spline_form_keeps_its_face() {
         assert!(omitted.message.contains("no spline form"));
     }
 }
+
+#[test]
+fn a_covered_part_takes_an_id_that_no_parameter_curve_has() {
+    let mut ir = first_face_sheet(cube_with_pcurves(true));
+    let used = ir.geometry.coedges[0].pcurves[0].pcurve.clone();
+    let mut taken = ir
+        .geometry
+        .pcurves
+        .iter()
+        .find(|pcurve| pcurve.id == used)
+        .expect("the used parameter curve")
+        .clone();
+    taken.id = PcurveId::mint(format!(
+        "iges:writer:pcurve#{}@use0",
+        used.as_str().replace('#', "/")
+    ))
+    .expect("identity grammar");
+    ir.geometry.pcurves.push(taken);
+    ir.finalize();
+    assert_covered_parts_written(&ir);
+}
