@@ -592,15 +592,26 @@ impl<'a> DesignRecords<'a> {
             .flat_map(|state| &state.bodies)
             .chain(&scope.unproduced)
             .collect::<BTreeSet<_>>();
-        self.spanned_definitions(scope.definition.as_str())
-            .iter()
+        self.spanned_bodies(scope, |definition| {
+            definition.id == scope.definition || matches!(definition.storage, Storage::Embedded)
+        })
+        .filter(|body| !placed.contains(body))
+        .collect()
+    }
+
+    /// The bodies that the definitions `scope` spans list, of those that
+    /// `selects` accepts.
+    fn spanned_bodies(
+        &self,
+        scope: &DesignScope,
+        selects: impl Fn(&ProductDefinition) -> bool,
+    ) -> impl Iterator<Item = &'a BodyId> {
+        let spanned = self.spanned_definitions(scope.definition.as_str());
+        let definitions = (spanned.iter())
             .filter_map(|definition| self.definitions.get(definition).copied())
-            .filter(|definition| {
-                definition.id == scope.definition || matches!(definition.storage, Storage::Embedded)
-            })
-            .flat_map(ProductDefinition::listed_bodies)
-            .filter(|body| !placed.contains(body))
-            .collect()
+            .filter(|definition| selects(definition))
+            .collect::<Vec<_>>();
+        (definitions.into_iter()).flat_map(ProductDefinition::listed_bodies)
     }
 
     pub(crate) fn spans_marked(&self, spanned: &BTreeSet<&str>) -> bool {
@@ -761,7 +772,6 @@ impl CadIr {
     /// that no current state of `scope` lists (§5.5).
     #[must_use]
     pub fn unproduced_bodies(&self, scope: &DesignScope) -> BTreeSet<BodyId> {
-        let spanned = self.spanned_definitions(&scope.definition);
         let current = scope
             .current
             .iter()
@@ -773,11 +783,8 @@ impl CadIr {
             .iter()
             .map(|body| &body.id)
             .collect::<BTreeSet<_>>();
-        self.model
-            .product_definitions
-            .iter()
-            .filter(|definition| spanned.contains(definition.id.as_str()))
-            .flat_map(ProductDefinition::listed_bodies)
+        DesignRecords::new(self)
+            .spanned_bodies(scope, |_| true)
             .filter(|body| held.contains(body) && !current.contains(body))
             .cloned()
             .collect()

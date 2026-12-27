@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use super::DesignRecords;
 use crate::document::CadIr;
+use crate::ids::BodyId;
 use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use crate::validate::design::fixture::{document, id};
 
@@ -160,4 +161,31 @@ fn the_span_of_every_scope_comes_from_one_index() {
             "test:design:definition#unplaced".to_owned(),
         ])
     );
+}
+
+#[test]
+fn a_scope_leaves_the_bodies_of_its_span_that_it_does_not_place() {
+    let mut ir = document();
+    add_child_with_leaf(&mut ir, Storage::Embedded);
+    let body = ir.model.product_definitions[0].bodies[0].clone();
+    let [child, leaf, absent]: [BodyId; 3] = ["child", "leaf", "absent"].map(|key| id("body", key));
+    ir.model.product_definitions[1].bodies = vec![child.clone(), absent.clone()];
+    ir.model.product_definitions[2].bodies = vec![leaf.clone()];
+    for id in [&child, &leaf] {
+        let mut record = ir.geometry.bodies[0].clone();
+        record.id = id.clone();
+        ir.geometry.bodies.push(record);
+    }
+    ir.design.scopes[0].unproduced = BTreeSet::from([leaf.clone()]);
+    assert_eq!(
+        ir.unplaced_bodies_of_scopes(),
+        [BTreeSet::from([&child, &absent])]
+    );
+    assert_eq!(
+        ir.unproduced_bodies(&ir.design.scopes[0]),
+        BTreeSet::from([child, leaf])
+    );
+
+    ir.design.scopes[0].current.clear();
+    assert!(ir.unplaced_bodies_of_scopes()[0].contains(&body));
 }

@@ -354,6 +354,7 @@ mod tests {
     use crate::examples::unit_cube;
     use crate::ids::ShellId;
     use crate::topology::body_reach::tests::{id, twin};
+    use crate::topology::ShellMember;
 
     fn two_cubes() -> Topology {
         let mut both = unit_cube().expect("the example builds").geometry;
@@ -382,6 +383,22 @@ mod tests {
         }
         assert_eq!(both.faces_of_bodies(|_| false).count(), 0);
         assert_eq!(owners.of_shell(&id::<ShellId>("shell", "missing")), None);
+    }
+
+    #[test]
+    fn a_body_uses_the_edges_of_its_faces_and_its_wires() {
+        let mut both = two_cubes();
+        let wire = both.edges[0].id.clone();
+        let last = both.shells.len() - 1;
+        both.shells[last]
+            .members
+            .push(ShellMember::WireEdge { id: wire.clone() });
+        let uses: Vec<_> = both.body_edges().collect();
+        assert_eq!(uses.len(), both.coedges.len() + 1);
+        assert_eq!(uses.last(), Some(&(&both.bodies[1].id, &wire)));
+        both.loops[0].face = id("face", "missing");
+        let lost = both.loops[0].coedges().count();
+        assert_eq!(both.body_edges().count(), both.coedges.len() + 1 - lost);
     }
 
     #[test]
