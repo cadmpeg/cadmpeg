@@ -5,7 +5,7 @@
 use crate::test_support::{beside, decode};
 
 use cadmpeg_ir::examples::unit_cube;
-use cadmpeg_ir::topology::{BodyKind, FaceLoops, LoopBoundary, LoopRing, RegionUnstated};
+use cadmpeg_ir::topology::{BodyKind, FaceLoops, LoopBoundary, LoopRing, RegionUnstated, Shell};
 use cadmpeg_test_support::losses::charged;
 
 use crate::test_support::test_solids_and_structure::explicit_tetrahedron_solid_file;
@@ -61,6 +61,17 @@ fn a_region_whose_voids_are_unstated_keeps_every_face() {
     ir.geometry.regions[0].unstated = Some(RegionUnstated::Voids);
     let written = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
     assert_eq!(written.counts.get("186_manifold_solid_brep"), None);
+    assert_eq!(written.counts.get("510_face"), Some(&4));
+}
+
+#[test]
+fn a_shell_that_its_region_does_not_list_leaves_the_solid_written() {
+    let mut ir = tetrahedron();
+    let region = ir.geometry.regions[0].id.clone();
+    let unlisted = "test:brep:shell#unlisted".try_into().expect("a shell id");
+    ir.geometry.shells.push(Shell::new(unlisted, region));
+    let written = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).expect("synthesis");
+    assert_eq!(written.counts.get("186_manifold_solid_brep"), Some(&1));
     assert_eq!(written.counts.get("510_face"), Some(&4));
 }
 

@@ -2,18 +2,19 @@
 const SPLINE_DOMAIN_TOLERANCE: f64 = 1e-9;
 const POINT_U_TOLERANCE: f64 = 1e-6;
 const POINT_V_TOLERANCE: f64 = 1e-6;
-const EPS_FRAME_X_IN_PLANE: f64 = 64.0 * f64::EPSILON;
-const EPS_FRAME_ROUNDOFF: f64 = 64.0 * f64::EPSILON;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::json;
 use cadmpeg_ir::design::ids::{FeatureId, SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::design::ops::sketch::EllipseAxes;
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::geometry::parallel;
+use cadmpeg_ir::math::{Point2, Point3};
+use cadmpeg_ir::units::UnitVector3;
 use serde_json::Value;
 
 use super::expression::Dimension;
 use super::history::{History, Staged};
+use super::intersection::ROUNDOFF;
 use super::operation::Operation;
 use super::parameter::{self as quantities, Kind, Parameter, Row};
 use super::refusal::{Reading, Refusal};
@@ -227,7 +228,7 @@ fn stored_frame(feature: &Value) -> Mapping<Value> {
         1.0,
     )?)?;
     let dot: f64 = x.into_iter().zip(normal).map(|(a, b)| a * b).sum();
-    if dot.abs() > EPS_FRAME_X_IN_PLANE {
+    if dot.abs() > ROUNDOFF {
         return Err("the stored sketch x axis is not in its plane".into());
     }
     Ok(
@@ -237,26 +238,31 @@ fn stored_frame(feature: &Value) -> Mapping<Value> {
 
 fn attachment_frame(feature: &Value, support: &Value) -> Mapping<Value> {
     let frame = stored_frame(feature)?;
-    let read = |row: &Value, key| {
-        topology::vector(row.get(key).ok_or("attachment datum is missing")?, 1.0)
-    };
-    let origin = read(&frame, "origin")?;
-    let normal = read(&frame, "normal")?;
-    let support_origin = read(support, "origin")?;
-    let support_normal = read(support, "normal")?;
-    let dot = |a: [f64; 3], b: [f64; 3]| a.into_iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
-    let scale = origin
-        .into_iter()
-        .chain(support_origin)
-        .map(f64::abs)
-        .fold(1.0_f64, f64::max);
-    let roundoff = EPS_FRAME_ROUNDOFF;
-    if (dot(normal, support_normal).abs() - 1.0).abs() > roundoff
-        || dot(topology::sub(origin, support_origin), support_normal).abs() > roundoff * scale
-    {
+    if !on_support(&frame, support, 0.0)? {
         return Err("the stored sketch attachment frame contradicts its planar face".into());
     }
     Ok(frame)
+}
+
+const SUPPORT_NORMAL_SINE: f64 = 4.472_135_953_881_546e-5;
+const SUPPORT_OFFSET_TOLERANCE_MM: f64 = 1e-6;
+
+pub(super) fn point_normal(origin: [f64; 3], normal: [f64; 3]) -> Option<(Point3, UnitVector3)> {
+    Some((origin.into(), UnitVector3::normalized(normal.into())?))
+}
+
+/// Whether the plane of the stored attachment `frame` is the plane of the face
+/// `support` after a move by `distance` along the normal of the frame.
+pub(super) fn on_support(frame: &Value, support: &Value, distance: f64) -> Mapping<bool> {
+    let plane = |row: &Value| -> Mapping<_> {
+        let read =
+            |key| topology::vector(row.get(key).ok_or("an attachment datum is missing")?, 1.0);
+        Ok(point_normal(read("origin")?, read("normal")?))
+    };
+    Ok(plane(frame)?
+        .zip(plane(support)?)
+        .and_then(|(plane, face)| parallel::planes(plane, face, SUPPORT_NORMAL_SINE))
+        .is_some_and(|(_, face_at)| (face_at + distance).abs() <= SUPPORT_OFFSET_TOLERANCE_MM))
 }
 
 fn point(u: f64, v: f64) -> Point2 {
@@ -286,20 +292,14 @@ pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
         use cadmpeg_ir::scalar::{Angle, Length};
         let content =
             NonBlankString::new(text_field(entity, "text")?).ok_or("the sketch text is blank")?;
-        let font = (entity.get("fontName").is_some() || parameter(entity, "fontName").is_ok())
-            .then(|| {
-                NonBlankString::new(text_field(entity, "fontName")?)
-                    .ok_or_else(|| "the sketch font is blank".to_owned())
-            })
-            .transpose()?;
-        let height = entity
-            .get("ascent")
-            .map(|_| {
-                Length::new(number(entity, "ascent")? * 1000.0)
-                    .map(Dimension::Literal)
-                    .ok_or_else(|| "the sketch text height is invalid".to_owned())
-            })
-            .transpose()?;
+        let font = text_field(entity, "fontName")
+            .ok()
+            .and_then(NonBlankString::new);
+        let height = number(entity, "ascent")
+            .ok()
+            .filter(|ascent| *ascent > 0.0)
+            .and_then(|ascent| Length::new(ascent * 1000.0))
+            .map(Dimension::Literal);
         let angle = if entity.get("baselineDirectionX").is_some()
             || entity.get("baselineDirectionY").is_some()
         {
@@ -608,13 +608,25 @@ pub(super) fn map(
                 record::native_geometry(&reason)
             }
         };
-        if matches!(geometry, SolvedGeometry::Text { .. }) {
+        if let SolvedGeometry::Text { content, .. } = &geometry {
             report.push_coded(native, crate::loss::OnshapeLossCode::SketchTextAssumed,
                 "sketch text uses metres for ascent, ascent as cap height, the baseline vector as the text direction, and fontName as the font");
-            for key in ["parameters", "controlBoxIds"] {
-                if entity.get(key).is_some_and(|value| {
+            let holds = |key| {
+                entity.get(key).is_some_and(|value: &Value| {
                     !value.is_null() && value.as_array().is_none_or(|rows| !rows.is_empty())
-                }) {
+                })
+            };
+            for (key, lost) in [
+                ("parameters", holds("parameters")),
+                ("controlBoxIds", holds("controlBoxIds")),
+                (
+                    "fontName",
+                    content.font.is_none()
+                        && (holds("fontName") || parameter(entity, "fontName").is_ok()),
+                ),
+                ("ascent", content.height.is_none() && holds("ascent")),
+            ] {
+                if lost {
                     report.push_coded(
                         native,
                         crate::loss::OnshapeLossCode::DesignParameterUnprojected,
@@ -910,21 +922,15 @@ fn projected_origin(plane: &Value) -> Mapping<[f64; 2]> {
 }
 
 fn projected(at: [f64; 3], plane: &Value) -> Mapping<[f64; 2]> {
-    let origin = topology::vector(
-        plane.get("origin").ok_or("the sketch frame is missing")?,
-        1.0,
-    )?;
-    let normal = topology::unit(topology::vector(
-        plane.get("normal").ok_or("the sketch frame is missing")?,
-        1.0,
-    )?)?;
-    let u = topology::unit(topology::vector(
-        plane.get("u_axis").ok_or("the sketch frame is missing")?,
-        1.0,
-    )?)?;
+    let frame = SketchFrame::from_json(plane)?;
+    let normal = topology::unit(frame.normal)?;
+    let u = topology::unit(frame.u_axis)?;
     let v = topology::cross(normal, u);
     let dot = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
-    Ok([dot(at, u) - dot(origin, u), dot(at, v) - dot(origin, v)])
+    Ok([
+        dot(at, u) - dot(frame.origin, u),
+        dot(at, v) - dot(frame.origin, v),
+    ])
 }
 
 pub(super) struct ConstraintOutput {

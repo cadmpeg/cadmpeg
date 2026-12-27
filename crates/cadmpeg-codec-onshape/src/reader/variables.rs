@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::text::NamedCount;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use serde_json::Value;
 
@@ -120,7 +121,11 @@ pub(super) fn load_local_table(
     for dup in &parsed.ambiguous {
         if !timeline_names.contains_key(dup) {
             history.unresolved.insert(dup.clone());
-            sources.unbound_variables.entry(dup.clone()).or_insert(None);
+            sources
+                .unbound_variables
+                .entry(dup.clone())
+                .or_default()
+                .push(None);
             report.push_coded(
                 dup,
                 OnshapeLossCode::VariableAmbiguous,
@@ -142,7 +147,11 @@ pub(super) fn load_local_table(
         }
         if !timeline_names.contains_key(&name) {
             history.unresolved.insert(name.clone());
-            sources.unbound_variables.entry(name).or_insert(None);
+            sources
+                .unbound_variables
+                .entry(name)
+                .or_default()
+                .push(None);
         }
     }
     for entry in parsed.entries {
@@ -207,7 +216,7 @@ pub(super) struct ReferenceContext<'a> {
 pub(super) struct ReferenceState<'a> {
     pub(super) history: &'a mut History,
     pub(super) staged: &'a mut super::history::Staged,
-    pub(super) unbound: &'a mut BTreeMap<String, Option<usize>>,
+    pub(super) unbound: &'a mut BTreeMap<String, Vec<Option<usize>>>,
     pub(super) report: &'a mut Report,
 }
 
@@ -231,6 +240,13 @@ pub(super) fn map_reference(
     let unbound = &mut *state.unbound;
     let report = &mut *state.report;
     let spec = reference_spec(feature);
+    for reason in &spec.unread_names {
+        report.push_coded(
+            feature_native,
+            OnshapeLossCode::RecordMalformed,
+            reason.as_str(),
+        );
+    }
     account_reference_usage(feature, usage);
     let resolved = find_table(bundle, manifest, folder, prefix, &spec)?;
     let parsed = parse_table(resolved.table).map_err(|reason| ReferenceError {
@@ -256,7 +272,10 @@ pub(super) fn map_reference(
         report.push_coded(&bound_name, code, reason);
         if !suppressed {
             history.unresolved.insert(bound_name.clone());
-            unbound.entry(bound_name.clone()).or_insert(Some(ordinal));
+            unbound
+                .entry(bound_name.clone())
+                .or_default()
+                .push(Some(ordinal));
             refused.push((code, bound_name));
         }
     };
@@ -276,7 +295,7 @@ pub(super) fn map_reference(
         refuse(
             history,
             spec.bound(name),
-            OnshapeLossCode::ExternalMemberMissing,
+            OnshapeLossCode::VariableTableMissing,
             format!("variable studio reference {feature_native} names variable {name:?}, which the captured table does not list"),
         );
     }
@@ -345,12 +364,11 @@ pub(super) fn map_reference(
         staged.parameters.push(parameter);
     }
     if let Some(&(code, _)) = refused.first().filter(|_| staged.parameters.is_empty()) {
-        let names: Vec<_> = refused.into_iter().map(|(_, name)| name).collect();
+        let names = NamedCount::of(refused.into_iter().map(|(_, name)| name));
         return Err(ReferenceError {
             code,
             reason: format!(
-                "variable studio reference {feature_native} binds none of its variables: {}",
-                names.join(", ")
+                "variable studio reference {feature_native} binds none of its variables: {names}"
             ),
         });
     }
@@ -377,6 +395,7 @@ struct ReferenceSpec {
     element_id: Option<String>,
     namespace: Option<String>,
     variable_names: Option<Vec<String>>,
+    unread_names: Vec<String>,
 }
 
 impl ReferenceSpec {
@@ -455,31 +474,35 @@ fn reference_spec(feature: &Value) -> ReferenceSpec {
                 .and_then(Value::as_bool)
         })
         .or_else(|| feature.get("entireVariableStudio").and_then(Value::as_bool));
-    let variable_names = if entire == Some(false) {
-        let list = feature
-            .get("variableNames")
-            .or_else(|| feature.get("variables"))
-            .or_else(|| {
-                param_holder.and_then(|h| h.get("variableNames").or_else(|| h.get("variables")))
-            })
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()))
-                    .map(str::to_owned)
-                    .collect::<Vec<_>>()
-            });
-        list
-    } else {
-        None
-    };
+    let mut unread_names = Vec::new();
+    let variable_names = (entire == Some(false)).then(|| {
+        let holders = [Some(feature), param_holder];
+        let rows = holders
+            .into_iter()
+            .flatten()
+            .find_map(|h| h.get("variableNames").or_else(|| h.get("variables")))
+            .and_then(Value::as_array);
+        if rows.is_none() {
+            unread_names.push("variableNames is no list; the reference selects no variable".into());
+        }
+        let mut names = Vec::new();
+        for (index, row) in rows.into_iter().flatten().enumerate() {
+            match nonempty_str(Some(row)) {
+                Some(name) => names.push(name),
+                None => {
+                    unread_names.push(format!("variableNames entry {index} is no name; omitted"));
+                }
+            }
+        }
+        names
+    });
     ReferenceSpec {
         document_id,
         version_id,
         element_id,
         namespace,
         variable_names,
+        unread_names,
     }
 }
 
@@ -498,13 +521,13 @@ fn find_table<'a>(
     if is_external_doc {
         let Some(doc) = spec.document_id.as_deref() else {
             return Err(ReferenceError {
-                code: OnshapeLossCode::ExternalReferenceMismatch,
+                code: OnshapeLossCode::VariableTableMismatch,
                 reason: "external variable studio reference has no documentId".into(),
             });
         };
         let Some(ver) = spec.version_id.as_deref() else {
             return Err(ReferenceError {
-                code: OnshapeLossCode::ExternalReferenceMismatch,
+                code: OnshapeLossCode::VariableTableMismatch,
                 reason: format!(
                     "external variable studio reference for document {doc} has no pinned versionId"
                 ),
@@ -512,7 +535,7 @@ fn find_table<'a>(
         };
         let Some(elem) = spec.element_id.as_deref() else {
             return Err(ReferenceError {
-                code: OnshapeLossCode::ExternalMemberMissing,
+                code: OnshapeLossCode::VariableTableMissing,
                 reason: format!(
                     "external variable studio reference for document {doc} version {ver} has no elementId"
                 ),
@@ -529,7 +552,7 @@ fn find_table<'a>(
                 || ref_ver.is_some_and(|actual| actual != ver)
             {
                 return Err(ReferenceError {
-                    code: OnshapeLossCode::ExternalReferenceMismatch,
+                    code: OnshapeLossCode::VariableTableMismatch,
                     reason: format!(
                         "captured variable studio manifest {ref_manifest_path} does not match pinned {doc}/{ver}"
                     ),
@@ -559,7 +582,7 @@ fn find_table<'a>(
             .iter()
             .find_map(|path| bundle.json(path).ok())
             .ok_or_else(|| ReferenceError {
-                code: OnshapeLossCode::ExternalMemberMissing,
+                code: OnshapeLossCode::VariableTableMissing,
                 reason: format!(
                     "external variable studio snapshot for document {doc} version {ver} element {elem} is missing"
                 ),
@@ -585,7 +608,7 @@ fn find_table<'a>(
     let Some(elem) = spec.element_id.as_deref() else {
         let local_path = format!("{prefix}/variables.json");
         let table = bundle.json(&local_path).map_err(|_| ReferenceError {
-            code: OnshapeLossCode::ExternalMemberMissing,
+            code: OnshapeLossCode::VariableTableMissing,
             reason: format!("local variable table {local_path} is missing"),
         })?;
         return Ok(ResolvedTable {
@@ -623,7 +646,7 @@ fn find_table<'a>(
         .iter()
         .find_map(|path| bundle.json(path).ok())
         .ok_or_else(|| ReferenceError {
-            code: OnshapeLossCode::ExternalMemberMissing,
+            code: OnshapeLossCode::VariableTableMissing,
             reason: if spec.version_id.is_some() {
                 format!("captured variable studio snapshot for element {elem} is missing")
             } else {
