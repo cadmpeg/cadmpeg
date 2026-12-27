@@ -1844,6 +1844,29 @@ fn a_foot_crosses_the_seam_of_a_closed_spline() {
 }
 
 #[test]
+fn an_edge_that_ends_just_past_a_seam_keeps_its_parameter_curve_on_one_side() {
+    // The last point passes the seam at the angle zero by less than the limit of
+    // a parameter curve.
+    let samples = [2.0_f64, 1.5, 1.0, 0.5, -1.0e-4].map(|angle| {
+        let (sine, cosine) = angle.sin_cos();
+        Point3::new(cosine, sine, 0.5)
+    });
+    for against in [false, true] {
+        let mut samples = samples;
+        if against {
+            samples.reverse();
+        }
+        let surfaces = [
+            SolvedSurfaceGeometry::Nurbs(closed_cylinder(false)),
+            plane(Point3::new(0.0, 0.0, 0.5), Z, X),
+        ];
+        let mut ir = edge_between(surfaces, &samples, true);
+        assert!(complete(&mut ir).is_empty());
+        assert_every_coedge_has_the_image_of_the_edge(&ir, 1.0e-3);
+    }
+}
+
+#[test]
 fn upgrade_sampled_replaces_polyline_when_adjacent_surface_gains_a_cache() {
     let row = |x: f64, z: f64| vec![Point3::new(x, 0.0, z), Point3::new(x, 4.0, z)];
     let swept = NurbsSurface::from_lanes(
