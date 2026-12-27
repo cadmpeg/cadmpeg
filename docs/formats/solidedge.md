@@ -2446,7 +2446,7 @@ the navigator lists before the group stays unresolved and reports
 A reference plane stores a `Double Value Object` identifier at offset 438.
 The referenced scalar is the construction selector.
 Object identifiers at offsets 466, 494
-and 522 select construction parents, and optional dimension or
+and 522 select construction parents. Optional dimension or
 `Double Value Object` parameter, side, and mode scalar slots lie at offsets
 550, 578, and 606. A parent can be a reference plane or
 a topology proxy. Those offsets apply when the slot header `(0x10, 0x80000000)`
