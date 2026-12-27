@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Scope history binding through the body entity suffixes of a Base Feature.
 
-use crate::history::scope_histories::bind_scope_histories;
+use crate::history::scope_histories::{bind_scope_histories, named_by_stored_data};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmHistoricalTopology};
 
@@ -113,6 +113,11 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
         )
     };
     assert_eq!(bind(&[binding(80, "second")])[&scope.id], histories[1].id);
+    for (suffix, named) in [(80, Some(&histories[1].id)), (90, None)] {
+        let bodies = [binding(suffix, "second")];
+        let found = named_by_stored_data(std::slice::from_ref(&scope), &bodies, &histories);
+        assert_eq!(found.get(&scope.id), named, "{suffix}");
+    }
     assert!(!bind(&[binding(90, "second")]).contains_key(&scope.id));
     // Equal pairs of one suffix are one pair (f3d.md §3).
     let repeated = [binding(80, "second"), binding(80, "second")];

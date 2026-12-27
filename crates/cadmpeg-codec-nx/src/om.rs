@@ -33,10 +33,12 @@ pub(crate) mod body_write;
 pub(crate) mod common_frame;
 mod core_reader;
 pub(crate) mod direct_reference;
+pub(crate) mod edge_picks;
 pub(crate) mod feature_constructions;
 pub(crate) mod linked_face;
 pub(crate) mod model_objects;
 pub(crate) mod move_face;
+pub(crate) mod operation_chain;
 pub(crate) mod operation_core;
 pub(crate) mod operation_state;
 use body_write::{BodyWriteFrame, BodyWriteIndex};
@@ -929,6 +931,11 @@ impl<'a> FixedEntityRecord<'a> {
 }
 
 impl<'a> Section<'a> {
+    /// The section among the bytes of its entry.
+    pub(crate) fn in_entry<'b>(&self, entry: &'b [u8]) -> Option<&'b [u8]> {
+        entry.get(self.offset..self.offset.checked_add(self.byte_len)?)
+    }
+
     pub(crate) fn byte_len(&self) -> usize {
         self.byte_len
     }

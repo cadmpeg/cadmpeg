@@ -97,15 +97,6 @@ cadmpeg_core::named_optional_field!(deserialize_gap_owner, Located<u32>, "gap_ow
 cadmpeg_core::named_optional_field!(deserialize_relief, DesignCornerRelief, "relief");
 cadmpeg_core::named_optional_field!(deserialize_size_owner, Located<u32>, "size_owner");
 
-fn names_each(scope: &DesignParameterScope, records: impl IntoIterator<Item = u32>) -> bool {
-    records.into_iter().all(|record| {
-        scope
-            .reference_members()
-            .values()
-            .any(|member| *member == record)
-    })
-}
-
 impl DesignRipOperation {
     pub fn valid_for_scope(&self, scope: &DesignParameterScope) -> bool {
         let cut = self.cut.iter().flat_map(|cut| {
@@ -116,10 +107,9 @@ impl DesignRipOperation {
             });
             points.chain([cut.gap_owner.value])
         });
-        names_each(
-            scope,
-            cut.chain([self.face_group.value, self.body_group.value]),
-        )
+        cut.chain([self.face_group.value, self.body_group.value])
+            .into_iter()
+            .all(|record| scope.names_record(record))
     }
 }
 
@@ -129,15 +119,14 @@ impl DesignCornerClosureOperation {
             let size = relief.size_owner.as_ref().map(|owner| owner.value);
             size.into_iter().chain([relief.record_index])
         });
-        names_each(
-            scope,
-            relief
-                .chain(self.gap_owner.as_ref().map(|owner| owner.value))
-                .chain([
-                    self.settings.value,
-                    self.dominant_group.value,
-                    self.submissive_group.value,
-                ]),
-        )
+        relief
+            .chain(self.gap_owner.as_ref().map(|owner| owner.value))
+            .chain([
+                self.settings.value,
+                self.dominant_group.value,
+                self.submissive_group.value,
+            ])
+            .into_iter()
+            .all(|record| scope.names_record(record))
     }
 }
