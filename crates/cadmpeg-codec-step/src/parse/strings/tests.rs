@@ -25,7 +25,7 @@ fn writer_and_lexer_preserve_apostrophes_and_backslashes_once() {
         panic!("encoded text did not lex as a string")
     };
     assert_eq!(
-        crate::strings::decode(
+        crate::parse::strings::decode(
             bytes,
             crate::parse::implementation_level::ImplementationLevel::LegacyEdition1
         )
@@ -102,7 +102,7 @@ fn lexer_bounds_oversized_strings_before_string_admission() {
     let cadmpeg_ir::part21::lex::TokenKind::String(raw) = &tokens[0].kind else {
         panic!("string token");
     };
-    let error = crate::strings::decode(
+    let error = crate::parse::strings::decode(
         raw,
         crate::parse::implementation_level::ImplementationLevel::LegacyEdition1,
     )

@@ -30,7 +30,7 @@ pub(super) fn validate(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding>) {
                     (design_stream(&header.id) == stream && header.record_index == record_index)
                         .then(|| registered_row(&rows, &header.class_tag, u64::from(record_index)))
                         .flatten()
-                        .filter(|row| row.type_guid.as_str().eq_ignore_ascii_case(guid))
+                        .filter(|row| row.is_type(guid))
                         .map(|row| (header.byte_offset, row.version))
                 });
             let (byte_offset, stored) = headers.next()?;

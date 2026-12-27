@@ -38,7 +38,7 @@ pub(crate) fn attach_body_contexts(
         let entities = |guid: &str| -> HashSet<u64> {
             meta.types
                 .iter()
-                .filter(|data| data.type_guid.as_str().eq_ignore_ascii_case(guid))
+                .filter(|data| data.is_type(guid))
                 .flat_map(|data| data.entities.values().copied())
                 .collect()
         };

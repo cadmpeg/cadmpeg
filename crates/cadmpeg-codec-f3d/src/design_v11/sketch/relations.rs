@@ -24,7 +24,7 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use super::points::Points;
 use crate::design::constraints::scalar_close;
 use crate::design::sketches::{
-    SketchAxis, SketchCircularPattern, SketchConstraintDefinition as Kind,
+    CircularStep, SketchAxis, SketchCircularPattern, SketchConstraintDefinition as Kind,
     SketchDistanceMeasurement, SketchNativeOperand, SketchOffsetPair,
     SketchPatternDirection as Direction, SketchPatternDistance, SketchRectangularPattern,
 };
@@ -398,12 +398,8 @@ fn circular(
     let total = pattern.angle.get();
     let first = pattern.instances.first()?.angle.get();
     let runs = pattern.instances.len() + 1;
-    let divides = |steps: usize| {
-        u32::try_from(steps).is_ok_and(|steps| scalar_close(first * f64::from(steps), total))
-    };
     let full = scalar_close(total.abs(), Angle::FULL_TURN.get());
-    let spans = full && divides(runs);
-    if !spans && !divides(runs - 1) {
+    if pattern.step == CircularStep::PerInstance && !full {
         return None;
     }
     let count = count(dimension, pattern.count_parameter.as_ref(), runs)?;
@@ -416,7 +412,7 @@ fn circular(
             Angle::new,
         )
     };
-    let spacing = if spans || !full {
+    let spacing = if pattern.step == CircularStep::PerInstance || !full {
         Spacing::Span {
             count: Some(count),
             span: Some(angle(if full {

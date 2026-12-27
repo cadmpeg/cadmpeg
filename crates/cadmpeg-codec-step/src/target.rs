@@ -1,23 +1,25 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP target resolution and export reporting.
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, DecodeDemand, DecodeDepth};
 use cadmpeg_core::parallelism::Schedule;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
-    EncodeInput, ExportBody, NativeDisposition, NativeDispositions, WritePath,
+    target::{Catalog, ResolvedWrite},
+    ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption, EditSupport, EncodeInput,
+    EncoderBackend, ExportBody, NativeDisposition, NativeDispositions, WritePath,
 };
+use cadmpeg_ir::codec::{CodecBackend, FormatId};
 use cadmpeg_ir::native::NativeToken;
 
+use crate::dialect::StepSchema;
 use crate::export::{
     write_step_outcome_overlay, write_step_outcome_overlay_sink, EdgeRecoveryOverlay,
 };
 use crate::loss::StepLossCode;
-use crate::options::StepSchema;
 use crate::StepCodec;
 
-use super::placement::placed_bodies;
+use crate::writer::placement::placed_bodies;
 
 /// Resolve the request against the source and synthesize the selected
 /// schema in the encode's session `context`.
@@ -621,6 +623,28 @@ pub(crate) fn recover_tolerant_edges_overlay(
     })
 }
 
+impl EncoderBackend for StepCodec {
+    const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
+    const NAME: &'static str = "STEP";
+    const DEMAND: DecodeDemand = DecodeDemand::at(DecodeDepth::Geometry);
+    const REUSES_SOURCE: bool = false;
+    const EDIT_SUPPORT: EditSupport = EditSupport::EvaluatedOnly;
+    const APPLIES_DEACTIVATION: bool = true;
+    type Target = Catalog;
+    const TARGET: Catalog =
+        cadmpeg_ir::write_catalog!(StepSchema::TARGETS, Some(StepSchema::DEFAULT_INDEX));
+
+    fn plan_resolved(
+        &self,
+        ctx: &DecodeContext<'_>,
+        token: NativeToken,
+        input: EncodeInput<'_>,
+        target: ResolvedWrite<'_>,
+    ) -> Result<ExportBody, CodecError> {
+        plan(self, ctx, token, input, &target)
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn recover_tolerant_edges<'a>(
     ir: &'a cadmpeg_ir::CadIr,
@@ -707,8 +731,9 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
 #[cfg(test)]
 mod tests {
     use super::{recover_tolerant_edges, recover_tolerant_edges_overlay};
+    use crate::dialect::StepSchema;
     use crate::export::{write_step_outcome, write_step_outcome_overlay};
-    use crate::options::{StepSchema, StepWriteOptions};
+    use crate::options::StepWriteOptions;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth, DecodePolicy};
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};

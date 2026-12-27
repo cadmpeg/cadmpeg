@@ -1114,11 +1114,7 @@ fn parameter_tail_targets(
     };
     if let Some(meta) = super::meta::metadata_for_bulk_stream(scan, stream)? {
         for ty in &meta.types {
-            let records = if ty
-                .type_guid
-                .as_str()
-                .eq_ignore_ascii_case(PARAMETER_TAIL_TYPE_GUID)
-            {
+            let records = if ty.is_type(PARAMETER_TAIL_TYPE_GUID) {
                 &mut targets.collections
             } else {
                 &mut targets.others
@@ -1488,13 +1484,7 @@ pub(crate) fn decode_parameter_owners(
                     .map(|frames| {
                         frames
                             .iter()
-                            .filter(|frame| {
-                                frame
-                                    .design_type
-                                    .type_guid
-                                    .as_str()
-                                    .eq_ignore_ascii_case(PARAMETER_OWNER_TYPE_GUID)
-                            })
+                            .filter(|frame| frame.design_type.is_type(PARAMETER_OWNER_TYPE_GUID))
                             .map(|frame| frame.start)
                             .collect::<HashSet<_>>()
                     })

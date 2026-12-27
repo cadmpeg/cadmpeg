@@ -232,10 +232,7 @@ fn record_frames_of_type<'a>(
             .and_then(|tag| std::str::from_utf8(tag).ok())
             .and_then(|tag| tag.parse::<u32>().ok())
             .and_then(|tag| class_types.get(&tag))?;
-        row.type_guid
-            .as_str()
-            .eq_ignore_ascii_case(type_guid)
-            .then_some((*at, *row))
+        row.is_type(type_guid).then_some((*at, *row))
     })
 }
 

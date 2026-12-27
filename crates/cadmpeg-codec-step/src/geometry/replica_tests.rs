@@ -5,7 +5,7 @@ use cadmpeg_ir::geometry::pcurve::{
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::transform::{Transform, Transform2};
 
-use crate::options::StepSchema;
+use crate::dialect::StepSchema;
 use crate::writer::Emitter;
 
 fn operator_attributes<'a>(lines: &'a [String], entity: &str, arity: usize) -> Vec<&'a str> {
