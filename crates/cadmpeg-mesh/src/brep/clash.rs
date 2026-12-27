@@ -234,3 +234,6 @@ pub(super) fn clashing(
     found.dedup();
     Ok(found)
 }
+
+#[cfg(test)]
+mod tests;
