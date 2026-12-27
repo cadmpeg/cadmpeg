@@ -5,14 +5,13 @@
 //! Each is a function of the written document, so two writes of one
 //! document are equal.
 
-use std::collections::HashMap;
-
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
-use cadmpeg_ir::topology::owners::loop_bodies;
 use cadmpeg_ir::up_axis::UpAxis;
+use cadmpeg_measure::MeasureError;
 use sha2::{Digest, Sha256};
 
 use crate::writer::generate::presentation::deterministic_guid;
@@ -85,7 +84,7 @@ impl Values {
         target: &CadIr,
         definition: &ProductDefinitionId,
         model: &[u8],
-    ) -> Self {
+    ) -> Result<Self, CodecError> {
         let root = target
             .model
             .product_definitions
@@ -105,7 +104,7 @@ impl Values {
                 Some(length.map_or(UnitFallback::Undeclared, UnitFallback::Unmodeled)),
             ),
         };
-        Self {
+        Ok(Self {
             stamps: Timestamps::FIXED,
             seed: Sha256::digest(model)
                 .iter()
@@ -116,8 +115,8 @@ impl Values {
             unit_system_fallback,
             name,
             up_axis: target.up_axis,
-            boxes: body_boxes(target),
-        }
+            boxes: body_boxes(target)?,
+        })
     }
 
     pub(super) fn guid(&self, role: &str) -> String {
@@ -140,55 +139,26 @@ fn unit_system(length: Option<UnitSymbol>) -> Option<u32> {
     })
 }
 
-fn body_boxes(target: &CadIr) -> Vec<Option<BodyBox>> {
-    let geometry = &target.geometry;
-    let faces = geometry.body_owners().of_faces(&geometry.faces);
-    let body_of_loop = loop_bodies(&faces, &geometry.loops);
-    let ordinals = (geometry.bodies.iter().enumerate())
-        .map(|(ordinal, body)| (&body.id, ordinal))
-        .collect::<HashMap<_, _>>();
-    let edges = geometry
-        .edges
+fn body_boxes(target: &CadIr) -> Result<Vec<Option<BodyBox>>, CodecError> {
+    let boxes = cadmpeg_measure::body_boxes(target).map_err(|error| match error {
+        MeasureError::Codec(error) => error,
+        error => CodecError::Malformed(error.to_string()),
+    })?;
+    Ok(boxes
         .iter()
-        .map(|edge| (&edge.id, edge))
-        .collect::<HashMap<_, _>>();
-    let vertices = geometry
-        .vertices
-        .iter()
-        .map(|vertex| (&vertex.id, &vertex.point))
-        .collect::<HashMap<_, _>>();
-    let points = geometry
-        .points
-        .iter()
-        .map(|point| (&point.id, point.position().get()))
-        .collect::<HashMap<_, _>>();
-    let mut boxes: Vec<Option<BodyBox>> = vec![None; geometry.bodies.len()];
-    for coedge in &geometry.coedges {
-        let Some(&body) = body_of_loop
-            .get(&coedge.owner_loop)
-            .and_then(|body| ordinals.get(*body))
-        else {
-            continue;
-        };
-        let Some(ends) = edges.get(&coedge.edge).and_then(|edge| edge.ends.as_ref()) else {
-            continue;
-        };
-        for vertex in [&ends.start, &ends.end] {
-            let Some(point) = vertices.get(vertex).and_then(|point| points.get(*point)) else {
-                continue;
-            };
-            let corner = [point.x, point.y, point.z].map(|value| value / MM_PER_CM);
-            let single = BodyBox {
-                min: corner,
-                max: corner,
-            };
-            boxes[body] = Some(boxes[body].map_or(single, |found| found.union(&single)));
-        }
-    }
-    boxes
-        .into_iter()
-        .map(|found| found.filter(|found| (0..3).any(|axis| found.max[axis] > found.min[axis])))
-        .collect()
+        .map(|body| {
+            let measured = body
+                .bbox()
+                .measured()
+                .or_else(|| body.vertex_box().as_ref()?.measured())?
+                .value();
+            let [min, max] = [measured.min, measured.max]
+                .map(|corner| [corner.x, corner.y, corner.z].map(|value| value / MM_PER_CM));
+            (0..3)
+                .any(|axis| max[axis] > min[axis])
+                .then_some(BodyBox { min, max })
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -204,8 +174,9 @@ mod tests {
     const EPS_BOX_CM: f64 = 1e-9;
 
     fn assert_box(ir: &cadmpeg_ir::CadIr, min: [f64; 3], max: [f64; 3]) {
-        let [Some(found)] = body_boxes(ir)[..] else {
-            panic!("one body with a box: {:?}", body_boxes(ir));
+        let boxes = body_boxes(ir).expect("the box pass completes");
+        let [Some(found)] = boxes[..] else {
+            panic!("one body with a box: {boxes:?}");
         };
         for axis in 0..3 {
             assert!(

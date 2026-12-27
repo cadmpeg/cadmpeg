@@ -1067,7 +1067,7 @@ fn losses(ctx: &Context<'_>) -> Vec<LossNote> {
     }
     notes.extend(record_residual_unavailable(
         "F3D",
-        "stores the unit box in the Scene records of these bodies, whose vertices span no extent",
+        "stores the unit box in the Scene records of these bodies, whose geometry has no measured extent",
         ctx.bodies
             .iter()
             .zip(&ctx.values.boxes)

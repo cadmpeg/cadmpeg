@@ -40,6 +40,7 @@ cadmpeg-derive.workspace = true
 cadmpeg-f3d-native.workspace = true
 cadmpeg-ir.workspace = true
 cadmpeg-lower.workspace = true
+cadmpeg-measure.workspace = true
 cadmpeg-protein.workspace = true
 zip.workspace = true
 roxmltree.workspace = true

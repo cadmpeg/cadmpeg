@@ -1228,7 +1228,7 @@ impl NeutralDesign<'_> {
             marker: self.marker,
             table: roster::type_table(&roster, bodies.iter().any(|body| body.sheet))?,
             roster,
-            values: roster::values::Values::new(target, &scope.definition, &seed),
+            values: roster::values::Values::new(target, &scope.definition, &seed)?,
             bodies,
             sketches: &self.sketches.items,
             planes: &self.sketches.planes,
