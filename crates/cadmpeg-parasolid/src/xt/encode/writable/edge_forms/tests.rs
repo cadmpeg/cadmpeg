@@ -19,14 +19,11 @@ fn cube() -> CadIr {
 /// after its coedge at `after`.
 fn add_degenerate_edge(ir: &mut CadIr, after: usize, start: &VertexId, end: &VertexId) {
     let curve = CurveId::mint("test:model:curve#pole").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        id: curve.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(DegenerateCurve::new(
-            ir.geometry.points[0].position(),
-        ))),
-        parameter_range: None,
-        source_object: None,
-    });
+    let point = DegenerateCurve::new(ir.geometry.points[0].position());
+    ir.geometry.curves.push(Curve::new(
+        curve.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(point)),
+    ));
     let mut edge = ir.geometry.edges[0].clone();
     edge.id = EdgeId::mint("test:model:edge#pole").expect("identity grammar");
     edge.carrier = EdgeCarrier::Curve(curve);
