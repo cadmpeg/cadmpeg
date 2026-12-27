@@ -850,18 +850,10 @@ fn a_face_that_shares_its_edges_with_a_refused_face_is_written() {
         ir.geometry.pcurves.push(stray);
         ir.finalize();
         let (losses, bytes) = written(&ir, version);
-        // The trimmed surfaces of 5.1 state no vertex use, so both are written.
-        let (omitted, faces) = if version == IgesVersion::V5_3 {
-            (1, 1)
-        } else {
-            (0, 2)
-        };
         let charges = charged(&losses, "iges/writer.face-omitted");
-        assert_eq!(charges.len(), omitted, "{version:?} {losses:#?}");
-        assert!(charges
-            .iter()
-            .all(|charge| charge.contains(refused.as_str())));
-        assert_eq!(decoded_with(&bytes, &[]).geometry.faces.len(), faces);
+        assert_eq!(charges.len(), 1, "{version:?} {losses:#?}");
+        assert!(charges[0].starts_with(&format!("face {refused} ")));
+        assert_eq!(decoded_with(&bytes, &[]).geometry.faces.len(), 1);
     }
 }
 
