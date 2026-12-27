@@ -145,7 +145,8 @@ fn resource_metadata_and_uri_spellings_do_not_create_cache_identity() {
 #[test]
 fn signed_resource_digest_and_timestamp_are_retained_without_cache_identity() {
     let bytes = include_bytes!("tests/data/er04_cache_identity_signed.p21");
-    let signed_resource = include_bytes!("../../signature/tests/data/sg04_openssl_detached.p21");
+    let signed_resource =
+        include_bytes!("../../parse/signature/tests/data/sg04_openssl_detached.p21");
     let (exchange, diagnostics) =
         crate::test_support::with_service_context(bytes, crate::parse::parse_inner)
             .expect("parse signed cache witness");

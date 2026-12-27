@@ -16,7 +16,11 @@ use crate::loss::F3dLossCode;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReportScope {
     Standalone,
-    ArchiveMember { layers: DialectLayers, design: bool },
+    ArchiveMember {
+        layers: DialectLayers,
+        member: String,
+        design: bool,
+    },
 }
 
 pub(crate) fn record_body_inventory(

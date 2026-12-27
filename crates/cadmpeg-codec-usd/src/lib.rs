@@ -14,6 +14,7 @@
 //! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#openusd-layers)).
 //! <!-- /generated: capability usd -->
 
+mod asset_path;
 mod brep;
 mod color;
 mod decode;
@@ -21,6 +22,7 @@ mod detect;
 mod dialect;
 mod ids;
 mod inspect;
+mod intrinsic;
 mod joint;
 mod layers;
 /// Byte-offset constants generated from `docs/layouts/usd.toml`.

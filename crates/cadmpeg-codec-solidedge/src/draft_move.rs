@@ -2,8 +2,6 @@
 //! Draft (`JMAddDraftAssocFuntionEx`) and move-face (`SEMoveFaceAssocFunction`)
 //! features (`docs/formats/solidedge.md` §7.8).
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -101,15 +99,12 @@ fn read_draft(
         Draft {
             sets: vec![DraftSet {
                 faces: Some(faces),
-                fixed: None,
                 angle,
+                ..DraftSet::new()
             }],
-            pull: None,
             neutral: Some(neutral),
-            parting: None,
-            steps: None,
             native_options,
-            source_settings: BTreeMap::new(),
+            ..Draft::new()
         },
         !faces_complete,
     ))
@@ -176,13 +171,14 @@ fn read_move_faces(
     );
     Ok((
         MoveFaces {
-            faces,
-            transformation: Transformation {
-                steps: vec![step],
-                resolved: None,
-            },
             native_options,
-            source_settings: BTreeMap::new(),
+            ..MoveFaces::new(
+                faces,
+                Transformation {
+                    steps: vec![step],
+                    ..Transformation::new()
+                },
+            )
         },
         !faces_complete,
     ))

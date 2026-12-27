@@ -71,10 +71,7 @@ pub(super) fn project<'a>(
             Some(site) => {
                 let (definition, read) =
                     documents.definition(ctx, snapshot, site.id, ir, losses)?;
-                read.then_some(DefinitionRef {
-                    definition,
-                    configuration: None,
-                })
+                read.then_some(DefinitionRef::new(definition))
             }
             None => None,
         };
@@ -122,13 +119,9 @@ pub(super) fn project<'a>(
             bodies: None,
             tessellations: Vec::new(),
             origin: StoredOrigin::Linked(Box::new(Link {
-                source: None,
                 document,
-                transform: None,
                 scale,
-                associative: None,
-                state: None,
-                native_ref: None,
+                ..Link::new()
             })),
             native_options,
             source_settings: BTreeMap::new(),
