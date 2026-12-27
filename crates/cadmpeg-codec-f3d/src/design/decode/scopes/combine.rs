@@ -38,6 +38,7 @@ use cadmpeg_f3d_native::records::feature::combine::DesignCombineOperation;
 use cadmpeg_f3d_native::records::feature::scope::DesignParameterScope;
 use cadmpeg_f3d_native::records::identity::Located;
 use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
+use cadmpeg_f3d_native::records::presentation::BROWSER_NODE_TYPE_GUID;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -140,22 +141,20 @@ pub(super) fn exact_combine_operation(
     scope: &DesignParameterScope,
     (stream_types, list_form): (&crate::design::decode::meta::StreamTypes<'_>, ListForm),
     losses: &mut Vec<LossNote>,
-) -> Result<Option<DesignCombineOperation>, CodecError> {
+) -> Option<DesignCombineOperation> {
     if design_feature_family(&scope.kind()) != Some(DesignFeatureFamily::Combine)
         || scope.reference_members().len() < 4
         || !scope.reference_members().len().is_multiple_of(2)
     {
-        return Ok(None);
+        return None;
     }
-    let Ok(start) = usize::try_from(scope.byte_offset()) else {
-        return Ok(None);
-    };
+    let start = usize::try_from(scope.byte_offset()).ok()?;
     let mut operand_list_refusal = None;
     let mut contradiction = None;
     for prologue in combine_prologues(bytes, start, scope) {
         let operand_lists = prologue.lists.is_some();
-        match combine_operation_with(bytes, records, scope, (stream_types, list_form), prologue)? {
-            PrologueReading::Operation(operation, unconfirmed) => {
+        match combine_operation_with(bytes, records, scope, (stream_types, list_form), prologue) {
+            Some(PrologueReading::Operation(operation, unconfirmed)) => {
                 if operation.form == DesignCombineForm::OperandLists
                     && scope.combine_named_tail().is_some()
                     && standard_fields_read(bytes, start)
@@ -198,13 +197,13 @@ pub(super) fn exact_combine_operation(
                         scope.id
                     )));
                 }
-                return Ok(Some(*operation));
+                return Some(*operation);
             }
-            PrologueReading::Contradicted(reason) => {
+            Some(PrologueReading::Contradicted(reason)) => {
                 operand_list_refusal = Some(format!("its lists name its operands, but {reason}"));
                 contradiction = Some(reason);
             }
-            PrologueReading::Refused => {
+            None => {
                 if operand_lists {
                     operand_list_refusal = Some(
                         "its lists do not name its operands up to its reference table".to_owned(),
@@ -219,7 +218,7 @@ pub(super) fn exact_combine_operation(
             scope.id
         )));
     }
-    Ok(None)
+    None
 }
 
 fn standard_fields_read(bytes: &[u8], start: usize) -> bool {
@@ -388,14 +387,13 @@ fn combine_operation_with(
     scope: &DesignParameterScope,
     (stream_types, list_form): (&crate::design::decode::meta::StreamTypes<'_>, ListForm),
     prologue: CombinePrologue,
-) -> Result<PrologueReading, CodecError> {
+) -> Option<PrologueReading> {
     let CombinePrologue {
         form,
         operation_offset,
         keep_tools_offset,
         lists,
     } = prologue;
-    (|| {
         let first_operation_code = u32::from(form != DesignCombineForm::OperandLists);
         let operation = match View::u32_le_at(bytes, operation_offset)
             .and_then(|code| code.checked_sub(first_operation_code))
@@ -438,7 +436,13 @@ fn combine_operation_with(
                 return None;
             }
             let body_nodes = (form == DesignCombineForm::OperandLists)
-                .then(|| selection_body_nodes(bytes, records, *selection_at, *selection_end))
+                .then(|| {
+                    selection_body_nodes(
+                        (bytes, records, stream_types),
+                        *selection_at,
+                        *selection_end,
+                    )
+                })
                 .flatten()
                 .unwrap_or_default();
             let body_node = match body_nodes[..] {
@@ -461,16 +465,13 @@ fn combine_operation_with(
                     }
                     tool_nodes.extend(body_nodes.iter().map(|node| Some(node.record_index)));
                     let additional = first_tool.is_some();
-                    let external_selector = match exact_combine_external_body_identity(
+                    let external_selector = exact_combine_external_body_identity(
                         bytes,
                         *selection_at,
                         *selection_end,
                         scope.record_index,
                         *selection_record_index,
-                    ) {
-                        Ok(identity) => identity,
-                        Err(error) => return Some(Err(error)),
-                    };
+                    );
                     let (external_identity, legacy_external_identity) = match external_selector {
                         Some(CombineExternalSelector::Linked(identity)) => (Some(identity), None),
                         Some(CombineExternalSelector::Legacy(identity)) => (None, Some(identity)),
@@ -509,14 +510,14 @@ fn combine_operation_with(
                     target_operation?,
                 )?;
                 let Some(operation) = operation else {
-                    return Some(Ok(PrologueReading::Contradicted(
+                    return Some(PrologueReading::Contradicted(
                         "its operation is not 0, 1 or 2",
-                    )));
+                    ));
                 };
                 let Some(keep_tools) = keep_tools else {
-                    return Some(Ok(PrologueReading::Contradicted(
+                    return Some(PrologueReading::Contradicted(
                         "its keep-tools byte is not a Boolean",
-                    )));
+                    ));
                 };
                 if let Err(reason) = operand_list_fields_hold(
                     (bytes, records, stream_types),
@@ -526,14 +527,13 @@ fn combine_operation_with(
                     (scope.record_index, tool_nodes.as_slice()),
                     list_form.guid_tail,
                 ) {
-                    return Some(Ok(PrologueReading::Contradicted(reason)));
+                    return Some(PrologueReading::Contradicted(reason));
                 }
                 let ([_, created, consumed] | [created, consumed]) = &stored.middle[..] else {
                     return None;
                 };
                 let mut unconfirmed = unconfirmed_consumption(
-                    bytes,
-                    records,
+                    (bytes, records, stream_types),
                     &lists.companions,
                     (stored.guid, list_form.guid_tail),
                     (&tools, consumed.as_slice()),
@@ -552,7 +552,7 @@ fn combine_operation_with(
                 (operation, keep_tools, unconfirmed)
             }
         };
-        Some(Ok(PrologueReading::Operation(
+        Some(PrologueReading::Operation(
             Box::new(DesignCombineOperation {
                 form,
                 operation,
@@ -567,9 +567,7 @@ fn combine_operation_with(
                 consumed_body_nodes: body_lists.1,
             }),
             unconfirmed,
-        )))
-    })()
-    .unwrap_or(Ok(PrologueReading::Refused))
+        ))
 }
 
 struct StoredOperandLists<'a> {
@@ -618,12 +616,15 @@ fn stored_operand_lists<'a>(
     })
 }
 
+/// The bytes, the record offsets, and the registered types of one stream.
+type Stream<'a> = (
+    &'a [u8],
+    &'a IndexedRecordOffsets,
+    &'a crate::design::decode::meta::StreamTypes<'a>,
+);
+
 fn operand_list_fields_hold(
-    (bytes, records, stream_types): (
-        &[u8],
-        &IndexedRecordOffsets,
-        &crate::design::decode::meta::StreamTypes<'_>,
-    ),
+    (bytes, records, stream_types): Stream<'_>,
     lists: &OperandLists,
     stored: &StoredOperandLists<'_>,
     keep_tools: bool,
@@ -636,7 +637,7 @@ fn operand_list_fields_hold(
     let has_companion = !lists.companions.is_empty();
     let lists_hold = |created: &[u32], consumed: &[u32]| {
         (lists.new_component == 0 || !created.is_empty())
-            && created_list_holds(bytes, records, created, scope_record_index)
+            && created_list_holds((bytes, records, stream_types), created, scope_record_index)
             && consumed_list_holds(consumed, keep_tools, has_companion, tool_nodes)
     };
     let middle_holds = match &stored.middle[..] {
@@ -681,15 +682,10 @@ fn operand_list_fields_hold(
     Ok(())
 }
 
-fn created_list_holds(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
-    created: &[u32],
-    scope_record_index: u32,
-) -> bool {
+fn created_list_holds(stream: Stream<'_>, created: &[u32], scope_record_index: u32) -> bool {
     distinct(created)
         && created.iter().all(|record_index| {
-            browser_node(bytes, records, *record_index)
+            browser_node(stream, *record_index)
                 .is_none_or(|node| node.creating_scope_record_index == scope_record_index)
         })
 }
@@ -790,8 +786,7 @@ impl UnconfirmedConsumption {
 }
 
 fn unconfirmed_consumption(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
+    stream: Stream<'_>,
     companions: &[u32],
     guid: (&[u8], GuidTail),
     (tools, consumed): (&combine::DesignCombineTools, &[u32]),
@@ -799,7 +794,7 @@ fn unconfirmed_consumption(
     if companions.is_empty() {
         return UnconfirmedConsumption::default();
     }
-    let Some(removed) = companion_body_nodes(bytes, records, companions, guid) else {
+    let Some(removed) = companion_body_nodes(stream, companions, guid) else {
         return UnconfirmedConsumption {
             tools: tools
                 .iter()
@@ -838,8 +833,7 @@ fn unconfirmed_consumption(
 }
 
 fn companion_body_nodes(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
+    stream @ (bytes, records, _): Stream<'_>,
     companions: &[u32],
     (guid, guid_tail): (&[u8], GuidTail),
 ) -> Option<Vec<(u32, u32)>> {
@@ -859,7 +853,7 @@ fn companion_body_nodes(
             if !contains_consecutive_guid_pair(bytes.get(*entry_at..*entry_end)?) {
                 continue;
             }
-            let nodes = selection_body_nodes(bytes, records, *entry_at, *entry_end)?;
+            let nodes = selection_body_nodes(stream, *entry_at, *entry_end)?;
             if nodes.is_empty() {
                 return None;
             }
@@ -873,8 +867,7 @@ fn companion_body_nodes(
 }
 
 fn selection_body_nodes(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
+    stream @ (bytes, _, _): Stream<'_>,
     start: usize,
     end: usize,
 ) -> Option<Vec<DesignCombineBodyNode>> {
@@ -907,15 +900,20 @@ fn selection_body_nodes(
     take_marked_records(bytes, &mut cursor, list_limit)?;
     take_marked_records(bytes, &mut cursor, list_limit)?
         .into_iter()
-        .map(|record_index| browser_node(bytes, records, record_index))
+        .map(|record_index| browser_node(stream, record_index))
         .collect()
 }
 
 fn browser_node(
-    bytes: &[u8],
-    records: &IndexedRecordOffsets,
+    (bytes, records, stream_types): Stream<'_>,
     record_index: u32,
 ) -> Option<DesignCombineBodyNode> {
+    if stream_types
+        .get(u64::from(record_index))
+        .is_some_and(|(type_guid, _)| !type_guid.eq_ignore_ascii_case(BROWSER_NODE_TYPE_GUID))
+    {
+        return None;
+    }
     let [node_at, node_end] = records.offsets(record_index) else {
         return None;
     };
@@ -961,8 +959,7 @@ pub(super) struct ExternalReferenceIdentity {
 pub(super) fn take_external_reference_identity(
     bytes: &[u8],
     cursor: &mut usize,
-) -> Result<Option<ExternalReferenceIdentity>, CodecError> {
-    (|| {
+) -> Option<ExternalReferenceIdentity> {
         if bytes.get(*cursor) != Some(&1) {
             return None;
         }
@@ -1007,7 +1004,7 @@ pub(super) fn take_external_reference_identity(
             _ => return None,
         };
         *cursor = end;
-        Some(Ok(ExternalReferenceIdentity {
+        Some(ExternalReferenceIdentity {
             target,
             target_offset: u64::try_from(target_at).ok()?,
             segment,
@@ -1017,9 +1014,7 @@ pub(super) fn take_external_reference_identity(
             link_name,
             link_name_offset: u64::try_from(link_name_at.checked_add(4)?).ok()?,
             version,
-        }))
-    })()
-    .transpose()
+        })
 }
 
 pub(super) struct ExternalSelectorHead {
@@ -1094,8 +1089,7 @@ pub(super) fn exact_combine_external_body_identity(
     paired_at: usize,
     scope_record_index: u32,
     record_index: u32,
-) -> Result<Option<CombineExternalSelector>, CodecError> {
-    (|| {
+) -> Option<CombineExternalSelector> {
         if bytes.get(
             start + combine_external::ZERO_RUN_14
                 ..start + combine_external::NESTED_REFERENCE_MARKER,
@@ -1114,7 +1108,7 @@ pub(super) fn exact_combine_external_body_identity(
                 record_index,
             )
         {
-            return Some(Ok(CombineExternalSelector::Legacy(
+            return Some(CombineExternalSelector::Legacy(
                 DesignCombineLegacyExternalBodyIdentity {
                     selector_asset_id: head.asset_id.value,
                     selector_asset_id_offset: head.asset_id.offset,
@@ -1129,13 +1123,9 @@ pub(super) fn exact_combine_external_body_identity(
                     tail_values,
                     tail_value_offsets,
                 },
-            )));
+            ));
         }
-        let external = match take_external_reference_identity(bytes, &mut cursor) {
-            Ok(Some(value)) => value,
-            Ok(None) => return None,
-            Err(error) => return Some(Err(error)),
-        };
+        let external = take_external_reference_identity(bytes, &mut cursor)?;
         let tail_at = cursor;
         if View::u32_le_at(bytes, tail_at.checked_add(combine_tail::CONSTANT_NINE)?)? != 9
             || View::u16_le_at(bytes, tail_at.checked_add(combine_tail::CONSTANT_TWO)?)? != 2
@@ -1209,9 +1199,7 @@ pub(super) fn exact_combine_external_body_identity(
             ],
         })
         .ok()
-        .map(|identity| Ok(CombineExternalSelector::Linked(identity)))
-    })()
-    .transpose()
+        .map(CombineExternalSelector::Linked)
 }
 
 type LocatedU64 = (u64, u64);

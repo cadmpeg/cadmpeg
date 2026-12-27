@@ -26,8 +26,7 @@ fn a_record_of_another_registered_type_is_no_body_node() {
             .map(|guid| (u64::from(NODE), (guid, 1)))
             .into_iter()
             .collect::<StreamTypes<'_>>();
-        let _ = &types;
-        browser_node(&bytes, &records, NODE).map(|node| node.body_entity_suffix)
+        browser_node((&bytes, &records, &types), NODE).map(|node| node.body_entity_suffix)
     };
     assert_eq!(entity(Some(BROWSER_NODE_TYPE_GUID)), Some(50));
     assert_eq!(entity(None), Some(50));
