@@ -48,8 +48,8 @@ pub(super) fn project(
     }
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let curves = reads.sketches.curve_entities();
-    let records = cadmpeg_core::decode::unique_index(records.iter().map(|r| (r.id(), r)));
-    let patterns = cadmpeg_core::decode::unique_index(patterns.iter().map(|r| (r.id(), r)));
+    let records = crate::record_identity::records_by_id(records);
+    let patterns = crate::record_identity::records_by_id(patterns);
     let property_records = properties;
     let properties = crate::record_identity::record_index(properties);
     let parameters = crate::design::ParameterIndex::new(parameters, reads.parameters);

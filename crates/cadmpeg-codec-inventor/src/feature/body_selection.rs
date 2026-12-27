@@ -192,10 +192,8 @@ pub(crate) fn body_map(
     else {
         return bodies;
     };
-    let properties = cadmpeg_core::decode::unique_index(
-        properties.iter().map(|wrapper| (wrapper.id(), wrapper)),
-    );
-    let link_ids = cadmpeg_core::decode::unique_index(links.iter().map(|link| (link.id(), link)));
+    let properties = crate::record_identity::records_by_id(properties);
+    let link_ids = crate::record_identity::records_by_id(links);
     let join_ids =
         cadmpeg_core::decode::unique_index(joins.iter().map(|join| (join.wrapper.as_str(), join)));
     let model_bodies =
@@ -245,9 +243,7 @@ impl<'a> ProducerRecords<'a> {
         properties: &'a [PmDcFeatureProperty],
     ) -> Self {
         Self {
-            sources: cadmpeg_core::decode::unique_index(
-                features.iter().map(|source| (source.id(), source)),
-            ),
+            sources: crate::record_identity::records_by_id(features),
             labels: cadmpeg_core::decode::unique_index(labels.iter().map(|label| {
                 (
                     (
@@ -455,12 +451,7 @@ pub(crate) fn name_bodies(
     bodies: &HashMap<String, BodyId>,
     inventory: &FeatureInventory,
 ) {
-    let properties = cadmpeg_core::decode::unique_index(
-        inventory
-            .properties
-            .iter()
-            .map(|property| (property.id(), property)),
-    );
+    let properties = crate::record_identity::records_by_id(&inventory.properties);
     let surface_body = crate::pmdc::type_id_string(super::SURFACE_BODY_TYPE);
     let mut wrappers_of: HashMap<&BodyId, Vec<&super::PmDcFeatureProperty>> = HashMap::new();
     for (key, body) in bodies {

@@ -20,12 +20,7 @@ pub(in crate::feature) fn project(
     operations: &mut Operations,
     inventory: &FeatureInventory,
 ) -> Result<(), CodecError> {
-    let sources = unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|source| (source.id(), source)),
-    );
+    let sources = crate::record_identity::records_by_id(&inventory.features);
     let properties = crate::record_identity::record_index(&inventory.properties);
     for plate in nodes {
         let Some(Operation::AttachedPlate { attachment, .. }) = plate.operation(operations) else {

@@ -323,18 +323,8 @@ pub(crate) fn project(
     {
         return Ok(());
     }
-    let sources = unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|source| (source.id(), source)),
-    );
-    let properties = unique_index(
-        inventory
-            .properties
-            .iter()
-            .map(|property| (property.id(), property)),
-    );
+    let sources = crate::record_identity::records_by_id(&inventory.features);
+    let properties = crate::record_identity::records_by_id(&inventory.properties);
     let by_ordinal = crate::record_identity::record_index(&inventory.properties);
     let input_state = inventory.edge_inputs.input_state.borrow();
     for node in nodes {
@@ -458,18 +448,8 @@ fn join_input_states(
     let Some(closed) = states.and_then(|states| states.chain()) else {
         return Ok(());
     };
-    let sources = unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|source| (source.id(), source)),
-    );
-    let properties = unique_index(
-        inventory
-            .properties
-            .iter()
-            .map(|property| (property.id(), property)),
-    );
+    let sources = crate::record_identity::records_by_id(&inventory.features);
+    let properties = crate::record_identity::records_by_id(&inventory.properties);
     let by_ordinal = crate::record_identity::record_index(&inventory.properties);
     let mut wanted = Vec::new();
     for node in nodes {

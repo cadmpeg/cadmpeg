@@ -173,7 +173,7 @@ impl<'a> Joins<'a> {
     ) -> Self {
         Self {
             links: crate::record_identity::record_index(links),
-            by_id: unique_index(links.iter().map(|link| (link.id(), link))),
+            by_id: crate::record_identity::records_by_id(links),
             all: links,
             members: unique_index(
                 members

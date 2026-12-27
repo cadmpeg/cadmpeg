@@ -2,7 +2,7 @@
 //! What the partial loft and the partial sweep share: the native features of
 //! one kind, their source records, and every slot the record fills.
 
-use cadmpeg_core::decode::{unique_index, DecodeContext};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
@@ -86,12 +86,7 @@ pub(super) fn project<'a, P>(
         parameters,
         reads,
     } = records;
-    let sources = unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|source| (source.id(), source)),
-    );
+    let sources = crate::record_identity::records_by_id(&inventory.features);
     let properties = crate::record_identity::record_index(&inventory.properties);
     let parameters = ParameterIndex::new(parameters, reads);
     for feature in &mut ir.design.features {

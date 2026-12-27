@@ -755,12 +755,7 @@ pub(crate) fn unexplained_losses(
     nodes: super::node::Nodes<'_>,
     refused: impl Fn(&str) -> bool,
 ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let sources = cadmpeg_core::decode::unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|source| (source.id(), source)),
-    );
+    let sources = crate::record_identity::records_by_id(&inventory.features);
     let labels = cadmpeg_core::decode::unique_index(inventory.labels.iter().map(|label| {
         (
             (

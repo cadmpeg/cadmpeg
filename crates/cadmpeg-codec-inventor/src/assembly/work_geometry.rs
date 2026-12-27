@@ -24,8 +24,7 @@ use crate::feature::history::WorkGeometryHolder;
 use crate::feature::node::{Node, NodeKind};
 use crate::feature::{PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcWorkPlane};
 use crate::label::PmDcFeatureLabel;
-use crate::record_identity::history_feature_id;
-use crate::record_identity::RecordIdentity;
+use crate::record_identity::{history_feature_id, record_index, RecordIdentity};
 
 const ORIGIN_EPSILON: f64 = 1e-9;
 
@@ -59,36 +58,9 @@ pub(crate) fn nodes(
             let owner = label.header.owner.record_ordinal()?;
             Some(((label.identity.segment_token.as_str(), owner), label))
         }));
-    let mut planes: HashMap<(&str, u32), &PmDcWorkPlane> = HashMap::new();
-    for plane in &records.work_planes {
-        planes.insert(
-            (
-                plane.identity.segment_token.as_str(),
-                plane.identity.record_ordinal,
-            ),
-            plane,
-        );
-    }
-    let mut axes: HashMap<(&str, u32), &PmDcFeatureProperty> = HashMap::new();
-    for axis in &records.work_axes {
-        axes.insert(
-            (
-                axis.identity.segment_token.as_str(),
-                axis.identity.record_ordinal,
-            ),
-            axis,
-        );
-    }
-    let mut points: HashMap<(&str, u32), &PmDcFeatureProperty> = HashMap::new();
-    for point in &records.work_points {
-        points.insert(
-            (
-                point.identity.segment_token.as_str(),
-                point.identity.record_ordinal,
-            ),
-            point,
-        );
-    }
+    let planes = record_index(&records.work_planes);
+    let axes = record_index(&records.work_axes);
+    let points = record_index(&records.work_points);
     let end_markers: HashSet<(&str, u32)> = records
         .end_markers
         .iter()
@@ -129,11 +101,11 @@ pub(crate) fn nodes(
                 below_end = true;
                 continue;
             }
-            if let Some(plane) = planes.get(&key) {
+            if let Some(Some(plane)) = planes.get(&key) {
                 listed.push(Listed::Plane(plane, below_end));
-            } else if let Some(axis) = axes.get(&key) {
+            } else if let Some(Some(axis)) = axes.get(&key) {
                 listed.push(Listed::Axis(axis, below_end));
-            } else if let Some(point) = points.get(&key) {
+            } else if let Some(Some(point)) = points.get(&key) {
                 listed.push(Listed::Point(point, below_end));
             }
         }

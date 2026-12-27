@@ -3050,12 +3050,7 @@ pub(crate) fn project(
         &mut corner_losses,
         &mut feature_options,
     )?;
-    let source_features = unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|source| (source.id(), source)),
-    );
+    let source_features = crate::record_identity::records_by_id(&inventory.features);
     let walls = projected
         .iter()
         .filter(|item| item.neutral && item.node.is_of(PLATE_CLASS_ID))

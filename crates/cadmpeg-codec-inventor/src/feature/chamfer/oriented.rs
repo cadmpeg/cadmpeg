@@ -135,12 +135,7 @@ pub(crate) fn project<'a>(
     if inventory.edge_inputs.historical.is_empty() || inventory.edge_inputs.faces.is_empty() {
         return Ok(());
     }
-    let sources = unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|source| (source.id(), source)),
-    );
+    let sources = crate::record_identity::records_by_id(&inventory.features);
     for node in nodes {
         let (Some(Some(source)), Some(operation)) = (
             sources.get(&node.record).copied(),

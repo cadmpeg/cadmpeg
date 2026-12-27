@@ -595,7 +595,7 @@ pub(in crate::feature) fn reject_unresolved_inputs(
     refusals: &mut Refusals,
 ) -> Result<usize, CodecError> {
     let sources = source_index(inventory);
-    let properties = property_index(inventory);
+    let properties = crate::record_identity::record_index(&inventory.properties);
     let generators = generator_index(inventory);
     let producers: HashMap<_, _> = projected
         .iter()
@@ -659,7 +659,7 @@ fn historical_producers(
     plate: &Node,
     inventory: &FeatureInventory,
     sources: &HashMap<String, &PmDcFeature>,
-    properties: &HashMap<(&str, u32), &PmDcFeatureProperty>,
+    properties: &HashMap<(&str, u32), Option<&PmDcFeatureProperty>>,
     by_source: &HashMap<(&str, u32), Option<&crate::record_identity::RecordIdentity>>,
 ) -> Result<Option<Vec<FeatureId>>, CodecError> {
     let Some(&source) = sources.get(&plate.record) else {
@@ -667,9 +667,7 @@ fn historical_producers(
     };
     let token = source.identity.segment_token.as_str();
     let Some(selected) = operands::selection_sources(source, |reference| {
-        properties
-            .get(&(token, reference.record_ordinal()?))
-            .copied()
+        *properties.get(&(token, reference.record_ordinal()?))?
     }) else {
         return Ok(None);
     };
@@ -777,20 +775,6 @@ fn source_index(inventory: &FeatureInventory) -> HashMap<String, &PmDcFeature> {
         .iter()
         .rev()
         .map(|f| (f.id().clone(), f))
-        .collect()
-}
-
-fn property_index(inventory: &FeatureInventory) -> HashMap<(&str, u32), &PmDcFeatureProperty> {
-    inventory
-        .properties
-        .iter()
-        .rev()
-        .map(|p| {
-            (
-                (p.identity.segment_token.as_str(), p.identity.record_ordinal),
-                p,
-            )
-        })
         .collect()
 }
 

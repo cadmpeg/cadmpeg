@@ -384,7 +384,7 @@ struct LoopRegion {
 #[derive(Default)]
 pub(super) struct ProfileIndex<'a> {
     bodies: HashMap<(&'a str, u32), Option<&'a ProfileBody>>,
-    kernel_links: HashMap<(&'a str, u32), &'a PmDcKernelEntityLink>,
+    kernel_links: HashMap<(&'a str, u32), Option<&'a PmDcKernelEntityLink>>,
     curves: HashMap<(&'a str, u32, i64), Option<String>>,
     selected_curves: HashMap<(&'a str, u32), Option<(u32, String)>>,
     by_id: HashMap<&'a str, &'a ReadEntity>,
@@ -409,18 +409,7 @@ impl<'a> ProfileIndex<'a> {
                 body,
             );
         }
-        let raw = raw_entities
-            .iter()
-            .map(|entity| {
-                (
-                    (
-                        entity.identity.segment_token.as_str(),
-                        entity.identity.record_ordinal,
-                    ),
-                    entity,
-                )
-            })
-            .collect::<HashMap<_, _>>();
+        let raw = crate::record_identity::record_index(raw_entities);
         let mut curves = HashMap::new();
         let mut name = |key, id: Option<String>| {
             if let Some(id) = id {
@@ -434,9 +423,9 @@ impl<'a> ProfileIndex<'a> {
                 .owner
                 .index()
                 .checked_sub(1)
-                .and_then(|ordinal| raw.get(&(token, ordinal)))?;
+                .and_then(|ordinal| *raw.get(&(token, ordinal))?)?;
             let sketch = entity.sketch.index().checked_sub(1)?;
-            Some((token, sketch, *entity, i64::from(link.associative_id)))
+            Some((token, sketch, entity, i64::from(link.associative_id)))
         };
         let mut selected_curves = HashMap::new();
         for link in entity_style_links {
@@ -577,18 +566,7 @@ impl<'a> ProfileIndex<'a> {
             bodies: body_index,
             incomplete_sketches,
             non_curves,
-            kernel_links: kernel_links
-                .iter()
-                .map(|link| {
-                    (
-                        (
-                            link.identity.segment_token.as_str(),
-                            link.identity.record_ordinal,
-                        ),
-                        link,
-                    )
-                })
-                .collect(),
+            kernel_links: crate::record_identity::record_index(kernel_links),
             curves,
             selected_curves,
             by_id: entities
@@ -712,7 +690,7 @@ impl<'a> ProfileIndex<'a> {
         let mut rings = Vec::new();
         let mut ring_marks = Vec::new();
         for (position, ordinal) in links.iter().enumerate() {
-            let link = self.kernel_links.get(&(token, *ordinal))?;
+            let link = (*self.kernel_links.get(&(token, *ordinal))?)?;
             let body = self
                 .bodies
                 .get(&(token, link.body.index().checked_sub(1)?))
@@ -756,7 +734,7 @@ impl<'a> ProfileIndex<'a> {
         let [ordinal] = links else {
             return None;
         };
-        let link = self.kernel_links.get(&(token, *ordinal))?;
+        let link = (*self.kernel_links.get(&(token, *ordinal))?)?;
         let body = self
             .bodies
             .get(&(token, link.body.record_ordinal()?))?

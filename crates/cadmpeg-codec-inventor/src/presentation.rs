@@ -347,17 +347,7 @@ fn project_face_bindings(
             .or_default()
             .push(face);
     }
-    let mut collections = std::collections::HashMap::new();
-    for collection in &inventory.graphics_style_collections {
-        cadmpeg_core::decode::insert_unique(
-            &mut collections,
-            (
-                collection.identity.segment_token.as_str(),
-                collection.identity.record_ordinal,
-            ),
-            collection,
-        );
-    }
+    let collections = crate::record_identity::record_index(&inventory.graphics_style_collections);
     let mut styles = std::collections::HashMap::new();
     for style in &inventory.graphics_primary_color_styles {
         styles

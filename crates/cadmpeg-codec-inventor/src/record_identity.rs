@@ -107,6 +107,13 @@ pub(crate) fn record_index<T>(records: &[Located<T>]) -> HashMap<(&str, u32), Op
     }))
 }
 
+/// The records by identity; `None` where two records share one.
+pub(crate) fn records_by_id<T: RecordPayload>(
+    records: &[Located<T>],
+) -> HashMap<String, Option<&Located<T>>> {
+    unique_index(records.iter().map(|record| (record.id(), record)))
+}
+
 pub(crate) fn push_record<T>(
     ctx: &DecodeContext<'_>,
     records: &mut Vec<Located<T>>,

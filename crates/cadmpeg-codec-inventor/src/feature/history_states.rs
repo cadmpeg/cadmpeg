@@ -548,34 +548,14 @@ fn target_wrapper<'a>(
 }
 
 pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistoryState> {
-    let features = inputs
-        .features
-        .iter()
-        .map(|feature| (feature.id(), feature))
-        .collect::<HashMap<_, _>>();
-    let links = inputs
-        .kernel_links
-        .iter()
-        .map(|link| (link.id(), link))
-        .collect::<HashMap<_, _>>();
+    let features = crate::record_identity::records_by_id(inputs.features);
+    let links = crate::record_identity::records_by_id(inputs.kernel_links);
     let wrappers = inputs
         .wrapper_links
         .iter()
         .map(|join| (join.wrapper.as_str(), join))
         .collect::<HashMap<_, _>>();
-    let properties = inputs
-        .properties
-        .iter()
-        .map(|property| {
-            (
-                (
-                    property.identity.segment_token.as_str(),
-                    property.identity.record_ordinal,
-                ),
-                property,
-            )
-        })
-        .collect::<HashMap<_, _>>();
+    let properties = crate::record_identity::record_index(inputs.properties);
     let results = cadmpeg_core::decode::unique_index(
         inputs
             .results
@@ -596,7 +576,7 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
         for wrapper in results.iter().flat_map(|result| result.bodies.iter()) {
             match wrappers
                 .get(wrapper.as_str())
-                .and_then(|join| links.get(join.link.as_str()))
+                .and_then(|join| *links.get(join.link.as_str())?)
                 .map(|link| i64::from(link.entity_id))
             {
                 Some(key) => {
@@ -618,7 +598,7 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
     let mut records = Vec::new();
     for node in inputs.nodes.nodes {
         let native = node.record.as_str();
-        let Some(feature) = features.get(native) else {
+        let Some(Some(feature)) = features.get(native) else {
             continue;
         };
         let kind = node_kind(node, inputs.nodes.operations);
@@ -630,9 +610,7 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
             _ if creates_body(&kind) => (
                 Check::Base,
                 super::base::wrappers(feature, class_of(&kind), |ordinal| {
-                    properties
-                        .get(&(feature.identity.segment_token.as_str(), ordinal))
-                        .copied()
+                    *properties.get(&(feature.identity.segment_token.as_str(), ordinal))?
                 })
                 .map(|(_, output)| output.id()),
             ),
@@ -651,7 +629,7 @@ pub(crate) fn join(index: &StateIndex, inputs: &Inputs<'_>) -> Vec<FeatureHistor
             .and_then(|wrapper| wrappers.get(wrapper))
             .map(|join| join.link.as_str());
         let key = link
-            .and_then(|id| links.get(id))
+            .and_then(|id| *links.get(id)?)
             .map(|link| i64::from(link.entity_id));
         let stated = if check == Check::None {
             stated_keys.get(&node.id).copied()

@@ -29,7 +29,9 @@ use crate::pmdc::{
     PmDcReference, PmDcReferenceList,
 };
 use crate::reader::Cursor;
-use crate::record_identity::{push_identity, push_record, Located, RecordPayload};
+use crate::record_identity::{
+    push_identity, push_record, record_index, records_by_id, Located, RecordPayload,
+};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 use crate::rse::{RseInventory, SegmentKind};
 use crate::units::MM_PER_CM;
@@ -1732,16 +1734,16 @@ pub(crate) fn project(
     inventory: &SketchInventory,
     parameters: &[crate::design::ReadParameter],
 ) -> Result<SketchProjection, CodecError> {
-    let raw_sketches = crate::record_identity::record_index(&inventory.sketches);
-    let raw_entities = crate::record_identity::record_index(&inventory.entities);
-    let transforms = crate::record_identity::record_index(&inventory.transforms);
-    let directions = crate::record_identity::record_index(&inventory.directions);
-    let raw_constraints = crate::record_identity::record_index(&inventory.constraints);
+    let raw_sketches = record_index(&inventory.sketches);
+    let raw_entities = record_index(&inventory.entities);
+    let transforms = record_index(&inventory.transforms);
+    let directions = record_index(&inventory.directions);
+    let raw_constraints = record_index(&inventory.constraints);
     let projection_links = unique_index(inventory.projection_links.iter().filter_map(|record| {
         let ordinal = record.curve.index().checked_sub(1)?;
         Some(((record.identity.segment_token.as_str(), ordinal), record))
     }));
-    let edge_items = crate::record_identity::record_index(&inventory.edge_items);
+    let edge_items = record_index(&inventory.edge_items);
     let selector_sources = unique_index(inventory.selector_sources.iter().map(|record| {
         (
             (record.identity.segment_token.as_str(), record.source_index),
@@ -1833,7 +1835,7 @@ pub(crate) fn project(
         })
         .filter(|key| !polygons.line_relations.contains(key))
         .collect::<HashSet<_>>();
-    let block_definitions = crate::record_identity::record_index(&inventory.block_definitions);
+    let block_definitions = record_index(&inventory.block_definitions);
     let circle_parameter_keys = circle_parameter::admitted_keys(inventory);
     let text_keys = inventory
         .text_members
@@ -2266,17 +2268,14 @@ pub(crate) fn project(
         &stated_blocks,
         |key| projected_constraint_keys.contains(&key),
     );
-    let mut raw_sketch_by_native = HashMap::new();
-    for sketch in &inventory.sketches {
-        raw_sketch_by_native.insert(sketch.id(), sketch);
-    }
+    let raw_sketch_by_native = records_by_id(&inventory.sketches);
     let previous_sketch_count = read_sketches.len();
     let mut partial_sketches = Vec::new();
     read_sketches.retain(|read| {
         let Some(raw) = read
             .native_ref
             .as_deref()
-            .and_then(|native| raw_sketch_by_native.get(native).copied())
+            .and_then(|native| *raw_sketch_by_native.get(native)?)
         else {
             return false;
         };
@@ -2344,10 +2343,7 @@ pub(crate) fn project(
             .flatten()
             .filter(|curve| closed_sketch_ids.contains(&curve.sketch)),
     );
-    let mut raw_constraint_by_native = HashMap::new();
-    for constraint in &inventory.constraints {
-        raw_constraint_by_native.insert(constraint.id(), constraint);
-    }
+    let raw_constraint_by_native = records_by_id(&inventory.constraints);
     let mut members_by_id = HashMap::new();
     for (sketch, ordinals) in inventory.sketches.iter().zip(&members) {
         if let Some(id) = sketch_id(&sketch.identity) {
@@ -2367,6 +2363,7 @@ pub(crate) fn project(
         let Some(raw_constraint) = raw_constraint_by_native
             .get(constraint.native_ref.as_str())
             .copied()
+            .flatten()
         else {
             return false;
         };
@@ -2382,7 +2379,7 @@ pub(crate) fn project(
     let closed_sketch_keys = read_sketches
         .iter()
         .filter_map(|sketch| {
-            let raw = raw_sketch_by_native.get(sketch.native_ref.as_deref()?)?;
+            let raw = (*raw_sketch_by_native.get(sketch.native_ref.as_deref()?)?)?;
             Some((
                 raw.identity.segment_token.as_str(),
                 raw.identity.record_ordinal,
@@ -2491,11 +2488,7 @@ pub(crate) fn project(
         .iter()
         .filter(|entity| closed_sketch_ids.contains(&entity.sketch) && entity.construction_unread())
         .count();
-    let raw_by_id = inventory
-        .entities
-        .iter()
-        .map(|record| (record.id(), record))
-        .collect::<HashMap<_, _>>();
+    let raw_by_id = records_by_id(&inventory.entities);
     let read_by_id = read_entities
         .iter()
         .map(|entity| (&entity.id, entity))
@@ -2686,11 +2679,7 @@ pub(crate) fn exclude_face_placed(
             .iter()
             .filter_map(|entity| entity.native_ref.as_deref().map(|native| (native, entity)))
             .collect::<HashMap<_, _>>();
-        let raw_constraint_by_native = inventory
-            .constraints
-            .iter()
-            .map(|constraint| (constraint.id(), constraint))
-            .collect::<HashMap<_, _>>();
+        let raw_constraint_by_native = records_by_id(&inventory.constraints);
         reads
             .constraints
             .iter()
@@ -2700,7 +2689,7 @@ pub(crate) fn exclude_face_placed(
                     .design
                     .native_ref
                     .as_ref()
-                    .and_then(|native| raw_constraint_by_native.get(native.as_str()).copied())
+                    .and_then(|native| *raw_constraint_by_native.get(native.as_str())?)
                     .is_some_and(|raw| spline_point_misses_curve(raw, &entity_by_native))
             })
             .count()
@@ -3075,7 +3064,7 @@ pub(crate) fn constraint_maps_supported(constraint: &PmDcSketchConstraint) -> bo
 
 fn count_off_curve_spline_points(
     relations: &[read::PendingConstraint],
-    raw_by_native: &HashMap<String, &PmDcSketchConstraint>,
+    raw_by_native: &HashMap<String, Option<&PmDcSketchConstraint>>,
     entities: &[read::ReadEntity],
 ) -> Result<usize, CodecError> {
     let by_native = entities
@@ -3084,7 +3073,7 @@ fn count_off_curve_spline_points(
         .collect::<HashMap<_, _>>();
     let mut count = 0usize;
     for relation in relations {
-        let Some(raw) = raw_by_native.get(relation.native_ref.as_str()).copied() else {
+        let Some(Some(raw)) = raw_by_native.get(relation.native_ref.as_str()) else {
             continue;
         };
         if !spline_point_misses_curve(raw, &by_native) {
@@ -3894,7 +3883,7 @@ fn names_stored_center(
     binding: &read::CenterBinding,
     sketch: &cadmpeg_ir::design::ids::SketchId,
     read_by_id: &HashMap<&cadmpeg_ir::design::ids::SketchEntityId, &read::ReadEntity>,
-    raw_by_id: &HashMap<String, &PmDcSketchEntity>,
+    raw_by_id: &HashMap<String, Option<&PmDcSketchEntity>>,
     raw_entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
 ) -> bool {
     let (Some(curve), Some(point)) = (
@@ -3909,7 +3898,7 @@ fn names_stored_center(
     let stored = curve
         .native_ref
         .as_deref()
-        .and_then(|native| raw_by_id.get(native))
+        .and_then(|native| *raw_by_id.get(native)?)
         .and_then(|raw| stored_center_ref(raw, raw_entities));
     stored.is_some() && stored.as_deref() == point.native_ref.as_deref()
 }
@@ -5109,7 +5098,7 @@ pub(crate) mod tests {
     #[test]
     fn a_mirrored_block_placement_reverses_a_placed_arc() {
         let inventory = half_disc_inventory();
-        let entities = crate::record_identity::record_index(&inventory.entities);
+        let entities = record_index(&inventory.entities);
         let arc = &inventory.entities[4];
         let mirror = [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]].map(|row| row.map(real));
         let placement = block_placement(&mirror).expect("rigid placement");

@@ -306,12 +306,7 @@ pub(super) fn feature_reliefs(
             .iter()
             .map(|style| (style.identity.segment_token.as_str(), style)),
     );
-    let sources = unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|source| (source.id(), source)),
-    );
+    let sources = crate::record_identity::records_by_id(&inventory.features);
     let properties = crate::record_identity::record_index(&inventory.properties);
     let index = ParameterIndex::new(parameters, read);
     for feature in &mut ir.design.features {

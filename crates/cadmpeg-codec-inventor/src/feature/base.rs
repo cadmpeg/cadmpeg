@@ -484,12 +484,7 @@ pub(crate) fn project(
         return Ok(Projection::default());
     };
     let properties = crate::record_identity::record_index(&inventory.properties);
-    let raw = unique_index(
-        inventory
-            .features
-            .iter()
-            .map(|feature| (feature.id(), feature)),
-    );
+    let raw = crate::record_identity::records_by_id(&inventory.features);
     let labels = unique_index(inventory.labels.iter().map(|label| {
         (
             (
