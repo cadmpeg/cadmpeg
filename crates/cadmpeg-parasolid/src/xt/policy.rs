@@ -10,7 +10,10 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
 use cadmpeg_ir::Exactness;
 
-use super::identity::{XtAnnotationSite, XtIdScope, XtIdentityKind, XtProfiles, XtScopeRole};
+use super::identity::{
+    ParasolidAnnotationProfile, XtAnnotationProfile, XtAnnotationSite, XtIdScope, XtIdentityKind,
+    XtProfiles, XtScopeRole,
+};
 use crate::xmt::NonNullXmt;
 
 /// One site the generic projection mints or annotates.
@@ -360,7 +363,7 @@ impl EmittedProjectionHost for ParasolidProjectionPolicy<'_> {
             | XtProjectionSite::Coedge
             | XtProjectionSite::Edge => site
                 .annotation_site()
-                .map(|ann| self.profiles.annotation.label(ann)),
+                .map(|ann| ParasolidAnnotationProfile.label(ann)),
             XtProjectionSite::Point => Some("POINT"),
             _ => None,
         }
