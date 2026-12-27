@@ -1070,9 +1070,10 @@ impl Change {
     }
 
     /// Whether a picked region can hold the point of `over`. Where nothing
-    /// changes under an unread face, the nearest read face on each side of
-    /// `reach` must have air towards it for a Cut, or material for a Join, and
-    /// no unread face can meet the line between the two.
+    /// changes under an unread face, `reach` must hold air for a Cut, or
+    /// material for a Join. The nearest read face on one side shows this when
+    /// no unread face can meet the line from it to the far end of `reach`, and
+    /// the two sides must not disagree. Beyond the last face is air.
     fn fits_picked(&self, over: &Over, reach: Span, tolerance: f64) -> bool {
         let Over::Beside(Beside { read, unread }) = over else {
             return true;
@@ -1081,22 +1082,31 @@ impl Change {
         let is_under = |height: f64| height <= low + tolerance;
         let is_above = |height: f64| height >= high - tolerance;
         let sure = || read.iter().filter(|face| face.is_sure);
+        if !sure().all(|face| is_under(face.height) || is_above(face.height)) {
+            return false;
+        }
         let under = sure()
             .filter(|face| is_under(face.height))
             .max_by(|a, b| a.height.total_cmp(&b.height));
         let above = sure()
             .filter(|face| is_above(face.height))
             .min_by(|a, b| a.height.total_cmp(&b.height));
-        let (Some(under), Some(above)) = (under, above) else {
-            return false;
-        };
-        let between = [under.height, above.height];
-        sure().all(|face| is_under(face.height) || is_above(face.height))
-            && under.up == Some(!self.adds)
-            && above.up == Some(self.adds)
-            && unread
+        let shows = |face: Option<&Held>, span: Span, up: bool| {
+            let is_seen = unread
                 .iter()
-                .all(|heights| is_clear(*heights, between, tolerance))
+                .all(|heights| is_clear(*heights, span, tolerance));
+            let fits = face.map_or(Some(!self.adds), |face| {
+                face.up.map(|points_up| points_up == up)
+            });
+            fits.filter(|_| is_seen)
+        };
+        let from = under.map_or(f64::NEG_INFINITY, |face| face.height);
+        let to = above.map_or(f64::INFINITY, |face| face.height);
+        let sides = [
+            shows(under, [from, high], !self.adds),
+            shows(above, [low, to], self.adds),
+        ];
+        sides.contains(&Some(true)) && !sides.contains(&Some(false))
     }
 }
 
