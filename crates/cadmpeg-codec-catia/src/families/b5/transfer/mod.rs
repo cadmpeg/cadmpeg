@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::families::FamilyEntityAdmission;
+use crate::admission::FamilyEntityAdmission;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::eval::arc_chart::{ArcChart, CoordinateArcs};
 use cadmpeg_ir::geometry::nurbs::arc::RationalArc;
@@ -288,7 +288,7 @@ pub(in crate::families) fn transfer_groups(
         graph.chart_senses.clone_from(&group.chart_senses);
         graph.complete = group.complete && graph.faces.len() == group.faces.len() && graph.closes();
         let plan = if graph.complete {
-            build_plan(admission.ctx, graph, payload, refusal)?
+            build_plan(admission.context(), graph, payload, refusal)?
         } else {
             None
         };
@@ -355,7 +355,7 @@ pub(in crate::families) fn transfer(
     if !graph.complete {
         return Ok(false);
     }
-    let Some(plan) = build_plan(admission.ctx, graph, payload, refusal)? else {
+    let Some(plan) = build_plan(admission.context(), graph, payload, refusal)? else {
         return Ok(false);
     };
     emit(ir, annotations, graph, plan, payload, refusal, admission)

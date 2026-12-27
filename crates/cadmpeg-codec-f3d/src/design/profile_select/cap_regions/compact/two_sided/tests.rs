@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::test_support::extrusion::distance;
 use cadmpeg_f3d_native::history_records::{AsmDeltaState, AsmEntityVersion, AsmHistoricalTopology};
@@ -165,7 +166,7 @@ fn select_along(
             (2, 1),
             travel,
         );
-        assert!(work.assumed_flags().into_iter().all(|flag| !flag));
+        assert_eq!(work.assumed(), ProfileNotes::NONE);
         result
     })
     .unwrap()

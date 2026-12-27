@@ -30,7 +30,7 @@ use cadmpeg_ir::design::evaluation::{
     BaseChain, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::ids::EvaluationId;
-use cadmpeg_ir::design::names::{GenerationRole, NameEntry, NameKind, TopoName};
+use cadmpeg_ir::design::names::{NameEntry, TopoName};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, IdentityKey, ProductDefinitionId};
@@ -598,14 +598,8 @@ pub(crate) fn decode_evaluations(
                             next_names.insert(
                                 EntityRef::Body(id),
                                 NameEntry {
-                                    name: Some(TopoName::Generated {
-                                        kind: NameKind::Body,
-                                        feature: maker_id,
-                                        role: Some(GenerationRole::Body),
-                                        generator: None,
-                                        index: Some(*index),
-                                    }),
-                                    native: None,
+                                    name: Some(TopoName::made_body(maker_id, Some(*index))),
+                                    ..NameEntry::new()
                                 },
                             );
                             *index += 1;
@@ -631,13 +625,13 @@ pub(crate) fn decode_evaluations(
         annotations.append(built)?;
         tally.merge(step_tally);
         evaluations.push(Evaluation {
-            id: eval_id,
-            scope: root.clone(),
-            configuration: None,
-            of: Evaluated::State(position),
-            status: EvaluationStatus::Current,
             content: Some(StateContent { base, delta }),
-            native_ref: None,
+            ..Evaluation::new(
+                eval_id,
+                root.clone(),
+                Evaluated::State(position),
+                EvaluationStatus::Current,
+            )
         });
         prev_bodies = next_bodies;
         prev_owners = next_owners;
@@ -720,13 +714,9 @@ fn mesh_body(
     });
     tessellations.push(tessellation);
     Ok(Body {
-        id,
-        kind: BodyKind::General,
-        transform: None,
         name: body.name.clone(),
         color: read.color.and_then(|[r, g, b]| Color::new(r, g, b, 1.0)),
-        visible: None,
-        unstated: None,
+        ..Body::new(id, BodyKind::General)
     })
 }
 

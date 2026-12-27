@@ -11,6 +11,7 @@ use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::Face;
 
 use crate::loss::IgesLossCode;
+use crate::test_support::test_procedural_surfaces::line_revolution_trimmed_across_file;
 use crate::test_support::test_procedural_surfaces::trimmed_procedural_line_surface_of_revolution_file;
 use crate::test_support::test_procedural_surfaces::trimmed_procedural_line_surface_of_revolution_file_with_global;
 use crate::test_support::test_surface_fixtures::bounded_plane_file;
@@ -252,11 +253,30 @@ fn decode_maps_a_line_generatrix_pcurve_to_the_neutral_distance_parameter() {
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
+const INCH_GLOBAL: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,64,38,6,308,15,0H,1.0,1,4HINCH,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;";
+
+#[test]
+fn decode_keeps_a_pcurve_on_the_end_of_a_line_generatrix_on_its_surface() {
+    let refused: Vec<_> = (0..64)
+        .map(|step| -7.0 - 0.1 * f64::from(step))
+        .filter(|end| {
+            let profile_end = [-108.981_294_9, 11.762_109_22, *end];
+            let result = decode(line_revolution_trimmed_across_file(
+                INCH_GLOBAL,
+                profile_end,
+                1.0,
+            ));
+            result.ir().geometry.faces.is_empty()
+        })
+        .collect();
+
+    assert_eq!(refused, [0.0; 0], "the pcurve left the generatrix");
+}
+
 #[test]
 fn decode_unscales_procedural_pcurve_coordinates_before_neutral_mapping() {
-    let result = decode(trimmed_procedural_line_surface_of_revolution_file_with_global(
-                b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,64,38,6,308,15,0H,1.0,1,4HINCH,1,1.0,15H20260714.000000,0.001,1000.0,6Hauthor,3Horg,11,0,0H,0H;",
-            ));
+    let result =
+        decode(trimmed_procedural_line_surface_of_revolution_file_with_global(INCH_GLOBAL));
 
     let face = result
         .ir()

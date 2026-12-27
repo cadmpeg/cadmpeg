@@ -56,33 +56,21 @@ impl DecodeContext<'_> {
             self.scan_unbound_unit_warning(source_order, "detail");
             return Ok(());
         };
-        let detail = match crate::detail::decode(
+        let decoded = crate::detail::decode(
             self.scan.data,
             object.class_data_range.clone(),
             self.archive(),
             scale,
-        ) {
-            Ok(detail) => detail,
-            Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(source_order, format_args!("detail retained: {error}"));
-                return Ok(());
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("detail failed: {error}"),
-                );
-                return Ok(());
-            }
+        );
+        let Some(detail) = self.decoded_payload(source_order, "detail", decoded)? else {
+            return Ok(());
         };
         let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(());
         };
         let association = self.source_association(identity)?;
         let session = self.expand.ctx();
-        let boundary = crate::curves::DecodedCurve::leaf(
+        let boundary = crate::decoded_curve::DecodedCurve::leaf(
             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(detail.boundary.clone())),
             Diagnostics::new(),
         );
@@ -459,7 +447,7 @@ impl DecodeContext<'_> {
                         ctx,
                         candidate,
                         annotations,
-                        crate::curves::DecodedCurve::leaf(
+                        crate::decoded_curve::DecodedCurve::leaf(
                             CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(stroke)),
                             Diagnostics::new(),
                         ),

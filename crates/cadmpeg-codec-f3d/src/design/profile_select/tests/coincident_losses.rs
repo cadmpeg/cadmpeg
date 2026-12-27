@@ -8,6 +8,7 @@ use super::super::{
 };
 use super::{group, loop_selection};
 use crate::design::decode::operands::sketch_profiles::parse_sketch_profile;
+use crate::design::geometry::profile_notes::ProfileNotes;
 use crate::design::profiles::PlanarProfileRef;
 use crate::design::revolutions::Revolution;
 use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
@@ -155,7 +156,7 @@ fn each_loft_that_reads_a_coincident_edge_has_one_loss_with_its_id() {
         .each_ref()
         .map(|scope| neutral_feature_id(scope).to_string());
     assert_eq!(named, features);
-    assert!(!work.assumed_flags().contains(&true));
+    assert_eq!(work.assumed(), ProfileNotes::NONE);
 }
 
 #[test]
@@ -265,10 +266,10 @@ fn assert_direction_losses(
     let work = ProfileGeometryWork::new();
     let bound = bind(&work);
     assert!(bound.losses.is_empty(), "{:?}", bound.losses);
-    assert!(!work.assumed_flags().contains(&true));
+    assert_eq!(work.assumed(), ProfileNotes::NONE);
 
     let work = ProfileGeometryWork::new();
-    work.note_coincident_direction_assumed();
+    work.note(ProfileNotes::COINCIDENT);
     let bound = bind(&work);
     let [loss] = bound.losses.as_slice() else {
         panic!("expected one loss, got {:?}", bound.losses);
@@ -284,7 +285,7 @@ fn assert_direction_losses(
         "{}",
         loss.message
     );
-    assert!(!work.assumed_flags().contains(&true));
+    assert_eq!(work.assumed(), ProfileNotes::NONE);
 }
 
 /// Bind the profile group 9 of the Revolve scope 8, whose Sketch has

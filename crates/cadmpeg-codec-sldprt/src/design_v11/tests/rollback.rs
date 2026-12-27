@@ -6,20 +6,12 @@ use crate::test_support::design;
 
 fn marked_feature(name: &str, suppressed: bool) -> cadmpeg_ir::design::feature::Feature {
     cadmpeg_ir::design::feature::Feature {
-        unstated: None,
-        id: crate::history::project::neutral_feature_id(name).unwrap(),
         name: Some(name.to_owned()),
         suppressed: Some(Dimension::Literal(suppressed)),
-        definition: cadmpeg_ir::design::feature::FeatureDefinition {
-            operation: super::super::operation::origin(),
-            assembly: None,
-            refine: None,
-            fuzzy_tolerance: None,
-        },
-        placement: None,
-        component: None,
-        driven_by: None,
-        native_ref: None,
+        ..cadmpeg_ir::design::feature::Feature::new(
+            crate::history::project::neutral_feature_id(name).unwrap(),
+            cadmpeg_ir::design::feature::FeatureDefinition::new(super::super::operation::origin()),
+        )
     }
 }
 

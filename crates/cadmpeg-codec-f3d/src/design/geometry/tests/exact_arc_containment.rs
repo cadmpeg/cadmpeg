@@ -84,17 +84,13 @@ fn region_at(
     point: Point2,
 ) -> Option<SketchProfileRegion> {
     let work = local_profile_work();
-    let region = crate::test_support::with_decode_context(|decode_ctx| {
-        region_containing_points(
-            sketch,
-            entities,
-            &[Point3::new(point.u, point.v, 0.0)],
-            EPS_EXACT_ARC_REGION,
-            &work,
-            decode_ctx,
-        )
-    })
-    .unwrap();
+    let region = region_containing_points(
+        sketch,
+        entities,
+        &[Point3::new(point.u, point.v, 0.0)],
+        EPS_EXACT_ARC_REGION,
+        &work,
+    );
     work.finish_selection();
     let losses = work.losses();
     assert!(losses.is_empty(), "unexpected losses {losses:?}");

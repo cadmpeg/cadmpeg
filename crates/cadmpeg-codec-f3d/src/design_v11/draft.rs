@@ -130,13 +130,13 @@ pub(super) fn draft(
             faces: Some(faces),
             fixed,
             angle,
+            ..DraftSet::new()
         }],
         pull: Some(pull),
         neutral,
         parting,
-        steps: None,
         native_options,
-        source_settings: NativeOptions::new(),
+        ..Draft::new()
     }))
 }
 

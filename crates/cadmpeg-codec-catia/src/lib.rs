@@ -33,6 +33,7 @@
 //! Format semantics live in
 //! [`docs/formats/catia.md`](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md).
 
+mod admission;
 mod analytic;
 mod appearance;
 mod appearance_binding;
@@ -42,6 +43,7 @@ mod catalog;
 mod cavity_shells;
 mod checked;
 mod classes;
+mod closed_shell;
 mod compact_mesh;
 mod container;
 mod coverage;
@@ -140,7 +142,7 @@ impl CodecBackend for CatiaCodec {
         ctx: &DecodeContext<'_>,
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
-        let scan = container::scan_bytes(ctx, root.window())?;
+        let scan = crate::families::scan::FamilyScan::read(ctx, root.window())?;
         summary::summarize(ctx, &scan)
     }
 

@@ -28,6 +28,17 @@ pub(crate) fn distance_at_most<P: Into<[f64; 3]>>(left: P, right: P, limit: f64)
         && distance(left, right) <= limit
 }
 
+/// Whether a stored active range is increasing and inside the knots of its curve.
+pub(crate) fn range_in_knots(range: [f64; 2], knots: [f64; 2]) -> bool {
+    const ENDPOINT_RELATIVE: f64 = 1.0e-9;
+    let tolerance = ENDPOINT_RELATIVE * (1.0 + knots[0].abs().max(knots[1].abs()));
+    tolerance.is_finite()
+        && knots[0] < knots[1]
+        && range[0] < range[1]
+        && range[0] >= knots[0] - tolerance
+        && range[1] <= knots[1] + tolerance
+}
+
 pub(crate) fn degrees_to_radians(degrees: f64) -> f64 {
     degrees * std::f64::consts::PI / 180.0
 }

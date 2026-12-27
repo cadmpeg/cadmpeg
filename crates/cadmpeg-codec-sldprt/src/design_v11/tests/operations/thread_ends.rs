@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! What a modeled thread ends at.
 
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::names::TopoName;
 use cadmpeg_ir::design::ops::dressup::ThreadLength;
 
@@ -39,7 +40,7 @@ fn a_modeled_thread_ends_at_the_edge_that_its_reference_names() {
             face: None,
         };
         let mut exact = crate::resolved_features::profiles::ExactProfiles::default();
-        exact.insert_threads(&native.feature_input_lanes[0].id, vec![thread]);
+        walk_of(&mut exact, &native.feature_input_lanes[0].id).threads = vec![thread];
         let mut objects = super::objects(&native.feature_histories, &native.feature_input_lanes);
         objects.witnessed.exact_profiles = &exact;
         let (timeline, _, typed) = super::typed_timeline_with(&ir, &native, None, objects);

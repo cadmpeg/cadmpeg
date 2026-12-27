@@ -72,16 +72,12 @@ impl Affine2D {
 
     pub(super) fn point_mm(self, px_in: f64, py_in: f64) -> Option<[f64; 2]> {
         let p = self.transform.apply_point(Point2::new(px_in, py_in));
-        let px = p.u * MILLIMETRES_PER_METRE;
-        let py = p.v * MILLIMETRES_PER_METRE;
-        (px.is_finite() && py.is_finite()).then_some([px, py])
+        millimetres([p.u, p.v])
     }
 
     pub(super) fn vector_mm(self, dx_in: f64, dy_in: f64) -> Option<[f64; 2]> {
         let v = self.transform.apply_vector(Point2::new(dx_in, dy_in));
-        let vx = v.u * MILLIMETRES_PER_METRE;
-        let vy = v.v * MILLIMETRES_PER_METRE;
-        (vx.is_finite() && vy.is_finite()).then_some([vx, vy])
+        millimetres([v.u, v.v])
     }
 
     pub(super) fn linear_only(self) -> Option<Self> {
@@ -91,9 +87,7 @@ impl Affine2D {
 
     pub(super) fn translation_mm(self) -> Option<[f64; 2]> {
         let [[_, _, tx], [_, _, ty]] = self.transform.affine_rows();
-        let px = tx * MILLIMETRES_PER_METRE;
-        let py = ty * MILLIMETRES_PER_METRE;
-        (px.is_finite() && py.is_finite()).then_some([px, py])
+        millimetres([tx, ty])
     }
 
     pub(super) fn decompose_view(self) -> Option<(f64, Option<f64>, [f64; 2])> {
@@ -111,6 +105,14 @@ impl Affine2D {
     pub(super) fn is_uniform_similarity(self) -> bool {
         self.transform.similarity(ORTHO_TOLERANCE).is_some()
     }
+}
+
+fn millimetres(metres: [f64; 2]) -> Option<[f64; 2]> {
+    let scaled = metres.map(|value| value * MILLIMETRES_PER_METRE);
+    scaled
+        .iter()
+        .all(|value| value.is_finite())
+        .then_some(scaled)
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -270,14 +272,15 @@ pub(super) fn decode_poly_record(
     Ok(polyline_geometry(pts, closed))
 }
 
-/// Splits a poly-polyline (`0x10`) batch into exact `Line` and `Polyline` geometries.
+/// Splits a poly-polyline (`0x10`) batch into exact `Line` and `Polyline`
+/// geometries, and counts the parts that hold no line.
 /// Returns `Ok(None)` if the batch payload is malformed or unsupported.
 pub(super) fn decode_poly_polyline(
     ctx: &DecodeContext<'_>,
     tree: &SegmentTree<'_>,
     span: super::super::tree::Span,
     transform: Affine2D,
-) -> Result<Option<Vec<DrawingCurveGeometry>>, CodecError> {
+) -> Result<Option<(Vec<DrawingCurveGeometry>, usize)>, CodecError> {
     let Some(Record::PolyPolyline(batch)) = tree.parse_record(span) else {
         return Ok(None);
     };
@@ -332,7 +335,7 @@ pub(super) fn decode_poly_polyline_batch(
     ctx: &DecodeContext<'_>,
     batch: &PolyPolyline<'_>,
     transform: Affine2D,
-) -> Result<Option<Vec<DrawingCurveGeometry>>, CodecError> {
+) -> Result<Option<(Vec<DrawingCurveGeometry>, usize)>, CodecError> {
     let total_points = u64::from(batch.point_count);
     let prim_count = u64::from(batch.primitive_count);
     if total_points > MAX_POLY_POLYLINE_POINTS {
@@ -412,7 +415,8 @@ pub(super) fn decode_poly_polyline_batch(
         offset = end;
     }
     let mut val_iter = values.into_iter();
-    let mut geometries = Vec::with_capacity(lengths.len());
+    let parts = lengths.len();
+    let mut geometries = Vec::with_capacity(parts);
     for (part, length) in lengths.into_iter().enumerate() {
         let mut pts = Vec::with_capacity(length);
         for _ in 0..length {
@@ -458,7 +462,8 @@ pub(super) fn decode_poly_polyline_batch(
             geometries.push(geom);
         }
     }
-    Ok(Some(geometries))
+    let dropped = parts - geometries.len();
+    Ok(Some((geometries, dropped)))
 }
 
 /// Decodes a `Circle` (`C`) or `CircularArc` (`c`) record as the circle through

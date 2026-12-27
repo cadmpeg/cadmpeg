@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use cadmpeg_core::serde_erase::from_json_value;
 use cadmpeg_ir::CadIr;
@@ -65,7 +65,8 @@ pub struct SweptShapes {
 ///
 /// A document text with the key at one path always reads the same way. Each
 /// such pair is read once in this process, so a graft that two documents
-/// share is probed for the first document only.
+/// share is probed for the first document only. Sweeps on several threads share
+/// the outcomes; none of them waits while another one reads.
 ///
 /// # Errors
 ///
@@ -73,12 +74,11 @@ pub struct SweptShapes {
 pub fn accepting_shapes(ir: &Value) -> Result<SweptShapes, serde_json::Error> {
     from_json_value::<CadIr>(ir)?;
     let empty = cadmpeg_ir::hash::finite_json::to_json_value(&CadIr::empty())?;
-    let mut probed = PROBED.lock().unwrap_or_else(PoisonError::into_inner);
     sweep(
         ir,
         &empty,
-        |document| from_json_value::<CadIr>(document).is_ok(),
-        &mut probed,
+        |document| from_json_value::<CadIr>(document).map(drop),
+        &PROBED,
     )
 }
 
@@ -90,29 +90,35 @@ struct Probed {
     read: HashMap<String, HashMap<Vec<Step>, bool>>,
 }
 
-impl Probed {
-    fn reads_back(&mut self, text: &str, read: impl FnOnce() -> bool) -> bool {
-        if self.read.contains_key(text) {
+fn outcomes(probed: &Mutex<Probed>) -> MutexGuard<'_, Probed> {
+    probed.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn reads_back(probed: &Mutex<Probed>, text: &str, read: impl FnOnce() -> bool) -> bool {
+    {
+        let known = outcomes(probed);
+        if known.read.contains_key(text) {
             return true;
         }
-        if self.unread.contains(text) {
+        if known.unread.contains(text) {
             return false;
         }
-        if read() {
-            self.read.insert(text.to_owned(), HashMap::new());
-            true
-        } else {
-            self.unread.insert(text.to_owned());
-            false
-        }
     }
+    let reads = read();
+    let mut known = outcomes(probed);
+    if reads {
+        known.read.entry(text.to_owned()).or_default();
+    } else {
+        known.unread.insert(text.to_owned());
+    }
+    reads
 }
 
 fn sweep(
     ir: &Value,
     empty: &Value,
-    accepts: impl Fn(&Value) -> bool,
-    probed: &mut Probed,
+    read: impl Fn(&Value) -> Result<(), serde_json::Error>,
+    probed: &Mutex<Probed>,
 ) -> Result<SweptShapes, serde_json::Error> {
     let mut shapes = Vec::new();
     collect_shapes(ir, &mut Vec::new(), &mut shapes);
@@ -124,34 +130,40 @@ fn sweep(
     let mut fallbacks = 0;
     let mut shared = SharedDocuments::default();
     for paths in origins.values() {
-        let lifted = lift(ir, empty, paths[0], &accepts, probed, &mut shared);
+        let lifted = lift(ir, empty, paths[0], &read, probed, &mut shared);
         if lifted.whole {
             fallbacks += paths.len();
         }
-        if !probed.read.contains_key(&lifted.text) {
-            probed.read.insert(lifted.text.clone(), HashMap::new());
-        }
-        let Some(outcomes) = probed.read.get_mut(&lifted.text) else {
-            continue;
-        };
+        let known = outcomes(probed)
+            .read
+            .get(&lifted.text)
+            .cloned()
+            .unwrap_or_default();
+        let mut found = Vec::new();
+        let mut document = None;
         for path in paths {
             let probe_path = if lifted.rebased {
                 rebase(path)
             } else {
                 path.to_vec()
             };
-            let accepted = match outcomes.get(&probe_path) {
-                Some(accepted) => *accepted,
-                None => {
-                    let accepted = accepts_key(&lifted.document, &probe_path, &accepts)?;
-                    outcomes.insert(probe_path, accepted);
-                    accepted
-                }
+            let accepted = if let Some(accepted) = known.get(&probe_path) {
+                *accepted
+            } else {
+                let document = document.get_or_insert_with(|| lifted.document.clone());
+                let accepted = accepts_key(document, &probe_path, &read)?;
+                found.push((probe_path, accepted));
+                accepted
             };
             if accepted {
                 accepting.insert(normalise(path));
             }
         }
+        outcomes(probed)
+            .read
+            .entry(lifted.text.clone())
+            .or_default()
+            .extend(found);
     }
     Ok(SweptShapes {
         accepting,
@@ -193,13 +205,13 @@ fn lift<'a>(
     ir: &Value,
     empty: &Value,
     path: &'a [Step],
-    accepts: &impl Fn(&Value) -> bool,
-    probed: &mut Probed,
+    read: &impl Fn(&Value) -> Result<(), serde_json::Error>,
+    probed: &Mutex<Probed>,
     shared: &mut SharedDocuments<'a>,
 ) -> Rc<Lifted> {
-    let mut read_back = |document: Value, rebased| {
+    let read_back = |document: Value, rebased| {
         let text = document.to_string();
-        probed.reads_back(&text, || accepts(&document)).then(|| {
+        reads_back(probed, &text, || read(&document).is_ok()).then(|| {
             Rc::new(Lifted {
                 document,
                 text,
@@ -233,20 +245,30 @@ fn lift<'a>(
         })
 }
 
+/// Whether the object at `path` accepts a key it does not declare.
+///
+/// A refusal that names the key was made before the value was read, so it holds
+/// for a value of every kind. Another error can come from the kind of the
+/// value, and the next kind is read. `document` is left as it was.
 fn accepts_key(
-    document: &Value,
+    document: &mut Value,
     path: &[Step],
-    accepts: &impl Fn(&Value) -> bool,
+    read: &impl Fn(&Value) -> Result<(), serde_json::Error>,
 ) -> Result<bool, serde_json::Error> {
-    let mut document = document.clone();
-    let key = probe_key(object_at_mut(&mut document, path)?);
+    let key = probe_key(object_at_mut(document, path)?);
+    let refusal = format!("unknown field `{key}`");
+    let mut accepted = false;
     for value in probe_values() {
-        object_at_mut(&mut document, path)?.insert(key.clone(), value);
-        if accepts(&document) {
-            return Ok(true);
+        object_at_mut(document, path)?.insert(key.clone(), value);
+        match read(document) {
+            Ok(()) => accepted = true,
+            Err(error) if error.to_string().contains(&refusal) => {}
+            Err(_) => continue,
         }
+        break;
     }
-    Ok(false)
+    object_at_mut(document, path)?.remove(&key);
+    Ok(accepted)
 }
 
 /// Return a sentinel key that is absent from the object being probed.

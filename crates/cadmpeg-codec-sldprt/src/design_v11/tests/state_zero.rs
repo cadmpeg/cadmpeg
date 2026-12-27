@@ -65,7 +65,7 @@ pub(crate) fn read_fixture_for(ir: CadIr) -> (CadIr, DesignRead) {
 
     let native = crate::test_support::native::sldprt_native(&ir);
     let histories = &native.feature_histories;
-    let mut nodes = crate::design_read::nodes::read(
+    let mut nodes = crate::node_read::read(
         histories,
         &crate::resolved_features::datums::Datums::default(),
         &native.feature_input_lanes,

@@ -13,6 +13,7 @@ use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use cadmpeg_ir::{AnnotationBuilder, StreamName, UnknownRecord};
 use cadmpeg_parasolid::records::PrimaryRecords;
+use cadmpeg_parasolid::stream::{description_kind, DescriptionKind, TransmitForm};
 use cadmpeg_parasolid::xt::attribute::{attribute_facts_with_primary, AttributeUnresolved};
 use cadmpeg_parasolid::xt::driver::{XtHost, XtHostHooks};
 use cadmpeg_parasolid::xt::graph::ParsedStreams;
@@ -26,7 +27,6 @@ use cadmpeg_parasolid::xt::policy::{
     EmittedProjectionHost, IdentityCandidate, ParasolidProjectionPolicy, XtExactness, XtKeySources,
     XtProjectionSite,
 };
-use cadmpeg_parasolid::xt::stream::{description_kind, DescriptionKind, TransmitForm};
 use cadmpeg_parasolid::xt::transfer::attribute::{
     attach_attributes, stream_attributes, StreamAttributes,
 };
@@ -99,7 +99,7 @@ fn transmit(
     neutral: &[u8],
     name: &StreamName,
 ) -> Result<TransmitGeometry, CodecError> {
-    let header = cadmpeg_parasolid::xt::stream::read(neutral, TransmitForm::Transmit)
+    let header = cadmpeg_parasolid::stream::read(neutral, TransmitForm::Transmit)
         .ok_or_else(|| CodecError::malformed("neutral Parasolid transmit has no header"))?;
     let frames = PrimaryRecords::read(neutral)?.is_some_and(|records| records.is_terminated());
     if !frames {

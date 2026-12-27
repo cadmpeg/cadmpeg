@@ -62,16 +62,9 @@ pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
         }
     };
     let entity = |id: SketchEntityId, definition, roles, native_options| SketchEntity {
-        id,
-        sketch: stored.sketch.clone(),
-        definition,
         roles,
-        construction: None,
-        centerline: None,
-        native: None,
         native_options,
-        source_settings: NativeOptions::new(),
-        native_ref: None,
+        ..SketchEntity::new(id, stored.sketch.clone(), definition)
     };
     let anchor = stored.anchor.and_then(FinitePoint2::new);
     let anchor_id = SketchEntityId::mint(format!("{id}:anchor")).ok();
@@ -108,23 +101,11 @@ pub(super) fn restate(stored: &Stored, out: &mut Sketches) {
         ));
         return;
     };
-    let text = SketchText::<Planar> {
-        text: TextContent {
-            content,
-            font,
-            height: height.map(Dimension::Literal),
-            width_factor: None,
-            angle: None,
-            horizontal: None,
-            vertical: None,
-            horizontal_box: None,
-            vertical_box: None,
-            tracking: None,
-            oblique: None,
-            filled: None,
-        },
-        layout: None,
-    };
+    let text = SketchText::<Planar>::new(TextContent {
+        font,
+        height: height.map(Dimension::Literal),
+        ..TextContent::new(content)
+    });
     out.entities.push(entity(
         id.clone(),
         EntityDefinition::Defined {
@@ -157,22 +138,18 @@ fn outline(stored: &Stored, out: &mut Sketches) {
                 continue;
             };
             out.entities.push(SketchEntity {
-                id: curve_id,
-                sketch: stored.sketch.clone(),
-                definition: EntityDefinition::Defined {
-                    form: Box::new(EntityForm::Native(native_name("text_outline"))),
-                    solved: Some(curve.clone()),
-                },
                 roles: vec![EntityRole {
                     of: id.clone(),
                     role: DefiningRole::Native(native_name(&format!("text_outline:{place}"))),
                 }],
-                construction: None,
-                centerline: None,
-                native: None,
-                native_options: NativeOptions::new(),
-                source_settings: NativeOptions::new(),
-                native_ref: None,
+                ..SketchEntity::new(
+                    curve_id,
+                    stored.sketch.clone(),
+                    EntityDefinition::Defined {
+                        form: Box::new(EntityForm::Native(native_name("text_outline"))),
+                        solved: Some(curve.clone()),
+                    },
+                )
             });
         }
     }

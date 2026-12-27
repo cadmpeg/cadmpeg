@@ -24,6 +24,7 @@ use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, FiniteVector3};
 use super::datums::parallel_plane_offset;
 use super::sketch_projection::is_profile_stream_sketch;
 use crate::loss::SldprtLossCode;
+use crate::sole::sole;
 use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 pub(super) struct EntityIndex<'a>(HashMap<&'a SketchEntityId, &'a SketchEntity>);
@@ -488,12 +489,12 @@ pub(crate) fn note_stream_readings(
         if !is_profile_stream_sketch(&stream.id) || referenced.contains(&stream.id) {
             continue;
         }
-        let mut repeated = read.iter().filter(|sketch| {
+        let repeated = read.iter().filter(|sketch| {
             sketch.native_ref == stream.native_ref
                 && sketch.profiles.len() == stream.profiles.len()
                 && repeats_loops(sketch, &sketch.placement, stream, &entities)
         });
-        let (Some(sketch), None) = (repeated.next(), repeated.next()) else {
+        let Some(sketch) = sole(repeated) else {
             continue;
         };
         losses.push(SldprtLossCode::SketchSecondReading.note(format!(

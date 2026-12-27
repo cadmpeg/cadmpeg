@@ -4221,6 +4221,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "tessellation.edges-not-transferred",
+            "kind": "geometry_not_transferred",
+            "namespace": "pvz"
+          }
+        },
+        "message": "edge tessellation was decoded but not transferred: 1 edge polylines with 2 points and 1 segments, 1 edge index tables, and other records none; the model carries no edge display polylines (PVZ-16)",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "attributes.appearance-tail-undecoded",
             "kind": "material_not_transferred",
             "namespace": "pvz"
@@ -4240,18 +4252,6 @@
         },
         "message": "13 tessellation patch headers carry face_ref, flag, and refs fields whose meaning is an open item (PVZ-14); the fields were not transferred",
         "severity": "info"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "tessellation.edges-not-transferred",
-            "kind": "geometry_not_transferred",
-            "namespace": "pvz"
-          }
-        },
-        "message": "edge tessellation was decoded but not transferred: 1 edge polylines with 2 points and 1 segments, 1 edge index tables, and other records none; the model carries no edge display polylines (PVZ-16)",
-        "severity": "warning"
       },
       {
         "code": {
