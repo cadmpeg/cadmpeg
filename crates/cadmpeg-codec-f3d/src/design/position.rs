@@ -110,7 +110,7 @@ mod tests {
             .unwrap()
             .unwrap()
         });
-        let matrix = captured.rows[0].matrix.clone();
+        let matrix = captured.rows[0].matrix;
         scope.captured_positions = Some(Box::new(captured));
         bind_occurrences(std::slice::from_mut(&mut scope), &paths);
         let captured = scope.captured_positions.as_ref().unwrap();

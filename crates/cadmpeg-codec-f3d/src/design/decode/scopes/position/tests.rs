@@ -44,7 +44,7 @@ fn identity_position_locators_read_the_typed_path_through_a_zero_marker_wrapper(
                 .as_ref()
                 .unwrap()
                 .value
-                .map(|value| value.get())
+                .map(cadmpeg_ir::scalar::FiniteReal::get)
                 .as_slice(),
             MOVED.concat().as_slice()
         );
@@ -73,7 +73,7 @@ fn a_position_target_of_an_unknown_type_keeps_its_number_and_matrix() {
             .as_ref()
             .unwrap()
             .value
-            .map(|value| value.get())
+            .map(cadmpeg_ir::scalar::FiniteReal::get)
             .as_slice(),
         MOVED.concat().as_slice()
     );
