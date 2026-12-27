@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn same_detects_profile_and_target_body_differences() {
-        let unread = OrderedSelection::unread(Anchor::Input);
+        let unread = OrderedSelection::new(Anchor::Input, Picks::Unread);
         let picked = OrderedSelection::new(
             Anchor::Input,
             Picks::Named(
@@ -291,7 +291,7 @@ mod tests {
         let other_profile = make(picked, Targets::unread(Anchor::Input));
         let other_target = make(
             unread,
-            Targets::new(
+            Targets::Selected(cadmpeg_ir::design::selection::SetSelection::new(
                 Anchor::Input,
                 Picks::Named(
                     cadmpeg_ir::design::selection::Members::new(vec![Picked::new(
@@ -299,7 +299,7 @@ mod tests {
                     )])
                     .unwrap(),
                 ),
-            ),
+            )),
         );
         assert!(!same(&base, &other_profile, || false));
         assert!(!same(&base, &other_target, || false));
