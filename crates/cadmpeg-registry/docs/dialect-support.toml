@@ -2293,3 +2293,70 @@ dialect = "cgr:unknown"
 read = "unclassified-recovered"
 write = "none"
 reason = "A V5_CFV2 input whose outer directory is truncated, unreadable, or lacks a standalone CGR layout is recovered under cgr:unknown with explicit directory and noncanonical losses when opened with forced codec selection."
+
+# --------------------------------------------------------------------------
+# brep
+# --------------------------------------------------------------------------
+
+[format.brep]
+level = 3
+scored = [
+  "brep:text-v1",
+  "brep:text-v2",
+  "brep:text-v3",
+  "brep:binary-v1",
+  "brep:binary-v2",
+  "brep:binary-v3",
+  "brep:binary-v4",
+]
+
+[[support]]
+dialect = "brep:text-v1"
+read = "detected"
+write = "none"
+reason = "Content detection, text V1 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:text-v2"
+read = "detected"
+write = "none"
+reason = "Content detection, text V2 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:text-v3"
+read = "detected"
+write = "none"
+reason = "Content detection, text V3 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:binary-v1"
+read = "detected"
+write = "none"
+reason = "Content detection, binary V1 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:binary-v2"
+read = "detected"
+write = "none"
+reason = "Content detection, binary V2 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:binary-v3"
+read = "detected"
+write = "none"
+reason = "Content detection, binary V3 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:binary-v4"
+read = "detected"
+write = "none"
+reason = "Content detection, binary V4 section parsing, exact B-rep topology/geometry/pcurve/triangulation transfer via cadmpeg-brep, and millimeter unit assumption loss. No committed standalone fixtures exist, so the dialect row remains detected."
+
+[[support]]
+dialect = "brep:unknown"
+read = "refused"
+write = "none"
+refusal = "no-framing-grammar"
+reason = """
+`brep:unknown` means no Open CASCADE BRep text V1..V3 or binary V1..V4 header matched.
+Detection returns Confidence::No and the forced codec path returns WrongFormat"""
