@@ -445,6 +445,10 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         let stated = stored.is_some() || spec.is_some_and(|spec| spec.reversed.is_some());
         reader.direction(claim, stored.is_some(), stated, swept.as_ref())
     };
+    let direction = spec
+        .filter(|_| !record.properties.contains_key("Direction"))
+        .and_then(|spec| reader.offset_direction(spec, sketch.as_ref(), direction.as_ref(), &span))
+        .or(direction);
     let side = direction.clone();
     let direction = match spec.filter(|_| !record.properties.contains_key("Direction")) {
         Some(spec) => reader.named_direction(spec, sketch.as_ref(), direction),
@@ -563,6 +567,32 @@ const ENDS_AT: &str = "the face an extrude ends at";
 const DEPTHS: [[&str; 2]; 2] = [["Depth", "D1"], ["Depth2", "D2"]];
 
 impl Reader<'_> {
+    /// The direction of the start offset of a symmetric extrude whose profile plane is not placed.
+    /// The extrude goes to both sides of its start, so only the offset has a side.
+    fn offset_direction(
+        &self,
+        spec: &EndSpec,
+        sketch: Option<&SketchId>,
+        direction: Option<&ExtrudeDirection>,
+        span: &Span<Length>,
+    ) -> Option<ExtrudeDirection> {
+        let symmetric = matches!(span, Span::Symmetric { .. });
+        let offset = spec.start == Some(StartCondition::Offset);
+        if !symmetric || !offset || spec.direction.is_some() || spec.travel.is_some() {
+            return None;
+        }
+        let known = sketch.zip(direction);
+        if known.is_some_and(|(sketch, side)| self.first_travel(sketch, side).is_some()) {
+            return None;
+        }
+        let [x, y, z] = spec.start_offset.as_ref()?.span?;
+        let offset = UnitVector3::normalized(cadmpeg_ir::math::Vector3::new(x, y, z))?;
+        Some(ExtrudeDirection::Along {
+            direction: Box::new(super::datum::resolved(offset)),
+            lengths_along_normal: None,
+        })
+    }
+
     fn start_offset(
         &mut self,
         spec: &EndSpec,
