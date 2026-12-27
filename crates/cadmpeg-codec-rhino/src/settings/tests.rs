@@ -6,9 +6,7 @@ use crate::class_wrapper::ClassUserdata;
 use crate::loss::Diagnostics;
 use crate::settings;
 use crate::test_support::object_rendering_with_minors;
-use crate::test_support::test_dump::{
-    crc_chunk, long_chunk, metadata_record, short_chunk, utf16_bytes,
-};
+use crate::test_support::test_dump::{crc_chunk, metadata_record, utf16_bytes};
 use crate::wire::Uuid;
 
 fn parse_test_metadata(

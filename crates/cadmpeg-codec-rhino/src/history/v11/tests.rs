@@ -26,8 +26,8 @@ use super::{project, Design, ObjectBodies, Source};
 use crate::chunks::ArchiveVersion;
 use crate::settings::{MillimeterScale, Point3, Xform};
 use crate::test_support::test_dump::{
-    anonymous_chunk, class_wrapper, crc_chunk, crc_table, fixed_attributes, long_chunk,
-    minimal_document, nested_crc_chunk, point_payload, short_chunk, table, POINT_CLASS,
+    anonymous_chunk, class_wrapper, crc_chunk, crc_table, fixed_attributes, minimal_document,
+    nested_crc_chunk, point_payload, short_chunk, table, POINT_CLASS,
 };
 use crate::wire::Uuid;
 use cadmpeg_ir::ids::ProductDefinitionId;

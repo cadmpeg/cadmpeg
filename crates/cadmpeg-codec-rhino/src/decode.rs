@@ -51,7 +51,7 @@ fn instance_members_are_unique(members: &[crate::wire::Uuid]) -> bool {
 }
 
 use crate::chunks::ArchiveVersion;
-use crate::class_wrapper::{userdata_records, UserdataDescriptor, UserdataSource};
+use crate::class_wrapper::{userdata_records, UserdataSource};
 use crate::container::Scan;
 use crate::history::v11::{NativeObject, PendingNative};
 use crate::loss::{PartError, RhinoLossCode};
@@ -3450,7 +3450,7 @@ fn validation_findings(report: &cadmpeg_ir::report::check::ValidationReport) -> 
     format!("{}", ValidationFindings(selected))
 }
 
-trait ExactnessTarget {
+pub(crate) trait ExactnessTarget {
     fn set(&mut self, key: cadmpeg_ir::annotations::AnnotationKey, exactness: Exactness);
 }
 

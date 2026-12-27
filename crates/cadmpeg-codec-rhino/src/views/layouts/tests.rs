@@ -18,7 +18,7 @@ use crate::loss::RhinoLossCode;
 use crate::settings::{StandardUnit, UnitSystem};
 use crate::test_support::test_archive::segment_curve_payload;
 use crate::test_support::test_dump::{
-    anonymous_chunk, crc_chunk, long_chunk, minimal_document, nested_crc_chunk, short_chunk, table,
+    anonymous_chunk, crc_chunk, minimal_document, nested_crc_chunk, short_chunk, table,
     tagged_attributes, utf16_bytes,
 };
 

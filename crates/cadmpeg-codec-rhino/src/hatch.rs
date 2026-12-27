@@ -4,8 +4,6 @@
 use crate::loss::Diagnostics;
 use std::ops::Range;
 
-use cadmpeg_core::decode::View;
-
 use crate::mesh::MeshExpand;
 
 use crate::chunks::{checked_count_bytes, chunk_at, ArchiveVersion, BoundedReader, FramingError};
@@ -14,11 +12,10 @@ use crate::class_wrapper::{
 };
 use crate::curves::{DecodedCurve, DecodedGeometry};
 use crate::geometry_error::GeometryError;
-use crate::settings::{scaled_coordinate, CoordinateLane, MillimeterScale, Plane};
+use crate::settings::{scaled_coordinate, MillimeterScale, Plane};
 use crate::wire::Uuid;
 use cadmpeg_core::decode::collect::ExactVec;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
-use cadmpeg_ir::units::FiniteVector;
 
 pub(crate) const CLASS: Uuid = Uuid::from_canonical([
     0x05, 0x59, 0x73, 0x3b, 0x53, 0x32, 0x49, 0xd1, 0xa9, 0x36, 0x05, 0x32, 0xac, 0x76, 0xad, 0xe5,

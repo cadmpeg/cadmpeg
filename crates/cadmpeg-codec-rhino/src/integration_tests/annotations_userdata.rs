@@ -7,7 +7,6 @@ use super::fixtures::plane;
 use super::{assert_valid, decode_object};
 use crate::chunks::ArchiveVersion;
 use crate::loss::RhinoLossCode;
-use crate::test_support::test_dump::utf16_bytes;
 use crate::wire::Uuid;
 
 const LEGACY_TEXT: [u8; 16] = [

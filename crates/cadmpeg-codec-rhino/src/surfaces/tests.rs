@@ -13,7 +13,7 @@ use crate::loss::Diagnostics;
 use crate::settings::MillimeterScale;
 use crate::test_support::test_archive::curve_payload;
 use crate::test_support::test_dump::{anonymous_chunk, anonymous_chunk_excluding};
-use crate::test_support::test_dump::{crc_chunk, long_chunk, push_f64, push_i32};
+use crate::test_support::test_dump::{crc_chunk, push_f64, push_i32};
 use crate::wire::Uuid;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
