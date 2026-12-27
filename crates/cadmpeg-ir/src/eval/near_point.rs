@@ -231,7 +231,7 @@ pub(super) fn nurbs_surface_parameter_and_point_near_point(
     seed: Option<Point2>,
     mut span_hint: SpanHint,
 ) -> Result<Option<(FinitePoint2, FinitePoint3)>, ResourceLimit> {
-    let best_seed = |domains, span_hint: &mut SpanHint| {
+    let best_seed = |domains, span_hint: &mut SpanHint| -> Result<_, EvaluationRefusal> {
         let mut grid = CoarseGrid::take(surface);
         let grid_admission = if grid.surface.is_some() {
             admission::EvaluationAdmission::Standard

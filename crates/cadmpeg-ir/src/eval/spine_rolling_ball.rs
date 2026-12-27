@@ -1948,7 +1948,7 @@ mod tests {
                 for z in [-2.0, 0.0, 9.0] {
                     let seed = Point3::new(0.0, 4.2, z);
                     let tangent = Vector3::new(0.0, 0.0, 1.0);
-                    let section = supported_section(
+                    let (section, _) = supported_section(
                         EvaluationAdmission::Standard,
                         supports,
                         seed,
@@ -1957,7 +1957,7 @@ mod tests {
                     )
                     .unwrap()
                     .unwrap();
-                    let expected = supported_section(
+                    let (expected, _) = supported_section(
                         EvaluationAdmission::Standard,
                         cylinders.each_ref().map(super::SectionSupport::Surface),
                         seed,
@@ -2295,7 +2295,7 @@ mod tests {
             )
             .unwrap(),
         );
-        let section = super::supported_section(
+        let (section, _) = super::supported_section(
             crate::eval::admission::EvaluationAdmission::Standard,
             [
                 super::SectionSupport::Edge(&edge),
@@ -2934,7 +2934,7 @@ mod tests {
                 );
             };
 
-            let section = super::supported_section(
+            let (section, _) = super::supported_section(
                 EvaluationAdmission::Standard,
                 [&geometry[0], &geometry[1]].map(super::SectionSupport::Surface),
                 center,

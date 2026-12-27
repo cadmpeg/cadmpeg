@@ -460,7 +460,9 @@ impl ProceduralSurfaceDefinition {
             Self::Compound(payload) => {
                 Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
             }
-            Self::Taper(payload) => payload.legacy_cache_slot_mut(),
+            Self::Taper(payload) => payload
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
             Self::Loft(payload) => payload.legacy_cache_slot_mut(),
             Self::CompoundLoft(payload) => {
                 Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
@@ -474,17 +476,27 @@ impl ProceduralSurfaceDefinition {
             Self::G2Blend(payload) => {
                 Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
             }
-            Self::Extrusion(payload) => payload.legacy_cache_slot_mut(),
-            Self::Revolution(payload) => payload.legacy_cache_slot_mut(),
-            Self::Sum(payload) => payload.legacy_cache_slot_mut(),
+            Self::Extrusion(payload) => payload
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
+            Self::Revolution(payload) => payload
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
+            Self::Sum(payload) => payload
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
             Self::Sweep(payload) => payload.legacy_cache_slot_mut(),
-            Self::TSpline { construction } => construction.legacy_cache_slot_mut(),
+            Self::TSpline { construction } => construction
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
             Self::Deformable(payload) => payload.legacy_cache_slot_mut(),
             Self::Offset(payload) => payload.legacy_cache_slot_mut(),
             Self::Subset(payload) => {
                 Some(LegacyCacheSlot::Optional(payload.legacy_cache_slot_mut()))
             }
-            Self::Blend(payload) => payload.legacy_cache_slot_mut(),
+            Self::Blend(payload) => payload
+                .legacy_cache_slot_mut()
+                .map(LegacyCacheSlot::Optional),
             Self::Ruled { cache, .. } | Self::Unknown { cache, .. } => {
                 Some(LegacyCacheSlot::Optional(cache))
             }

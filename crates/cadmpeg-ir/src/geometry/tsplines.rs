@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! T-spline subtransforms and surface constructions.
 
-use super::legacy_cache::{CacheContract, LegacyCache, LegacyCacheSlot, ProceduralGeometryError};
+use super::legacy_cache::{CacheContract, ProceduralGeometryError};
 use super::revision_forms::RevisionSurfaceForm;
 use crate::scalar::FiniteReal;
 #[cfg(feature = "schema")]
