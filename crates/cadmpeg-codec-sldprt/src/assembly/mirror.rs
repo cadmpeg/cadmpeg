@@ -21,14 +21,14 @@ use cadmpeg_ir::design::ops::assembly::{
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{Anchor, Picked, Selection};
 use cadmpeg_ir::ids::OccurrenceId;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
+use cadmpeg_ir::units::UnitVector3;
 
-use super::METRES_TO_MILLIMETRES;
 use crate::layout::component_mirror_plane as stored_plane;
 use crate::sole::sole;
+use crate::stored::millimetres;
 
 pub(super) const KEYWORD_TYPE: &str = "MirrorComponent";
 
@@ -186,18 +186,15 @@ fn plane_at(bytes: &[u8], at: usize) -> Option<PlaneValue> {
         return None;
     }
     let unit = |v: [f64; 3]| UnitVector3::normalized(Vector3::new(v[0], v[1], v[2]));
-    let [x, y, z] = point.map(|value| value * METRES_TO_MILLIMETRES);
     Some(PlaneValue {
-        origin: FinitePoint3::new(Point3::new(x, y, z))?,
+        origin: millimetres(point)?,
         normal: unit(normal)?,
         x_axis: unit(columns[0])?,
     })
 }
 
 fn only_plane(bytes: &[u8]) -> Option<PlaneValue> {
-    let mut planes = (0..bytes.len()).filter_map(|at| plane_at(bytes, at));
-    let plane = planes.next()?;
-    planes.next().is_none().then_some(plane)
+    sole((0..bytes.len()).filter_map(|at| plane_at(bytes, at)))
 }
 
 fn record(bytes: &[u8]) -> Option<Record> {

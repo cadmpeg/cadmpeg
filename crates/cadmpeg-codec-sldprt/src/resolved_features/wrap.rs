@@ -7,6 +7,7 @@ use super::scalars::LaneObjects;
 use crate::layout::{wrap_scalar_compact as compact, wrap_scalar_expanded as expanded};
 use crate::loss::SldprtLossCode;
 use crate::records::{indexed_features, FeatureHistory, FeatureInputLane};
+use crate::stored::finite_f64;
 use std::ops::Range;
 
 fn scalar(bytes: &[u8]) -> Option<f64> {
@@ -37,7 +38,7 @@ fn scalar(bytes: &[u8]) -> Option<f64> {
         {
             return None;
         }
-        View::f64_le_at(bytes, value).filter(|value| value.is_finite())
+        finite_f64(bytes, value)
     });
     candidates.next()
 }

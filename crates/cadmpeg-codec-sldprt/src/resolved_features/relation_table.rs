@@ -27,6 +27,7 @@
 //! satisfies its relation; what flag 1 marks is open (`sldprt-open-items.md`
 //! DI-45), so a flag-1 row is retained and never typed.
 
+use crate::stored::NATIVE_TO_IR;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::carchive::declaration::schema_one_declarations;
@@ -650,8 +651,6 @@ fn point_locus_on_curves(
     None
 }
 
-const NATIVE_TO_IR: f64 = 1000.0;
-
 const RELATIVE_TOLERANCE: f64 = 1e-6;
 
 const DIRECTION_TOLERANCE: f64 = 1e-7;
@@ -986,12 +985,7 @@ pub(super) fn project_relation_tables_with_cache(
                 let lane_sketch = lane_sketches
                     .get(feature)
                     .filter(|_| !bound.is_some_and(is_profile_stream_sketch))
-                    .and_then(|counts| {
-                        counts
-                            .iter()
-                            .max_by_key(|&(_, count)| count)
-                            .map(|(&sketch, _)| sketch)
-                    });
+                    .and_then(most_named);
                 let Some(sketch_id) = lane_sketch.or(bound) else {
                     continue;
                 };
@@ -1060,10 +1054,13 @@ fn block_feature<'a>(
             *counts.entry(feature).or_default() += 1;
         }
     }
-    counts
-        .into_iter()
-        .max_by_key(|&(_, count)| count)
-        .map(|(feature, _)| feature)
+    most_named(&counts)
+}
+
+/// The one key with the greatest count.
+fn most_named<K: Copy>(counts: &BTreeMap<K, usize>) -> Option<K> {
+    let most = counts.values().max()?;
+    crate::sole::sole(counts.iter().filter(|(_, count)| *count == most)).map(|(key, _)| *key)
 }
 
 fn handle_tag_text(tag: &HandleTag) -> String {

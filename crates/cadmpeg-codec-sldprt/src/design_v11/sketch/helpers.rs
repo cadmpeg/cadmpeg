@@ -22,6 +22,7 @@ use cadmpeg_parasolid::xt::emitted::carrier::LINEAR_RESOLUTION_MM;
 
 use crate::design_read::sketches::{self, Helper, SketchGeometryDefinition as Geometry};
 use crate::loss::SldprtLossCode;
+use crate::sole::sole;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::design_v11) struct Repeated {
@@ -118,14 +119,14 @@ pub(super) fn built_lines(
         {
             continue;
         }
-        let mut stored = entities.iter().filter_map(|kept| {
+        let stored = entities.iter().filter_map(|kept| {
             let [first, last] = ends(kept)?;
             let along = close(first, start) && close(last, end);
             let against = close(first, end) && close(last, start);
             (kept.native_ref.is_some() && kept.helper.is_none() && (along || against))
                 .then_some((kept, along))
         });
-        let (Some((kept, along)), None) = (stored.next(), stored.next()) else {
+        let Some((kept, along)) = sole(stored) else {
             continue;
         };
         let naming = index.naming(constraints, id);

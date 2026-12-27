@@ -25,12 +25,14 @@ use crate::resolved_features::operations::{
     revolution_operation_of, split_line_projections, sweep_joins,
 };
 use crate::resolved_features::patterns::{pattern_operands, PatternOperands};
-use crate::resolved_features::scalars::FeatureObjectNames;
+use crate::resolved_features::scalars::named_lanes;
+use crate::resolved_features::stream_votes::StreamVotes;
 use crate::resolved_features::sweeps::{self, SweepOperands};
 use crate::resolved_features::terminations::{
     combine_selections, extrusion_end_specs, sweep_reference_paths, CombineSelection, EndSpec,
     SweepReferencePath,
 };
+use crate::sole::unanimous;
 
 pub(in crate::design_v11) struct Objects<'a> {
     pub(in crate::design_v11) hole_bodies: HashMap<String, Vec<u32>>,
@@ -71,14 +73,11 @@ impl<'a> Objects<'a> {
         nodes: &[Node],
         histories: &'a [FeatureHistory],
         lanes: &'a [FeatureInputLane],
-        form_padding: Option<usize>,
+        (form_padding, part_version): (Option<usize>, Option<u32>),
         witnessed: Witnessed<'a>,
-        part_version: Option<u32>,
+        votes: &StreamVotes,
     ) -> Result<Self, CodecError> {
-        let lane_names = lanes
-            .iter()
-            .map(|lane| (lane, FeatureObjectNames::new(&lane.names)))
-            .collect::<Vec<_>>();
+        let lane_names = named_lanes(lanes);
         let positions = HolePositionSketches::new(histories, lanes);
         let mut hole_positions = HashMap::new();
         let mut hole_profiles = HashMap::new();
@@ -143,7 +142,7 @@ impl<'a> Objects<'a> {
                 loft_operands.extend(operands.map(|operands| (record.id.clone(), operands)));
             }
             if classify(record) == Some(FeatureClass::Sweep) {
-                let operands = sweeps::operands(record, histories, lanes);
+                let operands = sweeps::operands(record, histories, lanes, votes);
                 sweeps.extend(operands.map(|operands| (record.id.clone(), operands)));
                 if sweep_joins(record, &lane_names, form_padding) {
                     joined_sweeps.insert(record.id.clone());
@@ -173,29 +172,23 @@ impl<'a> Objects<'a> {
                 continue;
             };
             let holders = || {
-                lanes.iter().filter(|lane| {
-                    crate::resolved_features::scalars::feature_object_name(record, lane).is_some()
-                })
+                let held = lane_names
+                    .iter()
+                    .filter(|(_, names)| names.of(record).is_some());
+                held.map(|(lane, _)| *lane)
             };
             let exact = witnessed.exact_profiles;
-            let mut targets = holders().map(|lane| exact.hole_target(&lane.id, object));
-            if let Some(Some(bodies)) = targets.next() {
-                if targets.all(|target| target.as_ref() == Some(&bodies)) {
-                    let bodies = bodies.into_iter().cloned().collect::<Vec<_>>();
-                    hole_targets.insert(record.id.clone(), bodies);
-                }
+            let targets = holders().map(|lane| exact.hole_target(&lane.id, object));
+            if let Some(Some(bodies)) = unanimous(targets) {
+                let bodies = bodies.into_iter().cloned().collect::<Vec<_>>();
+                hole_targets.insert(record.id.clone(), bodies);
             }
-            let mut scopes = holders().map(|lane| exact.hole_scope(&lane.id, object));
-            let Some(Some(ids)) = scopes.next() else {
-                continue;
-            };
-            if scopes.all(|scope| scope == Some(ids)) {
+            let scopes = holders().map(|lane| exact.hole_scope(&lane.id, object));
+            if let Some(Some(ids)) = unanimous(scopes) {
                 hole_bodies.insert(record.id.clone(), ids.to_vec());
-                let mut makers = holders().map(|lane| makers(histories, lane, exact, ids));
-                if let Some(Some(first)) = makers.next() {
-                    if makers.all(|other| other.as_ref() == Some(&first)) {
-                        hole_makers.insert(record.id.clone(), first);
-                    }
+                let makers = holders().map(|lane| makers(histories, lane, exact, ids));
+                if let Some(Some(makers)) = unanimous(makers) {
+                    hole_makers.insert(record.id.clone(), makers);
                 }
             }
         }
@@ -288,7 +281,6 @@ impl<'a> Objects<'a> {
             .clone_from(&other.assumed_operations);
         self.profiles.clone_from(&other.profiles);
         self.combines.clone_from(&other.combines);
-        self.sweeps.clone_from(&other.sweeps);
         let inputs = &mut self.revolutions.inputs;
         inputs.clone_from(&other.revolutions.inputs);
     }
