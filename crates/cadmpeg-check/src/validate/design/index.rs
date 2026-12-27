@@ -18,7 +18,7 @@ use cadmpeg_ir::design::container::Container;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity, Spatial};
 use cadmpeg_ir::design::refs::{Member, Position};
-use cadmpeg_ir::design::selection::{Anchor, NativeOwner, OccurrencePath, PickTarget, StepRef};
+use cadmpeg_ir::design::selection::{Anchor, NativeOwner, OccurrencePath, PickTarget};
 use cadmpeg_ir::ids::ProductDefinitionId;
 
 use super::{Held, Holder};
@@ -464,9 +464,9 @@ impl<'a> DesignIndex<'a> {
     pub(super) fn path_prototypes(&self, path: &OccurrencePath) -> Vec<&'a str> {
         path.0
             .iter()
-            .filter_map(|step| match &step.occurrence {
-                StepRef::Occurrence(occurrence) => self.records.prototype(occurrence.as_str()),
-                StepRef::Native(_) => None,
+            .filter_map(|step| {
+                self.records
+                    .prototype(step.occurrence.occurrence_id()?.as_str())
             })
             .collect()
     }
