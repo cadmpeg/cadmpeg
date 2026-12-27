@@ -989,6 +989,8 @@ pub(crate) struct WalkedRadius {
     pub(crate) edge: Option<WalkedEntity>,
 }
 
+/// The size of a variable fillet on one of its edges.
+const EDGE_DIMENSION: &str = "moEdgeDim_c";
 const LIST_OWNERS: &[&str] = &["Chamfer_c", "Fillet_c", "VarFillet_c", "moShell_c"];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2570,6 +2572,9 @@ impl<'b> Reader<'b> {
                 },
             );
         }
+        if BODY_CLASSES.contains(&&*class) {
+            self.ends.insert(at, self.p);
+        }
         if ENTITY_CLASSES.contains(&&*class) {
             let entity = self.entity(&class, at, &value).or_else(|| {
                 BODY_CLASSES
@@ -2756,9 +2761,13 @@ impl<'b> Reader<'b> {
     }
 
     pub(crate) fn note_fillet_member(&mut self, at: usize, member: &Ptr) {
-        let named = self
-            .pointed_at(at, member)
-            .and_then(|at| self.entities.get(&at).cloned().flatten());
+        let named = if member.obj_class() == Some(EDGE_DIMENSION) {
+            // The object of a size on an edge holds the edge.
+            self.entity_in(at..self.p).filter(WalkedEntity::is_edge)
+        } else {
+            self.pointed_at(at, member)
+                .and_then(|at| self.entities.get(&at).cloned().flatten())
+        };
         if let Some(list) = self.fillet_lists.last_mut() {
             list.members.push(named);
         }
