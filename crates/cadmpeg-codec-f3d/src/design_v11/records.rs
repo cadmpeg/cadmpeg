@@ -390,7 +390,7 @@ macro_rules! declare_records {
                     component_paths: Vec::new(),
                     histories,
                     body_slots: BodySlotIndex::default(),
-                    removed_occurrences: Default::default(),
+                    removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets::default(),
                 };
                 records.compact_histories(&[], None);
                 Ok(records)
@@ -420,7 +420,7 @@ macro_rules! declare_records {
                     component_paths: native.design_component_paths,
                     histories: native.asm_histories,
                     body_slots: BodySlotIndex::default(),
-                    removed_occurrences: Default::default(),
+                    removed_occurrences: crate::design::decode::removed_occurrences::RemovalTargets::default(),
                 }
             }
         }

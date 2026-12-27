@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The occurrences selected by component Remove timeline items.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::options::NativeOption;
-use cadmpeg_ir::design::selection::{Anchor, PickContext, PickTarget, Picked, SetSelection};
+use cadmpeg_ir::design::selection::{Anchor, Picked, SetSelection};
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::CadIr;
 
@@ -24,13 +24,19 @@ pub(super) fn options(ir: &CadIr, targets: &RemovalTargets) -> Options {
         &ir.model.occurrences,
         &OperandKeys::new(&[], &[], &[]),
     );
+    let declared = ir
+        .model
+        .occurrences
+        .iter()
+        .map(|occurrence| &occurrence.id)
+        .collect::<BTreeSet<_>>();
     targets
         .0
         .iter()
         .map(|((stream, record), occurrences)| {
             (
                 (stream.clone(), *record),
-                selection(ir, &places, stream, occurrences),
+                selection(ir, &places, &declared, stream, occurrences),
             )
         })
         .collect()
@@ -39,6 +45,7 @@ pub(super) fn options(ir: &CadIr, targets: &RemovalTargets) -> Options {
 fn selection(
     ir: &CadIr,
     places: &Places<'_>,
+    declared: &BTreeSet<&OccurrenceId>,
     stream: &str,
     occurrences: &[OccurrenceId],
 ) -> Option<NativeOption> {
@@ -50,19 +57,10 @@ fn selection(
     let picks = occurrences
         .iter()
         .map(|id| {
-            ir.model
-                .occurrences
-                .iter()
-                .find(|occurrence| occurrence.id == *id)?;
-            Some(Picked {
-                target: PickTarget::Component,
-                context: Some(PickContext::Occurrence(places.path(id, &definition)?)),
-                native: None,
-                domain: None,
-                witness: None,
-                resolved: None,
-                resolution: None,
-            })
+            if !declared.contains(id) {
+                return None;
+            }
+            places.path(id, &definition).map(Picked::component)
         })
         .collect::<Option<Vec<_>>>()?;
     SetSelection::named(Anchor::Input, picks)
@@ -73,7 +71,7 @@ fn selection(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cadmpeg_ir::design::selection::{Picks, StepRef};
+    use cadmpeg_ir::design::selection::{PickContext, Picks, StepRef};
     use cadmpeg_ir::ids::ProductDefinitionId;
     use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition};
 

@@ -1,5 +1,1 @@
-### Highlights
-
-The Fusion reader states the declared occurrences selected by a component
-Remove in `f3d:occurrence`, including suppressed and rolled-back items.
-Unresolved targets keep `feature.native-value-omitted`.
+The Fusion reader states the declared occurrences that a component Remove selects in `f3d:occurrence`, also for a suppressed or rolled-back item. A Remove whose target is not resolved keeps `feature.native-value-omitted`.
