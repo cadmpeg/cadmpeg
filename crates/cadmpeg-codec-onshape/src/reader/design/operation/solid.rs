@@ -77,7 +77,7 @@ pub(super) fn transform(
             let axis = features::load(context.topology, source.ordinal, source.record)?
                 .axis(source.record, "transformAxis")?;
             source.usage.account(&["transformAxis"]);
-            let reverse = required_flag(source, "oppositeDirection")?;
+            let reverse = source.required_flag("oppositeDirection")?;
             let angle = signed(
                 source,
                 "angle",
@@ -100,7 +100,7 @@ pub(super) fn transform(
             ))
         }
     };
-    let mode = if required_flag(source, "makeCopy")? {
+    let mode = if source.required_flag("makeCopy")? {
         TransformMode::Copy {
             count: Some(Dimension::Literal(1)),
             divisions: Some(Dimension::Literal(1)),
@@ -172,7 +172,14 @@ pub(super) fn mirror(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
         }
     };
     let selected = mirror_plane_picks(source, context)?;
-    let resolved = mirror_plane(source, context).ok();
+    let resolved = mirror_plane(source, context)
+        .map_err(|refusal| {
+            source.assume(
+                OnshapeLossCode::MirrorPlaneUnresolved,
+                format!("{refusal}; source picks retained"),
+            );
+        })
+        .ok();
     let plane = Construction::new(vec![ConstructionInput::coincident(selected)], resolved);
     Ok(FeatureOperation::Pattern(Box::new(Pattern::new(
         seeds,
@@ -257,26 +264,16 @@ fn mirror_plane(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<super
             .join(", ");
         Refusal::form(format!("mirrorPlane query kind {kinds}: {reason}"))
     })?;
-    let axis = |v: [f64; 3]| {
-        cadmpeg_ir::units::FiniteVector3::new(v.into())
-            .and_then(cadmpeg_ir::units::UnitVector3::normalized_nonzero)
-            .ok_or("the mirror plane frame is degenerate")
-    };
-    Ok(super::PlaneValue {
-        origin: cadmpeg_ir::units::FinitePoint3::new(frame.origin.into())
-            .ok_or("the mirror plane origin is not finite")?,
-        normal: axis(frame.normal)?,
-        x_axis: axis(frame.u_axis)?,
-    })
+    Ok(frame.plane()?)
 }
 
 pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
-    if required_flag(source, "keepTools")? {
+    if source.required_flag("keepTools")? {
         return Err(Refusal::form(
             "keeping the source sheets has no typed thicken disposition",
         ));
     }
-    let thickness = if required_flag(source, "midplane")? {
+    let thickness = if source.required_flag("midplane")? {
         source
             .usage
             .account(&["thickness1", "thickness2", "oppositeDirection"]);
@@ -294,7 +291,7 @@ pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             context.owned(source, "SecondWallThickness"),
             source.quantity("thickness2", Length::new)?,
         );
-        let (outside, inside) = if required_flag(source, "oppositeDirection")? {
+        let (outside, inside) = if source.required_flag("oppositeDirection")? {
             (second, first)
         } else {
             (first, second)
@@ -305,7 +302,7 @@ pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         }
     };
     if required_tag(source, "operationType")? != Some("NEW") {
-        required_flag(source, "defaultScope")?;
+        source.required_flag("defaultScope")?;
     }
     Ok(FeatureOperation::Thicken(Box::new(Thicken {
         thickness: Some(thickness),
@@ -316,12 +313,6 @@ pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             context.state(source).as_deref(),
         )?)
     })))
-}
-
-fn required_flag(source: &Source<'_>, key: &'static str) -> Reading<bool> {
-    let value = features::required_boolean(source.record, key)?;
-    source.usage.account(&[key]);
-    Ok(value)
 }
 
 fn required_tag<'a>(source: &'a Source<'_>, key: &'static str) -> Reading<Option<&'a str>> {

@@ -180,9 +180,9 @@ impl<'a> FacePoints<'a> {
     pub fn stated(&self, face: i64) -> Vec<Point3> {
         let mut points = Vec::new();
         self.visit_edges(face, |edge| {
-            let edge = edge.and_then(|edge| self.edges.first(edge));
+            let edge = edge.and_then(|edge| self.edges.sole(edge));
             for vertex in edge.into_iter().flat_map(ends) {
-                if let Some(position) = self.position(vertex) {
+                if let Some(position) = self.sole_vertex_position(vertex) {
                     push_distinct(&mut points, position);
                 }
             }
@@ -210,28 +210,20 @@ impl<'a> FacePoints<'a> {
         face: i64,
         mut visit: impl FnMut(Option<i64>) -> Option<()>,
     ) -> Option<()> {
-        let Some(loops) = self.boundaries.face_loops.first(face) else {
+        let Some(loops) = self.boundaries.face_loops.sole(face) else {
             return visit(None);
         };
         for &loop_ in &loops.member_refs {
-            let Some(coedges) = self.boundaries.loop_coedges.first(loop_) else {
+            let Some(coedges) = self.boundaries.loop_coedges.sole(loop_) else {
                 visit(None)?;
                 continue;
             };
             for &coedge in &coedges.member_refs {
-                let coedge = self.boundaries.coedges.first(coedge);
+                let coedge = self.boundaries.coedges.sole(coedge);
                 visit(coedge.map(|coedge| coedge.edge))?;
             }
         }
         Some(())
-    }
-
-    fn position(&self, vertex: i64) -> Option<Point3> {
-        stored_position(
-            vertex,
-            |vertex| self.vertex_points.first(vertex),
-            |point| self.positions.first(point),
-        )
     }
 }
 
