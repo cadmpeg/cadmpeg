@@ -28,9 +28,9 @@ order = [
 
 [cadmpeg-f3d-native]
 order = [
+    ["layout"],
     ["bytes", "scoped"],
     ["ids"],
-    ["layout"],
     ["records"],
     ["history_records"],
     ["native"],

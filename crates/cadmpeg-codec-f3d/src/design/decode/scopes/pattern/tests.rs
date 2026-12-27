@@ -65,4 +65,38 @@ fn rectangular_pattern_direction_frame(selection_kind: u32, displacement: [f64; 
     indexed_header(&mut bytes, *b"263", 20);
     bytes
 }
+
+#[test]
+fn instance_records_state_a_typed_payload_reference() {
+    const PAYLOAD_RECORD: u32 = 70;
+    const INSTANCE: u32 = 71;
+    for typed in [false, true] {
+        let mut bytes = Vec::new();
+        indexed_header(&mut bytes, *b"440", INSTANCE);
+        bytes.extend_from_slice(&[0; 10]);
+        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        if typed {
+            crate::test_support::typed_local_reference(
+                &mut bytes,
+                u64::from(PAYLOAD_RECORD),
+                "5A1BF548-241F-46FD-9FB5-E4B05126EB9D",
+            );
+        } else {
+            push_marked_reference(&mut bytes, PAYLOAD_RECORD);
+        }
+        indexed_header(&mut bytes, *b"263", 99);
+        let records = crate::metastream::IndexedRecordOffsets::build(&bytes);
+        assert!(
+            super::instance_references_omit_only_the_seed(
+                &bytes,
+                &records,
+                (PAYLOAD_RECORD, super::PayloadForm { older: true, typed },),
+                &[INSTANCE],
+                [2, 1],
+            ),
+            "typed: {typed}"
+        );
+    }
+}
+
 mod rectangular_instance_caps;
