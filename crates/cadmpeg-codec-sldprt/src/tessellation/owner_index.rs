@@ -1122,9 +1122,8 @@ mod tests {
         assert!(index.fallback.is_empty());
 
         // Query a point on cylinder #17 (x=170, offset perpendicular by radius=1.0).
-        let base_cyl = match geometries[17].solved() {
-            Some(SolvedSurfaceGeometry::Cylinder(c)) => c,
-            _ => unreachable!(),
+        let Some(SolvedSurfaceGeometry::Cylinder(base_cyl)) = geometries[17].solved() else {
+            panic!("the row holds cylinders");
         };
         let radial = *base_cyl.frame().reference().as_raw();
         let on_17 = FinitePoint3::new(Point3::new(170.0 + radial.x, radial.y, radial.z))
