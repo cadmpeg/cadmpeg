@@ -228,3 +228,44 @@ fn first_arc_lane(
         control: 1,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::SecondParameter;
+
+    fn sampled(co: [f64; 3], active: [f64; 2], repeated_fit: f64, terminal: u8) -> Vec<u8> {
+        let mut scalars = Vec::new();
+        for value in [0.0_f64, 2.0, 0.01, 0.0, 4.0] {
+            scalars.extend(value.to_le_bytes());
+        }
+        scalars.push(0x83);
+        for value in [0.0, 1.0, 2.0]
+            .into_iter()
+            .chain(co)
+            .chain(active)
+            .chain([repeated_fit])
+        {
+            scalars.extend(value.to_le_bytes());
+        }
+        scalars.push(terminal);
+        scalars
+    }
+
+    #[test]
+    fn a_sampled_map_that_contradicts_its_own_fields_is_refused() {
+        let admitted = |scalars: &[u8]| SecondParameter::parse(0x15, scalars).is_some();
+        assert!(admitted(&sampled([0.0, 1.0, 4.0], [0.0, 2.0], 0.01, 1)));
+        assert!(admitted(&sampled([4.0, 1.0, 0.0], [0.5, 1.5], 0.01, 1)));
+        assert_eq!(
+            [
+                sampled([0.0, 3.0, 1.0], [0.0, 2.0], 0.01, 1),
+                sampled([0.0, 1.0, 5.0], [0.0, 2.0], 0.01, 1),
+                sampled([0.0, 1.0, 4.0], [0.0, 3.0], 0.01, 1),
+                sampled([0.0, 1.0, 4.0], [0.0, 2.0], 0.02, 1),
+                sampled([0.0, 1.0, 4.0], [0.0, 2.0], 0.01, 0),
+            ]
+            .map(|scalars| admitted(&scalars)),
+            [false; 5]
+        );
+    }
+}

@@ -75,7 +75,14 @@ fn class25_samples_keep_pairing_and_do_not_require_endpoint_samples() {
             );
         }
     }
-    assert!(parse(&payload(0x1587, 0x0a, 13, false)).is_none());
+    for n in [13, 127] {
+        let Some(Class25SourceRelation::Sampled { samples, .. }) =
+            parse(&payload(0x1587, 0x0a, n, false)).map(|map| map.source)
+        else {
+            panic!("a wide frame holds {n} sample pairs")
+        };
+        assert_eq!(samples.pairs().count(), n);
+    }
     for wire in [
         cadmpeg_core::json!({"target":[1.0,2.0],"source":[1.0]}),
         cadmpeg_core::json!({"target":[2.0,1.0],"source":[1.0,2.0]}),
@@ -173,4 +180,14 @@ fn class25_allows_range_scaled_rounding_between_signed_and_fit_tolerance() {
         affine_large_source.extend_from_slice(&value.to_le_bytes());
     }
     assert!(parse_a(&affine_large_source).is_some());
+}
+
+#[test]
+fn class25_target_sites_admit_endpoint_rounding_within_tolerance() {
+    let at = payload(0x1585, 0x0a, 2, false).len() - 16;
+    for (site, admitted) in [(10.0 + 5.0e-8, true), (10.0 + 2.0e-7, false)] {
+        let mut bytes = payload(0x1585, 0x0a, 2, false);
+        bytes[at..at + 8].copy_from_slice(&f64::to_le_bytes(site));
+        assert_eq!(parse(&bytes).is_some(), admitted);
+    }
 }

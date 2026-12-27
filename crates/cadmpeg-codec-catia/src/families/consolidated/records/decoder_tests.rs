@@ -907,3 +907,18 @@ fn cached_edge_resolution_selects_as_a_direct_resolution() {
         assert_eq!(other.len(), expected.len());
     });
 }
+
+#[test]
+fn a_group_separator_starts_a_new_endpoint_allocation() {
+    let edge = [
+        0xb2, 0x03, 0x5e, 0x09, 0x05, 0x06, 0x20, 0x03, 0x07, 0x06, 0x30, 0x06, 0x31, 0x21,
+    ];
+    let vertex = [0xb2, 0x03, 0x5d, 0x02, 0x05, 0x03, 0x00];
+    let separator = [0xb2, 0x03, 0x65, 0x04, 0x05, 0x81, 0x03, 0x05, 0x0d];
+    let stream = |between: &[u8]| [&edge[..], &vertex, between, &vertex].concat();
+    let count = |bytes: &[u8]| {
+        let records = crate::wire::records::consolidated_records(bytes);
+        parsed_compact_edge_endpoints(bytes, &records).len()
+    };
+    assert_eq!([count(&stream(&[])), count(&stream(&separator))], [1, 0]);
+}

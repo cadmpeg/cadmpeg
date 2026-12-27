@@ -71,11 +71,18 @@ mod tests {
     }
 
     #[test]
+    fn a_link_that_returns_to_its_own_node_runs_forward() {
+        assert_eq!(link_directions(&[[0, 0]]), Some(vec![true]));
+        assert_eq!(
+            link_directions(&[[0, 1], [1, 1], [0, 1], [0, 0]]),
+            Some(vec![true, true, false, true])
+        );
+    }
+
+    #[test]
     fn links_without_one_closed_walk_have_no_directions() {
         assert_eq!(link_directions(&[[0, 1], [1, 2], [2, 3]]), None);
         assert_eq!(link_directions(&[[0, 1]]), None);
-        assert_eq!(link_directions(&[[0, 0]]), None);
-        assert_eq!(link_directions(&[[0, 1], [1, 1], [1, 0]]), None);
         assert_eq!(link_directions(&[[0, 1]; 4]), None);
         assert_eq!(link_directions::<usize>(&[]), None);
     }

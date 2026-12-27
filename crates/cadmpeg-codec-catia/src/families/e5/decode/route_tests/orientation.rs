@@ -206,3 +206,60 @@ fn a_chart_that_mirrors_the_native_one_reverses_the_stored_sense() {
         assert_eq!(e5_stored_sense(&surface, Sign::Negative), negative);
     }
 }
+
+#[test]
+fn an_offset_of_a_revolution_has_a_point_along_the_chart_normal() {
+    use cadmpeg_ir::geometry::analytic::LineCurve;
+    use cadmpeg_ir::geometry::surface_payloads::AxisRevolutionSurfaceConstruction;
+
+    let line = cadmpeg_ir::geometry::SolvedCurveGeometry::Line(
+        LineCurve::try_new(Point3::new(2.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0))
+            .expect("profile"),
+    );
+    let cylinder = swept_surface(3, line, |directrix| {
+        ProceduralSurfaceDefinition::AxisRevolution(
+            AxisRevolutionSurfaceConstruction::try_new(
+                directrix,
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+            )
+            .expect("revolution"),
+        )
+    });
+    let point = crate::test_support::with_service_context(|ctx| {
+        super::super::e5_offset_point(ctx, &cylinder, 0.5, std::f64::consts::FRAC_PI_2, 3.0)
+    })
+    .expect("evaluate the offset")
+    .expect("point of the offset revolution");
+    assert!(point.get().distance(Point3::new(0.0, 2.5, 3.0)) < 1.0e-12);
+}
+
+#[test]
+fn a_sampled_inverse_of_a_curved_occurrence_reaches_the_point() {
+    let cylinder = E5Surface {
+        geometry: crate::test_support::test_geometry::cylinder_surface(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            1.0,
+        ),
+        uv_scale: finite_pair([1.0, 1.0]),
+        ..E5Surface::unread(0)
+    };
+    let pcurve = E5Pcurve {
+        surface: 0,
+        range: finite_pair([0.0, 6.0]),
+        kind: E5PcurveKind::Line {
+            origin: finite_pair([0.0, 0.0]),
+            direction: finite_pair([1.0, 0.0]),
+        },
+    };
+    let expected = 1.234_567_f64;
+    let point = Point3::new(1.5 * expected.cos(), 1.5 * expected.sin(), 0.0);
+    let found = crate::test_support::with_service_context(|ctx| {
+        super::super::e5_sampled_parameter_of_point(ctx, &pcurve, &cylinder, (point, 0.6))
+    })
+    .expect("invert the occurrence")
+    .expect("parameter of the point");
+    assert!((found - expected).abs() < 1.0e-12, "{}", found - expected);
+}

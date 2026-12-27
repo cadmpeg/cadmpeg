@@ -239,3 +239,125 @@ fn a_chain_of_surfaces_past_the_pass_bound_keeps_the_resolved_ones_and_says_so()
     );
     assert!(note.message.contains("256 passes"));
 }
+
+fn copy_record(object_id: u32, source: u32, scale: f64, translation: [f64; 3]) -> B5Record {
+    let mut payload = vec![0x81];
+    payload.extend_from_slice(&crate::test_support::test_b5::b5_object_ref(source));
+    for value in [-10_000_000.0_f64, -10_000_000.0, 10_000_000.0, 10_000_000.0] {
+        payload.extend(value.to_le_bytes());
+    }
+    payload.extend([0x05; 4]);
+    for value in [
+        [scale, 0.0, 0.0],
+        [0.0, scale, 0.0],
+        [0.0, 0.0, scale],
+        translation,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        payload.extend(value.to_le_bytes());
+    }
+    B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x3d,
+        object_id,
+        payload,
+    }
+}
+
+fn offset_record(object_id: u32, carrier: u32, source: u32, distance: f64) -> B5Record {
+    let mut payload = vec![0x82];
+    for reference in [carrier, source] {
+        payload.extend_from_slice(&crate::test_support::test_b5::b5_object_ref(reference));
+    }
+    payload.extend(distance.to_le_bytes());
+    payload.push(0x15);
+    for value in [0.0_f64, 1.0, 0.0, 1.0] {
+        payload.extend(value.to_le_bytes());
+    }
+    B5Record {
+        offset: 0,
+        family: 0xb5,
+        class: 0x30,
+        object_id,
+        payload,
+    }
+}
+
+fn carrier_graph(records: &[B5Record]) -> super::super::B5Graph {
+    crate::test_support::with_service_context(|ctx| {
+        super::super::parse_from_records(
+            ctx,
+            &[],
+            records,
+            &[],
+            super::super::B5GraphScope::Carriers,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("parse the records")
+    .expect("carrier graph")
+}
+
+fn plane_height(surface: Option<&B5Surface>) -> Option<f64> {
+    let Some(B5Surface::Plane { origin, .. }) = surface else {
+        return None;
+    };
+    Some(origin.get().z)
+}
+
+#[test]
+fn a_class_3d_record_copies_a_plane_with_its_uniform_scale() {
+    let mut source = plane_record(1);
+    source.payload = crate::test_support::test_b5::b5_plane_payload([0.0, 0.0, 3.0]);
+    let graph = carrier_graph(&[
+        source,
+        copy_record(2, 1, 1.0, [0.0, 0.0, 1.0]),
+        copy_record(3, 1, 2.0, [0.0, 0.0, 1.0]),
+    ]);
+    assert_eq!(
+        [2, 3].map(|id| plane_height(graph.surfaces.get(&id))),
+        [Some(4.0), Some(7.0)]
+    );
+}
+
+#[test]
+fn an_alias_of_a_class_3d_copy_resolves_in_the_targeted_graph() {
+    use crate::test_support::test_b5::append_b5_record;
+
+    let mut bytes = Vec::new();
+    append_b5_record(&mut bytes, 0x27, 1, &plane_record(1).payload);
+    let copy = copy_record(2, 1, 1.0, [0.0, 0.0, 1.0]);
+    append_b5_record(&mut bytes, 0x3d, 2, &copy.payload);
+    append_b5_record(&mut bytes, 0x2e, 3, &[0x81, 0x18, 2, 0]);
+    let frames = crate::families::object_frames::object_stream_frames(&bytes).collect::<Vec<_>>();
+    let graph = crate::test_support::with_service_context(|ctx| {
+        super::super::targeted_geometry_graph_from_frames(
+            ctx,
+            &bytes,
+            &frames,
+            &mut crate::nurbs::LaneRefusals::new(),
+        )
+    })
+    .expect("parse the frames")
+    .expect("carrier graph");
+    assert_eq!(plane_height(graph.surfaces.get(&3)), Some(1.0));
+}
+
+#[test]
+fn an_offset_lies_on_the_side_that_the_sign_of_its_distance_states() {
+    let mut carrier = plane_record(2);
+    carrier.payload = crate::test_support::test_b5::b5_plane_payload([0.0, 0.0, 3.0]);
+    let graph = carrier_graph(&[
+        plane_record(1),
+        carrier,
+        offset_record(3, 2, 1, 3.0),
+        offset_record(4, 2, 1, -3.0),
+    ]);
+    assert_eq!(
+        graph.offset_surfaces.keys().copied().collect::<Vec<_>>(),
+        [3]
+    );
+}
