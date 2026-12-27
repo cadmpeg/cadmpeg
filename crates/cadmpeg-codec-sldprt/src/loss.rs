@@ -103,6 +103,10 @@ pub(crate) enum SldprtLossCode {
     /// that holds a nonzero subnormal value gives no relation point.
     SketchPointCoordinatesSubnormal,
     SketchRelationPointPlaceUnsettled,
+    /// A curve marker that a relation names gives no line: its record names no
+    /// two end points, or neither the fitted transforms of the sketch nor its
+    /// frame place them.
+    SketchRelationLineUnplaced,
     /// A profile sketch lies on a plane the decoder assumes (open item
     /// DI-73): the plane that the preceding object's or the lane's plane
     /// reference names where neither its own object nor the plane object that
@@ -236,6 +240,7 @@ pub(crate) enum SldprtLossCode {
     FeatureExtrudeReversalAssumed,
     FeatureExtrudeCutAssumed,
     FeatureOffsetPlaneSideAssumed,
+    FeatureStreamReadingAssumed,
     FeaturePlaneDataMatrixFormAssumed,
     FeatureOffsetPlaneFrameConflict,
     FeatureOffsetPlaneDistanceDisplayed,
@@ -664,6 +669,7 @@ impl SldprtLossCode {
             Self::SketchTextDropped => "sketch.text-dropped",
             Self::SketchPointCoordinatesSubnormal => "sketch.point-coordinates-subnormal",
             Self::SketchRelationPointPlaceUnsettled => "sketch.relation-point-place-unsettled",
+            Self::SketchRelationLineUnplaced => "sketch.relation-line-unplaced",
             Self::SketchPlaneBindingAssumed => "sketch.plane-binding-assumed",
             Self::SketchReuseContoursAssumed => "sketch.reuse-contours-assumed",
             Self::SketchPointRecordIndexBasisAssumed => "sketch.point-record-index-basis-assumed",
@@ -751,6 +757,7 @@ impl SldprtLossCode {
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
             Self::FeatureExtrudeCutAssumed => "feature.extrude-cut-assumed",
             Self::FeatureOffsetPlaneSideAssumed => "feature.offset-plane-side-assumed",
+            Self::FeatureStreamReadingAssumed => "feature.stream-reading-assumed",
             Self::FeaturePlaneDataMatrixFormAssumed => "feature.plane-data-matrix-form-assumed",
             Self::FeatureOffsetPlaneFrameConflict => "feature.offset-plane-frame-conflict",
             Self::FeatureOffsetPlaneDistanceDisplayed => "feature.offset-plane-distance-displayed",
@@ -1160,6 +1167,7 @@ impl SldprtLossCode {
             | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
+            | Self::SketchRelationLineUnplaced
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchReuseContoursAssumed
@@ -1248,6 +1256,7 @@ impl SldprtLossCode {
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureExtrudeCutAssumed
             | Self::FeatureOffsetPlaneSideAssumed
+            | Self::FeatureStreamReadingAssumed
             | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
             | Self::FeatureOffsetPlaneDistanceDisplayed
@@ -1806,6 +1815,7 @@ impl SldprtLossCode {
             | Self::SketchTextDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
+            | Self::SketchRelationLineUnplaced
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchReuseContoursAssumed
@@ -1895,6 +1905,7 @@ impl SldprtLossCode {
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureExtrudeCutAssumed
             | Self::FeatureOffsetPlaneSideAssumed
+            | Self::FeatureStreamReadingAssumed
             | Self::FeaturePlaneDataMatrixFormAssumed
             | Self::FeatureOffsetPlaneFrameConflict
             | Self::FeatureOffsetPlaneDistanceDisplayed
@@ -2033,6 +2044,7 @@ mod tests {
                 "sketch.text-dropped",
                 "sketch.point-coordinates-subnormal",
                 "sketch.relation-point-place-unsettled",
+                "sketch.relation-line-unplaced",
                 "sketch.plane-binding-assumed",
                 "sketch.reuse-contours-assumed",
                 "sketch.point-record-index-basis-assumed",
@@ -2122,6 +2134,7 @@ mod tests {
                 "feature.extrude-reversal-assumed",
                 "feature.extrude-cut-assumed",
                 "feature.offset-plane-side-assumed",
+                "feature.stream-reading-assumed",
                 "feature.plane-data-matrix-form-assumed",
                 "feature.offset-plane-frame-conflict",
                 "feature.offset-plane-distance-displayed",

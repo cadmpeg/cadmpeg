@@ -31,6 +31,7 @@ use cadmpeg_ir::topology::{EdgeCarrier, LoopBoundary};
 use super::super::super::profile_check;
 use super::super::super::sketch::selection;
 use crate::resolved_features::hops::face_lists;
+use crate::sole::sole;
 
 /// `FACE_ID_2001` codes of the end-face classes (§5.7).
 const END_FACE_CODES: [i64; 2] = [40, 81];
@@ -292,7 +293,7 @@ fn curve_through<'c>(
         return Some(**entity);
     }
     let ends = points.get(..2)?;
-    let mut ending = on.into_iter().filter(|(_, curve)| {
+    let ending = on.into_iter().filter(|(_, curve)| {
         curve.ends().is_some_and(|curve_ends| {
             ends.iter().all(|&(x, y, _)| {
                 curve_ends
@@ -301,8 +302,7 @@ fn curve_through<'c>(
             })
         })
     });
-    let (entity, _) = ending.next()?;
-    ending.next().is_none().then_some(*entity)
+    sole(ending).map(|(entity, _)| *entity)
 }
 
 fn distance(curve: &PlanarCurve, u: f64, v: f64) -> Option<f64> {

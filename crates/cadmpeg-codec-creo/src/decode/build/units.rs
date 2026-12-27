@@ -307,12 +307,10 @@ mod tests {
                 .admit_curve(
                     ctx,
                     &mut ir,
-                    cadmpeg_ir::geometry::Curve {
-                        parameter_range: None,
-                        id: curve_id,
-                        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
-                        source_object: None,
-                    },
+                    cadmpeg_ir::geometry::Curve::new(
+                        curve_id,
+                        CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
+                    ),
                 )
         })
         .expect_err("overflow must refuse");
@@ -330,13 +328,12 @@ mod tests {
             source_carriers.admit_surface(
                 ctx,
                 &mut ir,
-                cadmpeg_ir::geometry::Surface {
-                    id: surface_id.clone(),
-                    geometry: cadmpeg_ir::geometry::SurfaceGeometry::Solved(
-                        SolvedSurfaceGeometry::Unknown { record: None },
-                    ),
-                    source_object: None,
-                },
+                cadmpeg_ir::geometry::Surface::new(
+                    surface_id.clone(),
+                    cadmpeg_ir::geometry::SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown {
+                        record: None,
+                    }),
+                ),
             )
         })
         .expect("surface admission");
@@ -372,14 +369,12 @@ mod tests {
             source_carriers.admit_curve(
                 ctx,
                 &mut ir,
-                cadmpeg_ir::geometry::Curve {
-                    parameter_range: None,
-                    id: curve_id.clone(),
-                    geometry: cadmpeg_ir::geometry::CurveGeometry::Solved(
-                        SolvedCurveGeometry::Unknown { record: None },
-                    ),
-                    source_object: None,
-                },
+                cadmpeg_ir::geometry::Curve::new(
+                    curve_id.clone(),
+                    cadmpeg_ir::geometry::CurveGeometry::Solved(SolvedCurveGeometry::Unknown {
+                        record: None,
+                    }),
+                ),
             )
         })
         .expect("curve admission");

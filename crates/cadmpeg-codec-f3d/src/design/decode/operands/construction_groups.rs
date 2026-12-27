@@ -15,6 +15,7 @@ use crate::design::decode::scopes::extrude::{
 use crate::design::decode::scopes::parameter_scope::payload_prologue;
 use crate::design::decode::scopes::shared_frames::marked_record_reference;
 use crate::design::decode::scopes::shared_frames::rigid_transform_at;
+use crate::design::decode::scopes::shared_frames::zeros_in;
 use crate::design::decode::text::design_record_id;
 use crate::design::{design_feature_family, is_solid_primitive, DesignFeatureFamily};
 use crate::layout::{
@@ -976,19 +977,16 @@ pub(super) fn extended_construction_path_prefix(bytes: &[u8], start: usize) -> O
     let zero_run = start + extended_path::ZERO_RUN;
     let trailing_zero_run = start + extended_path::TRAILING_ZERO_RUN;
     Some(
-        bytes
-            .get(zero_run..start + extended_path::PREFIX_VALUE)?
-            .iter()
-            .all(|byte| *byte == 0)
+        zeros_in(bytes, zero_run..start + extended_path::PREFIX_VALUE)
             && matches!(
                 View::u32_le_at(bytes, start + extended_path::PREFIX_VALUE)?,
                 crate::layout::assembly_locator_prefix_two::WORD_VALUE
                     | extended_path::PREFIX_VALUE_VALUE
             )
-            && bytes
-                .get(trailing_zero_run..start + extended_path::ENTITY_MARKER)?
-                .iter()
-                .all(|byte| *byte == 0)
+            && zeros_in(
+                bytes,
+                trailing_zero_run..start + extended_path::ENTITY_MARKER,
+            )
             && *bytes.get(start + extended_path::ENTITY_MARKER)?
                 == extended_path::ENTITY_MARKER_VALUE,
     )

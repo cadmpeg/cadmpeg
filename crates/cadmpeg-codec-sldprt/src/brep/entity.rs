@@ -2,6 +2,7 @@
 //! The `SolidWorks` facts that the attribute records of one stream state:
 //! face colours, face and body identities, body modifiers, and face keys.
 
+use crate::sole::unanimous_by;
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::topology::Color;
@@ -103,14 +104,11 @@ fn current_linked_color(candidates: &[LinkedColor]) -> Option<LinkedColor> {
         .iter()
         .map(|candidate| candidate.parent_seq)
         .max()?;
-    let mut current = candidates
+    let current = candidates
         .iter()
         .copied()
         .filter(|candidate| candidate.parent_seq == latest);
-    let first = current.next()?;
-    current
-        .all(|candidate| candidate.color == first.color)
-        .then_some(first)
+    unanimous_by(current, |other, first| other.color == first.color)
 }
 
 pub(crate) fn metadata(

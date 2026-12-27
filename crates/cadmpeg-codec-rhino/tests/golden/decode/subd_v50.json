@@ -69,8 +69,8 @@
                   0.875
                 ],
                 "sharpness": [
-                  0.25,
-                  0.25
+                  0.0,
+                  0.0
                 ],
                 "tag": "smooth",
                 "vertices": [
@@ -84,8 +84,8 @@
                   0.875
                 ],
                 "sharpness": [
-                  0.25,
-                  0.25
+                  0.0,
+                  0.0
                 ],
                 "tag": "smooth",
                 "vertices": [
@@ -99,8 +99,8 @@
                   0.875
                 ],
                 "sharpness": [
-                  0.25,
-                  0.25
+                  0.0,
+                  0.0
                 ],
                 "tag": "smooth",
                 "vertices": [
@@ -114,8 +114,8 @@
                   0.875
                 ],
                 "sharpness": [
-                  0.25,
-                  0.25
+                  0.0,
+                  0.0
                 ],
                 "tag": "smooth",
                 "vertices": [
@@ -415,6 +415,18 @@
         },
         "message": "f09ba4d9-455b-42c3-ba3b-e6ccacef853b: SubD anonymous CRC mismatch at offset 258",
         "severity": "error"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "object.decode-diagnostic",
+            "kind": "decode_diagnostic",
+            "namespace": "rhino"
+          }
+        },
+        "message": "SubD with an edge sharpness, which the class reads only from archive version 80 on: the neutral cage does not hold it",
+        "severity": "warning"
       }
     ],
     "notes": [
