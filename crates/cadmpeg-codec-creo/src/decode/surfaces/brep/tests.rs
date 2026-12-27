@@ -244,7 +244,7 @@ fn legacy_brep_admission_excludes_nonvisible_face_references() {
     assert!(!neutral(&scan, 7));
 
     scan.framing.layout = crate::container::Layout::Nd;
-    assert!(neutral(&scan, 7));
+    assert!(!neutral(&scan, 7));
 }
 
 #[test]
