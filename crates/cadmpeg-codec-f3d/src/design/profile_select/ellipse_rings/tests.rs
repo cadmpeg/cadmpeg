@@ -245,6 +245,20 @@ fn an_elliptical_arc_and_its_chord_are_a_region_without_a_profile_loop() {
     assert_eq!(gap.stated(&operand(&whole(1..=2), &[])), None);
 }
 
+/// The ring of the half ellipse passes its left corner, where a spline that
+/// starts and ends there adds two more ends.
+#[test]
+fn a_curve_that_ends_where_it_starts_is_no_part_of_another_ring() {
+    let mut fixture = Fixture::new(vec![
+        dividing_spline((-10.0, 0.0), (-15.0, 5.0), (-10.0, 0.0)),
+        ellipse(Some([0.0, PI])),
+        line((-10.0, 0.0), (10.0, 0.0)),
+    ]);
+    fixture.sketch.profiles.clear();
+    assert!(fixture.stated(&operand(&whole(2..=3), &[])).is_some());
+    assert_eq!(fixture.stated(&operand(&whole(1..=3), &[])), None);
+}
+
 #[test]
 fn an_ellipse_is_a_hole_of_a_rectangle() {
     let mut geometry = rectangle();

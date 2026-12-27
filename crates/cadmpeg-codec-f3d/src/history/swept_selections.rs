@@ -15,7 +15,9 @@ use cadmpeg_ir::design::ids::{FeatureId, SketchId};
 use cadmpeg_ir::design::selection::{BoundaryUse, SketchRegion};
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::design::decode::operands::sketch_profiles::separate_sketch_profiles;
+use crate::design::decode::operands::sketch_profiles::{
+    profile_flags_assumption_loss, separate_sketch_profiles,
+};
 use crate::design::extrude_travel::LimitGroups;
 use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{body_recipe_faces, group_faces};
@@ -530,15 +532,17 @@ fn separate_profile_losses(
     others: usize,
 ) -> Vec<LossNote> {
     let listed = operands.len();
-    let read = operands
+    let is_read = |operand: &&DesignSketchProfileOperand| {
+        bound
+            .iter()
+            .any(|held| held.record_index == operand.record_index)
+    };
+    let read = operands.iter().filter(is_read).count();
+    let mut losses = operands
         .iter()
-        .filter(|operand| {
-            bound
-                .iter()
-                .any(|held| held.record_index == operand.record_index)
-        })
-        .count();
-    let mut losses = Vec::new();
+        .filter(is_read)
+        .filter_map(profile_flags_assumption_loss)
+        .collect::<Vec<_>>();
     if read > 1 {
         losses.push(F3dLossCode::FeatureExtrudeProfileGroupUnionAssumed.note(format!(
             "Feature {feature} is read to extrude the regions of {read} of its {listed} Sketch-profile operands together; the operands name several Sketches (DR-165)."

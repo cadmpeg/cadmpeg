@@ -116,7 +116,8 @@ fn ring_curves<'a>(
 }
 
 /// The directed uses of `curves` that close one ring. A closed curve is a
-/// ring by itself. The ends of other curves meet in pairs.
+/// ring by itself and no part of another ring. The ends of other curves meet
+/// in pairs.
 fn closed_ring(curves: &[&SketchEntity], tolerance: f64) -> Option<Vec<SketchProfileBoundaryUse>> {
     if let [only] = curves {
         if only.geometry.curve()?.closes() {
@@ -138,6 +139,9 @@ fn closed_ring(curves: &[&SketchEntity], tolerance: f64) -> Option<Vec<SketchPro
             ))
         })
         .collect::<Option<Vec<_>>>()?;
+    if open.len() > 1 && open.iter().any(|(_, [from, to])| near(*from, *to)) {
+        return None;
+    }
     let (first, [start, mut reached]) = open.pop()?;
     let mut ring = vec![whole_use(first, false)?];
     while !open.is_empty() {

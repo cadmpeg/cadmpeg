@@ -121,3 +121,29 @@ fn the_losses_of_operands_on_two_sketches_state_what_the_profile_holds() {
         }
     }
 }
+
+#[test]
+fn an_operand_whose_regions_are_read_reports_its_assumed_tail_flags() {
+    let operands = [101, 102].map(|record| {
+        let mut operand = operand(record, record - 100);
+        operand.compact_tail_flags = Some([true, false]);
+        operand
+    });
+    let bound = [DesignProfileRegions {
+        record_index: 101,
+        selected: DesignSelectedRegions {
+            sketch: SketchId::mint("f3d:model:sketch#1").unwrap(),
+            regions: Vec::new(),
+        },
+    }];
+    let feature = FeatureId::mint("f3d:model:feature#80").unwrap();
+    let losses = separate_profile_losses(&feature, &operands, &bound, 0);
+    let flags = losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::FeatureSketchProfileFlagsAssumed.kind())
+        .collect::<Vec<_>>();
+    let [loss] = flags.as_slice() else {
+        panic!("one operand is read: {losses:?}");
+    };
+    assert!(loss.message.contains("operand record 101 "), "{loss:?}");
+}
