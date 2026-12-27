@@ -246,8 +246,9 @@ pub(crate) fn header_losses(
 }
 
 /// Analytic geometry does not resolve a smaller linear tolerance.
+const MIN_LINEAR_TOLERANCE_MM: f64 = 1.0e-7;
 const MIN_LINEAR_TOLERANCE: cadmpeg_ir::scalar::PositiveLength =
-    match cadmpeg_ir::scalar::PositiveLength::new(1.0e-7) {
+    match cadmpeg_ir::scalar::PositiveLength::new(MIN_LINEAR_TOLERANCE_MM) {
         Some(value) => value,
         None => panic!("the tolerance floor must be positive and finite"),
     };

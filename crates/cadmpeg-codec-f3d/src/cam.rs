@@ -450,9 +450,8 @@ fn record_name(node: XmlNode<'_>) -> Option<&str> {
 fn nearest(definitions: Option<&Vec<(usize, NativeId)>>, start: usize) -> Option<NativeId> {
     let definitions = definitions?;
     let split = definitions.partition_point(|(at, _)| *at <= start);
-    definitions
-        .get(split.saturating_sub(1))
-        .map(|(_, id)| id.clone())
+    let nearest = definitions[..split].last().or(definitions.first())?;
+    Some(nearest.1.clone())
 }
 
 fn family(strategy: &str) -> ManufacturingStrategy {
