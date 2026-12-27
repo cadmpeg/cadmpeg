@@ -229,19 +229,20 @@ fn mesh_texture_ids_resolve_through_design_table_order() {
             vec![
                 TessellationTextureAssignment {
                     source_id: Some("resource:first".into()),
-                    texture: first,
                     triangles: vec![2],
+                    ..TessellationTextureAssignment::new(first)
                 },
                 TessellationTextureAssignment {
                     source_id: Some("resource:second".into()),
-                    texture: second,
                     triangles: vec![1, 4],
+                    ..TessellationTextureAssignment::new(second)
                 },
                 TessellationTextureAssignment {
                     source_id: Some("resource:third".into()),
-                    texture: AssetId::mint("synthetic:test:id#asset:first")
-                        .expect("identity grammar"),
                     triangles: vec![3],
+                    ..TessellationTextureAssignment::new(
+                        AssetId::mint("synthetic:test:id#asset:first").expect("identity grammar")
+                    )
                 },
             ],
             0

@@ -173,8 +173,6 @@ fn presentation_layers(
             Vec::new()
         };
         stated.push(PresentationLayer {
-            id: layer_id(key),
-            name: layer.name.clone(),
             parent: layer
                 .hierarchy
                 .as_ref()
@@ -184,6 +182,7 @@ fn presentation_layers(
             visible: Some(layer.visible),
             items: items.into_iter().map(Into::into).collect(),
             native_ref: cadmpeg_ir::native::native_record_id(key.record_id()),
+            ..PresentationLayer::new(layer_id(key), layer.name.clone())
         });
     }
     Ok(stated)

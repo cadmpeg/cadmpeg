@@ -8,7 +8,7 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::swept::{
     Guide, Loft, LoftShape, PointCondition, PointSection, Section, SectionForm, Spine,
 };
-use cadmpeg_ir::design::options::{NativeOptions, SectionCondition};
+use cadmpeg_ir::design::options::SectionCondition;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
 use super::body::{names_bodies, output, Source, TARGET_BODIES};
@@ -58,16 +58,13 @@ pub(super) fn loft(
     let mut sections: Vec<Section> = sections
         .iter()
         .filter(|group| !is_point(group))
-        .map(|group| Section {
-            form: SectionForm::Profile(match source.read.profile(source.scope, group, None) {
-                Some(profile) => profile,
-                None => source.unread("a section"),
-            }),
-            flip: None,
-            seam: None,
-            condition: None,
-            trim_support: None,
-            spine_point: None,
+        .map(|group| {
+            Section::new(SectionForm::Profile(
+                match source.read.profile(source.scope, group, None) {
+                    Some(profile) => profile,
+                    None => source.unread("a section"),
+                },
+            ))
         })
         .collect();
     if let Some(first) = sections.first_mut().filter(|_| open_start) {
@@ -119,34 +116,22 @@ pub(super) fn loft(
     }
     let guides = rails
         .iter()
-        .map(|rail| Guide {
-            path: source.members(Some(rail), "a rail"),
-            tangency: None,
-            influence: None,
-        })
+        .map(|rail| Guide::new(source.members(Some(rail), "a rail")))
         .collect();
     Some(FeatureOperation::Loft(Box::new(Loft {
         start,
         sections,
         end,
-        cross: Vec::new(),
         spine,
         guides,
-        correspondence: None,
-        shape: LoftShape {
-            style: None,
-            max_degree: None,
-            rebuild: None,
-            ruled: None,
-            closed,
-            relimit: None,
-            merge_tangent_faces: merge_tangent.map(Dimension::Literal),
-            smoothing: None,
-            section_law: None,
-        },
-        output: output(stored.operation, body, targets),
-        native_options: NativeOptions::new(),
-        source_settings: NativeOptions::new(),
+        ..Loft::new(
+            LoftShape {
+                closed,
+                merge_tangent_faces: merge_tangent.map(Dimension::Literal),
+                ..LoftShape::new()
+            },
+            output(stored.operation, body, targets),
+        )
     })))
 }
 
@@ -260,8 +245,11 @@ fn point(
     let selection = source.members(Some(group), "a point section");
     let resolved = source.read.point_position(&selection);
     PointSection {
-        point: Construction::new(vec![ConstructionInput::coincident(selection)], resolved),
         condition: point_condition(condition, operand, source),
+        ..PointSection::new(Construction::new(
+            vec![ConstructionInput::coincident(selection)],
+            resolved,
+        ))
     }
 }
 

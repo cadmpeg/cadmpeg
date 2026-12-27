@@ -85,12 +85,9 @@ fn wire_with_vertex_free_edge(curve: SolvedCurveGeometry) -> (CadIr, String) {
     let mut ir = source_less(&synthetic_wire_body_smbh());
     ir.native = cadmpeg_ir::native::Native::default();
     let curve_id = CurveId::mint("generated:test:vertex-free-curve#0").expect("identity grammar");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: curve_id.clone(),
-        geometry: CurveGeometry::Solved(curve),
-        source_object: None,
-    });
+    ir.geometry
+        .curves
+        .push(Curve::new(curve_id.clone(), CurveGeometry::Solved(curve)));
     let edge = &mut ir.geometry.edges[0];
     edge.carrier = EdgeCarrier::new(Some(curve_id), None).expect("a curve without a range");
     edge.ends = None;
@@ -286,11 +283,9 @@ fn a_pole_loop_is_dropped_and_its_face_written() {
         cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.5, 0.5, 0.0)).expect("finite"),
         None,
     ));
-    ir.geometry.vertices.push(Vertex {
-        id: vertex.clone(),
-        point,
-        tolerance: None,
-    });
+    ir.geometry
+        .vertices
+        .push(Vertex::new(vertex.clone(), point));
     ir.geometry.loops.push(Loop {
         id: pole.clone(),
         face: face.clone(),
@@ -441,12 +436,10 @@ fn geometry_of_a_design_with_no_body_is_named_as_not_written() {
         Vector3::new(1.0, 0.0, 0.0),
     )
     .expect("line");
-    ir.geometry.curves.push(Curve {
-        parameter_range: None,
-        id: CurveId::mint("generated:test:loose-line#0").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
-        source_object: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        CurveId::mint("generated:test:loose-line#0").expect("identity grammar"),
+        CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
+    ));
     let report = assert_written_with_loss(
         &ir,
         None,

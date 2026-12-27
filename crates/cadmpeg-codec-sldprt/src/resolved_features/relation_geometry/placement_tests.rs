@@ -6,6 +6,7 @@ use super::{
     project_relation_point_geometry, project_relation_solved_line_geometry,
     project_spatial_relation_bindings,
 };
+use crate::classification::FeatureInputRelationFamily;
 use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::relations::{SketchConstraint, SketchConstraintDefinitionInput};
@@ -16,8 +17,8 @@ use crate::design_read::spatial_sketches::{
 };
 use crate::loss::SldprtLossCode;
 use crate::records::{
-    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
-    SketchInputEntity, SketchInputKind,
+    FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, SketchInputEntity,
+    SketchInputKind,
 };
 use crate::resolved_features::stream_readings::SolidEdges;
 use crate::test_support::design::{front_sketch, point_entity};

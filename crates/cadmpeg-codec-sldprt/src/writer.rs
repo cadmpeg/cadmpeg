@@ -1,37 +1,42 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic SLDPRT writer for analytic B-reps.
 
+use crate::codec_digests::LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE;
+use crate::codec_digests::SWOBJECTS_LOCAL_DIGEST_ATTRIBUTE;
+use crate::codec_digests::SWOBJECTS_MATERIAL_LOCAL_DIGEST_ATTRIBUTE;
+use crate::parasolid::XT_PRODUCT_LABEL;
 use cadmpeg_core::error::readable;
 use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
-use std::ops::ControlFlow;
 
 mod accounting;
 mod body_drop;
 mod body_records;
 mod default_properties;
 mod envelope;
+pub(crate) mod history_text;
 pub(crate) mod keywords_text;
 mod materials;
 mod metadata_owners;
 pub(crate) mod native;
+mod partition_patch;
 pub(crate) mod patch;
 mod reduce;
 mod stale;
 pub(crate) mod target;
+mod write_prepare;
 
 pub(crate) use accounting::{Held, Unwritten, UnwrittenAttributes};
 
-use crate::decode::retired_states;
 use crate::design_read::configurations::Configuration;
 use crate::design_read::parameters::Parameter;
 use crate::design_read::DesignRead;
 use crate::native::SldprtNative;
+use crate::retired_states;
 use cadmpeg_core::convert::f32_from_f64;
 use cadmpeg_core::decode::tree::XmlDocument;
 use cadmpeg_core::decode::{index_from_u32, DecodeArena, DecodeContext};
-use cadmpeg_core::graph::follow;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::xml::{push_xml, XmlPlace};
 use cadmpeg_core::CodecError;
@@ -72,8 +77,6 @@ const TYPED_BODY_LINEAR_RESOLUTION: f64 = 1.0e-8;
 
 const BASE_11000_MAXIMUM_NODE_TYPE: u16 = 183;
 
-pub(crate) const XT_PRODUCT_LABEL: &str = "SLDPRT";
-
 pub(crate) const DERIVED_SEAM_CURVE_PREFIX: &str = "sldprt:brep:curve#sphere-seam-face:";
 
 pub(crate) fn emitter_profile(
@@ -110,15 +113,6 @@ fn schema_discriminant(ir: &CadIr) -> SchemaDiscriminant {
     }
 }
 
-pub(crate) const SWOBJECTS_LOCAL_DIGEST_ATTRIBUTE: &str = "sldprt_swobjects_local_sha256";
-pub(crate) const SWOBJECTS_MATERIAL_LOCAL_DIGEST_ATTRIBUTE: &str =
-    "sldprt_swobjects_material_local_sha256";
-pub(crate) const SWOBJECTS_METADATA_IDENTITY_LOCAL_DIGEST_ATTRIBUTE: &str =
-    "sldprt_swobjects_metadata_identity_local_sha256";
-pub(crate) const PMI_LOCAL_DIGEST_ATTRIBUTE: &str = "sldprt_pmi_local_sha256";
-pub(crate) const LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE: &str =
-    "sldprt_linear_tolerance_local_sha256";
-
 pub(crate) fn requires_native_partition(ir: &CadIr) -> bool {
     ir.geometry.curves.iter().any(|curve| {
         matches!(
@@ -146,7 +140,7 @@ pub(crate) struct RetainedSource {
     pub(crate) decoded: cadmpeg_ir::codec::Decoded,
     pub(crate) read: DesignRead,
     pub(crate) native: Option<SldprtNative>,
-    comparison: ReadOnce<cadmpeg_ir::codec::DecodeResult>,
+    pub(crate) comparison: ReadOnce<cadmpeg_ir::codec::DecodeResult>,
 }
 
 impl RetainedSource {
@@ -210,7 +204,7 @@ impl<'a> SourceInput<'a> {
 pub(crate) struct RetainedImage<'a> {
     pub(crate) scan: crate::container::ContainerScan<'a>,
     partitions: std::cell::RefCell<HashMap<PartitionStreams, PartitionRead>>,
-    baseline: ReadOnce<RetainedSource>,
+    pub(crate) baseline: ReadOnce<RetainedSource>,
     pub(crate) properties: crate::metadata::PropertyReads,
 }
 
@@ -258,35 +252,6 @@ impl RetainedImage<'_> {
             })
             .clone()
             .map_err(Into::into)
-    }
-
-    pub(crate) fn baseline(
-        &self,
-        ctx: &DecodeContext<'_>,
-        token: NativeToken,
-    ) -> Result<&RetainedSource, CodecError> {
-        self.baseline.get_or_read(|| {
-            let arena = DecodeArena::new();
-            let (mut decoded, read) = ctx.with_arena(&arena, |ctx| {
-                crate::decode::decode_retained(ctx, token, self)
-            })?;
-            sort_arenas(&mut decoded.ir);
-            let native = decoded
-                .ir
-                .native
-                .own(token)
-                .map(|namespace| {
-                    SldprtNative::load_in(ctx, namespace, decoded.ir.tolerances.linear)
-                })
-                .transpose()
-                .map_err(CodecError::from)?;
-            Ok(RetainedSource {
-                decoded,
-                read,
-                native,
-                comparison: ReadOnce::default(),
-            })
-        })
     }
 }
 
@@ -401,7 +366,7 @@ pub(crate) fn write_semantic_with_records(
         && crate::codec_digests::baseline(digests, LINEAR_TOLERANCE_LOCAL_DIGEST_ATTRIBUTE)
             == Some(linear_tolerance_local_sha256(&normalized)?.as_str())
     {
-        crate::writer_patch::patch_partition(
+        crate::writer::partition_patch::patch_partition(
             &normalized,
             annotations,
             source_image
@@ -680,7 +645,7 @@ pub(crate) fn write_semantic_with_records(
                 )
             })?;
         let source_blocks = retained_blocks(retained_records, annotations, &section);
-        match crate::history::write::keywords::history_member(
+        match crate::writer::history_text::keywords::history_member(
             history,
             &section,
             &retained_histories,
@@ -1189,7 +1154,7 @@ fn generated_solidworks_xml(ir: &CadIr, active: &str) -> Vec<u8> {
     output.into_bytes()
 }
 
-fn sort_arenas(ir: &mut CadIr) {
+pub(crate) fn sort_arenas(ir: &mut CadIr) {
     ir.geometry.bodies.sort_by(|a, b| a.id.cmp(&b.id));
     ir.geometry.regions.sort_by(|a, b| a.id.cmp(&b.id));
     ir.geometry.shells.sort_by(|a, b| a.id.cmp(&b.id));
@@ -1285,7 +1250,7 @@ fn retained_partition(
     let Some(expected) = crate::codec_digests::baseline(digests, "brep_local_sha256") else {
         return Ok(None);
     };
-    if crate::decode::brep_local_sha256(ctx, ir)? != expected {
+    if crate::codec_digests::brep_local_sha256(ctx, ir)? != expected {
         return Ok(None);
     }
     let Some(scan) = source_scan else {
@@ -2242,7 +2207,7 @@ const FEATURE_INPUT_OBJECT_NAME: TextCapacity =
 pub(crate) const CAPACITY_FIELDS: &[TextCapacity] = &[
     materials::MATERIAL_NAME,
     FEATURE_INPUT_OBJECT_NAME,
-    crate::resolved_features::write_prepare::GENERATED_NAME,
+    crate::writer::write_prepare::GENERATED_NAME,
 ];
 
 fn fit_feature_input_renames(renames: &mut Vec<patch::FeatureInputRename>, cut: &mut Vec<String>) {
@@ -2851,7 +2816,7 @@ fn retained_display_sections(
 fn retained_history_sections<'a>(
     baseline: &'a RetainedSource,
     scan: &crate::container::ContainerScan<'_>,
-) -> Result<Vec<crate::history::write::keywords::RetainedHistory<'a>>, CodecError> {
+) -> Result<Vec<crate::writer::history_text::keywords::RetainedHistory<'a>>, CodecError> {
     let Some(native) = &baseline.native else {
         return Ok(Vec::new());
     };
@@ -2879,71 +2844,6 @@ fn retained_history_sections<'a>(
             Ok((history, name.to_owned(), source.payload().to_vec()))
         })
         .collect()
-}
-
-pub(crate) fn validate_feature_graph(
-    features: &[crate::records::Feature],
-) -> Result<(), CodecError> {
-    let mut tagged_sources = HashSet::new();
-    let mut by_source = HashMap::new();
-    for feature in features {
-        if let Some(id) = feature.object_identity() {
-            if !tagged_sources.insert((feature.xml_tag.as_str(), id)) {
-                return Err(CodecError::Malformed("duplicate feature source id".into()));
-            }
-            cadmpeg_core::decode::insert_unique(&mut by_source, id, feature);
-        }
-    }
-    let mut by_record = HashMap::new();
-    for feature in features {
-        by_record.insert(feature.id.as_str(), feature);
-    }
-    if by_record.len() != features.len() {
-        return Err(CodecError::Malformed("duplicate feature record id".into()));
-    }
-    let malformed = |reason: &str| CodecError::Malformed(reason.into());
-    let parent = |feature: &crate::records::Feature| {
-        let Some(link) = feature.tree_parent.as_ref() else {
-            return Ok(None);
-        };
-        if let Some(id) = link.record_id() {
-            return match by_record.get(id) {
-                Some(node) => Ok(Some(node.id.as_str())),
-                None => Err(malformed("feature references missing tree parent")),
-            };
-        }
-        match link.source_id() {
-            // The reserved marker names no object, so no chain runs through it.
-            Some(crate::records::FeatureSource::Reserved) => Ok(None),
-            Some(source) => match by_source.get(&source) {
-                Some(Some(node)) => Ok(Some(node.id.as_str())),
-                Some(None) => Err(malformed(
-                    "feature parent source id names more than one feature",
-                )),
-                None => Err(malformed("feature references missing parent")),
-            },
-            None => Err(malformed("feature references missing parent")),
-        }
-    };
-    let mut known = HashMap::new();
-    for feature in features {
-        let mut refused = Ok(());
-        let end = follow(feature.id.as_str(), &mut known, |id| {
-            match parent(by_record[id]) {
-                Ok(Some(next)) => ControlFlow::Continue(next),
-                Ok(None) => ControlFlow::Break(Some(())),
-                Err(error) => {
-                    refused = Err(error);
-                    ControlFlow::Break(None)
-                }
-            }
-        });
-        refused?;
-        if end.is_none() {
-            return Err(malformed("feature tree cycle"));
-        }
-    }
-    Ok(())
 }
 
 struct DisplayLists {
@@ -3285,7 +3185,8 @@ pub(crate) fn block(payload: &[u8], section: &str, type_id: u32) -> Result<Vec<u
 
 #[cfg(test)]
 mod nurbs_write_tests {
-    use super::{pmi_local_sha256, PMI_LOCAL_DIGEST_ATTRIBUTE};
+    use super::pmi_local_sha256;
+    use crate::codec_digests::PMI_LOCAL_DIGEST_ATTRIBUTE;
     use cadmpeg_ir::document::CadIr;
     use cadmpeg_ir::hash::digest::Sha256Digest;
     use cadmpeg_ir::source_fidelity::CodecDigests;

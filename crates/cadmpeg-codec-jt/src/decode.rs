@@ -1061,10 +1061,8 @@ impl SceneWalkContext<'_, '_> {
             return Ok(());
         };
         let tessellation = tessellation.with_source_object(Some(SourceObjectAssociation {
-            geometry_role: None,
-            format: cadmpeg_ir::codec_id!("jt"),
-            object_id: object_id_str,
             instance_path: state.instance_path.clone(),
+            ..SourceObjectAssociation::new(cadmpeg_ir::codec_id!("jt"), object_id_str)
         }));
 
         let annotation_stream = StreamHandle::new(cadmpeg_ir::stream_name!("jt:container"));
@@ -1309,15 +1307,7 @@ fn detect_document_units(
                     if let Some((scale, length)) =
                         string_props.get(&val_id).and_then(|v| unit_from_label(v))
                     {
-                        return (
-                            scale,
-                            Some(UnitSystem {
-                                length,
-                                angle: None,
-                                mass: None,
-                                time: None,
-                            }),
-                        );
+                        return (scale, Some(UnitSystem::new(length)));
                     }
                 }
             }

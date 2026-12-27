@@ -432,8 +432,8 @@ impl<'ir> UseFrame<'_, 'ir> {
                     return Ok(None);
                 };
                 Ok::<_, MeasureFailure>(FinitePoint3::new(point).map(|point| FootJet {
-                    point,
                     partials: FiniteVector3::new(velocity).map(|velocity| [velocity]),
+                    ..FootJet::new(point)
                 }))
             })?;
             if let Some(foot) = foot.filter(|foot| foot.distance <= self.alpha) {

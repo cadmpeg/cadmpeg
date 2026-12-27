@@ -12,10 +12,9 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_parasolid::deltas::replay::{MainLineError, MarkLine};
 use cadmpeg_parasolid::records::DeltasRecords;
 
+use crate::ascii_case::contains_ascii_case_insensitive;
 use crate::carchive::reader::MarkOwner;
-use crate::container::{
-    contains_ascii_case_insensitive, section_payload, section_stem, ContainerScan,
-};
+use crate::container::{section_payload, section_stem, ContainerScan};
 use crate::layout::pmark_record_head as head;
 use crate::loss::SldprtLossCode;
 use crate::records::FeatureInputLane;

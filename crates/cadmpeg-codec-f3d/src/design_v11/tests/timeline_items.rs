@@ -62,12 +62,10 @@ fn a_component_pattern_states_its_parameters_where_its_layout_is_not_read() {
 
     let circle = |count: Option<u32>| {
         let count = count.map(Dimension::Literal);
-        PatternLayout::Circular(CircularLayout {
-            axis: Construction::new(Vec::new(), None),
-            angular: PatternRun::new(Spacing::Span { count, span: None }, None),
-            radial: None,
-            orientation: None,
-        })
+        PatternLayout::Circular(CircularLayout::new(
+            Construction::new(Vec::new(), None),
+            PatternRun::new(Spacing::Span { count, span: None }, None),
+        ))
     };
     let rectangular = PatternLayout::Native(cadmpeg_core::nonblank_literal!("f3d:rectangular"));
     for (kind, layout, stated) in [
@@ -84,13 +82,10 @@ fn a_component_pattern_states_its_parameters_where_its_layout_is_not_read() {
         );
         let mut features = documents.remove("").unwrap().features;
         features[0].definition.operation =
-            FeatureOperation::ComponentPattern(Box::new(ComponentPattern {
-                seeds: OrderedSelection::named(Anchor::Current, Vec::new()).unwrap(),
+            FeatureOperation::ComponentPattern(Box::new(ComponentPattern::new(
+                OrderedSelection::named(Anchor::Current, Vec::new()).unwrap(),
                 layout,
-                instances: Vec::new(),
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            }));
+            )));
         let owned = Parameter {
             name: "depth".to_owned(),
             ..parameter("depth", Some(id.as_str()), "10 mm", "mm", 1.0)

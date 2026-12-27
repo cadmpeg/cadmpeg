@@ -227,7 +227,7 @@ fn parse_mesh(property: &PropertyRecord, bytes: &[u8]) -> Result<Tessellation, C
         Vec::new(),
     )
     .map_err(|err| CodecError::Malformed(err.to_string()))?
-    .with_of(Meshed::definition(crate::product::document_definition_id()?))
+    .with_of(Meshed::definition(crate::native::document_definition_id()?))
     .with_source_object(Some(association(&property.owner)?)))
 }
 

@@ -467,7 +467,9 @@ fn kernel_loss(loss: &AsmLoss<'_>) -> LossNote {
             AlibreLossCode::SourceRecordExtensionsUnprojected
         }
         AsmLoss::RecordsUnread(_) => AlibreLossCode::SourceStreamsUndecoded,
-        AsmLoss::UnmappedSupportChart { .. } => AlibreLossCode::GeometrySupportChartUnresolved,
+        AsmLoss::UnmappedSupportChart { .. } | AsmLoss::SupportPcurveDropped { .. } => {
+            AlibreLossCode::GeometrySupportChartUnresolved
+        }
     };
     code.note(loss.to_string())
 }
