@@ -7,7 +7,9 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::brep::{add_mesh_body, MeshBrepError, MeshBrepOptions, MeshInput};
+use crate::brep::{
+    add_mesh_body, MeshBrepError, MeshBrepOptions, MeshInput, MAX_RECOGNIZED_TRIANGLES,
+};
 use crate::collect::collect;
 use crate::history;
 use crate::loss::MeshLossCode;
@@ -72,6 +74,13 @@ pub fn faceted(
     let mut curved = 0;
     for (at, mesh) in meshes.iter().enumerate() {
         ctx.charge_entities(u64_from_index(mesh.triangles.len()), "mesh facet")?;
+        if mesh.triangles.len() > MAX_RECOGNIZED_TRIANGLES {
+            losses.push(MeshLossCode::SourceShapeNotSearched.note(format!(
+                "mesh {} has {} triangles, more than the {MAX_RECOGNIZED_TRIANGLES} that are searched for curved faces, and keeps plane faces",
+                mesh.name.clone().unwrap_or_else(|| at.to_string()),
+                mesh.triangles.len()
+            )));
+        }
         let positions: Vec<[f64; 3]> = mesh
             .positions
             .iter()

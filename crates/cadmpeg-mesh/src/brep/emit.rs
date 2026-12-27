@@ -14,7 +14,7 @@ use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, IdentityNamespace, LoopId, PointId,
     RegionId, ShellId, SurfaceId, VertexId,
 };
-use cadmpeg_ir::math::array::{norm, sub};
+use cadmpeg_ir::math::array::{add, norm, scale, sub};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
@@ -32,6 +32,11 @@ use super::regions::Regions;
 use super::runs::RunSet;
 use super::shape::{perpendicular, Shape};
 use super::MeshBrepError;
+
+/// The linear tolerance of a document that states none.
+const STANDARD_LINEAR_MM: f64 = 1.0e-6;
+/// A stated tolerance is this much greater than the measured distance.
+const ROUNDING: f64 = 1.01;
 
 /// The identity namespaces of the entities of one mesh.
 struct Names {
@@ -209,6 +214,56 @@ fn surface(shape: &Shape, frame: Option<(V3, V3)>) -> Result<SolvedSurfaceGeomet
     })
 }
 
+/// How far the geometry lies from the surfaces of the faces around it.
+struct Offsets {
+    vertices: Vec<f64>,
+    runs: Vec<f64>,
+}
+
+impl Offsets {
+    fn of(mesh: &Mesh, regions: &Regions, run_set: &RunSet) -> Result<Self, MeshBrepError> {
+        let mut offsets = Self {
+            vertices: vec![0.0; mesh.pos.len()],
+            runs: vec![0.0; run_set.runs.len()],
+        };
+        for (region, rings) in run_set.rings.iter().enumerate() {
+            if rings.is_empty() {
+                continue;
+            }
+            let carrier = regions.list.slot(region)?.carrier();
+            for &index in rings.iter().flatten() {
+                let index = to_usize(index)?;
+                let run = run_set.runs.slot(index)?;
+                let (start, end) = (to_usize(run.start)?, to_usize(run.end)?);
+                let (from, to) = (*mesh.pos.slot(start)?, *mesh.pos.slot(end)?);
+                let middle = scale(add(from, to), 0.5);
+                let [at_start, at_end, at_middle] =
+                    [from, to, middle].map(|point| carrier.distance(point).abs());
+                for (vertex, distance) in [(start, at_start), (end, at_end)] {
+                    let slot = offsets.vertices.slot_mut(vertex)?;
+                    *slot = slot.max(distance);
+                }
+                // Both runs of an edge hold the greater distance.
+                let along = at_start.max(at_end).max(at_middle);
+                for side in [index, to_usize(run.partner)?] {
+                    let slot = offsets.runs.slot_mut(side)?;
+                    *slot = slot.max(along);
+                }
+            }
+        }
+        Ok(offsets)
+    }
+}
+
+/// The tolerance to state for geometry this far from its surfaces, or `None`
+/// where the tolerance of the document covers it.
+fn stated(distance: f64) -> Option<PositiveLength> {
+    let with_rounding = distance * ROUNDING;
+    (with_rounding > STANDARD_LINEAR_MM)
+        .then(|| PositiveLength::new(with_rounding))
+        .flatten()
+}
+
 pub(super) fn emit_into(
     geometry: &mut Topology,
     mesh: &Mesh,
@@ -238,6 +293,7 @@ fn emit_inner(
     let names = Names::new(naming.namespace)?;
     let scope = naming.scope;
     let key = |index: usize| scope.clone().colon(index);
+    let offsets = Offsets::of(mesh, regions, run_set)?;
 
     let mut used = vec![false; mesh.pos.len()];
     let mut live_run_count = 0_usize;
@@ -268,9 +324,10 @@ fn emit_inner(
         geometry
             .points
             .push(Point::new(point_id.clone(), position, None));
-        geometry
-            .vertices
-            .push(Vertex::new(vertex_id.clone(), point_id));
+        geometry.vertices.push(Vertex {
+            tolerance: stated(*offsets.vertices.slot(index)?),
+            ..Vertex::new(vertex_id.clone(), point_id)
+        });
         *vertex_ids.slot_mut(index)? = Some(vertex_id);
     }
     drop(used);
@@ -347,7 +404,7 @@ fn emit_inner(
             ends: Some(EdgeEnds::new(start_id, end_id)),
             tolerance: match (run.tolerance, &run.curve) {
                 (Some(tolerance), _) => PositiveLength::new(tolerance.max(FIT_TOLERANCE_MM)),
-                (None, EdgeCurve::Line) => None,
+                (None, EdgeCurve::Line) => stated(*offsets.runs.slot(index)?),
                 (None, _) => PositiveLength::new(FIT_TOLERANCE_MM),
             },
             ..Edge::new(

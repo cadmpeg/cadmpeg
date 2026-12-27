@@ -17,6 +17,8 @@ pub enum MeshLossCode {
     SourceFacetSkipped,
     /// Triangles became curved faces or features that the file does not state.
     SourceShapeRecognized,
+    /// A mesh has too many triangles for the search for curved faces.
+    SourceShapeNotSearched,
     /// A mesh gives no body.
     SourceMeshSkipped,
     /// A face does not mesh.
@@ -47,6 +49,10 @@ impl MeshLossCode {
             ),
             Self::SourceShapeRecognized => (
                 "source.shape-recognized",
+                LossTaxonomy::GeometryAgreementSampled,
+            ),
+            Self::SourceShapeNotSearched => (
+                "source.shape-not-searched",
                 LossTaxonomy::GeometryAgreementSampled,
             ),
             Self::SourceMeshSkipped => {

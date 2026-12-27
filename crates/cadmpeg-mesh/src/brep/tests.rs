@@ -1036,3 +1036,26 @@ fn a_triangle_that_a_closed_crack_collapses_is_counted() {
     let (_, with) = convert(&positions, &triangles).unwrap();
     assert_eq!(with.dropped_degenerate_triangles, 1, "{with:?}");
 }
+
+#[test]
+fn corners_off_their_planes_state_the_distance() {
+    let tolerances = |size: f64, jitter: f64| {
+        let (mut positions, triangles) = (cube_corners([0.0; 3], size), cube().1);
+        positions[0][2] += jitter;
+        let (_, ir) = convert(&positions, &triangles);
+        let vertices: Vec<_> = (ir.geometry.vertices.iter())
+            .filter_map(|vertex| vertex.tolerance)
+            .collect();
+        let edges = (ir.geometry.edges.iter())
+            .filter(|edge| edge.tolerance.is_some())
+            .count();
+        (vertices, edges)
+    };
+    let (vertices, edges) = tolerances(10.0, 0.0);
+    assert!(vertices.is_empty());
+    assert_eq!(edges, 0);
+    let (vertices, edges) = tolerances(10.0, 2.0e-5);
+    assert!(!vertices.is_empty());
+    assert!(vertices.iter().all(|tolerance| tolerance.get() < 2.1e-5));
+    assert!(edges > 0);
+}

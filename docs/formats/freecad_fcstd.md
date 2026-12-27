@@ -3792,7 +3792,10 @@ repeated identity or container member, or a member, owner, sketch or parameter t
 names and the document does not hold. For a
 single-sketch history whose unread support has an identity frame and no plane
 modifiers, the writer assumes the origin XY plane and reports
-`fcstd/writer.plane-assumed`. An infinite sketch line becomes a construction line segment
+`fcstd/writer.plane-assumed`. A sketch profile is closed loops of lines, arcs and circles. A
+loop inside another one is a hole, and a loop inside a hole is refused. Only a cut takes a
+profile of several separate areas. A sketch whose plane states a frame and no input attaches
+to the origin XY plane with that frame as its offset. An infinite sketch line becomes a construction line segment
 of 100 mm about its stated point, and `fcstd/writer.line-length-assumed` names it.
 Omitted metadata fields in the represented design arenas
 (`scopes`, `containers`, `spreadsheets`, `parameters`, `features`, `sketches`,

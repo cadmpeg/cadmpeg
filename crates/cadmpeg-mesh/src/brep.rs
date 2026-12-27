@@ -60,8 +60,9 @@
 //! small planar faces. With [`MeshBrepOptions::recognize_curved`], a patch of
 //! such faces whose vertices lie on a cylinder, cone, sphere or torus becomes
 //! one face, or two where it closes around its axis. Its edges are lines, arcs
-//! and splines that lie on both of their faces. A patch with an edge that has
-//! no such curve stays planar.
+//! and splines that lie on both of their faces, or that are near them and
+//! state the distance as their tolerance. A patch with an edge that has no
+//! such curve, or with edges that cross, stays planar.
 //!
 //! Ids are `<namespace>:<kind>#<scope>:<n>`, with [`MeshInput::namespace`],
 //! `scope` the encoded [`MeshInput::scope`], and `<n>` a deterministic counter. Distinct bodies of
@@ -115,7 +116,7 @@ pub const MAX_POSITIONS: usize = 15_000_000;
 /// Most triangles of a mesh whose curved faces are searched. A larger one is
 /// often a scan and keeps its plane faces.
 // resource-cap: MAX_RECOGNIZED_TRIANGLES = 4
-const MAX_RECOGNIZED_TRIANGLES: usize = 200_000;
+pub(crate) const MAX_RECOGNIZED_TRIANGLES: usize = 200_000;
 
 const PLANE_DISTANCE_TOLERANCE_MM: f64 = 0.001;
 

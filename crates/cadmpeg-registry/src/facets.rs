@@ -22,10 +22,10 @@ fn holds_history(format: Format) -> bool {
     matches!(format.name().as_str(), "fcstd")
 }
 
-/// The document with plane and curved faces in place of its triangles, and
-/// with a history where `target` holds one, where `ir` holds meshes
-/// and no body and `target` states exact faces. `None` where the document is
-/// written as it is.
+/// The document with plane and curved faces in place of its triangles, where
+/// `ir` holds meshes and no body and `target` states exact faces. It has a
+/// history where `target` holds one. `None` where the document is written as
+/// it is.
 ///
 /// # Errors
 ///
