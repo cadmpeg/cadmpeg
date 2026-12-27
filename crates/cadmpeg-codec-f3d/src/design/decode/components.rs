@@ -1621,9 +1621,7 @@ fn component_reference<'a>(bytes: &'a [u8], at: &mut usize) -> Option<(u64, Opti
         return None;
     };
     if inline_type.is_some_and(|guid| {
-        !guid.eq_ignore_ascii_case(
-            cadmpeg_f3d_native::records::feature::occurrence_transfer::COMPONENT_TYPE,
-        )
+        !guid.eq_ignore_ascii_case(cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID)
     }) {
         return None;
     }
@@ -2997,7 +2995,7 @@ mod tests {
         bytes.extend_from_slice(&[0; 8]);
         bytes.push(1);
         bytes.extend_from_slice(&1_u32.to_le_bytes());
-        let kind = cadmpeg_f3d_native::records::feature::occurrence_transfer::COMPONENT_TYPE;
+        let kind = cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
         typed_reference(&mut bytes, 10, kind);
         bytes.extend_from_slice(&[0; 5]);
         bytes.extend_from_slice(&1_u32.to_le_bytes());

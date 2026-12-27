@@ -17,7 +17,7 @@ use cadmpeg_ir::scalar::PositiveReal;
 use crate::design::decode::components::{ComponentDefinition, StreamComponents};
 use crate::loss::named_records::NamedRecords;
 use crate::loss::F3dLossCode;
-use crate::xref::{pose_rows, IDENTITY_ROWS};
+use crate::xref::pose_rows;
 use cadmpeg_f3d_native::records::bodies::DesignBodyBinding;
 use cadmpeg_f3d_native::records::component_path::DesignComponentPath;
 use cadmpeg_f3d_native::records::entity_header::DesignFeatureTimeline;
@@ -29,7 +29,7 @@ use cadmpeg_f3d_native::records::feature::{
     },
     scope::DesignParameterScope,
 };
-use cadmpeg_f3d_native::records::identity::LARGEST_CHAINED_TRANSLATION;
+use cadmpeg_f3d_native::records::identity::is_chainable;
 use cadmpeg_f3d_native::records::mesh::DesignRelaxedGuidText;
 
 pub(crate) struct LocalComponentSources<'a> {
@@ -151,8 +151,7 @@ pub(crate) fn project_local_components_with_types(
                     ComponentIdentity::CarrierGuid(&root.component_guid),
                     &root.occurrence_guid,
                     pose.unwrap_or_else(|| {
-                        root.transform()
-                            .map_or(IDENTITY_ROWS, |frame| frame.value.into())
+                        pose_rows(root.transform().map(|frame| frame.value))
                     }),
                 );
                 if pose.is_some() {
@@ -857,9 +856,7 @@ impl<'a> Projector<'a> {
                     self.current_poses.insert(&carrier.id);
                     pose_rows(pose.transform)
                 }
-                None => carrier
-                    .transform()
-                    .map_or(IDENTITY_ROWS, |frame| frame.value.into()),
+                None => pose_rows(carrier.transform().map(|frame| frame.value)),
             };
             self.place(
                 cadmpeg_f3d_native::ids::native_stream(&carrier.id).unwrap_or_default(),
@@ -1087,8 +1084,7 @@ impl<'a> Projector<'a> {
                             .get(carrier.id.as_str())
                             .copied()
                             .or_else(|| {
-                                let stored = carrier.transform();
-                                let rows = stored.map_or(IDENTITY_ROWS, |frame| frame.value.into());
+                                let rows = pose_rows(carrier.transform().map(|frame| frame.value));
                                 Some((neutral_affine(rows)?, None))
                             });
                         let Some((transform, suppressed)) = placed else {
@@ -1345,12 +1341,7 @@ impl<'a> Projector<'a> {
                     .insert(instances[ordinal].key.clone(), supersession);
             }
         }
-        let rows_of = |path: &DesignComponentPath| {
-            path.transform.map_or(
-                IDENTITY_ROWS,
-                cadmpeg_f3d_native::records::component_path::ComponentPathTransform::rows,
-            )
-        };
+        let rows_of = |path: &DesignComponentPath| pose_rows(path.transform);
         let mut jobs = Vec::new();
         for (ordinal, paths) in resolved {
             let first = rows_of(paths[0]);
@@ -2626,9 +2617,7 @@ pub(crate) fn neutral_affine(
     transform: impl Into<[[f64; 4]; 4]>,
 ) -> Option<cadmpeg_ir::transform::Transform> {
     let rows = transform.into();
-    rows.iter()
-        .all(|row| row[3].abs() <= LARGEST_CHAINED_TRANSLATION)
-        .then(|| neutral_motion(rows))?
+    is_chainable(&rows).then(|| neutral_motion(rows))?
 }
 
 pub(crate) fn neutral_transform(

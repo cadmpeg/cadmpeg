@@ -2392,10 +2392,9 @@ fn decode_sketch_points_with_frames(
             let (record_form, companion) = frames_by_entity
                 .get(&decoded.paired_reference)
                 .filter(|companion_frame| {
-                    let design_type = companion_frame.design_type;
-                    design_type.is_type(SKETCH_POINT_COMPANION_TYPE.0)
-                        && design_type.version == SKETCH_POINT_COMPANION_TYPE.1
-                        && design_type.module == SKETCH_POINT_COMPANION_TYPE.2
+                    companion_frame
+                        .design_type
+                        .is_registered_as(SKETCH_POINT_COMPANION_TYPE)
                 })
                 .and_then(|companion_frame| {
                     decode_sketch_point_companion(
@@ -3420,10 +3419,7 @@ fn decode_derived_sketch_point_record(
     let nested_class_tag =
         super::meta::record_header_class_tag(bytes, nested_at, frame.end, frame.entity_id)?;
     let (_, base_type) = meta.tagged_type(nested_class_tag.as_str())?;
-    if !base_type.is_type(SKETCH_POINT_TYPE_GUID)
-        || base_type.version != CURRENT_SKETCH_POINT_TYPE.1
-        || base_type.module != CURRENT_SKETCH_POINT_TYPE.2
-    {
+    if !base_type.is_registered_as(CURRENT_SKETCH_POINT_TYPE) {
         return None;
     }
     let mut decoded = decode_sketch_point_members(
@@ -4986,9 +4982,8 @@ fn conic_curve_members(
         super::meta::record_header_class_tag(bytes, frame.member_end, frame.end, frame.entity_id)?;
     let (_, base_type) = meta.tagged_type(class_tag.as_str())?;
     let members = bytes.get(frame.member_end..frame.end)?;
-    if !base_type.is_type(SKETCH_CURVE_BASE_TYPE.0)
-        || base_type.module != SKETCH_CURVE_BASE_TYPE.1
-        || base_type.version != version
+    let (guid, module) = SKETCH_CURVE_BASE_TYPE;
+    if !base_type.is_registered_as((guid, version, module))
         || members.get(head::ZERO_RUN..head::LEN)? != [0; 8]
     {
         return None;

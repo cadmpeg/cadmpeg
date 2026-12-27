@@ -596,7 +596,7 @@ fn a_damaged_texture_leaves_the_mesh_without_textures() {
 #[test]
 fn a_collection_owner_that_names_another_record_leaves_the_mesh_without_owner() {
     let mut graph = synthetic_mesh_graph(false);
-    let owner = sole_typed_frame(&graph, MESH_COLLECTION_OWNER_TYPE_GUID).start;
+    let owner = sole_typed_frame(&graph, COMPONENT_GUID).start;
     put_reference(
         &mut graph.bytes,
         owner + collection_owner::COLLECTION_BACKLINK,

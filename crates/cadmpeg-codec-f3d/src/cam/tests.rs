@@ -204,10 +204,10 @@ fn cam_notes_name_the_document_and_the_element() {
             F3dLossCode::CamToolUnreadable,
             "object",
             orphan,
-            "tool number 9",
+            "tool number \"9\"",
         ),
     ] {
-        let place = format!("CAM document synthetic, <{element}> at offset {start}: ");
+        let place = format!("CAM document \"synthetic\", <{element}> at offset {start}: ");
         assert!(
             losses.iter().any(|loss| loss.code == code.kind()
                 && loss.message.starts_with(&place)
@@ -230,7 +230,7 @@ fn cam_each_operation_without_a_setup_names_the_assumed_setup() {
         .collect::<Vec<_>>();
     let second = text.rfind("<object").unwrap();
     let starts = [text.find("<object").unwrap(), second]
-        .map(|start| format!("CAM document synthetic, <object> at offset {start}: "));
+        .map(|start| format!("CAM document \"synthetic\", <object> at offset {start}: "));
     assert_eq!(assumed.len(), starts.len(), "{assumed:?}");
     for (message, start) in assumed.iter().zip(&starts) {
         assert!(message.starts_with(start), "{message}");

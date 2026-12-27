@@ -2151,7 +2151,6 @@ pub(super) fn deleted_members_hold(
 }
 
 pub(super) const STANDARD_ROOT_COMPONENT_ENTITY: u32 = 3;
-pub(super) const COMPONENT_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 
 pub(super) fn act_link_is_document_root(
     native: &cadmpeg_f3d_native::native::F3dNative,
@@ -2164,7 +2163,7 @@ pub(super) fn act_link_is_document_root(
     let folder = stream.rsplitn(3, '/').nth(2);
     let component_entities = |entity: u32| {
         native.design_types.iter().any(|kind| {
-            kind.is_type(COMPONENT_TYPE_GUID)
+            kind.is_type(records::body_ownership::COMPONENT_GUID)
                 && ids::native_stream(kind.id()).and_then(|design| design.rsplitn(3, '/').nth(2))
                     == folder
                 && kind

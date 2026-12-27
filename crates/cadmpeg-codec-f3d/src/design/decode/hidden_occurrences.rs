@@ -73,7 +73,7 @@ pub(crate) fn decode_hidden_occurrences(
             &stream,
             &entities,
             &occurrences,
-            &of_type(crate::xref::ROOT_COMPONENT_TYPE_GUID),
+            &of_type(cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID),
             &mut unread,
         ));
     }

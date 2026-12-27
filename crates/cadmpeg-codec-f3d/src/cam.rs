@@ -55,7 +55,7 @@ fn read(
         let Some(view) = scan.entry_view(&entry.name) else {
             losses.push(
                 F3dLossCode::CamDocumentUnreadable
-                    .note(format!("CAM document {} could not be opened", entry.name)),
+                    .note(format!("CAM document {:?} could not be opened", entry.name)),
             );
             continue;
         };
@@ -89,7 +89,7 @@ fn read_entry(
         Err(error) => {
             losses.push(
                 F3dLossCode::CamDocumentUnreadable
-                    .note(format!("CAM document {}: {error}", place.entry)),
+                    .note(format!("CAM document {:?}: {error}", place.entry)),
             );
             Ok(())
         }
@@ -225,7 +225,7 @@ impl<'a> Index<'a> {
 
     fn place(&self, node: XmlNode<'_>) -> String {
         format!(
-            "CAM document {}, <{}> at offset {}",
+            "CAM document {:?}, <{}> at offset {}",
             self.member,
             node.tag_name().name(),
             node.range().start
@@ -520,12 +520,12 @@ fn parse(
     )?;
     if document.descendants().any(unrecognised_form) {
         losses.push(F3dLossCode::CamRecordFormUnread.note(format!(
-            "CAM document {member}: records in section, operation, setup, or job elements are not forms the format states; they stay in the native XML"
+            "CAM document {member:?}: records in section, operation, setup, or job elements are not forms the format states; they stay in the native XML"
         )));
     }
     if document.descendants().any(|node| record(node)) {
         losses.push(F3dLossCode::CamStructureAssumed.note(format!(
-            "CAM document {member}: object nesting, strategy and tool attributes, and named parameter metadata use the source-definition reading; native XML retains all source fields"
+            "CAM document {member:?}: object nesting, strategy and tool attributes, and named parameter metadata use the source-definition reading; native XML retains all source fields"
         )));
     }
     let index = Index::new(ctx, document.tree(), member)?;
@@ -701,12 +701,12 @@ fn parse(
                 tool = nearest(tool_numbers.get(number), start);
                 if tool.is_some() {
                     losses.push(F3dLossCode::CamToolNumberReferenceAssumed.note(format!(
-                        "{}: tool number {number} selects the nearest preceding tool definition, or the first following definition",
+                        "{}: tool number {number:?} selects the nearest preceding tool definition, or the first following definition",
                         index.place(node)
                     )));
                 } else {
                     losses.push(F3dLossCode::CamToolUnreadable.note(format!(
-                        "{}: tool number {number} names no tool",
+                        "{}: tool number {number:?} names no tool",
                         index.place(node)
                     )));
                 }

@@ -1093,11 +1093,11 @@ fn select_model_streams<'a>(
             let first = selected.insert(name.clone());
             if !first {
                 unmatched(format_args!(
-                    "two body maps name BREP entry {name}; the first one stands."
+                    "two body maps name BREP entry {name:?}; the first one stands."
                 ));
             } else if !archived.contains(name.as_str()) {
                 unmatched(format_args!(
-                    "a body map names BREP entry {name}, which the archive does not store."
+                    "a body map names BREP entry {name:?}, which the archive does not store."
                 ));
             }
             first
@@ -1115,7 +1115,7 @@ fn select_model_streams<'a>(
             selected.insert(name.to_owned());
         } else if unnamed {
             unmatched(format_args!(
-                "no body map classifies BREP entry {name}; its bodies are left out."
+                "no body map classifies BREP entry {name:?}; its bodies are left out."
             ));
         }
     }

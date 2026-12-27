@@ -4080,10 +4080,14 @@ fn project_mesh_bodies(
             body.tessellation.triangle_count(),
         )?;
         if unresolved_textures > 0 {
-            report.losses.push(F3dLossCode::MeshTextureUnresolved.note(format!(
-                "{unresolved_textures} triangle(s) of mesh body {} name no texture of the Design texture table; they stay untextured.",
-                body.tessellation.id.as_str()
-            )));
+            let mesh = body.tessellation.id.as_str();
+            let triangles = body.tessellation.triangle_count();
+            let numbers = body.texture_ids.as_ref().map_or(0, Vec::len);
+            report.losses.push(F3dLossCode::MeshTextureUnresolved.note(if numbers == triangles {
+                format!("{unresolved_textures} triangle(s) of mesh body {mesh} name no texture of the Design texture table; they stay untextured.")
+            } else {
+                format!("mesh body {mesh} states {numbers} texture number(s) for {triangles} triangle(s); the mesh stays untextured.")
+            }));
         }
         for (domain, count) in body.unresolved_attributes {
             *unresolved.entry(domain).or_default() += count;

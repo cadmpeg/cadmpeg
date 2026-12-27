@@ -237,9 +237,9 @@ pub(crate) fn derived_base_source(frame: &[u8], start: usize) -> Option<DesignDe
 }
 
 fn registered_as(frame: &DesignPrimaryFrame<'_>, guid: &str, version: u32) -> bool {
-    frame.design_type.is_type(guid)
-        && frame.design_type.version == version
-        && frame.design_type.module == DESIGN_MODULE_FUSION
+    frame
+        .design_type
+        .is_registered_as((guid, version, DESIGN_MODULE_FUSION))
 }
 
 fn mirror_owner(

@@ -1947,7 +1947,9 @@ pub(super) fn rescope(text: &str, occurrence: &str) -> Option<String> {
     cadmpeg_f3d_native::ids::qualify(text, occurrence)
 }
 
-/// The ranges of `text` that a message quotes from the file.
+/// The ranges of `text` that stand in double quotes. A message prints text of
+/// the file with `{:?}`, so that [`rescope_text`] changes the identities of the
+/// decoder and not the text of the file.
 fn quoted(text: &str) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();
     let mut open = None;

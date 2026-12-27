@@ -9,10 +9,10 @@ use cadmpeg_ir::transform::Transform;
 
 use super::{
     decode_rigid_matrix, lp_ascii_strict, take_owned_reference, XrefReference, IDENTITY_ROWS,
-    ROOT_COMPONENT_TYPE_GUID,
 };
 use crate::layout::operation_table_header as header;
 use crate::loss::named_records::NamedRecords;
+use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::feature::assembly_features::DesignComponentOccurrence;
 
 const ACT_INSTANCE_TYPE_GUID: &str = "96E1B59A-1989-4493-AA92-67E6072135F6";
@@ -238,7 +238,7 @@ fn parse_header(body: &[u8], form: TableForm) -> Option<TableHeader> {
     }
     let (source_root_record_index, root_type) = reference.into_local()?;
     if source_root_record_index == 0
-        || root_type.is_some_and(|guid| !guid.eq_ignore_ascii_case(ROOT_COMPONENT_TYPE_GUID))
+        || root_type.is_some_and(|guid| !guid.eq_ignore_ascii_case(COMPONENT_GUID))
     {
         return None;
     }

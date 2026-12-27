@@ -47,6 +47,7 @@ use crate::layout::paramesh_texture_table_prefix as texture_table;
 use crate::paramesh::{decode_mesh_container, MeshAttribute, MeshAttributeDomain, MeshContainer};
 use cadmpeg_core::decode::{bounded_len, u64_from_index, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_f3d_native::records::body_ownership::COMPONENT_GUID;
 use cadmpeg_f3d_native::records::mesh::{
     DesignGuidText, DesignMeshBody, DesignMeshBodyWords, DesignMeshCollection,
     DesignMeshCollectionOwner, DesignMeshEntryName, DesignMeshFeature, DesignMeshFixedRecord,
@@ -110,7 +111,6 @@ const SCENE_AUXILIARY_TYPE_VERSION: u32 = 1;
 const MESH_TEXTURE_FILENAME_TYPE_GUID: &str = "830A2A2B-0AA9-4D6A-ACA1-F7A2B2A06573";
 const MESH_TEXTURE_FILENAME_BASE_TYPE_GUID: &str = "98542EB9-A4F2-4137-A808-DBB5B3CD6159";
 const MESH_TEXTURE_FILENAME_TYPE_VERSION: u32 = 0;
-const MESH_COLLECTION_OWNER_TYPE_GUID: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
 const MESH_COLLECTION_OWNER_BASE_TYPE_GUID: &str = "42054630-20A0-40E1-B969-CFE9E742F5C9";
 const MESH_COLLECTION_OWNER_TYPE_VERSIONS: [u32; 8] = [15, 17, 23, 21, 22, 19, 20, 16];
 const MESH_BODY_OWNER_TYPE_GUID: &str = "CD57BC48-50EC-47DC-975A-FB6DEA72F4DA";
@@ -2494,7 +2494,7 @@ where
         .map(|collection| collection.owner_record_index)
         .collect::<HashSet<_>>();
     let mut collection_owners = source.read_where(
-        MESH_COLLECTION_OWNER_TYPE_GUID,
+        COMPONENT_GUID,
         "mesh collection owner",
         |index| owner_indices.contains(&index),
         |frame| parse_mesh_collection_owner_record(ctx, bytes, frame),
@@ -2619,7 +2619,7 @@ where
                         current_guids.insert(body.guid.record().record_index());
                         feature_bodies.push(body);
                     }
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(error) if super::record::is_fatal(&error) => return Err(error),
                     Err(error) => {
                         unjoined_bodies.push(DesignMeshUnjoinedBody {
                             collection_ordinal: ordinal,
@@ -2667,12 +2667,12 @@ where
                     &parts.entry_names,
                 ) {
                     Ok(Some(relation)) => relation,
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(error) if super::record::is_fatal(&error) => return Err(error),
                     Ok(None) | Err(_) => continue,
                 };
                 let body = match parts.join(&stream, body.remove(), None) {
                     Ok(body) => body,
-                    Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                    Err(error) if super::record::is_fatal(&error) => return Err(error),
                     Err(error) => {
                         losses.push(crate::loss::F3dLossCode::MeshRecordUnjoined.note(format!(
                             "mesh body {body_index}, which a mesh operation made and no mesh collection lists, does not join its records: {error}"
@@ -2726,7 +2726,7 @@ where
     if !unresolved_textures.is_empty() {
         let known = || unresolved_textures.iter().map(String::as_str);
         let names = known()
-            .map(|path| crate::xref::message_name(path, known()))
+            .map(|path| format!("{:?}", crate::xref::message_name(path, known())))
             .collect::<Vec<_>>();
         losses.push(crate::loss::F3dLossCode::MeshTextureUnresolved.note(format!(
             "the archive has no single readable image for the mesh texture file(s) {}; the meshes keep the names as external images",
@@ -3196,14 +3196,14 @@ mod tests {
     mod validation;
     use super::{
         parse_mesh_texture_table_record, parse_scene_node_record, MeshBody, MeshBodyIndex,
-        COMMON_DATA_MODULE, DATA_MODEL_MODULE, FUSION_MODULE, MATRIX_BYTES,
+        COMMON_DATA_MODULE, COMPONENT_GUID, DATA_MODEL_MODULE, FUSION_MODULE, MATRIX_BYTES,
         MESH_BODY_BASE_TYPE_GUID, MESH_BODY_OWNER_BASE_TYPE_GUID, MESH_BODY_OWNER_TYPE_GUID,
         MESH_BODY_OWNER_TYPE_VERSION, MESH_BODY_TYPE_GUID, MESH_BODY_TYPE_VERSION,
         MESH_COLLECTION_BASE_BASE_TYPE_GUID, MESH_COLLECTION_BASE_TYPE_GUID,
         MESH_COLLECTION_BASE_TYPE_VERSION, MESH_COLLECTION_OWNER_BASE_TYPE_GUID,
-        MESH_COLLECTION_OWNER_TYPE_GUID, MESH_COLLECTION_OWNER_TYPE_VERSIONS,
-        MESH_COLLECTION_TYPE_GUID, MESH_COLLECTION_TYPE_VERSION, MESH_ENTRY_NAME_BASE_TYPE_GUID,
-        MESH_ENTRY_NAME_TYPE_GUID, MESH_ENTRY_NAME_TYPE_VERSION, MESH_FEATURE_SCOPE_BASE_TYPE_GUID,
+        MESH_COLLECTION_OWNER_TYPE_VERSIONS, MESH_COLLECTION_TYPE_GUID,
+        MESH_COLLECTION_TYPE_VERSION, MESH_ENTRY_NAME_BASE_TYPE_GUID, MESH_ENTRY_NAME_TYPE_GUID,
+        MESH_ENTRY_NAME_TYPE_VERSION, MESH_FEATURE_SCOPE_BASE_TYPE_GUID,
         MESH_FEATURE_SCOPE_TYPE_GUID, MESH_FEATURE_SCOPE_TYPE_VERSION, MESH_GUID_BASE_TYPE_GUID,
         MESH_GUID_TYPE_GUID, MESH_GUID_TYPE_VERSION, MESH_SCENE_STATE_BASE_TYPE_GUID,
         MESH_SCENE_STATE_TYPE_GUID, MESH_SCENE_STATE_TYPE_VERSION,
@@ -3812,7 +3812,7 @@ mod tests {
                 entity_ids(&AUXILIARIES),
             ),
             design_type(
-                MESH_COLLECTION_OWNER_TYPE_GUID,
+                COMPONENT_GUID,
                 Some(MESH_COLLECTION_OWNER_BASE_TYPE_GUID),
                 MESH_COLLECTION_OWNER_TYPE_VERSIONS[2],
                 FUSION_MODULE,

@@ -391,7 +391,7 @@ pub(crate) mod superseded;
 
 pub(crate) mod operation_pose {
     use super::own_path::OwnPlaced;
-    use super::{
+    use super::{pose_rows,
         contained_pose_is_nested, neutral_transform, BTreeMap, BTreeSet, CodecError, DecodeContext,
         F3dLossCode, LossNote, NamedRecords, NativeToken, Occurrence, Transform, XrefReference,
     };
@@ -534,11 +534,7 @@ pub(crate) mod operation_pose {
                 }) else {
                     continue;
                 };
-                let pose = path
-                    .transform
-                    .map_or(Ok(Transform::identity()), |transform| {
-                        neutral_transform(transform.rows())
-                    })?;
+                let pose = neutral_transform(pose_rows(path.transform))?;
                 by_chain
                     .entry((stream.to_owned(), chain))
                     .or_default()
@@ -1173,7 +1169,7 @@ pub(crate) mod operation_pose {
     }
 
     fn record_pose(pose: &cadmpeg_f3d_native::records::xref::XrefCurrentPose) -> Option<Transform> {
-        crate::design::components::neutral_affine(crate::xref::pose_rows(pose.transform))
+        crate::design::components::neutral_affine(pose_rows(pose.transform))
     }
 
     #[cfg(test)]
