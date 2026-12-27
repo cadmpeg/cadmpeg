@@ -22,10 +22,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::bytes::find_from as find;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::unknown::part::Cause;
 
 use crate::assembly;
-use crate::compress::{SectionExpansionLoss, UNIX_COMPRESS_MAGIC};
+use crate::compress::{expand_lzw_section, SectionExpansionLoss, UNIX_COMPRESS_MAGIC};
 use crate::curve::{
     self, BoundPrototypePcurve, CurveExpressionRecord, CurveExpressionValue, CurveParameterRecord,
     CurvePrototype, CurvePrototypeTopology, CurveTopologyRow, DepdbCurveRow,
@@ -279,6 +278,7 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) primitives: PrimitiveScan,
     pub(crate) references: ReferenceScan,
     pub(crate) assembly: Option<assembly::Components>,
+    pub(crate) drawing: Option<crate::drawing::DrawingScan>,
     pub(crate) surfaces: SurfaceScan,
     pub(crate) planes: PlaneScan,
     pub(crate) curves: CurveScan,
@@ -549,13 +549,29 @@ fn classify(name: &str) -> SectionRole {
         "VisibGeom" | "NovisGeom" | "ActDatums" => SectionRole::PsbGeometry,
         "AllFeatur" | "FeatDefs" | "FeatDefsIndex" | "FeatDefsDtm" | "Geomlists" | "GeomDepen"
         | "Model_L05_PX" | "Model_L05P" | "BasicData" | "BasBasData" | "BasFullData"
-        | "FullMData" => SectionRole::ModelData,
+        | "FullMData" | "Dwg_Drawing" => SectionRole::ModelData,
         "THMB_IMG_MAIN" => SectionRole::Thumbnail,
-        "NeuPrtSld" | "NeuAsmSld" | "SolidPersistTable" | "SolidPrimdata" | "DEPDB_DATA"
-        | "UnitSystemDef_L03" | "PDMTrail_L03" | "ActEntity" | "MdlStatus" | "MdlRefInfo"
-        | "DispCntrl" | "ColorSchemeInfo" | "LargeText" | "BasicText" | "IdsGenInfoDb" => {
-            SectionRole::Metadata
-        }
+        "NeuPrtSld"
+        | "NeuAsmSld"
+        | "SolidPersistTable"
+        | "SolidPrimdata"
+        | "DEPDB_DATA"
+        | "UnitSystemDef_L03"
+        | "PDMTrail_L03"
+        | "ActEntity"
+        | "MdlStatus"
+        | "MdlRefInfo"
+        | "DispCntrl"
+        | "ColorSchemeInfo"
+        | "LargeText"
+        | "BasicText"
+        | "IdsGenInfoDb"
+        | "Dwg_Models"
+        | "Dwg_Objects"
+        | "Dwg_MasterRep"
+        | "DwgData"
+        | "DrawingPersistTable"
+        | "SldIntPrtMap" => SectionRole::Metadata,
         _ => SectionRole::Opaque,
     }
 }
@@ -920,8 +936,6 @@ fn expanded_sections(
     sections: &[ScannedSection<'_>],
     losses: &mut Vec<SectionExpansionLoss>,
 ) -> Result<Vec<ExpandedSection>, CodecError> {
-    // resource-cap: MAX_EXPANDED_SECTION = 2
-    const MAX_EXPANDED_SECTION: usize = 256 * 1024 * 1024;
     let mut expanded_sections = Vec::new();
     for section in sections {
         let Some(expected_length) = section.section.expanded_length else {
@@ -939,48 +953,16 @@ fn expanded_sections(
         if !payload.starts_with(UNIX_COMPRESS_MAGIC) {
             continue;
         }
-        let per_expand_allowance = ctx.per_expand_allowance();
-        let over_ceiling = expected_length > MAX_EXPANDED_SECTION;
-        let over_allowance =
-            cadmpeg_core::decode::u64_from_index(expected_length) > per_expand_allowance;
-        let expansion = if over_ceiling {
-            Err((
-                Cause::Undecoded,
-                "declared expansion exceeds the 256 MiB section ceiling".into(),
-            ))
-        } else if over_allowance {
-            Err((
-                Cause::Undecoded,
-                format!(
-                    "declared expansion of {expected_length} bytes exceeds the \
-                     {per_expand_allowance}-byte per-expansion allowance"
-                ),
-            ))
-        } else {
-            match crate::compress::decode(ctx, payload, Some(expected_length)) {
-                Ok(Some(expanded)) => Ok(expanded),
-                Ok(None) => Err((
-                    Cause::Unreadable,
-                    "invalid or incomplete LZW framing".into(),
-                )),
-                Err(CodecError::Malformed(reason)) => Err((Cause::Unreadable, reason)),
-                Err(error) => return Err(error),
-            }
-        };
-        let expanded = match expansion {
+        let expanded = match expand_lzw_section(ctx, payload, Some(expected_length))? {
             Ok(expanded) => expanded,
-            Err((cause, reason)) => {
-                let message = format!(
-                    "section `{}` at offset {source_offset}, {} stored bytes: {reason}; \
-                 expansion omitted; source bytes retained",
+            Err(refusal) => {
+                losses.push(SectionExpansionLoss::omitted(
                     section.section.name(),
-                    payload.len()
-                );
-                losses.push(SectionExpansionLoss {
-                    section_offset: section.section.offset(),
-                    message,
-                    cause,
-                });
+                    section.section.offset(),
+                    source_offset,
+                    payload,
+                    refusal,
+                ));
                 continue;
             }
         };
@@ -2625,6 +2607,33 @@ fn reference_scan(
     })
 }
 
+fn drawing_scan(
+    sections: &[ScannedSection<'_>],
+    expanded: &[ExpandedSection],
+) -> Option<crate::drawing::DrawingScan> {
+    crate::drawing::scan(sections.iter().map(|scanned| {
+        let name = scanned.section.name();
+        let base = scanned.section.offset();
+        let payload = expanded
+            .iter()
+            .find(|item| {
+                item.name == name
+                    && scanned.section.contains(item.source_offset)
+                    && item.source_offset != base
+            })
+            .map_or_else(
+                || {
+                    let header = scanned.section.raw_name.len().checked_add(2);
+                    header
+                        .and_then(|start| scanned.region.get(start..))
+                        .unwrap_or(scanned.region)
+                },
+                |item| item.data.as_slice(),
+            );
+        (name, base, payload)
+    }))
+}
+
 fn assembly_scan(
     sections: &[ScannedSection<'_>],
     legacy_ascii: Option<&LegacyAsciiFraming>,
@@ -2782,6 +2791,7 @@ pub(crate) fn scan_bytes<'a>(
     let primitives = scan_primitives(ctx, &expanded_sections)?;
     let references = reference_scan(sections, &mut local_work_cap_losses)?;
     let assembly = assembly_scan(sections, legacy_ascii.as_ref());
+    let drawing = drawing_scan(sections, &expanded_sections);
     let layout = identify_layout(&data, &all_sections, legacy_ascii);
     if model_name.is_none() && !matches!(layout, Layout::LegacyAscii(_)) {
         if let Some((name, offset)) = native_model_name(sections) {
@@ -3439,6 +3449,7 @@ pub(crate) fn scan_bytes<'a>(
         primitives,
         references,
         assembly,
+        drawing,
         surfaces: SurfaceScan {
             withheld_cone_origin_surface_ids: BTreeSet::new(),
             withheld_cone_origin_curve_ids: BTreeSet::new(),
@@ -3762,6 +3773,20 @@ pub(crate) fn notes(scan: &ContainerScan) -> Vec<String> {
             format_args!(
                 "expanded {} Unix-compress section payload(s) with TOC-validated output lengths",
                 scan.framing.expanded_sections.len()
+            ),
+        );
+    }
+
+    if let Some(drawing) = &scan.drawing {
+        let views = drawing
+            .total_declared_views()
+            .map_or_else(|| "overflow".to_owned(), |count| count.to_string());
+        push_note(
+            &mut notes,
+            format_args!(
+                "drawing metadata: {} sheet(s), {views} declared view(s), {} referenced model(s)",
+                drawing.sheets.len(),
+                drawing.referenced_models.len(),
             ),
         );
     }

@@ -194,6 +194,10 @@ pub(crate) enum CreoLossCode {
     AssemblyMemberTableUnread,
     AssemblyMemberReferenceUnresolved,
     AssemblyConstraintsNotTransferred,
+    DrawingContentNotTransferred,
+    DrawingReferencedModelsExternal,
+    DrawingViewsNotTransferred,
+    DrawingSheetSizeUnresolved,
 }
 }
 
@@ -389,6 +393,10 @@ impl CreoLossCode {
             Self::AssemblyMemberTableUnread => "assembly.member-table-unread",
             Self::AssemblyMemberReferenceUnresolved => "assembly.member-reference-unresolved",
             Self::AssemblyConstraintsNotTransferred => "assembly.constraints-not-transferred",
+            Self::DrawingContentNotTransferred => "drawing.content-not-transferred",
+            Self::DrawingReferencedModelsExternal => "drawing.referenced-models-external",
+            Self::DrawingViewsNotTransferred => "drawing.views-not-transferred",
+            Self::DrawingSheetSizeUnresolved => "drawing.sheet-size-unresolved",
         }
     }
 
@@ -423,7 +431,8 @@ impl CreoLossCode {
             | Self::CarrierExtrusionSectionGenerators
             | Self::CarrierSharedExtrusionGenerators
             | Self::CarrierTorusParameterRetention
-            | Self::AssemblyComponentsExternal => Severity::Info,
+            | Self::AssemblyComponentsExternal
+            | Self::DrawingReferencedModelsExternal => Severity::Info,
             Self::BrepTransferIncomplete
             | Self::BrepCompactFrameComponentUnresolved
             | Self::BrepCompactFrameBoundaryUnresolved
@@ -556,6 +565,9 @@ impl CreoLossCode {
             | Self::AssemblyMemberReferenceUnresolved
             | Self::AssemblyConstraintsNotTransferred
             | Self::AssemblyConfigurationNameAssumed
+            | Self::DrawingContentNotTransferred
+            | Self::DrawingViewsNotTransferred
+            | Self::DrawingSheetSizeUnresolved
             | Self::DesignParameterReferenceAsText
             | Self::DesignParameterKindUnresolved
             | Self::TopologyFaceBoundaryUnstated
@@ -731,7 +743,11 @@ impl CreoLossCode {
             Self::NonVisibleCarrierVisibilityNotStated
             | Self::GeneralToleranceUnresolved
             | Self::HeaderControlsOmitted
-            | Self::AssemblyConfigurationNameAssumed => LossTaxonomy::MetadataNotTransferred,
+            | Self::AssemblyConfigurationNameAssumed
+            | Self::DrawingContentNotTransferred
+            | Self::DrawingReferencedModelsExternal
+            | Self::DrawingViewsNotTransferred
+            | Self::DrawingSheetSizeUnresolved => LossTaxonomy::MetadataNotTransferred,
             Self::AssemblyMemberTableIncomplete
             | Self::AssemblyMemberTableUnread
             | Self::AssemblyConstraintsNotTransferred => {
@@ -957,6 +973,10 @@ mod tests {
                 "assembly.member-table-unread",
                 "assembly.member-reference-unresolved",
                 "assembly.constraints-not-transferred",
+                "drawing.content-not-transferred",
+                "drawing.referenced-models-external",
+                "drawing.views-not-transferred",
+                "drawing.sheet-size-unresolved",
             ]
         );
     }

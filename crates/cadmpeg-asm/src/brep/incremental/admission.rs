@@ -18,9 +18,9 @@ use crate::history::{
     ArchiveLease, ArchiveRecordKey, ByteSubtypeTable, EntityChange, ReferenceReach as ArchiveReach,
     RevisionMeta, SlotId,
 };
-use crate::nurbs::reader::LEN_TO_MM;
 use crate::nurbs::toks::{ReferenceReach as TokenReach, SubtypeTable};
 use crate::sab::{Record, Token};
+use crate::units::LEN_TO_MM;
 
 /// Reason [`SlotAdmissionTracker::validate`] rejects the live active table.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,7 +161,7 @@ impl SlotAdmissionTracker {
         changes: &[EntityChange],
         mut resolve_slot: impl FnMut(i64) -> Option<i64>,
     ) {
-        let mut seen = crate::brep::FastSet::default();
+        let mut seen = crate::fast_hash::FastSet::default();
         for change in changes {
             let resolved = match *change {
                 EntityChange::Insert { new } => resolve_slot(new),
@@ -181,7 +181,7 @@ impl SlotAdmissionTracker {
     /// Mark any resolved slot ID appearing more than once in a delta bulletin
     /// board as ambiguous.
     pub fn record_bulletin_slots(&mut self, slots: impl IntoIterator<Item = i64>) {
-        let mut seen = crate::brep::FastSet::default();
+        let mut seen = crate::fast_hash::FastSet::default();
         for slot in slots {
             if !seen.insert(slot) {
                 self.ambiguous_slots.insert(slot);

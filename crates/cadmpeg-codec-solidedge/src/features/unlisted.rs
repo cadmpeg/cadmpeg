@@ -7,10 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::report::loss::LossNote;
 
-use super::{
-    carrier_candidates, dummy_fast_carrier, function_name, function_span, Kind, Listed,
-    GROUP_CLASS, OWNER_CLASS, PART_CLASS,
-};
+use super::{dummy_fast_carrier, OWNER_CLASS};
+use crate::feature_list::carrier_candidates;
+use crate::feature_list::{function_name, function_span, Kind, Listed, GROUP_CLASS, PART_CLASS};
 use crate::layout::{
     feature_predecessor, part_owner_body_entry, procedure_owner, section_view_owner,
 };

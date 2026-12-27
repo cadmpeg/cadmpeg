@@ -11,7 +11,7 @@ use super::parasolid::{
 };
 
 pub(crate) fn is_compound_file(image: &[u8]) -> bool {
-    image.starts_with(&crate::container::COMPOUND_FILE_MAGIC)
+    image.starts_with(&cadmpeg_container::compound::MAGIC)
 }
 
 fn swap_name(name: &str) -> Vec<u8> {
