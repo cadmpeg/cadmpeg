@@ -275,3 +275,142 @@ fn free_text_fields_outside_source_text_list_keep_identity_shaped_text() {
         other => panic!("unexpected definition: {other:?}"),
     }
 }
+
+#[test]
+fn schema_free_text_fields_under_design_and_process_are_covered() {
+    use std::collections::{BTreeSet, VecDeque};
+
+    fn is_entity_id(name: &str) -> bool {
+        name.ends_with("Id") || name == "Identity" || name == "IdentityKey"
+    }
+
+    fn is_id_or_codec(name: &str) -> bool {
+        is_entity_id(name) || matches!(name, "CodecId" | "CodecName" | "StreamName")
+    }
+
+    fn walk_refs(node: &Value, queue: &mut VecDeque<String>) {
+        match node {
+            Value::Object(map) => {
+                if let Some(target) = map.get("$ref").and_then(Value::as_str) {
+                    if let Some(name) = target.rsplit('/').next() {
+                        queue.push_back(name.to_owned());
+                    }
+                }
+                for child in map.values() {
+                    walk_refs(child, queue);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    walk_refs(item, queue);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn unwrap_option<'a>(
+        schema: &'a Value,
+        defs: &'a serde_json::Map<String, Value>,
+    ) -> (Option<&'a str>, &'a Value) {
+        if let Some(target) = schema.get("$ref").and_then(Value::as_str) {
+            if let Some(name) = target.rsplit('/').next() {
+                if let Some(def) = defs.get(name) {
+                    return (Some(name), def);
+                }
+            }
+        }
+        if let Some(any_of) = schema.get("anyOf").and_then(Value::as_array) {
+            let non_null: Vec<_> = any_of
+                .iter()
+                .filter(|item| item.get("type").and_then(Value::as_str) != Some("null"))
+                .collect();
+            if let [single] = non_null.as_slice() {
+                return unwrap_option(single, defs);
+            }
+        }
+        (None, schema)
+    }
+
+    let raw = include_str!("../../../schema/cadir.schema.json");
+    let schema: Value = serde_json::from_str(raw).expect("parse committed schema");
+    let defs = schema["$defs"].as_object().expect("$defs object");
+    let mut seen = BTreeSet::new();
+    let mut queue = VecDeque::from(["Design".to_owned(), "Process".to_owned()]);
+    let mut missing_fields = BTreeSet::new();
+    let mut missing_tags = BTreeSet::new();
+    let mut bad_fields = BTreeSet::new();
+    let mut bad_tags = BTreeSet::new();
+
+    while let Some(def_name) = queue.pop_front() {
+        if !seen.insert(def_name.clone()) {
+            continue;
+        }
+        let Some(def) = defs.get(&def_name) else {
+            continue;
+        };
+        let mut variants = Vec::new();
+        for key in ["oneOf", "anyOf"] {
+            if let Some(list) = def.get(key).and_then(Value::as_array) {
+                variants.extend(list.iter());
+            }
+        }
+        if def.get("properties").is_some() {
+            variants.push(def);
+        }
+        for variant in variants {
+            let Some(props) = variant.get("properties").and_then(Value::as_object) else {
+                continue;
+            };
+            let kind_const = props
+                .get("kind")
+                .and_then(|k| k.get("const"))
+                .and_then(Value::as_str);
+            for (field, prop_schema) in props {
+                walk_refs(prop_schema, &mut queue);
+                if field == "bom_properties" {
+                    continue;
+                }
+                let (ref_name, resolved) = unwrap_option(prop_schema, defs);
+                if resolved.get("type").and_then(Value::as_str) != Some("string")
+                    || resolved.get("enum").is_some()
+                    || resolved.get("const").is_some()
+                {
+                    continue;
+                }
+                let entity_id = ref_name.is_some_and(is_entity_id);
+                let id_or_codec = ref_name.is_some_and(is_id_or_codec);
+                if let (Some(tag), "value") = (kind_const, field.as_str()) {
+                    if entity_id && super::SOURCE_TEXT_TAGS.contains(&tag) {
+                        bad_tags.insert(tag.to_owned());
+                    } else if !id_or_codec && !super::SOURCE_TEXT_TAGS.contains(&tag) {
+                        missing_tags.insert(tag.to_owned());
+                    }
+                } else if field != "kind" {
+                    if entity_id && super::SOURCE_TEXT.contains(&field.as_str()) {
+                        bad_fields.insert(field.clone());
+                    } else if !id_or_codec && !super::SOURCE_TEXT.contains(&field.as_str()) {
+                        missing_fields.insert(field.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(
+        missing_fields.is_empty(),
+        "missing free-text fields in SOURCE_TEXT: {missing_fields:?}"
+    );
+    assert!(
+        missing_tags.is_empty(),
+        "missing free-text kind tags in SOURCE_TEXT_TAGS: {missing_tags:?}"
+    );
+    assert!(
+        bad_fields.is_empty(),
+        "entity-id fields mistakenly in SOURCE_TEXT: {bad_fields:?}"
+    );
+    assert!(
+        bad_tags.is_empty(),
+        "entity-id kind tags mistakenly in SOURCE_TEXT_TAGS: {bad_tags:?}"
+    );
+}

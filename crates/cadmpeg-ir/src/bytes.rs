@@ -20,9 +20,14 @@ struct Base64Text<'a>(&'a [u8]);
 
 impl fmt::Display for Base64Text<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        encode_base64(self.0, cadmpeg_core::parallelism(), 1 << 20, |text| {
-            formatter.write_str(text)
-        })
+        encode_base64(
+            self.0,
+            cadmpeg_core::parallelism(),
+            1 << 20,
+            false,
+            || fmt::Error,
+            |text| formatter.write_str(text),
+        )
     }
 }
 
@@ -34,27 +39,29 @@ fn encode_base64<E>(
     bytes: &[u8],
     workers: usize,
     triples: usize,
+    large_buffer: bool,
+    on_error: fn() -> E,
     mut write: impl FnMut(&str) -> Result<(), E>,
 ) -> Result<(), E> {
-    const SMALL_INPUT: usize = 768;
-    const SMALL_OUTPUT: usize = 1024;
     if encodes_in_parallel(bytes, workers) {
         return encode_parallel(bytes, workers, triples, write);
     }
-    let mut output = [0u8; SMALL_OUTPUT];
-    if bytes.len() <= SMALL_INPUT {
-        if let Ok(used) = STANDARD.encode_slice(bytes, &mut output) {
-            if let Ok(text) = std::str::from_utf8(&output[..used]) {
-                return write(text);
-            }
+    if large_buffer {
+        let mut output = String::with_capacity(4 * triples.min(bytes.len().div_ceil(3)));
+        for chunk in bytes.chunks(3 * triples) {
+            output.clear();
+            STANDARD.encode_string(chunk, &mut output);
+            write(&output)?;
         }
+        return Ok(());
     }
-    let chunk_size = 3 * triples;
-    let mut output = String::with_capacity(4 * triples.min(bytes.len().div_ceil(3)));
-    for chunk in bytes.chunks(chunk_size) {
-        output.clear();
-        STANDARD.encode_string(chunk, &mut output);
-        write(&output)?;
+    let mut output = [0u8; 1024];
+    for chunk in bytes.chunks(768) {
+        let used = STANDARD
+            .encode_slice(chunk, &mut output)
+            .map_err(|_| on_error())?;
+        let text = std::str::from_utf8(&output[..used]).map_err(|_| on_error())?;
+        write(text)?;
     }
     Ok(())
 }
@@ -89,9 +96,14 @@ pub(crate) fn write_base64_streaming(
     writer: &mut dyn std::io::Write,
     workers: usize,
 ) -> std::io::Result<()> {
-    encode_base64(bytes, workers, 512 << 10, |text| {
-        writer.write_all(text.as_bytes())
-    })
+    encode_base64(
+        bytes,
+        workers,
+        512 << 10,
+        true,
+        || std::io::Error::other("base64 encoding failed"),
+        |text| writer.write_all(text.as_bytes()),
+    )
 }
 
 pub(crate) fn deserialize<'de, D>(deserializer: D) -> Result<Vec<u8>, D::Error>

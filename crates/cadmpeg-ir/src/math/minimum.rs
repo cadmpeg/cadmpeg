@@ -99,6 +99,8 @@ pub fn sampled<E>(
     };
     let mut nearest: Option<Minimum> = None;
     let mut window: [(f64, f64); 3] = [(0.0, f64::INFINITY); 3];
+    let mut plateau: Option<f64> = None;
+    let rank = |v: f64| if v.is_finite() { v } else { f64::INFINITY };
     let update = |candidate: Minimum, nearest: &mut Option<Minimum>| {
         if candidate.value.is_finite()
             && candidate.value < nearest.map_or(f64::INFINITY, |least| least.value)
@@ -125,36 +127,45 @@ pub fn sampled<E>(
         window[0] = window[1];
         window[1] = window[2];
         window[2] = (parameter, sampled_value);
-        if index == 1 && window[1].1.is_finite() && window[1].1 <= window[2].1 {
+        let cur = window[1].1;
+        let is_local_min = if index == 1 {
+            cur.is_finite() && cur < rank(window[2].1)
+        } else if index >= 2 {
+            cur.is_finite() && cur <= rank(window[0].1) && cur <= rank(window[2].1)
+        } else {
+            false
+        };
+        if is_local_min {
+            if plateau == Some(cur) {
+                continue;
+            }
+            let flat = index >= 2 && cur == window[0].1 && cur == window[2].1;
+            let bracket = if index == 1 {
+                [window[1].0, window[2].0]
+            } else {
+                [window[0].0, window[2].0]
+            };
             let start = Minimum {
                 parameter: window[1].0,
-                value: window[1].1,
+                value: cur,
             };
-            let narrowed_min =
-                narrowed([window[1].0, window[2].0], start, steps, enough, &mut value)?;
-            update(narrowed_min, &mut nearest);
-        }
-        if index >= 2
-            && window[1].1.is_finite()
-            && window[1].1 <= window[0].1
-            && window[1].1 <= window[2].1
-        {
-            let start = Minimum {
-                parameter: window[1].0,
-                value: window[1].1,
-            };
-            let narrowed_min =
-                narrowed([window[0].0, window[2].0], start, steps, enough, &mut value)?;
-            update(narrowed_min, &mut nearest);
+            update(
+                narrowed(bracket, start, steps, enough, &mut value)?,
+                &mut nearest,
+            );
+            plateau = flat.then_some(cur);
+        } else if index >= 2 {
+            plateau = None;
         }
         if nearest.is_some_and(|least| least.value <= enough) {
             return Ok(nearest);
         }
     }
-    if samples >= 1 && window[2].1.is_finite() && window[2].1 <= window[1].1 {
+    let last = window[2].1;
+    if samples >= 1 && last.is_finite() && last <= rank(window[1].1) && plateau != Some(last) {
         let start = Minimum {
             parameter: window[2].0,
-            value: window[2].1,
+            value: last,
         };
         let narrowed_min = narrowed([window[1].0, window[2].0], start, steps, enough, &mut value)?;
         update(narrowed_min, &mut nearest);
@@ -242,6 +253,36 @@ mod tests {
         .expect("a finite value");
         assert!((found.parameter - 0.1875).abs() <= EPS_PARAMETER);
         assert!((found.value - 0.01).abs() <= 20.0 * EPS_PARAMETER);
+    }
+
+    #[test]
+    fn a_constant_function_refines_once_and_a_sample_beside_nan_is_narrowed() {
+        let mut calls = 0_usize;
+        let flat = sampled([0.0, 1.0], 64, 48, NEVER, |_| {
+            calls += 1;
+            Ok::<_, Infallible>(1.0)
+        })
+        .unwrap()
+        .expect("constant value");
+        assert_eq!(flat.value, 1.0);
+        assert!(calls <= 230, "constant function took {calls} evaluations");
+
+        let found = sampled([0.0, 1.0], 8, 64, NEVER, |at: f64| {
+            let v = if at == 0.25 {
+                f64::NAN
+            } else if (at - 0.3125).abs() < 0.06 {
+                (at - 0.3125).abs() * 8.0 + 0.1
+            } else {
+                0.8
+            };
+            Ok::<_, Infallible>(v)
+        })
+        .unwrap()
+        .expect("minimum beside NaN");
+        assert!(
+            (found.parameter - 0.3125).abs() <= 1e-6 && (found.value - 0.1).abs() <= 1e-5,
+            "got {found:?}"
+        );
     }
 
     #[test]

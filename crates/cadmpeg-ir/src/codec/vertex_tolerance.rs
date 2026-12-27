@@ -1076,13 +1076,26 @@ fn curve_distance(
         (Some(SolvedCurveGeometry::Hyperbola(hyperbola)), None) => {
             return hyperbola_distance(ctx, curve, hyperbola, point);
         }
-        (Some(SolvedCurveGeometry::Nurbs(nurbs)), _) => {
-            if let Some(distance) = nurbs_distance(nurbs, range, point) {
-                return Ok(Some(distance));
+        (Some(SolvedCurveGeometry::Nurbs(nurbs)), _) => match nurbs_distance(nurbs, range, point) {
+            Some(NurbsDistance::Exact(distance)) => return Ok(Some(distance)),
+            Some(NurbsDistance::UpperBound(upper)) => {
+                let sampled = sampled_curve_distance(ctx, curve, solved, range, point)?;
+                return Ok(Some(sampled.map_or(upper, |distance| distance.min(upper))));
             }
-        }
+            None => {}
+        },
         _ => {}
     }
+    sampled_curve_distance(ctx, curve, solved, range, point)
+}
+
+fn sampled_curve_distance(
+    ctx: &DecodeContext<'_>,
+    curve: &Curve,
+    solved: Option<&SolvedCurveGeometry>,
+    range: Option<[f64; 2]>,
+    point: Point3,
+) -> Result<Option<f64>, ResourceLimit> {
     let domain = range.or_else(|| match solved {
         Some(SolvedCurveGeometry::Circle(_) | SolvedCurveGeometry::Ellipse(_)) => {
             Some([0.0, std::f64::consts::TAU])
@@ -1163,36 +1176,48 @@ fn parabola_distance(
         return Ok(None);
     }
     // Real roots of t^3 + p*t + q = 0 (stationary points of squared distance).
+    // Rescale t = scale * u so the discriminant never overflows for large |p| or |q|.
+    let scale = p.abs().sqrt().max(libm::cbrt(q.abs()));
+    if !scale.is_finite() {
+        return Ok(None);
+    }
     let mut candidates = vec![0.0];
-    let half_q = 0.5 * q;
-    let third_p = p / 3.0;
-    let disc = half_q * half_q + third_p * third_p * third_p;
-    if disc.is_finite() {
+    if scale > 0.0 {
+        let p_s = (p / scale) / scale;
+        let q_s = ((q / scale) / scale) / scale;
+        let half_q = 0.5 * q_s;
+        let third_p = p_s / 3.0;
+        let disc = half_q * half_q + third_p * third_p * third_p;
+        if !disc.is_finite() {
+            return Ok(None);
+        }
+        let mut roots = Vec::with_capacity(3);
         if disc >= 0.0 {
             let s = disc.sqrt();
-            candidates.push(libm::cbrt(-half_q + s) + libm::cbrt(-half_q - s));
+            roots.push(libm::cbrt(-half_q + s) + libm::cbrt(-half_q - s));
         } else if third_p < 0.0 {
             let radius = 2.0 * (-third_p).sqrt();
-            let ratio = ((3.0 * q) / (2.0 * p) * (-3.0 / p).sqrt()).clamp(-1.0, 1.0);
+            let ratio = ((3.0 * q_s) / (2.0 * p_s) * (-3.0 / p_s).sqrt()).clamp(-1.0, 1.0);
             let angle = ratio.portable_acos() / 3.0;
             for k in 0..3 {
-                candidates.push(
+                roots.push(
                     radius * (angle - f64::from(k) * std::f64::consts::TAU / 3.0).portable_cos(),
                 );
             }
         }
-    }
-    for root in &mut candidates {
-        for _ in 0..8 {
-            let deriv = 3.0 * *root * *root + p;
-            if !deriv.is_finite() || deriv == 0.0 {
-                break;
+        for root in &mut roots {
+            for _ in 0..8 {
+                let deriv = 3.0 * *root * *root + p_s;
+                if !deriv.is_finite() || deriv == 0.0 {
+                    break;
+                }
+                let step = ((*root * *root + p_s) * *root + q_s) / deriv;
+                if !step.is_finite() {
+                    break;
+                }
+                *root -= step;
             }
-            let step = ((*root * *root + p) * *root + q) / deriv;
-            if !step.is_finite() {
-                break;
-            }
-            *root -= step;
+            candidates.push(*root * scale);
         }
     }
     best_curve_distance(ctx, curve, point, candidates)
@@ -1268,19 +1293,52 @@ fn hyperbola_distance(
     best_curve_distance(ctx, curve, point, candidates)
 }
 
+enum NurbsDistance {
+    Exact(f64),
+    UpperBound(f64),
+}
+
+struct HeapSpan {
+    lower_bound: f64,
+    depth: u32,
+    poles: Vec<[f64; 4]>,
+}
+
+impl PartialEq for HeapSpan {
+    fn eq(&self, other: &Self) -> bool {
+        self.lower_bound.total_cmp(&other.lower_bound).is_eq()
+    }
+}
+
+impl Eq for HeapSpan {}
+
+impl PartialOrd for HeapSpan {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for HeapSpan {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        other.lower_bound.total_cmp(&self.lower_bound)
+    }
+}
+
 fn nurbs_distance(
     nurbs: &crate::geometry::nurbs::NurbsCurve,
     range: Option<[f64; 2]>,
     point: Point3,
-) -> Option<f64> {
+) -> Option<NurbsDistance> {
     use crate::geometry::nurbs::bezier;
     use crate::math::portable::Portable;
+    use std::collections::BinaryHeap;
 
     // resource-cap: MAX_DEPTH = N
     const MAX_DEPTH: u32 = 48;
     // resource-cap: MAX_VISITS = N
     const MAX_VISITS: usize = 8192;
     const NURBS_DISTANCE_REL_TOL: f64 = 1e-12;
+    const PLANE_ROUNDING_GUARD: f64 = 1.0 - 16.0 * f64::EPSILON;
 
     let restricted = match range {
         Some(range) => Some(nurbs.restricted(range, 0.0).ok()?),
@@ -1292,9 +1350,16 @@ fn nurbs_distance(
     let weights = active.pole_rows().weights();
     let controls = bezier::positive_controls(&points, weights.as_deref())?;
     let spans = bezier::homogeneous_spans(degree, active.knots().as_slice(), &controls)?;
-    let box_dist = |poles: &[[f64; 4]]| -> Option<(f64, f64)> {
+    let target = [point.x, point.y, point.z];
+    let span_bounds = |poles: &[[f64; 4]]| -> Option<(f64, f64)> {
+        let len = poles.len();
+        if len == 0 {
+            return None;
+        }
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
+        let mut start = [0.0; 3];
+        let mut end = [0.0; 3];
         let mut end_best = f64::INFINITY;
         for (idx, pole) in poles.iter().enumerate() {
             if !pole[3].is_finite() || pole[3] <= 0.0 {
@@ -1308,58 +1373,108 @@ fn nurbs_distance(
                 lo[axis] = lo[axis].min(coords[axis]);
                 hi[axis] = hi[axis].max(coords[axis]);
             }
-            if idx == 0 || idx + 1 == poles.len() {
-                let d = (coords[0] - point.x)
-                    .portable_hypot(coords[1] - point.y)
-                    .portable_hypot(coords[2] - point.z);
+            if idx == 0 {
+                start = coords;
+                let d = (coords[0] - target[0])
+                    .portable_hypot(coords[1] - target[1])
+                    .portable_hypot(coords[2] - target[2]);
+                end_best = end_best.min(d);
+            }
+            if idx + 1 == len {
+                end = coords;
+                let d = (coords[0] - target[0])
+                    .portable_hypot(coords[1] - target[1])
+                    .portable_hypot(coords[2] - target[2]);
                 end_best = end_best.min(d);
             }
         }
-        let target = [point.x, point.y, point.z];
         let gap: [f64; 3] = std::array::from_fn(|axis| {
             (lo[axis] - target[axis])
                 .max(0.0)
                 .max(target[axis] - hi[axis])
         });
-        let lb = gap[0].portable_hypot(gap[1]).portable_hypot(gap[2]);
-        Some((lb, end_best))
+        let aabb_lb = gap[0].portable_hypot(gap[1]).portable_hypot(gap[2]);
+        // Any unit direction u yields a convex-hull lower bound min_i (Q_i - P) . u.
+        let chord: [f64; 3] = std::array::from_fn(|axis| end[axis] - start[axis]);
+        let chord_sq = chord[0] * chord[0] + chord[1] * chord[1] + chord[2] * chord[2];
+        let t = if chord_sq.is_finite() && chord_sq > 0.0 {
+            let dot = (target[0] - start[0]) * chord[0]
+                + (target[1] - start[1]) * chord[1]
+                + (target[2] - start[2]) * chord[2];
+            (dot / chord_sq).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let dir: [f64; 3] =
+            std::array::from_fn(|axis| start[axis] + t * chord[axis] - target[axis]);
+        let dir_len = dir[0].portable_hypot(dir[1]).portable_hypot(dir[2]);
+        let plane_lb = if dir_len.is_finite() && dir_len > 0.0 {
+            let unit = dir.map(|c| c / dir_len);
+            let mut min_proj = f64::INFINITY;
+            for pole in poles {
+                let coords = [pole[0] / pole[3], pole[1] / pole[3], pole[2] / pole[3]];
+                let proj = (coords[0] - target[0]) * unit[0]
+                    + (coords[1] - target[1]) * unit[1]
+                    + (coords[2] - target[2]) * unit[2];
+                min_proj = min_proj.min(proj);
+            }
+            if min_proj.is_finite() && min_proj > 0.0 {
+                min_proj * PLANE_ROUNDING_GUARD
+            } else {
+                0.0
+            }
+        } else {
+            0.0
+        };
+        Some((aabb_lb.max(plane_lb), end_best))
     };
     let mut best = f64::INFINITY;
-    let mut stack = Vec::with_capacity(spans.len());
+    let mut entries = Vec::with_capacity(spans.len());
     for span in spans {
-        let (lb, end_best) = box_dist(&span.controls)?;
+        let (lower_bound, end_best) = span_bounds(&span.controls)?;
         best = best.min(end_best);
-        stack.push((lb, 0_u32, span.controls));
+        entries.push(HeapSpan {
+            lower_bound,
+            depth: 0,
+            poles: span.controls,
+        });
     }
-    stack.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut heap = BinaryHeap::from(entries);
     let mut visits = 0_usize;
     let mut incomplete = false;
-    while let Some((lb, depth, poles)) = stack.pop() {
-        if lb >= best || best <= 0.0 || best - lb <= NURBS_DISTANCE_REL_TOL * best.max(1.0) {
+    while let Some(span) = heap.pop() {
+        if span.lower_bound >= best || best <= 0.0 {
+            break;
+        }
+        if best - span.lower_bound <= NURBS_DISTANCE_REL_TOL * best {
             continue;
         }
-        if depth >= MAX_DEPTH || visits >= MAX_VISITS {
+        if span.depth >= MAX_DEPTH || visits >= MAX_VISITS {
             incomplete = true;
             continue;
         }
         visits += 1;
-        let [left, right] = bezier::split(&poles, 0.5);
-        let (left_lb, left_end) = box_dist(&left)?;
-        let (right_lb, right_end) = box_dist(&right)?;
-        best = best.min(left_end).min(right_end);
-        let (first, second) = if left_lb <= right_lb {
-            ((right_lb, depth + 1, right), (left_lb, depth + 1, left))
-        } else {
-            ((left_lb, depth + 1, left), (right_lb, depth + 1, right))
-        };
-        if first.0 < best {
-            stack.push(first);
-        }
-        if second.0 < best {
-            stack.push(second);
+        let [left, right] = bezier::split(&span.poles, 0.5);
+        for half in [left, right] {
+            let (lower_bound, end_best) = span_bounds(&half)?;
+            best = best.min(end_best);
+            if lower_bound < best {
+                heap.push(HeapSpan {
+                    lower_bound,
+                    depth: span.depth + 1,
+                    poles: half,
+                });
+            }
         }
     }
-    (!incomplete && best.is_finite()).then_some(best)
+    if !best.is_finite() {
+        return None;
+    }
+    Some(if incomplete {
+        NurbsDistance::UpperBound(best)
+    } else {
+        NurbsDistance::Exact(best)
+    })
 }
 
 fn line_distance(
