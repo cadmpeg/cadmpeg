@@ -1671,7 +1671,7 @@ pub(super) fn validate_persistent_reference_edits(
         |_, _, after| {
             Ok(vec![ByteEdit::new(
                 "persistent-reference value",
-                member_offset(after.byte_offset, after.value_offset),
+                member_offset(after.byte_offset, after.value_offset)?,
                 after.value.to_le_bytes(),
             )])
         },
@@ -1679,8 +1679,10 @@ pub(super) fn validate_persistent_reference_edits(
 }
 
 /// The place in its stream of a member that a record locates from its start.
-pub(super) fn member_offset(record: u64, member: u32) -> u64 {
-    record.saturating_add(u64::from(member))
+pub(super) fn member_offset(record: u64, member: u32) -> Result<u64, CodecError> {
+    record
+        .checked_add(u64::from(member))
+        .ok_or_else(|| CodecError::Malformed("F3D record offset exceeds address space".into()))
 }
 
 pub(in crate::writer::patch) struct PreambleEdit {
@@ -1871,7 +1873,7 @@ pub(super) fn validate_sketch_point_edits(
             let stored = [point.u, point.v].map(|value| (value / LEN_TO_MM).to_le_bytes());
             Ok(vec![ByteEdit::new(
                 "sketch-point coordinate payload",
-                member_offset(after.byte_offset, after.coordinate_offset),
+                member_offset(after.byte_offset, after.coordinate_offset)?,
                 stored.concat(),
             )])
         },
@@ -2000,24 +2002,19 @@ pub(super) fn validate_sketch_relation_edits(
                 .located_rows()
                 .ok_or_else(|| relation_cardinality(id))?;
             let edit = |offset: u32, value: Vec<u8>| {
-                ByteEdit::new(
-                    "sketch-relation value",
-                    member_offset(relation.byte_offset, offset),
-                    value,
-                )
+                let at = member_offset(relation.byte_offset, offset)?;
+                Ok::<_, CodecError>(ByteEdit::new("sketch-relation value", at, value))
             };
             let mut edits = Vec::new();
             let mut references = |before: Vec<u32>, after: Vec<(u32, u32)>| {
                 if before.len() != after.len() {
                     return Err(relation_cardinality(id));
                 }
-                edits.extend(
-                    before
-                        .into_iter()
-                        .zip(after)
-                        .filter(|(before, (after, _))| before != after)
-                        .map(|(_, (after, offset))| edit(offset, after.to_le_bytes().to_vec())),
-                );
+                for (before, (after, offset)) in before.into_iter().zip(after) {
+                    if before != after {
+                        edits.push(edit(offset, after.to_le_bytes().to_vec())?);
+                    }
+                }
                 Ok(())
             };
             references(
@@ -2061,7 +2058,7 @@ pub(super) fn validate_sketch_relation_edits(
                     before.raw_bytes(),
                     relation.definition.state(),
                 )?;
-                edits.push(edit(relation.state_offset, encoded));
+                edits.push(edit(relation.state_offset, encoded)?);
             }
             Ok(edits)
         },

@@ -299,7 +299,7 @@ pub(crate) fn patch_sketch_curves(
 ) -> Result<(), CodecError> {
     for edit in edits {
         let start =
-            usize::try_from(member_offset(edit.offset, edit.geometry_offset)).map_err(|_| {
+            usize::try_from(member_offset(edit.offset, edit.geometry_offset)?).map_err(|_| {
                 CodecError::Malformed("sketch-curve offset exceeds address space".into())
             })?;
         if let SketchCurveGeometry::Nurbs { geometry, .. } = &edit.geometry {
@@ -326,7 +326,7 @@ pub(crate) fn patch_sketch_curves(
             }
         }
         for (ordinal, value) in values.into_iter().take(scalar_count).enumerate() {
-            AsmEditSet::patch_f64_payload(bytes, start.saturating_add(ordinal * 8), value)?;
+            AsmEditSet::patch_f64_payload(bytes, start + ordinal * 8, value)?;
         }
     }
     Ok(())

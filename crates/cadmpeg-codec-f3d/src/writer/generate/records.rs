@@ -686,7 +686,9 @@ fn encode_sketch_relation(
         last: last.unwrap_or(0),
     })?;
     let written = out.bytes.len() - start;
-    out.zeros(SKETCH_RELATION_RECORD_FILLED_LEN.saturating_sub(written));
+    if let Some(missing) = SKETCH_RELATION_RECORD_FILLED_LEN.checked_sub(written) {
+        out.zeros(missing);
+    }
     Ok(())
 }
 
