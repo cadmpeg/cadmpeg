@@ -7,7 +7,7 @@
 //! [`LossNote`]: it fixes the loss category and severity from the code.
 
 use cadmpeg_ir::report::{
-    loss::{LossKind, LossNamespace, LossNote, LossTaxonomy},
+    loss::{LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind},
     Severity,
 };
 
@@ -25,6 +25,7 @@ pub(crate) enum AlibreLossCode {
     GeometryPcurveUndecoded,
     GeometryUseCurveIntervalInvalid,
     GeometryHelixAxisAssumed,
+    GeometryIntersectionWayAssumed,
     GeometrySupportChartUnresolved,
     HeaderMetadataUnresolved,
     HeaderScaleUnverified,
@@ -90,247 +91,259 @@ pub(crate) enum AlibreLossCode {
 }
 }
 
+type Spec = (&'static str, Severity, LossTaxonomy);
+
 impl AlibreLossCode {
-    const fn code(self) -> &'static str {
+    /// The code string, the severity and the shared taxonomy.
+    const fn spec(self) -> Spec {
+        const fn warning(code: &'static str, taxonomy: LossTaxonomy) -> Spec {
+            (code, Severity::Warning, taxonomy)
+        }
+        const fn history(code: &'static str) -> Spec {
+            warning(code, LossTaxonomy::FeatureHistoryRetained)
+        }
         match self {
-            Self::ContainerNoncanonical => "container.noncanonical",
-            Self::GeometryFramedWithoutCarriers => "geometry.framed-without-carriers",
-            Self::GeometryProceduralSurfaceUntyped => "geometry.procedural-surface-untyped",
-            Self::GeometryProceduralSurfaceFieldsUnprojected => {
-                "geometry.procedural-surface-fields-unprojected"
+            Self::ContainerNoncanonical => warning(
+                "container.noncanonical",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::GeometryFramedWithoutCarriers => (
+                "geometry.framed-without-carriers",
+                Severity::Blocking,
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::GeometryProceduralSurfaceUntyped => warning(
+                "geometry.procedural-surface-untyped",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::GeometryProceduralSurfaceFieldsUnprojected => warning(
+                "geometry.procedural-surface-fields-unprojected",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::GeometryProceduralCurveUndecoded => warning(
+                "geometry.procedural-curve-undecoded",
+                LossTaxonomy::ProceduralReduced,
+            ),
+            Self::GeometryProceduralCurveApproximated => warning(
+                "geometry.procedural-curve-approximated",
+                LossTaxonomy::ProceduralReduced,
+            ),
+            Self::GeometryPcurveUndecoded => warning(
+                "geometry.pcurve-undecoded",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::GeometryUseCurveIntervalInvalid => warning(
+                "geometry.use-curve-interval-invalid",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::GeometryHelixAxisAssumed => warning(
+                "geometry.helix-axis-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::GeometryIntersectionWayAssumed => warning(
+                "geometry.intersection-way-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::GeometrySupportChartUnresolved => warning(
+                "geometry.support-chart-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::HeaderMetadataUnresolved => warning(
+                "header.metadata-unresolved",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::HeaderScaleUnverified => (
+                "header.scale-unverified",
+                Severity::Blocking,
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::HeaderToleranceUnresolved => warning(
+                "header.tolerance-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::VertexToleranceUnresolved => warning(
+                "vertex.tolerance-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::EdgeToleranceUnresolved => warning(
+                "edge.tolerance-unresolved",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::TopologyShellUnprojected => warning(
+                "topology.shell-unprojected",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::TopologyFaceBoundaryUnstated => warning(
+                "topology.face-boundary-unstated",
+                LossTaxonomy::TopologyNotTransferred,
+            ),
+            Self::TopologyFacesNotEmitted => (
+                "topology.faces-not-emitted",
+                Severity::Error,
+                LossTaxonomy::TopologyNotTransferred,
+            ),
+            Self::SourceRecordNameUnresolved => warning(
+                "source.record-name-unresolved",
+                LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::SourceRecordExtensionsUnprojected => warning(
+                "source.record-extensions-unprojected",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SourceDialectUnverified => warning(
+                "source.kernel-dialect-unverified",
+                LossTaxonomy::SourceDialectUnverified,
+            ),
+            Self::SourceStreamsUndecoded => warning(
+                "source.streams-undecoded",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::HistoryOperationUnmapped => history("history.operation-unmapped"),
+            Self::HistoryConstraintUnmapped => history("history.sketch-constraint-unmapped"),
+            Self::HistoryHoleShapeAssumed => history("history.hole-shape-assumed"),
+            Self::HistorySketchGeometryUnmapped => history("history.sketch-geometry-unmapped"),
+            Self::HistorySpatialGeometryUnmapped => {
+                history("history.spatial-sketch-geometry-unmapped")
             }
-            Self::GeometryProceduralCurveUndecoded => "geometry.procedural-curve-undecoded",
-            Self::GeometryProceduralCurveApproximated => "geometry.procedural-curve-approximated",
-            Self::GeometryPcurveUndecoded => "geometry.pcurve-undecoded",
-            Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
-            Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
-            Self::GeometrySupportChartUnresolved => "geometry.support-chart-unresolved",
-            Self::HeaderMetadataUnresolved => "header.metadata-unresolved",
-            Self::HeaderScaleUnverified => "header.scale-unverified",
-            Self::HeaderToleranceUnresolved => "header.tolerance-unresolved",
-            Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
-            Self::EdgeToleranceUnresolved => "edge.tolerance-unresolved",
-            Self::TopologyShellUnprojected => "topology.shell-unprojected",
-            Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
-            Self::TopologyFacesNotEmitted => "topology.faces-not-emitted",
-            Self::SourceRecordNameUnresolved => "source.record-name-unresolved",
-            Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
-            Self::SourceDialectUnverified => "source.kernel-dialect-unverified",
-            Self::SourceStreamsUndecoded => "source.streams-undecoded",
-            Self::HistorySpatialGeometryUnmapped => "history.spatial-sketch-geometry-unmapped",
-            Self::HistorySpatialConstraintUnmapped => "history.spatial-sketch-constraint-unmapped",
-            Self::HistoryOperationUnmapped => "history.operation-unmapped",
-            Self::HistoryHoleShapeAssumed => "history.hole-shape-assumed",
-            Self::HistoryConstraintUnmapped => "history.sketch-constraint-unmapped",
-            Self::HistorySketchGeometryUnmapped => "history.sketch-geometry-unmapped",
-            Self::HistoryDimensionAnnotationUnmapped => "history.dimension-annotation-unmapped",
-            Self::HistoryEdgeSelectionUnresolved => "history.edge-selection-unresolved",
-            Self::HistoryFaceSelectionUnresolved => "history.face-selection-unresolved",
-            Self::HistoryLoftSettingsUnmapped => "history.loft-settings-unmapped",
-            Self::HistoryChamferSettingsUnmapped => "history.chamfer-settings-unmapped",
-            Self::HistorySweepSketchUnresolved => "history.sweep-sketch-unresolved",
-            Self::HistoryBodyFormUnresolved => "history.body-form-unresolved",
-            Self::HistorySweepSettingsUnmapped => "history.sweep-settings-unmapped",
-            Self::HistoryDirectionFlagAssumed => "history.direction-flag-assumed",
+            Self::HistorySpatialConstraintUnmapped => {
+                history("history.spatial-sketch-constraint-unmapped")
+            }
+            Self::HistoryDimensionAnnotationUnmapped => {
+                history("history.dimension-annotation-unmapped")
+            }
+            Self::HistoryEdgeSelectionUnresolved => history("history.edge-selection-unresolved"),
+            Self::HistoryFaceSelectionUnresolved => history("history.face-selection-unresolved"),
+            Self::HistoryLoftSettingsUnmapped => history("history.loft-settings-unmapped"),
+            Self::HistoryChamferSettingsUnmapped => history("history.chamfer-settings-unmapped"),
+            Self::HistorySweepSettingsUnmapped => history("history.sweep-settings-unmapped"),
+            Self::HistoryBodyFormUnresolved => history("history.body-form-unresolved"),
+            Self::HistorySweepSketchUnresolved => history("history.sweep-sketch-unresolved"),
+            Self::HistoryDirectionFlagAssumed => history("history.direction-flag-assumed"),
             Self::HistoryVariableFilletDirectionAssumed => {
-                "history.variable-fillet-direction-assumed"
+                history("history.variable-fillet-direction-assumed")
             }
-            Self::HistoryVariableFilletLawUnproven => "history.variable-fillet-law-unproven",
-            Self::HistoryStateUnread => "history.state-unread",
-            Self::HistoryStateIndexMismatch => "history.state-index-mismatch",
-            Self::HistoryHolePositionUnresolved => "history.hole-position-unresolved",
-            Self::HistoryStreamUnread => "history.stream-unread",
-            Self::HistoryRecordUnread => "history.record-unread",
-            Self::HistoryReferenceMissing => "history.reference-missing",
-            Self::HistoryPresentationUnmapped => "history.presentation-unmapped",
-            Self::HistoryParameterEquationUnmapped => "history.parameter-equation-unmapped",
-            Self::HistoryParameterEquationAssumed => "history.parameter-equation-assumed",
-            Self::HistoryParameterUnitAssumed => "history.parameter-unit-assumed",
-            Self::HistorySheetMetalSettingsUnmapped => "history.sheet-metal-settings-unmapped",
-            Self::AssemblyMemberUnavailable => "assembly.member-unavailable",
-            Self::AssemblyMemberUndecoded => "assembly.member-undecoded",
-            Self::AssemblyMemberCycle => "assembly.member-cycle",
-            Self::AssemblyExpansionTruncated => "assembly.expansion-truncated",
-            Self::AssemblyMemberDesignUnmerged => "assembly.member-design-unmerged",
-            Self::AssemblyPlacementUnreadable => "assembly.placement-unreadable",
-            Self::AssemblyInclusionUnmapped => "assembly.inclusion-field-unmapped",
-            Self::AssemblyNestedStateUnread => "assembly.nested-member-state-unread",
-            Self::AssemblyEntitiesUnread => "assembly.entities-unread",
-            Self::AssemblyConfigurationUnmapped => "assembly.configuration-unmapped",
-            Self::AssemblyMemberDialectUnverified => "assembly.member-dialect-unverified",
-            Self::AssemblyMemberDocumentMismatch => "assembly.member-document-mismatch",
-            Self::AssemblyReferenceMismatch => "assembly.reference-mismatch",
-            Self::AssemblyRecordUnreadable => "assembly.record-unreadable",
-            Self::AssemblyMemberGuidUnmapped => "assembly.member-guid-unmapped",
-            Self::AssemblyUnitUnverified => "assembly.unit-unverified",
-            Self::AssemblyDatumsUnread => "assembly.datums-unread",
-            Self::AssemblyMemberToleranceUnmerged => "assembly.member-tolerance-unmerged",
-            Self::AssemblyConstraintUnresolved => "assembly.constraint-unresolved",
-            Self::AssemblyConstraintFieldUnmapped => "assembly.constraint-field-unmapped",
+            Self::HistoryVariableFilletLawUnproven => {
+                history("history.variable-fillet-law-unproven")
+            }
+            Self::HistoryStateUnread => history("history.state-unread"),
+            Self::HistoryStateIndexMismatch => history("history.state-index-mismatch"),
+            Self::HistoryHolePositionUnresolved => history("history.hole-position-unresolved"),
+            Self::HistoryStreamUnread => history("history.stream-unread"),
+            Self::HistoryRecordUnread => history("history.record-unread"),
+            Self::HistoryReferenceMissing => history("history.reference-missing"),
+            Self::HistoryPresentationUnmapped => history("history.presentation-unmapped"),
+            Self::HistoryParameterEquationUnmapped => {
+                history("history.parameter-equation-unmapped")
+            }
+            Self::HistoryParameterEquationAssumed => history("history.parameter-equation-assumed"),
+            Self::HistoryParameterUnitAssumed => history("history.parameter-unit-assumed"),
+            Self::HistorySheetMetalSettingsUnmapped => {
+                history("history.sheet-metal-settings-unmapped")
+            }
+            Self::AssemblyMemberUnavailable => warning(
+                "assembly.member-unavailable",
+                LossTaxonomy::AssemblyComponentsExternal,
+            ),
+            Self::AssemblyMemberUndecoded => warning(
+                "assembly.member-undecoded",
+                LossTaxonomy::AssemblyComponentsExternal,
+            ),
+            Self::AssemblyMemberCycle => warning(
+                "assembly.member-cycle",
+                LossTaxonomy::AssemblyComponentsExternal,
+            ),
+            Self::AssemblyExpansionTruncated => warning(
+                "assembly.expansion-truncated",
+                LossTaxonomy::AssemblyComponentsExternal,
+            ),
+            Self::AssemblyMemberDesignUnmerged => warning(
+                "assembly.member-design-unmerged",
+                LossTaxonomy::AssemblyComponentsExternal,
+            ),
+            Self::AssemblyPlacementUnreadable => warning(
+                "assembly.placement-unreadable",
+                LossTaxonomy::AssemblyPlacementsNotTransferred,
+            ),
+            Self::AssemblyInclusionUnmapped => warning(
+                "assembly.inclusion-field-unmapped",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::AssemblyNestedStateUnread => warning(
+                "assembly.nested-member-state-unread",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::AssemblyEntitiesUnread => warning(
+                "assembly.entities-unread",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::AssemblyConfigurationUnmapped => warning(
+                "assembly.configuration-unmapped",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyMemberDialectUnverified => warning(
+                "assembly.member-dialect-unverified",
+                LossTaxonomy::SourceDialectUnverified,
+            ),
+            Self::AssemblyMemberDocumentMismatch => warning(
+                "assembly.member-document-mismatch",
+                LossTaxonomy::AssemblyComponentsExternal,
+            ),
+            Self::AssemblyReferenceMismatch => warning(
+                "assembly.reference-mismatch",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyRecordUnreadable => warning(
+                "assembly.record-unreadable",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::AssemblyMemberGuidUnmapped => warning(
+                "assembly.member-guid-unmapped",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::AssemblyUnitUnverified => warning(
+                "assembly.unit-unverified",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyDatumsUnread => warning(
+                "assembly.datums-unread",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::AssemblyMemberToleranceUnmerged => warning(
+                "assembly.member-tolerance-unmerged",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::AssemblyConstraintUnresolved => warning(
+                "assembly.constraint-unresolved",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
+            Self::AssemblyConstraintFieldUnmapped => warning(
+                "assembly.constraint-field-unmapped",
+                LossTaxonomy::ObjectRecordsUntransferred,
+            ),
         }
     }
 
-    const fn severity(self) -> Severity {
+    /// The strict floor `alibre.md` (Strict floor) states: a compound-file
+    /// deviation that the reader recovers from pins Warning.
+    const fn strict_floor(self) -> Option<Severity> {
         match self {
-            Self::GeometryFramedWithoutCarriers | Self::HeaderScaleUnverified => Severity::Blocking,
-            Self::TopologyFacesNotEmitted => Severity::Error,
-            Self::ContainerNoncanonical
-            | Self::GeometryProceduralSurfaceUntyped
-            | Self::GeometryProceduralSurfaceFieldsUnprojected
-            | Self::GeometryProceduralCurveUndecoded
-            | Self::GeometryProceduralCurveApproximated
-            | Self::GeometryPcurveUndecoded
-            | Self::GeometryUseCurveIntervalInvalid
-            | Self::GeometryHelixAxisAssumed
-            | Self::GeometrySupportChartUnresolved
-            | Self::HeaderMetadataUnresolved
-            | Self::HeaderToleranceUnresolved
-            | Self::VertexToleranceUnresolved
-            | Self::EdgeToleranceUnresolved
-            | Self::TopologyShellUnprojected
-            | Self::TopologyFaceBoundaryUnstated
-            | Self::SourceRecordNameUnresolved
-            | Self::SourceRecordExtensionsUnprojected
-            | Self::SourceDialectUnverified
-            | Self::SourceStreamsUndecoded
-            | Self::HistoryOperationUnmapped
-            | Self::HistoryHoleShapeAssumed
-            | Self::HistoryConstraintUnmapped
-            | Self::HistorySpatialGeometryUnmapped
-            | Self::HistorySpatialConstraintUnmapped
-            | Self::HistorySketchGeometryUnmapped
-            | Self::HistoryDimensionAnnotationUnmapped
-            | Self::HistoryEdgeSelectionUnresolved
-            | Self::HistoryFaceSelectionUnresolved
-            | Self::HistoryChamferSettingsUnmapped
-            | Self::HistoryLoftSettingsUnmapped
-            | Self::HistorySweepSketchUnresolved
-            | Self::HistoryBodyFormUnresolved
-            | Self::HistorySweepSettingsUnmapped
-            | Self::HistoryDirectionFlagAssumed
-            | Self::HistoryVariableFilletDirectionAssumed
-            | Self::HistoryVariableFilletLawUnproven
-            | Self::HistoryStateUnread
-            | Self::HistoryStateIndexMismatch
-            | Self::HistoryHolePositionUnresolved
-            | Self::HistoryStreamUnread
-            | Self::HistoryRecordUnread
-            | Self::HistoryReferenceMissing
-            | Self::HistoryPresentationUnmapped
-            | Self::HistoryParameterEquationUnmapped
-            | Self::HistoryParameterEquationAssumed
-            | Self::HistoryParameterUnitAssumed
-            | Self::HistorySheetMetalSettingsUnmapped
-            | Self::AssemblyMemberUnavailable
-            | Self::AssemblyMemberUndecoded
-            | Self::AssemblyMemberCycle
-            | Self::AssemblyExpansionTruncated
-            | Self::AssemblyMemberDesignUnmerged
-            | Self::AssemblyPlacementUnreadable
-            | Self::AssemblyInclusionUnmapped
-            | Self::AssemblyNestedStateUnread
-            | Self::AssemblyEntitiesUnread
-            | Self::AssemblyConfigurationUnmapped
-            | Self::AssemblyMemberDialectUnverified
-            | Self::AssemblyMemberDocumentMismatch
-            | Self::AssemblyReferenceMismatch
-            | Self::AssemblyRecordUnreadable
-            | Self::AssemblyMemberGuidUnmapped
-            | Self::AssemblyUnitUnverified
-            | Self::AssemblyDatumsUnread
-            | Self::AssemblyMemberToleranceUnmerged
-            | Self::AssemblyConstraintUnresolved
-            | Self::AssemblyConstraintFieldUnmapped => Severity::Warning,
-        }
-    }
-
-    const fn shared_taxonomy(self) -> LossTaxonomy {
-        match self {
-            Self::GeometryFramedWithoutCarriers
-            | Self::GeometryProceduralSurfaceUntyped
-            | Self::GeometryProceduralSurfaceFieldsUnprojected
-            | Self::GeometryPcurveUndecoded
-            | Self::GeometrySupportChartUnresolved
-            | Self::GeometryUseCurveIntervalInvalid
-            | Self::HeaderToleranceUnresolved
-            | Self::VertexToleranceUnresolved
-            | Self::EdgeToleranceUnresolved
-            | Self::TopologyShellUnprojected
-            | Self::HeaderScaleUnverified => LossTaxonomy::GeometryNotTransferred,
-            Self::SourceDialectUnverified | Self::AssemblyMemberDialectUnverified => {
-                LossTaxonomy::SourceDialectUnverified
-            }
-            Self::GeometryProceduralCurveUndecoded | Self::GeometryProceduralCurveApproximated => {
-                LossTaxonomy::ProceduralReduced
-            }
-            Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
-            Self::TopologyFaceBoundaryUnstated | Self::TopologyFacesNotEmitted => {
-                LossTaxonomy::TopologyNotTransferred
-            }
-            Self::ContainerNoncanonical
-            | Self::HeaderMetadataUnresolved
-            | Self::SourceRecordNameUnresolved => LossTaxonomy::NoncanonicalSourceSyntax,
-            Self::SourceRecordExtensionsUnprojected | Self::SourceStreamsUndecoded => {
-                LossTaxonomy::MetadataNotTransferred
-            }
-            Self::HistoryOperationUnmapped
-            | Self::HistoryHoleShapeAssumed
-            | Self::HistoryConstraintUnmapped
-            | Self::HistorySpatialGeometryUnmapped
-            | Self::HistorySpatialConstraintUnmapped
-            | Self::HistorySketchGeometryUnmapped
-            | Self::HistoryDimensionAnnotationUnmapped
-            | Self::HistoryEdgeSelectionUnresolved
-            | Self::HistoryFaceSelectionUnresolved
-            | Self::HistoryChamferSettingsUnmapped
-            | Self::HistoryLoftSettingsUnmapped
-            | Self::HistorySweepSketchUnresolved
-            | Self::HistoryBodyFormUnresolved
-            | Self::HistorySweepSettingsUnmapped
-            | Self::HistoryDirectionFlagAssumed
-            | Self::HistoryVariableFilletDirectionAssumed
-            | Self::HistoryVariableFilletLawUnproven
-            | Self::HistoryStateUnread
-            | Self::HistoryStateIndexMismatch
-            | Self::HistoryHolePositionUnresolved
-            | Self::HistoryStreamUnread
-            | Self::HistoryRecordUnread
-            | Self::HistoryReferenceMissing
-            | Self::HistoryPresentationUnmapped
-            | Self::HistoryParameterEquationUnmapped
-            | Self::HistoryParameterEquationAssumed
-            | Self::HistoryParameterUnitAssumed
-            | Self::HistorySheetMetalSettingsUnmapped => LossTaxonomy::FeatureHistoryRetained,
-            Self::AssemblyMemberUnavailable
-            | Self::AssemblyMemberUndecoded
-            | Self::AssemblyMemberCycle
-            | Self::AssemblyExpansionTruncated
-            | Self::AssemblyMemberDesignUnmerged
-            | Self::AssemblyMemberDocumentMismatch => LossTaxonomy::AssemblyComponentsExternal,
-            Self::AssemblyPlacementUnreadable => LossTaxonomy::AssemblyPlacementsNotTransferred,
-            Self::AssemblyInclusionUnmapped
-            | Self::AssemblyNestedStateUnread
-            | Self::AssemblyEntitiesUnread
-            | Self::AssemblyRecordUnreadable
-            | Self::AssemblyMemberGuidUnmapped
-            | Self::AssemblyDatumsUnread
-            | Self::AssemblyConstraintUnresolved
-            | Self::AssemblyConstraintFieldUnmapped => LossTaxonomy::ObjectRecordsUntransferred,
-            Self::AssemblyConfigurationUnmapped
-            | Self::AssemblyReferenceMismatch
-            | Self::AssemblyUnitUnverified
-            | Self::AssemblyMemberToleranceUnmerged => LossTaxonomy::MetadataNotTransferred,
+            Self::ContainerNoncanonical => Some(Severity::Warning),
+            _ => None,
         }
     }
 
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
-        LossKind::namespaced(NAMESPACE, self.code(), self.shared_taxonomy())
+        let (code, _, taxonomy) = self.spec();
+        NamespacedLossKind::new(NAMESPACE, code, taxonomy)
+            .with_strict_floor(self.strict_floor())
+            .into()
     }
 
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
-        LossNote::new(self.kind(), message).with_severity(self.severity())
+        let (_, severity, _) = self.spec();
+        LossNote::new(self.kind(), message).with_severity(severity)
     }
 }
 
@@ -340,7 +353,7 @@ mod tests {
 
     #[test]
     fn code_strings_are_pinned() {
-        let codes: Vec<&str> = AlibreLossCode::ALL.iter().map(|c| c.code()).collect();
+        let codes: Vec<&str> = AlibreLossCode::ALL.iter().map(|c| c.spec().0).collect();
         assert_eq!(
             codes,
             [
@@ -353,6 +366,7 @@ mod tests {
                 "geometry.pcurve-undecoded",
                 "geometry.use-curve-interval-invalid",
                 "geometry.helix-axis-assumed",
+                "geometry.intersection-way-assumed",
                 "geometry.support-chart-unresolved",
                 "header.metadata-unresolved",
                 "header.scale-unverified",
@@ -421,7 +435,7 @@ mod tests {
     #[test]
     fn codes_are_unique_and_well_formed() {
         cadmpeg_test_support::losses::assert_codes_well_formed(
-            AlibreLossCode::ALL.iter().map(|code| code.code()),
+            AlibreLossCode::ALL.iter().map(|code| code.spec().0),
             u8::is_ascii_lowercase,
         );
     }

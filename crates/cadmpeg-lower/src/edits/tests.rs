@@ -139,11 +139,13 @@ fn an_expression_waits_for_the_one_that_admits_it() {
 fn what_a_replay_does_not_hold_is_named_with_its_field() {
     let stored = two_lengths();
     let mut edited = stored.clone();
-    edited
-        .edit(&cadmpeg_ir::report::strictness::Strictness::default())
-        .unwrap()
-        .set_parameter_expression(&parameter("a"), expression("2[mm]", &[]))
-        .unwrap();
+    cadmpeg_check::edit::Editor::new(
+        &mut edited,
+        &cadmpeg_ir::report::strictness::Strictness::default(),
+    )
+    .unwrap()
+    .set_parameter_expression(&parameter("a"), expression("2[mm]", &[]))
+    .unwrap();
     let mut replayed = stored.clone();
     let refused = replay_expressions(
         &mut replayed,

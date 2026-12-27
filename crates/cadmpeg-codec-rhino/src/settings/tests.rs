@@ -6,9 +6,7 @@ use crate::class_wrapper::ClassUserdata;
 use crate::loss::Diagnostics;
 use crate::settings;
 use crate::test_support::object_rendering_with_minors;
-use crate::test_support::test_dump::{
-    crc_chunk, long_chunk, metadata_record, short_chunk, utf16_bytes,
-};
+use crate::test_support::test_dump::{crc_chunk, metadata_record, utf16_bytes};
 use crate::wire::Uuid;
 
 fn parse_test_metadata(
@@ -329,18 +327,8 @@ fn layer_fixture(
         0x13, 0x98, 0x80, 0x95, 0x85, 0xe9, 0xd3, 0x11, 0xbf, 0xe5, 0x00, 0x10, 0x83, 0x01, 0x22,
         0xf0,
     ];
-    let mut uuid_body = class_uuid.to_vec();
-    uuid_body.extend(crc32fast::hash(&class_uuid).to_le_bytes());
-    let class = long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[
-            long_chunk(archive, 0x0002_fffb, &uuid_body),
-            crc_chunk(archive, 0x0002_fffc, &payload),
-            userdata.to_vec(),
-            short_chunk(archive, 0x8002_7fff, 0),
-        ]
-        .concat(),
+    let class = crate::test_support::test_dump::class_wrapper_with_userdata(
+        archive, class_uuid, &payload, userdata,
     );
     let (data, record) = metadata_record(0x2000_8050, class);
     let table = metadata_table(0x1000_0011, data.len(), vec![record; record_count]);

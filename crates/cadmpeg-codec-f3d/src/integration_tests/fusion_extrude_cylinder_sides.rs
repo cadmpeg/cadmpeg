@@ -6,7 +6,7 @@ use crate::test_support::design_facts::{feature, operation, wire};
 
 fn ends_farthest(bytes: &'static [u8]) -> bool {
     let result = super::corpus_decode(bytes);
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
+    let validation = cadmpeg_check::validate::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     let ir = wire(result.ir());
     let extrude = operation(feature(&ir, "Extrude2"), "extrude");

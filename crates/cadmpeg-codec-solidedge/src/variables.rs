@@ -16,6 +16,7 @@ use cadmpeg_core::text::{number_length, NonBlankString};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{CanonicalText, Expression, ExpressionDialect, Neutral, Node};
+use cadmpeg_ir::design::expr_eval::parameter_expression_matches;
 use cadmpeg_ir::design::ids::{FeatureId, ParameterId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Planar, RadialMeasure, SketchConstraint, SketchRelation};
 use cadmpeg_ir::design::parameter::{
@@ -24,12 +25,11 @@ use cadmpeg_ir::design::parameter::{
 use cadmpeg_ir::design::timeline::Timelines;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, UnitSystem, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::edit::parameter_expression_matches;
 use cadmpeg_ir::ids::{Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
 
-use crate::dimension::parse_jdim_tail;
+use crate::dimension::{diameter, parse_jdim_tail};
 use crate::feature_list::feature_id;
 use crate::layout::{
     assoc_relation_header, assoc_relation_port, double_value_object, jdim_kind_header,
@@ -314,6 +314,7 @@ fn filter_entries(
 ) -> Vec<KeptEntry> {
     let mut seen_names = BTreeSet::new();
     let mut kept = Vec::new();
+    let mut assumed = Vec::new();
     for (index, entry) in entries.into_iter().enumerate() {
         let Ok(ordinal) = u32::try_from(index) else {
             break;
@@ -400,7 +401,13 @@ fn filter_entries(
         let read = if is_double {
             read_double_value(object.bytes)
         } else {
-            read_dimension_value(ctx, object.bytes, diameters.get(&entry.object_id))
+            let circle = diameters.get(&entry.object_id);
+            read_dimension_value(ctx, object.bytes, circle).map(|(read, by_form)| {
+                if by_form {
+                    assumed.push(trimmed.to_owned());
+                }
+                read
+            })
         };
         if read.is_none() {
             losses.push(SolidEdgeLossCode::ParameterValueUnread.note(format!(
@@ -414,6 +421,13 @@ fn filter_entries(
             entry,
             read,
         });
+    }
+    if !assumed.is_empty() {
+        losses.push(SolidEdgeLossCode::ParameterDiameterAssumed.note(format!(
+            "a diameter dimension without a trailing value and without a sketch circle is read \
+             as its diameter form states, which no other value confirms: {}",
+            assumed.join(", ")
+        )));
     }
     kept
 }
@@ -440,25 +454,24 @@ fn read_double_value(bytes: &[u8]) -> Option<ReadValue> {
     })
 }
 
-/// The value of a `CLSID_JDim` object. The header value of a diameter can be
-/// the radius, so without a trailing value the object has the `diameter` in
-/// millimetres that its sketch dimension agrees on with the circle, and only
-/// without that one its header value.
+/// The value of a `CLSID_JDim` object, where `circle` is the diameter in
+/// millimetres that its sketch dimension states, and whether only the diameter
+/// form states it.
 fn read_dimension_value(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
-    diameter: Option<&f64>,
-) -> Option<ReadValue> {
+    circle: Option<&f64>,
+) -> Option<(ReadValue, bool)> {
     let kind_byte = *bytes.get(jdim_kind_header::KIND)?;
     let primary = crate::dimension::value(bytes);
     let tail = parse_jdim_tail(ctx, bytes);
-    let raw = match kind_byte {
-        4 | 5 => tail
-            .as_ref()
-            .map(|(value, _)| *value)
-            .or_else(|| diameter.map(|diameter| diameter / MM_PER_M))
-            .or(primary)?,
-        _ => primary.or_else(|| tail.as_ref().map(|(value, _)| *value))?,
+    let trailing = tail.as_ref().map(|(value, _)| *value);
+    let (raw, by_form) = match kind_byte {
+        4 | 5 => {
+            let circle = circle.map(|circle| circle / MM_PER_M);
+            diameter(bytes, primary, trailing, circle)?
+        }
+        _ => (primary.or(trailing)?, false),
     };
     if !raw.is_finite() {
         return None;
@@ -469,11 +482,12 @@ fn read_dimension_value(
         3 | 7 => (Some(ValueKind::Quantity(Quantity::ANGLE)), raw),
         _ => (None, raw),
     };
-    Some(ReadValue {
+    let read = ReadValue {
         kind,
         value,
         comment,
-    })
+    };
+    Some((read, by_form))
 }
 
 fn parse_name_manager(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Vec<NameEntry>, String> {

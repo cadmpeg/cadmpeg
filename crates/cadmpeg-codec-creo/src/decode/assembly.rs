@@ -60,10 +60,9 @@ pub(super) fn transfer_assembly_members(
     let mut external_documents = BTreeMap::<String, ProductDefinitionId>::new();
     let mut definitions = Vec::new();
     let mut owned = Vec::new();
-    let mut external_occurrences = 0_usize;
     let mut unresolved_placements = Vec::new();
-    let mut unresolved_references = 0_usize;
-    let mut configured_occurrences = 0_usize;
+    let mut unresolved_references = Vec::new();
+    let mut configured_occurrences = Vec::new();
     let mut placed = 0_usize;
     let mut unplaced = Vec::new();
     let mut identifiers = BTreeSet::new();
@@ -123,10 +122,8 @@ pub(super) fn transfer_assembly_members(
                 definition
             }
         };
-        if document.is_some() {
-            external_occurrences += 1;
-        } else {
-            unresolved_references += 1;
+        if document.is_none() {
+            unresolved_references.push(id.to_string());
         }
         annotate(
             annotations,
@@ -138,7 +135,7 @@ pub(super) fn transfer_assembly_members(
         )?;
         ctx.charge_entities(1, "admit Creo assembly member occurrences")?;
         if member.config_name.is_some() {
-            configured_occurrences += 1;
+            configured_occurrences.push(id.to_string());
         }
         let mut occurrence = Occurrence::new(id.clone(), prototype, transform);
         occurrence.suppressed = member.suppressed;
@@ -155,43 +152,39 @@ pub(super) fn transfer_assembly_members(
     {
         root.occurrences.extend(owned);
     }
-    if external_occurrences > 0 {
-        transfer_losses.push(CreoLossCode::AssemblyComponentsExternal.note(format!(
-            "{external_occurrences} component occurrence(s) reference {} external model file(s); \
-             the referenced files are not opened",
-            external_documents.len()
-        )));
-    }
-    if configured_occurrences > 0 && components.table().is_some() {
-        transfer_losses.push(CreoLossCode::AssemblyConfigurationNameAssumed.note(format!(
-            "{configured_occurrences} component occurrence(s) carry a ConfigName attribute; \
-             it is read as the prototype's family-table configuration name"
-        )));
+    let external_documents = external_documents.into_keys().collect::<Vec<_>>();
+    transfer_losses.extend(CreoLossCode::AssemblyComponentsExternal.notes_naming(
+        "Component occurrences reference external model files, which are not opened",
+        &external_documents,
+    ));
+    if components.table().is_some() {
+        transfer_losses.extend(CreoLossCode::AssemblyConfigurationNameAssumed.notes_naming(
+            "The ConfigName attribute of these component occurrences is read as the family-table \
+                 configuration name of the prototype",
+            &configured_occurrences,
+        ));
     }
     transfer_losses.extend(unresolved_placements.iter().map(|occurrence| {
         GivenUpRecord::new(
             occurrence,
             Cause::Unreadable,
-            "the component row stores a frame that is not a proper rigid placement; the \
+            "the component row stores a frame that is not a rigid placement; the \
              occurrence does not transfer",
         )
         .loss()
     }));
-    if unresolved_references > 0 {
-        transfer_losses.push(
-            CreoLossCode::AssemblyMemberReferenceUnresolved.note(format!(
-            "{unresolved_references} component row(s) have an unrecognized type or a family name \
-             that differs from the model name; their occurrences have unresolved prototypes"
-        )),
-        );
-    }
-    if !unplaced.is_empty() {
-        transfer_losses.push(CreoLossCode::AssemblyMemberTableUnread.note(format!(
-            "component feature(s) with a placed_flag other than 1 state no placement that the \
-             decoder reads; without a placement: {}",
-            unplaced.join(", ")
-        )));
-    }
+    transfer_losses.extend(
+        CreoLossCode::AssemblyMemberReferenceUnresolved.notes_naming(
+            "These component occurrences have unresolved prototypes because their row has an \
+             unrecognized type or a family name that differs from the model name",
+            &unresolved_references,
+        ),
+    );
+    transfer_losses.extend(CreoLossCode::AssemblyMemberTableUnread.notes_naming(
+        "Component features with a placed_flag other than 1 state no placement that the decoder \
+         reads; without a placement",
+        &unplaced,
+    ));
     if placed > 0 {
         transfer_losses.push(
             CreoLossCode::AssemblyConstraintsNotTransferred.note(format!(
@@ -308,11 +301,16 @@ pub(super) fn give_up_unread_tables(
 
 fn member_document(member: &Member) -> Option<String> {
     let kind = member.kind.extension()?;
-    (member.name == member.family_name).then(|| format!("{kind}:{}", member.name))
+    (member.name == member.family_name).then(|| format!("{}.{kind}", member.name))
 }
+
+const EPS_COMPONENT_FRAME: f64 = 1.0e-9;
 
 fn member_transform(frame: &[f64; 12]) -> Option<Transform> {
     let [x0, x1, x2, y0, y1, y2, z0, z1, z2, o0, o1, o2] = *frame;
     let transform = Transform::affine([[x0, y0, z0, o0], [x1, y1, z1, o1], [x2, y2, z2, o2]])?;
-    transform.is_proper_rigid().then_some(transform)
+    transform
+        .rigid_mirrored(EPS_COMPONENT_FRAME)
+        .is_some()
+        .then_some(transform)
 }

@@ -6,7 +6,7 @@ use cadmpeg_asm::history::EntityChange;
 use cadmpeg_asm::sab::{Record, Token};
 use cadmpeg_asm::test_support::sab::record;
 
-use super::{decide_record_level, decide_with_reach, StepChange, StepEffect};
+use super::{decide_record_level, decide_with_reach, StateReader, StepChange, StepEffect};
 
 fn attrib(name: &str) -> Record {
     let mut tokens = entity_head(1);
@@ -176,7 +176,9 @@ fn a_step_effect_walk_over_its_work_cap_leaves_the_feature_unclassified() {
 
     let effect = super::classify(&ctx, &closed, &records, &part_keys, 3).expect("classify");
     assert_eq!(effect.get(feature), None);
+    assert_eq!(closed.take_cut(), [(StateReader::StepEffects, 1)]);
 
     let effect = super::classify(&ctx, &closed, &records, &part_keys, 64).expect("classify");
     assert_eq!(effect.get(feature), Some(&StepEffect::NoPartSolidTouched));
+    assert_eq!(closed.take_cut(), []);
 }

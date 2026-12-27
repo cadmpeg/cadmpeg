@@ -15,6 +15,7 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{
     Angle, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, PositiveReal,
 };
+use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
@@ -154,6 +155,42 @@ pub(crate) fn sphere_angular_ranges_are_valid(
 /// to chart coordinate `U = chart_shift + direction * t` instead of `U = t`.
 pub(crate) fn sphere_circle_uses_affine_station(equator_reflected: bool, direction: f64) -> bool {
     equator_reflected || direction < 0.0
+}
+
+/// Largest rounding of a repeated field of a sphere class-`1d` pcurve.
+pub(crate) const SPHERE_CIRCLE_TOLERANCE: f64 = 1.0e-9;
+
+/// Whether the affine and circle expressions of a sphere class-`1d` pcurve
+/// agree with each other, with the chart scale of their sphere and with the
+/// length of the latitude chart.
+pub(crate) fn sphere_circle_expression_agrees(
+    [_, direction, zero0]: [f64; 3],
+    [scale, _, reciprocal, _, zero1]: [f64; 5],
+    sphere_scale: f64,
+    latitude_span: f64,
+) -> bool {
+    let near = |left: f64, right: f64| (left - right).abs() <= SPHERE_CIRCLE_TOLERANCE;
+    direction.abs() == 1.0
+        && zero0 == 0.0
+        && zero1 == 0.0
+        && scale > 0.0
+        && near(scale, sphere_scale)
+        && near(reciprocal, -direction / scale)
+        && near(latitude_span, std::f64::consts::TAU * scale)
+}
+
+/// The intrinsic stations that the affine map of a sphere class-`1d` pcurve
+/// gives to the chart interval `range`.
+pub(crate) fn sphere_circle_stations(
+    range: [f64; 2],
+    chart_shift: f64,
+    direction: f64,
+) -> Option<IncreasingParameterInterval> {
+    let mut stations = range.map(|u| (u - chart_shift) * direction);
+    if direction < 0.0 {
+        stations.reverse();
+    }
+    IncreasingParameterInterval::new(stations)
 }
 
 /// Map an intrinsic station `t` on a sphere class-`1d` great-circle pcurve to

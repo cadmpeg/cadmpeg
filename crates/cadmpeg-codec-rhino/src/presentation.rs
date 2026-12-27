@@ -20,7 +20,7 @@ use cadmpeg_ir::SourceProvenance;
 use serde::Serialize;
 
 use crate::chunks::{
-    checked_count_bytes, chunk_at, direct_checksum_note, warn_checksum, warn_direct_checksum,
+    checked_count_bytes, chunk_at, direct_checksum_note, kept, warn_checksum, warn_direct_checksum,
     ArchiveVersion, BoundedReader, Chunk, FramingError,
 };
 use crate::class_wrapper::{
@@ -86,7 +86,7 @@ const HATCH_PATTERN: Uuid = Uuid::from_canonical([
 const LINETYPE: Uuid = Uuid::from_canonical([
     0x26, 0xf1, 0x0a, 0x24, 0x7d, 0x13, 0x4f, 0x05, 0x8f, 0xda, 0x8e, 0x36, 0x4d, 0xaf, 0x8e, 0xa6,
 ]);
-const DIMSTYLE: Uuid = Uuid::from_canonical([
+pub(crate) const DIMSTYLE: Uuid = Uuid::from_canonical([
     0x67, 0xaa, 0x51, 0xa5, 0x79, 0x1d, 0x4b, 0xec, 0x8a, 0xed, 0xd2, 0x3b, 0x46, 0x2b, 0x6f, 0x87,
 ]);
 const V5_DIMSTYLE: Uuid = Uuid::from_canonical([
@@ -552,6 +552,13 @@ impl DimensionControlEntries {
             }
         }
         Ok(())
+    }
+
+    fn get(&self, name: &str) -> Option<&serde_json::Value> {
+        self.0
+            .binary_search_by(|(key, _)| key.as_str().cmp(name))
+            .ok()
+            .map(|index| &self.0[index].1)
     }
 }
 
@@ -1242,27 +1249,26 @@ fn read_user_string_records(
         return Ok(Vec::new());
     };
     let mut warnings = Diagnostics::new();
-    match parse_user_string_list(ctx, data, payload_range, archive, &mut warnings) {
-        Ok(entries) => {
-            for warning in warnings {
-                push_presentation_loss(
-                    losses,
-                    warning.code.unwrap_or(RhinoLossCode::IntegrityFailure),
-                    format_args!("{label} at offset {source_offset}: {}", warning.message),
-                );
-            }
-            Ok(user_string_records(entries))
-        }
-        Err(FramingError::Resource(limit)) => Err(CodecError::ResourceLimit(limit)),
-        Err(error) => {
-            push_presentation_loss(
-                losses,
-                RhinoLossCode::ObjectDecodeDiagnostic,
-                format_args!("{label} at offset {source_offset} could not be transferred: {error}"),
-            );
-            Ok(Vec::new())
-        }
+    let parsed = parse_user_string_list(ctx, data, payload_range, archive, &mut warnings);
+    let Some(entries) = kept(parsed, |error| {
+        push_presentation_loss(
+            losses,
+            RhinoLossCode::ObjectDecodeDiagnostic,
+            format_args!("{label} at offset {source_offset} could not be transferred: {error}"),
+        );
+        Ok(())
+    })?
+    else {
+        return Ok(Vec::new());
+    };
+    for warning in warnings {
+        push_presentation_loss(
+            losses,
+            warning.code.unwrap_or(RhinoLossCode::IntegrityFailure),
+            format_args!("{label} at offset {source_offset}: {}", warning.message),
+        );
     }
+    Ok(user_string_records(entries))
 }
 
 fn first_user_string_records(
@@ -1761,8 +1767,10 @@ fn legacy_rdk_material_instance_id(
     for value in rdk_material_records(userdata).rev() {
         match parse_legacy_rdk_material_instance_id(ctx, data, value.payload_range.clone()) {
             Ok(Some(instance)) => return Ok(Some(instance)),
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Ok(None) | Err(_) => {}
+            Ok(None) => {}
+            Err(error) => {
+                error.unless_limit()?;
+            }
         }
     }
     Ok(None)
@@ -1776,8 +1784,11 @@ fn rdk_material_userdata_requires_opaque(
     for value in rdk_material_records(userdata) {
         match classify_rdk_material_payload(ctx, data, value.payload_range.clone()) {
             Ok(RdkMaterialPayload::Compatibility(_)) => {}
-            Err(FramingError::Resource(limit)) => return Err(CodecError::ResourceLimit(limit)),
-            Ok(RdkMaterialPayload::CallbackOwned) | Err(_) => return Ok(true),
+            Ok(RdkMaterialPayload::CallbackOwned) => return Ok(true),
+            Err(error) => {
+                error.unless_limit()?;
+                return Ok(true);
+            }
         }
     }
     Ok(false)
@@ -2058,17 +2069,13 @@ fn class_data_with_userdata(
     Ok((expect_class(class, record, expected)?, userdata))
 }
 
-fn optional_malformed<T>(
+/// Gives a record up by stating why in `failure`.
+fn state_in(
     failure: &mut (Cause, String),
-    value: Result<T, FramingError>,
-) -> Result<Option<T>, CodecError> {
-    match value {
-        Ok(value) => Ok(Some(value)),
-        Err(FramingError::Resource(limit)) => Err(CodecError::ResourceLimit(limit)),
-        Err(error) => {
-            *failure = (error.cause(), error.to_string());
-            Ok(None)
-        }
+) -> impl FnOnce(FramingError) -> Result<(), CodecError> + '_ {
+    move |error| {
+        *failure = (error.cause(), error.to_string());
+        Ok(())
     }
 }
 
@@ -3802,6 +3809,139 @@ fn parse_dimension_style(
     })
 }
 
+/// Formatting fields explicitly overridden on a per-dimension `ON_DimStyle`
+/// override wrapper (bit indices match `ON_DimStyle::field` in
+/// `opennurbs_dimensionstyle.h:718-1018`, checked from `Index + 1 = 3` per
+/// `opennurbs_dimensionstyle.cpp:2986`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct DimStyleOverride {
+    pub(crate) text_height_mm: Option<cadmpeg_ir::scalar::PositiveLength>,
+    pub(crate) length_resolution: Option<u8>,
+    pub(crate) angle_resolution: Option<u8>,
+    pub(crate) prefix: Option<String>,
+    pub(crate) suffix: Option<String>,
+    pub(crate) dimension_scale: Option<cadmpeg_ir::scalar::PositiveReal>,
+    pub(crate) rounding: Option<FiniteReal>,
+    pub(crate) angular_rounding: Option<FiniteReal>,
+    pub(crate) angular_zero_suppression: Option<u32>,
+    pub(crate) zero_suppression: Option<u32>,
+    pub(crate) unapplied_override_count: usize,
+}
+
+pub(crate) fn parse_dimension_style_override(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    data: &[u8],
+    range: Range<usize>,
+    archive: ArchiveVersion,
+    writer_version: Option<i64>,
+    scale: MillimeterScale,
+    source_offset: usize,
+) -> Result<DimStyleOverride, FramingError> {
+    let mut warnings = Diagnostics::new();
+    let record = parse_dimension_style(
+        ctx,
+        data,
+        range,
+        DimensionStyleStamp {
+            archive,
+            writer_version,
+        },
+        scale,
+        source_offset,
+        &mut warnings,
+    )?;
+    let DimensionStyleDetails::Modern { controls, .. } = record.details else {
+        return Ok(DimStyleOverride::default());
+    };
+    if !controls
+        .get("has_field_overrides")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+    {
+        return Ok(DimStyleOverride::default());
+    }
+    let Some(bits) = controls
+        .get("field_override_bits")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Ok(DimStyleOverride::default());
+    };
+    let mut out = DimStyleOverride::default();
+    for (index, bit) in bits.iter().enumerate() {
+        if index < 3 || bit.as_u64().is_none_or(|value| value == 0) {
+            continue;
+        }
+        match index {
+            // ON_DimStyle::field::TextHeight
+            9 => match cadmpeg_ir::scalar::PositiveLength::new(record.text_height_mm) {
+                Some(height) => out.text_height_mm = Some(height),
+                None => out.unapplied_override_count += 1,
+            },
+            // ON_DimStyle::field::LengthResolution
+            12 => match u8::try_from(record.length_resolution) {
+                Ok(decimals) => out.length_resolution = Some(decimals),
+                Err(_) => out.unapplied_override_count += 1,
+            },
+            // ON_DimStyle::field::AngleResolution
+            14 => match u8::try_from(record.angle_resolution) {
+                Ok(decimals) => out.angle_resolution = Some(decimals),
+                Err(_) => out.unapplied_override_count += 1,
+            },
+            // ON_DimStyle::field::Prefix
+            21 => out.prefix = Some(record.prefix.clone()),
+            // ON_DimStyle::field::Suffix
+            22 => out.suffix = Some(record.suffix.clone()),
+            // ON_DimStyle::field::DimensionScale
+            59 => match controls
+                .get("dimension_scale")
+                .and_then(serde_json::Value::as_f64)
+                .and_then(cadmpeg_ir::scalar::PositiveReal::new)
+            {
+                Some(value) => out.dimension_scale = Some(value),
+                None => out.unapplied_override_count += 1,
+            },
+            // ON_DimStyle::field::Round
+            71 => match controls
+                .get("rounding")
+                .and_then(serde_json::Value::as_f64)
+                .and_then(FiniteReal::new)
+            {
+                Some(value) => out.rounding = Some(value),
+                None => out.unapplied_override_count += 1,
+            },
+            // ON_DimStyle::field::AngularRound
+            72 => match controls
+                .get("angular_rounding")
+                .and_then(serde_json::Value::as_f64)
+                .and_then(FiniteReal::new)
+            {
+                Some(value) => out.angular_rounding = Some(value),
+                None => out.unapplied_override_count += 1,
+            },
+            // ON_DimStyle::field::AngleZeroSuppress
+            75 => match controls
+                .get("angular_zero_suppression")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+            {
+                Some(value) => out.angular_zero_suppression = Some(value),
+                None => out.unapplied_override_count += 1,
+            },
+            // ON_DimStyle::field::ZeroSuppress
+            76 => match controls
+                .get("zero_suppression")
+                .and_then(serde_json::Value::as_u64)
+                .and_then(|value| u32::try_from(value).ok())
+            {
+                Some(value) => out.zero_suppression = Some(value),
+                None => out.unapplied_override_count += 1,
+            },
+            _ => out.unapplied_override_count += 1,
+        }
+    }
+    Ok(out)
+}
+
 fn xform(reader: &mut BoundedReader<'_>) -> Result<[[FiniteReal; 4]; 4], FramingError> {
     let offset = reader.position();
     let mut rows = [[0.0; 4]; 4];
@@ -4514,16 +4654,15 @@ pub(crate) fn material_diffuse_colors(
             continue;
         }
         for record in &table.records {
-            let (range, _userdata) = match class_data_with_userdata(data, record, archive, MATERIAL)
-            {
-                Ok(parsed) => parsed,
-                Err(FramingError::Resource(limit)) => {
-                    return Err(CodecError::ResourceLimit(limit));
-                }
-                Err(_) => continue,
+            // The material transfer reports a record that does not read.
+            let Some((range, _userdata)) = kept(
+                class_data_with_userdata(data, record, archive, MATERIAL),
+                |_| Ok(()),
+            )?
+            else {
+                continue;
             };
-            let mut losses = Vec::new();
-            match parse_material(
+            let material = parse_material(
                 ctx,
                 data,
                 MaterialParseInput {
@@ -4533,21 +4672,17 @@ pub(crate) fn material_diffuse_colors(
                     source_offset: record.range.start,
                     physically_based: None,
                 },
-                &mut losses,
-            ) {
-                Ok(material) => {
-                    if let Some(index) = material.archive_index {
-                        cadmpeg_core::decode::insert_unique(
-                            &mut colors,
-                            index,
-                            material.diffuse.into_inner(),
-                        );
-                    }
-                }
-                Err(FramingError::Resource(limit)) => {
-                    return Err(CodecError::ResourceLimit(limit));
-                }
-                Err(_) => {}
+                &mut Vec::new(),
+            );
+            let Some(material) = kept(material, |_| Ok(()))? else {
+                continue;
+            };
+            if let Some(index) = material.archive_index {
+                cadmpeg_core::decode::insert_unique(
+                    &mut colors,
+                    index,
+                    material.diffuse.into_inner(),
+                );
             }
         }
     }
@@ -4597,25 +4732,22 @@ pub(crate) fn install(
             let mut failure = (Cause::Unreadable, String::new());
             let record_losses = losses.len();
             if table_type == GROUP_TABLE {
-                if let Some(range) = optional_malformed(
-                    &mut failure,
+                if let Some(range) = kept(
                     class_data(scan.data, record, scan.archive, GROUP),
+                    state_in(&mut failure),
                 )? {
-                    match parse_group(ctx, scan.data, range, record.range.start) {
-                        Ok(group) => {
-                            groups.push(group);
-                            parsed = true;
-                        }
-                        Err(FramingError::Resource(limit)) => {
-                            return Err(CodecError::ResourceLimit(limit))
-                        }
-                        Err(error) => failure = (error.cause(), error.to_string()),
+                    if let Some(group) = kept(
+                        parse_group(ctx, scan.data, range, record.range.start),
+                        state_in(&mut failure),
+                    )? {
+                        groups.push(group);
+                        parsed = true;
                     }
                 }
             } else if table_type == MATERIAL_TABLE {
-                if let Some((range, userdata)) = optional_malformed(
-                    &mut failure,
+                if let Some((range, userdata)) = kept(
                     class_data_with_userdata(scan.data, record, scan.archive, MATERIAL),
+                    state_in(&mut failure),
                 )? {
                     let mut material_requires_opaque = false;
                     let legacy_rdk_instance_id =
@@ -4636,67 +4768,65 @@ pub(crate) fn install(
                     .next()
                     {
                         let mut warnings = Diagnostics::new();
-                        match parse_physically_based_material(
-                            scan.data,
-                            value.payload_range.clone(),
-                            scan.archive,
-                            &mut warnings,
-                        ) {
-                            Ok(material) => {
-                                if push_integrity_warnings(
-                                    &mut losses,
-                                    warnings,
-                                    "physically based material",
-                                    record.range.start,
-                                ) {
-                                    material_requires_opaque = true;
-                                }
-                                Some(material)
-                            }
-                            Err(error) => {
+                        let read = kept(
+                            parse_physically_based_material(
+                                scan.data,
+                                value.payload_range.clone(),
+                                scan.archive,
+                                &mut warnings,
+                            ),
+                            |error| {
                                 material_requires_opaque = true;
-                                push_presentation_loss( &mut losses, RhinoLossCode::PresentationRecordDropped, format_args!(
-                                    "physically based material userdata at offset {} could not be transferred: {error}",
-                                    record.range.start
-                                ));
-                                None
-                            }
+                                push_presentation_loss(&mut losses, RhinoLossCode::PresentationRecordDropped, format_args!(
+                                "physically based material userdata at offset {} could not be transferred: {error}",
+                                record.range.start
+                            ));
+                                Ok(())
+                            },
+                        )?;
+                        if read.is_some()
+                            && push_integrity_warnings(
+                                &mut losses,
+                                warnings,
+                                "physically based material",
+                                record.range.start,
+                            )
+                        {
+                            material_requires_opaque = true;
                         }
+                        read
                     } else {
                         None
                     };
-                    match parse_material(
-                        ctx,
-                        scan.data,
-                        MaterialParseInput {
-                            range,
-                            archive: scan.archive,
-                            writer_version: scan.metadata.properties.writer_version,
-                            source_offset: record.range.start,
-                            physically_based,
-                        },
-                        &mut losses,
-                    ) {
-                        Ok(mut material) => {
-                            if let Some(instance_id) = legacy_rdk_instance_id {
-                                material.plugin_uuid = format!("{UNIVERSAL_RENDER_ENGINE}");
-                                material.rdk_instance_uuid = Some(format!("{instance_id}"));
-                            }
+                    if let Some(mut material) = kept(
+                        parse_material(
+                            ctx,
+                            scan.data,
+                            MaterialParseInput {
+                                range,
+                                archive: scan.archive,
+                                writer_version: scan.metadata.properties.writer_version,
+                                source_offset: record.range.start,
+                                physically_based,
+                            },
+                            &mut losses,
+                        ),
+                        state_in(&mut failure),
+                    )? {
+                        if let Some(instance_id) = legacy_rdk_instance_id {
+                            material.plugin_uuid = format!("{UNIVERSAL_RENDER_ENGINE}");
+                            material.rdk_instance_uuid = Some(format!("{instance_id}"));
+                        }
 
-                            materials.push(material);
-                            if material_requires_opaque
-                                || losses[record_losses..]
-                                    .iter()
-                                    .any(|loss| loss.code == RhinoLossCode::IntegrityFailure.kind())
-                            {
-                                push_opaque_record(&mut opaque_records, table.typecode, record);
-                            }
-                            parsed = true;
+                        materials.push(material);
+                        if material_requires_opaque
+                            || losses[record_losses..]
+                                .iter()
+                                .any(|loss| loss.code == RhinoLossCode::IntegrityFailure.kind())
+                        {
+                            push_opaque_record(&mut opaque_records, table.typecode, record);
                         }
-                        Err(FramingError::Resource(limit)) => {
-                            return Err(CodecError::ResourceLimit(limit));
-                        }
-                        Err(error) => failure = (error.cause(), error.to_string()),
+                        parsed = true;
                     }
                 }
             } else if table_type == LIGHT_TABLE {
@@ -4711,53 +4841,50 @@ pub(crate) fn install(
                     push_opaque_record(&mut opaque_records, table.typecode, record);
                     continue;
                 };
-                if let Some(range) = optional_malformed(
-                    &mut failure,
+                if let Some(range) = kept(
                     class_data_prefix(scan.data, record, scan.archive, LIGHT),
+                    state_in(&mut failure),
                 )? {
-                    if let Some(mut light) = optional_malformed(
-                        &mut failure,
+                    if let Some(mut light) = kept(
                         parse_light(ctx, scan.data, range, scale, record.range.start, None),
+                        state_in(&mut failure),
                     )? {
-                        match parse_light_record_attributes(
-                            ctx,
-                            scan.data,
-                            record,
-                            scan.archive,
-                            scan.metadata.properties.writer_version,
-                            &mut losses,
-                        ) {
-                            Ok(attributes) => {
-                                if let Some(value) = attributes {
-                                    if value.userdata_requires_opaque {
-                                        push_opaque_record(
-                                            &mut opaque_records,
-                                            table.typecode,
-                                            record,
-                                        );
-                                    }
-                                    light.attributes = Some(value);
-                                }
-                            }
-                            Err(FramingError::Resource(limit)) => {
-                                return Err(CodecError::ResourceLimit(limit));
-                            }
-                            Err(error) => {
-                                push_presentation_loss( &mut losses, RhinoLossCode::ObjectAttributesDegraded, format_args!(
-                                        "light attributes at offset {} could not be transferred: {error}",
-                                        record.range.start
-                                    ));
+                        let attributes = kept(
+                            parse_light_record_attributes(
+                                ctx,
+                                scan.data,
+                                record,
+                                scan.archive,
+                                scan.metadata.properties.writer_version,
+                                &mut losses,
+                            ),
+                            |error| {
+                                push_presentation_loss(
+                                    &mut losses,
+                                    RhinoLossCode::ObjectAttributesDegraded,
+                                    format_args!(
+                                "light attributes at offset {} could not be transferred: {error}",
+                                record.range.start
+                            ),
+                                );
+                                push_opaque_record(&mut opaque_records, table.typecode, record);
+                                Ok(())
+                            },
+                        )?;
+                        if let Some(value) = attributes.flatten() {
+                            if value.userdata_requires_opaque {
                                 push_opaque_record(&mut opaque_records, table.typecode, record);
                             }
+                            light.attributes = Some(value);
                         }
                         lights.push(light);
                         parsed = true;
                     }
                 }
             } else if table_type == LINETYPE_TABLE {
-                if let Some(range) = optional_malformed(
-                    &mut failure,
+                if let Some(range) = kept(
                     class_data(scan.data, record, scan.archive, LINETYPE),
+                    state_in(&mut failure),
                 )? {
                     let mut warnings = Diagnostics::new();
                     match parse_linetype(
@@ -4801,9 +4928,9 @@ pub(crate) fn install(
                     parsed = true;
                 }
             } else if table_type == HATCH_PATTERN_TABLE {
-                if let Some(range) = optional_malformed(
-                    &mut failure,
+                if let Some(range) = kept(
                     class_data(scan.data, record, scan.archive, HATCH_PATTERN),
+                    state_in(&mut failure),
                 )? {
                     let mut warnings = Diagnostics::new();
                     match parse_hatch_pattern(
@@ -4860,9 +4987,9 @@ pub(crate) fn install(
                 };
                 if scan.archive.value() < 60 {
                     let mut extra_requires_opaque = false;
-                    if let Some((range, userdata)) = optional_malformed(
-                        &mut failure,
+                    if let Some((range, userdata)) = kept(
                         class_data_with_userdata(scan.data, record, scan.archive, V5_DIMSTYLE),
+                        state_in(&mut failure),
                     )? {
                         let extra = userdata_records(
                             &userdata,
@@ -4874,41 +5001,38 @@ pub(crate) fn install(
                         let extra = match extra {
                             Some(value) => {
                                 let mut warnings = Diagnostics::new();
-                                match parse_v5_dimension_style_extra(
-                                    scan.data,
-                                    value,
-                                    scan.archive,
-                                    scale,
-                                    &mut warnings,
-                                ) {
-                                    Ok(extra) => {
-                                        if push_integrity_warnings(
-                                            &mut losses,
-                                            warnings,
-                                            "V5 dimension-style userdata",
-                                            record.range.start,
-                                        ) {
-                                            extra_requires_opaque = true;
-                                        }
-                                        Some(extra)
-                                    }
-                                    Err(FramingError::Resource(limit)) => {
-                                        return Err(CodecError::ResourceLimit(limit));
-                                    }
-                                    Err(error) => {
+                                let read = kept(
+                                    parse_v5_dimension_style_extra(
+                                        scan.data,
+                                        value,
+                                        scan.archive,
+                                        scale,
+                                        &mut warnings,
+                                    ),
+                                    |error| {
                                         extra_requires_opaque = true;
-                                        push_presentation_loss( &mut losses, RhinoLossCode::PresentationRecordDropped, format_args!(
-                                                "V5 dimension-style userdata at offset {} could not be transferred: {error}",
-                                                record.range.start
-                                            ));
-                                        None
-                                    }
+                                        push_presentation_loss(&mut losses, RhinoLossCode::PresentationRecordDropped, format_args!(
+                                "V5 dimension-style userdata at offset {} could not be transferred: {error}",
+                                record.range.start
+                            ));
+                                        Ok(())
+                                    },
+                                )?;
+                                if read.is_some()
+                                    && push_integrity_warnings(
+                                        &mut losses,
+                                        warnings,
+                                        "V5 dimension-style userdata",
+                                        record.range.start,
+                                    )
+                                {
+                                    extra_requires_opaque = true;
                                 }
+                                read
                             }
                             None => None,
                         };
-                        if let Some(value) = optional_malformed(
-                            &mut failure,
+                        if let Some(value) = kept(
                             parse_v5_dimension_style(
                                 ctx,
                                 scan.data,
@@ -4917,6 +5041,7 @@ pub(crate) fn install(
                                 record.range.start,
                                 extra,
                             ),
+                            state_in(&mut failure),
                         )? {
                             dimension_styles.push(value);
                             if extra_requires_opaque {
@@ -4925,48 +5050,44 @@ pub(crate) fn install(
                             parsed = true;
                         }
                     }
-                } else if let Some(range) = optional_malformed(
-                    &mut failure,
+                } else if let Some(range) = kept(
                     class_data(scan.data, record, scan.archive, DIMSTYLE),
+                    state_in(&mut failure),
                 )? {
                     let mut warnings = Diagnostics::new();
-                    match parse_dimension_style(
-                        ctx,
-                        scan.data,
-                        range,
-                        DimensionStyleStamp {
-                            archive: scan.archive,
-                            writer_version: scan.metadata.properties.writer_version,
-                        },
-                        scale,
-                        record.range.start,
-                        &mut warnings,
-                    ) {
-                        Ok(value) => {
-                            if push_integrity_warnings(
-                                &mut losses,
-                                warnings,
-                                "dimension style",
-                                record.range.start,
-                            ) {
-                                push_opaque_record(&mut opaque_records, table.typecode, record);
-                            }
-                            dimension_styles.push(value);
-                            parsed = true;
+                    if let Some(value) = kept(
+                        parse_dimension_style(
+                            ctx,
+                            scan.data,
+                            range,
+                            DimensionStyleStamp {
+                                archive: scan.archive,
+                                writer_version: scan.metadata.properties.writer_version,
+                            },
+                            scale,
+                            record.range.start,
+                            &mut warnings,
+                        ),
+                        state_in(&mut failure),
+                    )? {
+                        if push_integrity_warnings(
+                            &mut losses,
+                            warnings,
+                            "dimension style",
+                            record.range.start,
+                        ) {
+                            push_opaque_record(&mut opaque_records, table.typecode, record);
                         }
-                        Err(FramingError::Resource(limit)) => {
-                            return Err(CodecError::ResourceLimit(limit));
-                        }
-                        Err(error) => failure = (error.cause(), error.to_string()),
+                        dimension_styles.push(value);
+                        parsed = true;
                     }
                 }
             } else if table_type == BITMAP_TABLE {
-                if let Some(range) = optional_malformed(
-                    &mut failure,
+                if let Some(range) = kept(
                     class_data(scan.data, record, scan.archive, EMBEDDED_BITMAP),
+                    state_in(&mut failure),
                 )? {
-                    if let Some(value) = optional_malformed(
-                        &mut failure,
+                    if let Some(value) = kept(
                         parse_embedded_image(
                             ctx,
                             scan.data,
@@ -4974,22 +5095,22 @@ pub(crate) fn install(
                             scan.archive,
                             record.range.start,
                         ),
+                        state_in(&mut failure),
                     )? {
                         images.push(value);
                         parsed = true;
                     }
-                } else if let Some(class) = optional_malformed(
-                    &mut failure,
+                } else if let Some(class) = kept(
                     parse_class_wrapper(
                         scan.data,
                         record.body(),
                         scan.archive,
                         &mut Diagnostics::new(),
                     ),
+                    state_in(&mut failure),
                 )? {
                     if matches!(class.class_uuid, WINDOWS_BITMAP | WINDOWS_BITMAP_EX) {
-                        if let Some(value) = optional_malformed(
-                            &mut failure,
+                        if let Some(value) = kept(
                             parse_windows_bitmap(
                                 ctx,
                                 scan.data,
@@ -4998,6 +5119,7 @@ pub(crate) fn install(
                                 scan.archive,
                                 record.range.start,
                             ),
+                            state_in(&mut failure),
                         )? {
                             windows_bitmaps.push(value);
                             parsed = true;
@@ -5010,13 +5132,12 @@ pub(crate) fn install(
                     }
                 }
             } else if table_type == TEXTURE_MAPPING_TABLE {
-                if let Some(range) = optional_malformed(
-                    &mut failure,
+                if let Some(range) = kept(
                     class_data(scan.data, record, scan.archive, TEXTURE_MAPPING),
+                    state_in(&mut failure),
                 )? {
                     let mut warnings = Diagnostics::new();
-                    if let Some(value) = optional_malformed(
-                        &mut failure,
+                    if let Some(value) = kept(
                         parse_texture_mapping(
                             ctx,
                             scan.data,
@@ -5025,6 +5146,7 @@ pub(crate) fn install(
                             record.range.start,
                             &mut warnings,
                         ),
+                        state_in(&mut failure),
                     )? {
                         let integrity_failed = push_integrity_warnings(
                             &mut losses,
@@ -5050,47 +5172,44 @@ pub(crate) fn install(
                     }
                 }
             } else if table_type == FONT_TABLE {
-                if let Some(range) = optional_malformed(
-                    &mut failure,
+                if let Some(range) = kept(
                     class_data(scan.data, record, scan.archive, TEXT_STYLE),
+                    state_in(&mut failure),
                 )? {
-                    match parse_text_style(
-                        ctx,
-                        scan.data,
-                        TextStyleParseInput {
-                            range,
-                            archive: scan.archive,
-                            writer_version: scan.metadata.properties.writer_version,
-                            apple_runtime: scan
-                                .metadata
-                                .properties
-                                .application
-                                .as_ref()
-                                .is_some_and(|application| {
-                                    application
-                                        .name
-                                        .as_bytes()
-                                        .windows(3)
-                                        .any(|part| part.eq_ignore_ascii_case(b"mac"))
-                                }),
-                            source_offset: record.range.start,
-                        },
-                        &mut losses,
-                    ) {
-                        Ok(value) => {
-                            if losses[record_losses..]
-                                .iter()
-                                .any(|loss| loss.code == RhinoLossCode::IntegrityFailure.kind())
-                            {
-                                push_opaque_record(&mut opaque_records, table.typecode, record);
-                            }
-                            text_styles.push(value);
-                            parsed = true;
+                    if let Some(value) = kept(
+                        parse_text_style(
+                            ctx,
+                            scan.data,
+                            TextStyleParseInput {
+                                range,
+                                archive: scan.archive,
+                                writer_version: scan.metadata.properties.writer_version,
+                                apple_runtime: scan
+                                    .metadata
+                                    .properties
+                                    .application
+                                    .as_ref()
+                                    .is_some_and(|application| {
+                                        application
+                                            .name
+                                            .as_bytes()
+                                            .windows(3)
+                                            .any(|part| part.eq_ignore_ascii_case(b"mac"))
+                                    }),
+                                source_offset: record.range.start,
+                            },
+                            &mut losses,
+                        ),
+                        state_in(&mut failure),
+                    )? {
+                        if losses[record_losses..]
+                            .iter()
+                            .any(|loss| loss.code == RhinoLossCode::IntegrityFailure.kind())
+                        {
+                            push_opaque_record(&mut opaque_records, table.typecode, record);
                         }
-                        Err(FramingError::Resource(limit)) => {
-                            return Err(CodecError::ResourceLimit(limit))
-                        }
-                        Err(error) => failure = (error.cause(), error.to_string()),
+                        text_styles.push(value);
+                        parsed = true;
                     }
                 }
             }
@@ -5127,19 +5246,16 @@ pub(crate) fn install(
         }
         if object.class_uuid == LIGHT {
             if let Some(scale) = physical_scale {
-                match parse_light(
-                    ctx,
-                    scan.data,
-                    object.class_data_range.clone(),
-                    scale,
-                    object.range.start,
-                    Some(source_order),
-                ) {
-                    Ok(light) => lights.push(light),
-                    Err(FramingError::Resource(limit)) => {
-                        return Err(CodecError::ResourceLimit(limit));
-                    }
-                    Err(error) => {
+                lights.extend(kept(
+                    parse_light(
+                        ctx,
+                        scan.data,
+                        object.class_data_range.clone(),
+                        scale,
+                        object.range.start,
+                        Some(source_order),
+                    ),
+                    |error| {
                         given_up.push(crate::container::give_up_object_record(
                             ctx,
                             scan.data,
@@ -5152,8 +5268,9 @@ pub(crate) fn install(
                                 object.range.start
                             ),
                         )?);
-                    }
-                }
+                        Ok(())
+                    },
+                )?);
             } else {
                 given_up.push(crate::container::give_up_object_record(
                     ctx,

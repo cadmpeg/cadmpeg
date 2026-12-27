@@ -119,8 +119,8 @@ fn component_rows_place_external_children_under_the_root() {
     assert_eq!(
         loss_messages(&result, CreoLossCode::AssemblyComponentsExternal),
         [
-            "3 component occurrence(s) reference 2 external model file(s); \
-          the referenced files are not opened"
+            "Component occurrences reference external model files, which are not opened: \
+             BRACKET.prt, SUBASM.asm"
         ]
     );
     assert_eq!(
@@ -128,7 +128,8 @@ fn component_rows_place_external_children_under_the_root() {
         1
     );
     assert!(loss_messages(&result, CreoLossCode::AssemblyMemberTableIncomplete).is_empty());
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -166,10 +167,14 @@ fn config_names_record_occurrence_configurations_without_renaming_components() {
     assert_eq!(configurations, ["CONFIG_A", "CONFIG_B"]);
     assert_eq!(
         loss_messages(&result, CreoLossCode::AssemblyConfigurationNameAssumed),
-        ["2 component occurrence(s) carry a ConfigName attribute; \
-             it is read as the prototype's family-table configuration name"]
+        [
+            "The ConfigName attribute of these component occurrences is read as the family-table \
+             configuration name of the prototype: creo:model:occurrence#member-42, \
+             creo:model:occurrence#member-2576"
+        ]
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
+    let validation =
+        cadmpeg_check::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -323,9 +328,22 @@ fn a_repeated_component_identifier_keeps_both_occurrences() {
 }
 
 #[test]
+fn a_mirrored_component_frame_keeps_its_occurrence() {
+    let mut table = members_table();
+    let rows = |table| placements(&decode(build_asm_with(table)));
+    let mut expected = rows(table.clone());
+    replace_once(&mut table, b"\x18\x10\x18\x2d", b"\x18\x0f\x18\x2d");
+    let axis = &mut expected[1].1;
+    for row in axis {
+        row[2] = -row[2];
+    }
+    assert_eq!(rows(table), expected);
+}
+
+#[test]
 fn a_frame_that_is_not_rigid_drops_its_occurrence() {
     let mut table = members_table();
-    replace_once(&mut table, b"\x18\x10\x18\x2d", b"\x18\x0f\x18\x2d");
+    replace_once(&mut table, b"\x18\x10\x18\x2d", b"\x18\x18\x18\x2d");
     let result = decode(build_asm_with(table));
     assert_eq!(result.ir().model.occurrences.len(), 2);
     let dropped = "creo:model:occurrence#member-2575";
@@ -334,7 +352,7 @@ fn a_frame_that_is_not_rigid_drops_its_occurrence() {
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.message.contains("proper rigid placement"))
+        .filter(|loss| loss.message.contains("not a rigid placement"))
         .collect::<Vec<_>>();
     assert_eq!(charges.len(), 1, "one entry states the drop: {charges:#?}");
     assert_eq!(charges[0].code, record_unreadable_kind());
@@ -469,12 +487,16 @@ fn a_family_instance_row_has_an_unresolved_prototype() {
                         && definition.unstated == Some(cadmpeg_ir::topology::Unstated::Members)
                 })
         })
-        .count();
-    assert_eq!(unresolved, 1);
-    assert_eq!(
-        loss_messages(&result, CreoLossCode::AssemblyMemberReferenceUnresolved).len(),
-        1
-    );
+        .map(|occurrence| occurrence.id.as_str())
+        .collect::<Vec<_>>();
+    let [unresolved] = unresolved.as_slice() else {
+        panic!("{unresolved:?}");
+    };
+    let losses = loss_messages(&result, CreoLossCode::AssemblyMemberReferenceUnresolved);
+    let [loss] = losses.as_slice() else {
+        panic!("{losses:?}");
+    };
+    assert!(loss.ends_with(&format!(": {unresolved}")), "{loss}");
 }
 
 fn charges(result: &EditableDecodeResult) -> Vec<String> {
@@ -576,7 +598,7 @@ fn a_component_table_the_reader_cannot_frame_is_given_up() {
 #[test]
 fn a_pinned_decode_refuses_a_frame_that_is_not_rigid() {
     let mut table = members_table();
-    replace_once(&mut table, b"\x18\x10\x18\x2d", b"\x18\x0f\x18\x2d");
+    replace_once(&mut table, b"\x18\x10\x18\x2d", b"\x18\x18\x18\x2d");
     let mut options = DecodeOptions::default();
     options.strictness.pinned = true;
     let failure = CreoCodec

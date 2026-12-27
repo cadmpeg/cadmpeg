@@ -18,7 +18,7 @@ use cadmpeg_ir::geometry::InlineCurve;
 use cadmpeg_ir::ids::Identity;
 use cadmpeg_ir::math::planar::ellipse;
 use cadmpeg_ir::math::planar::segment::angle_in_sweep;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
@@ -33,8 +33,7 @@ use crate::sketch::spatial::{
     ConstraintKind, Inventory, LocatedArc, LocatedConstraint, LocatedCopiedCurve,
     LocatedEllipseArc, LocatedRoute, LocatedSpline, Record,
 };
-
-const CM_TO_MM: f64 = 10.0;
+use crate::units::{point_mm, MM_PER_CM};
 
 enum CurveShape {
     Point(Point3),
@@ -341,16 +340,18 @@ fn point_on_curve_agrees(point: &CurveShape, curve: &CurveShape, tolerance: f64)
             if (rel.dot(normal) / norm).abs() > tolerance {
                 return false;
             }
-            let along_major = rel.dot(*major_direction) / *major_radius;
-            let along_minor = rel.dot(*minor_direction) / *minor_radius;
-            let radial = ((along_major * along_major + along_minor * along_minor).sqrt() - 1.0)
-                .abs()
-                * *major_radius;
-            if radial > tolerance {
+            let radii = [*major_radius, *minor_radius];
+            let in_plane = Point2::new(rel.dot(*major_direction), rel.dot(*minor_direction));
+            let Some(angle) = ellipse::parameter(
+                in_plane,
+                Point2::new(0.0, 0.0),
+                [1.0, 0.0],
+                radii,
+                tolerance,
+            ) else {
                 return false;
-            }
-            let angle = along_minor.atan2(along_major);
-            let slack = tolerance / ellipse::speed([*major_radius, *minor_radius], angle);
+            };
+            let slack = tolerance / ellipse::speed(radii, angle);
             angle_in_sweep(angle, *start, *end, slack)
         }
         (
@@ -397,20 +398,8 @@ pub(in crate::design_v11) fn project(
             counts.unemitted, counts.disagreeing_roles
         )));
     }
-    if counts.relations != 0 {
-        losses.push(InventorLossCode::SketchSpatialConstraintNative.note(format!(
-            "Retained {} spatial sketch constraint(s) natively: their operands resolved to no transferred entity, or their stored geometry disagrees with the transferred curves.",
-            counts.relations
-        )));
-    }
-    if counts.unevaluated_curves != 0 {
-        losses.push(
-            InventorLossCode::SketchSpatialConstraintCurveUnevaluated.note(format!(
-                "Retained {} spatial sketch point-on-curve relation(s) natively: the curve is a spline the reader does not evaluate, and the point agrees with neither stored end pole within the linear tolerance.",
-                counts.unevaluated_curves
-            )),
-        );
-    }
+    losses.extend(InventorLossCode::SketchSpatialConstraintNative.counted(counts.relations, |count| format!("Retained {count} spatial sketch constraint(s) natively: their operands resolved to no transferred entity, or their stored geometry disagrees with the transferred curves.")));
+    losses.extend(InventorLossCode::SketchSpatialConstraintCurveUnevaluated.counted(counts.unevaluated_curves, |count| format!("Retained {count} spatial sketch point-on-curve relation(s) natively: the curve is a spline the reader does not evaluate, and the point agrees with neither stored end pole within the linear tolerance.")));
     ir.design.spatial_sketches.sort_by(|a, b| a.id.cmp(&b.id));
     ir.design
         .spatial_sketch_entities
@@ -583,11 +572,7 @@ fn emit_point(
         counts.unemitted += 1;
         return Ok(());
     };
-    let point = Point3::new(
-        origin[0].get() * CM_TO_MM,
-        origin[1].get() * CM_TO_MM,
-        origin[2].get() * CM_TO_MM,
-    );
+    let point = point_mm(origin);
     let (Some(point), Some(entity_id)) = (
         FinitePoint3::new(point),
         mint_entity_id(transferred.token, key.1),
@@ -623,13 +608,9 @@ fn emit_line(
         counts.unemitted += 1;
         return Ok(());
     };
-    let origin = Point3::new(
-        origin[0].get() * CM_TO_MM,
-        origin[1].get() * CM_TO_MM,
-        origin[2].get() * CM_TO_MM,
-    );
+    let origin = point_mm(origin);
     let span = Vector3::new(span[0].get(), span[1].get(), span[2].get());
-    let length = span.norm() * CM_TO_MM;
+    let length = span.norm() * MM_PER_CM;
     let direction = FiniteVector3::new(span).and_then(UnitVector3::normalized_nonzero);
     let (Some(origin), Some(direction), Some(range), Some(entity_id)) = (
         FinitePoint3::new(origin),
@@ -666,11 +647,7 @@ fn emit_arc(
     transferred: &mut TransferredSketch<'_, '_>,
     counts: &mut NativeCounts,
 ) -> Result<(), CodecError> {
-    let center = Point3::new(
-        arc.center[0].get() * CM_TO_MM,
-        arc.center[1].get() * CM_TO_MM,
-        arc.center[2].get() * CM_TO_MM,
-    );
+    let center = point_mm(&arc.center);
     let normal = Vector3::new(
         arc.normal[0].get(),
         arc.normal[1].get(),
@@ -681,7 +658,7 @@ fn emit_arc(
         arc.direction[1].get(),
         arc.direction[2].get(),
     );
-    let radius = arc.radius.get() * CM_TO_MM;
+    let radius = arc.radius.get() * MM_PER_CM;
     let carrier = CircleCurve::try_new(center, normal, direction, radius);
     let range = IncreasingParameterInterval::new([arc.start.get(), arc.end.get()]);
     let (Ok(carrier), Some(range), Some(entity_id)) =
@@ -728,11 +705,7 @@ fn work_point_position(members: &MemberIndex<'_>, token: &str, ordinal: u32) -> 
     let PmDcFeaturePropertyKind::WorkPoint { origin, .. } = &property.kind else {
         return None;
     };
-    Some(Point3::new(
-        origin[0].get() * CM_TO_MM,
-        origin[1].get() * CM_TO_MM,
-        origin[2].get() * CM_TO_MM,
-    ))
+    Some(point_mm(origin))
 }
 
 fn emit_spline(
@@ -746,29 +719,12 @@ fn emit_spline(
 ) -> Result<(), CodecError> {
     let curve = &spline.curve;
     let pole_count = curve.poles.len();
-    let knot_count = curve.knots.len();
-    let settled = match (
-        usize::try_from(curve.degree),
-        usize::try_from(curve.knot_value),
-        usize::try_from(curve.pole_value),
-    ) {
-        (Ok(degree), Ok(knot_value), Ok(pole_value)) => {
-            curve.form == 0
-                && degree > 0
-                && pole_count >= 2
-                && knot_count == pole_count + degree + 1
-                && knot_value == knot_count
-                && pole_value == pole_count
-                && curve.weight_value == 0
-                && curve.weights.is_empty()
-                && curve.values == [1, 1]
-                && curve.knots[0] == curve.knots[degree]
-                && curve.knots[knot_count - 1] == curve.knots[pole_count]
-                && curve.interval[0] == curve.knots[degree]
-                && curve.interval[1] == curve.knots[pole_count]
-        }
-        _ => false,
-    };
+    let settled = curve.form == 0
+        && pole_count >= 2
+        && usize::try_from(curve.knot_value) == Ok(curve.knots.len())
+        && usize::try_from(curve.pole_value) == Ok(pole_count)
+        && curve.values == [1, 1]
+        && curve.clamped_domain() == Some(curve.interval);
     if !settled {
         counts.unemitted += 1;
         return Ok(());
@@ -786,11 +742,7 @@ fn emit_spline(
     };
     let pole = |index: usize| {
         let pole = curve.poles[index];
-        Point3::new(
-            pole[0].get() * CM_TO_MM,
-            pole[1].get() * CM_TO_MM,
-            pole[2].get() * CM_TO_MM,
-        )
+        point_mm(&pole)
     };
     let first_pole = pole(0);
     let last_pole = pole(pole_count - 1);
@@ -808,13 +760,7 @@ fn emit_spline(
     let Some(poles) = curve
         .poles
         .iter()
-        .map(|pole| {
-            FinitePoint3::new(Point3::new(
-                pole[0].get() * CM_TO_MM,
-                pole[1].get() * CM_TO_MM,
-                pole[2].get() * CM_TO_MM,
-            ))
-        })
+        .map(|pole| FinitePoint3::new(point_mm(pole)))
         .collect::<Option<Vec<_>>>()
     else {
         counts.unemitted += 1;
@@ -876,15 +822,11 @@ fn emit_route(
         counts.unemitted += 1;
         return Ok(());
     };
-    let origin = Point3::new(
-        route.origin[0].get() * CM_TO_MM,
-        route.origin[1].get() * CM_TO_MM,
-        route.origin[2].get() * CM_TO_MM,
-    );
+    let origin = point_mm(&route.origin);
     let span = Vector3::new(
-        route.span[0].get() * CM_TO_MM,
-        route.span[1].get() * CM_TO_MM,
-        route.span[2].get() * CM_TO_MM,
+        route.span[0].get() * MM_PER_CM,
+        route.span[1].get() * MM_PER_CM,
+        route.span[2].get() * MM_PER_CM,
     );
     let stored_end = Point3::new(origin.x + span.x, origin.y + span.y, origin.z + span.z);
     let stored_middle = Point3::new(
@@ -949,11 +891,7 @@ fn emit_ellipse_arc(
         counts.unemitted += 1;
         return Ok(());
     };
-    let center = Point3::new(
-        arc.center[0].get() * CM_TO_MM,
-        arc.center[1].get() * CM_TO_MM,
-        arc.center[2].get() * CM_TO_MM,
-    );
+    let center = point_mm(&arc.center);
     let major_direction = Vector3::new(
         arc.major_direction[0].get(),
         arc.major_direction[1].get(),
@@ -964,8 +902,8 @@ fn emit_ellipse_arc(
         arc.minor_direction[1].get(),
         arc.minor_direction[2].get(),
     );
-    let major_radius = arc.major_radius.get() * CM_TO_MM;
-    let minor_radius = arc.minor_radius.get() * CM_TO_MM;
+    let major_radius = arc.major_radius.get() * MM_PER_CM;
+    let minor_radius = arc.minor_radius.get() * MM_PER_CM;
     let start = arc.start.get();
     let end = arc.end.get();
     let at = |angle: f64| {

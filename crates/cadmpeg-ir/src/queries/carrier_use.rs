@@ -25,7 +25,7 @@ use crate::topology::body_reach::{
 use crate::unknown::UnknownRecord;
 
 #[derive(Clone, Copy)]
-pub(crate) enum CarrierUse<'a> {
+pub enum CarrierUse<'a> {
     Surface(&'a str),
     Curve(&'a str),
     Pcurve(&'a str),
@@ -454,14 +454,16 @@ pub fn drop_unused_carriers(
         uses.release(first, |slot, freed_by| {
             keep[slot] = false;
             dropped.push(DroppedCarrier {
-                arena: match records[slot] {
-                    Carrier::Surface(_) => CarrierArena::Surfaces,
-                    Carrier::Curve(_) => CarrierArena::Curves,
-                    Carrier::ProceduralSurface(_) => CarrierArena::ProceduralSurfaces,
-                    Carrier::ProceduralCurve(_) => CarrierArena::ProceduralCurves,
-                },
-                id: records[slot].id().clone(),
                 freed_by: freed_by.map(|slot| records[slot].id().clone()),
+                ..DroppedCarrier::new(
+                    match records[slot] {
+                        Carrier::Surface(_) => CarrierArena::Surfaces,
+                        Carrier::Curve(_) => CarrierArena::Curves,
+                        Carrier::ProceduralSurface(_) => CarrierArena::ProceduralSurfaces,
+                        Carrier::ProceduralCurve(_) => CarrierArena::ProceduralCurves,
+                    },
+                    records[slot].id().clone(),
+                )
             });
         });
     }
@@ -540,7 +542,7 @@ impl<'a> ReachedCarriers<'a> {
 
 /// The surfaces, curves, pcurves, and points of `geometry` that nothing
 /// reaches, in that order, each in arena order.
-pub(crate) fn unreached<'a>(
+pub fn unreached<'a>(
     ctx: &DecodeContext<'_>,
     view: crate::native::view::NativeView<'_>,
     geometry: &'a crate::document::Topology,

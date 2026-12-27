@@ -3390,6 +3390,22 @@ impl AsmHistory {
         self.materialized.tail_records = None;
     }
 
+    /// The native id of the first state, where the read bodies of that state
+    /// show that it holds none.
+    pub fn bodiless_start(&self) -> Option<&str> {
+        let order = self.bound_chain_newest_first()?;
+        let &first = order.last()?;
+        let (validity, _) = self.validity_and_retained(order);
+        let state = &self.states[first];
+        let transition = state.transition.as_ref().filter(|_| validity[first])?;
+        transition
+            .topology
+            .bodies
+            .inserted
+            .is_empty()
+            .then_some(state.id.as_str())
+    }
+
     pub fn body_states(&self) -> Vec<&str> {
         let Some(order) = self.bound_chain_newest_first() else {
             return Vec::new();

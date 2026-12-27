@@ -30,6 +30,7 @@ mod offsets;
 mod pcurves;
 mod pole_crossings;
 mod pole_witness;
+mod seams;
 mod serialization;
 mod spheres;
 mod spindle_tori;

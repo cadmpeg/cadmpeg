@@ -672,7 +672,7 @@ fn generated_explicit_formula_sweep_decodes_and_writes_full_graph() {
     assert_linear_curves(
         round_trip.ir(),
         "generated_explicit_formula_sweep_decodes_and_writes_full_graph",
-        [(profile, [-0.5, 1.5]), (spine, [-2.0, 3.0])],
+        [(profile, [-0.5, 1.5]), (spine, [-20.0, 30.0])],
     );
 }
 
@@ -800,7 +800,7 @@ fn generated_sweeps_decode_and_write_full_graph() {
             );
             [
                 (profile.clone(), *profile_range),
-                (spine.clone(), [path_range[0] / 10.0, path_range[1] / 10.0]),
+                (spine.clone(), *path_range),
                 (guide_curve.clone(), *guide_range),
             ]
         },
@@ -839,7 +839,7 @@ fn generated_sweeps_decode_and_write_full_graph() {
             );
             [
                 (profile.clone(), *profile_range),
-                (spine.clone(), [path_range[0] / 10.0, path_range[1] / 10.0]),
+                (spine.clone(), *path_range),
             ]
         },
         |layout| matches!(layout, SweepSurfaceLayout::ExplicitSurface { .. }),

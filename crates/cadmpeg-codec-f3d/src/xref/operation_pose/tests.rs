@@ -665,3 +665,43 @@ fn native_operation_tables_name_every_duplicate_and_unread_frame() {
         }
     }
 }
+
+#[test]
+fn a_definition_whose_owners_hold_each_other_binds_no_table() {
+    use cadmpeg_ir::products::{ProductDefinition, Storage};
+
+    let (mut ir, _) = model();
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let names = ["a", "b"].map(|name| {
+        cadmpeg_ir::ids::ProductDefinitionId::mint(format!("f3d:model:definition#{name}")).unwrap()
+    });
+    for (position, name) in names.iter().enumerate() {
+        ir.model.occurrences[position].prototype = name.clone();
+        let mut definition = ProductDefinition::new(name.clone(), Storage::Embedded);
+        definition.occurrences = vec![ir.model.occurrences[1 - position].id.clone()];
+        ir.model.product_definitions.push(definition);
+    }
+    let stream = "Design/BulkStream.dat";
+    let mut table = OperationTables::default();
+    register(&ctx, &mut table, stream, &frame(6, true), Some(1)).unwrap();
+    let roots = BTreeMap::from([(
+        cadmpeg_f3d_native::ids::native_scope(stream),
+        RootComponent {
+            record: 3,
+            entity: 50,
+        },
+    )]);
+    let namespace = ir
+        .native
+        .own(cadmpeg_ir::codec::Codec::native_token(&crate::F3dCodec));
+    let bound = bind(
+        &ctx,
+        namespace.unwrap(),
+        &ir.model,
+        table,
+        &roots,
+        (&[], &BTreeMap::new()),
+        &mut Vec::new(),
+    );
+    assert!(matches!(bound, Err(CodecError::Malformed(_))), "{bound:?}");
+}

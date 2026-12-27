@@ -69,11 +69,13 @@ impl<'base> SparseAnnotationTransaction<'base> {
         })
     }
 
-    pub(crate) fn select(&mut self, id: &str) {
+    #[doc(hidden)]
+    pub fn select(&mut self, id: &str) {
         self.edit(id, |_| ());
     }
 
-    pub(crate) fn selected(&self, id: &str) -> bool {
+    #[doc(hidden)]
+    pub fn selected(&self, id: &str) -> bool {
         self.selected.contains(id)
     }
 

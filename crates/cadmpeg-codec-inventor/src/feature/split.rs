@@ -769,18 +769,7 @@ pub(crate) mod tests {
             properties: &[PmDcFeatureProperty],
         ) -> crate::feature::ProjectionIndex<'_> {
             crate::feature::ProjectionIndex {
-                properties: properties
-                    .iter()
-                    .map(|record| {
-                        (
-                            (
-                                record.identity.segment_token.as_str(),
-                                record.identity.record_ordinal,
-                            ),
-                            Some(record),
-                        )
-                    })
-                    .collect(),
+                properties: crate::record_identity::record_index(properties),
                 ..crate::feature::ProjectionIndex::default()
             }
         }

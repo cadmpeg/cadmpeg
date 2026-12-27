@@ -233,7 +233,7 @@ pub(super) fn emit_model_features(
 
 fn datum_operation(scan: &ContainerScan, datum: &crate::datum::DatumPlaneRecord) -> Operation {
     if unique_feature_datum_plane(&scan.planes.datums, datum.feature_id).is_some() {
-        datum_plane_operation(&datum.plane())
+        datum_plane_operation(datum)
     } else {
         Operation::DatumPlane(None)
     }
