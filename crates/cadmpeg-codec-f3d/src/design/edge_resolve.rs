@@ -2178,6 +2178,28 @@ pub(crate) fn first_side_shared_edges(operands: &[&DesignEdgeOperand]) -> Option
     covering_edges(&primary_side_changed_group_candidate_sets(operands)?)
 }
 
+/// Whether each of the two names of the first side of a recipe belongs to one
+/// face of the preceding state, and `edge` is the only edge that the two faces
+/// share among the edges that the transition deletes.
+pub(crate) fn is_edge_of_sole_faces(operand: &DesignEdgeOperand, edge: i64) -> bool {
+    let ordinals = primary_side_reference_ordinals(operand).unwrap_or_default();
+    let [first, second] = ordinals.as_slice() else {
+        return false;
+    };
+    let sole_face = |ordinal: usize| {
+        let context =
+            DesignEdgeRecipeReferenceContext::at(&operand.recipe_reference_contexts, ordinal)?;
+        match context.preceding_faces.as_slice() {
+            [face] => Some(face),
+            _ => None,
+        }
+    };
+    sole_face(*first)
+        .zip(sole_face(*second))
+        .is_some_and(|(first, second)| first != second)
+        && primary_side_changed_reference_evidence(operand).is_some_and(|edges| edges == [edge])
+}
+
 /// The candidate edges of an unresolved member by each reading of its recipe
 /// that gives some: its selectors and references, and its first side.
 pub(crate) fn member_edge_readings(operand: &DesignEdgeOperand) -> Vec<Vec<i64>> {
