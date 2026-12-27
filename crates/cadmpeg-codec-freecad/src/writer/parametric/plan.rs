@@ -429,7 +429,12 @@ fn lower_each<'a>(
                         ..
                     })
                 );
-                if sketch.areas > 1 && !cuts {
+                if sketch.loops.total > 1 && extrude.loops == Some(LoopNesting::EveryLevel) {
+                    return Err(refuse(
+                        "every-level nesting fills the inner loops of a profile",
+                    ));
+                }
+                if sketch.loops.outer > 1 && !cuts {
                     return Err(refuse(
                         "a profile of separate areas gives several solids in one body",
                     ));

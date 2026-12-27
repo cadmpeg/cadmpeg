@@ -50,6 +50,14 @@ impl Points {
     }
 }
 
+/// The count of the loops of a profile.
+#[derive(Clone, Copy, Debug)]
+pub(in super::super) struct Loops {
+    pub(in super::super) total: usize,
+    /// The loops that are inside no other one. Each bounds a separate area.
+    pub(in super::super) outer: usize,
+}
+
 /// A chord of the profile.
 struct Chord {
     a: Point2,
@@ -69,14 +77,13 @@ fn arc_points(center: Point2, radius: f64, start: f64, end: f64) -> Vec<Point2> 
         .collect()
 }
 
-/// The count of separate areas that the profile bounds. A loop inside another
-/// one is a hole in it.
+/// The closed loops of a profile. A loop inside another one is a hole in it.
 ///
 /// # Errors
 ///
 /// Refuses a profile with an open, branching or crossing loop, and one with a
 /// loop inside a hole.
-pub(super) fn areas(geometry: &[Curve]) -> Result<usize, CodecError> {
+pub(super) fn loops(geometry: &[Curve]) -> Result<Loops, CodecError> {
     let mut points = Points::default();
     // Each curve as a chain of points.
     let mut chains: Vec<Vec<Point2>> = Vec::new();
@@ -128,13 +135,16 @@ pub(super) fn areas(geometry: &[Curve]) -> Result<usize, CodecError> {
     if chains.is_empty() {
         return Err(refuse("profile has no curve"));
     }
-    let loops = loops(&chains, &ends, points.list.len())?;
+    let polygons = polygons(&chains, &ends, points.list.len())?;
     check_crossings(&chains)?;
-    nested(&loops)
+    Ok(Loops {
+        total: polygons.len(),
+        outer: outer(&polygons)?,
+    })
 }
 
 /// The polygon of each closed loop.
-fn loops(
+fn polygons(
     chains: &[Vec<Point2>],
     ends: &[Option<[usize; 2]>],
     point_count: usize,
@@ -235,7 +245,7 @@ fn check_crossings(chains: &[Vec<Point2>]) -> Result<(), CodecError> {
 }
 
 /// The count of loops that are inside no other loop.
-fn nested(loops: &[Vec<Point2>]) -> Result<usize, CodecError> {
+fn outer(loops: &[Vec<Point2>]) -> Result<usize, CodecError> {
     let mut outer = 0;
     for (at, polygon) in loops.iter().enumerate() {
         let depth = loops
@@ -289,8 +299,8 @@ mod tests {
         };
         let mut rectangle = polygon(&[(0., 0.), (3., 0.), (3., 2.), (0., 2.)]);
         rectangle.swap(0, 2);
-        areas(&rectangle).unwrap();
-        let bowtie = areas(&polygon(&[(0., 0.), (3., 2.), (3., 0.), (0., 2.)]))
+        loops(&rectangle).unwrap();
+        let bowtie = loops(&polygon(&[(0., 0.), (3., 2.), (3., 0.), (0., 2.)]))
             .expect_err("self-intersecting bowtie must be refused");
         assert!(
             matches!(&bowtie, CodecError::NotImplemented(reason) if reason.contains("self-intersecting profile")),
@@ -298,22 +308,22 @@ mod tests {
         );
         // Vertex (1, 0) also touches the non-adjacent bottom edge, which is checked before the
         // shared-endpoint collinear overlap check.
-        let overlap = areas(&polygon(&[(0., 0.), (3., 0.), (1., 0.), (0., 2.)]))
+        let overlap = loops(&polygon(&[(0., 0.), (3., 0.), (1., 0.), (0., 2.)]))
             .expect_err("overlapping collinear edges must be refused");
         assert!(
             matches!(&overlap, CodecError::NotImplemented(reason) if reason.contains("self-intersecting profile")),
             "{overlap}"
         );
-        assert_eq!(areas(&rectangle).unwrap(), 1);
+        assert_eq!(loops(&rectangle).unwrap().outer, 1);
         rectangle.extend(polygon(&[(1., 0.5), (2., 0.5), (2., 1.)]));
-        assert_eq!(areas(&rectangle).unwrap(), 1, "a hole is no area");
+        assert_eq!(loops(&rectangle).unwrap().outer, 1, "a hole is no area");
         let mut nested = rectangle.clone();
         nested.extend(polygon(&[(1.5, 0.6), (1.9, 0.6), (1.9, 0.8)]));
-        assert!(areas(&nested).is_err(), "a loop inside a hole");
+        assert!(loops(&nested).is_err(), "a loop inside a hole");
         rectangle.extend(polygon(&[(5., 0.), (6., 0.), (6., 1.)]));
-        assert_eq!(areas(&rectangle).unwrap(), 2);
+        assert_eq!(loops(&rectangle).unwrap().outer, 2);
         rectangle.pop();
-        assert!(areas(&rectangle).is_err(), "an open loop");
+        assert!(loops(&rectangle).is_err(), "an open loop");
     }
 
     #[test]
@@ -338,14 +348,14 @@ mod tests {
                 arc(0.0, radius, std::f64::consts::FRAC_PI_2),
             ]
         };
-        assert_eq!(areas(&slot(1.0)).unwrap(), 1);
-        assert!(areas(&slot(1.001)).is_err(), "the arcs miss the lines");
+        assert_eq!(loops(&slot(1.0)).unwrap().outer, 1);
+        assert!(loops(&slot(1.001)).is_err(), "the arcs miss the lines");
         let mut crossed = slot(1.0);
         crossed.push(Curve::Circle {
             center: point(5.0, 0.0),
             radius: 0.5,
             construction: false,
         });
-        assert!(areas(&crossed).is_err(), "a circle crosses an arc");
+        assert!(loops(&crossed).is_err(), "a circle crosses an arc");
     }
 }

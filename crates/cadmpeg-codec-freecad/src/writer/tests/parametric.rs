@@ -1006,6 +1006,18 @@ fn append_annulus(ir: &mut cadmpeg_ir::CadIr, offset: f64) {
 }
 
 #[test]
+fn a_profile_with_a_hole_is_written_as_a_history() {
+    let mut ir = authored_design(false);
+    append_annulus(&mut ir, 0.0);
+    super::super::parametric::plan(&ir).expect("a ring is one area");
+    let decoded = check_native_redecode(&encoded(&ir));
+    assert_eq!(
+        decoded.design.sketch_entities.len(),
+        ir.design.sketch_entities.len()
+    );
+}
+
+#[test]
 fn every_level_maps_to_one_level_only_for_a_single_profile_loop() {
     let mut ir = authored_design(false);
     design::extrude(&mut ir, "Pad").loops = Some(LoopNesting::EveryLevel);
@@ -1019,7 +1031,7 @@ fn every_level_maps_to_one_level_only_for_a_single_profile_loop() {
     });
     assert!(rules.eq([LoopNesting::OneLevel; 2]));
     append_annulus(&mut ir, 0.0);
-    expect_bodies_without_history(&ir, "one circle");
+    expect_bodies_without_history(&ir, "every-level nesting");
 }
 
 #[test]
@@ -1035,13 +1047,20 @@ fn bodies_are_written_without_each_unsupported_history() {
     });
     expect_bodies_without_history(&unresolved_target, "Cut needs one resolved target body");
 
-    let mut annulus = base.clone();
-    append_annulus(&mut annulus, 0.0);
-    expect_bodies_without_history(&annulus, "one circle");
-
-    let mut multiple_regions = base.clone();
-    append_annulus(&mut multiple_regions, 10.0);
-    expect_bodies_without_history(&multiple_regions, "profile");
+    let mut separate = base.clone();
+    let inner = [[30.0, 0.0], [32.0, 0.0], [32.0, 2.0]];
+    for (index, start) in inner.into_iter().enumerate() {
+        let end = inner[(index + 1) % inner.len()];
+        separate.design.sketch_entities.push(design::entity(
+            &design::sketch_id("Sketch"),
+            &format!("Sketch-separate-{index}"),
+            PlanarCurve::Line {
+                start: design::point(start[0], start[1]),
+                end: design::point(end[0], end[1]),
+            },
+        ));
+    }
+    expect_bodies_without_history(&separate, "separate areas");
 
     let mut fragmented = base.clone();
     let broken = fragmented

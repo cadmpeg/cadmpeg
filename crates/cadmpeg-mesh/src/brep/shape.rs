@@ -196,6 +196,65 @@ impl Shape {
         })
     }
 
+    /// The signed distance of `point`, and its slope for each value of
+    /// [`Self::parameters`].
+    fn slopes(&self, point: V3) -> (f64, [f64; MOST_VALUES]) {
+        let mut slopes = [0.0; MOST_VALUES];
+        let distance = self.distance(point);
+        let (first, second, rest) = match *self {
+            Self::Plane { origin, normal } => {
+                let along = sub(sub(point, origin), scale(normal, distance));
+                (scale(normal, -1.0), along, [0.0; 2])
+            }
+            Self::Cylinder { origin, axis, .. } => {
+                let (height, offset) = about(point, origin, axis);
+                let radial = unit(offset).unwrap_or_default();
+                (scale(radial, -1.0), scale(radial, -height), [-1.0, 0.0])
+            }
+            Self::Cone {
+                apex,
+                axis,
+                half_angle,
+            } => {
+                let (height, offset) = about(point, apex, axis);
+                let radial = unit(offset).unwrap_or_default();
+                let (sin, cos) = half_angle.sin_cos();
+                (
+                    sub(scale(axis, sin), scale(radial, cos)),
+                    scale(add(scale(radial, height * cos), scale(offset, sin)), -1.0),
+                    [-norm(offset) * sin - height * cos, 0.0],
+                )
+            }
+            Self::Sphere { center, .. } => {
+                let outward = unit(sub(point, center)).unwrap_or_default();
+                (scale(outward, -1.0), [-1.0, 0.0, 0.0], [0.0; 2])
+            }
+            Self::Torus {
+                center,
+                axis,
+                major,
+                minor,
+            } => {
+                let (height, offset) = about(point, center, axis);
+                let radial = unit(offset).unwrap_or_default();
+                let from_ring = distance + minor;
+                if from_ring <= 0.0 {
+                    return (distance, slopes);
+                }
+                let (out, up) = ((norm(offset) - major) / from_ring, height / from_ring);
+                (
+                    scale(add(scale(radial, out), scale(axis, up)), -1.0),
+                    sub(scale(offset, up), scale(radial, out * height)),
+                    [-out, -1.0],
+                )
+            }
+        };
+        slopes[..3].copy_from_slice(&first);
+        slopes[3..6].copy_from_slice(&second);
+        slopes[6..].copy_from_slice(&rest);
+        (distance, slopes)
+    }
+
     /// The shape of this kind nearest to `points`, from this one as the first
     /// guess (Levenberg-Marquardt on the distances).
     pub(super) fn refined(self, points: &[V3]) -> Self {
@@ -208,47 +267,23 @@ impl Shape {
         for _ in 0..REFINE_STEPS {
             let p = best.parameters();
             let count = p.len();
-            let mut normal = vec![vec![0.0; count + 1]; count];
-            let mut slopes = Vec::with_capacity(count);
-            for index in 0..count {
-                let step = 1.0e-6 * p[index].abs().max(1.0);
-                let moved = |sign: f64| {
-                    let mut moved = p.clone();
-                    moved[index] += sign * step;
-                    best.with(&moved)
-                };
-                let (Some(up), Some(down)) = (moved(1.0), moved(-1.0)) else {
-                    return best;
-                };
-                slopes.push(
-                    points
-                        .iter()
-                        .map(|&q| (up.distance(q) - down.distance(q)) / (2.0 * step))
-                        .collect::<Vec<f64>>(),
-                );
-            }
-            let residual: Vec<f64> = points.iter().map(|&q| best.distance(q)).collect();
-            for row in 0..count {
-                for column in 0..count {
-                    normal[row][column] = slopes[row]
-                        .iter()
-                        .zip(&slopes[column])
-                        .map(|(a, b)| a * b)
-                        .sum();
+            let mut normal = [[0.0; MOST_VALUES + 1]; MOST_VALUES];
+            for &point in points {
+                let (distance, slopes) = best.slopes(point);
+                for (row, slope) in normal.iter_mut().zip(slopes).take(count) {
+                    for (sum, other) in row.iter_mut().zip(slopes).take(count) {
+                        *sum += slope * other;
+                    }
+                    row[count] -= slope * distance;
                 }
-                normal[row][count] = -slopes[row]
-                    .iter()
-                    .zip(&residual)
-                    .map(|(a, b)| a * b)
-                    .sum::<f64>();
             }
             let mut improved = false;
             for _ in 0..REFINE_TRIES {
-                let mut damped = normal.clone();
-                for (index, row) in damped.iter_mut().enumerate() {
+                let mut damped = normal;
+                for (index, row) in damped.iter_mut().enumerate().take(count) {
                     row[index] += damping * (row[index].abs() + 1.0e-9);
                 }
-                let next = solve(damped).and_then(|delta| {
+                let next = solve(&mut damped[..count]).and_then(|delta| {
                     let moved: Vec<f64> = p.iter().zip(&delta).map(|(a, b)| a + b).collect();
                     best.with(&moved)
                 });
@@ -311,31 +346,39 @@ impl Shape {
     }
 }
 
+/// The count of values of a torus, which has most.
+const MOST_VALUES: usize = 8;
 const REFINE_STEPS: usize = 12;
 const REFINE_TRIES: usize = 8;
 const AXIS_SNAP_COS: f64 = 0.999_999_5;
 
 /// The solution of a linear system with its right side in the last column.
-fn solve(mut rows: Vec<Vec<f64>>) -> Option<Vec<f64>> {
+fn solve<R: AsRef<[f64]> + AsMut<[f64]> + Clone>(rows: &mut [R]) -> Option<Vec<f64>> {
     let count = rows.len();
+    let at = |row: &R, column: usize| row.as_ref()[column];
     for column in 0..count {
-        let pivot = (column..count)
-            .max_by(|&a, &b| rows[a][column].abs().total_cmp(&rows[b][column].abs()))?;
-        if rows[pivot][column].abs() < 1.0e-14 {
+        let pivot = (column..count).max_by(|&a, &b| {
+            at(&rows[a], column)
+                .abs()
+                .total_cmp(&at(&rows[b], column).abs())
+        })?;
+        if at(&rows[pivot], column).abs() < 1.0e-14 {
             return None;
         }
         rows.swap(column, pivot);
         let lead = rows[column].clone();
         for (index, row) in rows.iter_mut().enumerate() {
             if index != column {
-                let factor = row[column] / lead[column];
-                for (value, from) in row.iter_mut().zip(&lead) {
+                let factor = at(row, column) / at(&lead, column);
+                for (value, from) in row.as_mut().iter_mut().zip(lead.as_ref()) {
                     *value -= factor * from;
                 }
             }
         }
     }
-    let found: Vec<f64> = (0..count).map(|k| rows[k][count] / rows[k][k]).collect();
+    let found: Vec<f64> = (0..count)
+        .map(|k| at(&rows[k], count) / at(&rows[k], k))
+        .collect();
     found.iter().all(|v| v.is_finite()).then_some(found)
 }
 
@@ -354,7 +397,7 @@ fn circle(points: &[[f64; 2]]) -> Option<([f64; 2], f64)> {
             }
         }
     }
-    let found = solve(rows)?;
+    let found = solve(&mut rows)?;
     let center = [found[0] / 2.0, found[1] / 2.0];
     let square = found[2] + center[0].powi(2) + center[1].powi(2);
     (square > 0.0).then(|| ([center[0] + mean[0], center[1] + mean[1]], square.sqrt()))
@@ -399,7 +442,7 @@ pub(super) fn sphere(points: &[V3]) -> Option<Shape> {
             }
         }
     }
-    let found = solve(rows)?;
+    let found = solve(&mut rows)?;
     let center = [found[0] / 2.0, found[1] / 2.0, found[2] / 2.0];
     let square = found[3] + dot(center, center);
     (square > 0.0).then(|| Shape::Sphere {
@@ -413,11 +456,11 @@ pub(super) fn sphere(points: &[V3]) -> Option<Shape> {
 pub(super) fn cone(planes: [(V3, V3); 3], points: &[V3]) -> Option<Shape> {
     let [a, b, c] = planes.map(|(_, normal)| normal);
     let mut axis = unit(cross(sub(a, b), sub(b, c)))?;
-    let rows = planes
+    let mut rows = planes
         .iter()
         .map(|(origin, n)| vec![n[0], n[1], n[2], dot(*n, *origin)])
         .collect();
-    let apex: V3 = solve(rows)?.try_into().ok()?;
+    let apex: V3 = solve(&mut rows)?.try_into().ok()?;
     let count = f64::from(u32::try_from(points.len()).ok()?);
     let heights: f64 = points.iter().map(|&p| dot(sub(p, apex), axis)).sum();
     if heights < 0.0 {
@@ -523,4 +566,60 @@ pub(super) fn revolved(origin: V3, axis: V3, points: &[V3], allowed: f64) -> Opt
         return None;
     };
     (shape.worst(points) <= allowed).then_some(shape)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slopes_are_the_change_of_the_distance() {
+        let axis = unit([0.3, -0.5, 0.8]).unwrap();
+        let shapes = [
+            Shape::Plane {
+                origin: [1.0, 2.0, 3.0],
+                normal: axis,
+            },
+            Shape::Cylinder {
+                origin: [1.0, 2.0, 3.0],
+                axis,
+                radius: 4.0,
+            },
+            Shape::Cone {
+                apex: [1.0, 2.0, 3.0],
+                axis,
+                half_angle: 0.4,
+            },
+            Shape::Sphere {
+                center: [1.0, 2.0, 3.0],
+                radius: 4.0,
+            },
+            Shape::Torus {
+                center: [1.0, 2.0, 3.0],
+                axis,
+                major: 5.0,
+                minor: 1.5,
+            },
+        ];
+        for shape in shapes {
+            let p = shape.parameters();
+            for point in [[6.0, 1.0, 2.0], [-3.0, 5.0, 7.5], [2.0, -4.0, -1.0]] {
+                let (distance, slopes) = shape.slopes(point);
+                assert!((distance - shape.distance(point)).abs() < 1.0e-12);
+                for index in 0..p.len() {
+                    let moved = |step: f64| {
+                        let mut p = p.clone();
+                        p[index] += step;
+                        shape.with(&p).unwrap().distance(point)
+                    };
+                    let measured = (moved(1.0e-6) - moved(-1.0e-6)) / 2.0e-6;
+                    assert!(
+                        (measured - slopes[index]).abs() < 1.0e-6,
+                        "{shape:?} value {index}: {measured} and {}",
+                        slopes[index]
+                    );
+                }
+            }
+        }
+    }
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-mod boundary;
+pub(super) mod boundary;
 mod constraints;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -61,8 +61,7 @@ pub(super) struct SketchPlan {
     offset: Transform,
     geometry: Vec<Curve>,
     constraints: Vec<Constraint>,
-    /// How many separate areas the profile bounds.
-    pub(super) areas: usize,
+    pub(super) loops: boundary::Loops,
 }
 
 const INFINITE_LINE_REACH_MM: f64 = 50.0;
@@ -345,7 +344,7 @@ pub(super) fn lower(
         geometry.push(item);
     }
     check_region(region, &curves)?;
-    let areas = boundary::areas(&geometry)?;
+    let loops = boundary::loops(&geometry)?;
     if !sketch.loops.is_empty() {
         dropped(
             losses,
@@ -399,7 +398,7 @@ pub(super) fn lower(
         offset,
         geometry,
         constraints: lowered_constraints,
-        areas,
+        loops,
     })
 }
 
