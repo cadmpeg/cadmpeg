@@ -14,6 +14,7 @@ use crate::loss::NxLossCode;
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::graph::dependency_order;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::expr::Node;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::om::control_leading_value::ControlLeadingValue;
@@ -4780,11 +4781,6 @@ pub(super) fn expressions(
     Ok(expressions)
 }
 
-enum ParsedFormula<'a> {
-    Tree(cadmpeg_ir::design::expr::Node<&'a str>),
-    Tokens(Vec<(usize, crate::formula::Token<'a>)>),
-}
-
 fn evaluate_expression_graphs(expressions: &mut [ParameterFormula]) {
     let bound = unique_index(expressions.iter().enumerate().map(|(index, expression)| {
         let scope = (expression.source_table.as_str(), &expression.unit);
@@ -4800,56 +4796,26 @@ fn evaluate_expression_graphs(expressions: &mut [ParameterFormula]) {
     for (index, expression) in expressions.iter().enumerate() {
         let value = expression.value.filter(|_| own(index));
         let formula = (value.is_none() && own(index))
-            .then(|| {
-                let toks = crate::formula::tokens(&expression.expression)?;
-                let parsed = match crate::formula::arithmetic_from_tokens(&toks) {
-                    Ok(Some(tree)) => ParsedFormula::Tree(tree),
-                    Ok(None) => ParsedFormula::Tokens(toks),
-                    Err(()) => return None,
-                };
-                let valid_refs = match &parsed {
-                    ParsedFormula::Tree(tree) => tree
-                        .references()
-                        .into_iter()
-                        .all(|name| ParameterName::<_, u32>::parse(*name).is_some()),
-                    ParsedFormula::Tokens(toks) => toks.iter().all(|(_, token)| match token {
-                        crate::formula::Token::Name(name) => {
-                            ParameterName::<_, u32>::parse(*name).is_some()
-                        }
-                        _ => true,
-                    }),
-                };
-                valid_refs.then_some(parsed)
-            })
-            .flatten();
+            .then(|| crate::formula::arithmetic(&expression.expression))
+            .flatten()
+            .filter(|formula| {
+                let names = formula.references();
+                names
+                    .iter()
+                    .all(|name| ParameterName::<_, u32>::parse(**name).is_some())
+            });
         values.push(value);
         formulas.push(formula);
     }
-    let needs = |index: usize| match &formulas[index] {
-        Some(ParsedFormula::Tree(tree)) => tree
-            .references()
-            .into_iter()
+    let needs = |index: usize| {
+        let names = formulas[index].iter().flat_map(Node::references);
+        names
             .filter_map(|name| bind(index, name))
-            .collect::<Vec<_>>(),
-        Some(ParsedFormula::Tokens(toks)) => toks
-            .iter()
-            .filter_map(|(_, token)| match token {
-                crate::formula::Token::Name(name) => bind(index, name),
-                _ => None,
-            })
-            .collect::<Vec<_>>(),
-        None => Vec::new(),
+            .collect::<Vec<_>>()
     };
     for index in dependency_order(expressions.len(), needs, |index| index) {
-        if let Some(parsed) = &formulas[index] {
-            let value = match parsed {
-                ParsedFormula::Tree(formula) => {
-                    crate::formula::evaluate(formula, |name| values[bind(index, name)?])
-                }
-                ParsedFormula::Tokens(toks) => {
-                    crate::formula::evaluate_folded(toks, |name| values[bind(index, name)?])
-                }
-            };
+        if let Some(formula) = &formulas[index] {
+            let value = crate::formula::evaluate(formula, |name| values[bind(index, name)?]);
             values[index] = value;
         }
     }

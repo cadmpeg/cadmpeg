@@ -504,7 +504,11 @@ enum Next<N> {
     Read(Rule),
 }
 
-fn parse_raw<R: Clone>(text: &str, refs: &[R], measures: &[Measure]) -> Result<Node<R>, ExprError> {
+pub(super) fn parse_any_depth<R: Clone>(
+    text: &str,
+    refs: &[R],
+    measures: &[Measure],
+) -> Result<Node<R>, ExprError> {
     let mut parser = Parser {
         toks: tokens(text)?,
         i: 0,
@@ -518,15 +522,6 @@ fn parse_raw<R: Clone>(text: &str, refs: &[R], measures: &[Measure]) -> Result<N
     Ok(node)
 }
 
-pub(super) fn parse_bounded<R: Clone>(
-    text: &str,
-    refs: &[R],
-    measures: &[Measure],
-) -> Result<Option<Node<R>>, ExprError> {
-    let node = parse_raw(text, refs, measures)?;
-    Ok((node.depth() <= MAX_EXPRESSION_DEPTH).then_some(node))
-}
-
 /// Parses canonical text against its side lists. `$i` is `refs[i]` and `@i`
 /// is `measures[i]`.
 ///
@@ -536,7 +531,7 @@ pub(super) fn parse_bounded<R: Clone>(
 /// canonical text, and for text whose tree is deeper than the 64 levels of
 /// an expression (§2.5).
 pub fn parse<R: Clone>(text: &str, refs: &[R], measures: &[Measure]) -> Result<Node<R>, ExprError> {
-    let node = parse_raw(text, refs, measures)?;
+    let node = parse_any_depth(text, refs, measures)?;
     let depth = node.depth();
     if depth > MAX_EXPRESSION_DEPTH {
         crate::bounds::note_expression_refused();
