@@ -359,6 +359,7 @@ pub(crate) enum SldprtLossCode {
     WriterBodiesOmitted,
     WriterFacesOmitted,
     WriterEdgeCurvesOmitted,
+    WriterEdgeCurvesFitted,
     WriterFaceNamesOmitted,
     WriterBodyNamesOmitted,
     WriterAppearanceFieldsOmitted,
@@ -564,6 +565,8 @@ pub(crate) enum SldprtLossCode {
     DesignSketchRelationSinglePoint,
     /// A relation-table row of row flag `1`, which the design leaves out.
     DesignSketchRelationNotApplied,
+    /// A relation to an entity outside its sketch that the design does not name.
+    DesignSketchReferenceUnnamed,
     DesignSketchHelperLeftOut,
     DesignSketchHelperPointStated,
     DesignSketchHelperCurveStated,
@@ -896,6 +899,7 @@ impl SldprtLossCode {
             Self::WriterBodiesOmitted => "writer.bodies-omitted",
             Self::WriterFacesOmitted => "writer.faces-omitted",
             Self::WriterEdgeCurvesOmitted => "writer.edge-curves-omitted",
+            Self::WriterEdgeCurvesFitted => "writer.edge-curves-fitted",
             Self::WriterFaceNamesOmitted => "writer.face-names-omitted",
             Self::WriterBodyNamesOmitted => "writer.body-names-omitted",
             Self::WriterAppearanceFieldsOmitted => "writer.appearance-fields-omitted",
@@ -1083,6 +1087,7 @@ impl SldprtLossCode {
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchRelationNotApplied => "design.sketch-relation-not-applied",
+            Self::DesignSketchReferenceUnnamed => "design.sketch-reference-unnamed",
             Self::DesignSketchHelperLeftOut => "design.sketch-helper-left-out",
             Self::DesignSketchHelperPointStated => "design.sketch-helper-point-stated",
             Self::DesignSketchHelperCurveStated => "design.sketch-helper-curve-stated",
@@ -1131,7 +1136,7 @@ impl SldprtLossCode {
             Self::WriterConfigurationIdentityAssigned => Severity::Warning,
             Self::WriterBodiesOmitted => Severity::Warning,
             Self::WriterFacesOmitted => Severity::Warning,
-            Self::WriterEdgeCurvesOmitted => Severity::Warning,
+            Self::WriterEdgeCurvesOmitted | Self::WriterEdgeCurvesFitted => Severity::Warning,
             Self::WriterFaceNamesOmitted => Severity::Warning,
             Self::WriterBodyNamesOmitted => Severity::Warning,
             Self::WriterAppearanceFieldsOmitted => Severity::Warning,
@@ -1486,6 +1491,7 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNotApplied
+            | Self::DesignSketchReferenceUnnamed
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -1578,7 +1584,9 @@ impl SldprtLossCode {
             Self::WriterConfigurationIdentityAssigned => LossTaxonomy::MetadataNotTransferred,
             Self::WriterBodiesOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::WriterFacesOmitted => LossTaxonomy::GeometryNotTransferred,
-            Self::WriterEdgeCurvesOmitted => LossTaxonomy::GeometryNotTransferred,
+            Self::WriterEdgeCurvesOmitted | Self::WriterEdgeCurvesFitted => {
+                LossTaxonomy::GeometryNotTransferred
+            }
             Self::WriterFaceNamesOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterBodyNamesOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterAppearanceFieldsOmitted => LossTaxonomy::AppearanceReduced,
@@ -1749,6 +1757,7 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNotApplied
+            | Self::DesignSketchReferenceUnnamed
             | Self::DesignSketchHelperLeftOut
             | Self::DesignSketchHelperPointStated
             | Self::DesignSketchHelperCurveStated
@@ -2311,6 +2320,7 @@ mod tests {
                 "writer.bodies-omitted",
                 "writer.faces-omitted",
                 "writer.edge-curves-omitted",
+                "writer.edge-curves-fitted",
                 "writer.face-names-omitted",
                 "writer.body-names-omitted",
                 "writer.appearance-fields-omitted",
@@ -2456,6 +2466,7 @@ mod tests {
                 "design.sketch-locus-ambiguous",
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-not-applied",
+                "design.sketch-reference-unnamed",
                 "design.sketch-helper-left-out",
                 "design.sketch-helper-point-stated",
                 "design.sketch-helper-curve-stated",

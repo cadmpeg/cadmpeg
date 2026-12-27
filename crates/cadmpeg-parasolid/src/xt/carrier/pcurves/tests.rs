@@ -13,7 +13,7 @@ use cadmpeg_ir::ids::{
     CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, ProceduralCurveId, ShellId, SurfaceId,
     VertexId,
 };
-use cadmpeg_ir::math::Point2;
+use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::topology::{Coedge, Edge, Face, Loop, PcurveUse, Sense};
 
 #[test]
@@ -1023,4 +1023,45 @@ fn intersection_incidence_index_interned_matches_canonical_order() {
             Some(make_pcurve(offset + 10.0).into())
         );
     }
+}
+
+#[test]
+fn endpoint_contract_allows_coordinate_rounding_noise_and_rejects_real_misses() {
+    let start = Point3::new(
+        17.046_961_696_986_1,
+        -28.243_689_139_042_9,
+        -0.321_864_725_452_004,
+    );
+    let end = Point3::new(
+        17.039_903_464_994_5,
+        -28.100_107_880_987_6,
+        0.018_089_579_403_625_3,
+    );
+    let exact_tol = 0.008_702_289_521_298_921;
+
+    // A miss caused only by IEEE-754 rounding at world coordinate scale passes.
+    let ulp_start = Point3::new(start.x - (exact_tol + 1.0e-15), start.y, start.z);
+    assert!(super::pcurve_matches_edge_endpoint_contract(
+        [ulp_start, end],
+        [start, end],
+        exact_tol,
+        Some(1.0e-9),
+    ));
+
+    // Reversed endpoint ordering with sub-picometer rounding noise also passes.
+    assert!(super::pcurve_matches_edge_endpoint_contract(
+        [end, ulp_start],
+        [start, end],
+        exact_tol,
+        Some(1.0e-9),
+    ));
+
+    // A genuine mismatch well beyond coordinate rounding stays rejected.
+    let real_miss = Point3::new(start.x - (exact_tol + 2.0e-8), start.y, start.z);
+    assert!(!super::pcurve_matches_edge_endpoint_contract(
+        [real_miss, end],
+        [start, end],
+        exact_tol,
+        Some(1.0e-9),
+    ));
 }

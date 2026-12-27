@@ -403,6 +403,18 @@
           },
           "message": "The Parasolid stream at stream@119 declares schema \"SCH_TEST_1_9999\", which has no declared grammar. It was admitted as the `parasolid:unknown` residual layer without substituting another schema grammar; bounded structural recovery retains the source stream.",
           "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "container.display-jt-unread",
+              "kind": "object_records_untransferred",
+              "namespace": "nx"
+            }
+          },
+          "message": "Embedded DisplayJT document nx:display-jt:segment#0-row-0-0-element-0 was not fully read: topology element skipped: invalid topology packet frames.",
+          "severity": "warning"
         }
       ],
       "notes": [

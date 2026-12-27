@@ -543,6 +543,168 @@ fn circular_pattern_face_uses_unique_rigid_surface_radius() {
     );
 }
 
+#[test]
+fn circular_pattern_surface_radius_tolerates_rounding_perturbation() {
+    let mut preceding = AsmHistoricalTopology {
+        faces: SharedVec::from(vec![11, 12]),
+        face_surfaces: SharedVec::from(vec![
+            AsmHistoricalCarrierBinding {
+                entity: 11,
+                carrier: 101,
+            },
+            AsmHistoricalCarrierBinding {
+                entity: 12,
+                carrier: 102,
+            },
+        ]),
+        surface_radii: SharedVec::from(vec![
+            AsmHistoricalSurfaceRadius {
+                surface: 101,
+                radius: 2.5 + 1.0e-12,
+            },
+            AsmHistoricalSurfaceRadius {
+                surface: 102,
+                radius: 4.0,
+            },
+        ]),
+        ..AsmHistoricalTopology::default()
+    };
+    let result = AsmHistoricalTopology {
+        faces: SharedVec::from(vec![21, 22]),
+        face_surfaces: SharedVec::from(vec![
+            AsmHistoricalCarrierBinding {
+                entity: 21,
+                carrier: 201,
+            },
+            AsmHistoricalCarrierBinding {
+                entity: 22,
+                carrier: 202,
+            },
+        ]),
+        surface_radii: SharedVec::from(vec![
+            AsmHistoricalSurfaceRadius {
+                surface: 201,
+                radius: 2.5,
+            },
+            AsmHistoricalSurfaceRadius {
+                surface: 202,
+                radius: 2.5 + 1.0e-12,
+            },
+        ]),
+        ..AsmHistoricalTopology::default()
+    };
+    let candidates = [
+        cadmpeg_ir::ids::FaceId::mint(cadmpeg_f3d_native::ids::brep_entity_id(21))
+            .expect("identity grammar"),
+        cadmpeg_ir::ids::FaceId::mint(cadmpeg_f3d_native::ids::brep_entity_id(22))
+            .expect("identity grammar"),
+    ];
+    assert_eq!(
+        resolve_pattern_face_by_surface_radius(
+            &candidates,
+            &preceding,
+            &result,
+            &HashSet::from([11, 12]),
+        ),
+        Some(11)
+    );
+
+    preceding.surface_radii[1].radius = 2.5;
+    assert_eq!(
+        resolve_pattern_face_by_surface_radius(
+            &candidates,
+            &preceding,
+            &result,
+            &HashSet::from([11, 12]),
+        ),
+        None
+    );
+}
+
+#[test]
+fn circular_pattern_surface_radius_scales_tolerance_at_boundary() {
+    let candidates = [
+        cadmpeg_ir::ids::FaceId::mint(cadmpeg_f3d_native::ids::brep_entity_id(21))
+            .expect("identity grammar"),
+        cadmpeg_ir::ids::FaceId::mint(cadmpeg_f3d_native::ids::brep_entity_id(22))
+            .expect("identity grammar"),
+    ];
+    let topologies = |result_r1, result_r2, prev_r1, prev_r2| {
+        let preceding = AsmHistoricalTopology {
+            faces: SharedVec::from(vec![11, 12]),
+            face_surfaces: SharedVec::from(vec![
+                AsmHistoricalCarrierBinding {
+                    entity: 11,
+                    carrier: 101,
+                },
+                AsmHistoricalCarrierBinding {
+                    entity: 12,
+                    carrier: 102,
+                },
+            ]),
+            surface_radii: SharedVec::from(vec![
+                AsmHistoricalSurfaceRadius {
+                    surface: 101,
+                    radius: prev_r1,
+                },
+                AsmHistoricalSurfaceRadius {
+                    surface: 102,
+                    radius: prev_r2,
+                },
+            ]),
+            ..AsmHistoricalTopology::default()
+        };
+        let result = AsmHistoricalTopology {
+            faces: SharedVec::from(vec![21, 22]),
+            face_surfaces: SharedVec::from(vec![
+                AsmHistoricalCarrierBinding {
+                    entity: 21,
+                    carrier: 201,
+                },
+                AsmHistoricalCarrierBinding {
+                    entity: 22,
+                    carrier: 202,
+                },
+            ]),
+            surface_radii: SharedVec::from(vec![
+                AsmHistoricalSurfaceRadius {
+                    surface: 201,
+                    radius: result_r1,
+                },
+                AsmHistoricalSurfaceRadius {
+                    surface: 202,
+                    radius: result_r2,
+                },
+            ]),
+            ..AsmHistoricalTopology::default()
+        };
+        (preceding, result)
+    };
+    let resolve = |result_r1, result_r2, prev_r1, prev_r2| {
+        let (preceding, result) = topologies(result_r1, result_r2, prev_r1, prev_r2);
+        resolve_pattern_face_by_surface_radius(
+            &candidates,
+            &preceding,
+            &result,
+            &HashSet::from([11, 12]),
+        )
+    };
+
+    // At r = 2.5, tolerance = 1e-9 * (1.0 + 2.5) = 3.5e-9.
+    assert_eq!(resolve(2.5, 2.5, 2.5 + 3.0e-9, 4.0), Some(11));
+    assert_eq!(resolve(2.5, 2.5, 2.5 + 4.0e-9, 4.0), None);
+    assert_eq!(resolve(2.5, 2.5 + 4.0e-9, 2.5, 4.0), None);
+
+    // At r = 1e12, 1 ULP (~1.22e-4) exceeds 1e-6 absolute, while relative
+    // tolerance = 1e-9 * (1.0 + 1e12) ~ 1e3 matches rounding and rejects larger diffs.
+    let large = 1.0e12;
+    assert_eq!(
+        resolve(large, large + 1.0e-3, large + 1.0e-3, large * 2.0),
+        Some(11)
+    );
+    assert_eq!(resolve(large, large, large + 2.0e3, large * 2.0), None);
+}
+
 fn edge_axis(edge: i64, topology: &AsmHistoricalTopology) -> Option<(Point3, Vector3)> {
     historical_edge_axis(edge, topology, &mut Default::default())
 }
@@ -759,6 +921,7 @@ fn historical_pattern_face_axis_uses_one_analytic_surface_carrier() {
     assert_eq!(
         raw_axes(historical_pattern_identity_axes(
             11,
+            None,
             &identities,
             &missing_carrier,
             Some(1)
@@ -766,7 +929,8 @@ fn historical_pattern_face_axis_uses_one_analytic_surface_carrier() {
         vec![(origin, cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0))]
     );
     assert!(
-        { historical_pattern_identity_axes(11, &identities, &missing_carrier, None) }.is_empty()
+        { historical_pattern_identity_axes(11, None, &identities, &missing_carrier, None) }
+            .is_empty()
     );
 }
 

@@ -177,7 +177,8 @@ pub fn state_edge_ranges<'ir>(
     losses: &mut Vec<LossNote>,
 ) -> Result<Cow<'ir, CadIr>, CodecError> {
     let index = ModelIndex::new_model_only(ir);
-    let Some(plan) = unstated_edge_ranges(ctx, &index, &ir.geometry, names_edge_uses)? else {
+    let Some(plan) = unstated_edge_ranges(ctx, &index, &ir.geometry, |_| true, names_edge_uses)?
+    else {
         return Ok(Cow::Borrowed(ir));
     };
     losses.extend(
@@ -269,6 +270,7 @@ pub fn unstated_edge_ranges(
     ctx: &DecodeContext<'_>,
     index: &ModelIndex<'_>,
     geometry: &Topology,
+    asked: impl Fn(&Edge) -> bool,
     names_edge_uses: impl Fn(&Edge) -> bool,
 ) -> Result<Option<EdgeRangePlan>, CodecError> {
     let linear = index.ir().tolerances.linear;
@@ -277,7 +279,10 @@ pub fn unstated_edge_ranges(
         .iter()
         .enumerate()
         .filter(|(_, edge)| {
-            edge.param_range().is_none() && edge.curve().is_some() && edge.ends.is_some()
+            edge.param_range().is_none()
+                && edge.curve().is_some()
+                && edge.ends.is_some()
+                && asked(edge)
         })
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
