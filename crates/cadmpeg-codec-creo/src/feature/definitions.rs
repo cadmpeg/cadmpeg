@@ -2170,6 +2170,11 @@ fn segment_table_body(
                 rows.push(row);
                 if first_unread.is_none() {
                     next_row = p + 1;
+                    if rows.len() < row_limit && payload.get(next_row) == Some(&0xe3) {
+                        next_row += 1;
+                        cursor = next_row;
+                        continue;
+                    }
                 }
             }
             cursor = p + 1;
