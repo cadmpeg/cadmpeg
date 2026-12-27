@@ -26,6 +26,7 @@ mod framed_end;
 mod guid_pairs;
 pub(crate) mod helix;
 mod hole_data;
+mod knit;
 mod mark_word_guid;
 mod mirror_faces;
 pub(crate) mod mirror_stock;
@@ -6823,6 +6824,11 @@ fn framedfeature_body(r: &mut Reader<'_>, seed_header: bool) -> Res<V> {
     } else {
         feature(r, &class)?
     };
+    if class == "moSewRefSurface_c" {
+        if let Some(at) = r.open.last().map(|(_, at)| *at) {
+            knit::note(r, at);
+        }
+    }
     let mut parts = Vec::new();
     if let Some(q) = FRAMED_IDENTITY_OWNERS
         .contains(&class.as_str())
