@@ -201,7 +201,7 @@ mod tests {
                 Token::Vector3([0.0, 0.0, 0.0]),
                 Token::Ident("null_surface".into()),
                 Token::Double(0.0),
-                Token::String("null_law".into()),
+                Token::Str("null_law".into()),
             ]);
         }
         // Degree-2 u, degree-1 v Bezier surface whose first boundary row bulges
