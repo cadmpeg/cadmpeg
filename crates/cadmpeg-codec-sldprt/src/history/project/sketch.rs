@@ -11,9 +11,9 @@ use cadmpeg_ir::units::FinitePoint2;
 use crate::classification::{classify, FeatureClass};
 use crate::design_read::sketches::Sketch;
 use crate::history::literals::parse_point3_mm;
-use crate::records::{Feature, FeatureHistory, FeatureInputLane, ObjectId};
+use crate::records::{Feature, FeatureHistory, ObjectId};
 use crate::resolved_features::reference_geometry::sketch_block_identity_normalization_origin;
-use crate::resolved_features::scalars::feature_object_name;
+use crate::resolved_features::scalars::NamedLane;
 
 const EPS_BLOCK_ORIGIN_AGREEMENT: f64 = 1.0e-8;
 
@@ -125,14 +125,14 @@ impl BlockPlane {
 pub(crate) fn sketch_block_placement(
     feature: &Feature,
     history: &FeatureHistory,
-    lanes: &[FeatureInputLane],
+    lanes: &[NamedLane<'_>],
 ) -> Option<Transform> {
     let origin = parse_point3_mm(feature.properties.get("BlockOrigin")?)?.get();
     if !feature.properties.contains_key("BlockAxes") {
         let source = feature.source_value()?;
         let mut proven = false;
-        for lane in lanes {
-            let Some(name) = feature_object_name(feature, lane) else {
+        for (lane, names) in lanes {
+            let Some(name) = names.of(feature) else {
                 if lane
                     .names
                     .iter()

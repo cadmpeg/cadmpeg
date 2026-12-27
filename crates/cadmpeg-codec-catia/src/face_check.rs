@@ -255,13 +255,12 @@ mod tests {
             rows: vec![row(0.0), row(10.0)],
         };
         let support = SurfaceId::mint("catia:test:surface#support").expect("surface");
-        ir.geometry.surfaces.push(Surface {
-            id: support.clone(),
-            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+        ir.geometry.surfaces.push(Surface::new(
+            support.clone(),
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
                 NurbsSurface::new(axis(), axis(), poles, false).expect("support"),
             )),
-            source_object: None,
-        });
+        ));
         let owner = ir.geometry.surfaces[0].id.clone();
         ir.geometry.surfaces[0].geometry =
             SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None });

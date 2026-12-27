@@ -27,27 +27,19 @@ use crate::test_support::test_scene_tree::{
 
 fn model(face_count: usize) -> CadIr {
     let mut ir = CadIr::empty();
-    ir.geometry.bodies.push(Body {
-        id: BodyId::mint("catia:standard:body#0").expect("identity grammar"),
-        kind: BodyKind::Solid,
-        transform: None,
-        name: None,
-        color: None,
-        visible: None,
-        unstated: None,
-    });
+    ir.geometry.bodies.push(Body::new(
+        BodyId::mint("catia:standard:body#0").expect("identity grammar"),
+        BodyKind::Solid,
+    ));
     for index in 0..face_count {
-        ir.geometry.faces.push(Face {
-            id: FaceId::mint(format!("catia:standard:face#{index}")).expect("identity grammar"),
-            shell: ShellId::mint("catia:test:shell#shell").expect("identity grammar"),
-            surface: SurfaceId::mint(format!("catia:test:surface#surface-{index}"))
+        ir.geometry.faces.push(Face::new(
+            FaceId::mint(format!("catia:standard:face#{index}")).expect("identity grammar"),
+            ShellId::mint("catia:test:shell#shell").expect("identity grammar"),
+            SurfaceId::mint(format!("catia:test:surface#surface-{index}"))
                 .expect("identity grammar"),
-            sense: Sense::Forward,
-            loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-            name: None,
-            color: None,
-            tolerance: None,
-        });
+            Sense::Forward,
+            cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+        ));
     }
     ir
 }
@@ -67,19 +59,14 @@ fn population_model(counts: &[usize]) -> CadIr {
             } else {
                 format!("catia:standard:population-{population}/face#{index}")
             };
-            ir.geometry.faces.push(Face {
-                id: FaceId::mint(id).expect("identity grammar"),
-                shell: ShellId::mint("catia:test:shell#shell").expect("identity grammar"),
-                surface: SurfaceId::mint(format!(
-                    "catia:test:surface#surface-{population}-{index}"
-                ))
-                .expect("identity grammar"),
-                sense: Sense::Forward,
-                loops: cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
-                name: None,
-                color: None,
-                tolerance: None,
-            });
+            ir.geometry.faces.push(Face::new(
+                FaceId::mint(id).expect("identity grammar"),
+                ShellId::mint("catia:test:shell#shell").expect("identity grammar"),
+                SurfaceId::mint(format!("catia:test:surface#surface-{population}-{index}"))
+                    .expect("identity grammar"),
+                Sense::Forward,
+                cadmpeg_ir::topology::FaceLoops::unspecified(Vec::new()),
+            ));
         }
     }
     ir

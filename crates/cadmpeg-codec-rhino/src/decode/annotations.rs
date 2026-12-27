@@ -56,26 +56,14 @@ impl DecodeContext<'_> {
             self.scan_unbound_unit_warning(source_order, "detail");
             return Ok(());
         };
-        let detail = match crate::detail::decode(
+        let decoded = crate::detail::decode(
             self.scan.data,
             object.class_data_range.clone(),
             self.archive(),
             scale,
-        ) {
-            Ok(detail) => detail,
-            Err(crate::geometry_error::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::geometry_error::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(source_order, format_args!("detail retained: {error}"));
-                return Ok(());
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("detail failed: {error}"),
-                );
-                return Ok(());
-            }
+        );
+        let Some(detail) = self.decoded_payload(source_order, "detail", decoded)? else {
+            return Ok(());
         };
         let Some(key) = self.checked_object_key(identity, source_order) else {
             return Ok(());

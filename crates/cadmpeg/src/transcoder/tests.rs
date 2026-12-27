@@ -173,13 +173,11 @@ fn rhino_omitted_model_arena_is_rejected_by_the_shared_plan_gate() {
     ir.model
         .physical_materials
         .push(cadmpeg_ir::physics::PhysicalMaterial {
-            id: cadmpeg_ir::ids::PhysicalMaterialId::mint("cadir:model:physical-material#steel")
-                .expect("valid identity"),
             name: Some("Steel".into()),
-            density: None,
-            static_friction: None,
-            dynamic_friction: None,
-            restitution: None,
+            ..cadmpeg_ir::physics::PhysicalMaterial::new(
+                cadmpeg_ir::ids::PhysicalMaterialId::mint("cadir:model:physical-material#steel")
+                    .expect("valid identity"),
+            )
         });
     let conversion = prepared(
         ir,
@@ -456,22 +454,21 @@ fn an_error_without_an_entity_refuses_a_step_export_under_reject_errors() {
         );
         let validation = complete(&mut conversion.validation);
         assert_eq!(validation.error_count(), 0);
-        validation.findings.push(Finding {
-            rule: cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-document-wide-error"),
-            related: Vec::new(),
-            check: Check::Counts,
-            severity: Severity::Error,
-            message: "synthetic document-wide error".into(),
-            entity: None,
-        });
+        validation.findings.push(Finding::new(
+            Check::Counts,
+            cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-document-wide-error"),
+            Severity::Error,
+            "synthetic document-wide error".into(),
+        ));
         if include_design_error {
             validation.findings.push(Finding {
-                rule: cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-design-error"),
-                related: Vec::new(),
-                check: Check::Counts,
-                severity: Severity::Error,
-                message: "synthetic design error".into(),
                 entity: Some(feature_id.clone()),
+                ..Finding::new(
+                    Check::Counts,
+                    cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-design-error"),
+                    Severity::Error,
+                    "synthetic design error".into(),
+                )
             });
         }
         let Err(error) = conversion.plan() else {
@@ -519,12 +516,13 @@ fn a_design_arena_error_refuses_a_freecad_round_trip_under_reject_errors() {
         };
         if inject_error {
             complete(&mut conversion.validation).findings.push(Finding {
-                rule: cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-design-error"),
-                related: Vec::new(),
-                check: Check::Counts,
-                severity: Severity::Error,
-                message: "synthetic design error".into(),
                 entity: Some(feature_id.clone()),
+                ..Finding::new(
+                    Check::Counts,
+                    cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-design-error"),
+                    Severity::Error,
+                    "synthetic design error".into(),
+                )
             });
             let Err(error) = conversion.plan() else {
                 panic!("FreeCAD carries design errors through complete coverage");
@@ -560,12 +558,13 @@ fn an_f3d_native_design_record_error_does_not_refuse_a_step_export_under_reject_
     let validation = complete(&mut conversion.validation);
     assert_eq!(validation.error_count(), 0);
     let finding = Finding {
-        rule: cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-native-design-record-error"),
-        related: Vec::new(),
-        check: Check::Counts,
-        severity: Severity::Error,
-        message: "synthetic native design record error".into(),
         entity: Some("f3d:test:asm-history#0".into()),
+        ..Finding::new(
+            Check::Counts,
+            cadmpeg_ir::rule_name!("cadmpeg/test.synthetic-native-design-record-error"),
+            Severity::Error,
+            "synthetic native design record error".into(),
+        )
     };
     validation.findings.push(finding.clone());
     let planned = conversion

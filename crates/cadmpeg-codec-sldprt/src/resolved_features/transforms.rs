@@ -1,6 +1,7 @@
 //! Marker-to-sketch transform selection.
 
-use super::grid::{quantize, GridCoordinate, GridPoint};
+use super::grid::{located, quantize, GridCoordinate, GridPoint};
+use crate::sole::sole;
 
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind};
@@ -105,6 +106,11 @@ impl MarkerTransform {
         ))
     }
 
+    /// Where the transform places a cell of the stored coordinates, in millimetres.
+    pub(super) fn place(self, cell: impl Into<GridPoint>) -> Option<Point2> {
+        located(self.apply(cell)?)
+    }
+
     pub(super) fn profile_axis_for_native(self, native_axis: usize) -> Option<ProfileAxis> {
         let native_axis = match native_axis {
             0 => ProfileAxis::U,
@@ -174,27 +180,25 @@ fn axis_aligned_sketch_frame_marker_transform(
     ];
     let origin = [origin.x, origin.y, origin.z];
     let axis = |vector: [f64; 3]| {
-        let mut matches = vector
-            .iter()
-            .enumerate()
-            .filter(|(_, value)| {
-                (value.abs() - 1.0).abs()
-                    <= EPS_TRANSFORMS_AXIS_ALIGNED_SKETCH_FRAME_MARKER_TRANSFORM_E8
-            })
-            .map(|(index, value)| {
-                (
-                    index,
-                    if *value < 0.0 {
-                        Sign::Negative
-                    } else {
-                        Sign::Positive
-                    },
-                )
-            });
-        let (index, sign) = matches.next()?;
-        if matches.next().is_some() {
-            return None;
-        }
+        let (index, sign) = sole(
+            vector
+                .iter()
+                .enumerate()
+                .filter(|(_, value)| {
+                    (value.abs() - 1.0).abs()
+                        <= EPS_TRANSFORMS_AXIS_ALIGNED_SKETCH_FRAME_MARKER_TRANSFORM_E8
+                })
+                .map(|(index, value)| {
+                    (
+                        index,
+                        if *value < 0.0 {
+                            Sign::Negative
+                        } else {
+                            Sign::Positive
+                        },
+                    )
+                }),
+        )?;
         vector
             .iter()
             .enumerate()
@@ -239,19 +243,29 @@ pub(super) const MARKER_SKETCH_KIND: &str = "markers";
 pub(super) const COMPACT_SKETCH_KIND: &str = "compact";
 pub(super) const LEGACY_CONFIG_SKETCH_KIND: &str = "legacy-config";
 
+fn sketch_kind<'a>(id: &'a str, arena: &str) -> Option<&'a str> {
+    let (kind, _) = id.strip_prefix(arena)?.split_once(':')?;
+    Some(kind)
+}
+
+pub(super) fn is_compact_sketch(sketch: &cadmpeg_ir::design::ids::SketchId) -> bool {
+    sketch_kind(sketch.as_str(), "sldprt:model:sketch#") == Some(COMPACT_SKETCH_KIND)
+}
+
+pub(super) fn is_compact_sketch_entity(entity: &SketchEntityId) -> bool {
+    sketch_kind(entity.as_str(), "sldprt:model:sketch-entity#") == Some(COMPACT_SKETCH_KIND)
+}
+
 fn support_plane_sketch_kind(sketch: &cadmpeg_ir::design::ids::SketchId) -> bool {
-    sketch
-        .as_str()
-        .strip_prefix("sldprt:model:sketch#")
-        .and_then(|rest| rest.split_once(':'))
-        .is_some_and(|(kind, _)| {
-            [
-                MARKER_SKETCH_KIND,
-                COMPACT_SKETCH_KIND,
-                LEGACY_CONFIG_SKETCH_KIND,
-            ]
-            .contains(&kind)
-        })
+    let kind = sketch_kind(sketch.as_str(), "sldprt:model:sketch#");
+    kind.is_some_and(|kind| {
+        [
+            MARKER_SKETCH_KIND,
+            COMPACT_SKETCH_KIND,
+            LEGACY_CONFIG_SKETCH_KIND,
+        ]
+        .contains(&kind)
+    })
 }
 
 /// The model-component reading of the feature-input marker pair on a frame the
@@ -534,12 +548,12 @@ fn unique_marker_transform(
     if let [transform] = candidates.as_slice() {
         return Some(*transform);
     }
-    let mut zero_translation = candidates
-        .iter()
-        .copied()
-        .filter(|transform| transform.translation == (0, 0));
-    let first = zero_translation.next()?;
-    zero_translation.next().is_none().then_some(first)
+    sole(
+        candidates
+            .iter()
+            .copied()
+            .filter(|transform| transform.translation == (0, 0)),
+    )
 }
 
 pub(super) fn compatible_marker_transform_candidates<V, S, VS>(
@@ -647,11 +661,12 @@ fn unique_scored_transform(
         .copied()
         .max()
         .filter(|count| *count >= 2)?;
-    let mut candidates = translations
-        .iter()
-        .filter_map(|(&translation, &count)| (count == maximum).then_some(translation));
-    let translation = candidates.next()?;
-    candidates.next().is_none().then_some(MarkerTransform {
+    let translation = sole(
+        translations
+            .iter()
+            .filter_map(|(&translation, &count)| (count == maximum).then_some(translation)),
+    )?;
+    Some(MarkerTransform {
         translation,
         ..axes
     })
@@ -667,7 +682,7 @@ fn unique_transform_translation(
         .iter()
         .filter_map(|point| transform.apply_axes(*point))
         .collect::<HashSet<_>>();
-    let mut translations = HashMap::<(i64, i64), usize>::new();
+    let mut translations = HashMap::<(i64, i64), usize, FastBuildHasher>::default();
     for marker in &transformed {
         for locus in locus_points {
             let Some(translation) = locus
@@ -680,19 +695,7 @@ fn unique_transform_translation(
             *translations.entry(translation).or_default() += 1;
         }
     }
-    let maximum = translations
-        .values()
-        .copied()
-        .max()
-        .filter(|count| *count >= 2)?;
-    let mut candidates = translations
-        .into_iter()
-        .filter_map(|(translation, count)| (count == maximum).then_some(translation));
-    let translation = candidates.next()?;
-    candidates.next().is_none().then_some(MarkerTransform {
-        translation,
-        ..transform
-    })
+    unique_scored_transform(transform, &translations)
 }
 
 pub(super) fn sketch_entity_locus_points(

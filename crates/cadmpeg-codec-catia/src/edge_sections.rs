@@ -1080,12 +1080,10 @@ fn mint_curve(
         "section_curve",
         cadmpeg_ir::Exactness::Derived,
     )?;
-    ir.geometry.curves.push(Curve {
-        id: id.clone(),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
-        source_object: None,
-        parameter_range: None,
-    });
+    ir.geometry.curves.push(Curve::new(
+        id.clone(),
+        CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
+    ));
     ir.geometry.edges[edge].carrier = EdgeCarrier::Curve(id);
     Ok(position)
 }

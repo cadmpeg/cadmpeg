@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The motion of moves and copies of bodies.
 
+use crate::test_support::carchive::walk_of;
 use cadmpeg_ir::design::feature::FeatureOperation as Operation;
 use cadmpeg_ir::design::ops::body::{TransformBodies, TransformMode, TransformStep};
 use cadmpeg_ir::math::Point3;
@@ -56,7 +57,7 @@ fn moved_with(motion: BodyMotion, properties: &str) -> (TransformBodies, Vec<Los
     let name = lane.names.iter().find(|name| name.value == "Move1");
     let at = usize::try_from(name.unwrap().offset).unwrap();
     let mut exact = ExactProfiles::default();
-    exact.insert_body_moves(&lane.id, vec![WalkedBodyMove { at, motion }]);
+    walk_of(&mut exact, &lane.id).body_moves = vec![WalkedBodyMove { at, motion }];
     let mut objects = super::super::objects(&native.feature_histories, &native.feature_input_lanes);
     objects.witnessed.exact_profiles = &exact;
     let (timeline, _, typed) = typed_timeline_with(&ir, &native, None, objects);
