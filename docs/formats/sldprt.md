@@ -3693,6 +3693,10 @@ each entry's `u32` state flag tells whether the partition stores that imported b
 marks an import input whose result is in the partition, and flag `0` marks an untouched imported
 body that stays in `LocalBodies` beside the partition bodies.
 
+The name of an entry is the name of the Imported feature that owns the body. A feature states each
+current body of its entries as the geometry that it stores. Where two features have that name, the
+owner is open and neither feature states a body.
+
 **Tolerance fields.** The FACE, EDGE and VERTEX `tolerance` fields hold the
 missing-tolerance sentinel of [`parasolid.md`](parasolid.md) §5.1 or a real
 value in metres. A FACE `tolerance` of `0.0` is valid in partition and plain
