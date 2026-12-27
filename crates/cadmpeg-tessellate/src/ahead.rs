@@ -90,20 +90,23 @@ pub(crate) fn run<T: Sync, R: Send>(
     items: &[T],
     run: impl for<'a> Fn(EvaluationAdmission<'a, 'a>, &T) -> R + Sync,
 ) -> Vec<Pending<R>> {
-    match admission {
-        EvaluationAdmission::Write(context) => context
-            .fork_each(schedule.workers, items, |context, item| {
-                Some(run(EvaluationAdmission::Write(context), item))
-            })
-            .into_iter()
-            .map(Pending::Forked)
-            .collect(),
-        EvaluationAdmission::Standard => Schedule::at_once(schedule.workers)
-            .map(items.len(), |at| {
-                Pending::Free(run(EvaluationAdmission::Standard, &items[at]))
-            }),
-        _ => Vec::new(),
-    }
+    crate::ordered::dispatch(
+        Schedule::at_once(schedule.workers),
+        admission,
+        items,
+        &run,
+        Pending::Free,
+        |context, items| {
+            context
+                .fork_each(schedule.workers, items, |context, item| {
+                    Some(run(EvaluationAdmission::Write(context), item))
+                })
+                .into_iter()
+                .map(Pending::Forked)
+                .collect()
+        },
+        Vec::new,
+    )
 }
 
 pub(crate) fn take_or_run<T: Sync, R: Send>(

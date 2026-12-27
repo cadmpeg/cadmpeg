@@ -21,6 +21,8 @@ fn only_used_vertices_are_numbered_in_first_use_order_per_face() {
         coedges: Vec::new(),
         deviation: 0.0,
         refinement_exhausted: false,
+        fallback_normals: false,
+        sense_reversed: false,
     };
     let coarse = FaceMesh {
         refinement_exhausted: true,

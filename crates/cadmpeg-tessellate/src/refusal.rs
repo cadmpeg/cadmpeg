@@ -23,6 +23,12 @@ impl Refusal {
         }
     }
 
+    pub(crate) fn resource(limit: impl std::fmt::Debug) -> Self {
+        Self::new(format!(
+            "an evaluation exceeded a resource limit: {limit:?}"
+        ))
+    }
+
     /// The reason.
     #[must_use]
     pub fn reason(&self) -> &str {
