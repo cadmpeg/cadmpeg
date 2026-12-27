@@ -443,22 +443,24 @@ fn circle_loop(first_curve: u32, radius: f64, clockwise: bool) -> Vec<BoundaryEd
 
 #[test]
 fn a_disc_inside_a_hole_is_a_face_of_its_own() {
-    let mut face = PlanarFace::new(
-        &[
-            circle_loop(10, 3.0, false),
-            circle_loop(20, 2.0, true),
-            circle_loop(30, 1.0, false),
-        ],
-        false,
-    );
-    face.transfer();
-    let mut loops: Vec<_> = face
-        .ir
-        .geometry
-        .faces
-        .iter()
-        .map(|face| face.loops.stated().count())
-        .collect();
-    loops.sort_unstable();
-    assert_eq!(loops, [1, 2]);
+    for stored_ranges in [true, false] {
+        let mut circles = [(10, 3.0, false), (20, 2.0, true), (30, 1.0, false)]
+            .map(|(curve, radius, clockwise)| circle_loop(curve, radius, clockwise));
+        if !stored_ranges {
+            for edge in circles.iter_mut().flatten() {
+                edge.range = None;
+            }
+        }
+        let mut face = PlanarFace::new(&circles, false);
+        face.transfer();
+        let mut loops: Vec<_> = face
+            .ir
+            .geometry
+            .faces
+            .iter()
+            .map(|face| face.loops.stated().count())
+            .collect();
+        loops.sort_unstable();
+        assert_eq!(loops, [1, 2], "stored ranges: {stored_ranges}");
+    }
 }
