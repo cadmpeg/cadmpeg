@@ -334,13 +334,18 @@ fn configurations_that_disagree_on_the_diameter_keep_the_path() {
         .position(|bytes| bytes == 0.008f64.to_le_bytes())
         .unwrap();
     let mut other = other_configuration(&input.lane);
+    other.configuration = Some("1".into());
     other.native_payload[at..at + 8].copy_from_slice(&0.006f64.to_le_bytes());
-    let found = operands(sweep, histories, &[input.lane.clone(), other.clone()]).unwrap();
-    assert_eq!(found.path.as_deref(), Some("source"));
-    assert_eq!(found.radius, None);
+    let read = |other: &FeatureInputLane, active| {
+        let lanes = [input.lane.clone(), other.clone()];
+        let found = operands(sweep, histories, &lanes, &StreamVotes::new(active)).unwrap();
+        assert_eq!(found.path.as_deref(), Some("source"));
+        found.radius
+    };
+    assert_eq!(read(&other, None), None);
+    assert_eq!(read(&other, Some(1)), PositiveLength::new(3.0));
     other.classes.clear();
     other.native_payload.truncate(at - 40);
-    let found = operands(sweep, histories, &[input.lane, other]).unwrap();
-    assert_eq!(found.path.as_deref(), Some("source"));
-    assert_eq!(found.radius, PositiveLength::new(4.0));
+    assert_eq!(read(&other, None), PositiveLength::new(4.0));
+    assert_eq!(read(&other, Some(1)), PositiveLength::new(4.0));
 }

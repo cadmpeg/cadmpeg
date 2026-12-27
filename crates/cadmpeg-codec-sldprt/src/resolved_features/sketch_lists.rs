@@ -27,6 +27,7 @@ use crate::layout::{
 };
 use crate::loss::SldprtLossCode;
 use crate::records::{FeatureInputLane, SketchInputEntity};
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::eval::{nurbs_contains_point, SpanBasis};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoles3};
@@ -41,7 +42,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::f64::consts::TAU;
 
 const EPS_ARC_RADIUS_M: f64 = 1.0e-9;
-const MM_PER_M: f64 = 1000.0;
 const EPS_PLANE_OFFSET_M: f64 = 1.0e-9;
 
 /// The f32 `-1` at +13 and +31 of every record head.
@@ -454,6 +454,14 @@ impl SketchRecordLists {
             && points.contains(&None)
             && payload.get(locus..locus.checked_add(4)?)? == OBJECT_INDEX_LOCUS;
         (ends[0] != ends[1] && !object_indices).then_some(points)
+    }
+
+    /// Whether the record at `offset` states a full circle by the positions of
+    /// its points in its sketch.
+    pub(super) fn states_circle(&self, payload: &[u8], offset: usize) -> bool {
+        matches!(self.record(offset), Some(ListedRecord::Curve { .. }))
+            && matches!(curve_form(payload, offset),
+                Some(CurveForm::Arc { start, end, .. }) if start == end)
     }
 
     pub(super) fn listed_curve_kind(&self, payload: &[u8], offset: usize) -> Option<FramedCurve> {
@@ -1757,7 +1765,7 @@ pub(super) fn spatial_spline(
         let spline = read_spatial_spline(payload, fields)?;
         let ends = fit_point_records(payload, offset, sketch, &spline, place)?;
         let points = spline.poles.iter().map(|pole| {
-            let [x, y, z] = pole.map(|value| value * MM_PER_M);
+            let [x, y, z] = pole.map(|value| value * NATIVE_TO_IR);
             Point3::new(x, y, z)
         });
         let points = points.collect();
@@ -1841,7 +1849,7 @@ fn fit_point_records<const N: usize>(
     Ok([start_at, end_at])
 }
 
-const EPS_SPLINE_END_M: f64 = LINEAR_RESOLUTION_MM / 1000.0;
+const EPS_SPLINE_END_M: f64 = LINEAR_RESOLUTION_MM / NATIVE_TO_IR;
 
 /// The most fit points times poles times order that one spline record compares.
 // resource-cap: MAX_FIT_POINT_WORK = 4

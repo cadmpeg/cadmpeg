@@ -9,15 +9,14 @@ use crate::layout::compact_offset_front_plane_component as offset_front;
 use crate::layout::compact_principal_plane_component as principal_component;
 use crate::layout::compact_principal_plane_component_second_rotation as principal_second_rotation;
 use crate::layout::compact_principal_plane_component_second_translation as principal_second_translation;
-use crate::sole::unanimous;
+use crate::sole::{sole, unanimous};
+use crate::stored::NATIVE_TO_IR;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::text::{write_separated, NamedCount};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FiniteVector3;
 use std::collections::HashMap;
-
-const NATIVE_TO_IR: f64 = 1000.0;
 
 const COMPACT_REFERENCE_PLANE_CLASS: &[u8] = b"moCompRefPlane_c";
 const COMPACT_REFERENCE_PLANE_RECORD_LEN: usize = 67;
@@ -75,14 +74,12 @@ impl PlaneSource {
         match self {
             Self::Feature(feature) => Some(feature),
             Self::Padded { plane, before } => {
-                let mut named = plane_frames
-                    .iter()
-                    .filter(|(_, frame)| frame.principal == Some(plane))
-                    .map(|(feature, _)| *feature);
-                let feature = named.next()?;
-                if named.next().is_some() {
-                    return None;
-                }
+                let feature = sole(
+                    plane_frames
+                        .iter()
+                        .filter(|(_, frame)| frame.principal == Some(plane))
+                        .map(|(feature, _)| *feature),
+                )?;
                 let contradicted = before
                     .is_some_and(|before| before != feature && plane_frames.contains_key(&before));
                 (!contradicted).then_some(feature)
@@ -419,11 +416,8 @@ impl CompactReferencePlaneIndex {
             return None;
         }
         let unique = |start| {
-            let mut records = self.component_frames_in(start, profile_end, profile_start);
-            let first = records.next()?;
-            records
-                .all(|record| record.frame == first.frame)
-                .then_some((start, first.frame))
+            let records = self.component_frames_in(start, profile_end, profile_start);
+            unanimous(records.map(|record| record.frame)).map(|frame| (start, frame))
         };
         unique(profile_start).or_else(|| {
             (context_start <= profile_end)

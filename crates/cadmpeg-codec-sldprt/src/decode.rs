@@ -39,6 +39,7 @@ use crate::design_read::configurations::Configuration;
 use crate::design_read::nodes::Role;
 use crate::design_read::DesignRead;
 use crate::loss::SldprtLossCode;
+use crate::sole::sole;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
@@ -57,6 +58,7 @@ use crate::container::{self, ActiveParasolidSite, ContainerScan};
 use crate::parasolid::StreamHeader;
 use crate::records::{ObjectId, SketchInputEntity};
 use crate::resolved_features::scalars::FeatureObjectNames;
+use crate::resolved_features::stream_votes;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_parasolid::xt::emitted::replay_solves::ReplaySolves;
 
@@ -3037,26 +3039,13 @@ fn build_ir(
             crate::resolved_features::assembly::configuration_object_classes(ctx, scan)?;
     }
     if modeling || ctx.wants_native("sldprt") {
-        let active_history_configuration =
-            container::active_configuration_index(scan).or_else(|| {
-                if container::has_manifest_configuration_rows(scan) {
-                    return None;
-                }
-                let mut configurations =
-                    histories.iter().flat_map(|history| &history.configurations);
-                let only = configurations.next()?;
-                if configurations.next().is_some() {
-                    return None;
-                }
-                only.partition_index()
-                    .and_then(|index| usize::try_from(index).ok())
-            });
+        let active = stream_votes::active_slot(scan, &histories);
         crate::resolved_features::construction_order::assign(
             &mut histories,
             &lanes,
             &design_classes.scene,
             &mut pmi_losses,
-            active_history_configuration,
+            active,
             |lane| {
                 let mut configs = supplemental_config_lanes.iter();
                 let config = configs.find(|config| config.configuration == lane.configuration);
@@ -3086,11 +3075,7 @@ fn build_ir(
             &mut pmi_losses,
         )?;
         crate::resolved_features::imported::enrich(&mut histories, &base_bodies, &mut pmi_losses);
-        crate::resolved_features::walked_profiles::bind(
-            &mut histories,
-            &lanes,
-            &exact_profiles.inputs,
-        );
+        crate::resolved_features::walked_profiles::bind(&mut histories, &lanes, &exact_profiles);
     }
     let linear = ir.tolerances.linear;
     pmi_losses.extend(crate::resolved_features::bindings::bind_scalar_operands(
@@ -3142,7 +3127,7 @@ fn build_ir(
         &mut pmi_losses,
     )?;
     let mut read = std::mem::take(&mut design_history.read);
-    read.flag_fields.clone_from(&exact_profiles.flag_fields);
+    read.flag_fields = exact_profiles.by_lane(|walk| &walk.block_flags);
     read.walked_starts = walked_starts;
     let refined_lengths = crate::pmi::apply_to_parameters(
         &mut read.parameters,
@@ -3344,7 +3329,7 @@ fn build_ir(
             &read.nodes,
             &read.parameters,
             sketch_lanes,
-        )?;
+        );
         crate::resolved_features::relation_geometry::project_relation_solved_point_geometry(
             ctx,
             &mut read.sketch_entities,
@@ -4850,6 +4835,7 @@ fn project_design_history(
     let part = crate::history::configuration::PartStatement {
         length_unit: crate::design_v11::length_unit(scan),
         version: crate::container::part_version(scan),
+        active: stream_votes::active_slot(scan, histories),
     };
     let mut semantic_projection = histories.to_vec();
     crate::history::enrich_design_classes(&mut semantic_projection, design_classes);
@@ -4873,27 +4859,11 @@ fn project_design_history(
         lanes,
         part.version,
     );
-    let selectors = configurations
-        .iter()
-        .map(Configuration::selector)
-        .collect::<Vec<_>>();
-    if let Some(active) = active_configuration_position(ir.source.as_ref(), &selectors) {
-        if let Some((_, lane)) = crate::history::configuration::configuration_lane_assignments(
-            configurations.iter().map(Configuration::slot),
-            lanes,
-        )
-        .into_iter()
-        .find(|(configuration, _)| *configuration == active)
-        {
-            crate::history::configuration::enrich_history_parameters_values_only(
-                &mut parameter_projection,
-                &lanes[lane..=lane],
-            );
-        }
-    }
-    crate::history::configuration::enrich_history_parameters_values_only(
+    crate::resolved_features::parameters::enrich_history_parameters(
         &mut parameter_projection,
         lanes,
+        false,
+        &mut stream_votes::StreamVotes::new(part.active),
     );
     crate::resolved_features::holes::
         enrich_history_cosmetic_thread_diameters_without_hole_constructions(&mut parameter_projection, lanes, |_, _| {});
@@ -5010,12 +4980,9 @@ pub(crate) fn active_configuration_position(
     let active_name = attribute("sw_configuration_name").map(String::as_str);
     let active_index = attribute("active_parasolid_block")
         .and_then(|section| crate::container::configuration_index(section));
-    let unique = |matches: &mut dyn Iterator<Item = usize>| {
-        matches.next().filter(|_| matches.next().is_none())
-    };
     if let Some(name) = active_name {
-        return unique(
-            &mut configurations
+        return sole(
+            configurations
                 .iter()
                 .enumerate()
                 .filter(|(_, (candidate, _))| {
@@ -5031,8 +4998,8 @@ pub(crate) fn active_configuration_position(
     }
     if let Some(index) = active_index {
         let index = u32::try_from(index).ok()?;
-        return unique(
-            &mut configurations
+        return sole(
+            configurations
                 .iter()
                 .enumerate()
                 .filter(|(_, (_, candidate))| *candidate == Some(index))
