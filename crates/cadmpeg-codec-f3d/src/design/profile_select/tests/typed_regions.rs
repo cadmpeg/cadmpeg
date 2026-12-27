@@ -11,6 +11,7 @@ mod lost_member_binding;
 mod new_body_sections;
 mod own_rings;
 mod placed_profile;
+mod removed_curves;
 mod ring_before_cap;
 mod transition_rings;
 mod union_groups;

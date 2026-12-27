@@ -2224,6 +2224,32 @@ fn bind_one_extrude_profile_selection_indexed(
             }
         }
 
+        if !transition_refused && stays_native(profile) {
+            if let Some(((operand, stream), sketch)) = scope
+                .extrude_profile()
+                .zip(native_stream(&scope.id))
+                .zip(planar_source)
+            {
+                let histories =
+                    histories_of_scope(&scope.id, resolution.scope_histories, resolution.histories);
+                if let Some(selected) = region_members::resolve_surviving(
+                    stream,
+                    operand,
+                    sketch,
+                    curve_resolution.curve_identities,
+                    curve_resolution.sketch_entities,
+                    resolution.scoped(histories),
+                )? {
+                    *profile = ProfileRef::Planar(selected);
+                    *inferred = true;
+                    has_unstated = unstated(profile);
+                    losses.push(crate::loss::F3dLossCode::FeatureProfileRegionIdentitiesStale.note(format!(
+                        "Feature {feature_id} takes the regions bounded by the surviving curves of its region selection because its Sketch no longer holds all named curves."
+                    )));
+                }
+            }
+        }
+
         if let Some(whole) = divide_loop_regions(profile, sketches, &resolution, fast) {
             let own = own_ring_profile(
                 scope,
