@@ -1,6 +1,6 @@
 //! Tests for the `relation_loci` module.
 
-use super::{relation_contradicts_geometry, typed_relation_definition};
+use super::{relation_contradicts_geometry, typed_relation_definition, MarkerLoci};
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::relations::SketchConstraintDefinitionInput;
 use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
@@ -102,7 +102,7 @@ fn marked_definition(
         sketch,
         entities,
         &markers_by_id,
-        loci_by_marker,
+        &MarkerLoci::new(loci_by_marker.clone(), &markers_by_id),
     )
     .unwrap()
 }
@@ -144,6 +144,51 @@ fn dynamic_point_distance_with_ambiguous_complete_roster_stays_native() {
         unmarked_definition(&relation, &length_parameter(10.0), &sketch, &entities),
         None
     );
+}
+
+#[test]
+fn a_point_distance_allows_the_rounding_of_both_sketch_points() {
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
+    let entities = [
+        point_entity("synthetic:test:id#first", &sketch, Point2::new(0.0, 0.0)),
+        point_entity(
+            "synthetic:test:id#second",
+            &sketch,
+            Point2::new(3.000_000_012, 0.0),
+        ),
+    ];
+    let relation = dynamic_relation(FeatureInputRelationFamily::PointPointDistance, [0, 1]);
+
+    assert!(matches!(
+        unmarked_definition(&relation, &length_parameter(3.0), &sketch, &entities),
+        Some(SketchConstraintDefinitionInput::DistanceLoci { .. })
+    ));
+}
+
+#[test]
+fn a_corner_on_the_border_of_two_grid_cells_is_one_point() {
+    let sketch = mint::<SketchId>("synthetic:test:id#sketch");
+    let entities = [
+        line_entity(
+            "synthetic:test:id#left-of-border",
+            &sketch,
+            Point2::new(0.499_99e-8, 0.0),
+            Point2::new(3.0, 4.0),
+        ),
+        line_entity(
+            "synthetic:test:id#right-of-border",
+            &sketch,
+            Point2::new(0.500_01e-8, 0.0),
+            Point2::new(-1.0, -2.0),
+        ),
+        point_entity("synthetic:test:id#far", &sketch, Point2::new(10.0, 0.0)),
+    ];
+    let relation = dynamic_relation(FeatureInputRelationFamily::PointPointDistance, [0, 1]);
+
+    assert!(matches!(
+        unmarked_definition(&relation, &length_parameter(10.0), &sketch, &entities),
+        Some(SketchConstraintDefinitionInput::DistanceLoci { .. })
+    ));
 }
 
 #[test]

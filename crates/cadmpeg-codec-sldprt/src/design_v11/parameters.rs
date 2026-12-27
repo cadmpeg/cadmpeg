@@ -105,6 +105,8 @@ use crate::records::{
 use crate::resolved_features::assembly::ConfigurationMaps;
 use crate::resolved_features::parameter_classes::{stated_parameters, StatedParameter, Statement};
 use crate::resolved_features::relation_geometry::is_reference_relation_parameter;
+use crate::sole::{sole, unanimous_by};
+use crate::stored::NATIVE_TO_IR;
 
 const UNREAD_KIND: &str = "sldprt:dimension";
 
@@ -114,8 +116,6 @@ const EPS_SHOWN_VALUE: f64 = 1.0e-6;
 
 /// Parameters one loss names, where every parameter is named.
 const PARAMETERS_PER_NOTE: usize = 8;
-
-const MM_PER_M: f64 = 1000.0;
 
 pub(super) struct Decoded<'a> {
     pub(super) parameters: HashMap<&'a str, &'a Parameter>,
@@ -395,11 +395,8 @@ impl<'a> Decoded<'a> {
             unread &= !(classed || sole);
             shown.push(stated);
         }
-        let (first, rest) = shown.split_first()?;
-        if !rest.iter().all(|other| same_parameter(*other, *first)) {
-            return None;
-        }
-        typed(*first).map(|(_, value)| (value, unread))
+        let first = unanimous_by(shown, |other, first| same_parameter(*other, *first))?;
+        typed(first).map(|(_, value)| (value, unread))
     }
 
     fn named_real(&self, feature: &str, name: &str, real: f64) -> bool {
@@ -545,7 +542,7 @@ pub(crate) fn displayed_length(
     if shown.number == 0.0 || metres == 0.0 {
         return None;
     }
-    let millimetres = metres * MM_PER_M;
+    let millimetres = metres * NATIVE_TO_IR;
     let document_mm = match unit {
         Some(unit) => match unit.canonical() {
             (factor, Quantity::LENGTH) => Some(factor),
@@ -554,7 +551,7 @@ pub(crate) fn displayed_length(
         None => None,
     };
     let exact_units = match document_mm {
-        Some(factor) => vec![MM_PER_M, factor],
+        Some(factor) => vec![NATIVE_TO_IR, factor],
         None => UNSTATED_UNIT_MM.to_vec(),
     };
     if let Some(mm_per_unit) = exact_units
@@ -569,11 +566,7 @@ pub(crate) fn displayed_length(
     let reads = |mm_per_unit: f64| shown.shows(millimetres / mm_per_unit);
     let mm_per_unit = match document_mm {
         Some(factor) => reads(factor).then_some(factor)?,
-        None => {
-            let mut readings = UNSTATED_UNIT_MM.into_iter().filter(|factor| reads(*factor));
-            let only = readings.next()?;
-            readings.next().is_none().then_some(only)?
-        }
+        None => sole(UNSTATED_UNIT_MM.into_iter().filter(|factor| reads(*factor)))?,
     };
     Some(DisplayedLength {
         number: shown.number,
@@ -603,7 +596,7 @@ fn agrees(
 ) -> Option<bool> {
     let (shown, display) = match stated {
         StatedParameter::Length(metres) => (
-            metres * MM_PER_M / unit?.canonical().0,
+            metres * NATIVE_TO_IR / unit?.canonical().0,
             display.at_places(places),
         ),
         StatedParameter::Angle(radians) => (radians.to_degrees(), display),
@@ -638,7 +631,7 @@ fn typed(stated: StatedParameter) -> Option<(ValueKind, ParameterValue)> {
         ))
     };
     match stated {
-        StatedParameter::Length(metres) => number(Quantity::LENGTH, metres * MM_PER_M),
+        StatedParameter::Length(metres) => number(Quantity::LENGTH, metres * NATIVE_TO_IR),
         StatedParameter::Angle(radians) => number(Quantity::ANGLE, radians),
         StatedParameter::Scaler(real) => number(Quantity::REAL, real),
         StatedParameter::Count(count) => Some((
@@ -663,7 +656,7 @@ fn reads_display(value: &crate::design_read::parameters::ParameterValue, display
     let close = |reading: f64| {
         (number - reading).abs() <= EPS_DISPLAY_READING * number.abs().max(reading.abs()).max(1.0)
     };
-    close(display) || close(display * 1000.0) || close(display.to_radians())
+    close(display) || close(display * NATIVE_TO_IR) || close(display.to_radians())
 }
 
 pub(crate) fn typed_cache(
@@ -2300,9 +2293,9 @@ fn bare_reference(expression: &Expression) -> Option<&ParameterRef> {
 /// metres and is not the stored number itself, which a count, a ratio, or
 /// radians store (`docs/formats/sldprt.md`).
 fn manager_length(number: f64, stored: f64, unit: Option<UnitSymbol>) -> Option<ParameterValue> {
-    let metres = number * unit?.canonical().0 / MM_PER_M;
+    let metres = number * unit?.canonical().0 / NATIVE_TO_IR;
     (number != 0.0 && same_stored(metres, stored) && !same_stored(number, stored))
-        .then(|| FiniteReal::new(stored * MM_PER_M).map(ParameterValue::Number))
+        .then(|| FiniteReal::new(stored * NATIVE_TO_IR).map(ParameterValue::Number))
         .flatten()
 }
 
@@ -2321,7 +2314,7 @@ fn manager_rounded(
     places: Option<u32>,
 ) -> Option<ParameterValue> {
     let allowed = shown.at_places(places);
-    let shows = |symbol: UnitSymbol| allowed.shows(stored * MM_PER_M / symbol.canonical().0);
+    let shows = |symbol: UnitSymbol| allowed.shows(stored * NATIVE_TO_IR / symbol.canonical().0);
     let (millimetres, inches) = (shows(UnitSymbol::Mm), shows(UnitSymbol::In));
     let in_unit = match unit? {
         UnitSymbol::Mm => millimetres && !inches,
@@ -2330,7 +2323,7 @@ fn manager_rounded(
     };
     let other_reading = shown.shows(stored) || shown.shows(stored.to_degrees());
     (shown.number != 0.0 && in_unit && !other_reading)
-        .then(|| FiniteReal::new(stored * MM_PER_M).map(ParameterValue::Number))
+        .then(|| FiniteReal::new(stored * NATIVE_TO_IR).map(ParameterValue::Number))
         .flatten()
 }
 

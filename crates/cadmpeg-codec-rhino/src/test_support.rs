@@ -138,21 +138,15 @@ pub(crate) fn two_quad_cage() -> cadmpeg_ir::subd::SubdCage {
     SubdCage::new(vertices, edges, faces, Vec::new()).unwrap()
 }
 
-/// `cage` as an archive before version 80 holds it: each edge with its start
-/// sharpness at both ends.
-pub(crate) fn start_sharpness_cage(
-    cage: &cadmpeg_ir::subd::SubdCage,
-) -> cadmpeg_ir::subd::SubdCage {
+/// `cage` as an archive before version 80 holds it: without edge sharpness.
+pub(crate) fn unsharpened_cage(cage: &cadmpeg_ir::subd::SubdCage) -> cadmpeg_ir::subd::SubdCage {
     let mut expected = cage.clone();
     expected
         .edit_edges(|edges| {
             for edge in edges.iter_mut() {
-                let [start, _] = edge
-                    .sharpness()
-                    .map(cadmpeg_ir::scalar::NonNegativeReal::get);
                 *edge = cadmpeg_ir::subd::SubdEdge::new(
                     edge.vertices(),
-                    [start, start],
+                    [0.0; 2],
                     edge.tag,
                     None,
                     edge.sector_coefficients()
