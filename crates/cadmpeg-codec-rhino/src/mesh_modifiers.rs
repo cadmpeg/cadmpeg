@@ -803,7 +803,7 @@ mod tests {
         XML_USERDATA_VERSION,
     };
     use crate::chunks::ArchiveVersion;
-    use crate::class_wrapper::{first_userdata, AttributeUserdata, AttributeUserdataDescriptor};
+    use crate::class_wrapper::{AttributeUserdata, AttributeUserdataDescriptor};
     use crate::loss::Diagnostics;
     use crate::wire::Uuid;
 
