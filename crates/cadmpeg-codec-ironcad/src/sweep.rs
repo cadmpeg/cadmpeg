@@ -1042,7 +1042,7 @@ impl Boundary {
             });
             samples.collect::<Option<Vec<_>>>()
         };
-        placement.is_proper_rigid().then_some(())?;
+        (placement.rigid_deviation() <= SIMILARITY_TOLERANCE).then_some(())?;
         Some(Self {
             faces: self.faces.iter().map(placed).collect::<Option<_>>()?,
             through: placed(&self.through)?,
