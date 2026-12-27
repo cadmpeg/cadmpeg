@@ -364,6 +364,7 @@ fn attach_sketch_graph_duplicate_point_use_preserves_other_group() {
         value: "SKETCH".to_string(),
         objects: crate::om::header_references::HeaderReferences([None; 4]),
         stable_identity: None,
+        chain_place: None,
         source_offset: 40,
     };
     let group_a = crate::native::features::FeatureSketchPointGroup {

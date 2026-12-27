@@ -66,7 +66,7 @@ fn groups_of_pruned_streams_are_withheld_and_reported() {
         ("/Root/FastLoad/RMFastLoad", rm_payload),
     ]));
     let group_attrs: Vec<_> = decoded
-        .ir
+        .ir()
         .model
         .attributes
         .iter()
@@ -75,11 +75,11 @@ fn groups_of_pruned_streams_are_withheld_and_reported() {
     assert_eq!(group_attrs.len(), 1, "only live stream 0 group should emit");
     assert!(group_attrs[0].id.as_str().starts_with("nx:xt:group#s0-"));
     assert!(
-        decoded.report.losses.iter().any(|loss| {
+        decoded.report().losses.iter().any(|loss| {
             loss.code == NxLossCode::AttributeRecordUnresolved.kind()
                 && loss.message.contains("GROUP records from 1 stream(s)")
         }),
         "expected withheld-group loss, got: {:?}",
-        decoded.report.losses
+        decoded.report().losses
     );
 }

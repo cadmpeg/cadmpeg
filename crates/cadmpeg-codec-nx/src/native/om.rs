@@ -2466,9 +2466,6 @@ pub(super) struct ExternalReferenceIndexedRecord {
     id: String,
     /// Record type from the external-reference directory.
     record_id: u32,
-    /// Zero-based entry ordinal within the record (`0` for the first entry).
-    #[serde(skip)]
-    entry_ordinal: usize,
     /// Exact serialized record length.
     byte_len: u64,
     /// SHA-256 of the exact serialized record bytes.
