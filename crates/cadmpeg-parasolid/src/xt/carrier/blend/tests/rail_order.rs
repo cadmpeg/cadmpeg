@@ -576,6 +576,47 @@ fn a_reordered_blend_states_its_lanes_completed_under_an_assumed_order_on_their_
     });
 }
 
+/// The lane at the section parameter `s` after the derived lanes that raise
+/// the tolerance of their curve took the rail that is nearer to it.
+fn lane_moved_from(
+    s: f64,
+    stated: &std::collections::BTreeSet<(usize, usize)>,
+) -> cadmpeg_ir::geometry::pcurve::PcurveGeometry {
+    crate::test_support::with_decode_context(|ctx| {
+        let mut ir = blend_with_a_completed_lane(s);
+        let ledger = crate::xt::carrier::support_uv::CompletionLedger::default();
+        ledger.require(
+            &ir.geometry.procedural_curves[0].id,
+            cadmpeg_ir::geometry::legacy_cache::FitTolerance::try_new(4.0 * RADIUS).unwrap(),
+        );
+        let budget = super::super::GeometryWorkBudget::from_context(
+            ctx,
+            super::super::MAX_ADAPTIVE_GEOMETRY_WORK,
+        );
+        crate::xt::carrier::pcurves::move_lanes_to_their_rail(
+            &mut ir,
+            (0, stated),
+            &ledger,
+            &budget,
+        )
+        .unwrap();
+        lane(&ir).expect("a lane").clone()
+    })
+}
+
+#[test]
+fn a_derived_lane_on_the_wrong_rail_moves_to_the_rail_of_its_curve() {
+    let derived = std::collections::BTreeSet::new();
+    assert_eq!(lane_moved_from(0.0, &derived), rail_pcurve(1.0));
+    assert_eq!(lane_moved_from(1.0, &derived), rail_pcurve(1.0));
+}
+
+#[test]
+fn a_lane_that_the_source_states_stays_on_its_rail() {
+    let stated = std::collections::BTreeSet::from([(0, 1)]);
+    assert_eq!(lane_moved_from(0.0, &stated), rail_pcurve(0.0));
+}
+
 #[test]
 fn a_blend_whose_completion_read_its_serialized_order_keeps_it_and_its_lanes() {
     crate::test_support::with_decode_context(|ctx| {

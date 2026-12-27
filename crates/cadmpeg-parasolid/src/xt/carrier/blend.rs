@@ -5479,7 +5479,7 @@ impl CompletedRailOrders {
     }
 }
 
-fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<PcurveGeometry> {
+pub(super) fn section_parameter_flipped(geometry: &PcurveGeometry) -> Option<PcurveGeometry> {
     let PcurveGeometry::Nurbs { nurbs } = geometry else {
         return None;
     };

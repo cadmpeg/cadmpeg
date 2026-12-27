@@ -64,9 +64,10 @@ use crate::xt::carrier::offset::{
 use crate::xt::carrier::pcurves::{
     attach_deferred_fin_pcurves_with_budget_and_workers_and_solves,
     complete_intersection_pcurves_from_opposite_charts_with_budget_and_workers,
-    completion_transfer_budget_limit, raise_cache_tolerances_for_completed_lanes_with_workers,
-    transfer_budget_exhausted, EndpointWitnesses, IntersectionEntityStarts,
-    IntersectionIncidenceIndex, MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES,
+    completion_transfer_budget_limit, move_lanes_to_their_rail,
+    raise_cache_tolerances_for_completed_lanes_with_workers, transfer_budget_exhausted,
+    EndpointWitnesses, IntersectionEntityStarts, IntersectionIncidenceIndex,
+    MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES,
 };
 use crate::xt::carrier::polyline;
 use crate::xt::carrier::support_uv::{
@@ -3546,6 +3547,12 @@ fn complete_stream_lanes(
             lane_workers,
         )?;
         drop(permit);
+        move_lanes_to_their_rail(
+            ir,
+            (intersection_starts.procedural_curves, &stated_lanes),
+            completion_ledger,
+            completion_geometry_budget,
+        )?;
     }
     let mut validated_endpoint_witnesses = topology_projection.endpoint_witnesses;
     extend_endpoint_witnesses(
