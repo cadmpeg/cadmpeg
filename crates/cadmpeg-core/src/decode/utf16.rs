@@ -132,4 +132,88 @@ mod tests {
             ));
         }
     }
+
+    #[test]
+    fn old_and_new_utf16_agree() {
+        use super::{utf16le, utf16le_lossy};
+        use crate::decode::View;
+        let units = |bytes: &[u8]| -> Vec<u16> {
+            (0..bytes.len() / 2)
+                .filter_map(|index| View::u16_le_at(bytes, index * 2))
+                .collect()
+        };
+        let old_printable = |bytes: &[u8]| -> Option<String> {
+            let units: Vec<u16> = units(bytes)
+                .into_iter()
+                .take_while(|unit| *unit != 0)
+                .collect();
+            let mut out = String::new();
+            for ch in char::decode_utf16(units) {
+                let ch = ch.ok()?;
+                if ch < ' ' {
+                    return None;
+                }
+                out.push(ch);
+            }
+            let trimmed = out.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        };
+        let new_printable = |bytes: &[u8]| -> Option<String> {
+            let end = super::utf16le_units(bytes)
+                .take_while(|unit| *unit != 0)
+                .count()
+                * 2;
+            let text = utf16le(bytes.get(..end)?)?;
+            if text.chars().any(|character| character < ' ') {
+                return None;
+            }
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        };
+        let old_terminated = |bytes: &[u8], length: usize| -> Option<String> {
+            let units: Vec<u16> = (0..length / 2)
+                .map(|index| View::u16_le_at(bytes, 2 * index))
+                .collect::<Option<_>>()?;
+            let (&last, text) = units.split_last()?;
+            (last == 0).then_some(())?;
+            String::from_utf16(text).ok()
+        };
+        let new_terminated = |bytes: &[u8], length: usize| -> Option<String> {
+            utf16le(bytes.get(..length & !1)?.strip_suffix(&[0, 0])?)
+        };
+        let table = [
+            0_u16, 0, 9, 0x20, 0x20, 0x41, 0x7f, 0xe9, 0x4e2d, 0xd83d, 0xde00, 0xffff,
+        ];
+        let mut state = 7_u64;
+        let mut next = |below: usize| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from(state >> 40).unwrap() % below
+        };
+        let mut texts = 0;
+        for _ in 0..200_000 {
+            let mut bytes: Vec<u8> = (0..next(7))
+                .flat_map(|_| table[next(table.len())].to_le_bytes())
+                .collect();
+            if next(6) == 0 {
+                bytes.push(0);
+            }
+            let even = bytes.len() % 2 == 0;
+            let strict = String::from_utf16(&units(&bytes)).ok();
+            texts += usize::from(strict.is_some());
+            assert_eq!(utf16le(&bytes), strict.filter(|_| even));
+            assert_eq!(
+                utf16le_lossy(&bytes),
+                String::from_utf16_lossy(&units(&bytes))
+            );
+            assert_eq!(new_printable(&bytes), old_printable(&bytes));
+            let length = next(16);
+            assert_eq!(
+                new_terminated(&bytes, length),
+                old_terminated(&bytes, length)
+            );
+        }
+        assert!(texts > 1_000);
+    }
 }
