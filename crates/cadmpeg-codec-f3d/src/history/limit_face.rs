@@ -171,18 +171,15 @@ pub(crate) fn bind(
         if let TravelStart::Faces { group, offset } = &travel.start {
             raw.push((group.as_str(), true, Some(*offset), false));
         }
-        let mut push_end = |end: &TravelEnd, sole: bool| {
-            if let TravelEnd::Faces { group, offset } = end {
-                raw.push((group.as_str(), false, *offset, sole));
-            }
+        let ends: &[(&TravelEnd, bool)] = match &travel.sides {
+            TravelSides::One(only) => &[(only, true)],
+            TravelSides::Two(first, second) => &[(first, false), (second, false)],
+            TravelSides::Symmetric(_) | TravelSides::Unread => &[],
         };
-        match &travel.sides {
-            TravelSides::One(only) => push_end(only, true),
-            TravelSides::Two(first, second) => {
-                push_end(first, false);
-                push_end(second, false);
+        for &(end, is_sole) in ends {
+            if let TravelEnd::Faces { group, offset } = end {
+                raw.push((group.as_str(), false, *offset, is_sole));
             }
-            TravelSides::Symmetric(_) | TravelSides::Unread => {}
         }
         let qualifying: Vec<_> = raw
             .into_iter()
@@ -245,7 +242,7 @@ pub(crate) fn bind(
         for (group, start, offset, is_sole) in qualifying {
             let limit = Limit {
                 offset: match (start, offset) {
-                    (true, Some(0.0)) | (false, Some(0.0)) => Offset::None,
+                    (_, Some(0.0)) => Offset::None,
                     (true, Some(distance)) => Offset::Outward(distance),
                     (_, None) => Offset::Unread,
                     (false, Some(distance)) => Offset::End {
