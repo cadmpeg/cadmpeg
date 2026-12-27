@@ -6,7 +6,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::lower::{Lineage, ProducerMeta};
-use crate::history::names::trailing_tie;
+use crate::history::names::{extrude_caps, peel_qualifiers, trailing_tie};
 use cadmpeg_core::{json, CodecError};
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, SplitSide, TopoName};
@@ -303,52 +303,19 @@ fn resolve_face_inner(
                         "SolidCraft edge names for offset extrudes are not resolved".into(),
                     ));
                 }
+                let [start, end] = extrude_caps((*reversed, *symmetric, *start_offset, *two_sided));
                 let (name, normal) = match role {
                     Some(GenerationRole::Start) => {
-                        let positive = if *symmetric && !*start_offset {
-                            false
-                        } else {
-                            *reversed
-                        };
-                        let role = if *start_offset {
-                            if *reversed {
-                                "cap:high"
-                            } else {
-                                "cap:low"
-                            }
-                        } else if *symmetric {
-                            "bottom"
-                        } else if *two_sided {
-                            if *reversed {
-                                "top"
-                            } else {
-                                "bottom"
-                            }
-                        } else {
-                            "start"
-                        };
+                        let positive = *reversed && (*start_offset || !*symmetric);
                         (
-                            role.to_owned(),
+                            start.to_owned(),
                             scale(*plane_normal, if positive { 1.0 } else { -1.0 }),
                         )
                     }
-                    Some(GenerationRole::End) => {
-                        let role = if *start_offset {
-                            if *reversed {
-                                "cap:low"
-                            } else {
-                                "cap:high"
-                            }
-                        } else if *reversed {
-                            "bottom"
-                        } else {
-                            "top"
-                        };
-                        (
-                            role.to_owned(),
-                            scale(*plane_normal, if *reversed { -1.0 } else { 1.0 }),
-                        )
-                    }
+                    Some(GenerationRole::End) => (
+                        end.to_owned(),
+                        scale(*plane_normal, if *reversed { -1.0 } else { 1.0 }),
+                    ),
                     Some(GenerationRole::Side) => {
                         let Some(Generator::SketchEntity(entity)) = generator else {
                             return Err(fail());
@@ -526,7 +493,7 @@ fn split_role(
 
 fn qualify_piece(parent: &str, marker: &str) -> Result<String, CodecError> {
     let (body, tie) = trailing_tie(parent);
-    let qualified = match piece_qualifiers(body)? {
+    let qualified = match peel_qualifiers(body) {
         Some((stem, existing)) => {
             let mut names: BTreeSet<String> = existing.into_iter().map(str::to_owned).collect();
             names.insert(marker.to_owned());
@@ -535,56 +502,17 @@ fn qualify_piece(parent: &str, marker: &str) -> Result<String, CodecError> {
                 names.into_iter().collect::<Vec<_>>().join(",")
             )
         }
+        None if body.ends_with(']') && body.contains("#[") => {
+            return Err(CodecError::NotImplemented(
+                "SolidCraft split face name has unbalanced piece qualifiers".into(),
+            ));
+        }
         None => format!("{body}#[{marker}]"),
     };
     Ok(match tie {
         Some(tie) => format!("{qualified}#{tie}"),
         None => qualified,
     })
-}
-
-fn piece_qualifiers(name: &str) -> Result<Option<(&str, Vec<&str>)>, CodecError> {
-    let Some(close) = name.len().checked_sub(1).filter(|_| name.ends_with(']')) else {
-        return Ok(None);
-    };
-    let Some(open) = name[..close].rfind("#[") else {
-        return Ok(None);
-    };
-    let Some(stem) = name.get(..open).filter(|stem| !stem.is_empty()) else {
-        return Ok(None);
-    };
-    Ok(Some((stem, qualifier_items(&name[open + 2..close])?)))
-}
-
-fn qualifier_items(inner: &str) -> Result<Vec<&str>, CodecError> {
-    let mut items = Vec::new();
-    let (mut depth, mut parens, mut start) = (0usize, 0usize, 0usize);
-    for (index, byte) in inner.bytes().enumerate() {
-        match byte {
-            b'[' => depth = depth.checked_add(1).ok_or_else(unbalanced_piece)?,
-            b']' => depth = depth.checked_sub(1).ok_or_else(unbalanced_piece)?,
-            b'(' => parens = parens.checked_add(1).ok_or_else(unbalanced_piece)?,
-            b')' => parens = parens.checked_sub(1).ok_or_else(unbalanced_piece)?,
-            b',' if depth == 0 && parens == 0 => {
-                if let Some(item) = inner.get(start..index).filter(|item| !item.is_empty()) {
-                    items.push(item);
-                }
-                start = index.checked_add(1).ok_or_else(unbalanced_piece)?;
-            }
-            _ => {}
-        }
-    }
-    if depth != 0 || parens != 0 {
-        return Err(unbalanced_piece());
-    }
-    if let Some(item) = inner.get(start..).filter(|item| !item.is_empty()) {
-        items.push(item);
-    }
-    Ok(items)
-}
-
-fn unbalanced_piece() -> CodecError {
-    CodecError::NotImplemented("SolidCraft split face name has unbalanced piece qualifiers".into())
 }
 
 pub(super) fn face_plane_ref(face: &ResolvedFace, frame: &FrameValue) -> Result<Value, CodecError> {

@@ -21,33 +21,11 @@ use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 
 pub(crate) fn keeps_native(ctx: &cadmpeg_core::decode::DecodeContext<'_>) -> bool {
     ctx.depth() != cadmpeg_core::decode::DecodeDepth::Geometry && ctx.wants_native("fcstd")
-}
-
-pub(crate) fn collect_named<'a>(
-    value: &impl Serialize,
-    ids: &HashSet<&'a str>,
-    named: &mut impl Extend<&'a str>,
-) -> Result<(), CodecError> {
-    let mut pending = vec![json::to_value(value).map_err(CodecError::malformed)?];
-    while let Some(value) = pending.pop() {
-        match value {
-            serde_json::Value::String(text) => {
-                named.extend(ids.get(text.as_str()).copied());
-            }
-            serde_json::Value::Array(values) => pending.extend(values),
-            serde_json::Value::Object(fields) => {
-                pending.extend(fields.into_iter().map(|(_, value)| value));
-            }
-            serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
-            }
-        }
-    }
-    Ok(())
 }
 
 pub(crate) fn native_id(kind: &str, key: impl AsRef<str>) -> String {
