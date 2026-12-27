@@ -102,11 +102,11 @@ fn geometry_output_reports_stale_current_state() {
         occurrences: BTreeMap::new(),
         unproduced: BTreeSet::new(),
         current: vec![CurrentState {
-            at: Position::After(Member::Feature(feature)),
             bodies: vec![body],
-            poses: BTreeMap::new(),
-            status: EvaluationStatus::Stale,
-            native_ref: None,
+            ..CurrentState::new(
+                Position::After(Member::Feature(feature)),
+                EvaluationStatus::Stale,
+            )
         }],
         unstated: None,
     });
