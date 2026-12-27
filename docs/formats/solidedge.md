@@ -1381,6 +1381,13 @@ A member whose layout and operands parse but whose stored value or geometry
 disagrees with the saved sketch state is reported by class and reason in
 `sketch.relation-disagrees`.
 
+The saved curves decide these relations: a horizontal or vertical line, two
+parallel, perpendicular, tangent, equal, concentric or collinear curves, two
+points that coincide or align, and a point on a line or on a circle. An offset
+of two lines must be the same at both ends of the line. Two offset arcs must
+have a common centre and a common angle. Two offset partial ellipses or
+clamped splines are compared at the point and the tangent of their two ends.
+
 ## 6. Feature extents
 
 ### 6.1 Parameter slots
